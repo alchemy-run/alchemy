@@ -326,7 +326,7 @@ export const AccessRuleProvider = () =>
 // Scoped API helpers (zone-level when zoneId is set, account-level otherwise)
 // ---------------------------------------------------------------------------
 
-type ObservedRule = firewall.GetAccessRuleResponse;
+type ObservedRule = firewall.FirewallRule;
 
 /**
  * Read a rule by id, mapping "gone" (`AccessRuleNotFound`, Cloudflare error
@@ -337,8 +337,12 @@ const getRule = (zoneId: string | undefined, accountId: string, ruleId: string) 
     ? firewall.getAccessRuleForZone({ zoneId, ruleId })
     : firewall.getAccessRuleForAccount({ accountId, ruleId })
   ).pipe(
-    Effect.map((rule): ObservedRule | undefined => rule),
-    Effect.catchTag("AccessRuleNotFound", () => Effect.succeed(undefined)),
+    Effect.map(
+      (
+        rule: firewall.GetAccessRuleForAccountResponse | firewall.GetAccessRuleResponse,
+      ): ObservedRule | undefined => rule,
+    ),
+    Effect.catchTag("AccessRuleNotFound", () => Effect.undefined),
   );
 
 /**
@@ -387,14 +391,14 @@ const patchRule = (
   news: AccessRuleProps,
 ) =>
   zoneId !== undefined
-    ? firewall.patchAccessRuleForZone({
+    ? firewall.editAccessRuleForZone({
         zoneId,
         ruleId,
         configuration: news.configuration,
         mode: news.mode,
         notes: news.notes,
       })
-    : firewall.patchAccessRuleForAccount({
+    : firewall.editAccessRuleForAccount({
         accountId,
         ruleId,
         configuration: news.configuration,

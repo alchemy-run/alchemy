@@ -11,6 +11,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { driftOf, repairDrift, waitForDrift } from "../drift.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -67,11 +68,6 @@ const readCurrentSecret = Effect.fn(function* (
   );
 });
 
-// Secrets Manager marks values as sensitive, so the distilled client can hand
-// them back either raw or wrapped in `Redacted` — unwrap for assertions.
-const unwrapString = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 const unwrapBinary = (
   value: Uint8Array | Redacted.Redacted<Uint8Array> | undefined,
 ): Uint8Array | undefined =>
@@ -119,7 +115,7 @@ test.provider(
       );
       expect(v1.VersionId).toBe(secret.versionId);
       expect(v1.VersionStages).toContain("AWSCURRENT");
-      expect(unwrapString(v1.SecretString)).toBe("initial-value");
+      expect(v1.SecretString?.pipe(Redacted.value)).toBe("initial-value");
 
       // Update the value + description in place (no replacement).
       const updated = yield* stack.deploy(
@@ -143,7 +139,7 @@ test.provider(
       );
       expect(v2.VersionId).toBe(updated.versionId);
       expect(v2.VersionStages).toContain("AWSCURRENT");
-      expect(unwrapString(v2.SecretString)).toBe("updated-value");
+      expect(v2.SecretString?.pipe(Redacted.value)).toBe("updated-value");
 
       expect(described.Description).toBe("lifecycle v2");
       expect(updated.description).toBe(described.Description);
@@ -261,7 +257,7 @@ test.provider(
       const name = `alchemy-test-foreign-pending-${stack.stage}`;
       const foreign = yield* secretsmanager.createSecret({
         Name: name,
-        SecretString: "foreign",
+        SecretString: Redacted.make("foreign"),
       });
       yield* secretsmanager.deleteSecret({ SecretId: foreign.ARN!, RecoveryWindowInDays: 7 });
 
@@ -329,7 +325,7 @@ test.provider(
       expect(v1.VersionId).toBe(secret.versionId);
       expect(v1.VersionStages).toContain("AWSCURRENT");
       expect(Array.from(unwrapBinary(v1.SecretBinary)!)).toEqual(Array.from(BINARY_V1));
-      expect(unwrapString(v1.SecretString)).toBeUndefined();
+      expect(v1.SecretString?.pipe(Redacted.value)).toBeUndefined();
 
       // Rotate the binary value in place (no replacement).
       const updated = yield* stack.deploy(
@@ -352,7 +348,7 @@ test.provider(
       expect(v2.VersionId).toBe(updated.versionId);
       expect(v2.VersionStages).toContain("AWSCURRENT");
       expect(Array.from(unwrapBinary(v2.SecretBinary)!)).toEqual(Array.from(BINARY_V2));
-      expect(unwrapString(v2.SecretString)).toBeUndefined();
+      expect(v2.SecretString?.pipe(Redacted.value)).toBeUndefined();
 
       expect(described.Description).toBe("binary lifecycle v2");
       expect(updated.description).toBe(described.Description);
@@ -448,6 +444,74 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:iam", "provider:aws:secretsmanager", "live"] },
 );
 
+// `blockPublicPolicy` is checked by AWS only on the `PutResourcePolicy` call
+// that carries it, so turning it on over an unchanged public policy must
+// still re-put the policy and fail, rather than leave it attached.
+test.provider(
+  "blockPublicPolicy refuses a public policy, including one already attached",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { accountId } = yield* AWSEnvironment.current;
+      const publicPolicy: PolicyDocument = {
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Sid: "AllowAnyoneRead",
+            Effect: "Allow",
+            Principal: { AWS: "*" },
+            Action: ["secretsmanager:GetSecretValue"],
+            Resource: "*",
+          },
+        ],
+      };
+      const accountPolicy: PolicyDocument = {
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Sid: "AllowAccountRead",
+            Effect: "Allow",
+            Principal: { AWS: `arn:aws:iam::${accountId}:root` },
+            Action: ["secretsmanager:GetSecretValue"],
+            Resource: "*",
+          },
+        ],
+      };
+      const deploy = (resourcePolicy: PolicyDocument, blockPublicPolicy?: boolean) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            return yield* Secret("BlockPublicPolicySecret", {
+              secretString: Redacted.make("block-public-value"),
+              resourcePolicy,
+              blockPublicPolicy,
+            });
+          }),
+        );
+
+      // The flag is off by default, so a public policy attaches.
+      const secret = yield* deploy(publicPolicy);
+      const attached = yield* secretsmanager.getResourcePolicy({ SecretId: secret.secretArn });
+      expect(normalizePolicyDocument(attached.ResourcePolicy ?? "")).toBe(
+        normalizePolicyDocument(publicPolicy),
+      );
+
+      // Turning the flag on over the same policy fails the deploy.
+      const failure = yield* deploy(publicPolicy, true).pipe(Effect.flip);
+      expect(failure._tag).toBe("PublicPolicyException");
+
+      // An account-scoped policy passes the check and replaces the public one.
+      yield* deploy(accountPolicy, true);
+      const replaced = yield* secretsmanager.getResourcePolicy({ SecretId: secret.secretArn });
+      expect(normalizePolicyDocument(replaced.ResourcePolicy ?? "")).toBe(
+        normalizePolicyDocument(accountPolicy),
+      );
+
+      yield* stack.destroy();
+      yield* assertSecretDeleted(secret.secretArn);
+    }),
+  { tags: ["provider:aws", "provider:aws:iam", "provider:aws:secretsmanager", "live"] },
+);
+
 // Canonical `list()` test (AWS account/region-scoped collection): deploy a real
 // secret, resolve the provider from context via the typed `findProvider`, call
 // `list()`, and assert the deployed secret appears in the exhaustively-paginated
@@ -491,4 +555,40 @@ test.provider(
       yield* stack.destroy();
     }),
   { tags: ["provider:aws", "provider:aws:secretsmanager", "live"] },
+);
+
+// #2688: `read` must observe the live AWSCURRENT version and the resource
+// policy, or a value written out of band reads as `unchanged`.
+test.provider(
+  "drift detects and repairs an out-of-band secret value",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const secret = yield* stack.deploy(
+        Secret("DriftSecret", {
+          secretString: Redacted.make("declared"),
+          tags: { team: "declared" },
+        }),
+      );
+      expect((yield* driftOf(stack, "DriftSecret"))?.action).toBe("unchanged");
+
+      yield* secretsmanager.putSecretValue({
+        SecretId: secret.secretArn,
+        SecretString: Redacted.make("out-of-band"),
+      });
+
+      const drifted = yield* waitForDrift(stack, "DriftSecret", "drifted");
+      expect(drifted?.attr?.versionId).not.toBe(secret.versionId);
+
+      const repaired = yield* repairDrift(stack);
+      expect(repaired.resources.DriftSecret?.action).toBe("repaired");
+      expect((yield* waitForDrift(stack, "DriftSecret", "unchanged"))?.action).toBe("unchanged");
+      const current = yield* secretsmanager.getSecretValue({ SecretId: secret.secretArn });
+      expect(current.SecretString?.pipe(Redacted.value)).toBe("declared");
+
+      yield* stack.destroy();
+      yield* assertSecretDeleted(secret.secretArn);
+    }),
+  { tags: ["provider:aws", "provider:aws:secretsmanager", "live"], timeout: 180_000 },
 );

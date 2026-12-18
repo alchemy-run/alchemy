@@ -6,12 +6,14 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, createTagsList, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -44,11 +46,10 @@ export interface ParameterProps {
    */
   type?: ParameterType;
   /**
-   * The parameter value. Accepts a plain string or a `Redacted` string —
-   * use `Redacted.make(...)` for `SecureString` values so they never leak
-   * into logs.
+   * The parameter value. SSM marks every parameter value sensitive, so it is
+   * `Redacted` for each type; wrap it with `Redacted.make(...)`.
    */
-  value: string | Redacted.Redacted<string>;
+  value: Redacted.Redacted<string>;
   /**
    * Description of the parameter.
    */
@@ -96,10 +97,32 @@ export interface Parameter extends Resource<
      * `kms:Decrypt` for `WithDecryption` reads.
      */
     keyArn: string | undefined;
+    /**
+     * The declared description, tier, allowed pattern and data type, and
+     * the tags, as observed. Lets `alchemy drift` detect out-of-band
+     * changes.
+     */
+    configuration?: {
+      description?: string;
+      tier?: string;
+      allowedPattern?: string;
+      dataType?: string;
+      tags: Record<string, string>;
+    };
   },
   never,
-  Providers
+  Providers,
+  ParameterLookup
 > {}
+
+/**
+ * Props for {@link Parameter.lookup}: find a parameter this stack doesn't
+ * manage, in the ambient account and region, by name.
+ */
+export interface ParameterLookup {
+  /** The parameter's name, e.g. `/prod/db/url`. */
+  parameterName: string;
+}
 
 /**
  * An AWS Systems Manager (SSM) Parameter Store parameter.
@@ -115,7 +138,7 @@ export interface Parameter extends Resource<
  * import * as SSM from "@alchemy.run/aws/SSM";
  *
  * const config = yield* SSM.Parameter("DatabaseUrl", {
- *   value: "postgres://db.example.com:5432/app",
+ *   value: Redacted.make("postgres://db.example.com:5432/app"),
  * });
  * ```
  *
@@ -123,7 +146,7 @@ export interface Parameter extends Resource<
  * ```typescript
  * const subnets = yield* SSM.Parameter("AllowedOrigins", {
  *   type: "StringList",
- *   value: "https://a.example.com,https://b.example.com",
+ *   value: Redacted.make("https://a.example.com,https://b.example.com"),
  * });
  * ```
  *
@@ -131,7 +154,7 @@ export interface Parameter extends Resource<
  * ```typescript
  * const param = yield* SSM.Parameter("DbUrl", {
  *   name: "/my-app/prod/db-url",
- *   value: "postgres://db.example.com:5432/app",
+ *   value: Redacted.make("postgres://db.example.com:5432/app"),
  * });
  * ```
  *
@@ -160,7 +183,7 @@ export interface Parameter extends Resource<
  * **Example:** Constrain values with an allowed pattern
  * ```typescript
  * const port = yield* SSM.Parameter("Port", {
- *   value: "5432",
+ *   value: Redacted.make("5432"),
  *   allowedPattern: "^\\d+$",
  * });
  * ```
@@ -182,13 +205,22 @@ export interface Parameter extends Resource<
  * };
  * ```
  *
+ * ### Looking up an existing parameter
+ * `Parameter.lookup` references a parameter Alchemy doesn't manage (created in the
+ * console or by another stack), found by `parameterName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Read an existing parameter from a function
+ * ```typescript
+ * const dbUrl = AWS.SSM.Parameter.lookup({ parameterName: "/prod/db/url" });
+ *
+ * // init
+ * const getParameter = yield* AWS.SSM.GetParameter(dbUrl);
+ * ```
+ *
  * @resource
  */
 export const Parameter = Resource<Parameter>("AWS.SSM.Parameter");
-
-/** Normalize a plain or redacted parameter value to its plain string. */
-const toPlainValue = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
 
 const toTagRecord = (
   tags: ReadonlyArray<{ Key?: string; Value?: string }> | undefined,
@@ -203,7 +235,7 @@ const toTagRecord = (
   );
 
 const parameterArnOf = (region: string, accountId: string, name: string) =>
-  `arn:aws:ssm:${region}:${accountId}:parameter${name.startsWith("/") ? "" : "/"}${name}`;
+  `arn:${partitionOf(region)}:ssm:${region}:${accountId}:parameter${name.startsWith("/") ? "" : "/"}${name}`;
 
 export const ParameterProvider = () =>
   Provider.effect(
@@ -241,7 +273,7 @@ export const ParameterProvider = () =>
       const resolveKeyArn = Effect.fn(function* (keyId: string | undefined) {
         return yield* kms.describeKey({ KeyId: keyId ?? "alias/aws/ssm" }).pipe(
           Effect.map((r) => r.KeyMetadata?.Arn),
-          Effect.catchTag("NotFoundException", () => Effect.succeed(undefined)),
+          Effect.catchTag("NotFoundException", () => Effect.undefined),
         );
       });
 
@@ -283,12 +315,43 @@ export const ParameterProvider = () =>
             );
           }),
 
+        lookup: Effect.fn(function* ({ parameterName }) {
+          const { accountId, region } = yield* AWSEnvironment.current;
+          const found = yield* ssm.getParameter({ Name: parameterName }).pipe(
+            Effect.map((r) => r.Parameter),
+            Effect.catchTag("ParameterNotFound", () => Effect.undefined),
+          );
+          if (!found) return undefined;
+          const type = (found.Type ?? "String") as ParameterType;
+          const meta = yield* describeByName(parameterName).pipe(
+            Effect.orElseSucceed(() => undefined),
+          );
+          const keyArn =
+            type === "SecureString"
+              ? yield* resolveKeyArn(meta?.KeyId).pipe(Effect.orElseSucceed(() => undefined))
+              : undefined;
+          return {
+            parameterName,
+            parameterArn: found.ARN ?? parameterArnOf(region, accountId, parameterName),
+            type,
+            version: found.Version ?? 1,
+            keyArn,
+            configuration: {
+              description: meta?.Description,
+              tier: meta?.Tier,
+              allowedPattern: meta?.AllowedPattern,
+              dataType: meta?.DataType ?? "text",
+              tags: {},
+            },
+          };
+        }),
+
         read: Effect.fn(function* ({ id, olds, output }) {
           const { accountId, region } = yield* AWSEnvironment.current;
           const name = output?.parameterName ?? (yield* createName(id, olds ?? {}));
           const found = yield* ssm.getParameter({ Name: name }).pipe(
             Effect.map((r) => r.Parameter),
-            Effect.catchTag("ParameterNotFound", () => Effect.succeed(undefined)),
+            Effect.catchTag("ParameterNotFound", () => Effect.undefined),
           );
           if (!found) return undefined;
           const type = (found.Type ?? "String") as ParameterType;
@@ -297,16 +360,25 @@ export const ParameterProvider = () =>
             type === "SecureString"
               ? yield* resolveKeyArn(meta?.KeyId).pipe(Effect.orElseSucceed(() => undefined))
               : undefined;
+          const tags = yield* fetchObservedTags(name).pipe(
+            Effect.orElseSucceed(() => ({}) as Record<string, string>),
+          );
+          // Metadata reconcile only writes when declared is only observed
+          // when declared.
           const attrs = {
             parameterName: name,
             parameterArn: found.ARN ?? parameterArnOf(region, accountId, name),
             type,
             version: found.Version ?? 1,
             keyArn,
+            configuration: {
+              description: olds?.description === undefined ? undefined : meta?.Description,
+              tier: olds?.tier === undefined ? undefined : meta?.Tier,
+              allowedPattern: olds?.allowedPattern === undefined ? undefined : meta?.AllowedPattern,
+              dataType: olds?.dataType === undefined ? undefined : (meta?.DataType ?? "text"),
+              tags,
+            },
           };
-          const tags = yield* fetchObservedTags(name).pipe(
-            Effect.orElseSucceed(() => ({}) as Record<string, string>),
-          );
           return (yield* hasAlchemyTags(id, tags)) ? attrs : Unowned(attrs);
         }),
 
@@ -333,7 +405,6 @@ export const ParameterProvider = () =>
           const name = output?.parameterName ?? (yield* createName(id, news));
           const parameterArn = parameterArnOf(region, accountId, name);
           const desiredType = news.type ?? "String";
-          const desiredValue = toPlainValue(news.value)!;
           const internalTags = yield* createInternalTags(id);
           const desiredTags = { ...news.tags, ...internalTags };
 
@@ -342,7 +413,7 @@ export const ParameterProvider = () =>
           //    out-of-band we fall through to create.
           const observed = yield* ssm.getParameter({ Name: name, WithDecryption: true }).pipe(
             Effect.map((r) => r.Parameter),
-            Effect.catchTag("ParameterNotFound", () => Effect.succeed(undefined)),
+            Effect.catchTag("ParameterNotFound", () => Effect.undefined),
           );
 
           let version: number | undefined;
@@ -391,7 +462,7 @@ export const ParameterProvider = () =>
             //    prove a no-op" and we overwrite.
             const meta = yield* describeByName(name).pipe(Effect.orElseSucceed(() => undefined));
             const drift =
-              toPlainValue(observed.Value) !== desiredValue ||
+              !sameValue(observed.Value, news.value) ||
               (observed.Type ?? "String") !== desiredType ||
               (news.description !== undefined && meta?.Description !== news.description) ||
               (news.allowedPattern !== undefined && meta?.AllowedPattern !== news.allowedPattern) ||
@@ -466,6 +537,15 @@ export const ParameterProvider = () =>
             type: desiredType,
             version: version ?? 1,
             keyArn,
+            // Either already observed equal, or just written by the put
+            // above (DescribeParameters lags writes, so it is not re-read).
+            configuration: {
+              description: news.description,
+              tier: news.tier,
+              allowedPattern: news.allowedPattern,
+              dataType: news.dataType,
+              tags: desiredTags,
+            },
           };
         }),
 

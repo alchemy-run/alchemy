@@ -6,7 +6,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { redactTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 import { readRolesAnywhereTags, syncRolesAnywhereTags, toWireTags } from "./internal.ts";
 
@@ -36,7 +38,7 @@ export interface CrlProps {
   /**
    * User-defined tags for the CRL.
    */
-  tags?: Record<string, string>;
+  tags?: Record<string, Redacted.Redacted<string>>;
 }
 
 export interface Crl extends Resource<
@@ -65,8 +67,18 @@ export interface Crl extends Resource<
     enabled: boolean;
   },
   never,
-  Providers
+  Providers,
+  CrlLookup
 > {}
+
+/**
+ * Props for {@link Crl.lookup}: find a crl this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface CrlLookup {
+  /** The id of the existing crl. */
+  crlId: string;
+}
 
 /**
  * An IAM Roles Anywhere certificate revocation list (CRL). A CRL is a
@@ -92,6 +104,16 @@ export interface Crl extends Resource<
  *   crlData: NEXT_CRL_PEM, // re-deploy with the CA's latest CRL
  *   trustAnchorArn: anchor.trustAnchorArn,
  * });
+ * ```
+ *
+ * ### Looking up an existing crl
+ * `Crl.lookup` references a crl Alchemy doesn't manage (created in the
+ * console or by another stack), found by `crlId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing crl
+ * ```typescript
+ * const existing = AWS.RolesAnywhere.Crl.lookup({ crlId: "..." });
  * ```
  *
  * @resource
@@ -128,7 +150,7 @@ export const CrlProvider = () =>
       const getById = (crlId: string) =>
         rolesanywhere.getCrl({ crlId }).pipe(
           Effect.map((r) => r.crl),
-          Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)),
+          Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
         );
 
       return {
@@ -141,6 +163,13 @@ export const CrlProvider = () =>
           if (olds?.trustAnchorArn !== undefined && olds.trustAnchorArn !== news.trustAnchorArn) {
             return { action: "replace" } as const;
           }
+        }),
+
+        lookup: Effect.fn(function* ({ crlId }) {
+          const found = yield* getById(crlId);
+          if (found === undefined) return undefined;
+          const attrs = toAttrs(found);
+          return attrs;
         }),
 
         read: Effect.fn(function* ({ id, olds, output }) {
@@ -156,7 +185,7 @@ export const CrlProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = output?.crlName ?? (yield* createName(id, news));
           const internalTags = yield* createInternalTags(id);
-          const desiredTags = { ...internalTags, ...news.tags };
+          const desiredTags = { ...redactTagValues(internalTags), ...news.tags };
           const desiredEnabled = news.enabled ?? true;
           const desiredPem = news.crlData.trim();
           const encodePem = Effect.sync(() => new TextEncoder().encode(desiredPem));

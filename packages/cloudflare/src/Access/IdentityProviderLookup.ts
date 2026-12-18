@@ -6,7 +6,7 @@ import * as Stream from "effect/Stream";
 import type { IdentityProviderAttributes, IdentityProviderType } from "./IdentityProvider.ts";
 
 // Shared observation scaffolding for the IdentityProvider resource provider
-// and the GetIdentityProvider data source. NOT exported from `index.ts`.
+// (its read, reconcile and lookup). NOT exported from `index.ts`.
 
 export interface ObservedIdp {
   readonly id?: string | null;
@@ -17,7 +17,7 @@ export interface ObservedIdp {
     readonly identityUpdateBehavior?: string | null;
     readonly scimBaseUrl?: string | null;
     readonly seatDeprovision?: boolean | null;
-    readonly secret?: string | null;
+    readonly secret?: Redacted.Redacted<string> | null;
     readonly userDeprovision?: boolean | null;
   } | null;
 }
@@ -40,11 +40,15 @@ export const isSingletonType = (
  */
 export const getIdp = (zoneId: string | undefined, accountId: string, identityProviderId: string) =>
   (zoneId !== undefined
-    ? zeroTrust.getIdentityProviderForZone({ zoneId, identityProviderId })
-    : zeroTrust.getIdentityProviderForAccount({ accountId, identityProviderId })
+    ? zeroTrust.getAccessIdentityProviderForZone({ zoneId, identityProviderId })
+    : zeroTrust.getAccessIdentityProviderForAccount({ accountId, identityProviderId })
   ).pipe(
-    Effect.map((idp): ObservedIdp | undefined => idp as ObservedIdp),
-    Effect.catchTag("AccessIdentityProviderNotFound", () => Effect.succeed(undefined)),
+    Effect.map(
+      (
+        idp: zeroTrust.IdentityProviders | zeroTrust.IdentityProvidersOutput,
+      ): ObservedIdp | undefined => idp as ObservedIdp,
+    ),
+    Effect.catchTag("AccessIdentityProviderNotFound", () => Effect.undefined),
   );
 
 /**
@@ -55,10 +59,17 @@ export const findFirst = (
   accountId: string,
   predicate: (idp: { name: string; type: string }) => boolean,
 ) =>
-  (zoneId !== undefined
-    ? zeroTrust.listIdentityProvidersForZone.items({ zoneId })
-    : zeroTrust.listIdentityProvidersForAccount.items({ accountId })
-  ).pipe(
+  zoneId !== undefined
+    ? firstMatch(zeroTrust.listAccessIdentityProvidersForZone.items({ zoneId }), predicate)
+    : firstMatch(zeroTrust.listAccessIdentityProvidersForAccount.items({ accountId }), predicate);
+
+// The account and zone lists yield different item types; run the scan on
+// each one separately.
+const firstMatch = <A extends { name: string; type: string }, E, R>(
+  idps: Stream.Stream<A, E, R>,
+  predicate: (idp: { name: string; type: string }) => boolean,
+) =>
+  idps.pipe(
     Stream.filter(predicate),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -97,6 +108,6 @@ export const toAttributes = (
   scimBaseUrl: idp.scimConfig?.scimBaseUrl ?? undefined,
   // The SCIM secret is returned once when SCIM is enabled; afterwards the
   // API masks it — carry the prior value forward.
-  scimSecret: idp.scimConfig?.secret ? Redacted.make(idp.scimConfig.secret) : priorSecret,
+  scimSecret: idp.scimConfig?.secret ?? priorSecret,
   scimEnabled: idp.scimConfig?.enabled ?? false,
 });

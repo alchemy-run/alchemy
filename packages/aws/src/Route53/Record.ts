@@ -265,7 +265,7 @@ export interface Record extends Resource<
  * **Example:** Weighted Routing
  * ```typescript
  * const blue = yield* Record("Blue", {
- *   hostedZoneId: zone.id,
+ *   hostedZoneId: zone.hostedZoneId,
  *   name: "api.example.com",
  *   type: "A",
  *   ttl: "60 seconds",
@@ -274,7 +274,7 @@ export interface Record extends Resource<
  *   weight: 90,
  * });
  * const green = yield* Record("Green", {
- *   hostedZoneId: zone.id,
+ *   hostedZoneId: zone.hostedZoneId,
  *   name: "api.example.com",
  *   type: "A",
  *   ttl: "60 seconds",
@@ -287,7 +287,7 @@ export interface Record extends Resource<
  * **Example:** Failover Routing With Health Check
  * ```typescript
  * const primary = yield* Record("Primary", {
- *   hostedZoneId: zone.id,
+ *   hostedZoneId: zone.hostedZoneId,
  *   name: "app.example.com",
  *   type: "A",
  *   ttl: "60 seconds",
@@ -297,7 +297,7 @@ export interface Record extends Resource<
  *   healthCheckId: healthCheck.id,
  * });
  * const secondary = yield* Record("Secondary", {
- *   hostedZoneId: zone.id,
+ *   hostedZoneId: zone.hostedZoneId,
  *   name: "app.example.com",
  *   type: "A",
  *   ttl: "60 seconds",
@@ -310,7 +310,7 @@ export interface Record extends Resource<
  * **Example:** Latency Routing
  * ```typescript
  * const record = yield* Record("UsEast", {
- *   hostedZoneId: zone.id,
+ *   hostedZoneId: zone.hostedZoneId,
  *   name: "api.example.com",
  *   type: "A",
  *   ttl: "60 seconds",
@@ -323,7 +323,7 @@ export interface Record extends Resource<
  * **Example:** Geolocation Routing
  * ```typescript
  * const record = yield* Record("Default", {
- *   hostedZoneId: zone.id,
+ *   hostedZoneId: zone.hostedZoneId,
  *   name: "www.example.com",
  *   type: "A",
  *   ttl: "60 seconds",
@@ -585,7 +585,7 @@ export const RecordProvider = () =>
             StartRecordType: props.type,
             MaxItems: 100,
           })
-          .pipe(Effect.catchTag("NoSuchHostedZone", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("NoSuchHostedZone", () => Effect.undefined));
 
         return (response?.ResourceRecordSets ?? []).find(
           (recordSet) =>

@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -54,7 +55,7 @@ export type WebhookOAuthConfig = {
   /** OAuth client id. */
   clientId?: string;
   /** OAuth client secret. Prefer `secretVersionForClientSecret`. */
-  clientSecret?: string;
+  clientSecret?: Redacted.Redacted<string>;
   /** Secret Manager version holding the client secret. */
   secretVersionForClientSecret?: string;
   /** OAuth scopes. */
@@ -209,7 +210,7 @@ export const AgentsWebhook = Resource<AgentsWebhook>("GCP.Dialogflow.AgentsWebho
 export class AgentsWebhookNotResolved extends Data.TaggedError(
   "GCP.Dialogflow.AgentsWebhookNotResolved",
 )<{
-  name: string;
+  resourceName: string;
 }> {}
 
 const resourceName = (agent: string, webhookId: string) => `${agent}/webhooks/${webhookId}`;
@@ -253,6 +254,29 @@ const genericOf = (
   };
 };
 
+const toApiGeneric = (
+  service: WebhookGenericWebService | undefined,
+): dialogflow.GoogleCloudDialogflowCxV3WebhookGenericWebService | undefined =>
+  service === undefined
+    ? undefined
+    : {
+        ...service,
+        oauthConfig:
+          service.oauthConfig === undefined
+            ? undefined
+            : {
+                ...service.oauthConfig,
+                clientSecret: service.oauthConfig.clientSecret,
+              },
+      };
+
+const toApiDirectory = (
+  config: WebhookServiceDirectoryConfig | undefined,
+): dialogflow.GoogleCloudDialogflowCxV3WebhookServiceDirectoryConfig | undefined =>
+  config === undefined
+    ? undefined
+    : { ...config, genericWebService: toApiGeneric(config.genericWebService) };
+
 const directoryOf = (
   config: dialogflow.GoogleCloudDialogflowCxV3WebhookServiceDirectoryConfig | undefined,
 ): WebhookServiceDirectoryConfig | undefined => {
@@ -287,10 +311,10 @@ const toAttrs = (
 
 const getByName = (name: string) =>
   name.length === 0
-    ? Effect.succeed(undefined)
+    ? Effect.undefined
     : dialogflow
         .getProjectsLocationsAgentsWebhooks({ name })
-        .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 const listAt = (parent: string, project: string) =>
   dialogflow.listProjectsLocationsAgentsWebhooks.pages({ parent, pageSize: 100 }).pipe(
@@ -308,7 +332,7 @@ const findByDisplayName = (parent: string, displayName: string) =>
     Stream.filter((webhook) => webhook.displayName === displayName),
     Stream.runHead,
     Effect.map((option) => (option._tag === "Some" ? option.value : undefined)),
-    Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("NotFound", () => Effect.undefined),
   );
 
 export const AgentsWebhookProvider = () =>
@@ -382,8 +406,8 @@ export const AgentsWebhookProvider = () =>
         displayName,
         timeout: news.timeout,
         disabled,
-        genericWebService: news.genericWebService,
-        serviceDirectory: news.serviceDirectory,
+        genericWebService: toApiGeneric(news.genericWebService),
+        serviceDirectory: toApiDirectory(news.serviceDirectory),
       };
 
       let current = yield* getByName(output?.name ?? name);
@@ -393,16 +417,13 @@ export const AgentsWebhookProvider = () =>
 
       if (current === undefined) {
         const created = yield* dialogflow
-          .createProjectsLocationsAgentsWebhooks({
-            parent: agent,
-            body,
-          })
+          .createProjectsLocationsAgentsWebhooks({ ...body, parent: agent })
           .pipe(Effect.catchTag("Conflict", () => findByDisplayName(agent, displayName)));
         current = created ?? undefined;
       }
 
       if (current === undefined) {
-        return yield* new AgentsWebhookNotResolved({ name });
+        return yield* new AgentsWebhookNotResolved({ resourceName: name });
       }
 
       const currentName = current.name ?? name;
@@ -422,6 +443,7 @@ export const AgentsWebhookProvider = () =>
         directoryChanged
       ) {
         current = yield* dialogflow.patchProjectsLocationsAgentsWebhooks({
+          ...body,
           name: currentName,
           updateMask: updateMaskOf(
             displayChanged ? "display_name" : undefined,
@@ -430,7 +452,6 @@ export const AgentsWebhookProvider = () =>
             genericChanged ? "generic_web_service" : undefined,
             directoryChanged ? "service_directory" : undefined,
           ),
-          body: { ...body, name: currentName },
         });
       }
 

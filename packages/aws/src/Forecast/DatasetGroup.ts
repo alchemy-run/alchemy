@@ -6,10 +6,12 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
-import { readForecastTags, syncForecastTags, toForecastName } from "./internal.ts";
+import { readForecastTags, syncForecastTags, toForecastName, toWireTags } from "./internal.ts";
 
 export interface DatasetGroupProps {
   /**
@@ -31,7 +33,7 @@ export interface DatasetGroupProps {
   /**
    * User-defined tags for the dataset group.
    */
-  tags?: Record<string, string>;
+  tags?: Record<string, Redacted.Redacted<string>>;
 }
 
 export interface DatasetGroup extends Resource<
@@ -48,8 +50,18 @@ export interface DatasetGroup extends Resource<
     status: string;
   },
   never,
-  Providers
+  Providers,
+  DatasetGroupLookup
 > {}
+
+/**
+ * Props for {@link DatasetGroup.lookup}: find a dataset group this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface DatasetGroupLookup {
+  /** The ARN of the existing dataset group. */
+  datasetGroupArn: string;
+}
 
 /**
  * An Amazon Forecast dataset group — a domain-scoped container that groups the
@@ -70,8 +82,18 @@ export interface DatasetGroup extends Resource<
  * const group = yield* Forecast.DatasetGroup("Sales", {
  *   domain: "RETAIL",
  *   datasetArns: [dataset.datasetArn],
- *   tags: { team: "planning" },
+ *   tags: { team: Redacted.make("planning") },
  * });
+ * ```
+ *
+ * ### Looking up an existing dataset group
+ * `DatasetGroup.lookup` references a dataset group Alchemy doesn't manage (created in the
+ * console or by another stack), found by `datasetGroupArn`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing dataset group
+ * ```typescript
+ * const existing = AWS.Forecast.DatasetGroup.lookup({ datasetGroupArn: "..." });
  * ```
  *
  * @resource
@@ -97,7 +119,7 @@ export const DatasetGroupProvider = () =>
       const describe = Effect.fn(function* (datasetGroupArn: string) {
         return yield* forecast
           .describeDatasetGroup({ DatasetGroupArn: datasetGroupArn })
-          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
       });
 
       const toAttrs = (group: forecast.DescribeDatasetGroupResponse) => ({
@@ -119,6 +141,13 @@ export const DatasetGroupProvider = () =>
           }
         }),
 
+        lookup: Effect.fn(function* ({ datasetGroupArn }) {
+          const group = yield* describe(datasetGroupArn);
+          if (group === undefined) return undefined;
+          const attrs = toAttrs(group);
+          return attrs;
+        }),
+
         read: Effect.fn(function* ({ id, output }) {
           if (!output?.datasetGroupArn) return undefined;
           const group = yield* describe(output.datasetGroupArn);
@@ -131,7 +160,7 @@ export const DatasetGroupProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* createName(id, news);
           const internalTags = yield* createInternalTags(id);
-          const desiredTags = { ...internalTags, ...news.tags };
+          const desiredTags = { ...redactTagValues(internalTags), ...news.tags };
           const desiredArns = news.datasetArns ?? [];
 
           // 1. Observe — cloud state is authoritative; output is an ARN cache.
@@ -146,10 +175,7 @@ export const DatasetGroupProvider = () =>
               DatasetGroupName: name,
               Domain: news.domain,
               DatasetArns: desiredArns,
-              Tags: Object.entries(desiredTags).map(([Key, Value]) => ({
-                Key,
-                Value,
-              })),
+              Tags: toWireTags(desiredTags),
             });
             group = yield* describe(created.DatasetGroupArn!);
           } else {

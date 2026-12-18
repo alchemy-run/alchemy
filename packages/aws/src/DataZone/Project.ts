@@ -3,9 +3,10 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { unredact } from "./internal.ts";
 
 export interface ProjectProps {
   /**
@@ -18,11 +19,11 @@ export interface ProjectProps {
    * generated from the app, stage, and logical ID. The name is mutable — it
    * converges via `UpdateProject` without replacement.
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /**
    * A description of the project.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * Glossary term identifiers to attach to the project.
    */
@@ -38,15 +39,36 @@ export interface Project extends Resource<
     /** The identifier of the domain the project lives in. */
     domainId: string;
     /** The name of the project. */
-    name: string;
+    name: Redacted.Redacted<string>;
     /** The status of the project (`ACTIVE` once settled). */
     projectStatus: string | undefined;
     /** The identifier of the domain unit the project belongs to. */
     domainUnitId: string | undefined;
     /** The DataZone user who created the project. */
     createdBy: string;
-  }
+  },
+  never,
+  undefined,
+  ProjectLookup
 > {}
+
+/**
+ * Props for {@link Project.lookup}: find a project this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export type ProjectLookup =
+  | {
+      /** The domain the project belongs to. */
+      domainId: string;
+      /** The id of the existing project. */
+      projectId: string;
+    }
+  | {
+      /** The domain the project belongs to. */
+      domainId: string;
+      /** The name of the existing project. */
+      name: Redacted.Redacted<string>;
+    };
 
 /**
  * An Amazon DataZone project — the collaboration space within a domain where
@@ -65,7 +87,7 @@ export interface Project extends Resource<
  *
  * const project = yield* DataZone.Project("analytics", {
  *   domainId: domain.domainId,
- *   description: "Analytics team project",
+ *   description: Redacted.make("Analytics team project"),
  * });
  * ```
  *
@@ -73,9 +95,19 @@ export interface Project extends Resource<
  * ```typescript
  * const project = yield* DataZone.Project("analytics", {
  *   domainId: domain.domainId,
- *   name: "analytics-team",
+ *   name: Redacted.make("analytics-team"),
  *   glossaryTerms: [term.id],
  * });
+ * ```
+ *
+ * ### Looking up an existing project
+ * `Project.lookup` references a project Alchemy doesn't manage (created in the
+ * console or by another stack), found by `domainId` with `projectId` or `name`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing project
+ * ```typescript
+ * const sales = AWS.DataZone.Project.lookup({ domainId, name: Redacted.make("sales") });
  * ```
  *
  * @resource
@@ -105,7 +137,7 @@ export const ProjectProvider = () =>
     Project,
     Effect.gen(function* () {
       const createName = Effect.fn(function* (id: string, props: ProjectProps) {
-        return props.name ?? (yield* createPhysicalName({ id, maxLength: 64 }));
+        return props.name ?? Redacted.make(yield* createPhysicalName({ id, maxLength: 64 }));
       });
 
       // A deleted project — or a project inside a deleted domain — is
@@ -117,21 +149,21 @@ export const ProjectProvider = () =>
           .getProject({ domainIdentifier: domainId, identifier: projectId })
           .pipe(
             Effect.catchTags({
-              ResourceNotFoundException: () => Effect.succeed(undefined),
-              AccessDeniedException: () => Effect.succeed(undefined),
+              ResourceNotFoundException: () => Effect.undefined,
+              AccessDeniedException: () => Effect.undefined,
             }),
           );
       });
 
-      const findByName = Effect.fn(function* (domainId: string, name: string) {
+      const findByName = Effect.fn(function* (domainId: string, name: Redacted.Redacted<string>) {
         const found = yield* datazone.listProjects({ domainIdentifier: domainId, name }).pipe(
           Effect.catchTags({
-            ResourceNotFoundException: () => Effect.succeed(undefined),
-            AccessDeniedException: () => Effect.succeed(undefined),
+            ResourceNotFoundException: () => Effect.undefined,
+            AccessDeniedException: () => Effect.undefined,
           }),
         );
         const summary = (found?.items ?? []).find(
-          (s) => unredact(s.name) === name && s.projectStatus !== "DELETING",
+          (s) => sameValue(s.name, name) && s.projectStatus !== "DELETING",
         );
         return summary?.id;
       });
@@ -166,7 +198,7 @@ export const ProjectProvider = () =>
       const toAttributes = (project: datazone.GetProjectOutput | datazone.CreateProjectOutput) => ({
         projectId: project.id,
         domainId: project.domainId,
-        name: unredact(project.name),
+        name: project.name,
         projectStatus: project.projectStatus,
         domainUnitId: project.domainUnitId,
         createdBy: project.createdBy,
@@ -179,6 +211,14 @@ export const ProjectProvider = () =>
         // account-level enumeration without a domain identifier.
         list: () => Effect.succeed([]),
 
+        lookup: Effect.fn(function* (props) {
+          const projectId =
+            "projectId" in props ? props.projectId : yield* findByName(props.domainId, props.name);
+          if (projectId === undefined) return undefined;
+          const project = yield* getProjectOrUndefined(props.domainId, projectId);
+          if (project === undefined || project.projectStatus === "DELETING") return undefined;
+          return toAttributes(project);
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const domainId = output?.domainId ?? olds?.domainId;
           if (domainId === undefined) return undefined;
@@ -237,9 +277,8 @@ export const ProjectProvider = () =>
             const observedTerms = project.glossaryTerms ?? [];
             const desiredTerms = news.glossaryTerms ?? [];
             const drifted =
-              unredact(project.name) !== name ||
-              (project.description === undefined ? undefined : unredact(project.description)) !==
-                (news.description ?? undefined) ||
+              !sameValue(project.name, name) ||
+              !sameValue(project.description, news.description) ||
               observedTerms.length !== desiredTerms.length ||
               desiredTerms.some((t) => !observedTerms.includes(t));
             if (drifted) {

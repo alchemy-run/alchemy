@@ -38,7 +38,7 @@ export class D1ImportError extends Data.TaggedError("D1ImportError")<{
  */
 export const importD1Database = Effect.fn(function* (options: ImportDatabaseOptions) {
   const { accountId, databaseId } = options;
-  const importDb = yield* d1.importDatabase;
+  const importDb = yield* d1.importD1;
   const client = yield* HttpClient.HttpClient;
   const etag = yield* md5(options.sqlData);
 
@@ -46,37 +46,36 @@ export const importD1Database = Effect.fn(function* (options: ImportDatabaseOpti
 
   const sqlData = options.sqlData;
   const uploadUrl = init.uploadUrl;
-  const firstPoll = uploadUrl
-    ? yield* Effect.gen(function* () {
-        const bytes =
-          typeof sqlData === "string"
-            ? yield* Effect.sync(() => new TextEncoder().encode(sqlData))
-            : sqlData;
-        const putRes = yield* client.execute(
-          HttpClientRequest.put(uploadUrl).pipe(
-            HttpClientRequest.bodyUint8Array(bytes, "application/sql"),
-          ),
-        );
-        if (putRes.status < 200 || putRes.status >= 300) {
-          const text = yield* putRes.text.pipe(Effect.orElseSucceed(() => ""));
-          return yield* new D1ImportError({
-            databaseId,
-            message: `Failed to upload SQL file to D1 (${putRes.status}): ${text}`,
-          });
-        }
-        return yield* importDb({
-          accountId,
-          databaseId,
-          action: "ingest",
-          etag,
-          filename: init.filename ?? undefined,
-        });
-      })
-    : init;
+  let firstPoll = init;
+  if (uploadUrl) {
+    const bytes =
+      typeof sqlData === "string"
+        ? yield* Effect.sync(() => new TextEncoder().encode(sqlData))
+        : sqlData;
+    const putRes = yield* client.execute(
+      HttpClientRequest.put(uploadUrl).pipe(
+        HttpClientRequest.bodyUint8Array(bytes, "application/sql"),
+      ),
+    );
+    if (putRes.status < 200 || putRes.status >= 300) {
+      const text = yield* putRes.text.pipe(Effect.orElseSucceed(() => ""));
+      return yield* new D1ImportError({
+        databaseId,
+        message: `Failed to upload SQL file to D1 (${putRes.status}): ${text}`,
+      });
+    }
+    firstPoll = yield* importDb({
+      accountId,
+      databaseId,
+      action: "ingest",
+      etag,
+      filename: init.filename ?? undefined,
+    });
+  }
 
   const poll = (
-    response: d1.ImportDatabaseResponse,
-  ): Effect.Effect<ImportDatabaseResult, d1.ImportDatabaseError | D1ImportError> =>
+    response: d1.ImportD1Response,
+  ): Effect.Effect<ImportDatabaseResult, d1.ImportD1Error | D1ImportError> =>
     Effect.gen(function* () {
       if (response.status === "complete") {
         return {

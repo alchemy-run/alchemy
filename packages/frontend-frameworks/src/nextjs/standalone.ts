@@ -20,6 +20,7 @@
  */
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -27,6 +28,7 @@ import type { PlatformError } from "effect/PlatformError";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
+import { logChildOutput } from "../core/ChildOutput.ts";
 import * as FrameworkCore from "../core/index.ts";
 
 const fail = (message: string) => (cause: unknown) =>
@@ -97,16 +99,24 @@ const run = (cmd: string, args: ReadonlyArray<string>, cwd: string, env: Record<
         stdout: "pipe",
         stderr: "pipe",
         env,
+        extendEnv: true,
       }).pipe(Effect.mapError(fail(`Failed to spawn ${cmd} (is it on PATH?)`)));
+      // Build output becomes log records, so the process that renders logs
+      // shows it and in-process capture (a test runner's log file) sees it.
       const forward = (
         stream: Stream.Stream<Uint8Array, PlatformError>,
-        dest: NodeJS.WriteStream,
-      ) => Stream.runForEach(stream, (chunk) => Effect.sync(() => dest.write(chunk)));
+        name: "stdout" | "stderr",
+      ) =>
+        stream.pipe(
+          Stream.decodeText,
+          Stream.splitLines,
+          Stream.runForEach((line) => logChildOutput(line, name)),
+        );
       const { exitCode } = yield* Effect.all(
         {
           exitCode: child.exitCode,
-          stdout: forward(child.stdout, process.stdout),
-          stderr: forward(child.stderr, process.stderr),
+          stdout: forward(child.stdout, "stdout"),
+          stderr: forward(child.stderr, "stderr"),
         },
         { concurrency: "unbounded" },
       ).pipe(Effect.mapError(fail(`Failed reading the output of ${cmd} ${args.join(" ")}`)));
@@ -155,14 +165,13 @@ export const buildStandalone = Effect.fn(function* (options: {
   const { root } = options;
 
   const env = yield* Effect.sync(() => ({
-    ...(process.env as Record<string, string>),
     ...options.env,
     NODE_ENV: "production",
     // Next's switch for `output: "standalone"` when the config sets none.
     NEXT_PRIVATE_STANDALONE: "true",
   }));
   yield* run("node", [options.cli, "build"], root, env);
-  const buildTime = yield* Effect.sync(() => Date.now());
+  const buildTime = yield* Clock.currentTimeMillis;
 
   const nextDir = path.join(root, ".next");
   const serverFilesPath = path.join(nextDir, "required-server-files.json");

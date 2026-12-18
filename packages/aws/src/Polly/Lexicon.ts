@@ -3,11 +3,19 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
+
+export class LexiconNotReady extends Data.TaggedError("LexiconNotReady")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 export interface LexiconProps {
   /**
@@ -20,7 +28,7 @@ export interface LexiconProps {
    * The lexicon content, a W3C Pronunciation Lexicon Specification (PLS)
    * XML document. Updatable in place — `PutLexicon` is a true upsert.
    */
-  content: string;
+  content: Redacted.Redacted<string>;
 }
 
 export interface Lexicon extends Resource<
@@ -50,8 +58,18 @@ export interface Lexicon extends Resource<
     lexemesCount: number | undefined;
   },
   never,
-  Providers
+  Providers,
+  LexiconLookup
 > {}
+
+/**
+ * Props for {@link Lexicon.lookup}: find a lexicon this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface LexiconLookup {
+  /** The lexicon name of the existing lexicon. */
+  lexiconName: string;
+}
 
 /**
  * An Amazon Polly pronunciation lexicon — a W3C PLS document stored in a
@@ -64,11 +82,11 @@ export interface Lexicon extends Resource<
  * ```typescript
  * const lexicon = yield* AWS.Polly.Lexicon("Acronyms", {
  *   lexiconName: "acronyms",
- *   content: `<?xml version="1.0" encoding="UTF-8"?>
+ *   content: Redacted.make(`<?xml version="1.0" encoding="UTF-8"?>
  * <lexicon version="1.0" xmlns="http://www.w3.org/2005/01/pronunciation-lexicon"
  *          alphabet="ipa" xml:lang="en-US">
  *   <lexeme><grapheme>W3C</grapheme><alias>World Wide Web Consortium</alias></lexeme>
- * </lexicon>`,
+ * </lexicon>`),
  * });
  * ```
  *
@@ -83,22 +101,19 @@ export interface Lexicon extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing lexicon
+ * `Lexicon.lookup` references a lexicon Alchemy doesn't manage (created in the
+ * console or by another stack), found by `lexiconName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing lexicon
+ * ```typescript
+ * const existing = AWS.Polly.Lexicon.lookup({ lexiconName: "my-lexicon" });
+ * ```
+ *
  * @resource
  */
 export const Lexicon = Resource<Lexicon>("AWS.Polly.Lexicon");
-
-/**
- * Unwrap the lexicon `Content` (distilled types it as a `SensitiveString`,
- * which decodes to `Redacted`) to its plain PLS XML string.
- */
-const contentOf = (lexicon: polly.Lexicon | undefined): string | undefined => {
-  const content = lexicon?.Content;
-  return content === undefined
-    ? undefined
-    : Redacted.isRedacted(content)
-      ? Redacted.value(content)
-      : content;
-};
 
 const toAttributes = (
   name: string,
@@ -149,21 +164,21 @@ export const LexiconProvider = () =>
       const lexiconArn = (name: string) =>
         Effect.gen(function* () {
           const { accountId, region } = yield* AWSEnvironment.current;
-          return `arn:aws:polly:${region}:${accountId}:lexicon/${name}`;
+          return `arn:${partitionOf(region)}:polly:${region}:${accountId}:lexicon/${name}`;
         });
 
       const getOne = (name: string) =>
         retryTransient(polly.getLexicon({ Name: name })).pipe(
-          Effect.catchTag("LexiconNotFoundException", () => Effect.succeed(undefined)),
+          Effect.catchTag("LexiconNotFoundException", () => Effect.undefined),
         );
 
-      const waitForContent = (name: string, desired: string) =>
+      const waitForContent = (name: string, desired: Redacted.Redacted<string>) =>
         Effect.gen(function* () {
           let found: polly.GetLexiconOutput | undefined;
           let consecutiveMatches = 0;
           for (let attempt = 0; attempt < 20; attempt++) {
             found = yield* getOne(name);
-            if (contentOf(found?.Lexicon) === desired) {
+            if (sameValue(found?.Lexicon?.Content, desired)) {
               // Polly can transiently return a response whose Lexicon payload
               // is absent immediately after PutLexicon. Require two stable
               // reads before exposing the updated resource to dependants.
@@ -174,9 +189,9 @@ export const LexiconProvider = () =>
             }
             yield* Effect.sleep("500 millis");
           }
-          return yield* Effect.fail(
-            new Error(`Polly lexicon '${name}' did not converge to the desired content`),
-          );
+          return yield* new LexiconNotReady({
+            message: `Polly lexicon '${name}' did not converge to the desired content`,
+          });
         });
 
       const waitUntilGone = (name: string) =>
@@ -192,21 +207,34 @@ export const LexiconProvider = () =>
             }
             yield* Effect.sleep("500 millis");
           }
-          return yield* Effect.fail(
-            new Error(`Polly lexicon '${name}' is still observable after deletion`),
-          );
+          return yield* new LexiconNotReady({
+            message: `Polly lexicon '${name}' is still observable after deletion`,
+          });
         });
 
       return {
         stables: ["lexiconName", "lexiconArn"],
         diff: Effect.fn(function* ({ id, olds, news }) {
           if (!isResolved(news)) return;
-          if ((yield* toName(id, olds ?? { content: "" })) !== (yield* toName(id, news))) {
+          if (
+            (yield* toName(id, olds ?? { content: Redacted.make("") })) !==
+            (yield* toName(id, news))
+          ) {
             return { action: "replace" } as const;
           }
         }),
+        lookup: Effect.fn(function* ({ lexiconName: name }) {
+          const found = yield* getOne(name);
+          if (!found) return undefined;
+          return toAttributes(
+            name,
+            found.LexiconAttributes?.LexiconArn ?? (yield* lexiconArn(name)),
+            found.LexiconAttributes,
+          );
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
-          const name = output?.lexiconName ?? (yield* toName(id, olds ?? { content: "" }));
+          const name =
+            output?.lexiconName ?? (yield* toName(id, olds ?? { content: Redacted.make("") }));
           const found = yield* getOne(name);
           if (!found) return undefined;
           return toAttributes(
@@ -273,7 +301,7 @@ export const LexiconProvider = () =>
           // Ensure + sync in one step: PutLexicon is a true upsert, so a
           // single call converges both the missing and the content-drift
           // cases. Skip the API entirely when the observed content matches.
-          if (contentOf(observed?.Lexicon) !== news.content) {
+          if (!sameValue(observed?.Lexicon?.Content, news.content)) {
             yield* retryTransient(polly.putLexicon({ Name: name, Content: news.content }));
           }
 

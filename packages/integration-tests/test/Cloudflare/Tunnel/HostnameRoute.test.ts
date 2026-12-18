@@ -2,11 +2,12 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as network from "@distilled.cloud/cloudflare/network";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -17,13 +18,13 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // cases run CONCURRENTLY, so each owns a DISTINCT hostname (and tunnel):
 // sharing one hostname makes the two deploys race to route it to their own
 // tunnel and the loser fails with `HostnameRouteAlreadyRouted`.
-const HOSTNAME = "alchemy-test-hr.alchemy-test-2.us";
-const LIST_HOSTNAME = "alchemy-test-hr-list.alchemy-test-2.us";
+const HOSTNAME = `${testName("alchemy-test-hr")}.alchemy-test-2.us`;
+const LIST_HOSTNAME = `${testName("alchemy-test-hr-list")}.alchemy-test-2.us`;
 
 // Read a hostname route out-of-band, mapping "gone" (404 or a tombstoned
 // deletedAt) to undefined.
 const getLiveRoute = (accountId: string, hostnameRouteId: string) =>
-  zeroTrust.getNetworkHostnameRoute({ accountId, hostnameRouteId }).pipe(
+  network.getRouteHostname({ accountId, hostnameRouteId }).pipe(
     Effect.map((r) => (r.deletedAt != null ? undefined : r)),
     Effect.catchTag("HostnameRouteNotFound", () => Effect.succeed(undefined)),
   );
@@ -35,7 +36,7 @@ const getLiveRoute = (accountId: string, hostnameRouteId: string) =>
 // the next create fails with `HostnameRouteAlreadyRouted`. Sweeping by hostname
 // makes the suite self-healing and leaves no dangling routes behind.
 const cleanupRoutesByHostname = (accountId: string, hostname: string) =>
-  zeroTrust.listNetworkHostnameRoutes({ accountId }).pipe(
+  network.listRouteHostname({ accountId }).pipe(
     Effect.map((list) =>
       (list.result ?? []).filter(
         (r) => r.hostname === hostname && r.id != null && r.deletedAt == null,
@@ -43,8 +44,8 @@ const cleanupRoutesByHostname = (accountId: string, hostname: string) =>
     ),
     Effect.flatMap((routes) =>
       Effect.forEach(routes, (r) =>
-        zeroTrust
-          .deleteNetworkHostnameRoute({ accountId, hostnameRouteId: r.id! })
+        network
+          .deleteRouteHostname({ accountId, hostnameRouteId: r.id! })
           .pipe(Effect.catchTag("HostnameRouteNotFound", () => Effect.void)),
       ),
     ),

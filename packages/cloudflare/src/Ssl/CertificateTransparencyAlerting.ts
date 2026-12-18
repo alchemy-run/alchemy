@@ -1,4 +1,4 @@
-import * as zones from "@distilled.cloud/cloudflare/zones";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -98,12 +98,10 @@ export const isCertificateTransparencyAlerting = (
   Predicate.hasProperty(value, "Type") && value.Type === TypeId;
 
 const observe = (zoneId: string) =>
-  zones
-    .getCtAlerting({ zoneId })
-    .pipe(Effect.catchTag("InvalidRoute", () => Effect.succeed(undefined)));
+  ssl.getCtAlerting({ zoneId }).pipe(Effect.catchTag("InvalidRoute", () => Effect.undefined));
 
 const recipients = (
-  observed: zones.GetCtAlertingResponse | zones.PatchCtAlertingResponse,
+  observed: ssl.GetCtAlertingResponse | ssl.UpdateCtAlertingResponse,
 ): string[] => [...(observed.emails ?? [])];
 
 const sameRecipients = (a: readonly string[], b: readonly string[]) => {
@@ -170,7 +168,7 @@ export const CertificateTransparencyAlertingProvider = () =>
     reconcile: Effect.fn(function* ({ news, output }) {
       const zoneId = news.zoneId as string;
       const enabled = news.enabled ?? true;
-      const observed = yield* zones.getCtAlerting({ zoneId });
+      const observed = yield* ssl.getCtAlerting({ zoneId });
       const emails = recipients(observed);
       const initialEnabled = output?.initialEnabled ?? observed.enabled;
       const initialEmails = output?.initialEmails ?? emails;
@@ -187,7 +185,7 @@ export const CertificateTransparencyAlertingProvider = () =>
           initialEmails,
         };
       }
-      const patched = yield* zones.patchCtAlerting({
+      const patched = yield* ssl.updateCtAlerting({
         zoneId,
         enabled,
         ...(news.emails === undefined ? {} : { emails: news.emails }),
@@ -212,8 +210,8 @@ export const CertificateTransparencyAlertingProvider = () =>
       ) {
         return;
       }
-      yield* zones
-        .patchCtAlerting({
+      yield* ssl
+        .updateCtAlerting({
           zoneId,
           enabled: initialEnabled,
           ...(managedEmails ? { emails: initialEmails } : {}),

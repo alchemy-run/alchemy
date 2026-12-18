@@ -6,6 +6,7 @@ import * as lf from "@distilled.cloud/aws/lakeformation";
 import * as sts from "@distilled.cloud/aws/sts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { driftOf, repairDrift, waitForDrift } from "../drift.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -55,6 +56,9 @@ const trustPolicy: AWS.IAM.PolicyDocument = {
 // All three tests mutate the account-level DataLakeSettings singleton
 // (adding the caller / a scratch role as admin) — run them sequentially so
 // concurrent read-modify-write cycles cannot clobber each other.
+// The Bindings suite adds its function's role to the same settings, so every
+// case also holds the label that suite's deploy and destroy take.
+const SETTINGS_LOCK = "aws:lakeformation-data-lake-settings";
 describe.sequential(
   "LakeFormation",
   { tags: ["provider:aws", "provider:aws:iam", "provider:aws:lakeformation", "live"] },
@@ -97,7 +101,43 @@ describe.sequential(
             expect(afterAdmins).toContain(admin);
           }
         }),
-      { timeout: 180_000 },
+      { timeout: 180_000, exclusive: SETTINGS_LOCK },
+    );
+
+    // #2688: `read` must observe the live value of each managed setting,
+    // not carry the captured ones forward.
+    test.provider(
+      "DataLakeSettings drift detects and repairs an out-of-band managed setting",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          yield* stack.deploy(
+            AWS.LakeFormation.DataLakeSettings("DriftSettings", {
+              authorizedSessionTagValueList: ["alchemy-drift-declared"],
+            }),
+          );
+          expect((yield* driftOf(stack, "DriftSettings"))?.action).toBe("unchanged");
+
+          const current = (yield* lf.getDataLakeSettings({})).DataLakeSettings ?? {};
+          yield* lf.putDataLakeSettings({
+            DataLakeSettings: {
+              ...current,
+              AuthorizedSessionTagValueList: ["alchemy-drift-out-of-band"],
+            },
+          });
+          expect(
+            (yield* waitForDrift(stack, "DriftSettings", "drifted"))?.attr?.managedSettings
+              ?.authorizedSessionTagValueList,
+          ).toEqual(["alchemy-drift-out-of-band"]);
+
+          yield* repairDrift(stack);
+          expect((yield* driftOf(stack, "DriftSettings"))?.action).toBe("unchanged");
+          const restored = (yield* lf.getDataLakeSettings({})).DataLakeSettings ?? {};
+          expect(restored.AuthorizedSessionTagValueList).toEqual(["alchemy-drift-declared"]);
+
+          yield* stack.destroy();
+        }),
+      { timeout: 180_000, exclusive: SETTINGS_LOCK },
     );
 
     test.provider(
@@ -188,7 +228,7 @@ describe.sequential(
 
           yield* stack.destroy();
         }),
-      { tags: ["provider:aws:glue"], timeout: 240_000 },
+      { tags: ["provider:aws:glue"], timeout: 240_000, exclusive: SETTINGS_LOCK },
     );
 
     test.provider(
@@ -281,7 +321,7 @@ describe.sequential(
 
           yield* stack.destroy();
         }),
-      { tags: ["provider:aws:glue"], timeout: 240_000 },
+      { tags: ["provider:aws:glue"], timeout: 240_000, exclusive: SETTINGS_LOCK },
     );
 
     test.provider(
@@ -412,7 +452,7 @@ describe.sequential(
 
           yield* stack.destroy();
         }),
-      { tags: ["provider:aws:glue"], timeout: 240_000 },
+      { tags: ["provider:aws:glue"], timeout: 240_000, exclusive: SETTINGS_LOCK },
     );
   },
 );

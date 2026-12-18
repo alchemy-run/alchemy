@@ -398,7 +398,7 @@ export const OrganizationProvider = () =>
       // back to update.
       if (!observed) {
         const { customPages: _, ...createSettings } = settings;
-        yield* zeroTrust.createOrganizationForAccount({ accountId, ...createSettings }).pipe(
+        yield* zeroTrust.createAccessOrganizationForAccount({ accountId, ...createSettings }).pipe(
           Effect.catchTag("OrganizationAlreadyExists", () =>
             Effect.gen(function* () {
               const existing = yield* observe();
@@ -411,7 +411,10 @@ export const OrganizationProvider = () =>
 
       // Sync — always push the full desired state so any drift converges
       // in one call. Cheap and idempotent.
-      const updated = yield* zeroTrust.updateOrganizationForAccount({ accountId, ...settings });
+      const updated = yield* zeroTrust.updateAccessOrganizationForAccount({
+        accountId,
+        ...settings,
+      });
 
       return toAttrs(accountId, updated, news.authDomain, desiredName);
     }),
@@ -456,7 +459,7 @@ export const OrganizationProvider = () =>
 const observe = Effect.fn(function* () {
   const { accountId } = yield* yield* CloudflareEnvironment;
 
-  return yield* zeroTrust.listOrganizationsForAccount({ accountId }).pipe(
+  return yield* zeroTrust.getAccessOrganizationForAccount({ accountId }).pipe(
     Effect.map((org) => {
       // listOrganizationsForAccount returns a single object (the
       // singleton org) under `result`; an account that has not yet
@@ -465,9 +468,7 @@ const observe = Effect.fn(function* () {
       const typed = org;
       return typed && typed.authDomain ? typed : undefined;
     }),
-    Effect.catchTag("OrganizationNotFound", () =>
-      Effect.succeed<zeroTrust.ListOrganizationsResponse | undefined>(undefined),
-    ),
+    Effect.catchTag("OrganizationNotFound", () => Effect.undefined),
   );
 });
 
@@ -480,7 +481,7 @@ const observe = Effect.fn(function* () {
 const settingsBody = (
   news: OrganizationProps,
   name: string,
-  observed: zeroTrust.ListOrganizationsResponse | undefined,
+  observed: zeroTrust.GetAccessOrganizationForAccountResponse | undefined,
 ) =>
   stripUndefinedFields({
     authDomain: news.authDomain,
@@ -513,7 +514,7 @@ const settingsBody = (
  * threshold are sent back with `enabled: false`.
  */
 const disabledServiceTokenInactivity = (
-  observed: zeroTrust.ListOrganizationsResponse["serviceTokenInactivity"],
+  observed: zeroTrust.ServiceTokenInactivity | null | undefined,
 ): Organization.ServiceTokenInactivity | undefined =>
   observed?.enabled && observed.action && observed.inactivityThresholdDays != null
     ? {
@@ -532,7 +533,7 @@ const observedSetting = <T>(value: object | null | undefined): T | undefined =>
 
 const toAttrs = (
   accountId: string,
-  org: zeroTrust.ListOrganizationsResponse,
+  org: zeroTrust.GetAccessOrganizationForAccountResponse,
   fallbackAuthDomain: string,
   fallbackName: string,
 ) => ({

@@ -1,6 +1,6 @@
 ---
 title: React Router
-description: Deploy React Router v7 framework apps to Prisma Compute with Prisma.Website.ReactRouter — SSR on Bun and native Vite dev locally.
+description: Deploy React Router v8 framework apps to Prisma Compute with Prisma.Website.ReactRouter — SSR on Bun and native Vite dev locally.
 sidebar:
   order: 7
 ---
@@ -10,7 +10,7 @@ import PackageManagers from "../../../../components/PackageManagers.astro";
 export const devDeps = "@alchemy.run/frontend-frameworks @vercel/nft";
 
 `Prisma.Website.ReactRouter` builds [React Router](https://reactrouter.com)
-v7 in framework mode through your project's Vite pipeline. The shared
+v8 in framework mode through your project's Vite pipeline. The shared
 Node target wraps the server manifest with `createRequestHandler` and
 serves client assets first. The output runs on **Bun in Prisma Compute**
 from a `tar.gz` upload, without a Docker image or registry.
@@ -146,7 +146,7 @@ uses the same runtime environment.
 
 ## Local dev
 
-`bun alchemy dev` runs React Router's Vite dev server with HMR; the
+`alchemy dev` runs React Router's Vite dev server with HMR; the
 Website creates no Prisma resources. Opt into live deployment during dev:
 
 ```typescript
@@ -163,9 +163,7 @@ const site = yield* Prisma.Website.ReactRouter("Web", {
 });
 ```
 
-`Prisma.CustomDomain` requires the app to be on the current default
-branch. Configure returned DNS records yourself and verify status before
-cutover; see [Custom domains](/prisma/frontend/websites#custom-domains).
+`domain` saves the hostname as a `Prisma.RoutingUrl`, with a `Prisma.DomainOwnership` that proves your workspace owns it, and makes `site.url` the HTTPS hostname. The deploy does not wait for the hostname to serve: `site.domain.status` is `pending` until the records in `site.domain.records` are published. Pass `dns` to publish them in the same deploy. See [Custom domains](/prisma/frontend/websites#custom-domains).
 
 ## Where next
 

@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { unwrapRedactedString } from "./common.ts";
 
 export interface LoginProfileProps {
   /**
@@ -16,7 +15,7 @@ export interface LoginProfileProps {
   /**
    * Console password. AWS never returns this value after create/update.
    */
-  password: Redacted.Redacted<string> | string;
+  password: Redacted.Redacted<string>;
   /**
    * Require a password reset on next sign in.
    */
@@ -78,7 +77,7 @@ export const LoginProfileProvider = () =>
         .getLoginProfile({
           UserName: output.userName,
         })
-        .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.succeed(undefined)));
+        .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
       if (!response?.LoginProfile) {
         return undefined;
       }
@@ -92,7 +91,7 @@ export const LoginProfileProvider = () =>
       // Observe — read the live login profile (or absence) for the user.
       const observed = yield* iam
         .getLoginProfile({ UserName: news.userName })
-        .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.succeed(undefined)));
+        .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
 
       // Ensure / Sync — the password is write-only, so we always send the
       // desired value. Use `createLoginProfile` when the profile is
@@ -104,7 +103,7 @@ export const LoginProfileProvider = () =>
         response = yield* iam
           .createLoginProfile({
             UserName: news.userName,
-            Password: unwrapRedactedString(news.password),
+            Password: news.password,
             PasswordResetRequired: news.passwordResetRequired,
           })
           .pipe(
@@ -112,7 +111,7 @@ export const LoginProfileProvider = () =>
               Effect.gen(function* () {
                 yield* iam.updateLoginProfile({
                   UserName: news.userName,
-                  Password: unwrapRedactedString(news.password),
+                  Password: news.password,
                   PasswordResetRequired: news.passwordResetRequired,
                 });
                 return yield* iam.getLoginProfile({
@@ -124,7 +123,7 @@ export const LoginProfileProvider = () =>
       } else {
         yield* iam.updateLoginProfile({
           UserName: news.userName,
-          Password: unwrapRedactedString(news.password),
+          Password: news.password,
           PasswordResetRequired: news.passwordResetRequired,
         });
         response = yield* iam.getLoginProfile({ UserName: news.userName });
@@ -165,7 +164,7 @@ export const LoginProfileProvider = () =>
             })),
             // The user has no console login profile, or was deleted between
             // enumeration and the per-user probe.
-            Effect.catchTag("NoSuchEntityException", () => Effect.succeed(undefined)),
+            Effect.catchTag("NoSuchEntityException", () => Effect.undefined),
           ),
         { concurrency: 10 },
       );

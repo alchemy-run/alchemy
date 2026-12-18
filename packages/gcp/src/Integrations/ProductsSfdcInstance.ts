@@ -132,7 +132,7 @@ export const ProductsSfdcInstance = Resource<ProductsSfdcInstance>(
 export class ProductsSfdcInstanceNotResolved extends Data.TaggedError(
   "GCP.Integrations.ProductsSfdcInstanceNotResolved",
 )<{
-  name: string;
+  resourceName: string;
 }> {}
 
 const resourceName = (project: string, location: string, product: string, sfdcInstanceId: string) =>
@@ -163,10 +163,10 @@ const toAttrs = (
 
 const getByName = (name: string) =>
   name.length === 0
-    ? Effect.succeed(undefined)
+    ? Effect.undefined
     : integrations
         .getProjectsLocationsProductsSfdcInstances({ name })
-        .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 const listAt = (parent: string, project: string, region: string) =>
   integrations.listProjectsLocationsProductsSfdcInstances.pages({ parent, pageSize: 100 }).pipe(
@@ -184,7 +184,7 @@ const findOwned = (parent: string, id: string) =>
     Stream.filterEffect((instance) => ownedByAlchemy(id, instance.description)),
     Stream.runHead,
     Effect.map((option) => (option._tag === "Some" ? option.value : undefined)),
-    Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("NotFound", () => Effect.undefined),
   );
 
 export const ProductsSfdcInstanceProvider = () =>
@@ -263,20 +263,18 @@ export const ProductsSfdcInstanceProvider = () =>
         const created = yield* integrations
           .createProjectsLocationsProductsSfdcInstances({
             parent,
-            body: {
-              displayName,
-              description,
-              sfdcOrgId: news.sfdcOrgId,
-              authConfigId: news.authConfigId,
-              serviceAuthority: news.serviceAuthority,
-            },
+            displayName,
+            description,
+            sfdcOrgId: news.sfdcOrgId,
+            authConfigId: news.authConfigId,
+            serviceAuthority: news.serviceAuthority,
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(parent, id)));
         current = created ?? (yield* findOwned(parent, id));
       }
 
       if (current === undefined) {
-        return yield* new ProductsSfdcInstanceNotResolved({ name });
+        return yield* new ProductsSfdcInstanceNotResolved({ resourceName: name });
       }
 
       const currentName = current.name ?? name;
@@ -297,14 +295,11 @@ export const ProductsSfdcInstanceProvider = () =>
             authorityChanged ? "service_authority" : undefined,
             authChanged ? "auth_config_id" : undefined,
           ),
-          body: {
-            name: currentName,
-            displayName,
-            description,
-            sfdcOrgId: news.sfdcOrgId,
-            authConfigId: news.authConfigId,
-            serviceAuthority: news.serviceAuthority,
-          },
+          displayName,
+          description,
+          sfdcOrgId: news.sfdcOrgId,
+          authConfigId: news.authConfigId,
+          serviceAuthority: news.serviceAuthority,
         });
       }
 

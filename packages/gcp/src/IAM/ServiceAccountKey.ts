@@ -1,4 +1,4 @@
-import * as iam from "@distilled.cloud/gcp/unstable/iam_v1";
+import * as iam from "@distilled.cloud/gcp/iam_v1";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -45,6 +45,11 @@ export type ServiceAccountKey = Resource<
  * organizations block key creation with the
  * `iam.disableServiceAccountKeyCreation` policy.
  *
+ * Google generates the key pair and returns the private key once, so it
+ * lives in Alchemy's state. To keep the private key out of Alchemy, upload
+ * the certificate of a key pair you hold with
+ * {@link ServiceAccountPublicKey}.
+ *
  * ### Creating a Key
  * **Example:** Key for a service account
  * ```typescript
@@ -60,7 +65,7 @@ export type ServiceAccountKey = Resource<
 export const ServiceAccountKey = Resource<ServiceAccountKey>("GCP.IAM.ServiceAccountKey");
 
 export class ServiceAccountKeyInvalid extends Data.TaggedError("GCP.IAM.ServiceAccountKeyInvalid")<{
-  name: string;
+  resourceName: string;
 }> {}
 
 /** The fields of a `TYPE_GOOGLE_CREDENTIALS_FILE` key that callers need. */
@@ -74,13 +79,13 @@ const decodeKeyFile = (name: string, privateKeyData: string) =>
       return { privateKeyId: file.private_key_id, privateKey: Redacted.make(file.private_key) };
     },
     // The cause can quote key material, so it is not attached.
-    catch: () => new ServiceAccountKeyInvalid({ name }),
+    catch: () => new ServiceAccountKeyInvalid({ resourceName: name }),
   });
 
 const getKey = (name: string) =>
   iam
     .getProjectsServiceAccountsKeys({ name })
-    .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+    .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 export const ServiceAccountKeyProvider = () =>
   Provider.succeed(ServiceAccountKey, {
@@ -109,8 +114,8 @@ export const ServiceAccountKeyProvider = () =>
       // for a few seconds after the account is created.
       const key = yield* iam
         .createProjectsServiceAccountsKeys({
+          privateKeyType: "TYPE_GOOGLE_CREDENTIALS_FILE",
           name: `projects/-/serviceAccounts/${news.serviceAccount}`,
-          body: { privateKeyType: "TYPE_GOOGLE_CREDENTIALS_FILE" },
         })
         .pipe(
           Effect.retry({
@@ -123,7 +128,11 @@ export const ServiceAccountKeyProvider = () =>
       return {
         name,
         serviceAccount: news.serviceAccount,
-        ...(yield* decodeKeyFile(name, key.privateKeyData ?? "")),
+        // The key file is base64 JSON, decoded into the key's fields.
+        ...(yield* decodeKeyFile(
+          name,
+          key.privateKeyData === undefined ? "" : Redacted.value(key.privateKeyData),
+        )),
       };
     }),
 

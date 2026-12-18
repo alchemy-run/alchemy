@@ -20,11 +20,15 @@
 // `.cache/build-timings.jsonl`.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
 import * as Console from "effect/Console";
+import * as Data from "effect/Data";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { ChildProcess } from "effect/process";
+import { ChildProcess, CommandLine } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
 type Services = FileSystem.FileSystem | Path.Path | ChildProcessSpawner;
@@ -73,24 +77,36 @@ const workspaceRoot = Effect.gen(function* () {
 /** Give a step a readable name for the timing logs. */
 export const named = (name: string, step: Step): Step => ({ ...step, name });
 
+/**
+ * Build a command that runs on every platform. node_modules/.bin entries and
+ * pnpm are `.cmd` shims on Windows, which only a shell can run, and a shell
+ * takes one script, so the arguments are joined into it there.
+ */
+export const command = Effect.fn(function* (
+  bin: string,
+  args: ReadonlyArray<string>,
+  options: ChildProcess.CommandOptions,
+) {
+  if (process.platform !== "win32") return ChildProcess.make(bin, args, options);
+  const script = yield* Effect.fromResult(CommandLine.join([bin, ...args], { format: "windows" }));
+  return ChildProcess.make(script, [], { ...options, shell: true });
+});
+
 /** Run a command; fails when it exits non-zero. */
-export const exec = (command: string, ...args: Array<string>): Step => ({
-  name: [command, ...args].join(" "),
+export const exec = (bin: string, ...args: Array<string>): Step => ({
+  name: [bin, ...args].join(" "),
   run: Effect.fn(function* (packageDirectory) {
     const spawner = yield* ChildProcessSpawner;
     const exitCode = yield* spawner.exitCode(
-      ChildProcess.make(command, args, {
+      yield* command(bin, args, {
         cwd: packageDirectory,
-        // node_modules/.bin entries are `.cmd` shims on Windows, which only a
-        // shell can run.
-        shell: process.platform === "win32",
         stdin: "inherit",
         stdout: "inherit",
         stderr: "inherit",
       }),
     );
     if (exitCode !== 0) {
-      return yield* Effect.fail(new Error(`${command} exited with code ${exitCode}`));
+      return yield* Effect.fail(new Error(`${bin} exited with code ${exitCode}`));
     }
   }),
 });
@@ -278,11 +294,79 @@ const writeStamp = Effect.fn(function* (packageDirectory: string, outDir: string
   const path = yield* Path.Path;
   const directory = path.join(packageDirectory, outDir);
   yield* fs.makeDirectory(directory, { recursive: true });
-  const at = yield* Effect.sync(() => new Date().toISOString());
+  const at = DateTime.formatIso(yield* DateTime.now);
   yield* fs.writeFileString(path.join(directory, stampFile), `${at}\n`);
 });
 
-const now = Effect.sync(() => Date.now());
+/** An emitted declaration imports a file outside the package directory. */
+export class DeclarationOutsidePackage extends Data.TaggedError("DeclarationOutsidePackage")<{
+  readonly message: string;
+  readonly references: ReadonlyArray<{ readonly file: string; readonly specifier: string }>;
+}> {}
+
+/** Module specifiers in a declaration file: imports, exports, `import()` types and references. */
+const declarationSpecifiers = (text: string) =>
+  Array.from(
+    text.matchAll(
+      /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|<reference\s+(?:path|types)=)["']([^"']+)["']/g,
+    ),
+    (match) => match[1]!,
+  );
+
+/**
+ * Fail when an emitted `.d.ts` reaches outside the package with a relative
+ * path. tsc writes one when an inferred type comes from a workspace package
+ * the package doesn't depend on (e.g. `@distilled.cloud/core`, reached
+ * through `@distilled.cloud/s3`): with no specifier it can resolve, it
+ * names the file by its path in the checkout, which doesn't exist once the
+ * package is installed. Add the owning package to `dependencies`.
+ */
+const checkDeclarations = Effect.fn(function* (packageDirectory: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const tsconfigPath = path.join(packageDirectory, "tsconfig.json");
+  if (!(yield* fs.exists(tsconfigPath))) return;
+  const tsconfig = JSON.parse(yield* fs.readFileString(tsconfigPath)) as {
+    compilerOptions?: { outDir?: string };
+  };
+  const outDir = tsconfig.compilerOptions?.outDir;
+  if (outDir === undefined) return;
+  const outputDirectory = path.join(packageDirectory, outDir);
+  if (!(yield* fs.exists(outputDirectory))) return;
+
+  const declarations = (yield* fs.readDirectory(outputDirectory, { recursive: true }))
+    .filter((entry) => /\.d\.[cm]?ts$/.test(entry))
+    .sort();
+  const references = (yield* Effect.forEach(
+    declarations,
+    Effect.fn(function* (entry) {
+      const file = path.join(outputDirectory, entry);
+      return declarationSpecifiers(yield* fs.readFileString(file))
+        .filter((specifier) => {
+          if (!specifier.startsWith(".")) return false;
+          const target = path.relative(
+            packageDirectory,
+            path.resolve(path.dirname(file), specifier),
+          );
+          return target.startsWith("..") || path.isAbsolute(target);
+        })
+        .map((specifier) => ({ file: path.relative(packageDirectory, file), specifier }));
+    }),
+    { concurrency: 64 },
+  )).flat();
+  if (references.length > 0) {
+    return yield* new DeclarationOutsidePackage({
+      message: [
+        `${references.length} declaration import(s) point outside the package, so they break once it is installed.`,
+        `Add the package that owns each file to "dependencies" so tsc can name it:`,
+        ...references.map(({ file, specifier }) => `  ${file}: ${specifier}`),
+      ].join("\n"),
+      references,
+    });
+  }
+});
+
+const now = Clock.currentTimeMillis;
 const formatSeconds = (ms: number) => `${(ms / 1000).toFixed(2)}s`;
 
 /** Build the package whose `scripts/` directory is `scriptsDirectory` (pass `import.meta.dirname`). */
@@ -296,7 +380,10 @@ export const build = (scriptsDirectory: string, options: BuildOptions) =>
     ) as { name: string; version: string };
 
     // `scripts/sync-exports.ts` regenerates the export maps without building.
-    if (process.env.PACKAGE_BUILD_EXPORTS_ONLY === "1") {
+    const exportsOnly = yield* Config.String("PACKAGE_BUILD_EXPORTS_ONLY").pipe(
+      Config.withDefault(undefined),
+    );
+    if (exportsOnly === "1") {
       if (options.exports) yield* syncPublishExports(packageDirectory, options.exports);
       return;
     }
@@ -310,6 +397,7 @@ export const build = (scriptsDirectory: string, options: BuildOptions) =>
         }),
       },
       ...options.steps,
+      { name: "check declarations", run: checkDeclarations },
       ...(options.stamp
         ? [
             {
@@ -341,8 +429,12 @@ export const build = (scriptsDirectory: string, options: BuildOptions) =>
     yield* fs.makeDirectory(cacheDirectory, { recursive: true });
     yield* fs.writeFileString(
       path.join(cacheDirectory, "build-timings.jsonl"),
-      JSON.stringify({ at: new Date(startedAt).toISOString(), version, total, steps: timings }) +
-        "\n",
+      JSON.stringify({
+        at: DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
+        version,
+        total,
+        steps: timings,
+      }) + "\n",
       { flag: "a" },
     );
   }).pipe(Effect.provide(NodeServices.layer), NodeRuntime.runMain);

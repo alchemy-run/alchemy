@@ -425,8 +425,8 @@ const getRoom = (zoneId: string, waitingRoomId: string) =>
   waitingRooms.getWaitingRoom({ zoneId, waitingRoomId }).pipe(
     Effect.map((room): ObservedRoom | undefined => room),
     Effect.catchTags({
-      WaitingRoomNotFound: () => Effect.succeed(undefined),
-      InvalidRoute: () => Effect.succeed(undefined),
+      WaitingRoomNotFound: () => Effect.undefined,
+      InvalidRoute: () => Effect.undefined,
     }),
   );
 
@@ -441,7 +441,7 @@ const findByName = (zoneId: string, name: string) =>
       Array.from(chunk).find((room): room is ObservedRoom => room.name === name),
     ),
     // Zone deleted out-of-band — nothing to find.
-    Effect.catchTag("InvalidRoute", () => Effect.succeed(undefined)),
+    Effect.catchTag("InvalidRoute", () => Effect.undefined),
   );
 
 /**
@@ -472,8 +472,10 @@ const desiredBody = (news: Props) => ({
   suspended: news.suspended,
   jsonResponseEnabled: news.jsonResponseEnabled,
   customPageHtml: news.customPageHtml,
-  defaultTemplateLanguage:
-    news.defaultTemplateLanguage as waitingRooms.UpdateWaitingRoomRequest["defaultTemplateLanguage"],
+  defaultTemplateLanguage: news.defaultTemplateLanguage as
+    | waitingRooms.DefaultTemplateLanguage
+    | (string & {})
+    | undefined,
   cookieSuffix: news.cookieSuffix,
   cookieAttributes: news.cookieAttributes,
   additionalRoutes: news.additionalRoutes,
@@ -590,7 +592,7 @@ const toAttributes = (
     | waitingRooms.GetWaitingRoomResponse
     | waitingRooms.CreateWaitingRoomResponse
     | waitingRooms.UpdateWaitingRoomResponse
-    | waitingRooms.ListWaitingRoomsResponse["result"][number],
+    | waitingRooms.Waitingroom,
   zoneId: string,
 ): Attributes => ({
   // Cloudflare always echoes an id for a persisted room; distilled types it

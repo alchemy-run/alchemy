@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags } from "alchemy/Tags";
 import { toWireDays, toWireSeconds } from "alchemy/Util/Duration";
+import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -13,6 +14,11 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { reapLogGroupsByPrefix } from "../Logs/reapLogGroups.ts";
 import type { Providers } from "../Providers.ts";
+
+export class RDSDBClusterNotReady extends Data.TaggedError("RDSDBClusterNotReady")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 export interface DBClusterProps {
   /**
@@ -386,8 +392,18 @@ export interface DBCluster extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  DBClusterLookup
 > {}
+
+/**
+ * Props for {@link DBCluster.lookup}: find a DB cluster this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface DBClusterLookup {
+  /** The db cluster identifier of the existing DB cluster. */
+  dbClusterIdentifier: string;
+}
 
 /**
  * An Aurora DB cluster.
@@ -429,6 +445,17 @@ export interface DBCluster extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing DB cluster
+ * `DBCluster.lookup` references a DB cluster Alchemy doesn't manage (created in the
+ * console or by another stack), found by `dbClusterIdentifier`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing DB cluster
+ * ```typescript
+ * const existing = AWS.RDS.DBCluster.lookup({ dbClusterIdentifier: "my-db-cluster" });
+ * const endpoint = existing.endpoint;
+ * ```
+ *
  * @resource
  */
 export const DBCluster = Resource<DBCluster>("AWS.RDS.DBCluster");
@@ -451,20 +478,18 @@ const resolveMasterCredentials = (props: DBClusterProps) =>
       const value = yield* secretsmanager.getSecretValue({
         SecretId: props.masterUserSecretArn,
       });
-      const secretString = value.SecretString
-        ? typeof value.SecretString === "string"
-          ? value.SecretString
-          : Redacted.value(value.SecretString)
-        : undefined;
-      const secret = secretString
-        ? (JSON.parse(secretString) as {
+      // The secret's JSON is parsed for its username and password.
+      const secret = value.SecretString
+        ? (JSON.parse(Redacted.value(value.SecretString)) as {
             username?: string;
             password?: string;
           })
         : {};
       return {
         MasterUsername: props.masterUsername ?? secret.username,
-        MasterUserPassword: props.masterUserPassword ?? secret.password,
+        MasterUserPassword:
+          props.masterUserPassword ??
+          (secret.password === undefined ? undefined : Redacted.make(secret.password)),
       };
     }
 
@@ -565,7 +590,7 @@ export const DBClusterProvider = () =>
           .describeDBClusters({
             DBClusterIdentifier: clusterId,
           })
-          .pipe(Effect.catchTag("DBClusterNotFoundFault", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("DBClusterNotFoundFault", () => Effect.undefined));
         return response?.DBClusters?.[0];
       });
 
@@ -581,11 +606,15 @@ export const DBClusterProvider = () =>
         return yield* readCluster(clusterId).pipe(
           Effect.flatMap((cluster) => {
             if (!cluster?.DBClusterArn) {
-              return Effect.fail(new Error(`DB cluster '${clusterId}' not found`));
+              return Effect.fail(
+                new RDSDBClusterNotReady({ message: `DB cluster '${clusterId}' not found` }),
+              );
             }
             if (requireAvailable && cluster.Status !== "available") {
               return Effect.fail(
-                new Error(`DB cluster '${clusterId}' not available (status: ${cluster.Status})`),
+                new RDSDBClusterNotReady({
+                  message: `DB cluster '${clusterId}' not available (status: ${cluster.Status})`,
+                }),
               );
             }
             return Effect.succeed(cluster);
@@ -638,6 +667,16 @@ export const DBClusterProvider = () =>
           ) {
             return { action: "replace" } as const;
           }
+        }),
+        lookup: Effect.fn(function* ({ dbClusterIdentifier: identifier }) {
+          const cluster = yield* readCluster(identifier);
+          if (!cluster?.DBClusterArn) {
+            return undefined;
+          }
+          return toAttrs({
+            cluster,
+            tags: toTagRecord(cluster.TagList),
+          });
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const identifier =

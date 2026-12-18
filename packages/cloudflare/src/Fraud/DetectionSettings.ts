@@ -244,7 +244,7 @@ export const DetectionSettingsProvider = () =>
       //    list and each criteria object as whole values).
       const desired = pickSettings(news);
       if (!settingsEqual(desired, pickSettings(observed))) {
-        observed = yield* fraud.putFraud({ zoneId, ...desired });
+        observed = yield* fraud.updateFraud({ zoneId, ...desired });
       }
 
       // 4. Return fresh attributes.
@@ -273,7 +273,7 @@ export const DetectionSettingsProvider = () =>
         }
       }
       if (Object.keys(restore).length > 0) {
-        yield* fraud.putFraud({ zoneId: output.zoneId, ...restore }).pipe(
+        yield* fraud.updateFraud({ zoneId: output.zoneId, ...restore }).pipe(
           // The zone lost its fraud detection subscription out-of-band —
           // the snapshot cannot be restored, but delete stays idempotent.
           Effect.catchTag("FraudDetectionNotEntitled", () => Effect.void),
@@ -286,24 +286,25 @@ export const DetectionSettingsProvider = () =>
  * The distilled responses type nested fields as nullable; widen to a flat
  * bag so observation code can normalize without per-field narrowing.
  */
-type ObservedFraudSettings = fraud.GetFraudResponse | fraud.PutFraudResponse;
+type ObservedFraudSettings = fraud.GetFraudResponse | fraud.UpdateFraudResponse;
 
 /**
  * Read the zone's fraud-detection settings, mapping a dead zone
  * (`InvalidRoute`, Cloudflare code 7003) to `undefined`.
  */
 const observe = (zoneId: string) =>
-  fraud.getFraud({ zoneId }).pipe(Effect.catchTag("InvalidRoute", () => Effect.succeed(undefined)));
+  fraud.getFraud({ zoneId }).pipe(Effect.catchTag("InvalidRoute", () => Effect.undefined));
 
 const undef = <T>(v: T | null | undefined): T | undefined => (v == null ? undefined : v);
 
 const normalizeCriteria = (
-  criteria: { kind: "status_code"; statusCodes?: readonly number[] | null } | null | undefined,
+  criteria: fraud.AuthCriteria | null | undefined,
 ): AuthenticationCriteria | undefined => {
-  if (criteria == null) return undefined;
+  // `status_code` is the only kind Cloudflare documents.
+  if (criteria == null || criteria.kind !== "status_code") return undefined;
   const statusCodes = undef(criteria.statusCodes);
   return {
-    kind: criteria.kind,
+    kind: "status_code",
     ...(statusCodes !== undefined ? { statusCodes: [...statusCodes] } : {}),
   };
 };

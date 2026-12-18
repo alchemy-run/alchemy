@@ -1,3 +1,9 @@
+import { Docker } from "@alchemy.run/docker/Docker";
+import {
+  buildImageArchive,
+  hashImageArchive,
+  loadImageArchiveScript,
+} from "@alchemy.run/docker/ImageArchive";
 import * as iam from "@distilled.cloud/aws/iam";
 import * as s3 from "@distilled.cloud/aws/s3";
 import * as Bundle from "alchemy/Bundle/Bundle";
@@ -9,15 +15,28 @@ import type { ScopedPlanStatusSession } from "alchemy/Report";
 import type { ResourceBinding } from "alchemy/Resource";
 import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import { createInternalTags, createTagsList, hasTags } from "alchemy/Tags";
+import { containerEnvFile, DOCKER_ENV, systemdEnvFile } from "alchemy/Util/envFile";
 import { sha256 } from "alchemy/Util/sha256";
 import { zipCode } from "alchemy/Util/zip";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Redacted from "effect/Redacted";
 import type * as rolldown from "rolldown";
 import { Assets } from "../Assets.ts";
 import { roleHostBundle } from "../AWSBindings.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
+
+export class EC2HostedInvalidProps extends Data.TaggedError("EC2HostedInvalidProps")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+export class EC2HostedConflict extends Data.TaggedError("EC2HostedConflict")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 /**
  * Binding contract accepted by EC2-hosted runtimes: environment variables and
@@ -60,6 +79,18 @@ export interface InstanceMetadataOptions {
 }
 
 /**
+ * AWS Nitro Enclaves options for launched instances. Enabling them also lets
+ * the instance run Nitro Sandboxes, lightweight VMs isolated by the Nitro
+ * hypervisor, on instance types that support them.
+ */
+export interface InstanceEnclaveOptions {
+  /**
+   * Whether the instance can run Nitro Enclaves and Nitro Sandboxes.
+   */
+  enabled: boolean;
+}
+
+/**
  * Shared props for EC2-backed hosted runtimes (an Instance that bundles and
  * runs an application entrypoint).
  */
@@ -88,14 +119,35 @@ export interface Ec2HostedProps extends PlatformProps {
   tags?: Record<string, string>;
   /** Instance Metadata Service options applied at launch. */
   metadataOptions?: InstanceMetadataOptions;
+  /** Nitro Enclaves and Nitro Sandboxes options applied at launch. */
+  enclaveOptions?: InstanceEnclaveOptions;
   /** Path to the application entrypoint to bundle and run on the instance. */
   main?: string;
+  /**
+   * A Docker build context the instance runs as a container: built on the
+   * deploying machine for the instance's architecture, saved, and loaded
+   * into Docker on the instance. The image's own `CMD` runs. Set this or
+   * {@link main}.
+   */
+  context?: string;
+  /**
+   * The Dockerfile for {@link context}, relative to it unless absolute.
+   * @default "Dockerfile"
+   */
+  dockerfile?: string;
   /** Named export of the handler within `main`. */
   handler?: string;
   /** Port the hosted HTTP server listens on. */
   port?: number;
   /** Environment variables injected into the hosted runtime. */
   env?: Record<string, any>;
+  /**
+   * Environment variables the instance reads with its own role when the
+   * runtime starts: env-var name → Secrets Manager secret ARN (optionally
+   * pinned to a version, `arn:…:secret:name-AbCdEf:::versionId`) or SSM
+   * Parameter Store parameter ARN. Only the ARNs reach S3 and user data.
+   */
+  secrets?: Record<string, string>;
   /**
    * Overrides for the rolldown bundling of `main`. Unused code is
    * tree-shaken. `effect`, alchemy, and `@distilled.cloud` are marked
@@ -119,6 +171,10 @@ export interface Ec2HostedRuntimeState {
   assetPrefix?: string;
   code?: {
     hash: string;
+    /** {@link CONTAINER_UNIT_VERSION} a container instance was launched with. */
+    unit?: number;
+    /** {@link SECRETS_UNIT_VERSION} the instance's unit reads `secrets` with, if any. */
+    secrets?: number;
   };
 }
 
@@ -139,15 +195,68 @@ export type Ec2HostRuntimeContext = HostRuntimeContext;
 
 export const createEc2HostRuntimeContext = createHostRuntimeContext;
 
+/**
+ * Version of the systemd unit a container instance's user data installs.
+ * User data runs once per instance, so an instance whose stored version
+ * differs is replaced: version 2 reads its env file through systemd, which
+ * a version 1 unit (`docker run --env-file`) can't.
+ */
+export const CONTAINER_UNIT_VERSION = 2;
+
+/**
+ * Version of the setup step that reads `secrets`. User data runs once per
+ * instance, so an instance launched before it, which can't read them, is
+ * replaced when `secrets` is set.
+ */
+export const SECRETS_UNIT_VERSION = 1;
+
+/** A Secrets Manager reference without its `:json-key:version-stage:version-id` suffix. */
+export const secretArnOf = (ref: string) =>
+  ref.split(":")[2] === "secretsmanager" ? ref.split(":").slice(0, 7).join(":") : ref;
+
+/**
+ * Setup lines that read each `NAME=ARN` line of `list` with the instance's
+ * role and write the values to `file`, which only root can read, as a
+ * systemd `EnvironmentFile=`. Fails, so the service doesn't start, when a
+ * secret can't be read.
+ */
+const readSecretsScript = (list: string, file: string, region: string) => `umask 077
+: > "${file}.next"
+while IFS='=' read -r NAME REF; do
+  [ -n "$NAME" ] || continue
+  case "$REF" in
+    arn:*:ssm:*)
+      VALUE="$(aws ssm get-parameter --name "$REF" --with-decryption --query Parameter.Value --output text --region "${region}")" ;;
+    *)
+      IFS=: read -r -a PART <<< "$REF"
+      VERSION="\${PART[9]:-}"
+      VALUE="$(aws secretsmanager get-secret-value --secret-id "$(IFS=:; echo "\${PART[*]:0:7}")" \${VERSION:+--version-id "$VERSION"} --query SecretString --output text --region "${region}")" ;;
+  esac
+  printf '%s="%s"\n' "$NAME" "$(printf '%s' "$VALUE" | sed 's/[\\"\`$]/\\\\&/g')" >> "${file}.next"
+done < "${list}"
+mv "${file}.next" "${file}"
+umask 022`;
+
+/**
+ * The unit's setup step, run with an empty environment: `EnvironmentFile=`
+ * applies to every command, and the app's env (a `PATH`, AWS credentials)
+ * must not change how setup reaches S3 and Docker.
+ */
+const setupCommand = (unitName: string) =>
+  `/usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root /usr/local/bin/${unitName}-setup.sh`;
+
 export const createEc2HostedSupport = ({
   stackName,
   stage,
   virtualEntryPlugin,
   resourceType,
+  docker,
 }: {
   stackName: string;
   stage: string;
   fs: FileSystem.FileSystem;
+  /** Builds `context` images; resources without a `context` prop omit it. */
+  docker?: Docker["Service"];
   virtualEntryPlugin: (content: (importPath: string) => string) => rolldown.Plugin;
   resourceType: string;
 }) => {
@@ -182,14 +291,43 @@ export const createEc2HostedSupport = ({
       lowercase: true,
     }).pipe(Effect.map((name) => name.replaceAll(/[^a-z0-9-]/g, "-")));
 
+  /** Graviton (and A1) instance families run arm64; every other runs amd64. */
+  const platformOf = (instanceType: string) =>
+    /^(a1|[a-z]+\d+g[a-z]*)\./.test(instanceType) ? "linux/arm64" : "linux/amd64";
+
+  const archiveSource = (props: Ec2HostedProps) => ({
+    context: props.context!,
+    dockerfile: props.dockerfile,
+    platform: platformOf(props.instanceType),
+  });
+
+  /**
+   * The content hash of what the instance runs: the bundled `main`, or the
+   * build inputs of the `context` image.
+   */
+  /** Run an image-archive step with the Docker CLI this resource was given. */
+  const withDocker = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    docker === undefined
+      ? Effect.die(
+          new EC2HostedInvalidProps({ message: `${resourceType} does not run a 'context' image` }),
+        )
+      : effect.pipe(Effect.provideService(Docker, docker));
+
+  const programHash = Effect.fn(function* (id: string, props: Ec2HostedProps) {
+    if (props.context !== undefined) {
+      return yield* withDocker(hashImageArchive(archiveSource(props)));
+    }
+    return (yield* bundleProgram(id, props)).hash;
+  });
+
   const normalizeSecurityGroups = (groups?: readonly string[]) =>
     [...(groups ?? [])].sort((a, b) => a.localeCompare(b));
 
   const bundleProgram = Effect.fn(function* (id: string, props: Ec2HostedProps) {
     if (!props.main) {
-      return yield* Effect.fail(
-        new Error(`${resourceType} '${id}' requires 'main' when bundling a hosted process`),
-      );
+      return yield* new EC2HostedInvalidProps({
+        message: `${resourceType} '${id}' requires 'main' when bundling a hosted process`,
+      });
     }
 
     const handler = props.handler ?? "default";
@@ -261,30 +399,33 @@ await bootstrap(entrypoint);
     return { archive, hash: bundleOutput.hash };
   });
 
-  const quoteEnvValue = (value: any) => {
-    const text = typeof value === "string" ? value : JSON.stringify(value ?? null);
-    return `'${text.replaceAll(/'/g, `'""'`).replaceAll(/\n/g, "\\n")}'`;
-  };
-
-  const renderEnvFile = (env: Record<string, any>) =>
-    Object.entries(env)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, value]) => `${key}=${quoteEnvValue(value)}`)
-      .join("\n");
-
   const renderHostedUserData = Effect.fn(function* ({
     unitName,
     bundleKey,
     envKey,
+    secretsKey,
     region,
+    image,
   }: {
     unitName: string;
     bundleKey: string;
     envKey: string;
+    secretsKey: string;
     region: string;
+    image: boolean;
   }) {
     const appDir = `/opt/${unitName}`;
     const bucket = yield* Assets.BucketName;
+    if (image)
+      return renderImageUserData({
+        unitName,
+        appDir,
+        bucket,
+        bundleKey,
+        envKey,
+        secretsKey,
+        region,
+      });
     // User-data runs once via cloud-init's `scripts-user` (once-per-instance),
     // and is skipped on any subsequent boot — so it must NOT carry the work
     // that can fail transiently (bun install over the network, S3 sync). It
@@ -327,6 +468,8 @@ set -e
 mkdir -p "${appDir}"
 aws s3 cp "s3://${bucket}/${bundleKey}" "${appDir}/bundle.zip" --region "${region}"
 aws s3 cp "s3://${bucket}/${envKey}" "${appDir}/env" --region "${region}"
+aws s3 cp "s3://${bucket}/${secretsKey}" "${appDir}/secrets.list" --region "${region}"
+${readSecretsScript(`${appDir}/secrets.list`, `${appDir}/secrets.env`, region)}
 rm -f "${appDir}/index.mjs"
 unzip -o "${appDir}/bundle.zip" -d "${appDir}"
 SETUP_EOF
@@ -341,8 +484,9 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=${appDir}
-ExecStartPre=/usr/local/bin/${unitName}-setup.sh
+ExecStartPre=${setupCommand(unitName)}
 EnvironmentFile=-${appDir}/env
+EnvironmentFile=-${appDir}/secrets.env
 # --no-install: the uploaded bundle is self-contained; bun must never fall
 # into its auto-install path (which hangs startup on network package
 # resolution) — fail fast if the bundle is incomplete instead.
@@ -358,6 +502,90 @@ systemctl daemon-reload
 systemctl enable --now ${unitName}.service
 `;
   });
+
+  /**
+   * User data for a `context` image: the setup installs Docker, loads the
+   * image archive from S3, and the unit runs it on the host network.
+   */
+  const renderImageUserData = ({
+    unitName,
+    appDir,
+    bucket,
+    bundleKey,
+    envKey,
+    secretsKey,
+    region,
+  }: {
+    unitName: string;
+    appDir: string;
+    bucket: string;
+    bundleKey: string;
+    envKey: string;
+    secretsKey: string;
+    region: string;
+  }) => `#!/bin/bash
+set -uo pipefail
+
+mkdir -p "${appDir}"
+
+cat >/usr/local/bin/${unitName}-setup.sh <<'SETUP_EOF'
+#!/bin/bash
+set -uo pipefail
+export HOME=/root
+
+# Docker — install if missing, and start it.
+command -v docker >/dev/null 2>&1 || {
+  (command -v dnf >/dev/null 2>&1 && dnf install -y docker) \
+    || (command -v yum >/dev/null 2>&1 && yum install -y docker) \
+    || (command -v apt-get >/dev/null 2>&1 && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io) || true
+}
+systemctl enable --now docker
+
+# AWS CLI — preinstalled on Amazon Linux 2023; install v2 otherwise.
+command -v aws >/dev/null 2>&1 || {
+  command -v unzip >/dev/null 2>&1 || {
+    (command -v dnf >/dev/null 2>&1 && dnf install -y unzip) \
+      || (command -v yum >/dev/null 2>&1 && yum install -y unzip) \
+      || (command -v apt-get >/dev/null 2>&1 && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y unzip) || true
+  }
+  curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip" -o /tmp/awscliv2.zip \
+    && (cd /tmp && unzip -q -o awscliv2.zip && ./aws/install) || true
+}
+
+# Sync the image + env from S3, and load the image (must succeed for the service to start).
+set -e
+aws s3 cp "s3://${bucket}/${bundleKey}" "${appDir}/image.tar" --region "${region}"
+aws s3 cp "s3://${bucket}/${envKey}" "${appDir}/env" --region "${region}"
+aws s3 cp "s3://${bucket}/${secretsKey}" "${appDir}/secrets.list" --region "${region}"
+${readSecretsScript(`${appDir}/secrets.list`, `${appDir}/secrets.env`, region)}
+${loadImageArchiveScript(`${appDir}/image.tar`)}
+docker rm -f ${unitName} >/dev/null 2>&1 || true
+SETUP_EOF
+chmod +x /usr/local/bin/${unitName}-setup.sh
+
+cat >/etc/systemd/system/${unitName}.service <<'UNIT_EOF'
+[Unit]
+Description=Alchemy EC2 instance container ${unitName}
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=${setupCommand(unitName)}
+EnvironmentFile=-${appDir}/env
+EnvironmentFile=-${appDir}/secrets.env
+ExecStart=/usr/bin/docker run --rm --name ${unitName} --network host $${DOCKER_ENV} alchemy-${unitName}:latest
+ExecStop=/usr/bin/docker stop ${unitName}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT_EOF
+
+systemctl daemon-reload
+systemctl enable --now ${unitName}.service
+`;
 
   const mergeUserData = (hosted: string, userData?: string) => {
     if (!userData) {
@@ -406,7 +634,7 @@ systemctl enable --now ${unitName}.service
     roleName: string;
     managedPolicyArns: string[];
   }) {
-    const { accountId } = yield* AWSEnvironment.current;
+    const { accountId, partition } = yield* AWSEnvironment.current;
     const tags = yield* createInternalTags(id);
     const role = yield* iam
       .createRole({
@@ -430,7 +658,10 @@ systemctl enable --now ${unitName}.service
           iam.getRole({ RoleName: roleName }).pipe(
             Effect.filterOrFail(
               (existing) => hasTags(tags, existing.Role?.Tags),
-              () => new Error(`Role '${roleName}' already exists and is not managed by alchemy`),
+              () =>
+                new EC2HostedConflict({
+                  message: `Role '${roleName}' already exists and is not managed by alchemy`,
+                }),
             ),
           ),
         ),
@@ -441,7 +672,7 @@ systemctl enable --now ${unitName}.service
       managedPolicyArns,
     });
 
-    return role.Role?.Arn ?? `arn:aws:iam::${accountId}:role/${roleName}`;
+    return role.Role?.Arn ?? `arn:${partition}:iam::${accountId}:role/${roleName}`;
   });
 
   const ensureManagedInstanceProfile = Effect.fn(function* ({
@@ -496,11 +727,13 @@ systemctl enable --now ${unitName}.service
     policyName,
     assetPrefix,
     bindings,
+    secrets,
   }: {
     roleName: string;
     policyName: string;
     assetPrefix: string;
     bindings: ResourceBinding<Ec2HostedBinding>[];
+    secrets: ReadonlyArray<string>;
   }) {
     const activeBindings = bindings.filter(
       (binding: ResourceBinding<Ec2HostedBinding> & { action?: string }) =>
@@ -519,12 +752,34 @@ systemctl enable --now ${unitName}.service
         })) ?? [],
     );
 
+    const { partition } = yield* AWSEnvironment.current;
     policyStatements.push({
       Sid: undefined,
       Effect: "Allow",
       Action: ["s3:GetObject"],
-      Resource: [`arn:aws:s3:::${yield* Assets.BucketName}/${assetPrefix}/*`],
+      Resource: [`arn:${partition}:s3:::${yield* Assets.BucketName}/${assetPrefix}/*`],
     });
+    // The instance reads its secrets itself: exactly the ones it names.
+    const ssmArns = secrets.filter((ref) => ref.split(":")[2] === "ssm");
+    const secretArns = [
+      ...new Set(secrets.filter((ref) => !ssmArns.includes(ref)).map(secretArnOf)),
+    ];
+    if (ssmArns.length > 0) {
+      policyStatements.push({
+        Sid: undefined,
+        Effect: "Allow",
+        Action: ["ssm:GetParameter"],
+        Resource: ssmArns,
+      });
+    }
+    if (secretArns.length > 0) {
+      policyStatements.push({
+        Sid: undefined,
+        Effect: "Allow",
+        Action: ["secretsmanager:GetSecretValue"],
+        Resource: secretArns,
+      });
+    }
 
     yield* iam.putRolePolicy({
       RoleName: roleName,
@@ -541,13 +796,18 @@ systemctl enable --now ${unitName}.service
   const uploadHostedArtifacts = Effect.fn(function* ({
     bundleKey,
     envKey,
+    secretsKey,
     archive,
-    env,
+    envFile,
+    secretsList,
   }: {
     bundleKey: string;
     envKey: string;
+    secretsKey: string;
     archive: Uint8Array<ArrayBufferLike>;
-    env: Record<string, any>;
+    envFile: string;
+    /** `NAME=ARN` lines: where each secret is, never its value. */
+    secretsList: string;
   }) {
     const assets = yield* Assets;
     const contentHash = yield* sha256(archive);
@@ -560,7 +820,13 @@ systemctl enable --now ${unitName}.service
     yield* s3.putObject({
       Bucket: yield* assets.bucketName,
       Key: envKey,
-      Body: renderEnvFile(env),
+      Body: envFile,
+      ContentType: "text/plain; charset=utf-8",
+    });
+    yield* s3.putObject({
+      Bucket: yield* assets.bucketName,
+      Key: secretsKey,
+      Body: secretsList,
       ContentType: "text/plain; charset=utf-8",
     });
   });
@@ -576,7 +842,7 @@ systemctl enable --now ${unitName}.service
     bindings: ResourceBinding<Ec2HostedBinding>[];
     output?: Ec2HostedRuntimeState;
   }) {
-    if (!news.main) {
+    if (!news.main && !news.context) {
       return {
         userData: news.userData,
         roleName: output?.roleName,
@@ -592,18 +858,19 @@ systemctl enable --now ${unitName}.service
     }
 
     if (news.instanceProfileName && (news.roleManagedPolicyArns?.length ?? 0) > 0) {
-      return yield* Effect.fail(
-        new Error(
-          `${resourceType} does not support roleManagedPolicyArns with a custom instanceProfileName in host mode`,
-        ),
-      );
+      return yield* new EC2HostedInvalidProps({
+        message: `${resourceType} does not support roleManagedPolicyArns with a custom instanceProfileName in host mode`,
+      });
     }
 
     const { region } = yield* AWSEnvironment.current;
     const runtimeUnitName = output?.runtimeUnitName ?? (yield* createRuntimeUnitName(id));
     const assetPrefix = output?.assetPrefix ?? `ec2/${runtimeUnitName}`;
-    const bundleKey = `${assetPrefix}/bundle.zip`;
+    const image = news.context !== undefined;
+    const bundleKey = `${assetPrefix}/${image ? "image.tar" : "bundle.zip"}`;
     const envKey = `${assetPrefix}/env`;
+    const secretsKey = `${assetPrefix}/secrets`;
+    const secrets = Object.entries(news.secrets ?? {}).sort(([a], [b]) => a.localeCompare(b));
     const policyName = output?.policyName ?? (yield* createPolicyName(id));
 
     const managedIam = !news.instanceProfileName;
@@ -635,11 +902,9 @@ systemctl enable --now ${unitName}.service
       });
       const role = profile.InstanceProfile.Roles?.[0];
       if (!role?.RoleName) {
-        return yield* Effect.fail(
-          new Error(
-            `Instance profile '${news.instanceProfileName}' must have a role attached for host mode`,
-          ),
-        );
+        return yield* new EC2HostedInvalidProps({
+          message: `Instance profile '${news.instanceProfileName}' must have a role attached for host mode`,
+        });
       }
       roleName = role.RoleName;
       roleArn = role.Arn;
@@ -652,6 +917,7 @@ systemctl enable --now ${unitName}.service
       policyName,
       assetPrefix,
       bindings,
+      secrets: secrets.map(([, ref]) => ref),
     });
     const env = {
       ...bindingEnv,
@@ -664,20 +930,45 @@ systemctl enable --now ${unitName}.service
       ...(news.port !== undefined ? { PORT: news.port } : {}),
       ...news.env,
     };
+    // Before anything is built or published: a key systemd can't hold fails here.
+    const envFile = yield* image
+      ? containerEnvFile(
+          env,
+          secrets.map(([name]) => name),
+        )
+      : systemdEnvFile(env);
+    // The secrets' names must be ones systemd can set, as the env's are.
+    yield* systemdEnvFile(Object.fromEntries(secrets.map(([name]) => [name, ""])));
+    const secretsList = secrets.map(([name, ref]) => `${name}=${ref}\n`).join("");
 
-    const { archive, hash } = yield* bundleProgram(id, news);
+    const { archive, hash } = image
+      ? yield* Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-ec2-image-" });
+          const source = archiveSource(news);
+          const archive = yield* buildImageArchive(source, {
+            tag: `alchemy-${runtimeUnitName}:latest`,
+            output: `${dir}/image.tar`,
+          });
+          return { archive, hash: yield* hashImageArchive(source) };
+        }).pipe(Effect.scoped, withDocker)
+      : yield* bundleProgram(id, news);
     yield* uploadHostedArtifacts({
       bundleKey,
       envKey,
+      secretsKey,
       archive,
-      env,
+      envFile,
+      secretsList,
     });
 
     const hostedUserData = yield* renderHostedUserData({
       unitName: runtimeUnitName,
       bundleKey,
       envKey,
+      secretsKey,
       region,
+      image,
     });
 
     return {
@@ -692,6 +983,8 @@ systemctl enable --now ${unitName}.service
       assetPrefix,
       code: {
         hash,
+        ...(image ? { unit: CONTAINER_UNIT_VERSION } : {}),
+        secrets: SECRETS_UNIT_VERSION,
       },
     } satisfies Ec2HostedRuntimeState;
   });
@@ -817,11 +1110,14 @@ systemctl enable --now ${unitName}.service
       | "availabilityZone"
       | "tags"
       | "metadataOptions"
+      | "enclaveOptions"
     >,
     runtime: Pick<Ec2HostedRuntimeState, "userData" | "instanceProfileName">,
   ) => {
+    // User data merges the hosted bootstrap with the userData prop and is
+    // sent base64-encoded, so it is wrapped once encoded.
     const encodedUserData = runtime.userData
-      ? Buffer.from(runtime.userData).toString("base64")
+      ? Redacted.make(Buffer.from(runtime.userData).toString("base64"))
       : undefined;
     const network = buildEc2NetworkData(news);
     const instanceTags = {
@@ -860,6 +1156,7 @@ systemctl enable --now ${unitName}.service
             InstanceMetadataTags: news.metadataOptions.instanceMetadataTags,
           }
         : undefined,
+      EnclaveOptions: news.enclaveOptions ? { Enabled: news.enclaveOptions.enabled } : undefined,
       TagSpecifications:
         Object.keys(instanceTags).length > 0
           ? [
@@ -876,6 +1173,7 @@ systemctl enable --now ${unitName}.service
     normalizeSecurityGroups,
     buildLaunchTemplateData,
     bundleProgram,
+    programHash,
     resolveHostedRuntime,
     cleanupHostedRuntime,
   };

@@ -8,6 +8,7 @@ import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -17,13 +18,13 @@ const zoneName = process.env.CLOUDFLARE_TEST_DNS_ZONE_NAME ?? "alchemy-test-2.us
 
 // Deterministic per-test names (never derived from Date.now() or
 // randomness). Each test owns disjoint identifiers so reruns never collide.
-const PROJECT_CRUD = "alchemy-e3-pages-dom-crud";
-const PROJECT_REPLACE = "alchemy-e3-pages-dom-repl";
-const PROJECT_LIST = "alchemy-e3-pages-dom-list";
-const DOMAIN_LIST = `alchemy-pages-list.${zoneName}`;
-const DOMAIN_CRUD = `alchemy-pages-crud.${zoneName}`;
-const DOMAIN_REPLACE_A = `alchemy-pages-replace-a.${zoneName}`;
-const DOMAIN_REPLACE_B = `alchemy-pages-replace-b.${zoneName}`;
+const PROJECT_CRUD = testName("alchemy-e3-pages-dom-crud");
+const PROJECT_REPLACE = testName("alchemy-e3-pages-dom-repl");
+const PROJECT_LIST = testName("alchemy-e3-pages-dom-list");
+const DOMAIN_LIST = `${testName("alchemy-pages-list")}.${zoneName}`;
+const DOMAIN_CRUD = `${testName("alchemy-pages-crud")}.${zoneName}`;
+const DOMAIN_REPLACE_A = `${testName("alchemy-pages-replace-a")}.${zoneName}`;
+const DOMAIN_REPLACE_B = `${testName("alchemy-pages-replace-b")}.${zoneName}`;
 
 // The scoped API token the test harness mints propagates eventually-
 // consistently across Cloudflare's edge — ride out 403 blips (`Forbidden`,
@@ -36,7 +37,7 @@ const forbiddenRetry = {
 } as const;
 
 const getDomain = (accountId: string, projectName: string, domainName: string) =>
-  pages.getProjectDomain({ accountId, projectName, domainName }).pipe(Effect.retry(forbiddenRetry));
+  pages.getDomain({ accountId, projectName, domainName }).pipe(Effect.retry(forbiddenRetry));
 
 // Attaching a domain is asynchronous: the attachment, its zone tag and
 // validation/verification blocks propagate across Cloudflare's edge a beat
@@ -45,10 +46,11 @@ const getDomain = (accountId: string, projectName: string, domainName: string) =
 // observable with a status. We assert reachability — NOT a terminal `active`
 // status, since certificate issuance needs a real CNAME and stays pending.
 const waitForDomain = (accountId: string, projectName: string, domainName: string) =>
-  pages.getProjectDomain({ accountId, projectName, domainName }).pipe(
+  pages.getDomain({ accountId, projectName, domainName }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden" || e._tag === "PagesDomainNotFound",
-      schedule: Schedule.max([Schedule.exponential("500 millis"), Schedule.recurs(10)]),
+      schedule: Schedule.spaced("2 seconds"),
+      times: 25,
     }),
   );
 
@@ -62,14 +64,15 @@ const expectDomainGone = (accountId: string, projectName: string, domainName: st
     Effect.catchTag("ProjectNotFound", () => Effect.void),
     Effect.retry({
       while: (e) => e._tag === "DomainNotDeleted",
-      schedule: Schedule.max([Schedule.exponential("500 millis"), Schedule.recurs(10)]),
+      schedule: Schedule.spaced("2 seconds"),
+      times: 25,
     }),
   );
 
 // Purge leftovers from interrupted runs so deterministically-named tests
 // start from a clean slate (deleting the project detaches its domains).
 const purgeProject = (accountId: string, projectName: string) =>
-  pages.deleteProject({ accountId, projectName }).pipe(
+  pages.deletePage({ accountId, projectName }).pipe(
     Effect.catchTag("ProjectNotFound", () => Effect.void),
     Effect.retry(forbiddenRetry),
   );

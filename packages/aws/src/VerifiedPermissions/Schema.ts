@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 
 export interface SchemaProps {
@@ -17,7 +18,7 @@ export interface SchemaProps {
    * policies when the store's validation mode is `STRICT`. Mutable — updating
    * re-submits the schema via `PutSchema`.
    */
-  cedarJson: string;
+  cedarJson: Redacted.Redacted<string>;
 }
 
 export interface Schema extends Resource<
@@ -52,7 +53,7 @@ export interface Schema extends Resource<
  *
  * yield* AWS.VerifiedPermissions.Schema("Schema", {
  *   policyStoreId: store.policyStoreId,
- *   cedarJson: JSON.stringify({
+ *   cedarJson: Redacted.make(JSON.stringify({
  *     PhotoApp: {
  *       entityTypes: {
  *         User: {},
@@ -67,7 +68,7 @@ export interface Schema extends Resource<
  *         },
  *       },
  *     },
- *   }),
+ *   })),
  * });
  * ```
  *
@@ -90,7 +91,7 @@ export const SchemaProvider = () =>
           if (policyStoreId === undefined) return undefined;
           const schema = yield* avp
             .getSchema({ policyStoreId })
-            .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+            .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
           if (schema === undefined) return undefined;
           return { policyStoreId };
         }),

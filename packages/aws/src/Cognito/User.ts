@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
@@ -19,14 +20,15 @@ export interface UserProps {
    * replacement. For pools with `usernameAttributes` this must be a value
    * of one of those attributes (e.g. an email address).
    */
-  username?: string;
+  username?: Redacted.Redacted<string>;
   /**
    * User attributes as name → value pairs (e.g.
-   * `{ email: "a@b.com", email_verified: "true" }`). Attributes declared
-   * here are kept in sync; removing a previously declared attribute deletes
-   * it from the user.
+   * `{ email: Redacted.make("a@b.com"), email_verified: Redacted.make("true") }`;
+   * Cognito marks attribute values sensitive). Attributes declared here are
+   * kept in sync; removing a previously declared attribute deletes it from
+   * the user.
    */
-  attributes?: Record<string, string>;
+  attributes?: Record<string, Redacted.Redacted<string>>;
   /**
    * A permanent password for the user, set via `AdminSetUserPassword`
    * (`Permanent: true`), which moves the user to `CONFIRMED`. Without it
@@ -47,11 +49,11 @@ export interface User extends Resource<
   UserProps,
   {
     /** The username. */
-    username: string;
+    username: Redacted.Redacted<string>;
     /** The ID of the user pool the user belongs to. */
     userPoolId: string;
     /** The user's stable unique identifier (the `sub` attribute). */
-    sub: string;
+    sub: Redacted.Redacted<string>;
     /** The user's status, e.g. `CONFIRMED` or `FORCE_CHANGE_PASSWORD`. */
     userStatus: string;
   },
@@ -73,7 +75,10 @@ export interface User extends Resource<
  * const pool = yield* Cognito.UserPool("Users", {});
  * const user = yield* Cognito.User("Admin", {
  *   userPoolId: pool.userPoolId,
- *   attributes: { email: "admin@example.com", email_verified: "true" },
+ *   attributes: {
+ *     email: Redacted.make("admin@example.com"),
+ *     email_verified: Redacted.make("true"),
+ *   },
  * });
  * ```
  *
@@ -83,9 +88,12 @@ export interface User extends Resource<
  *
  * const user = yield* Cognito.User("ServiceAccount", {
  *   userPoolId: pool.userPoolId,
- *   username: "service-account",
+ *   username: Redacted.make("service-account"),
  *   password: Redacted.make("A-Str0ng-Passw0rd!"),
- *   attributes: { email: "svc@example.com", email_verified: "true" },
+ *   attributes: {
+ *     email: Redacted.make("svc@example.com"),
+ *     email_verified: Redacted.make("true"),
+ *   },
  * });
  * // user.userStatus === "CONFIRMED"
  * ```
@@ -94,16 +102,14 @@ export interface User extends Resource<
  */
 export const User = Resource<User>("AWS.Cognito.User");
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
-/** Observed user attributes as a plain name → value record. */
-const attributeRecordOf = (attributes: cip.AttributeType[] | undefined): Record<string, string> =>
+/** Observed user attributes as a name → value record. */
+const attributeRecordOf = (
+  attributes: cip.AttributeType[] | undefined,
+): Record<string, Redacted.Redacted<string>> =>
   Object.fromEntries(
-    (attributes ?? []).flatMap((attribute) => {
-      const value = plain(attribute.Value);
-      return value === undefined ? [] : [[attribute.Name, value] as const];
-    }),
+    (attributes ?? []).flatMap((attribute) =>
+      attribute.Value === undefined ? [] : [[attribute.Name, attribute.Value] as const],
+    ),
   );
 
 export const UserProvider = () =>
@@ -111,27 +117,31 @@ export const UserProvider = () =>
     User,
     Effect.gen(function* () {
       const createName = Effect.fn(function* (id: string, props: Pick<UserProps, "username">) {
-        return props.username ?? (yield* createPhysicalName({ id, maxLength: 128 }));
+        return props.username ?? Redacted.make(yield* createPhysicalName({ id, maxLength: 128 }));
       });
 
-      const getUser = Effect.fn(function* (userPoolId: string, username: string) {
+      const getUser = Effect.fn(function* (
+        userPoolId: string,
+        username: Redacted.Redacted<string>,
+      ) {
         return yield* cip
           .adminGetUser({ UserPoolId: userPoolId, Username: username })
           .pipe(
-            Effect.catchTag(["UserNotFoundException", "ResourceNotFoundException"], () =>
-              Effect.succeed(undefined),
+            Effect.catchTag(
+              ["UserNotFoundException", "ResourceNotFoundException"],
+              () => Effect.undefined,
             ),
           );
       });
 
       const attributesOf = (
-        username: string,
+        username: Redacted.Redacted<string>,
         userPoolId: string,
         observed: cip.AdminGetUserResponse,
       ) => ({
         username,
         userPoolId,
-        sub: attributeRecordOf(observed.UserAttributes).sub ?? "",
+        sub: attributeRecordOf(observed.UserAttributes).sub ?? Redacted.make(""),
         userStatus: observed.UserStatus ?? "UNKNOWN",
       });
 
@@ -156,7 +166,7 @@ export const UserProvider = () =>
           if (!isResolved(news)) return undefined;
           const oldName = yield* createName(id, olds ?? {});
           const newName = yield* createName(id, news ?? {});
-          if (oldName !== newName || olds?.userPoolId !== news?.userPoolId) {
+          if (!sameValue(oldName, newName) || olds?.userPoolId !== news?.userPoolId) {
             return { action: "replace" } as const;
           }
         }),
@@ -191,16 +201,13 @@ export const UserProvider = () =>
             //    hint for which attributes we manage — never for values).
             const observedAttributes = attributeRecordOf(observed.UserAttributes);
             const upsert = Object.entries(desiredAttributes).filter(
-              ([name, value]) => observedAttributes[name] !== value,
+              ([name, value]) => !sameValue(observedAttributes[name], value),
             );
             if (upsert.length > 0) {
               yield* cip.adminUpdateUserAttributes({
                 UserPoolId: userPoolId,
                 Username: username,
-                UserAttributes: upsert.map(([Name, Value]) => ({
-                  Name,
-                  Value,
-                })),
+                UserAttributes: upsert.map(([Name, Value]) => ({ Name, Value })),
               });
             }
             const removed = Object.keys(olds?.attributes ?? {}).filter(
@@ -217,7 +224,7 @@ export const UserProvider = () =>
           }
 
           if (observed === undefined) {
-            return yield* Effect.die(`Cognito user ${username} not observable after create`);
+            return yield* Effect.die(`Cognito user ${id} not observable after create`);
           }
 
           // 3b. SYNC PASSWORD — a permanent password confirms the account.
@@ -225,9 +232,7 @@ export const UserProvider = () =>
           //    fresh creates and adoptions always apply it.
           if (
             news.password !== undefined &&
-            (output === undefined ||
-              olds === undefined ||
-              plain(olds.password) !== plain(news.password))
+            (output === undefined || olds === undefined || !sameValue(olds.password, news.password))
           ) {
             yield* cip.adminSetUserPassword({
               UserPoolId: userPoolId,
@@ -254,7 +259,7 @@ export const UserProvider = () =>
           // 4. RETURN fresh attributes (status/attributes may have changed
           //    during sync).
           const final = (yield* getUser(userPoolId, username)) ?? observed;
-          yield* session.note(username);
+          yield* session.note(id);
           return attributesOf(username, userPoolId, final);
         }),
 

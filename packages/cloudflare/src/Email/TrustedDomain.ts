@@ -1,4 +1,4 @@
-import * as emailSecurity from "@distilled.cloud/cloudflare/email-security";
+import * as emailSecurity from "@distilled.cloud/cloudflare/unstable/email_security";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -123,7 +123,7 @@ export const TrustedDomainProvider = () =>
     // `EmailSecurityNotEntitled` error — treat that as an empty enumeration.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* emailSecurity.listSettingTrustedDomains.pages({ accountId }).pipe(
+      return yield* emailSecurity.listTrustedDomains.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -177,7 +177,7 @@ export const TrustedDomainProvider = () =>
 
       // 2. Ensure — create when missing.
       if (!observed) {
-        const created = yield* emailSecurity.createSettingTrustedDomain({
+        const created = yield* emailSecurity.createTrustedDomain({
           accountId,
           pattern: news.pattern,
           isRecent: news.isRecent ?? false,
@@ -199,7 +199,7 @@ export const TrustedDomainProvider = () =>
         return toAttributes(observed, accountId);
       }
 
-      const patched = yield* emailSecurity.patchSettingTrustedDomain({
+      const patched = yield* emailSecurity.editTrustedDomain({
         accountId,
         trustedDomainId: observed.id ?? "",
         pattern: news.pattern,
@@ -213,7 +213,7 @@ export const TrustedDomainProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       yield* emailSecurity
-        .deleteSettingTrustedDomain({
+        .deleteTrustedDomain({
           accountId: output.accountId,
           trustedDomainId: output.trustedDomainId,
         })
@@ -221,16 +221,16 @@ export const TrustedDomainProvider = () =>
     }),
   });
 
-type ObservedTrustedDomain = emailSecurity.GetSettingTrustedDomainResponse;
+type ObservedTrustedDomain = emailSecurity.GetTrustedDomainResponse;
 
 /**
  * Read a trusted domain by id, mapping "gone" (`TrustedDomainNotFound`,
  * HTTP 404) to `undefined`.
  */
 const getTrustedDomain = (accountId: string, trustedDomainId: string) =>
-  emailSecurity.getSettingTrustedDomain({ accountId, trustedDomainId }).pipe(
+  emailSecurity.getTrustedDomain({ accountId, trustedDomainId }).pipe(
     Effect.map((entry): ObservedTrustedDomain | undefined => entry),
-    Effect.catchTag("TrustedDomainNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("TrustedDomainNotFound", () => Effect.undefined),
   );
 
 /**
@@ -239,7 +239,7 @@ const getTrustedDomain = (accountId: string, trustedDomainId: string) =>
  * oldest match for determinism.
  */
 const findByPattern = (accountId: string, pattern: string) =>
-  emailSecurity.listSettingTrustedDomains.items({ accountId, pattern }).pipe(
+  emailSecurity.listTrustedDomains.items({ accountId, pattern }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk)
@@ -252,9 +252,9 @@ const findByPattern = (accountId: string, pattern: string) =>
 const toAttributes = (
   entry:
     | ObservedTrustedDomain
-    | emailSecurity.CreateSettingTrustedDomainResponse
-    | emailSecurity.PatchSettingTrustedDomainResponse
-    | emailSecurity.ListSettingTrustedDomainsResponse["result"][number],
+    | emailSecurity.CreateTrustedDomainResponse
+    | emailSecurity.EditTrustedDomainResponse
+    | emailSecurity.TrustedDomain,
   accountId: string,
 ): TrustedDomainAttributes => ({
   trustedDomainId: entry.id ?? "",

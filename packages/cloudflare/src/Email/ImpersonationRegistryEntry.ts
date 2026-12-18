@@ -1,4 +1,4 @@
-import * as emailSecurity from "@distilled.cloud/cloudflare/email-security";
+import * as emailSecurity from "@distilled.cloud/cloudflare/unstable/email_security";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -128,7 +128,7 @@ export const ImpersonationRegistryEntryProvider = () =>
     // `EmailSecurityNotEntitled` error → treat as an empty registry.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* emailSecurity.listSettingImpersonationRegistries.pages({ accountId }).pipe(
+      return yield* emailSecurity.listImpersonationRegistry.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -181,7 +181,7 @@ export const ImpersonationRegistryEntryProvider = () =>
 
       // 2. Ensure — create when missing.
       if (!observed) {
-        const created = yield* emailSecurity.createSettingImpersonationRegistry({
+        const created = yield* emailSecurity.createImpersonationRegistry({
           accountId,
           name: news.name,
           email: news.email,
@@ -201,7 +201,7 @@ export const ImpersonationRegistryEntryProvider = () =>
         return toAttributes(observed, accountId);
       }
 
-      const patched = yield* emailSecurity.patchSettingImpersonationRegistry({
+      const patched = yield* emailSecurity.editImpersonationRegistry({
         accountId,
         impersonationRegistryId: observed.id ?? "",
         name: news.name,
@@ -214,7 +214,7 @@ export const ImpersonationRegistryEntryProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       yield* emailSecurity
-        .deleteSettingImpersonationRegistry({
+        .deleteImpersonationRegistry({
           accountId: output.accountId,
           impersonationRegistryId: output.entryId,
         })
@@ -222,16 +222,16 @@ export const ImpersonationRegistryEntryProvider = () =>
     }),
   });
 
-type ObservedEntry = emailSecurity.GetSettingImpersonationRegistryResponse;
+type ObservedEntry = emailSecurity.GetImpersonationRegistryResponse;
 
 /**
  * Read an impersonation registry entry by id, mapping "gone"
  * (`ImpersonationRegistryEntryNotFound`, HTTP 404) to `undefined`.
  */
 const getEntry = (accountId: string, impersonationRegistryId: string) =>
-  emailSecurity.getSettingImpersonationRegistry({ accountId, impersonationRegistryId }).pipe(
+  emailSecurity.getImpersonationRegistry({ accountId, impersonationRegistryId }).pipe(
     Effect.map((entry): ObservedEntry | undefined => entry),
-    Effect.catchTag("ImpersonationRegistryEntryNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("ImpersonationRegistryEntryNotFound", () => Effect.undefined),
   );
 
 /**
@@ -240,7 +240,7 @@ const getEntry = (accountId: string, impersonationRegistryId: string) =>
  * oldest match for determinism.
  */
 const findByIdentity = (accountId: string, name: string, email: string) =>
-  emailSecurity.listSettingImpersonationRegistries.items({ accountId, search: email }).pipe(
+  emailSecurity.listImpersonationRegistry.items({ accountId, search: email }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk)
@@ -250,13 +250,13 @@ const findByIdentity = (accountId: string, name: string, email: string) =>
     ),
   );
 
-type ListedEntry = emailSecurity.ListSettingImpersonationRegistriesResponse["result"][number];
+type ListedEntry = emailSecurity.ImpersonationRegistry;
 
 const toAttributes = (
   entry:
     | ObservedEntry
-    | emailSecurity.CreateSettingImpersonationRegistryResponse
-    | emailSecurity.PatchSettingImpersonationRegistryResponse
+    | emailSecurity.CreateImpersonationRegistryResponse
+    | emailSecurity.EditImpersonationRegistryResponse
     | ListedEntry,
   accountId: string,
 ): ImpersonationRegistryEntryAttributes => ({

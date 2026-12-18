@@ -265,7 +265,7 @@ export const ShareResourceProvider = () =>
       // no account-wide enumeration of its own. Enumerate every share we
       // send (account-scoped), then list each share's resource entries
       // with bounded concurrency, paginating both levels exhaustively.
-      const shares = yield* resourceSharing.listResourceSharings
+      const shares = yield* resourceSharing.listResourceSharing
         .pages({ accountId, kind: "sent" })
         .pipe(
           Stream.runCollect,
@@ -309,7 +309,7 @@ const getEntry = (accountId: string, shareId: string, shareResourceId: string) =
     Effect.map((entry): ObservedEntry | undefined =>
       entry.status === "deleted" ? undefined : entry,
     ),
-    Effect.catchTag("ShareResourceNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("ShareResourceNotFound", () => Effect.undefined),
   );
 
 /**
@@ -328,7 +328,7 @@ const findEntry = (
         (r) => r.resourceId === resourceId && r.status !== "deleted" && r.status !== "deleting",
       ),
     ),
-    Effect.catchTag("ShareNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("ShareNotFound", () => Effect.undefined),
   );
 
 const toAttributes = (

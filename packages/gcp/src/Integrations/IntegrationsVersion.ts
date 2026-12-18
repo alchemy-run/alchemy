@@ -142,7 +142,7 @@ export const IntegrationsVersion = Resource<IntegrationsVersion>(
 export class IntegrationsVersionNotResolved extends Data.TaggedError(
   "GCP.Integrations.IntegrationsVersionNotResolved",
 )<{
-  name: string;
+  resourceName: string;
 }> {}
 
 const integrationOf = (name: string) => {
@@ -205,10 +205,10 @@ const toAttrs = (
 
 const getByName = (name: string) =>
   name.length === 0
-    ? Effect.succeed(undefined)
+    ? Effect.undefined
     : integrations
         .getProjectsLocationsIntegrationsVersions({ name })
-        .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 const listAt = (parent: string, project: string, region: string) =>
   integrations.listProjectsLocationsIntegrationsVersions.pages({ parent, pageSize: 100 }).pipe(
@@ -226,7 +226,7 @@ const findOwned = (parent: string, id: string) =>
     Stream.filterEffect((version) => ownedByAlchemy(id, version.description)),
     Stream.runHead,
     Effect.map((option) => (option._tag === "Some" ? option.value : undefined)),
-    Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("NotFound", () => Effect.undefined),
   );
 
 const deleteIntegration = (name: string) =>
@@ -338,11 +338,9 @@ export const IntegrationsVersionProvider = () =>
           integrations.createProjectsLocationsIntegrationsVersions({
             parent,
             newIntegration: createNew,
-            body: {
-              description,
-              userLabel: news.userLabel,
-              triggerConfigs,
-            },
+            description,
+            userLabel: news.userLabel,
+            triggerConfigs,
           });
         const created = yield* tryCreate(newIntegration).pipe(
           Effect.catchTag(["Conflict", "BadRequest"], () =>
@@ -355,7 +353,7 @@ export const IntegrationsVersionProvider = () =>
       }
 
       if (current === undefined) {
-        return yield* new IntegrationsVersionNotResolved({ name });
+        return yield* new IntegrationsVersionNotResolved({ resourceName: name });
       }
 
       const currentName = current.name ?? name;
@@ -374,12 +372,9 @@ export const IntegrationsVersionProvider = () =>
             labelChanged ? "user_label" : undefined,
             triggersChanged ? "trigger_configs" : undefined,
           ),
-          body: {
-            name: currentName,
-            description,
-            userLabel: news.userLabel,
-            triggerConfigs,
-          },
+          description,
+          userLabel: news.userLabel,
+          triggerConfigs,
         });
       }
 

@@ -12,6 +12,7 @@ import * as Exit from "effect/Exit";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as pathe from "pathe";
+import { stageHash } from "../../stageHash.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -149,6 +150,61 @@ test.provider(
         }),
       );
       expect(Exit.isFailure(exit)).toBe(true);
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:cloudflare",
+      "provider:cloudflare:queue",
+      "provider:cloudflare:worker",
+      "live",
+    ],
+  },
+);
+
+// #3960 — replacing the queue a consumer reads leaves its `queueId`
+// unresolved at plan time. The consumer must follow the new queue, not stay
+// on the old one and vanish with it when cleanup deletes it.
+test.provider(
+  "follows its queue when the queue is replaced",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const program = (name?: string) =>
+        Effect.gen(function* () {
+          const queue = yield* Cloudflare.Queues.Queue("Q", name ? { name } : {});
+          const worker = yield* Cloudflare.Worker("Worker", {
+            main,
+            compatibility: { date: "2024-01-01" },
+          });
+          const consumer = yield* Cloudflare.Queues.Consumer("Consumer", {
+            queueId: queue.queueId,
+            scriptName: worker.workerName,
+          });
+          return { queue, consumer };
+        });
+
+      yield* stack.destroy();
+      const initial = yield* stack.deploy(program());
+
+      const replaced = yield* stack.deploy(
+        program(`alchemy-test-${stageHash(stack.stage)}-consumer-follows`),
+      );
+      expect(replaced.queue.queueId).not.toEqual(initial.queue.queueId);
+      expect(replaced.consumer.queueId).toEqual(replaced.queue.queueId);
+      const live = yield* queues.getConsumer({
+        accountId,
+        queueId: replaced.queue.queueId,
+        consumerId: replaced.consumer.consumerId,
+      });
+      expect(live.consumerId).toEqual(replaced.consumer.consumerId);
+
+      // The next deploy is a no-op, not a replace against the deleted queue.
+      const plan = yield* stack.plan(
+        program(`alchemy-test-${stageHash(stack.stage)}-consumer-follows`),
+      );
+      expect(plan.resources.Consumer?.action).toEqual("noop");
+
+      yield* stack.destroy();
     }).pipe(logLevel),
   {
     tags: [

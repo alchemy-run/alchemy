@@ -1,4 +1,4 @@
-import * as sasportal from "@distilled.cloud/gcp/sasportal_v1alpha1";
+import * as sasportal from "@distilled.cloud/gcp/unstable/sasportal_v1alpha1";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -161,7 +161,7 @@ export class NodesDeploymentsDeviceNotResolved extends Data.TaggedError(
   "GCP.SasPortal.NodesDeploymentsDeviceNotResolved",
 )<{
   parent: string;
-  name: string;
+  resourceName: string;
 }> {}
 
 const toAttrs = (device: sasportal.SasPortalDevice, parent: string, project: string) => {
@@ -272,10 +272,7 @@ export const NodesDeploymentsDeviceProvider = () =>
 
       if (current === undefined) {
         const created = yield* sasportal
-          .createNodesDeploymentsDevices({
-            parent,
-            body: desired,
-          })
+          .createNodesDeploymentsDevices({ ...desired, parent })
           .pipe(
             Effect.catchTag("Conflict", () =>
               findOwnedNodeDeploymentDevice(id, parent).pipe(Effect.map((found) => found?.row)),
@@ -287,7 +284,7 @@ export const NodesDeploymentsDeviceProvider = () =>
       if (current === undefined) {
         return yield* new NodesDeploymentsDeviceNotResolved({
           parent,
-          name: news.name ?? output?.name ?? displayName,
+          resourceName: news.name ?? output?.name ?? displayName,
         });
       }
 
@@ -304,6 +301,7 @@ export const NodesDeploymentsDeviceProvider = () =>
         !sameJson(deviceMetadataOf(current.deviceMetadata), news.deviceMetadata);
       if (nameChanged || allowlistsChanged || configChanged || metadataChanged) {
         current = yield* sasportal.patchDeploymentsDevices({
+          ...desired,
           name,
           updateMask: updateMaskOf(
             "displayName",
@@ -311,7 +309,6 @@ export const NodesDeploymentsDeviceProvider = () =>
             news.preloadedConfig !== undefined ? "preloadedConfig" : undefined,
             news.deviceMetadata !== undefined ? "deviceMetadata" : undefined,
           ),
-          body: desired,
         });
       }
 

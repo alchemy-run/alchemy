@@ -1,4 +1,4 @@
-import * as pageShield from "@distilled.cloud/cloudflare/page-shield";
+import * as clientSideSecurity from "@distilled.cloud/cloudflare/client-side-security";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -159,7 +159,7 @@ export const PolicyProvider = () =>
       // description is the best identity we have). A match is branded
       // `Unowned` so the engine gates takeover behind `--adopt`.
       const description = yield* createDescription(id, olds?.description);
-      const list = yield* pageShield.listPolicies({ zoneId });
+      const list = yield* clientSideSecurity.listPolicies({ zoneId });
       const match = list.result.find((p) => p.description === description);
       return match ? Unowned(toAttributes(zoneId, match)) : undefined;
     }),
@@ -185,7 +185,7 @@ export const PolicyProvider = () =>
       //    full desired body. Descriptions are not unique on Cloudflare's
       //    side, so there is no AlreadyExists race to tolerate.
       if (!observed) {
-        const created = yield* pageShield.createPolicy({ zoneId, ...desired });
+        const created = yield* clientSideSecurity.createPolicy({ zoneId, ...desired });
         return toAttributes(zoneId, created);
       }
 
@@ -201,7 +201,7 @@ export const PolicyProvider = () =>
       if (!dirty) {
         return toAttributes(zoneId, observed);
       }
-      const updated = yield* pageShield.updatePolicy({
+      const updated = yield* clientSideSecurity.updatePolicy({
         zoneId,
         policyId: observed.id,
         ...desired,
@@ -221,7 +221,7 @@ export const PolicyProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          pageShield.listPolicies.pages({ zoneId: zone.id }).pipe(
+          clientSideSecurity.listPolicies.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -238,7 +238,7 @@ export const PolicyProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       // Cloudflare returns 204 even for missing policies, but ride out a
       // racing delete via the typed tag anyway.
-      yield* pageShield
+      yield* clientSideSecurity
         .deletePolicy({ zoneId: output.zoneId, policyId: output.policyId })
         .pipe(Effect.catchTag("PolicyNotFound", () => Effect.void));
     }),
@@ -249,9 +249,9 @@ export const PolicyProvider = () =>
  * `undefined`.
  */
 const getPolicy = (zoneId: string, policyId: string) =>
-  pageShield
+  clientSideSecurity
     .getPolicy({ zoneId, policyId })
-    .pipe(Effect.catchTag("PolicyNotFound", () => Effect.succeed(undefined)));
+    .pipe(Effect.catchTag("PolicyNotFound", () => Effect.undefined));
 
 const createDescription = (id: string, description: string | undefined) =>
   Effect.gen(function* () {
@@ -259,10 +259,10 @@ const createDescription = (id: string, description: string | undefined) =>
   });
 
 type ObservedPolicy =
-  | pageShield.GetPolicyResponse
-  | pageShield.CreatePolicyResponse
-  | pageShield.UpdatePolicyResponse
-  | pageShield.ListPoliciesResponse["result"][number];
+  | clientSideSecurity.GetPolicyResponse
+  | clientSideSecurity.CreatePolicyResponse
+  | clientSideSecurity.UpdatePolicyResponse
+  | clientSideSecurity.PolicyWithId;
 
 const toAttributes = (zoneId: string, policy: ObservedPolicy): PolicyAttributes => ({
   policyId: policy.id,

@@ -1,4 +1,4 @@
-import * as aisearch from "@distilled.cloud/cloudflare/aisearch";
+import * as aiSearch from "@distilled.cloud/cloudflare/unstable/ai_search";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -52,8 +52,20 @@ export type SearchNamespace = Resource<
   SearchNamespaceProps,
   SearchNamespaceAttributes,
   never,
-  Providers
+  Providers,
+  SearchNamespaceLookup
 >;
+
+/**
+ * Props for {@link SearchNamespace.lookup}: find an AI Search namespace this
+ * stack doesn't manage, by its name.
+ */
+export interface SearchNamespaceLookup {
+  /**
+   * The name of the existing namespace.
+   */
+  name: string;
+}
 
 /**
  * A Cloudflare.AI. Search namespace — a logical grouping for AI Search
@@ -169,6 +181,19 @@ export type SearchNamespace = Resource<
  * };
  * ```
  *
+ * ### Looking up an existing namespace
+ * `SearchNamespace.lookup` binds a namespace Alchemy doesn't manage (created
+ * in the dashboard or by another stack), found by `name`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** In an async Worker's `env`
+ * ```typescript
+ * const worker = yield* Cloudflare.Worker("Api", {
+ *   main: "./src/api.ts",
+ *   env: { DOCS: Cloudflare.AI.SearchNamespace.lookup({ name: "docs" }) },
+ * });
+ * ```
+ *
  * @see https://developers.cloudflare.com/ai-search/
  *
  * @resource
@@ -210,6 +235,11 @@ export const SearchNamespaceProvider = () =>
       }
       return undefined;
     }),
+    lookup: Effect.fn(function* ({ name }) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const observed = yield* getNamespace(accountId, name);
+      return observed ? toAttributes(observed, accountId) : undefined;
+    }),
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
@@ -237,7 +267,7 @@ export const SearchNamespaceProvider = () =>
         // create surfaces as `NamespaceAlreadyExists` — treat it as a
         // race and fall through to the sync path against the observed
         // namespace.
-        const ensured = yield* aisearch
+        const ensured = yield* aiSearch
           .createNamespace({
             accountId: acct,
             name,
@@ -273,7 +303,7 @@ export const SearchNamespaceProvider = () =>
       if (observedDescription === props.description) {
         return toAttributes(observed, acct);
       }
-      const updated = yield* aisearch
+      const updated = yield* aiSearch
         .updateNamespace({
           accountId: acct,
           name,
@@ -286,7 +316,7 @@ export const SearchNamespaceProvider = () =>
           // then 404 here. Treat that as "missing" and recreate with the
           // desired shape.
           Effect.catchTag("NamespaceNotFound", () =>
-            aisearch.createNamespace({
+            aiSearch.createNamespace({
               accountId: acct,
               name,
               description: props.description,
@@ -303,7 +333,7 @@ export const SearchNamespaceProvider = () =>
       // A missing namespace (already deleted) is success. Instances inside
       // the namespace must be deleted first — the engine orders that via
       // the `namespace` reference on dependent resources.
-      yield* aisearch
+      yield* aiSearch
         .deleteNamespace({ accountId: output.accountId, name: output.name })
         .pipe(Effect.catchTag("NamespaceNotFound", () => Effect.void));
     }),
@@ -312,7 +342,7 @@ export const SearchNamespaceProvider = () =>
     // and hydrate each item into the exact `read` Attributes shape.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* aisearch.listNamespaces.pages({ accountId }).pipe(
+      return yield* aiSearch.listNamespace.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -328,16 +358,16 @@ export const SearchNamespaceProvider = () =>
     }),
   });
 
-type ObservedNamespace = aisearch.ReadNamespaceResponse;
+type ObservedNamespace = aiSearch.GetNamespaceResponse;
 
 /**
  * Read a namespace by name, mapping "gone" (`NamespaceNotFound`,
  * Cloudflare error code 7063) to `undefined`.
  */
 const getNamespace = (accountId: string, name: string) =>
-  aisearch
-    .readNamespace({ accountId, name })
-    .pipe(Effect.catchTag("NamespaceNotFound", () => Effect.succeed(undefined)));
+  aiSearch
+    .getNamespace({ accountId, name })
+    .pipe(Effect.catchTag("NamespaceNotFound", () => Effect.undefined));
 
 const createNamespaceName = (id: string, name: string | undefined) =>
   Effect.gen(function* () {
@@ -353,11 +383,11 @@ const createNamespaceName = (id: string, name: string | undefined) =>
 const normalize = <T>(value: T | null | undefined): T | undefined => value ?? undefined;
 
 const toAttributes = (
-  ns: ObservedNamespace | aisearch.CreateNamespaceResponse | aisearch.UpdateNamespaceResponse,
+  ns: ObservedNamespace | aiSearch.CreateNamespaceResponse | aiSearch.UpdateNamespaceResponse,
   accountId: string,
 ): SearchNamespaceAttributes => ({
   name: ns.name,
   accountId,
   description: normalize(ns.description),
-  createdAt: ns.createdAt,
+  createdAt: normalize(ns.createdAt),
 });

@@ -96,7 +96,7 @@ export const ViewProvider = () =>
     // observed shape, so map straight into the `read` Attributes.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* dns.listSettingAccountViews.pages({ accountId }).pipe(
+      return yield* dns.listViews.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -144,7 +144,7 @@ export const ViewProvider = () =>
       if (!observed) {
         // Ensure — greenfield (or out-of-band delete). Names are not
         // unique, so there is no AlreadyExists race to tolerate.
-        const created = yield* dns.createSettingAccountView({
+        const created = yield* dns.createView({
           accountId,
           name,
           zones,
@@ -156,7 +156,7 @@ export const ViewProvider = () =>
       if (observed.name === name && sameZones(observed.zones, zones)) {
         return toAttributes(observed, output?.accountId ?? accountId);
       }
-      const updated = yield* dns.patchSettingAccountView({
+      const updated = yield* dns.editView({
         accountId: output?.accountId ?? accountId,
         viewId: observed.id,
         name,
@@ -167,7 +167,7 @@ export const ViewProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       yield* dns
-        .deleteSettingAccountView({
+        .deleteView({
           accountId: output.accountId,
           viewId: output.viewId,
         })
@@ -175,16 +175,11 @@ export const ViewProvider = () =>
     }),
   });
 
-type ObservedView =
-  | dns.GetSettingAccountViewResponse
-  | dns.CreateSettingAccountViewResponse
-  | dns.PatchSettingAccountViewResponse;
+type ObservedView = dns.GetViewResponse | dns.CreateViewResponse | dns.EditViewResponse;
 
 /** Read a view by id, mapping "gone" (code 1015) to `undefined`. */
 const getView = (accountId: string, viewId: string) =>
-  dns
-    .getSettingAccountView({ accountId, viewId })
-    .pipe(Effect.catchTag("ViewNotFound", () => Effect.succeed(undefined)));
+  dns.getView({ accountId, viewId }).pipe(Effect.catchTag("ViewNotFound", () => Effect.undefined));
 
 /**
  * Find a view by exact name. The `name.exact` filter narrows
@@ -192,7 +187,7 @@ const getView = (accountId: string, viewId: string) =>
  * determinism.
  */
 const findByName = (accountId: string, name: string) =>
-  dns.listSettingAccountViews({ accountId, name: { exact: name } }).pipe(
+  dns.listViews({ accountId, name: { exact: name } }).pipe(
     Effect.map((list) =>
       list.result
         .filter((v) => v.name === name)

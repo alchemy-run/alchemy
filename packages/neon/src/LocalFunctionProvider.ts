@@ -1,6 +1,7 @@
 import * as LocalProvider from "alchemy/Local/LocalProvider";
 import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
+import { optionalEnv } from "alchemy/Util/Env";
 import { moduleExtension } from "alchemy/Util/Node";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Deferred from "effect/Deferred";
@@ -9,6 +10,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Result from "effect/Result";
+import * as SemVer from "effect/SemVer";
 import * as Stream from "effect/Stream";
 import { branchScopeOf, Function } from "./Function.ts";
 import { buildFunctionArtifact, validateFunctionZip } from "./FunctionArtifact.ts";
@@ -49,13 +52,18 @@ export const LocalFunctionProvider = () =>
                 }),
             ),
           );
-          const match = version.match(/(\d+)\.(\d+)\.(\d+)/);
-          if (!match || Number(match[1]) < 2 || (Number(match[1]) === 2 && Number(match[2]) < 45))
+          const cliVersion = Result.getOrUndefined(
+            SemVer.parse(version.match(/\d+\.\d+\.\d+/)?.[0] ?? ""),
+          );
+          if (
+            cliVersion === undefined ||
+            SemVer.isLessThan(cliVersion, SemVer.parseUnsafe("2.45.0"))
+          )
             return yield* new FunctionConfigurationError({
               message: "Local Function WebSockets require Neon CLI >=2.45.0",
             });
           const nodeVersion = yield* spawner.string(ChildProcess.make("node", ["--version"]));
-          if (!/^v24\./.test(nodeVersion.trim()))
+          if (!nodeVersion.trim().startsWith("v24."))
             return yield* new FunctionConfigurationError({
               message: "Local Functions require Node 24",
             });
@@ -76,13 +84,11 @@ export const LocalFunctionProvider = () =>
           const env = yield* functionEnvironment(news, bindings);
           const stack = yield* Stack;
           const stage = yield* Stage;
-          const base = yield* Effect.sync(() =>
-            Object.fromEntries(
-              ["PATH", "HOME", "TMPDIR", "SystemRoot"].flatMap((key) =>
-                process.env[key] ? [[key, process.env[key]!]] : [],
-              ),
-            ),
-          );
+          const base: Record<string, string> = {};
+          for (const key of ["PATH", "HOME", "TMPDIR", "SystemRoot"]) {
+            const value = yield* optionalEnv(key);
+            if (value !== undefined) base[key] = value;
+          }
           const child = yield* spawner.spawn(
             ChildProcess.make(
               command,

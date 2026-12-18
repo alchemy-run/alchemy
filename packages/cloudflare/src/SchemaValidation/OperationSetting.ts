@@ -1,4 +1,4 @@
-import * as schemaValidation from "@distilled.cloud/cloudflare/schema-validation";
+import * as apiSecurity from "@distilled.cloud/cloudflare/api-security";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -124,7 +124,7 @@ export const OperationSettingProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          schemaValidation.listSettingOperations.pages({ zoneId: zone.id }).pipe(
+          apiSecurity.listSchemaValidationSettingsOperations.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -204,7 +204,7 @@ export const OperationSettingProvider = () =>
       if (observed?.mitigationAction === news.mitigationAction) {
         return toAttributes(zoneId, observed);
       }
-      const updated = yield* schemaValidation.putSettingOperation({
+      const updated = yield* apiSecurity.updateSchemaValidationSettingsOperation({
         zoneId,
         operationId,
         mitigationAction: news.mitigationAction,
@@ -219,8 +219,8 @@ export const OperationSettingProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       // Idempotent — clearing an already-cleared override (or one that
       // cascaded away with its operation) is success.
-      yield* schemaValidation
-        .deleteSettingOperation({
+      yield* apiSecurity
+        .deleteSchemaValidationSettingsOperation({
           zoneId: output.zoneId,
           operationId: output.operationId,
         })
@@ -235,7 +235,7 @@ export const OperationSettingProvider = () =>
  * exists but carries no override.
  */
 const getOperationSetting = (zoneId: string, operationId: string) =>
-  schemaValidation.getSettingOperation({ zoneId, operationId }).pipe(
+  apiSecurity.getSchemaValidationSettingsOperation({ zoneId, operationId }).pipe(
     Effect.map((setting) =>
       setting.mitigationAction == null
         ? undefined
@@ -245,7 +245,7 @@ const getOperationSetting = (zoneId: string, operationId: string) =>
             mitigationAction: setting.mitigationAction as OperationMitigationAction,
           },
     ),
-    Effect.catchTag("OperationNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("OperationNotFound", () => Effect.undefined),
   );
 
 const toAttributes = (

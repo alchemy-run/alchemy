@@ -133,7 +133,7 @@ export const HoldProvider = () =>
             }),
             Effect.map((observed) => toAttributes(zoneId, observed)),
             // Zone deleted out-of-band mid-enumeration — drop it.
-            Effect.catchTag("InvalidZoneIdentifier", () => Effect.succeed(undefined)),
+            Effect.catchTag("InvalidZoneIdentifier", () => Effect.undefined),
           ),
         { concurrency: 10 },
       );
@@ -157,7 +157,7 @@ export const HoldProvider = () =>
       if (!zoneId) return undefined;
       const observed = yield* zones.getHold({ zoneId }).pipe(
         // Zone deleted out-of-band — the hold is gone with it.
-        Effect.catchTag("InvalidZoneIdentifier", () => Effect.succeed(undefined)),
+        Effect.catchTag("InvalidZoneIdentifier", () => Effect.undefined),
       );
       if (observed === undefined || observed.hold !== true) return undefined;
       const attrs = toAttributes(zoneId, observed);
@@ -186,7 +186,7 @@ export const HoldProvider = () =>
       // 3. Sync — patch includeSubdomains when the observed value differs.
       if (normalizeIncludeSubdomains(observed.includeSubdomains) !== desiredIncludeSubdomains) {
         const patched = yield* zones
-          .patchHold({
+          .editHold({
             zoneId,
             includeSubdomains: desiredIncludeSubdomains,
           })
@@ -225,7 +225,7 @@ const normalizeIncludeSubdomains = (value: unknown): boolean => value === true |
 
 const toAttributes = (
   zoneId: string,
-  hold: zones.GetHoldResponse | zones.CreateHoldResponse | zones.PatchHoldResponse,
+  hold: zones.GetHoldResponse | zones.CreateHoldResponse | zones.EditHoldResponse,
 ): HoldAttributes => ({
   zoneId,
   hold: hold.hold === true,

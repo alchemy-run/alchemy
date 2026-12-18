@@ -261,7 +261,7 @@ export const HostnameProvider = () =>
         (news.description !== undefined &&
           (observed.description ?? undefined) !== news.description);
       if (dirty) {
-        observed = yield* web3.patchHostname({
+        observed = yield* web3.editHostname({
           zoneId,
           identifier: observed.id ?? "",
           dnslink: news.dnslink,
@@ -297,7 +297,7 @@ const getHostname = (zoneId: string, hostnameId: string) =>
     Effect.map((hostname): ObservedHostname | undefined =>
       hostname.status === "deleting" ? undefined : hostname,
     ),
-    Effect.catchTag("Web3HostnameNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("Web3HostnameNotFound", () => Effect.undefined),
   );
 
 /**

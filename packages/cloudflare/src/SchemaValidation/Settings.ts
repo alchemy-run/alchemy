@@ -1,4 +1,4 @@
-import * as schemaValidation from "@distilled.cloud/cloudflare/schema-validation";
+import * as apiSecurity from "@distilled.cloud/cloudflare/api-security";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
@@ -120,12 +120,12 @@ export const SettingsProvider = () =>
       const rows = yield* Effect.forEach(
         allZones.map((zone) => zone.id),
         (zoneId) =>
-          schemaValidation.getSetting({ zoneId }).pipe(
+          apiSecurity.getSchemaValidationSettings({ zoneId }).pipe(
             // A cold read adopts freely; the observed state is the
             // initial state (nothing has been managed yet).
             Effect.map((observed) => toAttributes(zoneId, observed, observedState(observed))),
             // A scoped token may lack access to some zones; skip them.
-            Effect.catchTag("Forbidden", () => Effect.succeed(undefined)),
+            Effect.catchTag("Forbidden", () => Effect.undefined),
           ),
         { concurrency: 10 },
       );
@@ -146,7 +146,7 @@ export const SettingsProvider = () =>
     read: Effect.fn(function* ({ output, olds }) {
       const zoneId = output?.zoneId ?? (typeof olds?.zoneId === "string" ? olds.zoneId : undefined);
       if (zoneId === undefined) return undefined;
-      const observed = yield* schemaValidation.getSetting({ zoneId });
+      const observed = yield* apiSecurity.getSchemaValidationSettings({ zoneId });
       // The settings are a singleton that always exists with a Cloudflare
       // default — there is nothing to "own", so a cold read adopts freely
       // (never `Unowned`). The observed values at adoption time become the
@@ -172,7 +172,7 @@ export const SettingsProvider = () =>
       };
 
       // 1. Observe — the settings always exist; read the live state.
-      const observed = yield* schemaValidation.getSetting({ zoneId });
+      const observed = yield* apiSecurity.getSchemaValidationSettings({ zoneId });
 
       // 2. Capture — the pre-management values, restored on destroy.
       //    `output` (including an adoption read) already carries them;
@@ -194,7 +194,7 @@ export const SettingsProvider = () =>
       ) {
         return toAttributes(zoneId, observed, initial);
       }
-      const updated = yield* schemaValidation.putSetting({
+      const updated = yield* apiSecurity.updateSchemaValidationSettings({
         zoneId,
         validationDefaultMitigationAction: desired.defaultAction,
         validationOverrideMitigationAction: desired.overrideAction,
@@ -207,7 +207,7 @@ export const SettingsProvider = () =>
       // The singleton cannot be deleted — restore the pre-management
       // state. Skip the call when it already matches (idempotent re-delete
       // after a crashed run).
-      const observed = yield* schemaValidation.getSetting({ zoneId });
+      const observed = yield* apiSecurity.getSchemaValidationSettings({ zoneId });
       const current = observedState(observed);
       if (
         current.defaultAction === initialDefaultMitigationAction &&
@@ -215,7 +215,7 @@ export const SettingsProvider = () =>
       ) {
         return;
       }
-      yield* schemaValidation.putSetting({
+      yield* apiSecurity.updateSchemaValidationSettings({
         zoneId,
         validationDefaultMitigationAction: initialDefaultMitigationAction,
         validationOverrideMitigationAction: initialOverrideMitigationAction,
@@ -226,7 +226,9 @@ export const SettingsProvider = () =>
     }),
   });
 
-type SettingResponse = schemaValidation.GetSettingResponse | schemaValidation.PutSettingResponse;
+type SettingResponse =
+  | apiSecurity.GetSchemaValidationSettingsResponse
+  | apiSecurity.UpdateSchemaValidationSettingsResponse;
 
 const observedState = (setting: SettingResponse) => ({
   // Distilled widens the generated enum to an open union (`string & {}`).

@@ -88,7 +88,9 @@ const s3 = async (
   key: string,
   options: { body?: string; headers?: Record<string, string> } = {},
 ): Promise<S3Response> => {
+  // oxlint-disable-next-line node/no-process-env -- Next.js loads the cache handler in its own server, outside Effect
   const bucket = process.env.CACHE_BUCKET_NAME!;
+  // oxlint-disable-next-line node/no-process-env -- Next.js loads the cache handler in its own server, outside Effect
   const region = process.env.AWS_REGION ?? process.env.AWS_DEFAULT_REGION ?? "us-east-1";
   const host = `${bucket}.s3.${region}.amazonaws.com`;
   const path = `/${encodeKey(key)}`;
@@ -100,8 +102,10 @@ const s3 = async (
     host,
     "x-amz-content-sha256": sha256Hex(body),
     "x-amz-date": amzDate,
+    // oxlint-disable-next-line node/no-process-env -- Next.js loads the cache handler in its own server, outside Effect
     ...(process.env.AWS_SESSION_TOKEN
-      ? { "x-amz-security-token": process.env.AWS_SESSION_TOKEN }
+      ? // oxlint-disable-next-line node/no-process-env -- Next.js loads the cache handler in its own server, outside Effect
+        { "x-amz-security-token": process.env.AWS_SESSION_TOKEN }
       : {}),
     ...Object.fromEntries(
       Object.entries(options.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]),
@@ -120,6 +124,7 @@ const s3 = async (
   const scope = `${date}/${region}/s3/aws4_request`;
   const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, sha256Hex(canonicalRequest)].join("\n");
   const signingKey = hmac(
+    // oxlint-disable-next-line node/no-process-env -- Next.js loads the cache handler in its own server, outside Effect
     hmac(hmac(hmac(`AWS4${process.env.AWS_SECRET_ACCESS_KEY}`, date), region), "s3"),
     "aws4_request",
   );
@@ -129,6 +134,7 @@ const s3 = async (
     method,
     headers: {
       ...sent,
+      // oxlint-disable-next-line node/no-process-env -- Next.js loads the cache handler in its own server, outside Effect
       authorization: `AWS4-HMAC-SHA256 Credential=${process.env.AWS_ACCESS_KEY_ID}/${scope}, SignedHeaders=${signedHeaders.join(";")}, Signature=${signature}`,
     },
     ...(method === "PUT" ? { body } : {}),
@@ -140,6 +146,7 @@ const s3 = async (
   };
 };
 
+// oxlint-disable-next-line node/no-process-env -- Next.js loads the cache handler in its own server, outside Effect
 const prefix = () => (process.env.CACHE_BUCKET_KEY_PREFIX ?? "_cache").replace(/\/+$/, "");
 
 // ---------------------------------------------------------------------------
@@ -268,6 +275,7 @@ export default class AlchemyS3CacheHandler extends FileSystemCache {
       // date it by the build: otherwise every prerendered page looks stale
       // on its first request and renders again.
       entry = await super.get(key, ctx);
+      // oxlint-disable-next-line node/no-process-env -- Next.js loads the cache handler in its own server, outside Effect
       const buildTime = Number(process.env.ALCHEMY_NEXT_BUILD_TIME);
       if (entry !== null && Number.isFinite(buildTime) && buildTime > 0) {
         entry = { ...entry, lastModified: buildTime };

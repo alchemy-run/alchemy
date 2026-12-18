@@ -8,7 +8,6 @@
  * through one function.
  */
 import * as kv from "@distilled.cloud/cloudflare/kv";
-import * as Effect from "effect/Effect";
 import { vinextCacheNamespaceFromEnv } from "../PrerenderCache.ts";
 import type { SeedSink } from "./seed.ts";
 
@@ -44,10 +43,10 @@ const ttlSeconds = (ttlMs: number | undefined): number | undefined => {
  */
 export const kvHttpSink = (
   namespace: KvHttpNamespace,
-): SeedSink<kv.PutNamespaceValueError, kv.CloudflareOpContext> => ({
+): SeedSink<kv.PutKeyError, kv.CloudflareOpContext> => ({
   putText: (key, value, ttlMs) => {
     const expirationTtl = ttlSeconds(ttlMs);
-    return kv.putNamespaceValue({
+    return kv.putKey({
       accountId: namespace.accountId,
       namespaceId: namespace.namespaceId,
       keyName: key,

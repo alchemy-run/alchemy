@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -22,28 +23,6 @@ import { waitForOperation } from "./operations.ts";
 
 const DEFAULT_LOCATION = "global";
 const MAX_NAME_LENGTH = 63;
-
-export type CertificateMapIpConfig = {
-  /** External IP address where this map is serving. */
-  ipAddress: string | undefined;
-  /** Ports on `ipAddress` where this map is serving. */
-  ports: number[];
-};
-
-export type CertificateMapGclbTarget = {
-  /**
-   * Target HTTPS proxy using this map
-   * (`//compute.googleapis.com/projects/{project}/global/targetHttpsProxies/{proxy}`).
-   */
-  targetHttpsProxy: string | undefined;
-  /**
-   * Target SSL proxy using this map
-   * (`//compute.googleapis.com/projects/{project}/global/targetSslProxies/{proxy}`).
-   */
-  targetSslProxy: string | undefined;
-  /** IP configurations where this map is serving. */
-  ipConfigs: CertificateMapIpConfig[];
-};
 
 export type CertificateMapProps = {
   /**
@@ -88,16 +67,40 @@ export type CertificateMap = Resource<
     description: string | undefined;
     /** User labels (Alchemy ownership labels stripped). */
     labels: Record<string, string>;
-    /** GCLB targets currently using this map (output-only). */
-    gclbTargets: CertificateMapGclbTarget[];
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
-    /** RFC3339 last-update timestamp. */
-    updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  CertificateMapLookup
 >;
+
+/**
+ * Props for {@link CertificateMap.lookup}: find a certificate map this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface CertificateMapLookup {
+  /**
+   * Certificate map id (the `{certificateMap}` segment of
+   * `projects/{project
+   * }/locations/{location}/certificateMaps/{certificateMap}`). Must be 1-63
+   * characters, start with a letter, and match
+   * `[a-z]([-a-z0-9]*[a-z0-9])?`.
+   */
+  certificateMapId: string;
+  /**
+   * Certificate Manager location. Certificate maps are global resources;
+   * omit or set `"global"`. `GLOBAL` is accepted and normalized to
+   * `global`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Certificate Manager certificate map — a collection of certificate
@@ -133,6 +136,19 @@ export type CertificateMap = Resource<
  * });
  * ```
  *
+ * ### Looking up an existing certificate map
+ * `CertificateMap.lookup` references a certificate map Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * certificate map.
+ *
+ * **Example:** Reference an existing certificate map
+ * ```typescript
+ * const certificateMap = GCP.CertificateManager.CertificateMap.lookup({
+ *   certificateMapId: "my-certificate-map",
+ * });
+ * ```
+ *
  * @resource
  * @category CertificateManager
  */
@@ -141,13 +157,13 @@ export const CertificateMap = Resource<CertificateMap>("GCP.CertificateManager.C
 export class CertificateMapNotResolved extends Data.TaggedError(
   "GCP.CertificateManager.CertificateMapNotResolved",
 )<{
-  name: string;
+  resourceName: string;
 }> {}
 
 export class CertificateMapStillExists extends Data.TaggedError(
   "GCP.CertificateManager.CertificateMapStillExists",
 )<{
-  name: string;
+  resourceName: string;
 }> {}
 
 const lastSegment = (value: string) => {
@@ -206,18 +222,6 @@ const toId = (id: string, certificateMapId: string | undefined, existing?: strin
     );
   });
 
-const toGclbTargets = (
-  targets: certificatemanager.GclbTargetList | undefined,
-): CertificateMapGclbTarget[] =>
-  (targets ?? []).map((target) => ({
-    targetHttpsProxy: target.targetHttpsProxy,
-    targetSslProxy: target.targetSslProxy,
-    ipConfigs: (target.ipConfigs ?? []).map((config) => ({
-      ipAddress: config.ipAddress,
-      ports: config.ports ?? [],
-    })),
-  }));
-
 const toAttrs = (map: certificatemanager.CertificateMap, project: string) => {
   const name = map.name ?? "";
   const parsed = parseName(name);
@@ -228,21 +232,25 @@ const toAttrs = (map: certificatemanager.CertificateMap, project: string) => {
     location: parsed.location,
     description: map.description,
     labels: userLabels(map.labels),
-    gclbTargets: toGclbTargets(map.gclbTargets),
+    // `gclbTargets` and `updateTime` are left out on purpose: `gclbTargets`
+    // changes whenever a load-balancer proxy attaches or detaches, and
+    // `updateTime` advances when linked certificates activate or renew, both
+    // of which would read as drift on an untouched map.
     createTime: map.createTime,
-    updateTime: map.updateTime,
   };
 };
 
 const getByName = (name: string) =>
   certificatemanager
     .getProjectsLocationsCertificateMaps({ name })
-    .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+    .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 const waitUntilExists = (name: string) =>
   getByName(name).pipe(
     Effect.flatMap((map) =>
-      map ? Effect.succeed(map) : Effect.fail(new CertificateMapNotResolved({ name })),
+      map
+        ? Effect.succeed(map)
+        : Effect.fail(new CertificateMapNotResolved({ resourceName: name })),
     ),
     Effect.retry({
       while: (error) => error._tag === "GCP.CertificateManager.CertificateMapNotResolved",
@@ -254,7 +262,9 @@ const waitUntilExists = (name: string) =>
 const waitUntilGone = (name: string) =>
   getByName(name).pipe(
     Effect.flatMap((map) =>
-      map === undefined ? Effect.void : Effect.fail(new CertificateMapStillExists({ name })),
+      map === undefined
+        ? Effect.void
+        : Effect.fail(new CertificateMapStillExists({ resourceName: name })),
     ),
     Effect.retry({
       while: (error) => error._tag === "GCP.CertificateManager.CertificateMapStillExists",
@@ -302,6 +312,15 @@ export const CertificateMapProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ certificateMapId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation);
+      const name = resourceName(env.project, location, certificateMapId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const certificateMapId = yield* toId(id, olds?.certificateMapId, output?.certificateMapId);
@@ -334,12 +353,10 @@ export const CertificateMapProvider = () =>
       if (current === undefined) {
         const created = yield* certificatemanager
           .createProjectsLocationsCertificateMaps({
+            description: news.description,
+            labels: desiredLabels,
             parent: `projects/${env.project}/locations/${location}`,
             certificateMapId,
-            body: {
-              description: news.description,
-              labels: desiredLabels,
-            },
           })
           .pipe(
             Effect.retry({
@@ -347,7 +364,7 @@ export const CertificateMapProvider = () =>
               times: 5,
               schedule: Schedule.spaced("2 seconds"),
             }),
-            Effect.catchTag("Conflict", () => Effect.succeed(undefined)),
+            Effect.catchTag("Conflict", () => Effect.undefined),
           );
         if (created !== undefined) {
           yield* waitForOperation(created);
@@ -356,7 +373,7 @@ export const CertificateMapProvider = () =>
       }
 
       if (current === undefined) {
-        return yield* new CertificateMapNotResolved({ name });
+        return yield* new CertificateMapNotResolved({ resourceName: name });
       }
 
       const observedLabels = tagRecord(current.labels);
@@ -371,13 +388,10 @@ export const CertificateMapProvider = () =>
         ].filter((field): field is string => field !== undefined);
 
         const operation = yield* certificatemanager.patchProjectsLocationsCertificateMaps({
+          labels: desiredLabels,
+          description: news.description,
           name,
           updateMask: updateMask.join(","),
-          body: {
-            name,
-            labels: desiredLabels,
-            description: news.description,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(name);
@@ -395,7 +409,7 @@ export const CertificateMapProvider = () =>
             times: 8,
             schedule: Schedule.spaced("2 seconds"),
           }),
-          Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+          Effect.catchTag("NotFound", () => Effect.undefined),
         );
       if (operation !== undefined) {
         yield* waitForOperation(operation, { notFoundOk: true });

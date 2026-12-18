@@ -16,6 +16,9 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { AccountID } from "../Environment.ts";
 import { AWSEnvironment } from "../Environment.ts";
+import { nameTagFilter, single } from "../internal/Lookup.ts";
+import { tagListRecord } from "../internal/Observe.ts";
+import { type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 import { getDefaultVpcEmrManagedSecurityGroupIds, getDefaultVpcScope } from "./defaultVpcScope.ts";
@@ -30,12 +33,24 @@ import {
 } from "./SecurityGroupRule.ts";
 import type { VpcId } from "./Vpc.ts";
 
+export class SecurityGroupUnexpectedResponse extends Data.TaggedError(
+  "SecurityGroupUnexpectedResponse",
+)<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+export class AdoptedSecurityGroupNotFound extends Data.TaggedError("AdoptedSecurityGroupNotFound")<{
+  readonly message: string;
+  readonly groupId: string;
+}> {}
+
 export type SecurityGroupId<ID extends string = string> = `sg-${ID}`;
 export const SecurityGroupId = <ID extends string>(id: ID): ID & SecurityGroupId<ID> =>
   `sg-${id}` as ID & SecurityGroupId<ID>;
 
 export type SecurityGroupArn<GroupId extends SecurityGroupId = SecurityGroupId> =
-  `arn:aws:ec2:${RegionID}:${AccountID}:security-group/${GroupId}`;
+  `arn:${Partition}:ec2:${RegionID}:${AccountID}:security-group/${GroupId}`;
 
 /**
  * Ingress or egress rule for a security group.
@@ -86,6 +101,17 @@ export interface SecurityGroupRuleData {
 }
 
 export interface SecurityGroupProps {
+  /**
+   * ID of an existing security group to adopt, e.g. one created by another
+   * tool or in the console. The first deploy takes over this group instead
+   * of creating one, and destroying the stack deletes it. An id that does not
+   * exist fails with `AdoptedSecurityGroupNotFound` rather than creating a
+   * new group. Pointing at a different group later replaces with that one. A
+   * change that replaces the group (such as `vpcId` or `groupName`) creates
+   * a new group as usual.
+   */
+  groupId?: string;
+
   /**
    * The VPC to create the security group in.
    */
@@ -185,10 +211,37 @@ export interface SecurityGroup extends Resource<
       description?: string;
       isEgress: true;
     }>;
+
+    /**
+     * Tags on the security group, as observed. Lets `alchemy drift` detect
+     * out-of-band changes.
+     */
+    tags?: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  SecurityGroupLookup
 > {}
+
+/**
+ * Props for {@link SecurityGroup.lookup}: find a security group this
+ * stack doesn't manage, in the ambient account and region.
+ */
+export type SecurityGroupLookup =
+  | {
+      /** The group's id. */
+      groupId: string;
+    }
+  | {
+      /** The value of its `Name` tag; fails when several match. */
+      name: string;
+    }
+  | {
+      /** The VPC the group belongs to. */
+      vpcId: string;
+      /** The group's name, unique within its VPC. */
+      groupName: string;
+    };
 /**
  * An EC2 security group — a stateful virtual firewall that controls inbound
  * (`ingress`) and outbound (`egress`) traffic for resources in a VPC. Rules can
@@ -430,6 +483,27 @@ export interface SecurityGroup extends Resource<
  * changes. The ICMP rule with type/code `-1` permits ping and other ICMP within
  * the VPC.
  *
+ * ### Looking up an existing security group
+ * `SecurityGroup.lookup` references a security group Alchemy doesn't manage (created in the
+ * console or by another stack), found by `groupId`, its `Name` tag, or
+`vpcId` and `groupName`. It is read during plan/deploy
+ * and never created, updated or deleted. A lookup by `name` fails with
+ * `AmbiguousLookupError` when several match.
+ *
+ * **Example:** Allow traffic from an existing group
+ * ```typescript
+ * const lb = AWS.EC2.SecurityGroup.lookup({ vpcId, groupName: "load-balancer" });
+ *
+ * yield* AWS.EC2.SecurityGroupRule("FromLoadBalancer", {
+ *   groupId: app.groupId,
+ *   type: "ingress",
+ *   ipProtocol: "tcp",
+ *   fromPort: 8080,
+ *   toPort: 8080,
+ *   sourceSecurityGroupId: lb.groupId,
+ * });
+ * ```
+ *
  * @resource
  */
 export const SecurityGroup = Resource<SecurityGroup>("AWS.EC2.SecurityGroup");
@@ -465,7 +539,13 @@ export const SecurityGroupProvider = () =>
         ec2.describeSecurityGroups({ GroupIds: [groupId] }).pipe(
           Effect.map((r) => r.SecurityGroups?.[0]),
           Effect.flatMap((sg) =>
-            sg ? Effect.succeed(sg) : Effect.fail(new Error(`Security Group ${groupId} not found`)),
+            sg
+              ? Effect.succeed(sg)
+              : Effect.fail(
+                  new SecurityGroupUnexpectedResponse({
+                    message: `Security Group ${groupId} not found`,
+                  }),
+                ),
           ),
         );
 
@@ -498,11 +578,12 @@ export const SecurityGroupProvider = () =>
         return {
           groupId: sg.GroupId as SecurityGroupId,
           groupArn:
-            `arn:aws:ec2:${region}:${accountId}:security-group/${sg.GroupId as SecurityGroupId}` as SecurityGroupArn,
+            `arn:${partitionOf(region)}:ec2:${region}:${accountId}:security-group/${sg.GroupId as SecurityGroupId}` as SecurityGroupArn,
           groupName: sg.GroupName!,
           description: sg.Description!,
           vpcId: sg.VpcId as VpcId,
           ownerId: sg.OwnerId!,
+          tags: tagListRecord(sg.Tags),
           ingressRules: rules
             .filter((r) => !r.IsEgress)
             .map((r) => ({
@@ -681,13 +762,61 @@ export const SecurityGroupProvider = () =>
       return {
         stables: ["groupId", "groupArn", "ownerId"],
 
-        read: Effect.fn(function* ({ id, olds, output }) {
-          const sg = output
-            ? yield* describeSecurityGroup(output.groupId).pipe(
-                Effect.catchTag("InvalidGroup.NotFound", () => Effect.succeed(undefined)),
+        lookup: Effect.fn(function* (props) {
+          const found = yield* ec2
+            .describeSecurityGroups(
+              "groupId" in props
+                ? { GroupIds: [props.groupId] }
+                : "name" in props
+                  ? { Filters: [nameTagFilter(props.name)] }
+                  : {
+                      Filters: [
+                        { Name: "vpc-id", Values: [props.vpcId] },
+                        { Name: "group-name", Values: [props.groupName] },
+                      ],
+                    },
+            )
+            .pipe(
+              Effect.catchTag("InvalidGroup.NotFound", () =>
+                Effect.succeed({ SecurityGroups: [] }),
+              ),
+            );
+          const match = yield* single(
+            "AWS.EC2.SecurityGroup",
+            "groupId" in props
+              ? props.groupId
+              : "name" in props
+                ? `Name=${props.name}`
+                : `${props.vpcId}/${props.groupName}`,
+            found.SecurityGroups ?? [],
+            (x) => x.GroupId,
+          );
+          if (!match?.GroupId) return undefined;
+          return yield* toAttrs(match, yield* describeSecurityGroupRules(match.GroupId));
+        }),
+
+        read: Effect.fn(function* ({ id, olds, output, previous }) {
+          // A group named by `groupId` is adopted on purpose. A replacement
+          // whose pin is the generation being replaced creates a new group.
+          const adopting =
+            output === undefined &&
+            olds?.groupId !== undefined &&
+            olds.groupId !== previous?.groupId;
+          const trackedId = output?.groupId ?? (adopting ? olds?.groupId : undefined);
+          const sg = trackedId
+            ? yield* describeSecurityGroup(trackedId).pipe(
+                Effect.catchTag("InvalidGroup.NotFound", () => Effect.undefined),
               )
             : yield* findOwnedGroup(id, yield* createGroupName(id, olds?.groupName), olds?.vpcId);
-          if (!sg?.GroupId) return undefined;
+          if (!sg?.GroupId) {
+            if (adopting) {
+              return yield* new AdoptedSecurityGroupNotFound({
+                message: `Security group '${trackedId}' does not exist.`,
+                groupId: trackedId!,
+              });
+            }
+            return undefined;
+          }
           // Rules declared as separate SecurityGroupRule resources are theirs,
           // not the group's (reconcile leaves them out of its attributes too).
           const owned = yield* persistedSecurityGroupRuleIds(sg.GroupId);
@@ -731,6 +860,16 @@ export const SecurityGroupProvider = () =>
 
         diff: Effect.fn(function* ({ id, news, olds, output }) {
           if (!isResolved(news)) return;
+          // Pointing `groupId` at a group this resource doesn't track adopts
+          // it as a replacement.
+          if (
+            news.groupId !== undefined &&
+            news.groupId !== olds.groupId &&
+            news.groupId !== output?.groupId
+          ) {
+            return { action: "replace" };
+          }
+
           // VPC change requires replacement
           if (news.vpcId !== olds.vpcId) {
             return { action: "replace" };
@@ -748,7 +887,7 @@ export const SecurityGroupProvider = () =>
 
           if (output) {
             const group = yield* describeSecurityGroup(output.groupId).pipe(
-              Effect.catchTag("InvalidGroup.NotFound", () => Effect.succeed(undefined)),
+              Effect.catchTag("InvalidGroup.NotFound", () => Effect.undefined),
             );
             if (group === undefined) return { action: "update", stables: [] };
             const owned = yield* declaredSecurityGroupRuleIds(output.groupId);

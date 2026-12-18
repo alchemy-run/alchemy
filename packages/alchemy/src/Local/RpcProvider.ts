@@ -1,5 +1,6 @@
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -13,6 +14,7 @@ import type { ResourceClassLike, ResourceLike } from "../Resource.ts";
 import { ResourceContext } from "../ResourceContext.ts";
 import { Stack } from "../Stack.ts";
 import { Stage } from "../Stage.ts";
+import { LogAnnotation } from "../Util/LogAnnotation.ts";
 import { RpcProviderProxy } from "./RpcProviderProxy.ts";
 
 /**
@@ -65,6 +67,7 @@ type RpcProviderService<
   TailReq = never,
   LogsReq = never,
   ListReq = never,
+  LookupReq = never,
 > = Omit<
   Provider.ProviderService<
     R,
@@ -75,7 +78,8 @@ type RpcProviderService<
     DeleteReq,
     TailReq,
     LogsReq,
-    ListReq
+    ListReq,
+    LookupReq
   >,
   "list"
 > &
@@ -90,7 +94,8 @@ type RpcProviderService<
         DeleteReq,
         TailReq,
         LogsReq,
-        ListReq
+        ListReq,
+        LookupReq
       >,
       "list"
     >
@@ -113,6 +118,7 @@ const withDefaultList = <
   TailReq,
   LogsReq,
   ListReq,
+  LookupReq,
 >(
   provider: RpcProviderService<
     R,
@@ -123,7 +129,8 @@ const withDefaultList = <
     DeleteReq,
     TailReq,
     LogsReq,
-    ListReq
+    ListReq,
+    LookupReq
   >,
 ): Provider.ProviderService<
   R,
@@ -134,7 +141,8 @@ const withDefaultList = <
   DeleteReq,
   TailReq,
   LogsReq,
-  ListReq
+  ListReq,
+  LookupReq
 > =>
   (provider.list
     ? provider
@@ -150,7 +158,8 @@ const withDefaultList = <
     DeleteReq,
     TailReq,
     LogsReq,
-    ListReq
+    ListReq,
+    LookupReq
   >;
 
 export const effect = <
@@ -164,6 +173,8 @@ export const effect = <
   TailReq = never,
   LogsReq = never,
   ListReq = never,
+  LookupReq = never,
+  PrepareReq = never,
 >(
   cls: ResourceClassLike<R> | Platform<R, any, any, any, any, any>,
   providersUrl: string,
@@ -177,11 +188,13 @@ export const effect = <
       DeleteReq,
       TailReq,
       LogsReq,
-      ListReq
+      ListReq,
+      LookupReq
     >,
     never,
     Req
   >,
+  options?: RpcProviderOptions<R, PrepareReq>,
 ) =>
   Provider.effect(
     cls,
@@ -221,8 +234,16 @@ export const effect = <
                     )
                   : Layer.empty,
               );
+              if (Stream.isStream(result)) return result.pipe(Stream.provide(services));
+              // In a sidecar the engine's per-resource annotation doesn't
+              // cross the RPC boundary: tag the call's logs here.
+              const fqn =
+                Predicate.hasProperty(args[0], "fqn") && Predicate.isString(args[0].fqn)
+                  ? args[0].fqn
+                  : undefined;
               return result.pipe(
-                Stream.isStream(result) ? Stream.provide(services) : Effect.provide(services),
+                Effect.provide(services),
+                fqn === undefined ? identity : Effect.annotateLogs(LogAnnotation.fqn, fqn),
               );
             };
           },
@@ -265,11 +286,76 @@ export const effect = <
               ? Stream.unwrap(
                   Effect.map(callingProvider, (provider) => (provider as any)[prop](...args)),
                 )
-              : Effect.flatMap(callingProvider, (provider) => (provider as any)[prop](...args));
+              : // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- forwards any provider lifecycle method by name
+                Effect.flatMap(callingProvider, (provider) => (provider as any)[prop](...args));
         },
       });
-    }),
+    }).pipe(
+      // Applies the Prepare hooks in the calling process, before the
+      // lifecycle calls they wrap.
+      Effect.flatMap((provider) =>
+        options?.prepare === undefined
+          ? Effect.succeed(provider)
+          : Effect.map(options.prepare, (hooks): typeof provider => ({
+              ...provider,
+              diff:
+                provider.diff &&
+                ((input) =>
+                  Effect.flatMap(hooks.props(input), (news) => provider.diff!({ ...input, news }))),
+              reconcile: (input) =>
+                Effect.flatMap(hooks.props(input), (news) =>
+                  provider.reconcile({ ...input, news }),
+                ),
+              delete: (input) => Effect.andThen(hooks.release(input), provider.delete(input)),
+            })),
+      ),
+    ),
   );
+
+/**
+ * Hooks that run in the process calling an RPC provider, around the
+ * lifecycle calls that cross to it.
+ *
+ * Props reach an RPC provider as plain data: the sidecar boundary turns
+ * functions into `null`, and the provider's `stripEffects` drops them (and
+ * every other non-plain value) even in-process. A provider whose props can
+ * carry such values (a Worker's rolldown plugins) lowers them in `props`,
+ * where they are still intact, into plain data the provider can use.
+ */
+export interface Prepare<R extends ResourceLike> {
+  /**
+   * Rewrites the props `diff` and `reconcile` receive. Return them unchanged
+   * when there is nothing to lower; unresolved props are passed in too (plan
+   * time), and must come back unchanged. It runs on every plan, so unlike a
+   * provider's `diff` it may do work with effects (start a bundler) when a
+   * noop plan would otherwise never reach `reconcile`.
+   */
+  readonly props: (input: {
+    readonly id: string;
+    readonly fqn: string;
+    readonly instanceId: string;
+    readonly news: R["Props"];
+  }) => Effect.Effect<R["Props"], Provider.ProviderError>;
+  /**
+   * Runs before `delete`: stops what `props` started for this instance
+   * (a watcher), so nothing writes for a resource being deleted.
+   */
+  readonly release: (input: {
+    readonly id: string;
+    readonly fqn: string;
+    readonly instanceId: string;
+  }) => Effect.Effect<void>;
+}
+
+export interface RpcProviderOptions<R extends ResourceLike, PrepareReq = never> {
+  /**
+   * Builds the {@link Prepare} hooks, in the provider layer's scope, so
+   * fibers they fork live as long as the provider does. Every process that
+   * builds the provider builds them; the sidecar's run on props already
+   * lowered by the calling process.
+   */
+  readonly prepare?: Effect.Effect<Prepare<R>, never, PrepareReq>;
+}
 
 const stackKey = (stack: { readonly name: string; readonly stage: string }) =>
   `${stack.name}\u0000${stack.stage}`;

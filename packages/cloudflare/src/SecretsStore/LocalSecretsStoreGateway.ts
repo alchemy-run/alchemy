@@ -21,7 +21,7 @@ import { open } from "@alchemy.run/cloudflare-runtime/core/platform-proxy";
 import type * as runtime from "@cloudflare/workers-types";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import { gatewayName } from "../LocalGateway.ts";
+import { gatewayName, withGatewaySession } from "../LocalGateway.ts";
 
 export class LocalSecretsStoreError extends Data.TaggedError("LocalSecretsStoreError")<{
   message: string;
@@ -38,16 +38,14 @@ export const withLocalSecretsStore = <A, E, R>(
   storeId: string,
   use: (store: runtime.KVNamespace<string>) => Effect.Effect<A, E, R>,
 ) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const proxy = yield* open({
-        name: gatewayName("alchemy-secrets-store-gateway", storeId),
-        bindings: [SecretsStore.admin({ binding: "STORE", storeId })],
-      });
-      const store = (proxy.env as Record<string, unknown>).STORE as runtime.KVNamespace<string>;
-      return yield* use(store);
-    }),
-  );
+  Effect.gen(function* () {
+    const proxy = yield* open({
+      name: gatewayName("alchemy-secrets-store-gateway", storeId),
+      bindings: [SecretsStore.admin({ binding: "STORE", storeId })],
+    });
+    const store = (proxy.env as Record<string, unknown>).STORE as runtime.KVNamespace<string>;
+    return yield* use(store);
+  }).pipe(Effect.scoped, withGatewaySession);
 
 /** Write a secret value into the local store (idempotent overwrite). */
 export const seedLocalSecret = (storeId: string, secretName: string, value: string) =>

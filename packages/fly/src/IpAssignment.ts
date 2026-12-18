@@ -1,5 +1,6 @@
 import type { IPAssignment as FlyIPAssignment } from "@distilled.cloud/fly-io/machines";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import * as Retry from "@distilled.cloud/fly-io/Retry";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -85,8 +86,20 @@ export type IpAssignment = Resource<
     createdAt: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  IpAssignmentLookup
 >;
+
+/**
+ * Props for {@link IpAssignment.lookup}: find an address this stack
+ * doesn't manage by its App and IP.
+ */
+export interface IpAssignmentLookup {
+  /** Fly App name the address is assigned to. */
+  appName: string;
+  /** The allocated address. */
+  ip: string;
+}
 
 const resolveIpAssignmentProps = (
   props: IpAssignmentProps | Effect.Effect<IpAssignmentProps, never, Providers>,
@@ -247,6 +260,19 @@ const IpAssignmentResource = Resource<IpAssignment>("Fly.IpAssignment");
  * );
  * ```
  *
+ * ### Looking up an existing address
+ * `IpAssignment.lookup` references an address Alchemy doesn't manage
+ * (allocated with `fly ips allocate-v4` or by another stack). It is read
+ * during plan/deploy, never allocated or released.
+ *
+ * **Example:** Reference an existing address
+ * ```typescript
+ * const ip = Fly.IpAssignment.lookup({
+ *   appName: "my-site",
+ *   ip: "2a09:8280:1::1",
+ * });
+ * ```
+ *
  * @resource
  * @product App
  */
@@ -382,14 +408,14 @@ export const syncOwnedAppAddresses = Effect.fn(function* (
   if (!observed.some(isDesiredFlycast)) {
     yield* machines
       .createAppIPAssignment({ app_name: appName, type: "private_v6", network })
-      .pipe(Effect.catchTag("Conflict", () => Effect.succeed(undefined)));
+      .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
   }
   if (isPublic) {
     for (const type of ["shared_v4", "v6"] as const) {
       if (observed.some((item) => inferType(item) === type)) continue;
       yield* machines
         .createAppIPAssignment({ app_name: appName, type })
-        .pipe(Effect.catchTag("Conflict", () => Effect.succeed(undefined)));
+        .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
     }
   }
   // Release public addresses of a private Service and Flycast addresses
@@ -415,7 +441,7 @@ export const ensureFlycastAddress = Effect.fn(function* (appName: string, networ
     return;
   yield* machines
     .createAppIPAssignment({ app_name: appName, type: "private_v6", network })
-    .pipe(Effect.catchTag("Conflict", () => Effect.succeed(undefined)));
+    .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
 });
 
 export const IpAssignmentProvider = () =>
@@ -437,6 +463,11 @@ export const IpAssignmentProvider = () =>
         return { action: "replace" as const };
       }
       return undefined;
+    }),
+
+    lookup: Effect.fn(function* ({ appName, ip }) {
+      const found = yield* findByIp(appName, ip);
+      return found?.ip === undefined ? undefined : toAttrs(appName, found);
     }),
 
     read: Effect.fn(function* ({ olds, output }) {
@@ -486,7 +517,10 @@ export const IpAssignmentProvider = () =>
       }
 
       if (current === undefined) {
-        const created = yield* machines
+        // Fly can allocate the address and still answer 500, so blindly retrying the create
+        // allocates a second one. Retry by hand instead, looking the address up after each 500:
+        // none matched before the first attempt, so one that matches now is ours.
+        current = yield* machines
           .createAppIPAssignment({
             app_name: appName,
             type: props.type,
@@ -495,12 +529,27 @@ export const IpAssignmentProvider = () =>
             org_slug: props.orgSlug,
             service_name: props.serviceName,
           })
-          .pipe(Effect.catchTag("Conflict", () => Effect.succeed(undefined)));
-        if (created !== undefined && created.ip !== undefined) {
-          current = created;
-        } else {
-          current = yield* findMatching(appName, props);
-        }
+          .pipe(
+            Retry.none,
+            Effect.catchTag("Conflict", () => findMatching(appName, props)),
+            Effect.catchTag("InternalServerError", (error) =>
+              findMatching(appName, props).pipe(
+                Effect.flatMap((found) =>
+                  found === undefined ? Effect.fail(error) : Effect.succeed(found),
+                ),
+              ),
+            ),
+            Effect.retry({
+              while: (error) => error._tag === "InternalServerError",
+              schedule: Schedule.exponential("500 millis"),
+              times: 5,
+            }),
+            Effect.flatMap((created) =>
+              created !== undefined && created.ip !== undefined
+                ? Effect.succeed(created)
+                : findMatching(appName, props),
+            ),
+          );
       }
 
       if (current === undefined || current.ip === undefined) {

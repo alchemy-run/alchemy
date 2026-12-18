@@ -83,6 +83,7 @@ export const makeCloudflareTarget = (config: SvelteKitTargetConfig = {}): Svelte
                 env: context.dev.env,
                 bindings: context.dev.bindings,
                 services: context.dev.services,
+                workerd: context.dev.workerd,
                 assetsDirectory: context.dev.assetsDirectory,
                 compatibilityDate: config.compatibilityDate,
                 compatibilityFlags: config.compatibilityFlags,
@@ -108,18 +109,22 @@ export const makeCloudflareTarget = (config: SvelteKitTargetConfig = {}): Svelte
           .remove(serverOutDir, { recursive: true, force: true })
           .pipe(Effect.mapError((error) => fail("Failed to clean dist/server", error)));
 
+        const sourcemaps = FrameworkCore.finishSourcemapOptions(config.sourcemap);
         const externalDirectories = yield* Effect.tryPromise({
           try: async () => {
             const bundle = await rolldown({
               cwd: root,
               input: entry,
-              plugins: cloudflare({
-                ...(config.compatibilityDate !== undefined
-                  ? { compatibilityDate: config.compatibilityDate }
-                  : undefined),
-                compatibilityFlags: config.compatibilityFlags ?? ["nodejs_compat"],
-                exports: ["default"],
-              }),
+              plugins: [
+                ...sourcemaps.plugins,
+                cloudflare({
+                  ...(config.compatibilityDate !== undefined
+                    ? { compatibilityDate: config.compatibilityDate }
+                    : undefined),
+                  compatibilityFlags: config.compatibilityFlags ?? ["nodejs_compat"],
+                  exports: ["default"],
+                }),
+              ],
             });
             try {
               const { output: chunks } = await bundle.write({
@@ -127,7 +132,7 @@ export const makeCloudflareTarget = (config: SvelteKitTargetConfig = {}): Svelte
                 format: "esm",
                 entryFileNames: "index.js",
                 chunkFileNames: "chunks/[name].js",
-                sourcemap: false,
+                sourcemap: sourcemaps.sourcemap,
               });
               const directories = new Set<string>();
               for (const chunk of chunks) {

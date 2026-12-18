@@ -1,4 +1,4 @@
-import * as k2 from "@distilled.cloud/cloudflare/k2";
+import * as k2 from "@distilled.cloud/cloudflare/unstable/k2";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -133,7 +133,7 @@ export const SubscriptionProvider = () =>
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ id, output, olds }) {
+    read: Effect.fn(function* ({ id, output, olds, previous }) {
       const streamId = output?.streamId ?? streamIdOf(olds?.stream);
       if (!streamId) return undefined;
       if (output?.subscriptionId) {
@@ -144,7 +144,10 @@ export const SubscriptionProvider = () =>
       const match = yield* findSubscriptionByName(streamId, name);
       if (match) {
         const attrs = toAttributes(match, streamId);
-        return olds?.name !== undefined ? Unowned(attrs) : attrs;
+        // The generation a replacement is replacing is ours.
+        return olds?.name !== undefined && attrs.subscriptionId !== previous?.subscriptionId
+          ? Unowned(attrs)
+          : attrs;
       }
       return undefined;
     }),
@@ -171,12 +174,12 @@ export const SubscriptionProvider = () =>
       // Ensure — creating with the same name and settings returns the
       // existing subscription's id, so a lost state write converges here.
       if (!observed) {
-        const created = yield* k2.createSubscription({
+        const created = yield* k2.createDataConsumeSubscription({
           streamId,
           name,
           startAt: { type: startAt },
         });
-        observed = yield* k2.getSubscription({ streamId, subscriptionId: created.id });
+        observed = yield* k2.getDataConsumeSubscription({ streamId, subscriptionId: created.id });
       }
 
       // Subscriptions have no mutable settings; every change is a replace.
@@ -185,7 +188,7 @@ export const SubscriptionProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       yield* k2
-        .deleteSubscription({
+        .deleteDataConsumeSubscription({
           streamId: output.streamId,
           subscriptionId: output.subscriptionId,
         })
@@ -196,7 +199,7 @@ export const SubscriptionProvider = () =>
 interface ObservedSubscription {
   id: string;
   name: string;
-  startAt: k2.SubscriptionStartAt;
+  startAt: k2.K2SubscriptionStartAt;
   createdAt: string;
   modifiedAt: string;
 }
@@ -227,20 +230,18 @@ const streamIdOf = (stream: unknown): string | undefined =>
       : undefined;
 
 const getSubscription = (streamId: string, subscriptionId: string) =>
-  k2.getSubscription({ streamId, subscriptionId }).pipe(
+  k2.getDataConsumeSubscription({ streamId, subscriptionId }).pipe(
     Effect.map((s): ObservedSubscription | undefined => s),
-    Effect.catchTag(["K2SubscriptionNotFound", "K2StreamNotFound"], () =>
-      Effect.succeed(undefined),
-    ),
+    Effect.catchTag(["K2SubscriptionNotFound", "K2StreamNotFound"], () => Effect.undefined),
   );
 
 /** `listSubscriptions` filters by name server-side (at most one match). */
 const findSubscriptionByName = (streamId: string, name: string) =>
-  k2.listSubscriptions({ streamId, name }).pipe(
+  k2.listDataConsumeSubscriptions({ streamId, name }).pipe(
     Effect.map((subs): ObservedSubscription | undefined =>
       subs.find((s) => s.name.toLowerCase() === name.toLowerCase()),
     ),
-    Effect.catchTag("K2StreamNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("K2StreamNotFound", () => Effect.undefined),
   );
 
 const toAttributes = (

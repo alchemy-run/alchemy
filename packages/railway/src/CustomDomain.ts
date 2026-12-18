@@ -361,7 +361,7 @@ const toAttrs = (
 const getById = (customDomainId: string, projectId: string) =>
   readCustomDomain(customDomainId, projectId).pipe(
     Effect.map((domain) => (isGone(domain) ? undefined : domain)),
-    Effect.catchTag("RailwayNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("RailwayNotFound", () => Effect.undefined),
   );
 
 const listServiceDomains = (projectId: string, environmentId: string, serviceId: string) =>
@@ -431,7 +431,7 @@ export const CustomDomainProvider = () =>
             id: service.id,
             name: service.name,
             deletedAt: service.deletedAt,
-          })).pipe(Effect.catchTag("RailwayNotFound", () => Effect.succeed(undefined)));
+          })).pipe(Effect.catchTag("RailwayNotFound", () => Effect.undefined));
           const services = (live ?? []).filter(
             (service) => service.deletedAt == null && matchesAlchemyPhysicalName(service.name),
           );
@@ -579,6 +579,13 @@ export const CustomDomainProvider = () =>
       const projectId = output.projectId;
       if (customDomainId.length === 0) return;
       yield* customDomainDelete(customDomainId).pipe(
+        // A domain still verifying or issuing its certificate refuses deletion
+        // with "an operation is already in progress".
+        Effect.retry({
+          while: (e) => e._tag === "RailwayOperationInProgress",
+          schedule: Schedule.spaced("3 seconds"),
+          times: 10,
+        }),
         Effect.catchTag("RailwayNotFound", () => Effect.void),
       );
       if (projectId.length > 0) {

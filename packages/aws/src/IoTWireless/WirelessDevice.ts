@@ -5,11 +5,19 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, createTagsList, hasAlchemyTags } from "alchemy/Tags";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import { readIotWirelessTags, sameShape, syncIotWirelessTags } from "./internal.ts";
+
+export class WirelessDeviceUnexpectedResponse extends Data.TaggedError(
+  "WirelessDeviceUnexpectedResponse",
+)<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 /**
  * LoRaWAN OTAA v1.1 activation keys. The root keys (`AppKey`, `NwkKey`) are
@@ -217,13 +225,7 @@ export interface WirelessDevice extends Resource<
  */
 export const WirelessDevice = Resource<WirelessDevice>("AWS.IoTWireless.WirelessDevice");
 
-const unwrap = (value: Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.value(value);
-
-/**
- * Convert the Redacted-keyed LoRaWAN prop shape to the plain wire shape the
- * IoT Wireless API expects.
- */
+/** Convert the LoRaWAN prop shape to the IoT Wireless wire shape; keys stay `Redacted`. */
 const toWireLoRaWAN = (loRaWAN: LoRaWANDeviceProps | undefined): iotw.LoRaWANDevice | undefined =>
   loRaWAN === undefined
     ? undefined
@@ -235,18 +237,18 @@ const toWireLoRaWAN = (loRaWAN: LoRaWANDeviceProps | undefined): iotw.LoRaWANDev
           loRaWAN.OtaaV1_1 === undefined
             ? undefined
             : {
-                AppKey: unwrap(loRaWAN.OtaaV1_1.AppKey),
-                NwkKey: unwrap(loRaWAN.OtaaV1_1.NwkKey),
+                AppKey: loRaWAN.OtaaV1_1.AppKey,
+                NwkKey: loRaWAN.OtaaV1_1.NwkKey,
                 JoinEui: loRaWAN.OtaaV1_1.JoinEui,
               },
         OtaaV1_0_x:
           loRaWAN.OtaaV1_0_x === undefined
             ? undefined
             : {
-                AppKey: unwrap(loRaWAN.OtaaV1_0_x.AppKey),
+                AppKey: loRaWAN.OtaaV1_0_x.AppKey,
                 AppEui: loRaWAN.OtaaV1_0_x.AppEui,
                 JoinEui: loRaWAN.OtaaV1_0_x.JoinEui,
-                GenAppKey: unwrap(loRaWAN.OtaaV1_0_x.GenAppKey),
+                GenAppKey: loRaWAN.OtaaV1_0_x.GenAppKey,
               },
         AbpV1_1:
           loRaWAN.AbpV1_1 === undefined
@@ -258,10 +260,10 @@ const toWireLoRaWAN = (loRaWAN: LoRaWANDeviceProps | undefined): iotw.LoRaWANDev
                   loRaWAN.AbpV1_1.SessionKeys === undefined
                     ? undefined
                     : {
-                        FNwkSIntKey: unwrap(loRaWAN.AbpV1_1.SessionKeys.FNwkSIntKey),
-                        SNwkSIntKey: unwrap(loRaWAN.AbpV1_1.SessionKeys.SNwkSIntKey),
-                        NwkSEncKey: unwrap(loRaWAN.AbpV1_1.SessionKeys.NwkSEncKey),
-                        AppSKey: unwrap(loRaWAN.AbpV1_1.SessionKeys.AppSKey),
+                        FNwkSIntKey: loRaWAN.AbpV1_1.SessionKeys.FNwkSIntKey,
+                        SNwkSIntKey: loRaWAN.AbpV1_1.SessionKeys.SNwkSIntKey,
+                        NwkSEncKey: loRaWAN.AbpV1_1.SessionKeys.NwkSEncKey,
+                        AppSKey: loRaWAN.AbpV1_1.SessionKeys.AppSKey,
                       },
               },
         AbpV1_0_x:
@@ -274,8 +276,8 @@ const toWireLoRaWAN = (loRaWAN: LoRaWANDeviceProps | undefined): iotw.LoRaWANDev
                   loRaWAN.AbpV1_0_x.SessionKeys === undefined
                     ? undefined
                     : {
-                        NwkSKey: unwrap(loRaWAN.AbpV1_0_x.SessionKeys.NwkSKey),
-                        AppSKey: unwrap(loRaWAN.AbpV1_0_x.SessionKeys.AppSKey),
+                        NwkSKey: loRaWAN.AbpV1_0_x.SessionKeys.NwkSKey,
+                        AppSKey: loRaWAN.AbpV1_0_x.SessionKeys.AppSKey,
                       },
               },
         FPorts: loRaWAN.FPorts,
@@ -301,7 +303,7 @@ export const WirelessDeviceProvider = () =>
       const getBy = (identifier: string, type: iotw.WirelessDeviceIdType) =>
         iotw
           .getWirelessDevice({ Identifier: identifier, IdentifierType: type })
-          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
 
       const observe = Effect.fn(function* (
         output: WirelessDevice["Attributes"] | undefined,
@@ -324,9 +326,9 @@ export const WirelessDeviceProvider = () =>
 
       const toAttrs = Effect.fn(function* (device: iotw.GetWirelessDeviceResponse, name: string) {
         if (device.Id === undefined || device.Arn === undefined) {
-          return yield* Effect.fail(
-            new Error(`IoT Wireless device '${name}' returned without Id/Arn`),
-          );
+          return yield* new WirelessDeviceUnexpectedResponse({
+            message: `IoT Wireless device '${name}' returned without Id/Arn`,
+          });
         }
         return {
           wirelessDeviceId: device.Id,
@@ -416,16 +418,16 @@ export const WirelessDeviceProvider = () =>
                 Sidewalk: news.sidewalk,
                 Tags: createTagsList(desiredTags),
               })
-              .pipe(Effect.catchTag("ConflictException", () => Effect.succeed(undefined)));
+              .pipe(Effect.catchTag("ConflictException", () => Effect.undefined));
             device =
               created?.Id !== undefined
                 ? yield* getBy(created.Id, "WirelessDeviceId")
                 : yield* observe(undefined, news);
           }
           if (device === undefined) {
-            return yield* Effect.fail(
-              new Error(`IoT Wireless device '${name}' not found after create`),
-            );
+            return yield* new WirelessDeviceUnexpectedResponse({
+              message: `IoT Wireless device '${name}' not found after create`,
+            });
           }
           const attrs = yield* toAttrs(device, name);
 
@@ -471,9 +473,9 @@ export const WirelessDeviceProvider = () =>
           // 4. RETURN fresh attributes.
           const final = yield* getBy(attrs.wirelessDeviceId, "WirelessDeviceId");
           if (final === undefined) {
-            return yield* Effect.fail(
-              new Error(`IoT Wireless device '${name}' vanished during update`),
-            );
+            return yield* new WirelessDeviceUnexpectedResponse({
+              message: `IoT Wireless device '${name}' vanished during update`,
+            });
           }
           yield* session.note(attrs.wirelessDeviceId);
           return yield* toAttrs(final, name);

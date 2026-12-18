@@ -7,6 +7,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { initialCwd } from "alchemy/Util/Node";
 import { cacheControlOf, contentTypeOf } from "alchemy/Website/assets";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -16,7 +17,7 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Bucket } from "../Bucket.ts";
-import { TigrisCredentialsMissing } from "../Errors.ts";
+import { TigrisCredentialsMissing, TigrisObjectsNotDeleted } from "../Errors.ts";
 import type { Providers } from "../Providers.ts";
 
 const s3Concurrency = 16;
@@ -50,7 +51,9 @@ export interface AssetDeploymentProps {
    */
   prefix?: string;
   /**
-   * Delete observed keys under the prefix that are not in this deploy.
+   * Delete observed keys under the prefix that are not in this deploy, and
+   * every key under it on destroy. Keys Tigris refuses to delete fail the
+   * deploy or destroy with `Fly.TigrisObjectsNotDeleted`.
    * @default true
    */
   purge?: boolean;
@@ -95,7 +98,7 @@ const scopeOf = (bucket: Bucket) =>
       endpoint === undefined
     ) {
       return yield* new TigrisCredentialsMissing({
-        name: bucketName ?? bucket.LogicalId,
+        resourceName: bucketName ?? bucket.LogicalId,
       });
     }
     return { bucketName, accessKeyId, secretAccessKey, endpoint, region };
@@ -131,14 +134,14 @@ const walkFiles = Effect.fn(function* (root: string) {
   const path = yield* Path.Path;
   if (!(yield* fs.exists(root))) return [] as string[];
   const names = yield* fs.readDirectory(root, { recursive: true });
-  const files = yield* Effect.all(
-    names.map((name) =>
+  const files = yield* Effect.forEach(
+    names,
+    (name) =>
       Effect.gen(function* () {
         const full = path.join(root, name);
         const stat = yield* fs.stat(full);
         return stat.type === "File" ? name.replaceAll("\\", "/") : undefined;
       }),
-    ),
     { concurrency: "unbounded" },
   );
   return files
@@ -177,7 +180,7 @@ const listObserved = (
       ),
   );
 
-const deleteObject = (
+const deleteKeys = (
   scope: {
     bucketName: string;
     accessKeyId: string;
@@ -185,15 +188,26 @@ const deleteObject = (
     endpoint: string;
     region: RegionName;
   },
-  key: string,
+  keys: string[],
 ) =>
   withTigris(
     scope,
-    s3.deleteObject({
-      Bucket: scope.bucketName,
-      Key: key,
-    }),
-  ).pipe(Effect.catchTag("NoSuchKey", () => Effect.void));
+    Effect.forEach(Arr.chunksOf(keys, 1000), (batch) =>
+      s3
+        .deleteObjects({
+          Bucket: scope.bucketName,
+          Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
+        })
+        .pipe(Effect.map(({ Errors = [] }) => Errors)),
+    ).pipe(
+      Effect.map((errors) => errors.flat()),
+      Effect.flatMap((refused) =>
+        refused.length === 0
+          ? Effect.void
+          : Effect.fail(new TigrisObjectsNotDeleted({ bucketName: scope.bucketName, refused })),
+      ),
+    ),
+  );
 
 export const AssetDeploymentProvider = () =>
   Provider.effect(
@@ -213,8 +227,9 @@ export const AssetDeploymentProvider = () =>
           : path.resolve(initialCwd, news.sourcePath);
         const files = yield* walkFiles(root);
         const observed = yield* listObserved(scope, prefix);
-        const prepared = yield* Effect.all(
-          files.map((relative) =>
+        const prepared = yield* Effect.forEach(
+          files,
+          (relative) =>
             Effect.gen(function* () {
               const body = yield* fs.readFile(path.join(root, relative));
               const key = prefix.length > 0 ? `${prefix}/${relative}` : relative;
@@ -222,7 +237,6 @@ export const AssetDeploymentProvider = () =>
               const cacheControl = cacheControlOf(relative);
               return { relative, key, body, contentType, cacheControl };
             }),
-          ),
           { concurrency: "unbounded" },
         );
         const version = yield* Effect.sync(() => {
@@ -258,11 +272,9 @@ export const AssetDeploymentProvider = () =>
         );
 
         if (news.purge ?? true) {
-          yield* Effect.all(
-            [...observed.keys()]
-              .filter((key) => !desired.has(key))
-              .map((key) => deleteObject(scope, key)),
-            { concurrency: s3Concurrency },
+          yield* deleteKeys(
+            scope,
+            [...observed.keys()].filter((key) => !desired.has(key)),
           );
         }
 
@@ -283,10 +295,7 @@ export const AssetDeploymentProvider = () =>
           if (!(olds.purge ?? true)) return;
           const scope = yield* scopeOf(olds.bucket);
           const observed = yield* listObserved(scope, output.prefix);
-          yield* Effect.all(
-            [...observed.keys()].map((key) => deleteObject(scope, key)),
-            { concurrency: s3Concurrency },
-          );
+          yield* deleteKeys(scope, [...observed.keys()]);
         },
         Effect.catchTag("NoSuchBucket", () => Effect.void),
       ),

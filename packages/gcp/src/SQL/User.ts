@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -104,7 +105,7 @@ export type UserProps = {
    * types. Updating this value rotates the password. Accepts a
    * `Redacted` value (e.g. `Alchemy.Random`'s `text`).
    */
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /**
    * Authentication type (`BUILT_IN`, `CLOUD_IAM_USER`,
    * `CLOUD_IAM_SERVICE_ACCOUNT`, `CLOUD_IAM_GROUP`, …). Immutable —
@@ -352,7 +353,7 @@ const getByName = (project: string, instance: string, userName: string, host: st
       ...(normalizeHost(host) ? { host: normalizeHost(host) } : {}),
     })
     .pipe(
-      Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+      Effect.catchTag("NotFound", () => Effect.undefined),
       recoverIfInstanceMissing(project, instance, () => undefined),
       Effect.flatMap((live) => {
         if (live !== undefined && matchesUser(live, userName, host)) {
@@ -362,7 +363,7 @@ const getByName = (project: string, instance: string, userName: string, host: st
           Effect.map((page) =>
             (page.items ?? []).find((item) => matchesUser(item, userName, host)),
           ),
-          Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+          Effect.catchTag("NotFound", () => Effect.undefined),
           recoverIfInstanceMissing(project, instance, () => undefined),
         );
       }),
@@ -414,9 +415,6 @@ const waitUntilGone = (
     }),
   );
 
-const passwordValue = (password: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(password) ? Redacted.value(password) : password;
-
 const toBody = (
   news: UserProps,
   userName: string,
@@ -434,8 +432,7 @@ const toBody = (
     project,
     host: news.host ?? current?.host,
     type,
-    password:
-      includePassword && news.password !== undefined ? passwordValue(news.password) : undefined,
+    password: includePassword && news.password !== undefined ? news.password : undefined,
     // Echoing the observed roles back is rejected ("Invalid request to
     // update database roles"); send roles only when they are declared.
     databaseRoles: news.databaseRoles,
@@ -564,9 +561,9 @@ export const UserProvider = () =>
       if (current === undefined) {
         const created = yield* sqladmin
           .insertUsers({
+            ...toBody(news, userName, instance, env.project),
             project: env.project,
             instance,
-            body: toBody(news, userName, instance, env.project),
           })
           .pipe(
             Effect.flatMap((operation) =>
@@ -596,8 +593,7 @@ export const UserProvider = () =>
         news.password !== undefined &&
         !inserted &&
         !isIamType(news.type ?? current.type) &&
-        (olds?.password === undefined ||
-          passwordValue(olds.password) !== passwordValue(news.password));
+        (olds?.password === undefined || !sameValue(olds.password, news.password));
       const rolesChanged =
         news.databaseRoles !== undefined &&
         rolesKey(current.databaseRoles) !== rolesKey(news.databaseRoles);
@@ -622,14 +618,14 @@ export const UserProvider = () =>
         iamEmailChanged
       ) {
         const patched = yield* sqladmin.updateUsers({
+          ...toBody(news, userName, instance, env.project, current, {
+            includePassword: passwordChanged,
+          }),
           project: env.project,
           instance,
           name: userName,
           ...(normalizeHost(host) ? { host: normalizeHost(host) } : {}),
           revokeExistingRoles: rolesChanged ? true : undefined,
-          body: toBody(news, userName, instance, env.project, current, {
-            includePassword: passwordChanged,
-          }),
         });
         yield* waitForOperation(env.project, patched);
         current = yield* waitUntilExists(env.project, instance, userName, host);

@@ -19,7 +19,7 @@ type TypeId = typeof TypeId;
  * like `crowdstrike_s2s` (which requires a posture integration's
  * `connectionId` in {@link DevicePostureRuleProps.input}).
  */
-export type DevicePostureRuleType = zeroTrust.CreateDevicePostureRequest["type"];
+export type DevicePostureRuleType = zeroTrust.TeamsDevicesType | (string & {});
 
 /**
  * The per-type check definition for a posture rule. The accepted shape
@@ -28,12 +28,12 @@ export type DevicePostureRuleType = zeroTrust.CreateDevicePostureRequest["type"]
  * `{ enabled, operatingSystem }`, `disk_encryption` takes
  * `{ checkDisks?, requireAll? }`.
  */
-export type DevicePostureRuleInput = zeroTrust.CreateDevicePostureRequest["input"];
+export type DevicePostureRuleInput = zeroTrust.TeamsDevicesInput | undefined;
 
 /**
  * Platform conditions that scope which devices run the rule.
  */
-export type DevicePostureRuleMatch = zeroTrust.CreateDevicePostureRequest["match"];
+export type DevicePostureRuleMatch = zeroTrust.TeamsDevicesMatch | undefined;
 
 export interface DevicePostureRuleProps {
   /**
@@ -101,8 +101,27 @@ export type DevicePostureRule = Resource<
   DevicePostureRuleProps,
   DevicePostureRuleAttributes,
   never,
-  Providers
+  Providers,
+  DevicePostureRuleLookup
 >;
+
+/**
+ * Props for {@link DevicePostureRule.lookup}: find a posture rule this stack
+ * doesn't manage, by its id or its name.
+ */
+export type DevicePostureRuleLookup =
+  | {
+      /**
+       * The id of the existing posture rule.
+       */
+      postureRuleId: string;
+    }
+  | {
+      /**
+       * The name of the existing posture rule.
+       */
+      name: string;
+    };
 
 /**
  * A Cloudflare Zero Trust **device posture rule** — a periodic check the
@@ -147,6 +166,22 @@ export type DevicePostureRule = Resource<
  * });
  * ```
  *
+ * ### Looking up an existing rule
+ * `DevicePostureRule.lookup` references a rule Alchemy doesn't manage
+ * (created in the dashboard or by another stack), found by `postureRuleId`
+ * or `name`. It is read during plan/deploy and never created, updated or
+ * deleted.
+ *
+ * **Example:** Require an existing posture check in an Access policy
+ * ```typescript
+ * const encrypted = Cloudflare.Devices.DevicePostureRule.lookup({ name: "disk-encryption" });
+ * yield* Cloudflare.Access.Policy("ManagedDevices", {
+ *   decision: "allow",
+ *   include: [{ everyone: {} }],
+ *   require: [{ devicePosture: encrypted.postureRuleId }],
+ * });
+ * ```
+ *
  * @see https://developers.cloudflare.com/cloudflare-one/identity/devices/
  *
  * @resource
@@ -169,7 +204,7 @@ export const DevicePostureRuleProvider = () =>
       const { accountId } = yield* yield* CloudflareEnvironment;
       // Account-scoped collection: exhaustively paginate the device
       // posture rules list and hydrate each into the `read` shape.
-      return yield* zeroTrust.listDevicePostures.pages({ accountId }).pipe(
+      return yield* zeroTrust.listDevicePostureRules.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -191,7 +226,15 @@ export const DevicePostureRuleProvider = () =>
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ id, output, olds }) {
+    lookup: Effect.fn(function* (props) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const observed =
+        "postureRuleId" in props
+          ? yield* observeRule(accountId, props.postureRuleId)
+          : yield* findByName(accountId, props.name);
+      return observed ? toAttributes(observed, accountId) : undefined;
+    }),
+    read: Effect.fn(function* ({ id, output, olds, previous }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
 
@@ -205,6 +248,9 @@ export const DevicePostureRuleProvider = () =>
       // carry no ownership markers, so brand the match `Unowned`.
       const name = yield* createRuleName(id, olds?.name);
       const match = yield* findByName(acct, name);
+      // A create-first replacement reuses the name: the generation it is
+      // replacing is not the replacement, so report nothing there yet.
+      if (match && match.id === previous?.postureRuleId) return undefined;
       if (match) return Unowned(toAttributes(match, acct));
       return undefined;
     }),
@@ -222,7 +268,7 @@ export const DevicePostureRuleProvider = () =>
       // 2. Ensure — create when missing. Names are not unique on
       //    Cloudflare's side, so there is no AlreadyExists race.
       if (!observed) {
-        const created = yield* zeroTrust.createDevicePosture({
+        const created = yield* zeroTrust.createDevicePostureRule({
           accountId,
           name,
           type: news.type,
@@ -248,7 +294,7 @@ export const DevicePostureRuleProvider = () =>
       if (!dirty) {
         return toAttributes(observed, accountId);
       }
-      const updated = yield* zeroTrust.updateDevicePosture({
+      const updated = yield* zeroTrust.updateDevicePostureRule({
         accountId,
         ruleId: observed.id!,
         name,
@@ -266,7 +312,7 @@ export const DevicePostureRuleProvider = () =>
       // Cloudflare's delete is already idempotent (200 on a missing
       // rule); the typed catch covers the documented 404 path too.
       yield* zeroTrust
-        .deleteDevicePosture({
+        .deleteDevicePostureRule({
           accountId: output.accountId,
           ruleId: output.postureRuleId,
         })
@@ -275,10 +321,10 @@ export const DevicePostureRuleProvider = () =>
   });
 
 type ObservedRule =
-  | zeroTrust.GetDevicePostureResponse
-  | zeroTrust.CreateDevicePostureResponse
-  | zeroTrust.UpdateDevicePostureResponse
-  | zeroTrust.ListDevicePosturesResponse["result"][number];
+  | zeroTrust.GetDevicePostureRuleResponse
+  | zeroTrust.CreateDevicePostureRuleResponse
+  | zeroTrust.UpdateDevicePostureRuleResponse
+  | zeroTrust.DevicePostureRules;
 
 /**
  * Read a posture rule by id, mapping "gone" (`PostureRuleNotFound`,
@@ -286,15 +332,15 @@ type ObservedRule =
  */
 const observeRule = (accountId: string, ruleId: string) =>
   zeroTrust
-    .getDevicePosture({ accountId, ruleId })
-    .pipe(Effect.catchTag("PostureRuleNotFound", () => Effect.succeed(undefined)));
+    .getDevicePostureRule({ accountId, ruleId })
+    .pipe(Effect.catchTag("PostureRuleNotFound", () => Effect.undefined));
 
 /**
  * Find a posture rule by exact name (oldest-id-first for determinism when
  * names collide).
  */
 const findByName = (accountId: string, name: string) =>
-  zeroTrust.listDevicePostures.items({ accountId }).pipe(
+  zeroTrust.listDevicePostureRules.items({ accountId }).pipe(
     Stream.filter((r) => r.name === name && r.id != null),
     Stream.runCollect,
     Effect.map((chunk) =>

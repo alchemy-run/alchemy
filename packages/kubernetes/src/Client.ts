@@ -36,6 +36,13 @@ import {
   type KubernetesObjectRef,
 } from "./Objects.ts";
 
+export class KubernetesClientOperationFailed extends Data.TaggedError(
+  "KubernetesClientOperationFailed",
+)<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
 export class KubernetesApiError extends Data.TaggedError("KubernetesApiError")<{
   method: string;
   path: string;
@@ -49,10 +56,24 @@ export class KubernetesApiError extends Data.TaggedError("KubernetesApiError")<{
   }
 }
 
+/** An object ref that cannot be mapped to a REST path (e.g. a namespaced kind without a namespace). */
+export class KubernetesObjectPathError extends Data.TaggedError("KubernetesObjectPathError")<{
+  message: string;
+  cause?: unknown;
+}> {}
+
 const fieldManager = "alchemy";
 
-/** Deadline for auth-header minting and for each HTTP attempt. */
+/** Deadline for auth-header minting and for each read or delete attempt. */
 const requestTimeout = "10 seconds";
+
+/**
+ * Deadline for each write attempt. The API server validates a write against
+ * its schema before answering, and a CRD with a multi-megabyte schema takes
+ * it well over 10s. 60s is the API server's own default `--request-timeout`,
+ * so a write still waiting by then has stalled, not slowed down.
+ */
+const writeTimeout = "60 seconds";
 
 /**
  * Resolve the {@link ClusterTransport} for a connection through its
@@ -81,7 +102,7 @@ export class KubernetesNotFound extends Data.TaggedError("KubernetesNotFound")<{
  * becomes `undefined`; auth and HTTP failures stay failures.
  */
 export const ifClusterExists = <A, E, R>(effect: Effect.Effect<A, ClusterNotFoundError | E, R>) =>
-  effect.pipe(Effect.catchTag("Kubernetes.ClusterNotFoundError", () => Effect.succeed(undefined)));
+  effect.pipe(Effect.catchTag("Kubernetes.ClusterNotFoundError", () => Effect.undefined));
 
 const requestJson = Effect.fn(function* ({
   transport,
@@ -156,13 +177,21 @@ const requestJson = Effect.fn(function* ({
           resume(Effect.fail(error));
         });
         incoming.on("aborted", () => {
-          resume(Effect.fail(new Error(`Kubernetes ${method} ${path} response aborted`)));
+          resume(
+            Effect.fail(
+              new KubernetesClientOperationFailed({
+                message: `Kubernetes ${method} ${path} response aborted`,
+              }),
+            ),
+          );
         });
         incoming.on("end", () => {
           if (incoming.complete === false) {
             resume(
               Effect.fail(
-                new Error(`Kubernetes ${method} ${path} response ended before completion`),
+                new KubernetesClientOperationFailed({
+                  message: `Kubernetes ${method} ${path} response ended before completion`,
+                }),
               ),
             );
             return;
@@ -178,7 +207,13 @@ const requestJson = Effect.fn(function* ({
       },
     );
     request.on("error", (error) => {
-      resume(Effect.fail(error instanceof Error ? error : new Error(String(error))));
+      resume(
+        Effect.fail(
+          error instanceof Error
+            ? error
+            : new KubernetesClientOperationFailed({ message: String(error) }),
+        ),
+      );
     });
     if (prepared.payload !== undefined) request.write(prepared.payload);
     request.end();
@@ -190,12 +225,12 @@ const requestJson = Effect.fn(function* ({
       request.socket?.destroy();
     });
   }).pipe(
-    Effect.timeout(requestTimeout),
+    Effect.timeout(method === "GET" || method === "DELETE" ? requestTimeout : writeTimeout),
     Effect.mapError(
       (error) =>
-        new Error(
-          `Failed Kubernetes ${method} ${path}: ${error instanceof Error ? error.message : String(error)}`,
-        ),
+        new KubernetesClientOperationFailed({
+          message: `Failed Kubernetes ${method} ${path}: ${error instanceof Error ? error.message : String(error)}`,
+        }),
     ),
     // Transport-level failures (ECONNREFUSED/ECONNRESET/ETIMEDOUT/DNS,
     // the per-attempt deadline) are transient — a fresh managed endpoint's
@@ -310,7 +345,11 @@ const buildPath = Effect.fn(function* ({
   const spec = yield* resolveKindSpec({ transport, input: object });
   return yield* Effect.try({
     try: () => buildKubernetesObjectPathWithSpec(object, spec),
-    catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+    catch: (error) =>
+      new KubernetesObjectPathError({
+        message: error instanceof Error ? error.message : String(error),
+        cause: error,
+      }),
   });
 });
 

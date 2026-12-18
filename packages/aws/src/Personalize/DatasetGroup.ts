@@ -5,11 +5,21 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
-import { readPersonalizeTags, syncPersonalizeTags } from "./internal.ts";
+import { readPersonalizeTags, syncPersonalizeTags, toWireTags } from "./internal.ts";
+
+export class PersonalizeDatasetGroupNotReady extends Data.TaggedError(
+  "PersonalizeDatasetGroupNotReady",
+)<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 export interface DatasetGroupProps {
   /**
@@ -36,7 +46,7 @@ export interface DatasetGroupProps {
   /**
    * User-defined tags for the dataset group.
    */
-  tags?: Record<string, string>;
+  tags?: Record<string, Redacted.Redacted<string>>;
 }
 
 export interface DatasetGroup extends Resource<
@@ -62,8 +72,18 @@ export interface DatasetGroup extends Resource<
     domain: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  DatasetGroupLookup
 > {}
+
+/**
+ * Props for {@link DatasetGroup.lookup}: find a dataset group this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface DatasetGroupLookup {
+  /** The ARN of the existing dataset group. */
+  datasetGroupArn: string;
+}
 
 /**
  * An Amazon Personalize dataset group — the top-level container that holds the
@@ -83,8 +103,18 @@ export interface DatasetGroup extends Resource<
  *   domain: "ECOMMERCE",
  *   roleArn: role.roleArn,
  *   kmsKeyArn: key.keyArn,
- *   tags: { team: "growth" },
+ *   tags: { team: Redacted.make("growth") },
  * });
+ * ```
+ *
+ * ### Looking up an existing dataset group
+ * `DatasetGroup.lookup` references a dataset group Alchemy doesn't manage (created in the
+ * console or by another stack), found by `datasetGroupArn`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing dataset group
+ * ```typescript
+ * const existing = AWS.Personalize.DatasetGroup.lookup({ datasetGroupArn: "..." });
  * ```
  *
  * @resource
@@ -102,7 +132,7 @@ export const DatasetGroupProvider = () =>
       const describe = Effect.fn(function* (datasetGroupArn: string) {
         const response = yield* personalize
           .describeDatasetGroup({ datasetGroupArn })
-          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
         return response?.datasetGroup;
       });
 
@@ -115,11 +145,9 @@ export const DatasetGroupProvider = () =>
           }),
         );
         if (group?.status !== "ACTIVE") {
-          return yield* Effect.fail(
-            new Error(
-              `Personalize dataset group ${datasetGroupArn} did not become ACTIVE (status: ${group?.status}, reason: ${group?.failureReason})`,
-            ),
-          );
+          return yield* new PersonalizeDatasetGroupNotReady({
+            message: `Personalize dataset group ${datasetGroupArn} did not become ACTIVE (status: ${group?.status}, reason: ${group?.failureReason})`,
+          });
         }
         return group;
       });
@@ -259,11 +287,9 @@ export const DatasetGroupProvider = () =>
             remaining.datasets.length >
           0
         ) {
-          return yield* Effect.fail(
-            new Error(
-              `Personalize dataset group ${datasetGroupArn} still has children after drain (trackers: ${remaining.trackers.length}, filters: ${remaining.filters.length}, solutions: ${remaining.solutions.length}, datasets: ${remaining.datasets.length})`,
-            ),
-          );
+          return yield* new PersonalizeDatasetGroupNotReady({
+            message: `Personalize dataset group ${datasetGroupArn} still has children after drain (trackers: ${remaining.trackers.length}, filters: ${remaining.filters.length}, solutions: ${remaining.solutions.length}, datasets: ${remaining.datasets.length})`,
+          });
         }
       });
 
@@ -284,6 +310,13 @@ export const DatasetGroupProvider = () =>
           }
         }),
 
+        lookup: Effect.fn(function* ({ datasetGroupArn }) {
+          const group = yield* describe(datasetGroupArn);
+          if (group === undefined) return undefined;
+          const attrs = toAttrs(group);
+          return attrs;
+        }),
+
         read: Effect.fn(function* ({ id, output }) {
           if (!output?.datasetGroupArn) return undefined;
           const group = yield* describe(output.datasetGroupArn);
@@ -296,7 +329,7 @@ export const DatasetGroupProvider = () =>
         reconcile: Effect.fn(function* ({ id, news = {}, output, session }) {
           const name = yield* createName(id, news);
           const internalTags = yield* createInternalTags(id);
-          const desiredTags = { ...internalTags, ...news.tags };
+          const desiredTags = { ...redactTagValues(internalTags), ...news.tags };
 
           // 1. Observe — cloud state is authoritative; output is an ARN cache.
           let group =
@@ -314,10 +347,7 @@ export const DatasetGroupProvider = () =>
                 roleArn: news.roleArn,
                 kmsKeyArn: news.kmsKeyArn,
                 domain: news.domain,
-                tags: Object.entries(desiredTags).map(([tagKey, tagValue]) => ({
-                  tagKey,
-                  tagValue,
-                })),
+                tags: toWireTags(desiredTags),
               })
               .pipe(
                 Effect.map((created) => created.datasetGroupArn!),
@@ -371,11 +401,9 @@ export const DatasetGroupProvider = () =>
             }),
           );
           if (remaining !== undefined) {
-            return yield* Effect.fail(
-              new Error(
-                `Personalize dataset group ${output.datasetGroupArn} was not deleted (status: ${remaining.status})`,
-              ),
-            );
+            return yield* new PersonalizeDatasetGroupNotReady({
+              message: `Personalize dataset group ${output.datasetGroupArn} was not deleted (status: ${remaining.status})`,
+            });
           }
         }),
 

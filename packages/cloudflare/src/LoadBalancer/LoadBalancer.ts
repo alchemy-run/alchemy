@@ -293,7 +293,7 @@ export const LoadBalancerProvider = () =>
 
       // 2. Ensure — missing: create with the full desired body.
       if (!observed?.id) {
-        const created = yield* loadBalancers.createLoadBalancer({
+        const created = yield* loadBalancers.createLoadBalancerForZone({
           zoneId,
           ...body,
         });
@@ -305,7 +305,7 @@ export const LoadBalancerProvider = () =>
       if (!loadBalancerDirty(observed, body)) {
         return toAttributes(observed, zoneId);
       }
-      const updated = yield* loadBalancers.updateLoadBalancer({
+      const updated = yield* loadBalancers.updateLoadBalancerForZone({
         zoneId,
         loadBalancerId: observed.id,
         ...body,
@@ -315,7 +315,7 @@ export const LoadBalancerProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       yield* loadBalancers
-        .deleteLoadBalancer({
+        .deleteLoadBalancerForZone({
           zoneId: output.zoneId,
           loadBalancerId: output.loadBalancerId,
         })
@@ -332,7 +332,7 @@ export const LoadBalancerProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          loadBalancers.listLoadBalancers.pages({ zoneId: zone.id }).pipe(
+          loadBalancers.listLoadBalancersForZone.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -347,10 +347,10 @@ export const LoadBalancerProvider = () =>
   });
 
 type ObservedLoadBalancer =
-  | loadBalancers.GetLoadBalancerResponse
-  | loadBalancers.CreateLoadBalancerResponse
-  | loadBalancers.UpdateLoadBalancerResponse
-  | loadBalancers.ListLoadBalancersResponse["result"][number];
+  | loadBalancers.GetLoadBalancerForZoneResponse
+  | loadBalancers.CreateLoadBalancerForZoneResponse
+  | loadBalancers.UpdateLoadBalancerForZoneResponse
+  | loadBalancers.LoadBalancer;
 
 /**
  * Read a load balancer by id, mapping "gone" (`LoadBalancerNotFound`,
@@ -358,14 +358,14 @@ type ObservedLoadBalancer =
  */
 const getLoadBalancer = (zoneId: string, loadBalancerId: string) =>
   loadBalancers
-    .getLoadBalancer({ zoneId, loadBalancerId })
-    .pipe(Effect.catchTag("LoadBalancerNotFound", () => Effect.succeed(undefined)));
+    .getLoadBalancerForZone({ zoneId, loadBalancerId })
+    .pipe(Effect.catchTag("LoadBalancerNotFound", () => Effect.undefined));
 
 /**
  * Find a load balancer by exact hostname within a zone.
  */
 const findByName = (zoneId: string, name: string) =>
-  loadBalancers.listLoadBalancers.items({ zoneId }).pipe(
+  loadBalancers.listLoadBalancersForZone.items({ zoneId }).pipe(
     Stream.filter((lb) => lb.name === name),
     Stream.runCollect,
     Effect.map((chunk) => Array.from(chunk).at(0)),

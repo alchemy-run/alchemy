@@ -1,4 +1,4 @@
-import * as pageShield from "@distilled.cloud/cloudflare/page-shield";
+import * as clientSideSecurity from "@distilled.cloud/cloudflare/client-side-security";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -169,13 +169,13 @@ export const SettingsProvider = () =>
       const rows = yield* Effect.forEach(
         allZones.map((zone) => zone.id),
         (zoneId) =>
-          pageShield.getPageShield({ zoneId }).pipe(
+          clientSideSecurity.getSettings({ zoneId }).pipe(
             // On a cold enumeration the observed flags are the zone's
             // current state and double as the `initial*` baseline.
             Effect.map((observed) => toAttributes(zoneId, observed, observed)),
             // Zones the scoped token can't read (partial / restricted)
             // reject with the typed `Forbidden` error; skip them.
-            Effect.catchTag("Forbidden", () => Effect.succeed(undefined)),
+            Effect.catchTag("Forbidden", () => Effect.undefined),
           ),
         { concurrency: 10 },
       );
@@ -195,7 +195,7 @@ export const SettingsProvider = () =>
     read: Effect.fn(function* ({ output, olds }) {
       const zoneId = output?.zoneId ?? (typeof olds?.zoneId === "string" ? olds.zoneId : undefined);
       if (!zoneId) return undefined;
-      const observed = yield* pageShield.getPageShield({ zoneId });
+      const observed = yield* clientSideSecurity.getSettings({ zoneId });
       // The configuration is a singleton that always exists with a
       // Cloudflare default — there is nothing to "own", so a cold read
       // adopts freely (never `Unowned`). The observed flags at adoption
@@ -216,7 +216,7 @@ export const SettingsProvider = () =>
       const zoneId = news.zoneId as string;
 
       // 1. Observe — the configuration always exists; read its live state.
-      const observed = yield* pageShield.getPageShield({ zoneId });
+      const observed = yield* clientSideSecurity.getSettings({ zoneId });
 
       // 2. Capture — the pre-management flags, restored on destroy.
       //    `output` (including an adoption read) already carries them;
@@ -236,7 +236,7 @@ export const SettingsProvider = () =>
       if (sameSettings(observed, desired)) {
         return toAttributes(zoneId, observed, initial);
       }
-      const updated = yield* pageShield.putPageShield({
+      const updated = yield* clientSideSecurity.updateSettings({
         zoneId,
         ...desired,
       });
@@ -252,9 +252,9 @@ export const SettingsProvider = () =>
       };
       // Observe, then restore the pre-management flags; skip the call
       // when they already match (idempotent re-delete after a crash).
-      const observed = yield* pageShield.getPageShield({ zoneId });
+      const observed = yield* clientSideSecurity.getSettings({ zoneId });
       if (sameSettings(observed, initial)) return;
-      yield* pageShield.putPageShield({ zoneId, ...initial });
+      yield* clientSideSecurity.updateSettings({ zoneId, ...initial });
     }),
   });
 
@@ -265,7 +265,7 @@ const sameSettings = (a: DesiredSettings, b: DesiredSettings): boolean =>
 
 const toAttributes = (
   zoneId: string,
-  observed: pageShield.GetPageShieldResponse | pageShield.PutPageShieldResponse,
+  observed: clientSideSecurity.GetSettingsResponse | clientSideSecurity.UpdateSettingsResponse,
   initial: DesiredSettings,
 ): SettingsAttributes => ({
   zoneId,

@@ -139,6 +139,34 @@ export type Props = {
   dev?: DevOrigin;
 };
 
+/**
+ * Props for {@link Connection.lookup}: find a Hyperdrive configuration this
+ * stack doesn't manage, by its id or its name.
+ */
+export type ConnectionLookup = (
+  | {
+      /**
+       * The Cloudflare-assigned ID of the existing Hyperdrive configuration.
+       */
+      hyperdriveId: string;
+    }
+  | {
+      /**
+       * The name of the existing Hyperdrive configuration.
+       */
+      name: string;
+    }
+) & {
+  /**
+   * Local development origin. The Cloudflare API never returns the origin
+   * password of an existing configuration, so `alchemy dev` can only
+   * emulate the binding when a `dev` origin is set. Without it, a locally
+   * running Worker that binds the lookup fails with
+   * `HyperdriveDevOriginUnsupported`.
+   */
+  dev?: DevOrigin;
+};
+
 export type Connection = Resource<
   "Cloudflare.Hyperdrive",
   Props,
@@ -148,10 +176,21 @@ export type Connection = Resource<
     accountId: string;
     origin: Origin;
     mtls: Mtls;
+    /**
+     * Caching configuration as Cloudflare holds it: `{ disabled: true }`, or
+     * the enabled settings with defaults filled in.
+     */
+    caching: Caching;
+    /**
+     * The (soft) maximum number of origin connections, or `undefined` when
+     * Cloudflare's default applies.
+     */
+    originConnectionLimit: number | undefined;
     dev: DevOrigin | undefined;
   },
   never,
-  Providers
+  Providers,
+  ConnectionLookup
 >;
 
 /**
@@ -211,6 +250,55 @@ export type Connection = Resource<
  * const url = yield* hd.connectionString;
  * ```
  *
+ * ### Looking up an existing configuration
+ * `Connection.lookup` binds a configuration Alchemy doesn't manage (created
+ * in the dashboard or by another system), found by `hyperdriveId` or `name`.
+ * It is read during plan/deploy and never created, updated or deleted. The
+ * Worker binding is named after the id or name you look it up by, so inside
+ * an Effect Worker the props must evaluate the same at runtime as at deploy:
+ * derive a per-stage name from `yield* Stage`, never from `process.env`.
+ *
+ * **Example:** By name
+ * ```typescript
+ * const db = Cloudflare.Hyperdrive.Connection.lookup({ name: "shared-postgres" });
+ * const hd = yield* Cloudflare.Hyperdrive.Connect(db);
+ * ```
+ *
+ * **Example:** A per-stage name
+ * ```typescript
+ * const db = Cloudflare.Hyperdrive.Connection.lookup({
+ *   name: `postgres-${yield* Stage}`,
+ * });
+ * const hd = yield* Cloudflare.Hyperdrive.Connect(db);
+ * ```
+ *
+ * **Example:** By ID, in an async Worker's `env`
+ * ```typescript
+ * const worker = yield* Cloudflare.Worker("Worker", {
+ *   main: "./src/worker.ts",
+ *   env: {
+ *     HD: Cloudflare.Hyperdrive.Connection.lookup({
+ *       hyperdriveId: "a76a99bc342644deb02c38d66082262a",
+ *     }),
+ *   },
+ * });
+ * ```
+ *
+ * **Example:** Dev origin for `alchemy dev`
+ * ```typescript
+ * const db = Cloudflare.Hyperdrive.Connection.lookup({
+ *   name: "shared-postgres",
+ *   dev: {
+ *     scheme: "postgres",
+ *     host: "localhost",
+ *     port: 5432,
+ *     database: "app",
+ *     user: "postgres",
+ *     password: yield* Config.redacted("DEV_DB_PASSWORD"),
+ *   },
+ * });
+ * ```
+ *
  * @resource
  * @product Hyperdrive
  * @category Storage & Databases
@@ -228,28 +316,30 @@ export const ProviderLive = () =>
     stables: ["hyperdriveId", "accountId"],
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* hyperdrive.listConfigs.pages({ accountId }).pipe(
+      return yield* hyperdrive.listHyperdrive.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
-            (page.result ?? []).map((c) => ({
-              hyperdriveId: c.id,
-              name: c.name,
-              accountId,
-              // The connection-string password is write-only and never
-              // returned by the API, so it is absent here (matching `read`,
-              // which sources it from `olds`).
-              origin: { ...c.origin } as Origin,
-              mtls: {
-                caCertificateId: c.mtls?.caCertificateId ?? undefined,
-                mtlsCertificateId: c.mtls?.mtlsCertificateId ?? undefined,
-                sslmode: c.mtls?.sslmode ?? undefined,
-              } as Mtls,
-              dev: undefined,
-            })),
+            // The write-only secrets are never returned by the API, so they
+            // are absent here (`read` sources them from `olds`).
+            (page.result ?? []).map((c) =>
+              toAttributes(c, { accountId, secrets: undefined, dev: undefined }),
+            ),
           ),
         ),
       );
+    }),
+    lookup: Effect.fn(function* (props) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const config =
+        "hyperdriveId" in props
+          ? yield* hyperdrive
+              .getHyperdrive({ accountId, hyperdriveId: props.hyperdriveId })
+              .pipe(Effect.catchTag("HyperdriveConfigNotFound", () => Effect.undefined))
+          : yield* findByName(props.name);
+      if (!config) return undefined;
+      // The origin password is write-only: the API never returns it.
+      return toAttributes(config, { accountId, secrets: undefined, dev: props.dev });
     }),
     diff: Effect.fn(function* ({ id, olds, news, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
@@ -287,47 +377,25 @@ export const ProviderLive = () =>
       const { accountId } = yield* yield* CloudflareEnvironment;
       if (output?.hyperdriveId) {
         return yield* hyperdrive
-          .getConfig({
+          .getHyperdrive({
             accountId: output.accountId,
             hyperdriveId: output.hyperdriveId,
           })
           .pipe(
-            Effect.map((c) => ({
-              hyperdriveId: c.id,
-              name: c.name,
-              accountId: output.accountId,
-              origin: {
-                ...c.origin,
-                password: olds?.origin?.password,
-              } as Origin,
-              mtls: {
-                caCertificateId: c.mtls?.caCertificateId ?? undefined,
-                mtlsCertificateId: c.mtls?.mtlsCertificateId ?? undefined,
-                sslmode: c.mtls?.sslmode ?? undefined,
-              } as Mtls,
-              dev: output?.dev,
-            })),
-            Effect.catchTag("HyperdriveConfigNotFound", () => Effect.succeed(undefined)),
+            Effect.map((c) =>
+              toAttributes(c, {
+                accountId: output.accountId,
+                secrets: olds?.origin,
+                dev: output.dev,
+              }),
+            ),
+            Effect.catchTag("HyperdriveConfigNotFound", () => Effect.undefined),
           );
       }
       const name = yield* createConfigName(id, olds?.name);
       const match = yield* findByName(name);
       if (match) {
-        return {
-          hyperdriveId: match.id,
-          name: match.name,
-          accountId,
-          origin: {
-            ...match.origin,
-            password: olds?.origin?.password,
-          } as Origin,
-          mtls: {
-            caCertificateId: match.mtls?.caCertificateId ?? undefined,
-            mtlsCertificateId: match.mtls?.mtlsCertificateId ?? undefined,
-            sslmode: match.mtls?.sslmode ?? undefined,
-          } as Mtls,
-          dev: output?.dev,
-        };
+        return toAttributes(match, { accountId, secrets: olds?.origin, dev: output?.dev });
       }
       return undefined;
     }),
@@ -341,8 +409,8 @@ export const ProviderLive = () =>
       // config deleted out of band falls through to create.
       const observed = output?.hyperdriveId
         ? yield* hyperdrive
-            .getConfig({ accountId: output.accountId, hyperdriveId: output.hyperdriveId })
-            .pipe(Effect.catchTag("HyperdriveConfigNotFound", () => Effect.succeed(undefined)))
+            .getHyperdrive({ accountId: output.accountId, hyperdriveId: output.hyperdriveId })
+            .pipe(Effect.catchTag("HyperdriveConfigNotFound", () => Effect.undefined))
         : undefined;
 
       // Every `updateConfig` opens a new origin pool and leaves the old one
@@ -358,14 +426,11 @@ export const ProviderLive = () =>
         deepEqual(requestBody, toRequestBody(olds)) &&
         isInSync(observed, news.name ?? name, requestBody)
       ) {
-        return {
-          hyperdriveId: observed.id,
-          name: observed.name,
+        return toAttributes(observed, {
           accountId: output?.accountId ?? accountId,
-          origin: news.origin,
-          mtls: news.mtls ?? {},
+          secrets: news.origin,
           dev: news.dev,
-        };
+        });
       }
 
       // Ensure + sync. With a live config we update it in place; otherwise
@@ -374,20 +439,20 @@ export const ProviderLive = () =>
       // adoption).
       const synced = yield* (
         observed
-          ? hyperdrive.updateConfig({
+          ? hyperdrive.replaceHyperdrive({
               accountId: output?.accountId ?? accountId,
               hyperdriveId: observed.id,
               name: news.name ?? observed.name,
               ...requestBody,
             })
-          : hyperdrive.createConfig({ accountId, name, ...requestBody }).pipe(
+          : hyperdrive.createHyperdrive({ accountId, name, ...requestBody }).pipe(
               Effect.catchTag("InvalidHyperdriveConfig", (originalError) =>
                 Effect.gen(function* () {
                   const match = yield* findByName(name);
                   if (!match) {
                     return yield* originalError;
                   }
-                  return yield* hyperdrive.updateConfig({
+                  return yield* hyperdrive.replaceHyperdrive({
                     accountId,
                     hyperdriveId: match.id,
                     name,
@@ -408,18 +473,15 @@ export const ProviderLive = () =>
         }),
       );
 
-      return {
-        hyperdriveId: synced.id,
-        name: synced.name,
+      return toAttributes(synced, {
         accountId: output?.accountId ?? accountId,
-        origin: news.origin,
-        mtls: news.mtls ?? {},
+        secrets: news.origin,
         dev: news.dev,
-      };
+      });
     }),
     delete: Effect.fn(function* ({ output }) {
       yield* hyperdrive
-        .deleteConfig({
+        .deleteHyperdrive({
           accountId: output.accountId,
           hyperdriveId: output.hyperdriveId,
         })
@@ -460,6 +522,14 @@ export const ProviderLocal = () =>
         accountId: output?.accountId ?? accountId,
         origin: news.origin,
         mtls: news.mtls ?? {},
+        ...observedSettings({
+          caching: {
+            disabled: news.caching?.disabled ?? false,
+            maxAge: news.caching?.maxAge,
+            staleWhileRevalidate: news.caching?.staleWhileRevalidate,
+          },
+          originConnectionLimit: news.originConnectionLimit,
+        }),
         dev: news.dev,
       };
     }),
@@ -483,7 +553,7 @@ const createConfigName = (id: string, name: string | undefined) =>
 const findByName = (name: string) =>
   Effect.gen(function* () {
     const { accountId } = yield* yield* CloudflareEnvironment;
-    return yield* hyperdrive.listConfigs.items({ accountId }).pipe(
+    return yield* hyperdrive.listHyperdrive.items({ accountId }).pipe(
       Stream.filter((c) => c.name === name),
       Stream.runHead,
       Effect.map(Option.getOrUndefined),
@@ -491,9 +561,6 @@ const findByName = (name: string) =>
   });
 
 export const defaultPort = (scheme: Scheme): number => (scheme === "mysql" ? 3306 : 5432);
-
-const unwrap = (v: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(v) ? Redacted.value(v) : v;
 
 const toRequestBody = (props: Props) => ({
   origin: toRequestOrigin(props.origin),
@@ -507,11 +574,97 @@ const DEFAULT_MAX_AGE = 60;
 const DEFAULT_STALE_WHILE_REVALIDATE = 15;
 
 /**
+ * The attributes of a live config, built from what Cloudflare holds so that
+ * `reconcile` saves exactly what a later `read` observes and `drift` reports
+ * only real changes. The write-only secrets (password, Access client secret)
+ * are never returned, so they come from `secrets`, the last-applied origin.
+ */
+const toAttributes = (
+  config: hyperdrive.GetHyperdriveResponse,
+  {
+    accountId,
+    secrets,
+    dev,
+  }: { accountId: string; secrets: Origin | undefined; dev: DevOrigin | undefined },
+): Connection["Attributes"] => ({
+  hyperdriveId: config.id,
+  name: config.name,
+  accountId,
+  origin: observedOrigin(config.origin, secrets),
+  mtls: {
+    caCertificateId: config.mtls?.caCertificateId ?? undefined,
+    mtlsCertificateId: config.mtls?.mtlsCertificateId ?? undefined,
+    sslmode: (config.mtls?.sslmode ?? undefined) as Mtls["sslmode"],
+  },
+  ...observedSettings(config),
+  dev,
+});
+
+const observedOrigin = (
+  live: hyperdrive.HyperdriveOriginFullOutput,
+  secrets: Origin | undefined,
+): Origin => {
+  if ("serviceId" in live) {
+    return {
+      scheme: live.scheme,
+      serviceId: live.serviceId,
+      database: live.database,
+      user: live.user,
+      password: secrets?.password!,
+    };
+  }
+  if ("accessClientId" in live) {
+    return {
+      scheme: live.scheme,
+      host: live.host,
+      database: live.database,
+      user: live.user,
+      password: secrets?.password!,
+      accessClientId: Redacted.make(live.accessClientId),
+      accessClientSecret: (secrets && "accessClientSecret" in secrets
+        ? secrets.accessClientSecret
+        : undefined)!,
+    };
+  }
+  return {
+    scheme: live.scheme,
+    host: live.host,
+    port: live.port,
+    database: live.database,
+    user: live.user,
+    password: secrets?.password!,
+  };
+};
+
+/**
+ * The caching and connection-limit attributes, as Cloudflare holds them, so
+ * `drift` sees a change made outside Alchemy. Enabled caching carries its
+ * defaults; disabled caching carries none, since Cloudflare ignores them.
+ */
+const observedSettings = (config: {
+  caching: {
+    disabled: boolean;
+    maxAge?: number | null;
+    staleWhileRevalidate?: number | null;
+  };
+  originConnectionLimit?: number | null;
+}): { caching: Caching; originConnectionLimit: number | undefined } => ({
+  caching: config.caching.disabled
+    ? { disabled: true }
+    : {
+        disabled: false,
+        maxAge: config.caching.maxAge ?? DEFAULT_MAX_AGE,
+        staleWhileRevalidate: config.caching.staleWhileRevalidate ?? DEFAULT_STALE_WHILE_REVALIDATE,
+      },
+  originConnectionLimit: config.originConnectionLimit ?? undefined,
+});
+
+/**
  * Whether the live config already matches every readable field of the
  * desired request. Secrets are write-only and are not compared here.
  */
 const isInSync = (
-  observed: hyperdrive.GetConfigResponse,
+  observed: hyperdrive.GetHyperdriveResponse,
   name: string,
   desired: ReturnType<typeof toRequestBody>,
 ): boolean => {
@@ -555,16 +708,15 @@ const isInSync = (
 };
 
 /**
- * Build the request body shape that the distilled `createConfig`/`updateConfig`
- * methods accept. Secrets are unwrapped here because the distilled TS types
- * declare `password`/`access_client_secret` as plain strings even though the
- * runtime schema also accepts `Redacted<string>`.
+ * Build the request body shape that the distilled `createHyperdrive`/
+ * `replaceHyperdrive` methods accept. The SDK types `accessClientId` as a
+ * plain string, so it is revealed here; the secrets stay `Redacted`.
  */
 const toRequestOrigin = (origin: Origin) => {
   if ("serviceId" in origin) {
     return {
       database: origin.database,
-      password: unwrap(origin.password),
+      password: origin.password,
       scheme: origin.scheme,
       serviceId: origin.serviceId,
       user: origin.user,
@@ -572,11 +724,11 @@ const toRequestOrigin = (origin: Origin) => {
   }
   if ("accessClientId" in origin) {
     return {
-      accessClientId: unwrap(origin.accessClientId),
-      accessClientSecret: unwrap(origin.accessClientSecret),
+      accessClientId: Redacted.value(origin.accessClientId),
+      accessClientSecret: origin.accessClientSecret,
       database: origin.database,
       host: origin.host,
-      password: unwrap(origin.password),
+      password: origin.password,
       scheme: origin.scheme,
       user: origin.user,
     };
@@ -584,7 +736,7 @@ const toRequestOrigin = (origin: Origin) => {
   return {
     database: origin.database,
     host: origin.host,
-    password: unwrap(origin.password),
+    password: origin.password,
     port: origin.port ?? defaultPort(origin.scheme),
     scheme: origin.scheme,
     user: origin.user,

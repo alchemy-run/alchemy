@@ -276,6 +276,58 @@ describe("Docker.image publication", (it) => {
   }
 });
 
+describe("Docker.image.pull", (it) => {
+  it.effect(
+    "pulls a private image with credentials passed in code or with an ambient login",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const docker = yield* Docker;
+        const registry = yield* authenticatedRegistry();
+        const ref = `${registry.host}/private:1`;
+        const removeLocal = docker.image.remove(ref, true).pipe(Effect.ignore);
+        yield* Effect.addFinalizer(() => removeLocal);
+        const { config, endpoint } = yield* scopedBuildx("v0.26.1");
+        const cliConfig = path.join(config, "config.json");
+        yield* buildScratchImage("private", ref, registry.credentials);
+
+        yield* removeLocal;
+        const anonymous = yield* docker.image.pull(ref).pipe(Effect.flip);
+        expect(anonymous.reason.description).toMatch(/no basic auth credentials|unauthorized/i);
+
+        yield* docker.image.pull(ref, undefined, undefined, undefined, registry.credentials);
+        expect((yield* docker.image.inspect(ref)).RepoTags).toContain(ref);
+        if (yield* fs.exists(cliConfig)) {
+          expect(yield* fs.readFileString(cliConfig)).not.toContain(registry.host);
+        }
+
+        // A portable endpoint must work with the same isolated registry
+        // configuration, without looking up a machine-local named context.
+        yield* removeLocal;
+        const target = { host: endpoint };
+        yield* docker.image.pull(ref, undefined, target, undefined, registry.credentials);
+        expect((yield* docker.image.inspect(ref, target)).RepoTags).toContain(ref);
+        yield* docker.image.push(ref, registry.credentials, undefined, target);
+
+        yield* removeLocal;
+        yield* fs.writeFileString(
+          cliConfig,
+          JSON.stringify({
+            auths: {
+              [registry.host]: {
+                auth: Buffer.from("alchemy:alchemy-test-password").toString("base64"),
+              },
+            },
+          }),
+        );
+        yield* docker.image.pull(ref);
+        expect((yield* docker.image.inspect(ref)).RepoTags).toContain(ref);
+      }).pipe(TestClock.withLive),
+    { tags: ["provider:docker", "local"], exclusive: true, timeout: 180_000 },
+  );
+});
+
 // How a failing `docker` command is reported, against the real CLI.
 describe("Docker.run failure output", (it) => {
   it.effect(
@@ -400,6 +452,48 @@ describe("Docker.image", (it) => {
         });
         const out = yield* docker.run(["run", "--rm", tag, "cat", "/out.txt"]);
         expect(out.stdout.trim()).toBe("from-arg");
+      }),
+    { tags: ["unit", "provider:docker", "local"] },
+  );
+
+  it.effect(
+    "passes --secret through the environment and keeps it out of the image",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const docker = yield* Docker;
+        const tag = "alchemy-docker-test:secret";
+        const value = "alchemy-build-secret-value";
+        yield* Effect.addFinalizer(() =>
+          docker.image.remove(tag, true).pipe(
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
+            Effect.ignore,
+          ),
+        );
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-docker-build-" });
+        const ctx = path.join(root, "ctx");
+        yield* docker.materialize({
+          context: ctx,
+          dockerfile: [
+            "FROM alpine:3.19",
+            // `PATH` as an id proves the value does not ride in a variable of
+            // that name: shadowing it would break `docker` itself.
+            "RUN --mount=type=secret,id=PATH,required=true " +
+              "wc -c < /run/secrets/PATH > /length.txt",
+            "",
+          ].join("\n"),
+          files: [],
+        });
+        yield* docker.image.build({
+          tag,
+          context: ctx,
+          secrets: { PATH: Redacted.make(value) },
+        });
+        const out = yield* docker.run(["run", "--rm", tag, "cat", "/length.txt"]);
+        expect(out.stdout.trim()).toBe(String(value.length));
+        const history = yield* docker.run(["image", "history", "--no-trunc", tag]);
+        expect(history.stdout).not.toContain(value);
       }),
     { tags: ["unit", "provider:docker", "local"] },
   );

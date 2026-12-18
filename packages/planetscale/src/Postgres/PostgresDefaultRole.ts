@@ -3,6 +3,7 @@ import { Credentials } from "@distilled.cloud/planetscale/Credentials";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -70,8 +71,11 @@ export interface PostgresDefaultRoleAttributes {
    * this DNS zone.
    */
   privateHost: string;
-  /** Service name for this branch supplied by PlanetScale to establish a private connection. */
-  privateConnectionServiceName: string;
+  /**
+   * Service name for this branch supplied by PlanetScale to establish a
+   * private connection. `null` when PlanetScale supplies none.
+   */
+  privateConnectionServiceName: string | null;
   /** Inherited roles. */
   inheritedRoles: InheritedRole[];
   /** Resolved organization slug. */
@@ -153,7 +157,7 @@ export const PostgresDefaultRoleProvider = () =>
             privateHost: role.private_access_host_url,
             privateConnectionServiceName: role.private_connection_service_name,
           })),
-          Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+          Effect.catchTag("NotFound", () => Effect.undefined),
         );
     }),
 
@@ -175,7 +179,7 @@ export const PostgresDefaultRoleProvider = () =>
           database: databaseName,
           branch: branchName,
         })
-        .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
       // 2. Sync (no-op) — we own the role and it still exists in the
       //    cloud. Default roles have nothing mutable in place: their
@@ -215,9 +219,7 @@ export const PostgresDefaultRoleProvider = () =>
         return yield* Effect.die(`Planetscale did not return a password for Default Role.`);
       }
 
-      const password = Redacted.isRedacted(data.password)
-        ? Redacted.value(data.password)
-        : data.password;
+      const password = reveal(data.password);
 
       const connectionUrl = `postgresql://${data.username}:${password}@${data.access_host_url}:5432/${data.database_name}?sslmode=verify-full`;
       const connectionUrlPooled = `postgresql://${data.username}:${password}@${data.access_host_url}:6432/${data.database_name}?sslmode=verify-full`;

@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -34,7 +35,7 @@ export type ApplicationsAuthorizedCertificateRawData = {
    * Unencrypted PEM-encoded RSA private key (2048 bits or fewer), including
    * header and footer. Input-only.
    */
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
 };
 
 export type ApplicationsAuthorizedCertificateProps = {
@@ -73,7 +74,7 @@ export type ApplicationsAuthorizedCertificateProps = {
   /**
    * Unencrypted PEM-encoded RSA private key. Input-only.
    */
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
   /**
    * Nested certificate payload. Top-level `publicCertificate` /
    * `privateKey` take precedence when both are set.
@@ -159,7 +160,7 @@ export const ApplicationsAuthorizedCertificate = Resource<ApplicationsAuthorized
 export class ApplicationsAuthorizedCertificateNotResolved extends Data.TaggedError(
   "GCP.AppEngine.ApplicationsAuthorizedCertificateNotResolved",
 )<{
-  name: string;
+  resourceName: string;
 }> {}
 
 const rawDataOf = (props: ApplicationsAuthorizedCertificateProps) => {
@@ -168,7 +169,10 @@ const rawDataOf = (props: ApplicationsAuthorizedCertificateProps) => {
   if (publicCertificate === undefined && privateKey === undefined) {
     return undefined;
   }
-  return { publicCertificate, privateKey };
+  return {
+    publicCertificate,
+    privateKey,
+  };
 };
 
 const toAttrs = (
@@ -203,7 +207,7 @@ const getById = (
   certificateId: string,
 ) =>
   certificateId.length === 0
-    ? Effect.succeed(undefined)
+    ? Effect.undefined
     : catchMissing(
         appengine.getProjectsLocationsApplicationsAuthorizedCertificates({
           projectsId,
@@ -324,13 +328,11 @@ export const ApplicationsAuthorizedCertificateProvider = () =>
       if (current === undefined) {
         const created = yield* appengine
           .createProjectsLocationsApplicationsAuthorizedCertificates({
+            displayName,
+            certificateRawData,
             projectsId: project,
             locationsId: location,
             applicationsId,
-            body: {
-              displayName,
-              certificateRawData,
-            },
           })
           .pipe(
             Effect.catchTag("Conflict", () =>
@@ -347,7 +349,7 @@ export const ApplicationsAuthorizedCertificateProvider = () =>
 
       if (current === undefined) {
         return yield* new ApplicationsAuthorizedCertificateNotResolved({
-          name: `projects/${project}/locations/${location}/applications/${applicationsId}/authorizedCertificates/${news.certificateId ?? ""}`,
+          resourceName: `projects/${project}/locations/${location}/applications/${applicationsId}/authorizedCertificates/${news.certificateId ?? ""}`,
         });
       }
 
@@ -360,15 +362,13 @@ export const ApplicationsAuthorizedCertificateProvider = () =>
       );
       if (updateMask.length > 0) {
         current = yield* appengine.patchProjectsLocationsApplicationsAuthorizedCertificates({
+          displayName,
+          certificateRawData,
           projectsId: project,
           locationsId: location,
           applicationsId,
           authorizedCertificatesId: certificateId,
           updateMask,
-          body: {
-            displayName,
-            certificateRawData,
-          },
         });
       }
 

@@ -1,13 +1,22 @@
 import * as auditmanager from "@distilled.cloud/aws/auditmanager";
 import { Unowned } from "alchemy/AdoptPolicy";
+import { deepEqual } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { toTagRecord, unredact } from "./internal.ts";
+import { toTagRecord } from "./internal.ts";
+
+export class ControlUnexpectedResponse extends Data.TaggedError("ControlUnexpectedResponse")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 /**
  * The keyword used to search evidence for a control mapping source.
@@ -59,7 +68,7 @@ export interface ControlMappingSourceProps {
   /**
    * Instructions shown to users when evidence collection fails.
    */
-  troubleshootingText?: string;
+  troubleshootingText?: Redacted.Redacted<string>;
 }
 
 export interface ControlProps {
@@ -71,19 +80,19 @@ export interface ControlProps {
   /**
    * A description of the control's purpose.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * Steps for testing the control.
    */
-  testingInformation?: string;
+  testingInformation?: Redacted.Redacted<string>;
   /**
    * Title of the recommended action plan when the control isn't met.
    */
-  actionPlanTitle?: string;
+  actionPlanTitle?: Redacted.Redacted<string>;
   /**
    * Recommended actions when the control isn't met.
    */
-  actionPlanInstructions?: string;
+  actionPlanInstructions?: Redacted.Redacted<string>;
   /**
    * The data sources Audit Manager collects evidence from for this control.
    */
@@ -124,8 +133,18 @@ export interface Control extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  ControlLookup
 > {}
+
+/**
+ * Props for {@link Control.lookup}: find a control this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface ControlLookup {
+  /** The id of the existing control. */
+  controlId: string;
+}
 
 /**
  * A custom control in AWS Audit Manager — a compliance requirement paired
@@ -142,7 +161,7 @@ export interface Control extends Resource<
  * import * as AWS from "@alchemy.run/aws";
  *
  * const control = yield* AWS.AuditManager.Control("AccessReview", {
- *   description: "Quarterly review of privileged access",
+ *   description: Redacted.make("Quarterly review of privileged access"),
  *   controlMappingSources: [{
  *     sourceName: "access-review-records",
  *     sourceSetUpOption: "Procedural_Controls_Mapping",
@@ -154,7 +173,7 @@ export interface Control extends Resource<
  * **Example:** CloudTrail-Backed Control
  * ```typescript
  * const control = yield* AWS.AuditManager.Control("RootLoginMonitor", {
- *   description: "Detects console logins by the root user",
+ *   description: Redacted.make("Detects console logins by the root user"),
  *   controlMappingSources: [{
  *     sourceName: "root-console-logins",
  *     sourceSetUpOption: "System_Controls_Mapping",
@@ -166,6 +185,16 @@ export interface Control extends Resource<
  *     sourceFrequency: "DAILY",
  *   }],
  * });
+ * ```
+ *
+ * ### Looking up an existing control
+ * `Control.lookup` references a control Alchemy doesn't manage (created in the
+ * console or by another stack), found by `controlId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing control
+ * ```typescript
+ * const existing = AWS.AuditManager.Control.lookup({ controlId: "..." });
  * ```
  *
  * @resource
@@ -187,7 +216,7 @@ const toAttributes = (control: auditmanager.Control): Control["Attributes"] => (
 const readControlById = Effect.fn(function* (controlId: string) {
   const response = yield* auditmanager
     .getControl({ controlId })
-    .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+    .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
   return response?.control;
 });
 
@@ -213,7 +242,7 @@ const projectSource = (source: {
   sourceType?: auditmanager.SourceType | undefined;
   sourceKeyword?: ControlSourceKeyword | undefined;
   sourceFrequency?: auditmanager.SourceFrequency | undefined;
-  troubleshootingText?: string | undefined;
+  troubleshootingText?: Redacted.Redacted<string> | undefined;
 }) => ({
   sourceName: source.sourceName ?? "",
   sourceDescription: source.sourceDescription ?? "",
@@ -222,7 +251,7 @@ const projectSource = (source: {
   keywordInputType: source.sourceKeyword?.keywordInputType ?? "",
   keywordValue: source.sourceKeyword?.keywordValue ?? "",
   sourceFrequency: source.sourceFrequency ?? "",
-  troubleshootingText: source.troubleshootingText ?? "",
+  troubleshootingText: source.troubleshootingText,
 });
 
 export const ControlProvider = () =>
@@ -246,6 +275,12 @@ export const ControlProvider = () =>
               control === undefined ? [] : [toAttributes(control)],
             );
           }),
+        lookup: Effect.fn(function* ({ controlId }) {
+          const control = yield* readControlById(controlId);
+          if (!control) return undefined;
+          const attrs = toAttributes(control);
+          return attrs;
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const control = output?.controlId
             ? yield* readControlById(output.controlId)
@@ -273,34 +308,31 @@ export const ControlProvider = () =>
               testingInformation: news.testingInformation,
               actionPlanTitle: news.actionPlanTitle,
               actionPlanInstructions: news.actionPlanInstructions,
-              controlMappingSources: news.controlMappingSources,
+              controlMappingSources: news.controlMappingSources.map((source) => ({
+                ...source,
+                troubleshootingText: source.troubleshootingText,
+              })),
               tags: desiredTags,
             });
             control = created.control;
             if (!control?.id) {
-              return yield* Effect.fail(
-                new Error(`CreateControl for '${name}' returned no control`),
-              );
+              return yield* new ControlUnexpectedResponse({
+                message: `CreateControl for '${name}' returned no control`,
+              });
             }
             yield* session.note(`Created control ${name} (${control.id})`);
           }
 
           // Sync — diff observed against desired; UpdateControl on drift.
-          const observedSources = (control.controlMappingSources ?? []).map((source) =>
-            projectSource({
-              ...source,
-              troubleshootingText: unredact(source.troubleshootingText),
-            }),
-          );
+          const observedSources = (control.controlMappingSources ?? []).map(projectSource);
           const desiredSources = news.controlMappingSources.map(projectSource);
           const drifted =
             (control.name ?? "") !== name ||
-            (unredact(control.description) ?? "") !== (news.description ?? "") ||
-            (unredact(control.testingInformation) ?? "") !== (news.testingInformation ?? "") ||
-            (unredact(control.actionPlanTitle) ?? "") !== (news.actionPlanTitle ?? "") ||
-            (unredact(control.actionPlanInstructions) ?? "") !==
-              (news.actionPlanInstructions ?? "") ||
-            JSON.stringify(observedSources) !== JSON.stringify(desiredSources);
+            !sameValue(control.description, news.description) ||
+            !sameValue(control.testingInformation, news.testingInformation) ||
+            !sameValue(control.actionPlanTitle, news.actionPlanTitle) ||
+            !sameValue(control.actionPlanInstructions, news.actionPlanInstructions) ||
+            !deepEqual(observedSources, desiredSources);
           if (drifted) {
             // Reuse the server-assigned sourceId for sources whose name is
             // unchanged so AWS updates them in place instead of replacing.
@@ -319,6 +351,7 @@ export const ControlProvider = () =>
               actionPlanInstructions: news.actionPlanInstructions,
               controlMappingSources: news.controlMappingSources.map((source) => ({
                 ...source,
+                troubleshootingText: source.troubleshootingText,
                 sourceId: observedByName.get(source.sourceName),
               })),
             });

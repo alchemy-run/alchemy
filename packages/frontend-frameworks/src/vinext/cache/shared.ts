@@ -50,6 +50,7 @@ export const validateTag = (tag: string): string | null => {
   if (typeof tag !== "string" || tag.length === 0 || tag.length > MAX_TAG_LENGTH) {
     return null;
   }
+  // oxlint-disable-next-line no-control-regex -- rejects control characters on purpose
   if (/[\x00-\x1f\\:]/.test(tag)) return null;
   return tag;
 };
@@ -221,6 +222,7 @@ export const readEnvString = (
   const fromEnv = env?.[key];
   if (typeof fromEnv === "string" && fromEnv.length > 0) return fromEnv;
   if (typeof process === "undefined") return undefined;
+  // oxlint-disable-next-line node/no-process-env -- runs in the vinext server, outside Effect
   const fromProcess = process.env?.[key];
   if (typeof fromProcess === "string" && fromProcess.length > 0) {
     return fromProcess;

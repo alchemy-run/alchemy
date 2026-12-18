@@ -4,7 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
@@ -28,7 +30,7 @@ export interface BrowserCustomProps {
    * A description of the browser. Changing it triggers a replacement (the
    * API has no update operation).
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The ARN of an IAM role browser sessions assume (required for session
    * recording to S3). Changing it triggers a replacement.
@@ -71,8 +73,20 @@ export interface BrowserCustom extends Resource<
      * Current status of the browser (e.g. `READY`).
      */
     status: string;
-  }
+  },
+  never,
+  undefined,
+  BrowserCustomLookup
 > {}
+
+/**
+ * Props for {@link BrowserCustom.lookup}: find a browser custom this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface BrowserCustomLookup {
+  /** The id of the existing browser custom. */
+  browserId: string;
+}
 
 /**
  * A custom Amazon Bedrock AgentCore Browser — a managed, isolated cloud
@@ -101,6 +115,16 @@ export interface BrowserCustom extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing browser custom
+ * `BrowserCustom.lookup` references a browser custom Alchemy doesn't manage (created in the
+ * console or by another stack), found by `browserId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing browser custom
+ * ```typescript
+ * const existing = AWS.BedrockAgentCore.BrowserCustom.lookup({ browserId: "..." });
+ * ```
+ *
  * @resource
  */
 export const BrowserCustom = Resource<BrowserCustom>("AWS.BedrockAgentCore.BrowserCustom");
@@ -118,7 +142,7 @@ export const BrowserCustomProvider = () =>
       const getLiveOrUndefined = Effect.fn(function* (browserId: string) {
         const found = yield* control
           .getBrowser({ browserId })
-          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
         return found === undefined || found.status === "DELETED" || found.status === "DELETING"
           ? undefined
           : found;
@@ -156,6 +180,13 @@ export const BrowserCustomProvider = () =>
             return hydrated.filter((b) => b !== undefined).map(toAttributes);
           }),
 
+        lookup: Effect.fn(function* ({ browserId }) {
+          const browser = yield* getLiveOrUndefined(browserId);
+          if (browser === undefined) return undefined;
+          const attrs = toAttributes(browser);
+          return attrs;
+        }),
+
         read: Effect.fn(function* ({ id, olds, output }) {
           const browser = output?.browserId
             ? yield* getLiveOrUndefined(output.browserId)
@@ -175,7 +206,7 @@ export const BrowserCustomProvider = () =>
           const newName = yield* createName(id, newProps);
           if (
             oldName !== newName ||
-            (oldProps.description ?? undefined) !== (newProps.description ?? undefined) ||
+            !sameValue(oldProps.description, newProps.description) ||
             (oldProps.executionRoleArn ?? undefined) !== (newProps.executionRoleArn ?? undefined) ||
             JSON.stringify(oldProps.networkConfiguration ?? { networkMode: "PUBLIC" }) !==
               JSON.stringify(newProps.networkConfiguration ?? { networkMode: "PUBLIC" }) ||
@@ -214,7 +245,7 @@ export const BrowserCustomProvider = () =>
               })
               .pipe(
                 retryWhileValidation,
-                Effect.catchTag("ConflictException", () => Effect.succeed(undefined)),
+                Effect.catchTag("ConflictException", () => Effect.undefined),
               );
             browser =
               created === undefined
@@ -243,7 +274,7 @@ export const BrowserCustomProvider = () =>
         delete: Effect.fn(function* ({ output }) {
           yield* control.deleteBrowser({ browserId: output.browserId }).pipe(
             retryWhileConflict,
-            Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)),
+            Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
           );
           yield* control.getBrowser({ browserId: output.browserId }).pipe(
             Effect.map((b) => b.status as string),

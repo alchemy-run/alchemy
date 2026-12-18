@@ -2,9 +2,10 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as k2 from "@distilled.cloud/cloudflare/k2";
+import * as k2 from "@distilled.cloud/cloudflare/unstable/k2";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
+import { testName } from "../../names.ts";
 import { waitForStreamGone, waitForSubscriptionGone } from "./k2-test-utils.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
@@ -34,7 +35,7 @@ test.provider(
       expect(first.subscription.streamId).toEqual(streamId);
       expect(first.subscription.startAt).toEqual("latest");
 
-      const observed = yield* k2.getSubscription({
+      const observed = yield* k2.getDataConsumeSubscription({
         streamId,
         subscriptionId: first.subscription.subscriptionId,
       });
@@ -52,7 +53,7 @@ test.provider(
       expect(second.subscription.subscriptionId).not.toEqual(first.subscription.subscriptionId);
       yield* waitForSubscriptionGone(streamId, first.subscription.subscriptionId);
 
-      const replaced = yield* k2.listSubscriptions({ streamId });
+      const replaced = yield* k2.listDataConsumeSubscriptions({ streamId });
       expect(replaced.map((s) => s.id)).toEqual([second.subscription.subscriptionId]);
       expect(replaced[0]?.startAt.type).toEqual("earliest");
 
@@ -76,21 +77,21 @@ test.provider(
           const stream = yield* Cloudflare.K2.Stream("NamedSubscriptionStream");
           const subscription = yield* Cloudflare.K2.Subscription("Named", {
             stream,
-            name: "alchemy-k2-named",
+            name: testName("alchemy-k2-named"),
             startAt,
           });
           return { stream, subscription };
         });
 
       const first = yield* stack.deploy(named("latest"));
-      expect(first.subscription.subscriptionName).toEqual("alchemy-k2-named");
+      expect(first.subscription.subscriptionName).toEqual(testName("alchemy-k2-named"));
 
       // K2 rejects the same name with different settings, so the engine must
       // delete the old subscription before creating the new one.
       const second = yield* stack.deploy(named("earliest"));
-      expect(second.subscription.subscriptionName).toEqual("alchemy-k2-named");
+      expect(second.subscription.subscriptionName).toEqual(testName("alchemy-k2-named"));
       expect(second.subscription.startAt).toEqual("earliest");
-      const observed = yield* k2.getSubscription({
+      const observed = yield* k2.getDataConsumeSubscription({
         streamId: second.stream.streamId,
         subscriptionId: second.subscription.subscriptionId,
       });

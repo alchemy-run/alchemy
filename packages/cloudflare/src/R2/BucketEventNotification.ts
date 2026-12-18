@@ -287,7 +287,7 @@ export const BucketEventNotificationProvider = () =>
             );
         }
         yield* r2
-          .putBucketEventNotification({
+          .createBucketEventNotification({
             accountId: acct,
             bucketName,
             queueId,
@@ -475,7 +475,7 @@ const getConfiguration = (
           "BucketNotFound",
           "QueueNotFound",
         ],
-        () => Effect.succeed(undefined),
+        () => Effect.undefined,
       ),
     );
 

@@ -2,9 +2,17 @@ import * as identitystore from "@distilled.cloud/aws/identitystore";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
-import { listGroups, resolveIdentityStoreId, retryIdentityCenter, unredact } from "./common.ts";
+import { listGroups, resolveIdentityStoreId, retryIdentityCenter } from "./common.ts";
+
+export class GroupUnexpectedResponse extends Data.TaggedError("GroupUnexpectedResponse")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 export interface GroupProps {
   /**
@@ -19,11 +27,11 @@ export interface GroupProps {
   /**
    * Group display name.
    */
-  displayName: string;
+  displayName: Redacted.Redacted<string>;
   /**
    * Optional group description.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
 }
 
 export interface Group extends Resource<
@@ -35,17 +43,36 @@ export interface Group extends Resource<
     /** The unique ID of the group. */
     groupId: string;
     /** The display name of the group. */
-    displayName: string | undefined;
+    displayName: Redacted.Redacted<string> | undefined;
     /** The description of the group. */
-    description: string | undefined;
+    description: Redacted.Redacted<string> | undefined;
     /** When the group was created. */
     createdAt: Date | undefined;
     /** When the group was last updated. */
     updatedAt: Date | undefined;
   },
   never,
-  Providers
+  Providers,
+  GroupLookup
 > {}
+
+/**
+ * Props for {@link Group.lookup}: find a group this stack doesn't
+ * manage, in an Identity Center identity store.
+ */
+export type GroupLookup =
+  | {
+      /** The identity store the group belongs to. */
+      identityStoreId: string;
+      /** The id of the existing group. */
+      groupId: string;
+    }
+  | {
+      /** The identity store the group belongs to. */
+      identityStoreId: string;
+      /** The display name of the existing group. */
+      displayName: Redacted.Redacted<string>;
+    };
 
 /**
  * A group in the IAM Identity Center identity store.
@@ -53,9 +80,20 @@ export interface Group extends Resource<
  * **Example:** Platform Engineers
  * ```typescript
  * const engineers = yield* Group("PlatformEngineers", {
- *   displayName: "platform-engineers",
- *   description: "Platform engineering team",
+ *   displayName: Redacted.make("platform-engineers"),
+ *   description: Redacted.make("Platform engineering team"),
  * });
+ * ```
+ *
+ * ### Looking up an existing group
+ * `Group.lookup` references a group Alchemy doesn't manage (created in the
+ * console or by another stack), found by `identityStoreId` with `groupId` or `displayName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing group
+ * ```typescript
+ * const engineers = AWS.IdentityCenter.Group.lookup({ identityStoreId, displayName: Redacted.make("Engineers") });
+ * const groupId = engineers.groupId;
  * ```
  *
  * @resource
@@ -80,9 +118,7 @@ export const GroupProvider = () =>
             const rows = yield* Effect.forEach(
               groups,
               (group) =>
-                group.GroupId
-                  ? readGroupById(identityStoreId, group.GroupId)
-                  : Effect.succeed(undefined),
+                group.GroupId ? readGroupById(identityStoreId, group.GroupId) : Effect.undefined,
               { concurrency: 10 },
             );
             return rows.filter((row): row is Group["Attributes"] => row !== undefined);
@@ -92,6 +128,14 @@ export const GroupProvider = () =>
           if (olds?.identityStoreId !== news.identityStoreId) {
             return { action: "replace" } as const;
           }
+        }),
+        lookup: Effect.fn(function* (props) {
+          return "groupId" in props
+            ? yield* readGroupById(props.identityStoreId, props.groupId)
+            : yield* readGroupByDisplayName({
+                identityStoreId: props.identityStoreId,
+                displayName: props.displayName,
+              });
         }),
         read: Effect.fn(function* ({ olds, output }) {
           if (output?.groupId && output.identityStoreId) {
@@ -137,9 +181,9 @@ export const GroupProvider = () =>
               }));
 
             if (!existing) {
-              return yield* Effect.fail(
-                new Error(`group '${news.displayName}' not found after create`),
-              );
+              return yield* new GroupUnexpectedResponse({
+                message: "group not found after create",
+              });
             }
 
             yield* session.note(existing.groupId);
@@ -149,20 +193,25 @@ export const GroupProvider = () =>
           // Sync mutable attributes — `updateGroup` overwrites
           // displayName and description in one call. We diff against
           // observed cloud state so adoption converges.
+          // UpdateGroup takes each value as a plain JSON document, so the
+          // sensitive display name and description are unwrapped here.
           const operations: {
             AttributePath: string;
             AttributeValue: string;
           }[] = [];
           // Attribute paths are SCIM-style camelCase (`displayName`,
           // `description`) per the UpdateGroup API.
-          if (existing.displayName !== news.displayName) {
+          if (!sameValue(existing.displayName, news.displayName)) {
             operations.push({
               AttributePath: "displayName",
-              AttributeValue: news.displayName,
+              AttributeValue: Redacted.value(news.displayName),
             });
           }
-          const desiredDescription = news.description ?? "";
-          if ((existing.description ?? "") !== desiredDescription) {
+          const desiredDescription =
+            news.description === undefined ? "" : Redacted.value(news.description);
+          const observedDescription =
+            existing.description === undefined ? "" : Redacted.value(existing.description);
+          if (observedDescription !== desiredDescription) {
             operations.push({
               AttributePath: "description",
               AttributeValue: desiredDescription,
@@ -180,9 +229,9 @@ export const GroupProvider = () =>
 
             const updated = yield* readGroupById(existing.identityStoreId, existing.groupId);
             if (!updated) {
-              return yield* Effect.fail(
-                new Error(`group '${existing.groupId}' not found after update`),
-              );
+              return yield* new GroupUnexpectedResponse({
+                message: `group '${existing.groupId}' not found after update`,
+              });
             }
             yield* session.note(updated.groupId);
             return updated;
@@ -212,7 +261,7 @@ const readGroupById = Effect.fn(function* (identityStoreId: string, groupId: str
         IdentityStoreId: identityStoreId,
         GroupId: groupId,
       })
-      .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined))),
+      .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined)),
   );
 
   if (!response?.GroupId || !response.IdentityStoreId) {
@@ -222,10 +271,8 @@ const readGroupById = Effect.fn(function* (identityStoreId: string, groupId: str
   return {
     identityStoreId: response.IdentityStoreId,
     groupId: response.GroupId,
-    // Sensitive-trait fields decode to Redacted at runtime — unwrap before
-    // persisting into Attributes / diffing against desired props.
-    displayName: unredact(response.DisplayName),
-    description: unredact(response.Description),
+    displayName: response.DisplayName,
+    description: response.Description,
     createdAt: response.CreatedAt,
     updatedAt: response.UpdatedAt,
   } satisfies Group["Attributes"];
@@ -241,6 +288,6 @@ const readGroupByDisplayName = Effect.fn(function* ({
     instanceArn,
   });
   const groups = yield* listGroups(resolvedIdentityStoreId);
-  const match = groups.find((group) => unredact(group.DisplayName) === displayName);
+  const match = groups.find((group) => sameValue(group.DisplayName, displayName));
   return match?.GroupId ? yield* readGroupById(resolvedIdentityStoreId, match.GroupId) : undefined;
 });

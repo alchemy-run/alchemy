@@ -122,6 +122,7 @@ const generateFallbackInProcess = async (builder: Builder, dest: string): Promis
     (vite) => vite.loadEnv("production", kit.env.dir, ""),
     () =>
       Object.fromEntries(
+        // oxlint-disable-next-line node/no-process-env -- the build gets this process's whole environment, which Config can't list
         Object.entries(process.env).filter(
           (entry): entry is [string, string] => typeof entry[1] === "string",
         ),
@@ -384,6 +385,8 @@ export interface CloudflareDevPlatformOptions {
    * cannot serve.
    */
   readonly services?: unknown;
+  /** `cloudflare-runtime` `WorkerdOptions` for the proxy's workerd process. */
+  readonly workerd?: unknown;
   /**
    * Directory whose files the `ASSETS` binding in `bindings` serves (kit's
    * static directory), as the deployed Worker's assets do.
@@ -418,6 +421,8 @@ export interface OpenDevPlatformProxyOptions {
   readonly bindings: ReadonlyArray<unknown>;
   /** See {@link CloudflareDevPlatformOptions.services}. */
   readonly services?: unknown;
+  /** See {@link CloudflareDevPlatformOptions.workerd}. */
+  readonly workerd?: unknown;
   /** Static assets served to an `Assets.local` binding. */
   readonly assets?: { readonly directory: string } | undefined;
 }
@@ -454,6 +459,9 @@ const openPlatformProxy: OpenDevPlatformProxy = async (options) => {
       ? {
           services: options.services as Parameters<typeof getPlatformProxy>[0]["services"],
         }
+      : undefined),
+    ...(options.workerd !== undefined
+      ? { workerd: options.workerd as Parameters<typeof getPlatformProxy>[0]["workerd"] }
       : undefined),
   });
 };
@@ -507,6 +515,7 @@ export const makeDevPlatformEmulator = (
       compatibilityFlags: options.compatibilityFlags,
       bindings: options.bindings ?? [],
       services: options.services,
+      workerd: options.workerd,
       ...(options.assetsDirectory !== undefined
         ? { assets: { directory: options.assetsDirectory } }
         : undefined),

@@ -5,6 +5,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import { stripUnowned } from "./AdoptPolicy.ts";
 import {
@@ -15,25 +16,24 @@ import {
   makeScopedArtifacts,
 } from "./Artifacts.ts";
 import { deepEqual } from "./Diff.ts";
+import { captureEmit, emit, failureMessage } from "./Events.ts";
+import type { Reference } from "./Output.ts";
 import type { Apply, Plan } from "./Plan.ts";
 import { findProviderByType, Provider } from "./Provider.ts";
 import { stampedMode } from "./ProviderMode.ts";
-import {
-  noopSession,
-  Progress,
-  type PlanStatusSession,
-  type ScopedPlanStatusSession,
-} from "./Report.ts";
+import { resourceSession } from "./Report.ts";
 import type { ResourceLike } from "./Resource.ts";
 import { ResourceContext } from "./ResourceContext.ts";
 import {
   isActionState,
   State,
   type CreatedResourceState,
+  type StateStoreError,
   type ResourceState,
   type UpdatedResourceState,
 } from "./State/index.ts";
 import { type ResourceOp, recordResourceOp } from "./Telemetry/Metrics.ts";
+import { isPlainData } from "./Util/data.ts";
 import { findCycleMembers } from "./Util/scc.ts";
 
 /**
@@ -68,6 +68,12 @@ export interface DriftResourceResult {
   /** Why the resource was skipped (only set when `action === "skipped"`). */
   reason?: string;
   /**
+   * What kind of skip it was (only set when `action === "skipped"`):
+   * `unstable` for an interrupted deploy that `deploy` must recover, and
+   * `unreadable` for a provider that has no `read`.
+   */
+  skip?: "unstable" | "unreadable";
+  /**
    * The resource's attributes after the drift: the reconciled attributes for
    * `repaired`/`recreated`, the observed cloud attributes for `drifted`, and
    * the persisted attributes for `unchanged`. Unset for `missing`/`skipped`.
@@ -79,11 +85,6 @@ export interface DriftResult {
   resources: Record<string, DriftResourceResult>;
 }
 
-export interface DriftOptions {
-  /** Optional progress session (the CLI passes one; tests usually don't). */
-  session?: PlanStatusSession;
-}
-
 /** A provider lifecycle failure annotated with the resource being checked. */
 export class DriftResourceError extends Data.TaggedError("DriftResourceError")<{
   readonly message: string;
@@ -93,6 +94,95 @@ export class DriftResourceError extends Data.TaggedError("DriftResourceError")<{
   readonly operation: ResourceOp;
   readonly cause: unknown;
 }> {}
+
+/**
+ * A resource's saved value is computed from an attribute that changed when this
+ * repair recreated its resource, and only the stack's program can compute it again.
+ */
+export class DriftStaleReferenceError extends Data.TaggedError("DriftStaleReferenceError")<{
+  readonly message: string;
+  readonly fqn: string;
+  /** The recreated resources its saved values are computed from. */
+  readonly sources: ReadonlyArray<string>;
+}> {}
+
+type Path = ReadonlyArray<string | number>;
+
+const getIn = (value: unknown, path: Path): unknown =>
+  path.reduce<unknown>(
+    (current, key) =>
+      isPlainData(current) ? (current as Record<string, unknown>)[key] : undefined,
+    value,
+  );
+
+/** A copy of `value` with `next` at `path`; `value` itself when the path is not in it. */
+const setIn = (value: unknown, path: Path, next: unknown, depth = 0): unknown => {
+  if (depth === path.length) return next;
+  if (!isPlainData(value)) return value;
+  const key = path[depth]!;
+  const current = (value as Record<string, unknown>)[key];
+  const child = setIn(current, path, next, depth + 1);
+  if (child === current) return value;
+  return Array.isArray(value)
+    ? Object.assign([...value], { [key]: child })
+    : { ...value, [key]: child };
+};
+
+/** A resource's attributes as state held them, and as this run's repair returned them. */
+interface Repair {
+  readonly before: unknown;
+  readonly after: unknown;
+}
+
+/** A saved value computed from an attribute of `source` that a repair changed. */
+interface StaleReference {
+  /** Where the value sits in the row, e.g. `props.vpcId`. */
+  readonly at: string;
+  readonly source: string;
+}
+
+/**
+ * `value` (a row's props, or the data of one of its bindings, named by
+ * `label`) with each attribute `refs` trace it to read again from the
+ * `repairs` that changed it. A value computed from such an attribute is left
+ * as it was, and listed in `stale`.
+ */
+const resolveReferences = (
+  label: string,
+  value: unknown,
+  refs: ReadonlyArray<Reference>,
+  repairs: ReadonlyMap<string, Repair>,
+): { readonly value: unknown; readonly stale: ReadonlyArray<StaleReference> } => {
+  const changed = refs.flatMap((ref) => {
+    const repair = repairs.get(ref.fqn);
+    if (repair === undefined) return [];
+    const after = getIn(repair.after, ref.attr);
+    return deepEqual(getIn(repair.before, ref.attr), after) ? [] : [{ ref, after }];
+  });
+  return {
+    value: changed.reduce(
+      (value, { ref, after }) => (ref.computed ? value : setIn(value, ref.path, after)),
+      value,
+    ),
+    stale: changed.flatMap(({ ref }) =>
+      ref.computed ? [{ at: [label, ...ref.path].join("."), source: ref.fqn }] : [],
+    ),
+  };
+};
+
+/** Why `fqn` can't be repaired: the `stale` values only its program can compute again. */
+const staleReferenceError = (fqn: string, stale: ReadonlyArray<StaleReference>) => {
+  const sources = [...new Set(stale.map(({ source }) => source))];
+  const computed = sources.map((source) => {
+    const at = [...new Set(stale.flatMap((ref) => (ref.source === source ? [`'${ref.at}'`] : [])))];
+    return `${at.join(", ")} ${at.length === 1 ? "is" : "are"} computed from '${source}', which this repair changed`;
+  });
+  return new DriftStaleReferenceError({
+    message: `${computed.join("; ")}. Run \`alchemy deploy\` to repair '${fqn}'.`,
+    fqn,
+    sources,
+  });
+};
 
 /**
  * Reconcile state drift for every resource persisted under `stack`/`stage`.
@@ -116,6 +206,15 @@ export class DriftResourceError extends Data.TaggedError("DriftResourceError")<{
  *    deterministic physical names regenerate identically.
  * 4. **Persist** — write the fresh attributes back to the state store.
  *
+ * The persisted props hold the values other resources' attributes resolved
+ * to at the last deploy, and a recreated resource can come back with new ones
+ * (a VPC's id). So before a resource is reconciled, each value its row's
+ * `refs` trace to an attribute of a resource repaired earlier in the run is
+ * read again from that resource's fresh attributes, and persisted. A value
+ * computed from such an attribute (`Output.map`) cannot be redone without the
+ * program: that resource fails with {@link DriftStaleReferenceError}, and a
+ * deploy repairs it.
+ *
  * Resources are observed concurrently. Repairs follow the persisted
  * `downstream` edges: a recreated topic exists before its subscription is
  * recreated. Missing resources are recreated without their bindings first and
@@ -134,16 +233,18 @@ export class DriftResourceError extends Data.TaggedError("DriftResourceError")<{
  */
 const runDrift = (
   stack: { name: string; stage: string },
-  options: DriftOptions & { readonly dryRun: boolean },
-): Effect.Effect<DriftResult, any, State> =>
+  options: {
+    readonly dryRun: boolean;
+    /** Check and repair only these resources; the rest of the stage is untouched. */
+    readonly only?: ReadonlyArray<string>;
+  },
+): Effect.Effect<DriftResult, StateStoreError, State> =>
   Effect.gen(function* () {
-    // Phase markers + per-resource observation progress go through the
-    // ambient Progress reporter (a no-op by default) so renderers can show the
-    // drift check as it runs.
-    const reportPlanned = yield* Progress;
-    yield* reportPlanned({ _tag: "plan.phase", phase: "loading-state" });
+    // Phase markers and per-resource progress are emitted as events so
+    // renderers can show the drift check as it runs.
+    yield* emit({ type: "plan.phase", phase: "loading-state" });
     const state = yield* yield* State;
-    const session = options.session ?? noopSession;
+    const reportEvent = yield* captureEmit;
     const stackName = stack.name;
     const stage = stack.stage;
     const dryRun = options.dryRun;
@@ -158,7 +259,7 @@ const runDrift = (
       const { logicalId, instanceId, resourceType, namespace } = old;
 
       const result = (
-        partial: Pick<DriftResourceResult, "action" | "reason" | "attr">,
+        partial: Pick<DriftResourceResult, "action" | "reason" | "skip" | "attr">,
       ): DriftResourceResult => ({
         fqn,
         logicalId,
@@ -166,35 +267,25 @@ const runDrift = (
         ...partial,
       });
 
-      const scopedSession = {
-        ...session,
-        note: (note, options?) =>
-          session.emit({
-            fqn,
-            id: logicalId,
-            _tag: "apply.resource.note",
-            message: note,
-            kind: options?.kind,
-          }),
-      } satisfies ScopedPlanStatusSession;
+      const scopedSession = resourceSession(reportEvent, fqn, logicalId);
 
       const report = (status: "updating" | "updated" | "creating" | "created" | "skipped") =>
-        session.emit({
-          _tag: "apply.resource.status",
+        reportEvent({
+          type: "apply.resource.status",
           fqn,
           id: logicalId,
-          type: resourceType,
+          resourceType,
           status,
         });
 
       // Surface the skip reason through the session (the TUI renders it as a
       // note under the row; the logging CLI prints it) and settle the row
       // with a terminal `skipped` status so it never shows as in-progress.
-      const skip = (reason: string) =>
+      const skip = (kind: "unstable" | "unreadable", reason: string) =>
         Effect.gen(function* () {
           yield* scopedSession.note(reason);
           yield* report("skipped");
-          return result({ action: "skipped", reason });
+          return result({ action: "skipped", reason, skip: kind });
         });
 
       if (old.status !== "created" && old.status !== "updated") {
@@ -202,6 +293,7 @@ const runDrift = (
         // to `deploy`'s recovery machinery — replacement generations and
         // dependency ordering are not drift's to drive.
         return yield* skip(
+          "unstable",
           old.status === "replaced" || old.status === "replacing"
             ? `resource has a pending replacement (status '${old.status}'); run deploy to finish it`
             : `resource status '${old.status}' is not stable; run deploy to recover`,
@@ -213,7 +305,7 @@ const runDrift = (
       // Legacy unstamped rows infer "local" from a `dev:` identity marker.
       const provider = yield* findProviderByType(resourceType, stampedMode(old));
       if (!provider.read) {
-        return yield* skip(`provider '${resourceType}' does not implement read`);
+        return yield* skip("unreadable", `provider '${resourceType}' does not implement read`);
       }
 
       // Persist a repaired row. Everything but the status, attributes and
@@ -224,6 +316,7 @@ const runDrift = (
         status: "created" | "updated",
         attr: ResourceState["attr"],
         bindings: ResourceState["bindings"],
+        props: ResourceState["props"],
       ) => {
         const row = {
           kind: old.kind,
@@ -232,7 +325,8 @@ const runDrift = (
           logicalId,
           instanceId,
           resourceType,
-          props: old.props!,
+          props: props!,
+          refs: old.refs,
           attr: attr!,
           providerVersion: provider.version ?? 0,
           bindings,
@@ -256,8 +350,8 @@ const runDrift = (
       // which rows' cloud reads are actually in flight (the slowest part of
       // a drift check). Emitted after the skip gates: skipped rows settle
       // instantly and never read the cloud.
-      yield* reportPlanned({
-        _tag: "plan.resource.started",
+      yield* emit({
+        type: "plan.resource.started",
         fqn,
         logicalId,
         resourceType,
@@ -304,6 +398,33 @@ const runDrift = (
       observed: DriftResourceResult | PendingRepair | undefined,
     ): observed is PendingRepair => observed !== undefined && "old" in observed;
 
+    // What this run's repairs changed, by resource.
+    const repairs = yield* Ref.make<ReadonlyMap<string, Repair>>(new Map());
+    const recordRepair = (fqn: string, repair: Repair) =>
+      Ref.update(repairs, (repairs) => new Map(repairs).set(fqn, repair));
+
+    // The persisted props and bindings, with every value that is another
+    // resource's attribute read again from that resource's repair.
+    const resolve = Effect.fn(function* (old: ResourceState) {
+      const changed = yield* Ref.get(repairs);
+      const props = resolveReferences("props", old.props, old.refs?.props ?? [], changed);
+      const bindings = (old.bindings ?? []).map((binding) => ({
+        binding,
+        ...resolveReferences(
+          `bindings.${binding.sid}`,
+          binding.data,
+          old.refs?.bindings[binding.sid] ?? [],
+          changed,
+        ),
+      }));
+      const stale = [...props.stale, ...bindings.flatMap(({ stale }) => stale)];
+      if (stale.length > 0) return yield* staleReferenceError(old.fqn, stale);
+      return {
+        props: props.value as ResourceState["props"],
+        bindings: bindings.map(({ binding, value }) => ({ ...binding, data: value })),
+      };
+    });
+
     // ── missing — recreate under the same instance id, without bindings ──
     //
     // Binding data often points at other resources (an S3 notification
@@ -316,50 +437,56 @@ const runDrift = (
     const recreate = Effect.fn("drift.recreate")(function* (pending: PendingRepair) {
       const { fqn, old, provider, report, commit, scopedSession, result } = pending;
       const { logicalId, instanceId, resourceType } = old;
-      const bindings = old.bindings ?? [];
+      const { props, bindings } = yield* resolve(old);
       yield* report("creating");
       const attr = yield* provider
         .reconcile({
           id: logicalId,
           fqn,
           instanceId,
-          news: old.props as never,
+          news: props as never,
           olds: undefined,
           output: undefined,
           session: scopedSession,
           bindings: [] as never,
+          // Drift runs without the program: the stored policy is the declared one.
+          protected: old.removalPolicy === "protect",
         })
         .pipe(instrumentLifecycle("create", fqn, resourceType, logicalId, instanceId));
-      yield* commit("created", attr, []);
+      yield* commit("created", attr, [], props);
+      yield* recordRepair(fqn, { before: old.attr, after: attr });
       if (bindings.length === 0) {
         yield* report("created");
         return { done: result({ action: "recreated", attr }) };
       }
-      return { rebind: { ...pending, live: attr, recreated: true } };
+      return { rebind: { ...pending, live: attr, recreated: { props } } };
     });
 
     // ── drifted — converge the cloud back to the last-deployed props ──
     //
     // Also attaches the bindings of resources recreated bare above.
     const reconcile = Effect.fn("drift.reconcile")(function* (
-      pending: PendingRepair & { recreated: boolean },
+      // `recreated` holds the props a missing resource was recreated with.
+      pending: PendingRepair & { recreated?: { readonly props: ResourceState["props"] } },
     ) {
       const { fqn, old, provider, live, report, commit, scopedSession, result, recreated } =
         pending;
       const { logicalId, instanceId, resourceType } = old;
+      const { props, bindings } = yield* resolve(old);
       if (!recreated) yield* report("updating");
       const attr = yield* provider
         .reconcile({
           id: logicalId,
           fqn,
           instanceId,
-          news: old.props as never,
-          olds: old.props as never,
+          news: props as never,
+          olds: (recreated ?? old).props as never,
           // Hand reconcile the OBSERVED attributes, not the stale persisted
           // snapshot, so its observed-vs-desired diffing works from reality.
           output: live as never,
           session: scopedSession,
-          bindings: old.bindings as never,
+          bindings: bindings as never,
+          protected: old.removalPolicy === "protect",
         })
         .pipe(
           instrumentLifecycle(
@@ -370,16 +497,19 @@ const runDrift = (
             instanceId,
           ),
         );
-      yield* commit(recreated ? "created" : "updated", attr, old.bindings);
+      yield* commit(recreated ? "created" : "updated", attr, bindings, props);
+      yield* recordRepair(fqn, { before: old.attr, after: attr });
       yield* report(recreated ? "created" : "updated");
       return result({ action: recreated ? "recreated" : "repaired", attr });
     });
 
-    const fqns = yield* state.list({ stack: stackName, stage });
-    yield* reportPlanned({ _tag: "plan.phase", phase: "computing-plan" });
+    const listed = yield* state.list({ stack: stackName, stage });
+    const fqns =
+      options.only === undefined ? listed : listed.filter((fqn) => options.only!.includes(fqn));
+    yield* emit({ type: "plan.phase", phase: "computing-plan" });
 
     // Per-resource observation progress: each row is reported through the
-    // ambient Progress reporter as its cloud read lands (drift checks are the
+    // events as its cloud read lands (drift checks are the
     // slowest planning path). Failed or action rows advance the count
     // without an event, so progress stays monotonic.
     const observedCount = yield* Ref.make(0);
@@ -388,8 +518,8 @@ const runDrift = (
         Effect.flatMap((completed) =>
           observed === undefined
             ? Effect.void
-            : reportPlanned({
-                _tag: "plan.resource.completed",
+            : emit({
+                type: "plan.resource.completed",
                 fqn: observed.fqn,
                 logicalId: isPendingRepair(observed) ? observed.old.logicalId : observed.logicalId,
                 resourceType: isPendingRepair(observed)
@@ -422,24 +552,34 @@ const runDrift = (
           .get({ stack: stackName, stage, fqn })
           .pipe(Effect.orElseSucceed(() => undefined));
         if (persisted && !isActionState(persisted)) {
-          yield* session.emit({
-            _tag: "apply.resource.status",
+          yield* reportEvent({
+            type: "apply.resource.status",
             fqn,
             id: persisted.logicalId,
-            type: persisted.resourceType,
+            resourceType: persisted.resourceType,
             status: "fail",
+            // The provider's own error, not the wrapper naming the resource:
+            // the row already says which resource failed.
+            message: failureMessage(
+              Cause.map(cause, (error) =>
+                Predicate.isTagged(error, "DriftResourceError") &&
+                Predicate.hasProperty(error, "cause")
+                  ? error.cause
+                  : error,
+              ),
+            ),
           });
         }
         return undefined;
       });
 
-    const observed = yield* Effect.all(
-      fqns.map((fqn) =>
+    const observed = yield* Effect.forEach(
+      fqns,
+      (fqn) =>
         driftResource(fqn).pipe(
           Effect.catchCause(recordFailure(fqn)),
           Effect.tap(resourceObserved),
         ),
-      ),
       { concurrency: "unbounded" },
     );
 
@@ -473,8 +613,9 @@ const runDrift = (
     ) {
       const settled = new Map<string, Deferred.Deferred<void>>();
       for (const node of nodes) settled.set(node.fqn, yield* Deferred.make<void>());
-      return yield* Effect.all(
-        nodes.map((node) =>
+      return yield* Effect.forEach(
+        nodes,
+        (node) =>
           Effect.gen(function* () {
             const ups = upstreamOf(node.fqn);
             yield* Effect.all(
@@ -500,7 +641,6 @@ const runDrift = (
               ),
             );
           }).pipe(Effect.ensuring(Deferred.succeed(settled.get(node.fqn)!, undefined))),
-        ),
         { concurrency: "unbounded" },
       );
     });
@@ -511,12 +651,7 @@ const runDrift = (
     );
     const rebind = recreated.flatMap((node) => (node?.rebind ? [node.rebind] : []));
     const repaired = yield* inDependencyOrder(
-      [
-        ...pending
-          .filter((node) => node.live !== undefined)
-          .map((node) => ({ ...node, recreated: false })),
-        ...rebind,
-      ],
+      [...pending.filter((node) => node.live !== undefined), ...rebind],
       reconcile,
     );
 
@@ -525,8 +660,6 @@ const runDrift = (
       ...recreated.map((r) => r?.done),
       ...repaired,
     ].filter((r): r is DriftResourceResult => r !== undefined);
-
-    yield* session.done(failures.length === 0 ? "success" : "failure");
 
     if (failures.length > 0) {
       return yield* Effect.failCause(failures.reduce(Cause.combine) as Cause.Cause<never>);
@@ -551,9 +684,14 @@ const runDrift = (
 /** Detect drift without reconciling resources or updating state. */
 export const detect = (stack: { name: string; stage: string }) => runDrift(stack, { dryRun: true });
 
-/** Reconcile resources back to their last-deployed desired state. */
-export const repair = (stack: { name: string; stage: string }, options: DriftOptions = {}) =>
-  runDrift(stack, { ...options, dryRun: false });
+/**
+ * Reconcile resources back to their last-deployed desired state. With
+ * `only`, just those resources are re-checked and repaired.
+ */
+export const repair = (
+  stack: { name: string; stage: string },
+  options: { readonly only?: ReadonlyArray<string> } = {},
+) => runDrift(stack, { dryRun: false, only: options.only });
 
 /**
  * Same shape as Apply's lifecycle instrumentation: scoped artifacts +
@@ -622,7 +760,7 @@ export interface DriftPlan {
 export const plan = (stack: {
   name: string;
   stage: string;
-}): Effect.Effect<DriftPlan, any, State> =>
+}): Effect.Effect<DriftPlan, StateStoreError, State> =>
   Effect.gen(function* () {
     const result = yield* detect(stack);
     const state = yield* yield* State;
@@ -676,6 +814,7 @@ export const plan = (stack: {
           Mode: persisted.providerMode,
           RuntimeContext: undefined!,
           Providers: undefined,
+          Lookup: undefined as never,
         } as ResourceLike,
         // Drift repairs from the persisted bindings verbatim — surface them
         // as noop rows so the renderer shows the binding topology without
@@ -698,6 +837,7 @@ export const plan = (stack: {
         actionDeletions: {},
         output: undefined,
         cycleMembers: new Set<string>(),
+        cycles: new Map(),
       },
     } satisfies DriftPlan;
   }).pipe(

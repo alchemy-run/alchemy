@@ -1,25 +1,50 @@
 import type * as EC2 from "@distilled.cloud/aws/ec2";
 import * as ec2 from "@distilled.cloud/aws/ec2";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
 import { Resource } from "alchemy/Resource";
-import { createInternalTags, createTagsList, diffTags } from "alchemy/Tags";
+import { createInternalTags, createTagsList, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { AccountID } from "../Environment.ts";
 import { AWSEnvironment } from "../Environment.ts";
+import { nameTagFilter, single } from "../internal/Lookup.ts";
+import { tagListRecord } from "../internal/Observe.ts";
+import { type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 import type { VpcId } from "./Vpc.ts";
+
+export class RouteTableNotReady extends Data.TaggedError("RouteTableNotReady")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+export class AdoptedRouteTableNotFound extends Data.TaggedError("AdoptedRouteTableNotFound")<{
+  readonly message: string;
+  readonly routeTableId: string;
+}> {}
 
 export type RouteTableId<ID extends string = string> = `rtb-${ID}`;
 export const RouteTableId = <ID extends string>(id: ID): ID & RouteTableId<ID> =>
   `rtb-${id}` as ID & RouteTableId<ID>;
 
 export interface RouteTableProps {
+  /**
+   * ID of an existing route table to adopt, e.g. one created by another tool
+   * or in the console. The first deploy takes over this route table instead
+   * of creating one, and destroying the stack deletes it. An id that does not
+   * exist fails with `AdoptedRouteTableNotFound` rather than creating a new
+   * route table. Pointing at a different route table later replaces with
+   * that one. A change that replaces the route table (such as `vpcId`)
+   * creates a new one as usual.
+   */
+  routeTableId?: string;
+
   /**
    * The VPC to create the route table in.
    * Required.
@@ -50,7 +75,7 @@ export interface RouteTable extends Resource<
     /**
      * The Amazon Resource Name (ARN) of the route table.
      */
-    routeTableArn: `arn:aws:ec2:${RegionID}:${AccountID}:route-table/${string}`;
+    routeTableArn: `arn:${Partition}:ec2:${RegionID}:${AccountID}:route-table/${string}`;
 
     /**
      * The ID of the AWS account that owns the route table.
@@ -166,10 +191,36 @@ export interface RouteTable extends Resource<
     propagatingVgws?: Array<{
       gatewayId: string;
     }>;
+
+    /**
+     * Tags on the route table, as observed. Lets `alchemy drift` detect
+     * out-of-band changes.
+     */
+    tags?: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  RouteTableLookup
 > {}
+
+/**
+ * Props for {@link RouteTable.lookup}: find a route table this stack
+ * doesn't manage, in the ambient account and region.
+ */
+export type RouteTableLookup =
+  | {
+      /** The route table's id. */
+      routeTableId: string;
+    }
+  | {
+      /** The value of its `Name` tag; fails when several match. */
+      name: string;
+    }
+  | {
+      /** The VPC whose main route table to find. */
+      vpcId: string;
+      main: true;
+    };
 /**
  * A VPC route table holds a set of routes that determine where network
  * traffic from associated subnets (or gateways) is directed. Create one
@@ -240,6 +291,24 @@ export interface RouteTable extends Resource<
  * declaring additional associations — a common way to give every public
  * subnet in a VPC identical routing.
  *
+ * ### Looking up an existing route table
+ * `RouteTable.lookup` references a route table Alchemy doesn't manage (created in the
+ * console or by another stack), found by `routeTableId`, its `Name` tag, or
+`{ vpcId, main: true }` for a VPC's main route table. It is read during plan/deploy
+ * and never created, updated or deleted. A lookup by `name` fails with
+ * `AmbiguousLookupError` when several match.
+ *
+ * **Example:** Add a route to an existing VPC's main route table
+ * ```typescript
+ * const main = AWS.EC2.RouteTable.lookup({ vpcId, main: true });
+ *
+ * yield* AWS.EC2.Route("ToPeer", {
+ *   routeTableId: main.routeTableId,
+ *   destinationCidrBlock: "10.1.0.0/16",
+ *   vpcPeeringConnectionId: peering.vpcPeeringConnectionId,
+ * });
+ * ```
+ *
  * @resource
  */
 export const RouteTable = Resource<RouteTable>("AWS.EC2.RouteTable");
@@ -272,7 +341,7 @@ export const RouteTableProvider = () =>
                       return {
                         routeTableId,
                         routeTableArn:
-                          `arn:aws:ec2:${region}:${accountId}:route-table/${routeTableId}` as `arn:aws:ec2:${RegionID}:${AccountID}:route-table/${string}`,
+                          `arn:${partitionOf(region)}:ec2:${region}:${accountId}:route-table/${routeTableId}` as `arn:${Partition}:ec2:${RegionID}:${AccountID}:route-table/${string}`,
                         vpcId: rt.VpcId as VpcId,
                         ownerId: rt.OwnerId,
                         associations: rt.Associations?.map((assoc) => ({
@@ -316,13 +385,108 @@ export const RouteTableProvider = () =>
             );
           }),
 
-        diff: Effect.fn(function* ({ news, olds }) {
+        diff: Effect.fn(function* ({ news, olds, output }) {
           if (!isResolved(news)) return;
+          // Pointing `routeTableId` at a table this resource doesn't track
+          // adopts it as a replacement.
+          if (
+            news.routeTableId !== undefined &&
+            news.routeTableId !== olds.routeTableId &&
+            news.routeTableId !== output?.routeTableId
+          ) {
+            return { action: "replace" };
+          }
           // VpcId change requires replacement
           if (olds.vpcId !== news.vpcId) {
             return { action: "replace" };
           }
           // Tags can be updated in-place
+        }),
+
+        // The table owns only its existence and tags. Its routes and
+        // associations are managed by `Route` and `RouteTableAssociation`
+        // (which observe them), so the persisted snapshot is carried forward
+        // instead of reporting their changes as this table's drift.
+        lookup: Effect.fn(function* (props) {
+          const { accountId, region } = yield* AWSEnvironment.current;
+          const found = yield* ec2
+            .describeRouteTables(
+              "routeTableId" in props
+                ? { RouteTableIds: [props.routeTableId] }
+                : "name" in props
+                  ? { Filters: [nameTagFilter(props.name)] }
+                  : {
+                      Filters: [
+                        { Name: "vpc-id", Values: [props.vpcId] },
+                        { Name: "association.main", Values: ["true"] },
+                      ],
+                    },
+            )
+            .pipe(
+              Effect.catchTag("InvalidRouteTableID.NotFound", () =>
+                Effect.succeed({ RouteTables: [] }),
+              ),
+            );
+          const match = yield* single(
+            "AWS.EC2.RouteTable",
+            "routeTableId" in props
+              ? props.routeTableId
+              : "name" in props
+                ? `Name=${props.name}`
+                : `main route table of ${props.vpcId}`,
+            found.RouteTables ?? [],
+            (x) => x.RouteTableId,
+          );
+          if (!match?.RouteTableId) return undefined;
+          return {
+            routeTableId: match.RouteTableId as RouteTableId,
+            routeTableArn:
+              `arn:${partitionOf(region)}:ec2:${region}:${accountId}:route-table/${match.RouteTableId}` as `arn:${Partition}:ec2:${RegionID}:${AccountID}:route-table/${string}`,
+            vpcId: match.VpcId as VpcId,
+            ownerId: match.OwnerId,
+            tags: tagListRecord(match.Tags),
+          };
+        }),
+        read: Effect.fn(function* ({ id, olds, output, previous }) {
+          // A route table named by `routeTableId` is adopted on purpose,
+          // whatever its tags say. A replacement whose pin is the generation
+          // being replaced creates a new table.
+          const adopting =
+            output === undefined &&
+            olds?.routeTableId !== undefined &&
+            olds.routeTableId !== previous?.routeTableId;
+          const trackedId = output?.routeTableId ?? (adopting ? olds?.routeTableId : undefined);
+          if (!trackedId) return undefined;
+          const routeTable = (yield* ec2
+            .describeRouteTables({ RouteTableIds: [trackedId] })
+            .pipe(
+              Effect.catchTag("InvalidRouteTableID.NotFound", () =>
+                Effect.succeed({ RouteTables: [] }),
+              ),
+            )).RouteTables?.[0];
+          if (!routeTable?.RouteTableId) {
+            if (adopting) {
+              return yield* new AdoptedRouteTableNotFound({
+                message: `Route table '${trackedId}' does not exist.`,
+                routeTableId: trackedId!,
+              });
+            }
+            return undefined;
+          }
+          const tags = tagListRecord(routeTable.Tags);
+          if (output === undefined) {
+            const { accountId, region } = yield* AWSEnvironment.current;
+            return {
+              routeTableId: routeTable.RouteTableId as RouteTableId,
+              routeTableArn:
+                `arn:${partitionOf(region)}:ec2:${region}:${accountId}:route-table/${routeTable.RouteTableId}` as `arn:${Partition}:ec2:${RegionID}:${AccountID}:route-table/${string}`,
+              vpcId: routeTable.VpcId as VpcId,
+              ownerId: routeTable.OwnerId,
+              tags,
+            };
+          }
+          const attrs = { ...output, ownerId: routeTable.OwnerId, tags };
+          return (yield* hasAlchemyTags(id, tags)) ? attrs : Unowned(attrs);
         }),
 
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
@@ -393,7 +557,7 @@ export const RouteTableProvider = () =>
           return {
             routeTableId,
             routeTableArn:
-              `arn:aws:ec2:${region}:${accountId}:route-table/${routeTableId}` as `arn:aws:ec2:${RegionID}:${AccountID}:route-table/${string}`,
+              `arn:${partitionOf(region)}:ec2:${region}:${accountId}:route-table/${routeTableId}` as `arn:${Partition}:ec2:${RegionID}:${AccountID}:route-table/${string}`,
             vpcId: news.vpcId as VpcId,
             ownerId: final.OwnerId,
             associations: final.Associations?.map((assoc) => ({
@@ -430,6 +594,7 @@ export const RouteTableProvider = () =>
             propagatingVgws: final.PropagatingVgws?.map((vgw) => ({
               gatewayId: vgw.GatewayId!,
             })),
+            tags: tagListRecord(final.Tags),
           };
         }),
 
@@ -515,7 +680,7 @@ const waitForRouteTableDeleted = (routeTableId: string, session: ScopedPlanStatu
       }
 
       // Still exists, fail to trigger retry
-      return yield* Effect.fail(new Error("Route table still exists"));
+      return yield* new RouteTableNotReady({ message: "Route table still exists" });
     }),
     {
       schedule: Schedule.max([Schedule.fixed(2000), Schedule.recurs(10)]).pipe(

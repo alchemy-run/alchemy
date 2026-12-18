@@ -1,4 +1,4 @@
-import * as realtimeKit from "@distilled.cloud/cloudflare/realtime-kit";
+import * as realtime from "@distilled.cloud/cloudflare/unstable/realtime";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -208,9 +208,9 @@ export const WebhookProvider = () =>
         // create races a 500 that actually persisted. Adopt the existing
         // webhook by name and converge it to the desired body instead of
         // leaking / failing.
-        const created = yield* realtimeKit
-          .createWebhookWebhook({ accountId, appId, ...desired })
-          .pipe(Effect.catchTag("RealtimeKitWebhookExists", () => Effect.succeed(undefined)));
+        const created = yield* realtime
+          .createKitWebhook({ accountId, appId, ...desired })
+          .pipe(Effect.catchTag("RealtimeKitWebhookExists", () => Effect.undefined));
         if (created) {
           return toAttributes(created.data, accountId, appId);
         }
@@ -218,17 +218,17 @@ export const WebhookProvider = () =>
         if (!existing) {
           // Conflict reported but the webhook isn't visible yet — let the
           // engine retry the reconcile rather than silently succeeding.
-          return yield* realtimeKit
-            .createWebhookWebhook({ accountId, appId, ...desired })
+          return yield* realtime
+            .createKitWebhook({ accountId, appId, ...desired })
             .pipe(Effect.map((res) => toAttributes(res.data, accountId, appId)));
         }
-        yield* realtimeKit.replaceWebhookWebhook({
+        yield* realtime.replaceKitWebhook({
           accountId,
           appId,
           webhookId: existing.id,
           ...desired,
         });
-        const adopted = yield* realtimeKit.getWebhookByIdWebhook({
+        const adopted = yield* realtime.getKitWebhook({
           accountId,
           appId,
           webhookId: existing.id,
@@ -249,14 +249,14 @@ export const WebhookProvider = () =>
       if (JSON.stringify(observedShape) === JSON.stringify(desiredShape)) {
         return toAttributes(observed, accountId, appId);
       }
-      yield* realtimeKit.replaceWebhookWebhook({
+      yield* realtime.replaceKitWebhook({
         accountId,
         appId,
         webhookId: observed.id,
         ...desired,
       });
       // The PUT response is a partial echo — re-read for fresh attributes.
-      const fresh = yield* realtimeKit.getWebhookByIdWebhook({
+      const fresh = yield* realtime.getKitWebhook({
         accountId,
         appId,
         webhookId: observed.id,
@@ -264,8 +264,8 @@ export const WebhookProvider = () =>
       return toAttributes(fresh.data, accountId, appId);
     }),
     delete: Effect.fn(function* ({ output }) {
-      yield* realtimeKit
-        .deleteWebhookWebhook({
+      yield* realtime
+        .deleteKitWebhook({
           accountId: output.accountId,
           appId: output.appId,
           webhookId: output.webhookId,
@@ -279,7 +279,7 @@ export const WebhookProvider = () =>
     // unentitled account simply has no webhooks. Neither endpoint paginates.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const appIds = yield* realtimeKit.getApp({ accountId }).pipe(
+      const appIds = yield* realtime.listKitApps({ accountId }).pipe(
         Effect.map((apps) =>
           (apps.data ?? [])
             .map((app) => app?.id)
@@ -290,7 +290,7 @@ export const WebhookProvider = () =>
       const perApp = yield* Effect.forEach(
         appIds,
         (appId) =>
-          realtimeKit.getWebhooksWebhook({ accountId, appId }).pipe(
+          realtime.listKitWebhooks({ accountId, appId }).pipe(
             Effect.map((res) => res.data.map((webhook) => toAttributes(webhook, accountId, appId))),
             // An app with no webhooks 404s (`RealtimeKitWebhookNotFound`).
             Effect.catchTag("RealtimeKitWebhookNotFound", () =>
@@ -303,16 +303,16 @@ export const WebhookProvider = () =>
     }),
   });
 
-type ObservedWebhook = realtimeKit.GetWebhookByIdWebhookResponse["data"];
+type ObservedWebhook = realtime.RealtimekitWebhook;
 
 /**
  * Read a webhook by id, mapping "gone" (`RealtimeKitWebhookNotFound`,
  * HTTP 404) to `undefined`.
  */
 const getWebhook = (accountId: string, appId: string, webhookId: string) =>
-  realtimeKit.getWebhookByIdWebhook({ accountId, appId, webhookId }).pipe(
+  realtime.getKitWebhook({ accountId, appId, webhookId }).pipe(
     Effect.map((res) => res.data),
-    Effect.catchTag("RealtimeKitWebhookNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("RealtimeKitWebhookNotFound", () => Effect.undefined),
   );
 
 /**
@@ -322,14 +322,14 @@ const getWebhook = (accountId: string, appId: string, webhookId: string) =>
  * pick the oldest for determinism.
  */
 const findByName = (accountId: string, appId: string, name: string) =>
-  realtimeKit.getWebhooksWebhook({ accountId, appId }).pipe(
+  realtime.listKitWebhooks({ accountId, appId }).pipe(
     Effect.map((list) =>
       [...list.data]
         .filter((w) => w.name === name)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
         .at(0),
     ),
-    Effect.catchTag("RealtimeKitWebhookNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("RealtimeKitWebhookNotFound", () => Effect.undefined),
   );
 
 const createWebhookName = (id: string, name: string | undefined) =>

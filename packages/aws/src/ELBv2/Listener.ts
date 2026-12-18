@@ -4,8 +4,11 @@ import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { AccountID } from "../Environment.ts";
+import { plainJson } from "../internal/Observe.ts";
+import { type Partition } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 import {
@@ -17,8 +20,15 @@ import {
 import type { LoadBalancer, LoadBalancerArn } from "./LoadBalancer.ts";
 import type { TargetGroup, TargetGroupArn } from "./TargetGroup.ts";
 
+/** Retry a read of a listener created moments ago, which ELB may not show yet. */
+const whileListenerNotVisible = {
+  while: (error: { readonly _tag: string }) => error._tag === "ListenerNotFoundException",
+  schedule: Schedule.exponential("250 millis"),
+  times: 8,
+};
+
 export type ListenerArn =
-  `arn:aws:elasticloadbalancing:${RegionID}:${AccountID}:listener/${string}`;
+  `arn:${Partition}:elasticloadbalancing:${RegionID}:${AccountID}:listener/${string}`;
 
 export interface ListenerProps {
   /** The load balancer this listener belongs to. Changing it replaces the listener. */
@@ -57,7 +67,16 @@ export interface ListenerProps {
    * {@link certificates} as the default certificate.
    */
   certificateArn?: string;
-  /** The security policy that defines supported protocols and ciphers (HTTPS/TLS). */
+  /**
+   * Security policy for HTTPS (ALB) and TLS (NLB). When enabling encryption,
+   * Alchemy defaults to `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09` for TLS 1.3,
+   * TLS 1.2 and hybrid post-quantum key exchange. Existing encrypted listeners
+   * keep their policy unless you set this explicitly.
+   *
+   * For FIPS, use `ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09`.
+   * For CNSA 2.0 on ALBs only, use
+   * `ELBSecurityPolicy-TLS13-1-2-CNSA2-INTEROP2-FIPS-PQ-2026-07`.
+   */
   sslPolicy?: string;
   /** The ALPN policy for TLS listeners (e.g. `HTTP2Optional`). */
   alpnPolicy?: string[];
@@ -99,10 +118,40 @@ export interface Listener extends Resource<
      * attributes are left out so AWS defaults never register as drift.
      */
     attributes?: Record<string, string>;
+    /**
+     * Default actions, default certificate, TLS/ALPN policy, mutual TLS and
+     * (when `certificates` is declared) the SNI certificates, as observed.
+     * Lets `alchemy drift` detect out-of-band changes.
+     */
+    configuration?: {
+      defaultActions: elbv2.Action[];
+      certificateArn?: string;
+      sslPolicy?: string;
+      alpnPolicy?: string[];
+      mutualAuthentication?: elbv2.MutualAuthenticationAttributes;
+      sniCertificateArns?: string[];
+    };
   },
   never,
-  Providers
+  Providers,
+  ListenerLookup
 > {}
+
+/**
+ * Props for {@link Listener.lookup}: find a listener this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export type ListenerLookup =
+  | {
+      /** The ARN of the existing listener. */
+      listenerArn: string;
+    }
+  | {
+      /** The load balancer the listener belongs to. */
+      loadBalancerArn: string;
+      /** The port the listener accepts connections on. */
+      port: number;
+    };
 
 /**
  * An ELBv2 (Application/Network) Load Balancer listener. A listener checks for
@@ -130,7 +179,7 @@ export interface Listener extends Resource<
  *   port: 443,
  *   protocol: "HTTPS",
  *   certificates: [primaryCertArn, sniCertArn],
- *   sslPolicy: "ELBSecurityPolicy-TLS13-1-2-2021-06",
+ *   sslPolicy: "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09",
  * });
  * ```
  *
@@ -189,6 +238,18 @@ export interface Listener extends Resource<
  *   certificates: [certArn],
  *   mutualAuthentication: { mode: "verify", trustStoreArn: trustStore.trustStoreArn },
  * });
+ * ```
+ *
+ * ### Looking up an existing listener
+ * `Listener.lookup` references a listener Alchemy doesn't manage (created in the
+ * console or by another stack), found by `listenerArn`, or the `loadBalancerArn`
+and `port` it listens on. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Add a rule to an existing listener
+ * ```typescript
+ * const https = AWS.ELBv2.Listener.lookup({ loadBalancerArn, port: 443 });
+ * const listenerArn = https.listenerArn;
  * ```
  *
  * @resource
@@ -252,6 +313,38 @@ const readListenerAttributes = Effect.fn(function* (
   return observedAttributes(declared, observed.Attributes);
 });
 
+/**
+ * The configuration `read` and `reconcile` both report, so a converged
+ * listener reads unchanged.
+ */
+const observeListenerConfiguration = (
+  listener: elbv2.Listener,
+  sniCertificateArns: string[] | undefined,
+): NonNullable<Listener["Attributes"]["configuration"]> =>
+  plainJson({
+    defaultActions: [...(listener.DefaultActions ?? [])].sort(
+      (a, b) => (a.Order ?? 0) - (b.Order ?? 0),
+    ),
+    certificateArn: listener.Certificates?.[0]?.CertificateArn,
+    sslPolicy: listener.SslPolicy,
+    alpnPolicy: listener.AlpnPolicy?.length ? listener.AlpnPolicy : undefined,
+    mutualAuthentication: listener.MutualAuthentication,
+    sniCertificateArns: sniCertificateArns && [...sniCertificateArns].sort(),
+  });
+
+// The non-default certificates on a listener; only observed when the props
+// declare the full `certificates` list.
+const readSniCertificates = Effect.fn(function* (
+  listenerArn: string,
+  props: ListenerProps | undefined,
+) {
+  if (props?.certificates === undefined) return undefined;
+  const observed = yield* elbv2.describeListenerCertificates({ ListenerArn: listenerArn });
+  return (observed.Certificates ?? []).flatMap((c) =>
+    !c.IsDefault && c.CertificateArn ? [c.CertificateArn] : [],
+  );
+});
+
 export const ListenerProvider = () =>
   Provider.succeed(Listener, {
     stables: ["listenerArn", "loadBalancerArn"],
@@ -261,6 +354,35 @@ export const ListenerProvider = () =>
         return { action: "replace" } as const;
       }
     }),
+    lookup: Effect.fn(function* (props) {
+      const described = yield* elbv2
+        .describeListeners(
+          "listenerArn" in props
+            ? { ListenerArns: [props.listenerArn] }
+            : { LoadBalancerArn: props.loadBalancerArn },
+        )
+        .pipe(
+          Effect.catchTag(
+            ["ListenerNotFoundException", "LoadBalancerNotFoundException"],
+            () => Effect.undefined,
+          ),
+        );
+      const listener = (described?.Listeners ?? []).find(
+        (l) => "listenerArn" in props || l.Port === props.port,
+      );
+      if (!listener?.ListenerArn) return undefined;
+      const attributes = yield* readListenerAttributes(listener.ListenerArn, undefined);
+      const sni = yield* readSniCertificates(listener.ListenerArn, undefined);
+      return {
+        listenerArn: listener.ListenerArn as ListenerArn,
+        loadBalancerArn: listener.LoadBalancerArn as LoadBalancerArn,
+        targetGroupArn: defaultForwardTargetGroup(listener.DefaultActions),
+        port: listener.Port!,
+        protocol: listener.Protocol!,
+        attributes,
+        configuration: observeListenerConfiguration(listener, sni),
+      };
+    }),
     read: Effect.fn(function* ({ olds, output }) {
       if (!output) {
         return undefined;
@@ -269,7 +391,7 @@ export const ListenerProvider = () =>
         .describeListeners({
           ListenerArns: [output.listenerArn],
         })
-        .pipe(Effect.catchTag("ListenerNotFoundException", () => Effect.succeed(undefined)));
+        .pipe(Effect.catchTag("ListenerNotFoundException", () => Effect.undefined));
       const listener = described?.Listeners?.[0];
       if (!listener?.ListenerArn) {
         return undefined;
@@ -280,6 +402,12 @@ export const ListenerProvider = () =>
       if (attributes === null) {
         return undefined;
       }
+      const sni = yield* readSniCertificates(output.listenerArn, olds).pipe(
+        Effect.catchTag("ListenerNotFoundException", () => Effect.succeed(null)),
+      );
+      if (sni === null) {
+        return undefined;
+      }
       return {
         listenerArn: listener.ListenerArn as ListenerArn,
         loadBalancerArn: listener.LoadBalancerArn as LoadBalancerArn,
@@ -287,6 +415,7 @@ export const ListenerProvider = () =>
         port: listener.Port!,
         protocol: listener.Protocol!,
         attributes,
+        configuration: observeListenerConfiguration(listener, sni),
       };
     }),
     // Listeners belong to a load balancer; describeListeners requires a
@@ -347,7 +476,7 @@ export const ListenerProvider = () =>
           .describeListeners({
             ListenerArns: [output.listenerArn],
           })
-          .pipe(Effect.catchTag("ListenerNotFoundException", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("ListenerNotFoundException", () => Effect.undefined));
         listener = described?.Listeners?.[0];
       }
       if (!listener?.ListenerArn) {
@@ -357,12 +486,18 @@ export const ListenerProvider = () =>
           })
           .pipe(
             Effect.catchTags({
-              LoadBalancerNotFoundException: () => Effect.succeed(undefined),
-              ListenerNotFoundException: () => Effect.succeed(undefined),
+              LoadBalancerNotFoundException: () => Effect.undefined,
+              ListenerNotFoundException: () => Effect.undefined,
             }),
           );
         listener = listed?.Listeners?.find((l) => l.Port === news.port);
       }
+
+      const sslPolicy =
+        news.sslPolicy ??
+        ((desiredProtocol === "HTTPS" || desiredProtocol === "TLS") && !listener?.SslPolicy
+          ? "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
+          : undefined);
 
       // Ensure — create if missing. The first certificate is the default.
       if (!listener?.ListenerArn) {
@@ -371,7 +506,7 @@ export const ListenerProvider = () =>
           Port: news.port,
           Protocol: desiredProtocol,
           Certificates: certs.length > 0 ? [{ CertificateArn: certs[0] }] : undefined,
-          SslPolicy: news.sslPolicy,
+          SslPolicy: sslPolicy,
           AlpnPolicy: news.alpnPolicy,
           MutualAuthentication: mutualAuthentication,
           DefaultActions: defaultActions,
@@ -387,7 +522,7 @@ export const ListenerProvider = () =>
           Port: news.port,
           Protocol: desiredProtocol,
           Certificates: certs.length > 0 ? [{ CertificateArn: certs[0] }] : undefined,
-          SslPolicy: news.sslPolicy,
+          SslPolicy: sslPolicy,
           AlpnPolicy: news.alpnPolicy,
           MutualAuthentication: mutualAuthentication,
           DefaultActions: defaultActions,
@@ -397,9 +532,20 @@ export const ListenerProvider = () =>
 
       const listenerArn = listener.ListenerArn!;
 
+      // The create/modify reply omits defaults AWS applies (an HTTPS
+      // listener's `MutualAuthentication: { Mode: "off" }`), so save the
+      // listener as `read` describes it.
+      // A listener created moments ago can still read as not found.
+      listener =
+        (yield* elbv2
+          .describeListeners({ ListenerArns: [listenerArn] })
+          .pipe(Effect.retry(whileListenerNotVisible))).Listeners?.[0] ?? listener;
+
       // Sync attributes — diff the observed values of the declared keys
       // against desired and apply only the delta.
-      let attributes = yield* readListenerAttributes(listenerArn, news.attributes);
+      let attributes = yield* readListenerAttributes(listenerArn, news.attributes).pipe(
+        Effect.retry(whileListenerNotVisible),
+      );
       const attributeChanges = attributeDelta(news.attributes, attributes);
       if (attributeChanges.length > 0) {
         const modified = yield* elbv2.modifyListenerAttributes({
@@ -422,7 +568,7 @@ export const ListenerProvider = () =>
         const desiredSni = new Set(certs.slice(1));
         const observedCerts = yield* elbv2
           .describeListenerCertificates({ ListenerArn: listenerArn })
-          .pipe(Effect.catchTag("ListenerNotFoundException", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("ListenerNotFoundException", () => Effect.undefined));
         const observedSni = (observedCerts?.Certificates ?? [])
           .filter((c) => !c.IsDefault && c.CertificateArn)
           .map((c) => c.CertificateArn!);
@@ -450,6 +596,10 @@ export const ListenerProvider = () =>
         port: listener.Port ?? news.port,
         protocol: listener.Protocol ?? desiredProtocol,
         attributes,
+        configuration: observeListenerConfiguration(
+          listener,
+          news.certificates === undefined ? undefined : certs.slice(1),
+        ),
       };
     }),
     delete: Effect.fn(function* ({ output }) {

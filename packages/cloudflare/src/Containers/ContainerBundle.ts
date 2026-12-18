@@ -1,5 +1,10 @@
+import {
+  type ContainerRuntimeSettings,
+  resolveContainerRuntime,
+} from "@alchemy.run/docker/ContainerRuntime";
 import { Docker } from "@alchemy.run/docker/Docker";
 import { isInlineDockerfile } from "@alchemy.run/docker/Dockerfile";
+import { validateDockerfileBuild } from "@alchemy.run/docker/ImageSource";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, getStableContextDir, resolveMainPath } from "alchemy/Bundle/TempRoot";
@@ -96,14 +101,39 @@ export const createContainerApplicationName = (id: string, name: string | undefi
  * - `image` alone — a pre-built remote image, exclusive with `dockerfile`
  *   and `context`.
  * - `dockerfile` (string path against `context`, or inline content with no
- *   `context`) — the user-Dockerfile build.
+ *   `context`) — the user-Dockerfile build. Only this source takes
+ *   `build.args` / `build.secrets`.
  *
  * Invalid combinations are programmer errors, surfaced as plan-time defects
  * (`Effect.die`) rather than typed errors.
  */
 export const validateContainerImageProps = (
-  props: Pick<AnyContainerApplicationProps, "main" | "image" | "dockerfile" | "context">,
+  id: string,
+  props: Pick<
+    AnyContainerApplicationProps,
+    "main" | "image" | "registry" | "dockerfile" | "context" | "build"
+  >,
+): Effect.Effect<void> =>
+  validateImageSources(props).pipe(
+    Effect.andThen(
+      // An empty `main` declares no program, as in `validateImageSources`.
+      validateDockerfileBuild(id, { ...props, main: props.main || undefined }),
+    ),
+  );
+
+const validateImageSources = (
+  props: Pick<
+    AnyContainerApplicationProps,
+    "main" | "image" | "registry" | "dockerfile" | "context"
+  >,
 ): Effect.Effect<void> => {
+  if (props.registry !== undefined && (props.image === undefined || props.main)) {
+    return Effect.die(
+      new Error(
+        "`registry` authenticates the pull of a pre-built `image` — declare it only with `image` and without `main`.",
+      ),
+    );
+  }
   const df = props.dockerfile;
   const hasInline = df !== undefined && isInlineDockerfile(df);
   if (props.main) {
@@ -194,40 +224,43 @@ export const containerEnvPreamble = (
     }
     return Effect.succeed(`FROM ${ref}`);
   }
-  return Effect.succeed(undefined);
+  return Effect.undefined;
 };
 
-/**
- * Build the final Dockerfile used for a generated (Effect-native) container
- * image. Starts from the environment preamble (see
- * {@link containerEnvPreamble}) — or a runtime-appropriate default base —
- * then appends the statements that copy the bundled program and set the
- * entrypoint.
- */
+/** Build the Dockerfile for a bundled program with Cloudflare's image layout. */
 export const buildFinalDockerfile = (
   envPreamble: string | undefined,
-  runtime: "bun" | "node",
+  runtime: ContainerRuntimeSettings,
   external: string[] = [],
   autoInstallExternals = true,
+  install: ReadonlyArray<string> = [],
 ): string => {
-  const base = envPreamble ?? (runtime === "bun" ? "FROM oven/bun:1" : "FROM node:22-slim");
-  const runtimeBin = runtime === "bun" ? "bun" : "node";
-  const installCmd = runtime === "bun" ? "bun add" : "npm install";
+  const base = envPreamble ?? `FROM ${runtime.baseImage}`;
   const installStep =
-    autoInstallExternals && external.length > 0 ? `RUN ${installCmd} ${external.join(" ")}` : "";
+    autoInstallExternals && external.length > 0
+      ? `RUN ${[...runtime.installPackages, ...external].join(" ")}`
+      : "";
+  const command = [...runtime.command, "/app/index.mjs"]
+    .map((argument) => JSON.stringify(argument))
+    .join(", ");
   return [
     base,
     "",
+    // Mount-binding clients (e.g. the Archil FUSE client) go below the base
+    // and above the program, so a program change doesn't reinstall them.
+    ...(install.length > 0 ? [...install, ""] : []),
     "WORKDIR /app",
     ...(installStep ? [installStep, ""] : []),
-    "COPY index.mjs /app/index.mjs",
+    // Linked copies don't depend on the layers below them, so the registry
+    // exporter reuses cached base layers instead of downloading them first.
+    "COPY --link index.mjs /app/index.mjs",
     // Copy any additional rolldown chunks (`chunk-XXX.js`,
     // `BunServices-YYY.js`, …). The glob matches zero or more files;
     // non-trivial bundles always emit at least one chunk, minimal
     // bundles emit none and the COPY no-ops.
-    "COPY *.js /app/",
+    "COPY --link *.js /app/",
     "EXPOSE 3000",
-    `ENTRYPOINT ["${runtimeBin}", "/app/index.mjs"]`,
+    `ENTRYPOINT [${command}]`,
     "",
   ].join("\n");
 };
@@ -270,7 +303,7 @@ export const bundleContainerProgram = Effect.fn(function* ({
 }: {
   id: string;
   main: string;
-  runtime: "bun" | "node";
+  runtime: ContainerRuntimeSettings;
   handler?: string | undefined;
   isExternal?: boolean;
   external?: string[];
@@ -292,14 +325,13 @@ export const bundleContainerProgram = Effect.fn(function* ({
         external: [
           "cloudflare:workers",
           "cloudflare:workflows",
-          ...(runtime === "bun" ? ["bun", "bun:*"] : []),
+          ...(runtime.external ?? []),
           ...external,
           ...((build?.input?.external as string[] | undefined) ?? []),
         ],
         platform: "node",
         resolve: {
-          conditionNames:
-            runtime === "bun" ? [...Bundle.BUN_CONDITION_NAMES] : [...Bundle.NODE_CONDITION_NAMES],
+          conditionNames: [...runtime.conditions],
           ...build?.input?.resolve,
         },
         plugins: [build?.input?.plugins, plugins],
@@ -317,17 +349,17 @@ export const bundleContainerProgram = Effect.fn(function* ({
     );
   });
 
+  const bootstrapModule =
+    runtime.preset === "node"
+      ? "@alchemy.run/cloudflare/Bootstrap/ContainerNode"
+      : "@alchemy.run/cloudflare/Bootstrap/ContainerBun";
   const bundleOutput = isExternal
     ? yield* buildBundle(realMain)
     : yield* buildBundle(
         realMain,
         virtualEntryPlugin(
           (importPath) => `
-import { bootstrap } from ${JSON.stringify(
-            runtime === "bun"
-              ? "@alchemy.run/cloudflare/Bootstrap/ContainerBun"
-              : "@alchemy.run/cloudflare/Bootstrap/ContainerNode",
-          )};
+import { bootstrap } from ${JSON.stringify(bootstrapModule)};
 import ${handler === "default" ? "entrypoint" : `{ ${handler} as entrypoint }`} from ${JSON.stringify(importPath)};
 
 await bootstrap(entrypoint, ${JSON.stringify({
@@ -349,6 +381,34 @@ await bootstrap(entrypoint, ${JSON.stringify({
   }));
 
   return { files, hash: bundleOutput.hash };
+});
+
+/** Resolve the runtime and generate the artifacts used for both hashing and building. */
+export const planContainerProgram = Effect.fn(function* (
+  id: string,
+  main: string,
+  props: AnyContainerApplicationProps,
+  outdir?: string,
+) {
+  const runtime = yield* resolveContainerRuntime(props.runtime);
+  const dockerfile = buildFinalDockerfile(
+    yield* containerEnvPreamble(props),
+    runtime,
+    props.external,
+    props.autoInstallExternals,
+    props.imageInstall,
+  );
+  const { files, hash: bundleHash } = yield* bundleContainerProgram({
+    id,
+    main,
+    runtime,
+    handler: props.handler,
+    isExternal: props.isExternal,
+    external: props.external,
+    outdir,
+    build: props.build,
+  });
+  return { files, bundleHash, dockerfile };
 });
 
 /**
@@ -380,40 +440,20 @@ export const prepareContainerBuildContext = Effect.fn(function* (
   if (!main) {
     return yield* Effect.die(new Error("Container requires a `main` entrypoint."));
   }
-  yield* validateContainerImageProps(news);
-  const runtime = news.runtime ?? "bun";
+  yield* validateContainerImageProps(id, news);
   const context = yield* getStableContextDir(process.cwd(), dotAlchemy, `${id}-container`);
-  const dockerfileContent = buildFinalDockerfile(
-    yield* containerEnvPreamble(news),
-    runtime,
-    news.external,
-    news.autoInstallExternals,
+  const { dockerfile: dockerfileContent, bundleHash } = yield* planContainerProgram(
+    id,
+    main,
+    news,
+    context,
   );
-  const [bundle] = yield* Effect.all(
-    [
-      bundleContainerProgram({
-        id,
-        main,
-        runtime,
-        handler: news.handler,
-        isExternal: news.isExternal,
-        external: news.external,
-        outdir: context,
-        build: news.build,
-      }),
-      docker.materialize({
-        context,
-        dockerfile: dockerfileContent,
-        files: [],
-      }),
-    ],
-    { concurrency: "unbounded" },
-  );
+  yield* docker.materialize({ context, dockerfile: dockerfileContent, files: [] });
   return {
     context,
     dockerfile: path.join(context, "Dockerfile"),
     hash: yield* sha256Object({
-      bundle: bundle.hash,
+      bundle: bundleHash,
       dockerfileContent,
     }),
   };

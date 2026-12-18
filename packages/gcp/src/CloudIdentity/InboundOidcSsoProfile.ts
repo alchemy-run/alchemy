@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import {
   encodeOwnershipLine,
@@ -37,7 +38,7 @@ export type InboundOidcSsoProfileRpConfig = {
   /** OAuth2 client id. */
   clientId?: string;
   /** OAuth2 client secret (input only). */
-  clientSecret?: string;
+  clientSecret?: Redacted.Redacted<string>;
 };
 
 export type InboundOidcSsoProfileProps = {
@@ -115,8 +116,13 @@ export const InboundOidcSsoProfile = Resource<InboundOidcSsoProfile>(
 export class InboundOidcSsoProfileNotResolved extends Data.TaggedError(
   "GCP.CloudIdentity.InboundOidcSsoProfileNotResolved",
 )<{
-  name: string;
+  resourceName: string;
 }> {}
+
+const toApiRpConfig = (
+  rp: InboundOidcSsoProfileRpConfig | undefined,
+): cloudidentity.OidcRpConfig | undefined =>
+  rp === undefined ? undefined : { ...rp, clientSecret: rp.clientSecret };
 
 const rpOf = (rp: cloudidentity.OidcRpConfig | undefined) => {
   if (rp === undefined) return undefined;
@@ -189,19 +195,15 @@ export const InboundOidcSsoProfileProvider = () =>
         customer,
         displayName,
         idpConfig: news.idpConfig,
-        rpConfig: news.rpConfig,
+        rpConfig: toApiRpConfig(news.rpConfig),
       };
 
       let current = yield* observeProfile({ id, name: output?.name });
 
       if (current === undefined) {
         const created = yield* cloudidentity
-          .createInboundOidcSsoProfiles({ body: desired })
-          .pipe(
-            Effect.catchTag("Conflict", () =>
-              Effect.succeed<cloudidentity.Operation | undefined>(undefined),
-            ),
-          );
+          .createInboundOidcSsoProfiles({ ...desired })
+          .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
           yield* waitForOperation(created).pipe(
             Effect.catchTag("GCP.CloudIdentity.OperationPending", () => Effect.void),
@@ -223,7 +225,7 @@ export const InboundOidcSsoProfileProvider = () =>
 
       if (current === undefined) {
         return yield* new InboundOidcSsoProfileNotResolved({
-          name: output?.name ?? displayName,
+          resourceName: output?.name ?? displayName,
         });
       }
 
@@ -242,13 +244,11 @@ export const InboundOidcSsoProfileProvider = () =>
 
       if (updateMask.length > 0 && name.length > 0) {
         const patched = yield* cloudidentity.patchInboundOidcSsoProfiles({
+          displayName,
+          idpConfig: news.idpConfig,
+          rpConfig: toApiRpConfig(news.rpConfig),
           name,
           updateMask,
-          body: {
-            displayName,
-            idpConfig: news.idpConfig,
-            rpConfig: news.rpConfig,
-          },
         });
         yield* waitForOperation(patched).pipe(
           Effect.catchTag("GCP.CloudIdentity.OperationPending", () => Effect.void),
@@ -263,11 +263,7 @@ export const InboundOidcSsoProfileProvider = () =>
       if (output.name.length === 0) return;
       const deleted = yield* cloudidentity
         .deleteInboundOidcSsoProfiles({ name: output.name })
-        .pipe(
-          Effect.catchTag("NotFound", () =>
-            Effect.succeed<cloudidentity.Operation | undefined>(undefined),
-          ),
-        );
+        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
       if (deleted !== undefined) {
         yield* waitForOperation(deleted, { notFoundOk: true });
       }

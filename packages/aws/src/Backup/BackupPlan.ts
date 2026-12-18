@@ -34,6 +34,33 @@ export interface BackupRuleLifecycle {
 }
 
 /**
+ * How a rule handles backups of resources registered with a backup appliance.
+ * These always land in the appliance's local backup vault first, and are then
+ * copied to the rule's target backup vault.
+ */
+export interface BackupRuleLocalBackupConfiguration {
+  /**
+   * Time after creation that a backup in the local backup vault is deleted,
+   * e.g. `"7 days"` (whole days on the wire). It applies only to the local
+   * backup, not to its copies in other vaults.
+   */
+  deleteAfter: Duration.Input;
+  /**
+   * Keep backups only in the appliance's local backup vault, without copying
+   * them to the rule's target backup vault.
+   *
+   * @default false
+   */
+  backupToLocalVaultOnly?: boolean;
+  /**
+   * Delete a snapshot backup from the local backup vault as soon as a newer
+   * backup of the same resource exists there and its copy to the target
+   * backup vault has completed, rather than waiting for `deleteAfter`.
+   */
+  deleteAfterNextBackup?: boolean;
+}
+
+/**
  * A single scheduled backup rule within a backup plan.
  */
 export interface BackupPlanRule {
@@ -77,6 +104,13 @@ export interface BackupPlanRule {
    * Tags applied to recovery points created by this rule.
    */
   recoveryPointTags?: Record<string, string>;
+  /**
+   * Settings for resources registered with a backup appliance, which back up
+   * to the appliance's local backup vault. AWS Backup ignores this for every
+   * other resource. Omit to copy local backups to the target backup vault and
+   * keep them on the appliance for the rule's `lifecycle`.
+   */
+  localBackupConfiguration?: BackupRuleLocalBackupConfiguration;
 }
 
 export interface BackupPlanProps {
@@ -117,8 +151,18 @@ export interface BackupPlan extends Resource<
     versionId: string;
   },
   never,
-  Providers
+  Providers,
+  BackupPlanLookup
 > {}
+
+/**
+ * Props for {@link BackupPlan.lookup}: find a backup plan this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface BackupPlanLookup {
+  /** The id of the existing backup plan. */
+  backupPlanId: string;
+}
 
 /**
  * An AWS Backup plan — a policy expression that defines *when* and *how* you
@@ -166,6 +210,58 @@ export interface BackupPlan extends Resource<
  * });
  * ```
  *
+ * ### Backing Up Appliance Resources
+ * Resources registered with a backup appliance back up to the appliance's
+ * local backup vault, and are then copied to the rule's target vault.
+ *
+ * **Example:** Keep a week on the appliance, a year in AWS
+ * ```typescript
+ * const plan = yield* Backup.BackupPlan("OnPremPlan", {
+ *   rules: [
+ *     {
+ *       ruleName: "DailyVmBackups",
+ *       targetBackupVaultName: vault.backupVaultName,
+ *       scheduleExpression: "cron(0 5 ? * * *)",
+ *       lifecycle: { deleteAfter: "365 days" },
+ *       localBackupConfiguration: { deleteAfter: "7 days" },
+ *     },
+ *   ],
+ * });
+ * ```
+ *
+ * **Example:** Keep backups on the appliance only
+ * ```typescript
+ * const plan = yield* Backup.BackupPlan("LocalOnlyPlan", {
+ *   rules: [
+ *     {
+ *       ruleName: "LocalOnly",
+ *       targetBackupVaultName: vault.backupVaultName,
+ *       scheduleExpression: "cron(0 5 ? * * *)",
+ *       localBackupConfiguration: {
+ *         deleteAfter: "30 days",
+ *         backupToLocalVaultOnly: true,
+ *       },
+ *     },
+ *   ],
+ * });
+ * ```
+ *
+ * ### Looking up an existing backup plan
+ * `BackupPlan.lookup` references a backup plan Alchemy doesn't manage (created in the
+ * console or by another stack), found by `backupPlanId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Select resources into an existing plan
+ * ```typescript
+ * const nightly = AWS.Backup.BackupPlan.lookup({ backupPlanId });
+ *
+ * yield* AWS.Backup.BackupSelection("Tables", {
+ *   backupPlanId: nightly.backupPlanId,
+ *   iamRoleArn: backupRole.roleArn,
+ *   resources: [table.tableArn],
+ * });
+ * ```
+ *
  * @resource
  */
 export const BackupPlan = Resource<BackupPlan>("AWS.Backup.BackupPlan");
@@ -184,6 +280,14 @@ const toRuleInput = (rule: BackupPlanRule): backup.BackupRuleInput => ({
         MoveToColdStorageAfterDays: toWireDays(rule.lifecycle.moveToColdStorageAfter),
         DeleteAfterDays: toWireDays(rule.lifecycle.deleteAfter),
         OptInToArchiveForSupportedResources: rule.lifecycle.optInToArchiveForSupportedResources,
+      }
+    : undefined,
+  LocalBackupConfiguration: rule.localBackupConfiguration
+    ? {
+        // `deleteAfter` is required, so the conversion always yields days.
+        DeleteAfterDays: toWireDays(rule.localBackupConfiguration.deleteAfter)!,
+        BackupToLocalVaultOnly: rule.localBackupConfiguration.backupToLocalVaultOnly,
+        DeleteAfterNextBackup: rule.localBackupConfiguration.deleteAfterNextBackup,
       }
     : undefined,
 });
@@ -225,11 +329,23 @@ export const BackupPlanProvider = () =>
                 })),
             ),
           ),
+        lookup: Effect.fn(function* ({ backupPlanId }) {
+          const found = yield* backup
+            .getBackupPlan({ BackupPlanId: backupPlanId })
+            .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
+          if (!found?.BackupPlanArn) return undefined;
+          return {
+            backupPlanId,
+            backupPlanArn: found.BackupPlanArn,
+            backupPlanName: found.BackupPlan?.BackupPlanName ?? "",
+            versionId: found.VersionId ?? "",
+          };
+        }),
         read: Effect.fn(function* ({ id, output }) {
           if (!output?.backupPlanId) return undefined;
           const found = yield* backup
             .getBackupPlan({ BackupPlanId: output.backupPlanId })
-            .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+            .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
           if (!found?.BackupPlanArn) return undefined;
           const attrs = {
             backupPlanId: output.backupPlanId,
@@ -257,7 +373,7 @@ export const BackupPlanProvider = () =>
           const live = output?.backupPlanId
             ? yield* backup
                 .getBackupPlan({ BackupPlanId: output.backupPlanId })
-                .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)))
+                .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined))
             : undefined;
 
           let backupPlanId: string;

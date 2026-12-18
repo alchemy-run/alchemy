@@ -5,11 +5,19 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
-import { readPersonalizeTags, syncPersonalizeTags } from "./internal.ts";
+import { readPersonalizeTags, syncPersonalizeTags, toWireTags } from "./internal.ts";
+
+export class PersonalizeDatasetNotReady extends Data.TaggedError("PersonalizeDatasetNotReady")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 export interface DatasetProps {
   /**
@@ -35,7 +43,7 @@ export interface DatasetProps {
   /**
    * User-defined tags for the dataset.
    */
-  tags?: Record<string, string>;
+  tags?: Record<string, Redacted.Redacted<string>>;
 }
 
 export interface Dataset extends Resource<
@@ -68,8 +76,18 @@ export interface Dataset extends Resource<
     datasetGroupArn: string;
   },
   never,
-  Providers
+  Providers,
+  DatasetLookup
 > {}
+
+/**
+ * Props for {@link Dataset.lookup}: find a dataset this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface DatasetLookup {
+  /** The ARN of the existing dataset. */
+  datasetArn: string;
+}
 
 /**
  * An Amazon Personalize dataset — a typed collection (Interactions, Items,
@@ -87,6 +105,16 @@ export interface Dataset extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing dataset
+ * `Dataset.lookup` references a dataset Alchemy doesn't manage (created in the
+ * console or by another stack), found by `datasetArn`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing dataset
+ * ```typescript
+ * const existing = AWS.Personalize.Dataset.lookup({ datasetArn: "..." });
+ * ```
+ *
  * @resource
  */
 export const Dataset = Resource<Dataset>("AWS.Personalize.Dataset");
@@ -102,7 +130,7 @@ export const DatasetProvider = () =>
       const describe = Effect.fn(function* (datasetArn: string) {
         const response = yield* personalize
           .describeDataset({ datasetArn })
-          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
         return response?.dataset;
       });
 
@@ -114,11 +142,9 @@ export const DatasetProvider = () =>
           }),
         );
         if (dataset?.status !== "ACTIVE") {
-          return yield* Effect.fail(
-            new Error(
-              `Personalize dataset ${datasetArn} did not become ACTIVE (status: ${dataset?.status})`,
-            ),
-          );
+          return yield* new PersonalizeDatasetNotReady({
+            message: `Personalize dataset ${datasetArn} did not become ACTIVE (status: ${dataset?.status})`,
+          });
         }
         return dataset;
       });
@@ -159,6 +185,13 @@ export const DatasetProvider = () =>
           }
         }),
 
+        lookup: Effect.fn(function* ({ datasetArn }) {
+          const dataset = yield* describe(datasetArn);
+          if (dataset === undefined) return undefined;
+          const attrs = toAttrs(dataset);
+          return attrs;
+        }),
+
         read: Effect.fn(function* ({ id, output }) {
           if (!output?.datasetArn) return undefined;
           const dataset = yield* describe(output.datasetArn);
@@ -171,7 +204,7 @@ export const DatasetProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* createName(id, news);
           const internalTags = yield* createInternalTags(id);
-          const desiredTags = { ...internalTags, ...news.tags };
+          const desiredTags = { ...redactTagValues(internalTags), ...news.tags };
 
           let dataset =
             output?.datasetArn !== undefined ? yield* describe(output.datasetArn) : undefined;
@@ -186,10 +219,7 @@ export const DatasetProvider = () =>
                 schemaArn: news.schemaArn,
                 datasetGroupArn: news.datasetGroupArn,
                 datasetType: news.datasetType,
-                tags: Object.entries(desiredTags).map(([tagKey, tagValue]) => ({
-                  tagKey,
-                  tagValue,
-                })),
+                tags: toWireTags(desiredTags),
               })
               .pipe(
                 Effect.map((created) => created.datasetArn!),
@@ -230,11 +260,9 @@ export const DatasetProvider = () =>
             }),
           );
           if (remaining !== undefined) {
-            return yield* Effect.fail(
-              new Error(
-                `Personalize dataset ${output.datasetArn} was not deleted (status: ${remaining.status})`,
-              ),
-            );
+            return yield* new PersonalizeDatasetNotReady({
+              message: `Personalize dataset ${output.datasetArn} was not deleted (status: ${remaining.status})`,
+            });
           }
         }),
 

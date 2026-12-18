@@ -137,12 +137,12 @@ export const TotalTlsProvider = () =>
       const rows = yield* Effect.forEach(
         allZones.map((zone) => zone.id),
         (zoneId) =>
-          acm.getTotalTl({ zoneId }).pipe(
+          acm.getTotalTls({ zoneId }).pipe(
             Effect.map((observed) =>
               toAttributes(zoneId, observed, initialStateOf(undefined, observed)),
             ),
             // Zone deleted out-of-band between enumeration and read.
-            Effect.catchTag("InvalidObjectIdentifier", () => Effect.succeed(undefined)),
+            Effect.catchTag("InvalidObjectIdentifier", () => Effect.undefined),
           ),
         { concurrency: 10 },
       );
@@ -163,9 +163,9 @@ export const TotalTlsProvider = () =>
     read: Effect.fn(function* ({ output, olds }) {
       const zoneId = output?.zoneId ?? (olds?.zoneId as string | undefined);
       if (!zoneId) return undefined;
-      const observed = yield* acm.getTotalTl({ zoneId }).pipe(
+      const observed = yield* acm.getTotalTls({ zoneId }).pipe(
         // Zone deleted out-of-band — the setting is gone with it.
-        Effect.catchTag("InvalidObjectIdentifier", () => Effect.succeed(undefined)),
+        Effect.catchTag("InvalidObjectIdentifier", () => Effect.undefined),
       );
       if (observed === undefined) return undefined;
       // The setting is a singleton that always exists with a Cloudflare
@@ -181,7 +181,7 @@ export const TotalTlsProvider = () =>
 
       // 1. Observe — the setting always exists; read its live state.
       //    (Reads succeed even on zones without the ACM entitlement.)
-      const observed = yield* acm.getTotalTl({ zoneId });
+      const observed = yield* acm.getTotalTls({ zoneId });
 
       // 2. Capture — the pre-management state, restored on destroy.
       //    `output` (including an adoption read) already carries it;
@@ -196,7 +196,7 @@ export const TotalTlsProvider = () =>
         return toAttributes(zoneId, observed, initial);
       }
       const updated = yield* acm
-        .updateTotalTl({
+        .editTotalTls({
           zoneId,
           enabled: news.enabled,
           certificateAuthority: news.certificateAuthority,
@@ -204,7 +204,7 @@ export const TotalTlsProvider = () =>
         .pipe(
           // A concurrent actor already applied the same state — converge
           // by re-reading instead of failing.
-          Effect.catchTag("NoStateChange", () => acm.getTotalTl({ zoneId })),
+          Effect.catchTag("NoStateChange", () => acm.getTotalTls({ zoneId })),
           // Cloudflare serializes Total TLS jobs per zone; ride out a
           // previous job finishing (bounded).
           Effect.retry({
@@ -220,8 +220,8 @@ export const TotalTlsProvider = () =>
       const { zoneId, initialEnabled, initialCertificateAuthority } = output;
       // Observe — if the zone itself is gone, so is the setting.
       const observed = yield* acm
-        .getTotalTl({ zoneId })
-        .pipe(Effect.catchTag("InvalidObjectIdentifier", () => Effect.succeed(undefined)));
+        .getTotalTls({ zoneId })
+        .pipe(Effect.catchTag("InvalidObjectIdentifier", () => Effect.undefined));
       if (observed === undefined) return;
       // Restore the pre-management state; skip the call when it already
       // matches (idempotent re-delete after a crashed run).
@@ -233,7 +233,7 @@ export const TotalTlsProvider = () =>
         return;
       }
       yield* acm
-        .updateTotalTl({
+        .editTotalTls({
           zoneId,
           enabled: initialEnabled,
           // The request type accepts any string (`(string & {})`), so the
@@ -263,7 +263,7 @@ export const TotalTlsProvider = () =>
 // Helpers
 // ---------------------------------------------------------------------------
 
-type ObservedTotalTls = acm.GetTotalTlResponse | acm.UpdateTotalTlResponse;
+type ObservedTotalTls = acm.GetTotalTlsResponse | acm.EditTotalTlsResponse;
 
 /**
  * The pre-management state restored on destroy: carried forward on

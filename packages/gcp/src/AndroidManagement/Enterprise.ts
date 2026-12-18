@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -35,7 +36,7 @@ export type EnterpriseProps = {
    * Enterprise token appended to the signup callback URL. Set with
    * `signupUrlName` for a customer-managed enterprise.
    */
-  enterpriseToken?: string;
+  enterpriseToken?: Redacted.Redacted<string>;
   /**
    * Whether the admin accepted the managed Google Play Agreement.
    * Required for EMM-managed enterprises; must be omitted for
@@ -168,7 +169,7 @@ export const Enterprise = Resource<Enterprise>("GCP.AndroidManagement.Enterprise
 export class EnterpriseNotResolved extends Data.TaggedError(
   "GCP.AndroidManagement.EnterpriseNotResolved",
 )<{
-  name: string;
+  resourceName: string;
 }> {}
 
 const toAttrs = (enterprise: androidmanagement.Enterprise, project: string) => {
@@ -251,7 +252,7 @@ export const EnterpriseProvider = () =>
       const desired = desiredBody({ displayName, news });
       const customerManaged =
         (news.signupUrlName !== undefined && news.signupUrlName.length > 0) ||
-        (news.enterpriseToken !== undefined && news.enterpriseToken.length > 0);
+        (news.enterpriseToken !== undefined && Redacted.value(news.enterpriseToken).length > 0);
 
       let current = yield* getEnterprise(
         output?.name ?? toEnterpriseName(output?.enterpriseId ?? ""),
@@ -263,13 +264,13 @@ export const EnterpriseProvider = () =>
       if (current === undefined) {
         const created = yield* androidmanagement
           .createEnterprises({
+            ...desired,
             projectId,
             signupUrlName: news.signupUrlName,
             enterpriseToken: news.enterpriseToken,
             agreementAccepted: customerManaged
               ? news.agreementAccepted
               : (news.agreementAccepted ?? true),
-            body: desired,
           })
           .pipe(
             Effect.catchTag("Conflict", () => findEnterpriseByDisplayName(projectId, displayName)),
@@ -279,7 +280,7 @@ export const EnterpriseProvider = () =>
 
       if (current === undefined) {
         return yield* new EnterpriseNotResolved({
-          name: output?.name ?? displayName,
+          resourceName: output?.name ?? displayName,
         });
       }
 
@@ -313,11 +314,7 @@ export const EnterpriseProvider = () =>
       );
 
       if (updateMask.length > 0 && name.length > 0) {
-        current = yield* androidmanagement.patchEnterprises({
-          name,
-          updateMask,
-          body: desired,
-        });
+        current = yield* androidmanagement.patchEnterprises({ ...desired, name, updateMask });
       }
 
       const fresh = (yield* getEnterprise(name)) ?? current;

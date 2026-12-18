@@ -10,6 +10,7 @@ import { Stack } from "alchemy/Stack";
 import { State, type ResourceState } from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import { driftActions, repairDrift, waitForDrift } from "../drift.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -92,6 +93,44 @@ test.provider(
       expect(observed?.PolicyType).toBe("TargetTrackingScaling");
       expect(observed?.TargetTrackingScalingPolicyConfiguration?.TargetValue).toBe(70);
       expect((observed?.Alarms ?? []).length).toBeGreaterThan(0);
+
+      // #2688: `read` must observe the tracking configuration and the
+      // target's tags, or out-of-band changes read as `unchanged`.
+      const allUnchanged = (actions: Record<string, string | undefined>) =>
+        Object.values(actions).every((action) => action === "unchanged");
+      expect(allUnchanged(yield* driftActions(stack))).toBe(true);
+      yield* aas.putScalingPolicy({
+        PolicyName: created.policyName,
+        ServiceNamespace: "dynamodb",
+        ResourceId: created.resourceId,
+        ScalableDimension: "dynamodb:table:ReadCapacityUnits",
+        PolicyType: "TargetTrackingScaling",
+        TargetTrackingScalingPolicyConfiguration: {
+          ...observed!.TargetTrackingScalingPolicyConfiguration!,
+          TargetValue: 40,
+        },
+      });
+      const target = (yield* aas.describeScalableTargets({
+        ServiceNamespace: "dynamodb",
+        ResourceIds: [created.resourceId],
+      })).ScalableTargets?.[0];
+      yield* aas.tagResource({
+        ResourceARN: target!.ScalableTargetARN!,
+        Tags: { team: "out-of-band" },
+      });
+      expect(
+        (yield* waitForDrift(stack, "AasTrackingPolicy", "drifted"))?.attr?.targetTracking
+          ?.TargetValue,
+      ).toBe(40);
+      expect((yield* waitForDrift(stack, "AasPolicyTarget", "drifted"))?.attr?.tags?.team).toBe(
+        "out-of-band",
+      );
+      yield* repairDrift(stack);
+      expect(allUnchanged(yield* driftActions(stack))).toBe(true);
+      expect(
+        (yield* describePolicy(created.policyName))?.TargetTrackingScalingPolicyConfiguration
+          ?.TargetValue,
+      ).toBe(70);
 
       // Update in place — same name and ARN, new target value.
       const updated = yield* deploy(60);
@@ -180,6 +219,65 @@ test.provider(
       // Destroy must still converge: deleteScalingPolicy and
       // deregisterScalableTarget both hit ObjectNotFoundException and treat
       // it as success.
+      yield* stack.destroy();
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:applicationautoscaling", "provider:aws:dynamodb", "live"],
+    timeout: 240_000,
+  },
+);
+
+// Predictive scaling exists only for ECS services (its lifecycle is covered
+// in EcsServiceScaling.test.ts). On any other target PutScalingPolicy
+// answers AccessDeniedException "Account is not authorized": the namespace
+// check runs before validation, and it is not an IAM denial.
+test.provider(
+  "predictive scaling is refused on a dynamodb target",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const failure = yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            const table = yield* Table("AasPredictiveTable", {
+              partitionKey: "id",
+              attributes: { id: "S" },
+              billingMode: "PROVISIONED",
+              provisionedThroughput: {
+                ReadCapacityUnits: 1,
+                WriteCapacityUnits: 1,
+              },
+            });
+            const target = yield* ScalableTarget("AasPredictiveTarget", {
+              serviceNamespace: "dynamodb",
+              resourceId: Output.interpolate`table/${table.tableName}`,
+              scalableDimension: "dynamodb:table:ReadCapacityUnits",
+              minCapacity: 1,
+              maxCapacity: 3,
+            });
+            yield* ScalingPolicy("AasPredictivePolicy", {
+              serviceNamespace: target.serviceNamespace,
+              resourceId: target.resourceId,
+              scalableDimension: target.scalableDimension,
+              predictiveScaling: {
+                MetricSpecifications: [
+                  {
+                    TargetValue: 70,
+                    PredefinedMetricPairSpecification: {
+                      PredefinedMetricType: "DynamoDBReadCapacityUtilization",
+                    },
+                  },
+                ],
+              },
+            });
+            return { resourceId: target.resourceId.as<string>() };
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(failure._tag).toBe("AccessDeniedException");
+      expect(failure.message).toContain("Account is not authorized");
+
       yield* stack.destroy();
     }),
   {

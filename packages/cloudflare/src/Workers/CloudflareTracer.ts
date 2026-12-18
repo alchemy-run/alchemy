@@ -20,10 +20,16 @@ type SpanOptions = Parameters<Tracer.Tracer["span"]>[0];
 type RunInContext = ReturnType<typeof AsyncLocalStorage.snapshot>;
 type CloudflareSpan = ReturnType<(typeof import("cloudflare:workers"))["tracing"]["startSpan"]>;
 
+/** An async context snapshot and the Cloudflare span active inside it. */
+interface AsyncContext {
+  readonly run: RunInContext;
+  readonly activeSpanId: string | undefined;
+}
+
 class Span extends Tracer.NativeSpan {
   constructor(
     options: SpanOptions,
-    readonly runInContext: RunInContext,
+    readonly asyncContext: AsyncContext,
     readonly cloudflareSpan?: CloudflareSpan,
   ) {
     // Cascade Cloudflare's decision: an untraced invocation (`isTraced`
@@ -45,14 +51,39 @@ class Span extends Tracer.NativeSpan {
 
   override end(endTime: bigint, exit: Exit.Exit<unknown, unknown>): void {
     super.end(endTime, exit);
-    this.cloudflareSpan?.setAttribute(
-      "effect.exit",
-      Exit.isSuccess(exit)
-        ? "success"
-        : Cause.hasInterruptsOnly(exit.cause)
-          ? "interrupted"
-          : "failure",
-    );
+    const outcome = Exit.isSuccess(exit)
+      ? "success"
+      : Cause.hasInterruptsOnly(exit.cause)
+        ? "interrupted"
+        : "failure";
+    this.cloudflareSpan?.setAttribute("effect.exit", outcome);
+    // Only a failure (or defect) is an error. Success and pure interruption
+    // stay `unset`: `ok` is final in Cloudflare, so the tracer never claims
+    // it, and a cancellation is not an application error.
+    if (Exit.isFailure(exit) && outcome === "failure" && this.cloudflareSpan) {
+      // The OpenTelemetry exception conventions, as Effect's OtlpTracer
+      // records them: an `exception` event per error, plus the first
+      // error's type and message and every error's stack (with its
+      // `cause` chain) as span attributes, which the Workers
+      // Observability dashboard can filter on (it doesn't show events).
+      const errors = Cause.prettyErrors(exit.cause, { includeCauseInStack: true });
+      const first = errors[0];
+      if (first) {
+        this.cloudflareSpan.setAttributes({
+          "exception.type": first.name,
+          "exception.message": first.message,
+          "exception.stacktrace": errors.map((error) => error.stack ?? error.name).join("\n"),
+        });
+        for (const error of errors) {
+          this.cloudflareSpan.recordException?.({
+            name: error.name,
+            message: error.message,
+            stack: error.stack,
+          });
+        }
+      }
+      this.cloudflareSpan.setStatus({ code: "error", message: first?.message });
+    }
     this.cloudflareSpan?.end();
   }
 }
@@ -60,8 +91,11 @@ class Span extends Tracer.NativeSpan {
 /**
  * Per-event Tracer Layer. Cloudflare owns sampling and export; scalar
  * attributes are forwarded; events, links, and non-scalars stay
- * Effect-local. Completion is recorded as `effect.exit`. Effect trace/span
- * IDs are independent of Cloudflare's opaque IDs.
+ * Effect-local. Completion is recorded as `effect.exit`, and a failure also
+ * sets the span status to `error` and records the OpenTelemetry
+ * `exception.type`, `exception.message` and `exception.stacktrace`, as
+ * span attributes and as one `exception` event per error. Effect
+ * trace/span IDs are independent of Cloudflare's opaque IDs.
  */
 export const layer: Layer.Layer<never> = Layer.effect(
   Tracer.Tracer,
@@ -71,34 +105,44 @@ export const layer: Layer.Layer<never> = Layer.effect(
     // so a missing API here (an old local workerd) just keeps spans
     // Effect-local.
     const { tracing } = yield* cloudflare_workers;
-    const invocationContext = AsyncLocalStorage.snapshot();
-    const contextFor = (span: Tracer.AnySpan | undefined): RunInContext => {
+    const activeSpanId = () => tracing?.getActiveSpan?.()?.spanContext().spanId;
+    const capture = (): AsyncContext => ({
+      run: AsyncLocalStorage.snapshot(),
+      activeSpanId: activeSpanId(),
+    });
+    const invocationContext = capture();
+    const contextFor = (span: Tracer.AnySpan | undefined): AsyncContext => {
       while (span?._tag === "Span") {
-        if (span instanceof Span) return span.runInContext;
+        if (span instanceof Span) return span.asyncContext;
         span = Option.getOrUndefined(span.parent);
       }
       return invocationContext;
     };
+    // Switch to the snapshot only when a different Cloudflare span is
+    // active: that is what nests platform spans under the Effect span.
+    // Otherwise stay, so AsyncLocalStorage stores entered since the
+    // snapshot (e.g. by middleware calling back into Effect) stay visible.
+    const enter = <A>(context: AsyncContext, f: () => A): A =>
+      activeSpanId() === context.activeSpanId ? f() : context.run(f);
 
     return Tracer.make({
       span(options) {
         const parentContext = options.root
           ? invocationContext
-          : contextFor(Option.getOrUndefined(options.parent));
+          : options.parent.pipe(Option.getOrUndefined, contextFor);
 
         if (!options.sampled || tracing?.startActiveSpan === undefined) {
           return new Span(options, parentContext);
         }
 
-        return parentContext(() =>
-          tracing.startActiveSpan(
-            options.name,
-            (span) => new Span(options, AsyncLocalStorage.snapshot(), span),
-          ),
+        return enter(parentContext, () =>
+          tracing.startActiveSpan(options.name, (span) => new Span(options, capture(), span)),
         );
       },
       context(primitive, fiber) {
-        return contextFor(fiber.cache.span)(() => primitive["~effect/Effect/evaluate"](fiber));
+        return enter(contextFor(fiber.cache.span), () =>
+          primitive["~effect/Effect/evaluate"](fiber),
+        );
       },
     });
   }),

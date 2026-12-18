@@ -1,4 +1,4 @@
-import * as contentScanning from "@distilled.cloud/cloudflare/content-scanning";
+import * as contentScanning from "@distilled.cloud/cloudflare/content_scan";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -118,7 +118,7 @@ export const ExpressionProvider = () =>
       const rows = yield* Effect.forEach(
         allZones,
         (zone) =>
-          contentScanning.listPayloads.pages({ zoneId: zone.id }).pipe(
+          contentScanning.listExpressions.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -202,7 +202,7 @@ export const ExpressionProvider = () =>
       // 3. Ensure — create when missing. The create call returns the full
       //    list of expressions; find ours by payload text.
       if (!observed) {
-        const created = yield* contentScanning.createPayload({
+        const created = yield* contentScanning.createExpression({
           zoneId,
           body: [{ payload: news.payload }],
         });
@@ -226,7 +226,7 @@ export const ExpressionProvider = () =>
       const expressions = yield* listExpressions(zoneId);
       if (expressions === undefined) return;
       if (!expressions.some((e) => e.id === expressionId)) return;
-      yield* contentScanning.deletePayload({ zoneId, expressionId }).pipe(
+      yield* contentScanning.deleteExpression({ zoneId, expressionId }).pipe(
         // A concurrent disable between observe and delete is "gone".
         Effect.catchTags({
           ContentScanningNotEnabled: () => Effect.void,
@@ -244,7 +244,7 @@ type ObservedExpression = { id?: string | null; payload?: string | null };
  * "not observable" errors propagate (reconcile requires scanning enabled).
  */
 const findExpression = (zoneId: string, predicate: (e: ObservedExpression) => boolean) =>
-  contentScanning.listPayloads
+  contentScanning.listExpressions
     .items({ zoneId })
     .pipe(Stream.filter(predicate), Stream.runHead, Effect.map(Option.getOrUndefined));
 
@@ -253,12 +253,12 @@ const findExpression = (zoneId: string, predicate: (e: ObservedExpression) => bo
  * (scanning disabled on the zone, or the zone itself gone) to `undefined`.
  */
 const listExpressions = (zoneId: string) =>
-  contentScanning.listPayloads.items({ zoneId }).pipe(
+  contentScanning.listExpressions.items({ zoneId }).pipe(
     Stream.runCollect,
     Effect.map((chunk): readonly ObservedExpression[] | undefined => Array.from(chunk)),
     Effect.catchTags({
-      ContentScanningNotEnabled: () => Effect.succeed(undefined),
-      InvalidRoute: () => Effect.succeed(undefined),
+      ContentScanningNotEnabled: () => Effect.undefined,
+      InvalidRoute: () => Effect.undefined,
     }),
   );
 

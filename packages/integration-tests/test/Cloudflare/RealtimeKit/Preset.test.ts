@@ -2,12 +2,13 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as realtimeKit from "@distilled.cloud/cloudflare/realtime-kit";
+import * as realtime from "@distilled.cloud/cloudflare/unstable/realtime";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -18,14 +19,14 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // the App suite pins the typed tag.
 const probeEntitlement = Effect.gen(function* () {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  return yield* realtimeKit.getApp({ accountId }).pipe(
+  return yield* realtime.listKitApps({ accountId }).pipe(
     Effect.as(true),
     Effect.catchTag("Forbidden", () => Effect.succeed(false)),
   );
 });
 
 const getPreset = (accountId: string, appId: string, presetId: string) =>
-  realtimeKit.getPresetByIdPreset({ accountId, appId, presetId }).pipe(
+  realtime.getKitPreset({ accountId, appId, presetId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -54,8 +55,8 @@ const expectGone = (accountId: string, appId: string, presetId: string) =>
 // preset name would make two stacks create the same preset in the same app
 // and race to a 409.
 const APP_NAME = "alchemy-rtk-test-app";
-const LIFECYCLE_PRESET_NAME = "alchemy-rtk-test-preset-lifecycle";
-const LIST_PRESET_NAME = "alchemy-rtk-test-preset-list";
+const LIFECYCLE_PRESET_NAME = testName("alchemy-rtk-test-preset-lifecycle");
+const LIST_PRESET_NAME = testName("alchemy-rtk-test-preset-list");
 
 test.provider(
   "create with defaults, verify out-of-band, update in place, destroy",

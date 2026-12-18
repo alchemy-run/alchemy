@@ -8,18 +8,27 @@ import {
   type Service as RailwayService,
   type VariableUpsertInput,
 } from "@distilled.cloud/railway";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { Unowned, stripUnowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { environmentServiceInstances, waitUntilDeleted, projectServices } from "./GraphQL.ts";
+import {
+  addServiceInstance,
+  environmentServiceInstances,
+  projectServices,
+  waitUntilDeleted,
+} from "./GraphQL.ts";
+import { serviceLogs, serviceTail } from "./internal/Logs.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, projectEnvironmentIds, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
+import { readServiceRegion, syncServiceRegion } from "./ServiceRegion.ts";
+import { withEnvironmentConfigLock } from "./transient.ts";
 
 /**
  * A resource-valued prop: the resource itself, or an Effect that produces
@@ -124,12 +133,24 @@ export type Redis = Resource<
     privateHost: string;
     /** Latest deployment id, if one exists. */
     deploymentId: string | undefined;
-    /** Latest deployment status (`SUCCESS`, `DEPLOYING`, …). */
-    deploymentStatus: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  RedisLookup
 >;
+
+/**
+ * Props for {@link Redis.lookup}: find a Redis service this stack
+ * doesn't manage by its project, environment and id.
+ */
+export interface RedisLookup {
+  /** Railway project id. */
+  projectId: string;
+  /** Railway environment id. */
+  environmentId: string;
+  /** Railway service id of the Redis container. */
+  serviceId: string;
+}
 
 const resolveRedisProps = (
   props: RedisProps | Effect.Effect<RedisProps, never, Providers>,
@@ -253,6 +274,20 @@ const RedisResource = Resource<Redis>("Railway.Redis");
  * export const Cache = Railway.Redis("Cache", { project: Site });
  * ```
  *
+ * ### Looking up an existing Redis service
+ * `Redis.lookup` references a Redis service Alchemy doesn't manage (created in
+ * the Railway dashboard or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted.
+ *
+ * **Example:** Connect to an existing Redis
+ * ```typescript
+ * const cache = Railway.Redis.lookup({
+ *   projectId: "a1b2c3d4-…",
+ *   environmentId: "e5f6a7b8-…",
+ *   serviceId: "c9d0e1f2-…",
+ * });
+ * ```
+ *
  * @resource
  * @product Redis
  */
@@ -262,13 +297,20 @@ export const Redis: typeof RedisResource = Object.assign(
   RedisResource,
 );
 
+// Re-export from the defining module, not the `@alchemy.run/redis` barrel:
+// rolldown's lazyBarrel rejects an unused re-export from an `export *` barrel
+// (https://github.com/rolldown/rolldown/issues/11344).
 export {
   CommandError as RedisCommandError,
   UrlMissing as RedisUrlMissing,
-} from "@alchemy.run/redis";
+} from "@alchemy.run/redis/Errors";
+// Clients' runtime effects require redis's `RuntimeContext` twin, so it shows
+// up in users' inferred types. Exporting it here lets TypeScript name it
+// through this package without users depending on @alchemy.run/redis.
+export type { RuntimeContext as RedisRuntimeContext } from "@alchemy.run/redis/RuntimeContext";
 
 export class RedisNotCreated extends Data.TaggedError("Railway.RedisNotCreated")<{
-  name: string;
+  resourceName: string;
   projectId: string;
 }> {}
 
@@ -318,9 +360,6 @@ const resolveName = (id: string, name: string | undefined, existing?: string) =>
     if (existing !== undefined) return existing;
     return yield* createRailwayName(id);
   });
-
-const unwrapSecret = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 const generatePassword = Effect.sync(() => {
   const bytes = randomBytes(24);
@@ -380,18 +419,23 @@ const serviceInstanceDeploy = Query.fn((environmentId: string, serviceId: string
   Railway.serviceInstanceDeployV2({ environmentId, serviceId }),
 );
 
-const serviceDelete = Query.fn((id: string) => Railway.serviceDelete({ id }));
+// Railway keeps one service per project with an instance per environment.
+// Scoping by `environmentId` removes only that instance; Railway drops the
+// service once no instances remain. Omitting it deletes every environment.
+const serviceDelete = Query.fn((id: string, environmentId: string | undefined) =>
+  Railway.serviceDelete({ id, environmentId }),
+);
 
 const getById = (serviceId: string) =>
   readService(serviceId).pipe(
     Effect.map((service) => (isGoneService(service) ? undefined : service)),
-    Effect.catchTag("RailwayNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("RailwayNotFound", () => Effect.undefined),
   );
 
 const getInstance = (environmentId: string, serviceId: string) =>
   readInstance(environmentId, serviceId).pipe(
     Effect.map((instance) => (isGoneInstance(instance) ? undefined : instance)),
-    Effect.catchTag("RailwayNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("RailwayNotFound", () => Effect.undefined),
   );
 
 const listProjectServices = (projectId: string) =>
@@ -423,6 +467,25 @@ const waitForInstance = (environmentId: string, serviceId: string) =>
     Effect.catchTag("Railway.RedisPending", () => getInstance(environmentId, serviceId)),
   );
 
+/**
+ * Wait for the instance {@link addServiceInstance} added. A new environment
+ * gets many at once, so this waits longer than for a created service's, and
+ * fails rather than continue without one.
+ */
+const waitForAddedInstance = (environmentId: string, serviceId: string) =>
+  getInstance(environmentId, serviceId).pipe(
+    Effect.flatMap((instance) =>
+      instance === undefined
+        ? Effect.fail(new RedisPending({ serviceId, status: "creating" }))
+        : Effect.succeed(instance),
+    ),
+    Effect.retry({
+      while: (e) => e._tag === "Railway.RedisPending",
+      times: 40,
+      schedule: Schedule.spaced("2 seconds"),
+    }),
+  );
+
 const waitForDeployment = (environmentId: string, serviceId: string) =>
   Effect.gen(function* () {
     const instance = yield* getInstance(environmentId, serviceId);
@@ -444,7 +507,9 @@ const waitForDeployment = (environmentId: string, serviceId: string) =>
     Effect.catchTag("Railway.RedisDeployPending", () => getInstance(environmentId, serviceId)),
   );
 
-const asVariableMap = (value: unknown): Record<string, string> => {
+const asVariableMap = (variables: unknown): Record<string, string> => {
+  // distilled marks the variables map sensitive, so it arrives as Redacted.
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -475,7 +540,7 @@ const upsertVariable = (input: {
     environmentId: input.environmentId,
     serviceId: input.serviceId,
     name: input.name,
-    value: input.value,
+    value: Redacted.make(input.value),
     skipDeploys: true,
   });
 
@@ -515,6 +580,7 @@ const syncVariables = Effect.fn(function* (input: {
 
 const toAttrs = (input: {
   service: CloudService;
+  region: string | undefined;
   instance: AttributeInstance | undefined;
   projectId: string;
   environmentId: string;
@@ -525,18 +591,70 @@ const toAttrs = (input: {
   projectId: input.projectId,
   environmentId: input.environmentId,
   image: input.instance?.source?.image ?? input.image,
-  region: input.instance?.region ?? undefined,
+  region: input.region,
   port: REDIS_PORT,
   privateHost: privateHostOf(input.service.name),
   deploymentId: input.instance?.latestDeployment?.id,
-  deploymentStatus: input.instance?.latestDeployment?.status,
 });
 
+// Re-export from the defining module, not the `@alchemy.run/redis` barrel:
+// rolldown's lazyBarrel rejects an unused re-export from an `export *` barrel
+// (https://github.com/rolldown/rolldown/issues/11344).
 export {
   command as redisCommand,
   connectionUrl as redisConnectionUrl,
   run as runRedisCommand,
-} from "@alchemy.run/redis";
+} from "@alchemy.run/redis/Protocol";
+
+/**
+ * Observe a Redis from its last known attributes or its props. `lookup`
+ * passes the ids it was given as a partial `output`, as a refresh would.
+ */
+const readRedisAttributes = Effect.fn(function* ({
+  id,
+  olds,
+  output,
+}: {
+  id: string;
+  olds?: RedisProps;
+  output?: Partial<Redis["Attributes"]>;
+}) {
+  const projectId =
+    output?.projectId ?? (olds !== undefined ? projectIdOf(olds.project) : undefined);
+  const environmentId =
+    output?.environmentId ??
+    (olds !== undefined
+      ? (environmentIdOf(olds.environment) ?? environmentIdOf(olds.project))
+      : undefined);
+  const name = yield* resolveName(id, olds?.name, output?.name);
+  const byId =
+    output?.serviceId !== undefined && output.serviceId.length > 0
+      ? yield* getById(output.serviceId)
+      : undefined;
+  const found = byId ?? (projectId !== undefined ? yield* findByName(projectId, name) : undefined);
+  if (found === undefined) return undefined;
+  const resolvedProjectId = projectIdOf(found) ?? projectId ?? "";
+  const resolvedEnvId =
+    environmentId ?? environmentIdOf(olds?.project) ?? output?.environmentId ?? "";
+  const instance =
+    resolvedEnvId.length > 0 ? yield* getInstance(resolvedEnvId, found.id) : undefined;
+  const region = yield* readServiceRegion({
+    environmentId: resolvedEnvId,
+    projectId: resolvedProjectId,
+    serviceId: found.id,
+    legacy: instance?.region,
+  });
+  const attrs = toAttrs({
+    service: found,
+    instance,
+    region,
+    projectId: resolvedProjectId,
+    environmentId: resolvedEnvId,
+    image: instance?.source?.image ?? olds?.image ?? DEFAULT_REDIS_IMAGE,
+  });
+  if (output !== undefined) return attrs;
+  return matchesAlchemyPhysicalName(found.name) ? attrs : Unowned(attrs);
+});
 
 export const RedisProvider = () =>
   Provider.succeed(Redis, {
@@ -556,37 +674,19 @@ export const RedisProvider = () =>
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ id, olds, output }) {
-      const projectId =
-        output?.projectId ?? (olds !== undefined ? projectIdOf(olds.project) : undefined);
-      const environmentId =
-        output?.environmentId ??
-        (olds !== undefined
-          ? (environmentIdOf(olds.environment) ?? environmentIdOf(olds.project))
-          : undefined);
-      const name = yield* resolveName(id, olds?.name, output?.name);
-      const byId =
-        output?.serviceId !== undefined && output.serviceId.length > 0
-          ? yield* getById(output.serviceId)
-          : undefined;
-      const found =
-        byId ?? (projectId !== undefined ? yield* findByName(projectId, name) : undefined);
-      if (found === undefined) return undefined;
-      const resolvedProjectId = projectIdOf(found) ?? projectId ?? "";
-      const resolvedEnvId =
-        environmentId ?? environmentIdOf(olds?.project) ?? output?.environmentId ?? "";
-      const instance =
-        resolvedEnvId.length > 0 ? yield* getInstance(resolvedEnvId, found.id) : undefined;
-      const attrs = toAttrs({
-        service: found,
-        instance,
-        projectId: resolvedProjectId,
-        environmentId: resolvedEnvId,
-        image: instance?.source?.image ?? olds?.image ?? DEFAULT_REDIS_IMAGE,
-      });
-      if (output !== undefined) return attrs;
-      return matchesAlchemyPhysicalName(found.name) ? attrs : Unowned(attrs);
-    }),
+    lookup: ({ projectId, environmentId, serviceId }) =>
+      // The ids find it; an empty name only stops `read` deriving a physical
+      // name, which needs a deploy's resource context. Railway answers an id
+      // it doesn't know with Not Authorized, so that is a miss too.
+      readRedisAttributes({
+        id: serviceId,
+        output: { projectId, environmentId, serviceId, name: "" },
+      }).pipe(
+        Effect.map((attrs) => (attrs === undefined ? undefined : stripUnowned(attrs))),
+        Effect.catchTag("RailwayForbidden", () => Effect.undefined),
+      ),
+
+    read: readRedisAttributes,
 
     list: Effect.fn(function* () {
       const projects = yield* ownedProjects();
@@ -615,6 +715,7 @@ export const RedisProvider = () =>
                     toAttrs({
                       service,
                       instance,
+                      region: instance.region ?? undefined,
                       projectId: project.projectId,
                       environmentId,
                       image: image ?? DEFAULT_REDIS_IMAGE,
@@ -663,7 +764,7 @@ export const RedisProvider = () =>
         current !== undefined ? yield* listVariableMap(projectId, environmentId, current.id) : {};
       const password =
         props.password !== undefined
-          ? unwrapSecret(props.password)
+          ? reveal(props.password)
           : existingVars[REDIS_PASSWORD_ENV] !== undefined &&
               existingVars[REDIS_PASSWORD_ENV].length > 0 &&
               !existingVars[REDIS_PASSWORD_ENV].includes("${{")
@@ -672,43 +773,61 @@ export const RedisProvider = () =>
       const env = desiredVariables(password);
       const startCommand = startCommandFor(image, password);
 
+      const existed = current !== undefined;
+
       if (current === undefined) {
         const created = yield* serviceCreate({
           projectId,
           environmentId,
           name,
           source: { image },
-          variables: env,
-        }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.succeed(undefined)));
+          variables: Redacted.make(env),
+        }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
         current = created ?? (yield* findByName(projectId, name));
       }
 
       if (current === undefined || isGoneService(current)) {
-        return yield* new RedisNotCreated({ name, projectId });
+        return yield* new RedisNotCreated({ resourceName: name, projectId });
       }
 
       if (current.name !== name) {
         current = yield* serviceUpdateName(current.id, name);
       }
 
-      let instance = yield* waitForInstance(environmentId, current.id);
+      // Railway doesn't fan an existing service out to other environments: a
+      // database another environment created has no instance in this one.
+      const added = existed && (yield* getInstance(environmentId, current.id)) === undefined;
+      if (added) yield* addServiceInstance(environmentId, current.id, image);
+      let instance = added
+        ? yield* waitForAddedInstance(environmentId, current.id)
+        : yield* waitForInstance(environmentId, current.id);
       let needsDeploy = false;
 
       const observedImage = instance?.source?.image ?? undefined;
       const imageChanged = !sameImage(observedImage, image);
-      const observedRegion = instance?.region ?? undefined;
-      const regionChanged = props.region !== undefined && props.region !== observedRegion;
       const observedStart = instance?.startCommand ?? undefined;
       const startChanged = (observedStart ?? undefined) !== startCommand;
-      if (imageChanged || regionChanged || startChanged) {
-        yield* serviceInstanceUpdate(environmentId, current.id, {
-          ...(imageChanged ? { source: { image } } : {}),
-          ...(regionChanged ? { region: props.region } : {}),
-          ...(startChanged ? { startCommand: startCommand ?? null } : {}),
-        });
+      if (imageChanged || startChanged) {
+        yield* withEnvironmentConfigLock(
+          environmentId,
+          serviceInstanceUpdate(environmentId, current.id, {
+            ...(imageChanged ? { source: { image } } : {}),
+            ...(startChanged ? { startCommand: startCommand ?? null } : {}),
+          }),
+        );
         needsDeploy = true;
         instance = (yield* getInstance(environmentId, current.id)) ?? instance;
       }
+
+      // Placement lives in `deploy.multiRegionConfig`; `ServiceInstance.region`
+      // is often null, so it can't be written or compared directly.
+      const region = yield* syncServiceRegion({
+        environmentId,
+        projectId,
+        serviceId: current.id,
+        region: props.region,
+        legacy: instance?.region,
+      });
 
       const envChanged = yield* syncVariables({
         projectId,
@@ -726,17 +845,31 @@ export const RedisProvider = () =>
 
       instance = (yield* waitForDeployment(environmentId, current.id)) ?? instance;
 
-      return toAttrs({ service: current, instance, projectId, environmentId, image });
+      return toAttrs({ service: current, instance, region, projectId, environmentId, image });
     }),
 
     delete: Effect.fn(function* ({ output }) {
       const serviceId = output.serviceId;
+      const environmentId = output.environmentId;
       if (serviceId.length === 0) return;
-      yield* serviceDelete(serviceId).pipe(Effect.catchTag("RailwayNotFound", () => Effect.void));
+      // Another environment may share the service (see addServiceInstance), so
+      // delete only this environment's instance; Railway drops the service
+      // with its last instance.
+      const scoped = environmentId.length > 0;
+      yield* serviceDelete(serviceId, scoped ? environmentId : undefined).pipe(
+        Effect.catchTag("RailwayNotFound", () => Effect.void),
+      );
       yield* waitUntilDeleted(
         "Service",
         serviceId,
-        getById(serviceId).pipe(Effect.map((service) => service === undefined)),
+        scoped
+          ? getInstance(environmentId, serviceId).pipe(
+              Effect.map((instance) => instance === undefined),
+            )
+          : getById(serviceId).pipe(Effect.map((service) => service === undefined)),
       );
     }),
+
+    logs: ({ output, options }) => serviceLogs(output, options),
+    tail: ({ output }) => serviceTail(output),
   });

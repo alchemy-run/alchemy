@@ -1,4 +1,4 @@
-import * as k2 from "@distilled.cloud/cloudflare/k2";
+import * as k2 from "@distilled.cloud/cloudflare/unstable/k2";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import type { PropsInput } from "alchemy/Input";
@@ -6,6 +6,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceClass } from "alchemy/Resource";
 import { toWireSeconds } from "alchemy/Util/Duration";
+import { isEffectOf } from "alchemy/Util/effect";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
@@ -168,9 +169,8 @@ const constructStream = (id: string, props: unknown) =>
       schema = split.schema;
       return split.props;
     };
-    const persisted = Effect.isEffect(props)
-      ? // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- props are untyped; Effect-valued props are resolved by the engine
-        (props as Effect.Effect<unknown>).pipe(Effect.map((p) => capture(splitSchema(p))))
+    const persisted = isEffectOf(props)
+      ? props.pipe(Effect.map((p) => capture(splitSchema(p))))
       : capture(splitSchema(props));
     const construct = StreamResource as unknown as (
       id: string,
@@ -268,6 +268,7 @@ export const Stream: StreamClass = Object.assign(
       ? Object.assign(Stream, args[0])
       : constructStream(args[0], (args as [string, unknown])[1]),
   StreamResource,
+  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the class is yieldable for its constructor; the Effect protocol erases its channels
   Effectable.Prototype({
     label: `Resource<${StreamTypeId}>`,
     evaluate: () => Effect.succeed((id: string, props: unknown) => constructStream(id, props)),
@@ -396,8 +397,8 @@ interface ObservedStream {
   name: string;
   retentionSeconds: number;
   endpoint: string;
-  http: k2.StreamHttpInput;
-  workerBinding: k2.StreamWorkerBindingInput;
+  http: k2.K2StreamHttpInput;
+  workerBinding: k2.K2StreamWorkerBindingInput;
   createdAt: string;
   modifiedAt: string;
 }
@@ -421,7 +422,7 @@ const streamName = (id: string, name: string | undefined) =>
 const getStream = (accountId: string, streamId: string) =>
   k2.getStream({ accountId, streamId }).pipe(
     Effect.map((s): ObservedStream | undefined => s),
-    Effect.catchTag("K2StreamNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("K2StreamNotFound", () => Effect.undefined),
   );
 
 /** Names are unique per account and not case-sensitive. */
@@ -433,7 +434,7 @@ const findStreamByName = (accountId: string, name: string) =>
   );
 
 const desiredState = (props: StreamProps) => {
-  const http: k2.StreamHttpInput =
+  const http: k2.K2StreamHttpInput =
     props.http === undefined || props.http === false
       ? { enabled: false }
       : props.http === true
@@ -450,7 +451,7 @@ const desiredState = (props: StreamProps) => {
   };
 };
 
-const sameHttp = (desired: k2.StreamHttpInput, observed: k2.StreamHttpInput) => {
+const sameHttp = (desired: k2.K2StreamHttpInput, observed: k2.K2StreamHttpInput) => {
   if (!desired.enabled && !observed.enabled) return true;
   if (desired.enabled !== observed.enabled) return false;
   if ((desired.authentication ?? false) !== (observed.authentication ?? false)) return false;

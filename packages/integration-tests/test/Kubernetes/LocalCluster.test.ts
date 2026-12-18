@@ -13,12 +13,16 @@ import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schedule from "effect/Schedule";
+import { kubectl } from "./fixtures/kind.ts";
+import LocalDockerfileJob, { BUILD_SECRET } from "./fixtures/local-dockerfile-job.ts";
 import LocalEffectJob from "./fixtures/local-job.ts";
 import LocalEffectServer from "./fixtures/local-server.ts";
-import { TestLocalCluster } from "./fixtures/local.ts";
+import { LOCAL_NODE_PORT, TestLocalCluster } from "./fixtures/local.ts";
+import { expectFound } from "./lookup.ts";
 
 const testOptions = { providers: Kubernetes.providers() };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
@@ -32,6 +36,7 @@ const attrs = (name: string): Kubernetes.LocalCluster["Attributes"] => ({
   registry: { server: "localhost:5001" },
   registryContainer: `${name}-registry`,
   architecture: "arm64",
+  ports: [],
   connection: {
     auth: { kind: "kubeconfig", context: `kind-${name}` },
     registry: { server: "localhost:5001" },
@@ -156,6 +161,7 @@ const stack = Core.scratchStack(testOptions, "LocalClusterE2E");
 describe("Kubernetes LocalCluster E2E", { tags: [...tags, "live"] }, () => {
   let cluster: Kubernetes.LocalCluster["Attributes"];
   let jobName: string;
+  let dockerfileJobName: string;
 
   beforeAll(
     Effect.gen(function* () {
@@ -164,12 +170,14 @@ describe("Kubernetes LocalCluster E2E", { tags: [...tags, "live"] }, () => {
         Effect.gen(function* () {
           const cluster = yield* TestLocalCluster;
           const job = yield* LocalEffectJob;
+          const dockerfileJob = yield* LocalDockerfileJob;
           yield* LocalEffectServer;
-          return { cluster, jobName: job.jobName };
+          return { cluster, jobName: job.jobName, dockerfileJobName: dockerfileJob.jobName };
         }),
       );
       cluster = deployed.cluster;
       jobName = deployed.jobName;
+      dockerfileJobName = deployed.dockerfileJobName;
     }),
     { timeout: 300_000 },
   );
@@ -189,12 +197,44 @@ describe("Kubernetes LocalCluster E2E", { tags: [...tags, "live"] }, () => {
     { timeout: 180_000 },
   );
 
+  test.provider("a lookup of the cluster finds the deployed attributes", () =>
+    expectFound(
+      cluster.connection,
+      Kubernetes.LocalCluster.lookup({ name: cluster.name, kubeconfig: cluster.kubeconfig }),
+      cluster,
+    ),
+  );
+
   test.provider("the cluster exposes a connection with its registry and architecture", () =>
-    Effect.sync(() => {
-      expect(cluster.context).toBe("kind-alchemy-test-local");
-      expect(cluster.registry.server).toBe("localhost:5061");
-      expect(cluster.connection.registry?.server).toBe("localhost:5061");
+    Effect.gen(function* () {
+      expect(cluster.context).toBe(`kind-${cluster.name}`);
+      // The registry is on the free port `registryPort: 0` was given.
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const [published] = yield* spawner.lines(
+        ChildProcess.make("docker", ["port", cluster.registryContainer, "5000/tcp"]),
+      );
+      const registryPort = published!.split(":").pop();
+      expect(cluster.registry.server).toBe(`localhost:${registryPort}`);
+      expect(cluster.connection.registry?.server).toBe(`localhost:${registryPort}`);
       expect(["amd64", "arm64"]).toContain(cluster.architecture);
+    }),
+  );
+
+  test.provider("the cluster reports the host port kind picked for a node port", () =>
+    Effect.gen(function* () {
+      const node = `${cluster.name}-control-plane`;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const [published] = yield* spawner.lines(
+        ChildProcess.make("docker", ["port", node, `${LOCAL_NODE_PORT}/tcp`]),
+      );
+      const hostPort = Number(published!.split(":").pop());
+      expect(hostPort).toBeGreaterThan(0);
+      expect(cluster.ports).toContainEqual({
+        node,
+        containerPort: LOCAL_NODE_PORT,
+        hostPort,
+        protocol: "TCP",
+      });
     }),
   );
 
@@ -226,9 +266,95 @@ describe("Kubernetes LocalCluster E2E", { tags: [...tags, "live"] }, () => {
           };
         };
         expect(spec.status?.succeeded).toBe(1);
-        expect(spec.spec?.template?.spec?.containers?.[0]?.image).toMatch(/^localhost:5061\//);
+        expect(spec.spec?.template?.spec?.containers?.[0]?.image).toMatch(
+          new RegExp(`^${cluster.registry.server}/`),
+        );
       }),
     { timeout: 120_000 },
+  );
+
+  test.provider(
+    "a Dockerfile Job is built with its build args and BuildKit secrets",
+    () =>
+      Effect.gen(function* () {
+        const transport = yield* connectCluster(cluster.connection);
+        yield* readObject({
+          transport,
+          object: {
+            apiVersion: "batch/v1",
+            kind: "Job",
+            name: dockerfileJobName,
+            namespace: "default",
+          },
+        }).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("2 seconds"),
+            until: (job) =>
+              ((job as { status?: { succeeded?: number } }).status?.succeeded ?? 0) >= 1,
+            times: 45,
+          }),
+        );
+        // The image prints the file its build wrote: the arg, and the
+        // secret's length rather than its value.
+        const logs = yield* kubectl(cluster, ["logs", `job/${dockerfileJobName}`]);
+        expect(logs.trim()).toBe(`hello ${BUILD_SECRET.length}`);
+      }),
+    { timeout: 120_000 },
+  );
+
+  // #3708: the diff hashes a `context` source the way the reconcile's
+  // registry build tags it, so an unchanged source plans no update.
+  test.provider("an unchanged Dockerfile Job plans no update", () =>
+    Effect.gen(function* () {
+      const plan = yield* stack.plan(
+        Effect.gen(function* () {
+          yield* TestLocalCluster;
+          yield* LocalEffectJob;
+          yield* LocalDockerfileJob;
+          yield* LocalEffectServer;
+        }),
+      );
+      expect(plan.resources.LocalDockerfileJob?.action).toBe("noop");
+    }),
+  );
+
+  test.provider(
+    "a Dockerfile Job exports its registry layer cache next to its image",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* HttpClient.HttpClient;
+        const transport = yield* connectCluster(cluster.connection);
+        const job = (yield* readObject({
+          transport,
+          object: {
+            apiVersion: "batch/v1",
+            kind: "Job",
+            name: dockerfileJobName,
+            namespace: "default",
+          },
+        })) as { spec?: { template?: { spec?: { containers?: { image?: string }[] } } } };
+        const image = job.spec?.template?.spec?.containers?.[0]?.image ?? "";
+        const match = new RegExp(`^${cluster.registry.server}/(.+):[^:]+$`).exec(image);
+        expect(match).not.toBeNull();
+        // `:buildcache` holds a BuildKit cache export, not another image.
+        const cache = yield* client
+          .execute(
+            HttpClientRequest.get(
+              `http://${cluster.registry.server}/v2/${match![1]}/manifests/buildcache`,
+            ).pipe(
+              HttpClientRequest.setHeader(
+                "accept",
+                "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json",
+              ),
+            ),
+          )
+          .pipe(
+            Effect.flatMap(HttpClientResponse.filterStatusOk),
+            Effect.flatMap((response) => response.text),
+          );
+        expect(cache).toContain("application/vnd.buildkit.cacheconfig.v0");
+      }),
+    { timeout: 60_000 },
   );
 
   // The build targets the cluster's platform, so the push must too: an
@@ -246,7 +372,7 @@ describe("Kubernetes LocalCluster E2E", { tags: [...tags, "live"] }, () => {
           object: { apiVersion: "batch/v1", kind: "Job", name: jobName, namespace: "default" },
         })) as { spec?: { template?: { spec?: { containers?: { image?: string }[] } } } };
         const image = job.spec?.template?.spec?.containers?.[0]?.image ?? "";
-        const match = /^localhost:5061\/(.+):([^:]+)$/.exec(image);
+        const match = new RegExp(`^${cluster.registry.server}/(.+):([^:]+)$`).exec(image);
         expect(match).not.toBeNull();
         const [, repository, tag] = match!;
 
@@ -254,7 +380,7 @@ describe("Kubernetes LocalCluster E2E", { tags: [...tags, "live"] }, () => {
           client
             .execute(
               HttpClientRequest.get(
-                `http://localhost:5061/v2/${repository}/manifests/${reference}`,
+                `http://${cluster.registry.server}/v2/${repository}/manifests/${reference}`,
               ).pipe(
                 HttpClientRequest.setHeader(
                   "accept",
@@ -275,7 +401,9 @@ describe("Kubernetes LocalCluster E2E", { tags: [...tags, "live"] }, () => {
         };
         expect(manifest.mediaType).not.toMatch(/index|manifest\.list/);
         const config = (yield* client
-          .get(`http://localhost:5061/v2/${repository}/blobs/${manifest.config!.digest}`)
+          .get(
+            `http://${cluster.registry.server}/v2/${repository}/blobs/${manifest.config!.digest}`,
+          )
           .pipe(Effect.flatMap((response) => response.json))) as {
           os: string;
           architecture: string;

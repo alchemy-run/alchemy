@@ -293,7 +293,7 @@ export const FirewallProvider = () =>
       // needed. `reverseDns` is left `undefined` (the same shape `read`
       // produces when no managed PTR map is tracked).
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* dnsFirewall.listDnsFirewalls.pages({ accountId }).pipe(
+      return yield* dnsFirewall.listDnsFirewall.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -371,7 +371,7 @@ export const FirewallProvider = () =>
 
         synced = dirty
           ? {
-              ...(yield* dnsFirewall.patchDnsFirewall({
+              ...(yield* dnsFirewall.editDnsFirewall({
                 accountId: observed.accountId,
                 dnsFirewallId: observed.id,
                 ...desired,
@@ -391,7 +391,7 @@ export const FirewallProvider = () =>
           ([ip, ptr]) => observedPtr[ip] !== ptr,
         );
         if (dirtyPtr) {
-          yield* dnsFirewall.patchReverseDn({
+          yield* dnsFirewall.editReverseDns({
             accountId: synced.accountId,
             dnsFirewallId: synced.id,
             ptr: news.reverseDns,
@@ -423,7 +423,7 @@ type ObservedCluster = dnsFirewall.GetDnsFirewallResponse & {
 const getCluster = (accountId: string, dnsFirewallId: string) =>
   dnsFirewall.getDnsFirewall({ accountId, dnsFirewallId }).pipe(
     Effect.map((c): ObservedCluster => ({ ...c, accountId })),
-    Effect.catchTag("DnsFirewallNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("DnsFirewallNotFound", () => Effect.undefined),
   );
 
 /**
@@ -432,7 +432,7 @@ const getCluster = (accountId: string, dnsFirewallId: string) =>
  */
 const getReverseDns = (accountId: string, dnsFirewallId: string) =>
   dnsFirewall
-    .getReverseDn({ accountId, dnsFirewallId })
+    .getReverseDns({ accountId, dnsFirewallId })
     .pipe(
       Effect.map((r) =>
         Object.fromEntries(
@@ -449,7 +449,7 @@ const getReverseDns = (accountId: string, dnsFirewallId: string) =>
  * same name, pick the lexicographically smallest id for determinism.
  */
 const findByName = (accountId: string, name: string) =>
-  dnsFirewall.listDnsFirewalls.items({ accountId }).pipe(
+  dnsFirewall.listDnsFirewall.items({ accountId }).pipe(
     Stream.filter((c) => c.name === name),
     Stream.runCollect,
     Effect.map((chunk) =>

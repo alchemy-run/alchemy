@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -61,7 +62,7 @@ export type DatabasesUserCred = Resource<
      * Plaintext server-generated password. Only populated on create and
      * password reset; later reads preserve the last known value.
      */
-    securePassword: string | undefined;
+    securePassword: Redacted.Redacted<string> | undefined;
     /** Resource Identity principal, if any. */
     principal: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -113,11 +114,11 @@ export type DatabasesUserCred = Resource<
 export const DatabasesUserCred = Resource<DatabasesUserCred>("GCP.Firestore.DatabasesUserCred");
 
 export class UserCredNotResolved extends Data.TaggedError("GCP.Firestore.UserCredNotResolved")<{
-  name: string;
+  resourceName: string;
 }> {}
 
 export class UserCredStillExists extends Data.TaggedError("GCP.Firestore.UserCredStillExists")<{
-  name: string;
+  resourceName: string;
 }> {}
 
 const resourceName = (databaseName: string, userCredsId: string) =>
@@ -126,7 +127,7 @@ const resourceName = (databaseName: string, userCredsId: string) =>
 const toAttrs = (
   creds: firestore.GoogleFirestoreAdminV1UserCreds,
   project: string,
-  securePassword?: string,
+  securePassword?: Redacted.Redacted<string>,
 ): DatabasesUserCred["Attributes"] => {
   const name = creds.name ?? "";
   const parsed = parseDatabaseName(name);
@@ -149,7 +150,7 @@ const toAttrs = (
 const getByName = (name: string) =>
   firestore
     .getProjectsDatabasesUserCreds({ name })
-    .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+    .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 const listOnDatabase = (parent: string) =>
   firestore.listProjectsDatabasesUserCreds({ parent }).pipe(
@@ -163,7 +164,7 @@ const waitUntilGone = (name: string) =>
   getByName(name).pipe(
     Effect.filterOrFail(
       (creds) => creds === undefined,
-      () => new UserCredStillExists({ name }),
+      () => new UserCredStillExists({ resourceName: name }),
     ),
     Effect.retry({
       while: (error) => error._tag === "GCP.Firestore.UserCredStillExists",
@@ -235,11 +236,7 @@ export const DatabasesUserCredProvider = () =>
 
       if (current === undefined) {
         const created = yield* firestore
-          .createProjectsDatabasesUserCreds({
-            parent,
-            userCredsId,
-            body: {},
-          })
+          .createProjectsDatabasesUserCreds({ parent, userCredsId })
           .pipe(
             Effect.catchTag("Conflict", () =>
               listOnDatabase(parent).pipe(
@@ -260,7 +257,7 @@ export const DatabasesUserCredProvider = () =>
       }
 
       if (current === undefined) {
-        return yield* new UserCredNotResolved({ name });
+        return yield* new UserCredNotResolved({ resourceName: name });
       }
 
       current = yield* syncEnabled(current.name ?? name, disabled, current);

@@ -16,6 +16,7 @@ import { resolveOrgSlug } from "./Environment.ts";
 import type { MachineService } from "./Machine.ts";
 import {
   createFlyAppName,
+  FLY_APP_NAME_MAX_LENGTH,
   isAlchemyOwnedMetadata,
   matchesAlchemyPhysicalName,
   sanitizeFlyAppName,
@@ -36,7 +37,7 @@ export class AppDeletionAmbiguous extends Data.TaggedError("Fly.AppDeletionAmbig
 export interface AppProps {
   /**
    * Fly App name. Globally unique, DNS-compatible (lowercase letters,
-   * digits, hyphens), must start with a letter, max 30 characters. If
+   * digits, hyphens), must start with a letter, max 63 characters. If
    * omitted, a unique name is generated from the stack, stage and logical
    * ID. Changing it replaces the App.
    */
@@ -82,8 +83,18 @@ export type App = Resource<
     url: string;
   },
   AppBinding,
-  Providers
+  Providers,
+  AppLookup
 >;
+
+/**
+ * Props for {@link App.lookup}: find an App this stack doesn't manage by
+ * its name.
+ */
+export interface AppLookup {
+  /** Fly App name. */
+  name: string;
+}
 
 /**
  * Binding contract accepted by {@link App}. Each {@link Service} placed in
@@ -196,18 +207,32 @@ export interface AppBinding {
  * export const Site = Fly.App("Site");
  * ```
  *
+ * ### Looking up an existing App
+ * `App.lookup` references an App Alchemy doesn't manage (created with
+ * `fly launch` or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and works anywhere a declared App does.
+ *
+ * **Example:** Reference an existing App
+ * ```typescript
+ * const site = Fly.App.lookup({ name: "my-site" });
+ * const db = yield* Fly.Secret("DatabaseUrl", {
+ *   app: site,
+ *   value: Redacted.make("postgres://…"),
+ * });
+ * ```
+ *
  * @resource
  * @product App
  */
 export const App = Resource<App>("Fly.App");
 
 export class AppNotCreated extends Data.TaggedError("Fly.AppNotCreated")<{
-  name: string;
+  resourceName: string;
   /** Fly's rejection of the create request, when there was one. */
   reason?: string;
 }> {
   get message() {
-    return `Fly App ${this.name} was not created${this.reason ? `: ${this.reason}` : ""}`;
+    return `Fly App ${this.resourceName} was not created${this.reason ? `: ${this.reason}` : ""}`;
   }
 }
 
@@ -228,15 +253,13 @@ const toAttrs = (app: FlyApp, fallbackName?: string): App["Attributes"] => {
 
 const resolveAppName = (id: string, name: string | undefined, existing?: string) =>
   Effect.gen(function* () {
-    if (name !== undefined) return sanitizeFlyAppName(name);
+    if (name !== undefined) return sanitizeFlyAppName(name, FLY_APP_NAME_MAX_LENGTH);
     if (existing !== undefined) return existing;
     return yield* createFlyAppName(id);
   });
 
 const getByName = (appName: string) =>
-  machines
-    .getApp({ app_name: appName })
-    .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+  machines.getApp({ app_name: appName }).pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 const hasAlchemyMachines = (appName: string) =>
   machines.listMachines({ app_name: appName }).pipe(
@@ -348,11 +371,11 @@ export const ensureApp = Effect.fn(function* (input: {
       current = yield* observe;
     }
     if (current === undefined) {
-      return yield* new AppNotCreated({ name: input.name, reason: rejection });
+      return yield* new AppNotCreated({ resourceName: input.name, reason: rejection });
     }
   }
   if (current === undefined) {
-    return yield* new AppNotCreated({ name: input.name });
+    return yield* new AppNotCreated({ resourceName: input.name });
   }
   return current;
 });
@@ -387,7 +410,9 @@ export const deleteApp = Effect.fn(function* (appName: string) {
   );
   const http = yield* HttpClient.HttpClient;
   const fetchOptions = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
-  yield* machines.deleteApp({ app_name: appName }).pipe(
+  // `force` stops the App's running Machines first; without it Fly holds the
+  // DELETE open while any Machine runs.
+  const accepted = yield* machines.deleteApp({ app_name: appName, force: true }).pipe(
     Retry.none,
     // Bun can replay DELETE on a reused socket below the SDK retry policy.
     Effect.provideService(
@@ -400,7 +425,10 @@ export const deleteApp = Effect.fn(function* (appName: string) {
       redirect: "error",
     }),
     Effect.timeout("30 seconds"),
-    Effect.catchTag("NotFound", () => Effect.void),
+    Effect.as(true),
+    // Fly's DELETE is authoritative for absence: its GET can keep serving a
+    // deleted App as `pending` long after DELETE answers 404.
+    Effect.catchTag("NotFound", () => Effect.succeed(false)),
     Effect.catchTag(
       [
         "HttpClientError",
@@ -413,6 +441,7 @@ export const deleteApp = Effect.fn(function* (appName: string) {
       (error) => Effect.fail(new AppDeletionAmbiguous({ appName, evidence: error._tag })),
     ),
   );
+  if (!accepted) return;
   const gone = yield* getByName(appName).pipe(
     Effect.map((app) => app === undefined),
     Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (gone) => gone, times: 8 }),
@@ -457,7 +486,7 @@ export const AppProvider = () =>
   Provider.succeed(App, {
     stables: ["appId", "appName", "orgSlug", "network", "internalNumericId"],
 
-    diff: Effect.fn(function* ({ id, news, output, newBindings }) {
+    diff: Effect.fn(function* ({ id, news, olds, output, newBindings }) {
       // At plan time, including for an App created in the same deploy.
       if (isResolved(newBindings)) {
         yield* validateServicePorts(
@@ -467,9 +496,16 @@ export const AppProvider = () =>
       }
       if (news === undefined || !isResolved(news)) return undefined;
       if (output === undefined) return undefined;
-      const desiredName = news.name !== undefined ? sanitizeFlyAppName(news.name) : output.appName;
+      const desiredName =
+        news.name !== undefined
+          ? sanitizeFlyAppName(news.name, FLY_APP_NAME_MAX_LENGTH)
+          : output.appName;
       const nameChanged = desiredName !== output.appName;
-      const orgChanged = news.orgSlug !== undefined && news.orgSlug !== output.orgSlug;
+      // Fly reports the org by its real slug, so `orgSlug: "personal"` never
+      // matches the observed one. Compare it against the previous props instead.
+      const orgChanged =
+        news.orgSlug !== undefined &&
+        news.orgSlug !== (olds !== undefined ? olds.orgSlug : output.orgSlug);
       const networkChanged = news.network !== undefined && news.network !== output.network;
       if (nameChanged || orgChanged || networkChanged) {
         return {
@@ -479,6 +515,11 @@ export const AppProvider = () =>
         };
       }
       return undefined;
+    }),
+
+    lookup: Effect.fn(function* ({ name }) {
+      const found = yield* getByName(name);
+      return found === undefined ? undefined : toAttrs(found, name);
     }),
 
     read: Effect.fn(function* ({ id, olds, output }) {

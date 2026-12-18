@@ -16,6 +16,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { exec } from "alchemy/Util/exec";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -330,7 +331,7 @@ describe("WikiPage Git fixtures", (it) => {
             fqn: "Page",
             instanceId: "fixture",
             bindings: [],
-            session: { emit: () => Effect.void, done: () => Effect.void, note: () => Effect.void },
+            session: { note: () => Effect.void },
           };
           const created = yield* provider.reconcile({
             ...context,
@@ -590,8 +591,10 @@ describe("WikiPage Git fixtures", (it) => {
               expect(env.GIT_CONFIG_KEY_0).toBe(`http.${repository.remote}.extraHeader`);
               expect(env.GIT_CONFIG_VALUE_0).toMatch(/^Authorization: Basic /);
               expect(env.GIT_TRACE).toBeUndefined();
-              directories.add(env.HOME!);
-              expect(yield* fs.readFileString(env.GIT_CONFIG_GLOBAL!)).toBe("");
+              const plain = (value: string | Redacted.Redacted<string> | undefined) =>
+                reveal(value)!;
+              directories.add(plain(env.HOME));
+              expect(yield* fs.readFileString(plain(env.GIT_CONFIG_GLOBAL))).toBe("");
             }
             return yield* spawner.spawn(command);
           }),

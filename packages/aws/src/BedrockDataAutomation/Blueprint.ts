@@ -5,10 +5,12 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { readBdaTags, syncBdaTags, toBdaTagList, unredact } from "./internal.ts";
+import { readBdaTags, syncBdaTags, toBdaTagList } from "./internal.ts";
 
 export interface BlueprintProps {
   /**
@@ -16,7 +18,7 @@ export interface BlueprintProps {
    * characters. Changing the name replaces the blueprint.
    * @default ${app}-${stage}-${id}
    */
-  blueprintName?: string;
+  blueprintName?: Redacted.Redacted<string>;
   /**
    * The modality the blueprint extracts custom output from: `DOCUMENT`,
    * `IMAGE`, `AUDIO`, or `VIDEO`. Changing the type replaces the blueprint.
@@ -27,7 +29,7 @@ export interface BlueprintProps {
    * blueprint extracts. See the Bedrock Data Automation blueprint schema
    * reference for the expected document shape.
    */
-  schema: string;
+  schema: Redacted.Redacted<string>;
   /**
    * The stage of the blueprint: `DEVELOPMENT` or `LIVE`. Stages are distinct
    * addressable copies, so changing the stage replaces the blueprint.
@@ -56,7 +58,7 @@ export interface Blueprint extends Resource<
     /**
      * Name of the blueprint.
      */
-    blueprintName: string;
+    blueprintName: Redacted.Redacted<string>;
     /**
      * The stage (`DEVELOPMENT` or `LIVE`) of the blueprint.
      */
@@ -68,8 +70,23 @@ export interface Blueprint extends Resource<
     type: string;
   },
   never,
-  Providers
+  Providers,
+  BlueprintLookup
 > {}
+
+/**
+ * Props for {@link Blueprint.lookup}: find a blueprint this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export type BlueprintLookup =
+  | {
+      /** The ARN of the existing blueprint. */
+      blueprintArn: string;
+    }
+  | {
+      /** The name of the existing blueprint. */
+      blueprintName: Redacted.Redacted<string>;
+    };
 
 /**
  * An Amazon Bedrock Data Automation Blueprint — a JSON schema describing the
@@ -84,19 +101,21 @@ export interface Blueprint extends Resource<
  *
  * const blueprint = yield* BDA.Blueprint("InvoiceBlueprint", {
  *   type: "DOCUMENT",
- *   schema: JSON.stringify({
- *     $schema: "http://json-schema.org/draft-07/schema#",
- *     description: "Extract invoice fields",
- *     class: "invoice",
- *     type: "object",
- *     properties: {
- *       invoice_number: {
- *         type: "string",
- *         inferenceType: "explicit",
- *         instruction: "The invoice number",
+ *   schema: Redacted.make(
+ *     JSON.stringify({
+ *       $schema: "http://json-schema.org/draft-07/schema#",
+ *       description: "Extract invoice fields",
+ *       class: "invoice",
+ *       type: "object",
+ *       properties: {
+ *         invoice_number: {
+ *           type: "string",
+ *           inferenceType: "explicit",
+ *           instruction: "The invoice number",
+ *         },
  *       },
- *     },
- *   }),
+ *     }),
+ *   ),
  * });
  * ```
  *
@@ -108,6 +127,16 @@ export interface Blueprint extends Resource<
  *     blueprints: [{ blueprintArn: blueprint.blueprintArn }],
  *   },
  * });
+ * ```
+ *
+ * ### Looking up an existing blueprint
+ * `Blueprint.lookup` references a blueprint Alchemy doesn't manage (created in the
+ * console or by another stack), found by `blueprintArn` or `blueprintName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing blueprint
+ * ```typescript
+ * const invoice = AWS.BedrockDataAutomation.Blueprint.lookup({ blueprintName: Redacted.make("invoice") });
  * ```
  *
  * @resource
@@ -122,12 +151,14 @@ export const BlueprintProvider = () =>
         id: string,
         props: Pick<BlueprintProps, "blueprintName">,
       ) {
-        return props.blueprintName ?? (yield* createPhysicalName({ id, maxLength: 128 }));
+        return (
+          props.blueprintName ?? Redacted.make(yield* createPhysicalName({ id, maxLength: 128 }))
+        );
       });
 
       const toAttributes = (blueprint: bda.Blueprint) => ({
         blueprintArn: blueprint.blueprintArn,
-        blueprintName: unredact(blueprint.blueprintName),
+        blueprintName: blueprint.blueprintName,
         blueprintStage: blueprint.blueprintStage ?? "LIVE",
         type: blueprint.type as string,
       });
@@ -138,17 +169,15 @@ export const BlueprintProvider = () =>
       ) {
         return yield* bda.getBlueprint({ blueprintArn, blueprintStage }).pipe(
           Effect.map((r) => r.blueprint),
-          Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)),
+          Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
         );
       });
 
-      const findBlueprintArn = Effect.fn(function* (name: string) {
+      const findBlueprintArn = Effect.fn(function* (name: Redacted.Redacted<string>) {
         const summaries = yield* bda.listBlueprints
           .items({ resourceOwner: "ACCOUNT" })
           .pipe(Stream.runCollect);
-        return Array.from(summaries).find(
-          (s) => s.blueprintName !== undefined && unredact(s.blueprintName) === name,
-        )?.blueprintArn;
+        return Array.from(summaries).find((s) => sameValue(s.blueprintName, name))?.blueprintArn;
       });
 
       return Blueprint.Provider.of({
@@ -172,6 +201,15 @@ export const BlueprintProvider = () =>
             return attrs.flat();
           }),
 
+        lookup: Effect.fn(function* (props) {
+          const arn =
+            "blueprintArn" in props
+              ? props.blueprintArn
+              : yield* findBlueprintArn(props.blueprintName);
+          if (arn === undefined) return undefined;
+          const found = yield* observeBlueprint(arn, undefined);
+          return found === undefined ? undefined : toAttributes(found);
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const blueprintArn =
             output?.blueprintArn ?? (yield* findBlueprintArn(yield* createName(id, olds ?? {})));
@@ -188,7 +226,7 @@ export const BlueprintProvider = () =>
           const oldName = yield* createName(id, olds ?? {});
           const newName = yield* createName(id, news ?? {});
           if (
-            oldName !== newName ||
+            !sameValue(oldName, newName) ||
             olds?.type !== news.type ||
             olds?.blueprintStage !== news.blueprintStage
           ) {
@@ -242,7 +280,7 @@ export const BlueprintProvider = () =>
           const kmsDrift =
             news.encryptionConfiguration !== undefined &&
             live.kmsKeyId !== news.encryptionConfiguration.kmsKeyId;
-          if (unredact(live.schema) !== news.schema || kmsDrift) {
+          if (!sameValue(live.schema, news.schema) || kmsDrift) {
             live = yield* bda
               .updateBlueprint({
                 blueprintArn: live.blueprintArn,
@@ -256,7 +294,7 @@ export const BlueprintProvider = () =>
           // 3b. SYNC TAGS against observed cloud tags.
           yield* syncBdaTags(live.blueprintArn, desiredTags);
 
-          yield* session.note(blueprintName);
+          yield* session.note(live.blueprintArn);
           return toAttributes(live);
         }),
 

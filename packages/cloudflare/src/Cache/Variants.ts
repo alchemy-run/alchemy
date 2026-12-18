@@ -157,7 +157,7 @@ const desiredValue = (props: VariantsProps): VariantsValue => {
  * Normalize an observed `value` (whose entries may be `null` or readonly)
  * into the attribute shape: `null`/empty entries dropped, arrays copied.
  */
-const normalizeValue = (observed: cache.GetVariantResponse["value"]): VariantsValue => {
+const normalizeValue = (observed: cache.VariantsValue): VariantsValue => {
   const value: VariantsValue = {};
   for (const key of EXTENSION_KEYS) {
     const types = observed[key];
@@ -187,14 +187,14 @@ export const VariantsProvider = () =>
       const rows = yield* Effect.forEach(
         allZones.map((zone) => zone.id),
         (zoneId) =>
-          cache.getVariant({ zoneId }).pipe(
+          cache.getSettingsVariant({ zoneId }).pipe(
             Effect.map((observed) => toAttributes(zoneId, observed)),
             // Setting never configured on this zone — nothing to enumerate.
-            Effect.catchTag("VariantsNotConfigured", () => Effect.succeed(undefined)),
+            Effect.catchTag("VariantsNotConfigured", () => Effect.undefined),
             // Plan-gated zones reject the setting (`Forbidden`, code 1135
             // "not available for your plan type") or the route entirely
             // (`InvalidRoute`); skip them.
-            Effect.catchTag(["Forbidden", "InvalidRoute"], () => Effect.succeed(undefined)),
+            Effect.catchTag(["Forbidden", "InvalidRoute"], () => Effect.undefined),
           ),
         { concurrency: 10 },
       );
@@ -215,12 +215,12 @@ export const VariantsProvider = () =>
     read: Effect.fn(function* ({ output, olds }) {
       const zoneId = output?.zoneId ?? (olds?.zoneId as string | undefined);
       if (!zoneId) return undefined;
-      const observed = yield* cache.getVariant({ zoneId }).pipe(
+      const observed = yield* cache.getSettingsVariant({ zoneId }).pipe(
         // The setting has never been written (or was deleted) — gone.
         Effect.catchTags({
-          VariantsNotConfigured: () => Effect.succeed(undefined),
+          VariantsNotConfigured: () => Effect.undefined,
           // Zone deleted out-of-band — the setting is gone with it.
-          InvalidRoute: () => Effect.succeed(undefined),
+          InvalidRoute: () => Effect.undefined,
         }),
       );
       if (observed === undefined) return undefined;
@@ -235,8 +235,8 @@ export const VariantsProvider = () =>
 
       // 1. Observe — the setting may not exist yet (typed 404).
       const observed = yield* cache
-        .getVariant({ zoneId })
-        .pipe(Effect.catchTag("VariantsNotConfigured", () => Effect.succeed(undefined)));
+        .getSettingsVariant({ zoneId })
+        .pipe(Effect.catchTag("VariantsNotConfigured", () => Effect.undefined));
 
       // 2. Sync — PATCH both creates and replaces the full value, so a
       //    single upsert call converges missing and divergent states.
@@ -245,7 +245,7 @@ export const VariantsProvider = () =>
       if (observed !== undefined && valuesEqual(normalizeValue(observed.value), desired)) {
         return toAttributes(zoneId, observed);
       }
-      const patched = yield* cache.patchVariant({ zoneId, value: desired });
+      const patched = yield* cache.editSettingsVariant({ zoneId, value: desired });
       return toAttributes(zoneId, patched);
     }),
 
@@ -254,7 +254,7 @@ export const VariantsProvider = () =>
       // DELETE removes the setting; tolerate the already-gone cases so
       // re-delete after a crashed run (or an out-of-band zone delete)
       // succeeds idempotently.
-      yield* cache.deleteVariant({ zoneId }).pipe(
+      yield* cache.deleteSettingsVariant({ zoneId }).pipe(
         Effect.catchTags({
           VariantsNotConfigured: () => Effect.void,
           InvalidRoute: () => Effect.void,
@@ -265,7 +265,7 @@ export const VariantsProvider = () =>
 
 const toAttributes = (
   zoneId: string,
-  setting: cache.GetVariantResponse | cache.PatchVariantResponse,
+  setting: cache.GetSettingsVariantResponse | cache.EditSettingsVariantResponse,
 ): VariantsAttributes => ({
   zoneId,
   value: normalizeValue(setting.value),

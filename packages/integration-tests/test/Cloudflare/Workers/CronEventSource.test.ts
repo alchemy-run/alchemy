@@ -8,6 +8,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import { ProvidedServiceCron } from "./fixtures/cron/cron-worker.ts";
 import Stack from "./fixtures/cron/stack.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -28,8 +29,34 @@ test.provider(
       const { workerName, crons } = yield* stack;
       const { accountId } = yield* yield* CloudflareEnvironment;
       const { schedules } = yield* workers.getScriptSchedule({ accountId, scriptName: workerName });
-      expect(crons).toEqual(["* * * * *"]);
-      expect(schedules.map(({ cron }) => cron)).toEqual(crons);
+      expect(crons).toEqual(["* * * * *", ProvidedServiceCron]);
+      expect(schedules.map(({ cron }) => cron).sort()).toEqual([...crons].sort());
+      yield* scratch.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"] },
+);
+
+test.provider(
+  "a scheduled() returned on the shape registers its crons and is not an RPC method",
+  (scratch) =>
+    Effect.gen(function* () {
+      yield* scratch.destroy();
+      const { shapeWorkerName, shapeUrl } = yield* stack;
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const { schedules } = yield* workers.getScriptSchedule({
+        accountId,
+        scriptName: shapeWorkerName,
+      });
+      expect(schedules.map(({ cron }) => cron)).toEqual(["* * * * *"]);
+
+      const client = yield* HttpClient.HttpClient;
+      const rpc = yield* client.get(`${shapeUrl}/rpc`).pipe(
+        Effect.flatMap((res) =>
+          res.status === 200 ? res.json : Effect.fail(new Error(`Worker not ready: ${res.status}`)),
+        ),
+        Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 8 }),
+      );
+      expect(rpc).toEqual({ greeting: "hello cron", scheduled: "undefined" });
       yield* scratch.destroy();
     }).pipe(logLevel),
   { tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"] },

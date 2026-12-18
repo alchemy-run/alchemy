@@ -100,7 +100,7 @@ export const SettingsProvider = () =>
       const rows = yield* Effect.forEach(
         allZones.map((zone) => zone.id),
         (zoneId) =>
-          waitingRooms.getSetting({ zoneId }).pipe(
+          waitingRooms.getSettings({ zoneId }).pipe(
             // A freshly-minted scoped token propagates eventually-
             // consistently across Cloudflare's edge — ride out transient
             // 403 blips before giving up on a zone. The backoff is CAPPED at
@@ -126,8 +126,8 @@ export const SettingsProvider = () =>
             // still can't read (persistent 403) isn't ours to enumerate —
             // skip both rather than failing the whole listing.
             Effect.catchTags({
-              InvalidRoute: () => Effect.succeed(undefined),
-              Forbidden: () => Effect.succeed(undefined),
+              InvalidRoute: () => Effect.undefined,
+              Forbidden: () => Effect.undefined,
             }),
           ),
         { concurrency: 10 },
@@ -149,9 +149,9 @@ export const SettingsProvider = () =>
     read: Effect.fn(function* ({ output, olds }) {
       const zoneId = output?.zoneId ?? (olds?.zoneId as string | undefined);
       if (!zoneId) return undefined;
-      const observed = yield* waitingRooms.getSetting({ zoneId }).pipe(
+      const observed = yield* waitingRooms.getSettings({ zoneId }).pipe(
         // Zone deleted out-of-band — the settings are gone with it.
-        Effect.catchTag("InvalidRoute", () => Effect.succeed(undefined)),
+        Effect.catchTag("InvalidRoute", () => Effect.undefined),
       );
       if (observed === undefined) return undefined;
       // The settings singleton always exists with a Cloudflare default —
@@ -170,7 +170,7 @@ export const SettingsProvider = () =>
       const zoneId = news.zoneId as string;
 
       // 1. Observe — the settings singleton always exists.
-      const observed = yield* waitingRooms.getSetting({ zoneId });
+      const observed = yield* waitingRooms.getSettings({ zoneId });
 
       // 2. Capture — the pre-management value, restored on destroy.
       const initial =
@@ -183,7 +183,7 @@ export const SettingsProvider = () =>
       if (observed.searchEngineCrawlerBypass === desired) {
         return toAttributes(zoneId, observed.searchEngineCrawlerBypass, initial);
       }
-      const updated = yield* waitingRooms.putSetting({
+      const updated = yield* waitingRooms.updateSettings({
         zoneId,
         searchEngineCrawlerBypass: desired,
       });
@@ -194,8 +194,8 @@ export const SettingsProvider = () =>
       const { zoneId, initialSearchEngineCrawlerBypass } = output;
       // Observe — if the zone itself is gone, so are the settings.
       const observed = yield* waitingRooms
-        .getSetting({ zoneId })
-        .pipe(Effect.catchTag("InvalidRoute", () => Effect.succeed(undefined)));
+        .getSettings({ zoneId })
+        .pipe(Effect.catchTag("InvalidRoute", () => Effect.undefined));
       if (observed === undefined) return;
       // Restore the pre-management value; skip the call when it already
       // matches (idempotent re-delete after a crashed run).
@@ -203,7 +203,7 @@ export const SettingsProvider = () =>
         return;
       }
       yield* waitingRooms
-        .putSetting({
+        .updateSettings({
           zoneId,
           searchEngineCrawlerBypass: initialSearchEngineCrawlerBypass,
         })

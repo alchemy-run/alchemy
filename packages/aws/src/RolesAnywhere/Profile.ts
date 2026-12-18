@@ -9,7 +9,9 @@ import { toWireSeconds } from "alchemy/Util/Duration";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { redactTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 import { readRolesAnywhereTags, syncRolesAnywhereTags, toWireTags } from "./internal.ts";
 
@@ -18,7 +20,7 @@ import { readRolesAnywhereTags, syncRolesAnywhereTags, toWireTags } from "./inte
  * no profile detail and the profile cannot be found by name afterwards.
  */
 export class ProfileMissing extends Data.TaggedError("ProfileMissing")<{
-  readonly name: string;
+  readonly resourceName: string;
 }> {}
 
 /**
@@ -105,7 +107,7 @@ export interface ProfileProps {
   /**
    * User-defined tags for the profile.
    */
-  tags?: Record<string, string>;
+  tags?: Record<string, Redacted.Redacted<string>>;
 }
 
 export interface Profile extends Resource<
@@ -134,8 +136,18 @@ export interface Profile extends Resource<
     enabled: boolean;
   },
   never,
-  Providers
+  Providers,
+  ProfileLookup
 > {}
+
+/**
+ * Props for {@link Profile.lookup}: find a profile this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface ProfileLookup {
+  /** The id of the existing profile. */
+  profileId: string;
+}
 
 /**
  * An IAM Roles Anywhere profile — the list of IAM roles that the Roles
@@ -191,6 +203,16 @@ export interface Profile extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing profile
+ * `Profile.lookup` references a profile Alchemy doesn't manage (created in the
+ * console or by another stack), found by `profileId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing profile
+ * ```typescript
+ * const existing = AWS.RolesAnywhere.Profile.lookup({ profileId: "..." });
+ * ```
+ *
  * @resource
  */
 export const Profile = Resource<Profile>("AWS.RolesAnywhere.Profile");
@@ -231,7 +253,7 @@ export const ProfileProvider = () =>
       const getById = (profileId: string) =>
         rolesanywhere.getProfile({ profileId }).pipe(
           Effect.map((r) => r.profile),
-          Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)),
+          Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
         );
 
       return {
@@ -248,6 +270,13 @@ export const ProfileProvider = () =>
           }
         }),
 
+        lookup: Effect.fn(function* ({ profileId }) {
+          const found = yield* getById(profileId);
+          if (found === undefined) return undefined;
+          const attrs = toAttrs(found);
+          return attrs;
+        }),
+
         read: Effect.fn(function* ({ id, olds, output }) {
           const found = output?.profileId
             ? yield* getById(output.profileId)
@@ -261,7 +290,7 @@ export const ProfileProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, olds, output, session }) {
           const name = output?.profileName ?? (yield* createName(id, news));
           const internalTags = yield* createInternalTags(id);
-          const desiredTags = { ...internalTags, ...news.tags };
+          const desiredTags = { ...redactTagValues(internalTags), ...news.tags };
           const desiredEnabled = news.enabled ?? true;
           const desiredDurationSeconds = toWireSeconds(news.duration);
 
@@ -283,7 +312,7 @@ export const ProfileProvider = () =>
             });
             live = created.profile ?? (yield* findByName(name));
             if (live === undefined) {
-              return yield* new ProfileMissing({ name });
+              return yield* new ProfileMissing({ resourceName: name });
             }
           } else {
             // 3. Sync — converge the mutable aspects (name, roleArns,
@@ -359,9 +388,7 @@ export const ProfileProvider = () =>
                   profileId: profile.profileId!,
                   certificateField: previous.certificateField,
                 })
-                .pipe(
-                  Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)),
-                );
+                .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
               profile = cleaned?.profile ?? profile;
             }
           }

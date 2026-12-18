@@ -1,5 +1,8 @@
 import type { Conflict } from "@distilled.cloud/prisma";
-import { createDeploymentStart, createDeploymentStop } from "@distilled.cloud/prisma/management";
+import {
+  createDeploymentStart,
+  createDeploymentStop,
+} from "@distilled.cloud/prisma/unstable/management";
 import * as Effect from "effect/Effect";
 import { observeDeployment } from "./DeploymentObserve.ts";
 
@@ -7,7 +10,7 @@ const startConflictIsIdempotent = (deploymentId: string, error: Conflict) =>
   observeDeployment(deploymentId).pipe(
     Effect.flatMap((deployment) =>
       deployment.status === "running" || deployment.status === "provisioning"
-        ? Effect.succeed(undefined)
+        ? Effect.undefined
         : Effect.fail(error),
     ),
     Effect.catchTag("NotFound", () => Effect.fail(error)),

@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -50,7 +51,7 @@ export type SslCert = Resource<
      * PEM-encoded private key. Returned only by insert and persisted in
      * state — subsequent gets omit it.
      */
-    privateKey: string | undefined;
+    privateKey: Redacted.Redacted<string> | undefined;
     /** Serial number extracted from the certificate. */
     certSerialNumber: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -149,7 +150,7 @@ const toCommonName = (id: string, commonName: string | undefined, existing?: str
   });
 
 type SslCertSecrets = {
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
   serverCaCert?: string;
 };
 
@@ -174,18 +175,18 @@ const toAttrs = (
 
 const getByFingerprint = (project: string, instance: string, sha1Fingerprint: string) =>
   sha1Fingerprint.length === 0
-    ? Effect.succeed(undefined)
+    ? Effect.undefined
     : sqladmin.getSslCerts({ project, instance, sha1Fingerprint }).pipe(
-        Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+        Effect.catchTag("NotFound", () => Effect.undefined),
         recoverIfInstanceMissing(project, instance, () => undefined),
       );
 
 const findByCommonName = (project: string, instance: string, commonName: string) =>
   commonName.length === 0
-    ? Effect.succeed(undefined)
+    ? Effect.undefined
     : sqladmin.listSslCerts({ project, instance }).pipe(
         Effect.map((page) => (page.items ?? []).find((cert) => cert.commonName === commonName)),
-        Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+        Effect.catchTag("NotFound", () => Effect.undefined),
         recoverIfInstanceMissing(project, instance, () => undefined),
       );
 
@@ -344,20 +345,14 @@ export const SslCertProvider = () =>
 
       if (current === undefined) {
         const inserted = yield* sqladmin
-          .insertSslCerts({
-            project: env.project,
-            instance,
-            body: { commonName },
-          })
+          .insertSslCerts({ commonName, project: env.project, instance })
           .pipe(
             Effect.tap((response) =>
               response.operation ? waitForOperation(env.project, response.operation) : Effect.void,
             ),
             Effect.catchTag("Conflict", (error) =>
               findByCommonName(env.project, instance, commonName).pipe(
-                Effect.flatMap((existing) =>
-                  existing ? Effect.succeed(undefined) : Effect.fail(error),
-                ),
+                Effect.flatMap((existing) => (existing ? Effect.undefined : Effect.fail(error))),
               ),
             ),
             Effect.retry({

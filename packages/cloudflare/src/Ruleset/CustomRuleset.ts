@@ -9,7 +9,7 @@ import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
-import type { OutputRule, Phase } from "./Ruleset.ts";
+import { requireRuleset, type OutputRule, type Phase } from "./Ruleset.ts";
 
 const TypeId = "Cloudflare.Rulesets.CustomRuleset" as const;
 type TypeId = typeof TypeId;
@@ -25,9 +25,7 @@ export type CustomRulesetKind = "custom" | "root";
  * A rule inside an account custom ruleset — same shape Cloudflare accepts
  * on the update (PUT) endpoint.
  */
-export type CustomRulesetRule = NonNullable<
-  rulesets.UpdateRulesetForAccountRequest["rules"]
->[number];
+export type CustomRulesetRule = rulesets.RequestRuleInput;
 
 export type CustomRulesetProps = {
   /**
@@ -187,7 +185,7 @@ export const CustomRulesetProvider = () =>
           })
           .pipe(
             Effect.map((ruleset) => toCustomRulesetAttributes(output.accountId, ruleset)),
-            Effect.catchTag("RulesetNotFound", () => Effect.succeed(undefined)),
+            Effect.catchTag("RulesetNotFound", () => Effect.undefined),
           );
       }
       // Cold lookup — no persisted state. Find the ruleset by its
@@ -207,7 +205,7 @@ export const CustomRulesetProvider = () =>
       if (match === undefined) return undefined;
       const ruleset = yield* rulesets
         .getRulesetForAccount({ accountId, rulesetId: match.id })
-        .pipe(Effect.catchTag("RulesetNotFound", () => Effect.succeed(undefined)));
+        .pipe(Effect.catchTag("RulesetNotFound", () => Effect.undefined));
       if (ruleset === undefined) return undefined;
       return Unowned(toCustomRulesetAttributes(accountId, ruleset));
     }),
@@ -227,19 +225,21 @@ export const CustomRulesetProvider = () =>
                 accountId,
                 rulesetId: output.rulesetId,
               })
-              .pipe(Effect.catchTag("RulesetNotFound", () => Effect.succeed(undefined)))
+              .pipe(Effect.catchTag("RulesetNotFound", () => Effect.undefined))
           : undefined;
 
       // 2. Ensure — create when missing.
       if (observed === undefined) {
-        const created = yield* rulesets.createRulesetForAccount({
-          accountId,
-          kind,
-          name,
-          phase: news.phase,
-          description: news.description,
-          rules: news.rules,
-        });
+        const created = yield* rulesets
+          .createRulesetForAccount({
+            accountId,
+            kind,
+            name,
+            phase: news.phase,
+            description: news.description,
+            rules: news.rules,
+          })
+          .pipe(Effect.flatMap(requireRuleset));
         return toCustomRulesetAttributes(accountId, created);
       }
 
@@ -254,13 +254,15 @@ export const CustomRulesetProvider = () =>
       ) {
         return observedAttributes;
       }
-      const updated = yield* rulesets.updateRulesetForAccount({
-        accountId,
-        rulesetId: observedAttributes.rulesetId,
-        name,
-        description: news.description,
-        rules: news.rules,
-      });
+      const updated = yield* rulesets
+        .updateRulesetForAccount({
+          accountId,
+          rulesetId: observedAttributes.rulesetId,
+          name,
+          description: news.description,
+          rules: news.rules,
+        })
+        .pipe(Effect.flatMap(requireRuleset));
       return toCustomRulesetAttributes(accountId, updated);
     }),
 
@@ -294,7 +296,7 @@ export const CustomRulesetProvider = () =>
         (summary) =>
           rulesets.getRulesetForAccount({ accountId, rulesetId: summary.id }).pipe(
             Effect.map((ruleset) => toCustomRulesetAttributes(accountId, ruleset)),
-            Effect.catchTag(["RulesetNotFound", "Forbidden"], () => Effect.succeed(undefined)),
+            Effect.catchTag(["RulesetNotFound", "Forbidden"], () => Effect.undefined),
           ),
         { concurrency: 10 },
       );
@@ -304,10 +306,7 @@ export const CustomRulesetProvider = () =>
 
 const toCustomRulesetAttributes = (
   accountId: string,
-  ruleset:
-    | rulesets.GetRulesetResponse
-    | rulesets.CreateRulesetResponse
-    | rulesets.UpdateRulesetResponse,
+  ruleset: rulesets.GetRulesetForAccountResponse | rulesets.UpdateRulesetForAccountResponseResult,
 ): CustomRulesetAttributes => ({
   rulesetId: ruleset.id,
   accountId,

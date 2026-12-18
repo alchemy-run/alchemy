@@ -2,9 +2,18 @@ import * as organizations from "@distilled.cloud/aws/organizations";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
-import { collectPages, retryOrganizations, unredact } from "./common.ts";
+import { collectPages, retryOrganizations } from "./common.ts";
+
+export class DelegatedAdministratorUnexpectedResponse extends Data.TaggedError(
+  "DelegatedAdministratorUnexpectedResponse",
+)<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 export interface DelegatedAdministratorProps {
   /**
@@ -32,11 +41,11 @@ export interface DelegatedAdministrator extends Resource<
     /**
      * Friendly name of the delegated administrator account.
      */
-    accountName: string | undefined;
+    accountName: Redacted.Redacted<string> | undefined;
     /**
      * Email address of the delegated administrator account.
      */
-    accountEmail: string | undefined;
+    accountEmail: Redacted.Redacted<string> | undefined;
     /**
      * Service principal delegated to the account.
      */
@@ -62,8 +71,8 @@ export interface DelegatedAdministrator extends Resource<
  * **Example:** Delegate GuardDuty to a Security Account
  * ```typescript
  * const security = yield* Account("Security", {
- *   name: "security",
- *   email: "aws-security@example.com",
+ *   name: Redacted.make("security"),
+ *   email: Redacted.make("aws-security@example.com"),
  *   parentId: root.rootId,
  * });
  *
@@ -177,8 +186,8 @@ export const DelegatedAdministratorProvider = () =>
                           ({
                             accountId: admin.Id,
                             accountArn: admin.Arn,
-                            accountName: unredact(admin.Name),
-                            accountEmail: unredact(admin.Email),
+                            accountName: admin.Name,
+                            accountEmail: admin.Email,
                             servicePrincipal: service.ServicePrincipal,
                             delegationEnabledDate:
                               service.DelegationEnabledDate ?? admin.DelegationEnabledDate,
@@ -211,11 +220,9 @@ export const DelegatedAdministratorProvider = () =>
             );
             state = yield* readDelegatedAdministrator(news);
             if (!state) {
-              return yield* Effect.fail(
-                new Error(
-                  `delegated administrator '${news.accountId}' for '${news.servicePrincipal}' not found after create`,
-                ),
-              );
+              return yield* new DelegatedAdministratorUnexpectedResponse({
+                message: `delegated administrator '${news.accountId}' for '${news.servicePrincipal}' not found after create`,
+              });
             }
           }
 
@@ -247,21 +254,22 @@ const readDelegatedAdministrator = Effect.fn(function* ({
   accountId,
   servicePrincipal,
 }: DelegatedAdministratorProps) {
-  const [delegatedServices, delegatedAdmins] = yield* Effect.all([
-    retryOrganizations(
-      collectPages(
-        (NextToken) =>
-          organizations.listDelegatedServicesForAccount({
-            AccountId: accountId,
-            NextToken,
-          }),
-        (page) => page.DelegatedServices,
-      ),
-    ).pipe(
-      Effect.catchTag(["AccountNotFoundException", "AccountNotRegisteredException"], () =>
-        Effect.succeed<organizations.DelegatedService[]>([]),
-      ),
+  const listDelegatedServices = retryOrganizations(
+    collectPages(
+      (NextToken) =>
+        organizations.listDelegatedServicesForAccount({
+          AccountId: accountId,
+          NextToken,
+        }),
+      (page) => page.DelegatedServices,
     ),
+  ).pipe(
+    Effect.catchTag(["AccountNotFoundException", "AccountNotRegisteredException"], () =>
+      Effect.succeed<organizations.DelegatedService[]>([]),
+    ),
+  );
+  const [delegatedServices, delegatedAdmins] = yield* Effect.all([
+    listDelegatedServices,
     retryOrganizations(
       collectPages(
         (NextToken) =>
@@ -283,8 +291,8 @@ const readDelegatedAdministrator = Effect.fn(function* ({
     ? ({
         accountId,
         accountArn: account.Arn,
-        accountName: unredact(account.Name),
-        accountEmail: unredact(account.Email),
+        accountName: account.Name,
+        accountEmail: account.Email,
         servicePrincipal,
         delegationEnabledDate: service.DelegationEnabledDate ?? account.DelegationEnabledDate,
       } satisfies DelegatedAdministrator["Attributes"])

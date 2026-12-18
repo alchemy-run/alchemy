@@ -148,7 +148,7 @@ export const UserApiTokenProvider = () =>
       const observed = output?.tokenId
         ? yield* user.getToken({ tokenId: output.tokenId }).pipe(
             Effect.map((token) => token),
-            Effect.catchTag("TokenNotFound", () => Effect.succeed(undefined)),
+            Effect.catchTag("TokenNotFound", () => Effect.undefined),
           )
         : undefined;
 
@@ -167,7 +167,7 @@ export const UserApiTokenProvider = () =>
         if (!result.value) {
           return yield* Effect.die(`Cloudflare did not return a value for token "${name}".`);
         }
-        return buildAttributes(result, Redacted.make(result.value));
+        return buildAttributes(result, result.value);
       }
 
       // Sync — the update API replaces all mutable fields. Cloudflare
@@ -192,7 +192,7 @@ export const UserApiTokenProvider = () =>
       if (!output?.tokenId) return undefined;
       return yield* user.getToken({ tokenId: output.tokenId }).pipe(
         Effect.map((token) => buildAttributes(token, output.value)),
-        Effect.catchTag("TokenNotFound", () => Effect.succeed(undefined)),
+        Effect.catchTag("TokenNotFound", () => Effect.undefined),
       );
     }),
     // User-scoped: enumerate every token owned by the authenticated user via

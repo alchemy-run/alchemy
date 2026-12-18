@@ -1,5 +1,11 @@
+import type {
+  ContainerRuntime,
+  ContainerRuntimeSettings,
+} from "@alchemy.run/docker/ContainerRuntime";
 import type { InlineDockerfile } from "@alchemy.run/docker/Dockerfile";
+import type { DockerfileBuild } from "@alchemy.run/docker/ImageSource";
 import type * as Bundle from "alchemy/Bundle/Bundle";
+import type { ProviderError } from "alchemy/Provider";
 import type { ResourceBinding } from "alchemy/Resource";
 import type { ResourceContext } from "alchemy/ResourceContext";
 import type { Stack } from "alchemy/Stack";
@@ -70,7 +76,7 @@ export interface ClusterTransport {
   /** Skip TLS verification (self-signed local clusters). */
   insecureSkipTlsVerify?: boolean;
   /** Mint the auth headers for one request. */
-  headers: Effect.Effect<Record<string, string>, Error>;
+  headers: Effect.Effect<Record<string, string>, ProviderError>;
   /** PEM client certificate credentials for mutual TLS. */
   clientCert?: { certificate: string; key: string };
 }
@@ -168,14 +174,17 @@ export type WorkloadServices = WorkloadServicesRegistry[keyof WorkloadServicesRe
  */
 export interface WorkloadImageSource {
   main?: string;
+  /** Runtime of a bundled `main` (see `BundledImageSource.runtime`). */
+  runtime?: ContainerRuntime;
   handler?: string;
   /**
-   * Bundler configuration for `main`. Unused code is tree-shaken.
+   * Bundler configuration for `main`, or Docker build args and secrets for
+   * a `context`/`dockerfile` build. Unused bundled code is tree-shaken.
    * `effect`, alchemy, and `@distilled.cloud` are marked pure so unused
    * parts prune more aggressively. List extra packages with
    * `pure.packages`, or disable with `pure: false`.
    */
-  build?: Bundle.BundleConfig;
+  build?: Bundle.BundleConfig & DockerfileBuild;
   context?: string;
   dockerfile?: string | InlineDockerfile;
   image?: string;
@@ -209,7 +218,14 @@ export interface WorkloadIdentityResult {
   env: Record<string, any>;
   /** Annotations to stamp on the workload's ServiceAccount object. */
   serviceAccountAnnotations?: Record<string, string>;
+  /**
+   * Labels to stamp on the workload's pods (never on its selector). AKS
+   * workload identity only injects credentials into pods labelled
+   * `azure.workload.identity/use: "true"`.
+   */
+  podLabels?: Record<string, string>;
   /** Serializable state persisted on the workload's attributes. */
+  // oxlint-disable-next-line typescript/no-redundant-type-constituents -- registry type is `never` until cloud packages augment it
   state: IdentityState | undefined;
 }
 
@@ -226,6 +242,11 @@ export interface WorkloadIdentityDeleteOptions {
 export interface ImageRegistryResolveOptions {
   /** Logical resource id — keys generated repository names. */
   id: string;
+  /**
+   * The resolved cluster connection, for registries whose pull access is
+   * granted to the cluster (AKS grants its kubelet identity `AcrPull`).
+   */
+  connection?: Connection;
   /** The image-source props bag. */
   source: WorkloadImageSource;
   /** Target image platform (`linux/amd64` / `linux/arm64`). */
@@ -236,6 +257,7 @@ export interface ImageRegistryResolveOptions {
   isExternal?: boolean;
   /** The generated-entry bootstrap wrapped around `main`. */
   bootstrap: (importPath: string) => string;
+  runtime?: ContainerRuntimeSettings;
   /** Tags for registry-owned cloud resources. */
   tags: Record<string, string>;
   /**
@@ -263,6 +285,7 @@ export interface ImageRegistryHashOptions {
   port?: number;
   isExternal?: boolean;
   bootstrap: (importPath: string) => string;
+  runtime?: ContainerRuntimeSettings;
 }
 
 export interface ImageRegistryDeleteOptions {
@@ -283,32 +306,35 @@ export interface ClusterAdapterService {
    */
   readonly connect: (
     connection: Connection,
-  ) => Effect.Effect<ClusterTransport, ClusterNotFoundError | Error>;
+  ) => Effect.Effect<ClusterTransport, ClusterNotFoundError | ProviderError>;
   /** Workload identity provisioning (Pod Identity on EKS, Workload Identity Federation on GKE). */
   readonly identity?: {
     readonly reconcile: (
       options: WorkloadIdentityReconcileOptions,
-    ) => Effect.Effect<WorkloadIdentityResult, any, AdapterLifecycleServices>;
+    ) => Effect.Effect<WorkloadIdentityResult, ProviderError, AdapterLifecycleServices>;
     readonly delete: (
       options: WorkloadIdentityDeleteOptions,
-    ) => Effect.Effect<void, any, AdapterLifecycleServices>;
+    ) => Effect.Effect<void, ProviderError, AdapterLifecycleServices>;
   };
   /** Managed container-image registry (ECR on EKS, Artifact Registry on GKE). */
   readonly registry?: {
     readonly resolve: (
       options: ImageRegistryResolveOptions,
-    ) => Effect.Effect<ImageRegistryResult, any, AdapterLifecycleServices>;
+    ) => Effect.Effect<ImageRegistryResult, ProviderError, AdapterLifecycleServices>;
     /** Plan-time content hash used by `diff` to surface source drift. */
     readonly hash: (
       options: ImageRegistryHashOptions,
-    ) => Effect.Effect<string | undefined, any, AdapterLifecycleServices>;
+    ) => Effect.Effect<string | undefined, ProviderError, AdapterLifecycleServices>;
     readonly delete: (
       options: ImageRegistryDeleteOptions,
-    ) => Effect.Effect<void, any, AdapterLifecycleServices>;
+    ) => Effect.Effect<void, ProviderError, AdapterLifecycleServices>;
   };
+  /** Bootstrap module for the shared runtime path, including adapter-specific workload identity. */
+  readonly runtimeBootstrap?: string;
   /**
-   * Platform-specific generated container entries for Effect-native
-   * workloads. Defaults to the platform-neutral bootstraps when omitted.
+   * Temporary Bun bootstrap templates for Effect-native workloads. Omit to
+   * use the built-in Bun templates. New bootstrap integrations should use
+   * `runtimeBootstrap` for the shared path.
    */
   readonly bootstrap?: {
     readonly server?: (handler: string) => (importPath: string) => string;
@@ -324,7 +350,7 @@ export interface ClusterAdapterService {
       loadBalancerClass?: string | undefined;
       annotations?: Record<string, string>;
     },
-    any,
+    ProviderError,
     AdapterLifecycleServices
   >;
 }

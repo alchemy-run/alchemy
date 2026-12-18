@@ -8,11 +8,11 @@ import path from "pathe";
 import { writeFileAtomic } from "../Util/AtomicFile.ts";
 import { profileCommandHint } from "../Util/interactive.ts";
 import { AuthError } from "./AuthProvider.ts";
-import { profileCredentialsDirPath } from "./Paths.ts";
+import { profileCredentialsDirPath, rootDir } from "./Paths.ts";
 import { validateProfileName } from "./Profile.ts";
 
-export const credentialsFilePath = (profile: string, provider: string) =>
-  path.join(profileCredentialsDirPath(profile), `${provider}.json`);
+export const credentialsFilePath = (root: string, profile: string, provider: string) =>
+  path.join(profileCredentialsDirPath(root, profile), `${provider}.json`);
 
 /**
  * Service exposing per-profile credential file helpers. All methods have
@@ -43,11 +43,11 @@ export interface CredentialsStoreService {
    */
   readonly deleteProfile: (profile: string) => Effect.Effect<void, AuthError>;
   /**
-   * The same store rooted at `dirFor(profile)` instead of
+   * The same store rooted at `dirFor(root, profile)` instead of
    * `~/.alchemy/credentials/{profile}` — for caches kept beside a profile
-   * rather than with its credentials.
+   * rather than with its credentials. `root` is alchemy's home directory.
    */
-  readonly scoped: (dirFor: (profile: string) => string) => CredentialsStoreService;
+  readonly scoped: (dirFor: (root: string, profile: string) => string) => CredentialsStoreService;
 }
 
 export class CredentialsStore extends Context.Service<CredentialsStore, CredentialsStoreService>()(
@@ -59,14 +59,16 @@ export const CredentialsStoreLive = Layer.effect(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
 
-    const make = (dirFor: (profile: string) => string): CredentialsStoreService => {
+    // `root` is read on every call, so a home set after the layer is built
+    // (a test's temp `ALCHEMY_HOME`) is the one used.
+    const make = (dirFor: (root: string, profile: string) => string): CredentialsStoreService => {
       const validateCredentialPath = validateCredentialPathIn(dirFor);
 
       const read = <A, E>(profile: string, provider: string, schema: Schema.Codec<A, E>) =>
         Effect.gen(function* () {
           const filePath = yield* validateCredentialPath(profile, provider);
           const data = yield* fs.readFileString(filePath).pipe(
-            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)),
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
             Effect.mapError((cause) =>
               AuthError.make({
                 message: `Could not read credentials at '${filePath}'.`,
@@ -75,9 +77,7 @@ export const CredentialsStoreLive = Layer.effect(
             ),
           );
           if (data === undefined) return undefined;
-          const json = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(
-            data,
-          ).pipe(
+          const json = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))(data).pipe(
             Effect.mapError((cause) =>
               AuthError.make({
                 message: `Stored credentials at '${filePath}' contain invalid JSON.`,
@@ -151,7 +151,7 @@ export const CredentialsStoreLive = Layer.effect(
           yield* validateProfileName(profile).pipe(
             Effect.mapError((cause) => AuthError.make({ message: cause.message, cause })),
           );
-          yield* fs.remove(dirFor(profile), { recursive: true }).pipe(
+          yield* fs.remove(dirFor(yield* rootDir, profile), { recursive: true }).pipe(
             Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
             Effect.mapError((cause) =>
               AuthError.make({
@@ -178,7 +178,7 @@ export const CredentialsStoreLive = Layer.effect(
 const CREDENTIAL_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 const validateCredentialPathIn =
-  (dirFor: (profile: string) => string) => (profile: string, provider: string) =>
+  (dirFor: (root: string, profile: string) => string) => (profile: string, provider: string) =>
     Effect.gen(function* () {
       yield* validateProfileName(profile).pipe(
         Effect.mapError((cause) => AuthError.make({ message: cause.message, cause })),
@@ -188,7 +188,7 @@ const validateCredentialPathIn =
           message: `Invalid credential key '${provider}'.`,
         });
       }
-      return path.join(dirFor(profile), `${provider}.json`);
+      return path.join(dirFor(yield* rootDir, profile), `${provider}.json`);
     });
 
 export function displayRedacted(r: Redacted.Redacted<string>, visibleChars = 4): string {

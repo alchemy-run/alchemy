@@ -140,7 +140,7 @@ export const RuleProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          emailRouting.listRules.pages({ zoneId: zone.id }).pipe(
+          emailRouting.listRulesForZone.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -396,7 +396,7 @@ const normalize = (
 const observeById = (zoneId: string, ruleId: string) =>
   emailRouting.getRule({ zoneId, ruleIdentifier: ruleId }).pipe(
     Effect.map((rule) => (isCatchAllRule(rule) ? undefined : normalize(rule, zoneId))),
-    Effect.catchTag(["EmailRoutingRuleNotFound", "Forbidden"], () => Effect.succeed(undefined)),
+    Effect.catchTag(["EmailRoutingRuleNotFound", "Forbidden"], () => Effect.undefined),
   );
 
 /**
@@ -405,14 +405,14 @@ const observeById = (zoneId: string, ruleId: string) =>
  * identity, so a match is the same logical rule.
  */
 const findByMatchers = (zoneId: string, matchers: Matcher[]) =>
-  emailRouting.listRules.items({ zoneId }).pipe(
+  emailRouting.listRulesForZone.items({ zoneId }).pipe(
     Stream.filter(
       (rule) => !isCatchAllRule(rule) && matchersEqual(normalize(rule, zoneId).matchers, matchers),
     ),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
     Effect.map((rule) => (rule ? normalize(rule, zoneId) : undefined)),
-    Effect.catchTag("InvalidRoute", () => Effect.succeed(undefined)),
+    Effect.catchTag("InvalidRoute", () => Effect.undefined),
   );
 
 const resolve = Effect.fn(function* (zone: Reference) {

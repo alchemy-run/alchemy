@@ -38,6 +38,8 @@ import type { QueryDatabaseClient } from "@alchemy.run/cloudflare/D1";
  */
 import type * as runtime from "@cloudflare/workers-types";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { RepoAlreadyExists, ValidationError } from "./Api.ts";
@@ -57,7 +59,7 @@ import {
   type RegistryShape,
   type RepoSummary,
 } from "./RegistryObject.ts";
-import { REGISTRY_DDL, type RegistryRepoRow } from "./Store/Sql.ts";
+import { REGISTRY_DDL, RETAIN_FORK_LINEAGE, type RegistryRepoRow } from "./Store/Sql.ts";
 
 /**
  * D1's executors put failures in the defect channel (their error channel
@@ -69,7 +71,7 @@ const d1 = <A>(
   effect: Effect.Effect<A, never, RuntimeContext>,
 ): Effect.Effect<A, StoreError, RuntimeContext> =>
   Effect.catchCause(effect, (cause) =>
-    Effect.fail(StoreError.make({ reason: `registry ${what}: ${cause}` })),
+    Effect.fail(StoreError.make({ reason: `registry ${what}: ${Cause.pretty(cause)}` })),
   );
 
 /**
@@ -104,7 +106,7 @@ export const RegistryD1 = (database: Database): Layer.Layer<RegistryStore> =>
           }
           yield* schema;
           const repoId = yield* ulid();
-          const createdAt = Date.now();
+          const createdAt = yield* Clock.currentTimeMillis;
 
           // Guarded insert: SQLite evaluates the NOT EXISTS and the write
           // atomically, so this is the CAS the DO gets from its single
@@ -255,11 +257,12 @@ export const RegistryD1 = (database: Database): Layer.Layer<RegistryStore> =>
 
         markDeleted: Effect.fn(function* (repoId: string) {
           yield* schema;
+          const deletedAt = yield* Clock.currentTimeMillis;
           yield* d1(
             "markDeleted",
             db
               .prepare(`UPDATE repos SET deleted_at = ? WHERE repo_id = ? AND deleted_at IS NULL`)
-              .bind(Date.now(), repoId)
+              .bind(deletedAt, repoId)
               .run(),
           );
         }),
@@ -296,6 +299,11 @@ export const RegistryD1 = (database: Database): Layer.Layer<RegistryStore> =>
           if (row === null) {
             return; // idempotent — purge re-runs are expected
           }
+          if (
+            row.fork_of !== null &&
+            (yield* d1("retain fork lineage", db.prepare(RETAIN_FORK_LINEAGE).bind(repoId).first()))
+          )
+            return;
           // One batch: the row goes and the fork parent is decremented
           // together, or neither happens.
           const statements = [

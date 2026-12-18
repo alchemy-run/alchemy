@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -42,7 +43,7 @@ export type ScanConfigGoogleAccount = {
    * Input-only Google account password. Stored encrypted by GCP and
    * never returned.
    */
-  password?: string;
+  password?: Redacted.Redacted<string>;
 };
 
 export type ScanConfigCustomAccount = {
@@ -54,7 +55,7 @@ export type ScanConfigCustomAccount = {
    * Input-only custom account password. Stored encrypted by GCP and
    * never returned.
    */
-  password?: string;
+  password?: Redacted.Redacted<string>;
   /**
    * Login form URL of the target site.
    */
@@ -277,7 +278,7 @@ export const ScanConfig = Resource<ScanConfig>("GCP.WebSecurityScanner.ScanConfi
 export class ScanConfigNotResolved extends Data.TaggedError(
   "GCP.WebSecurityScanner.ScanConfigNotResolved",
 )<{
-  name: string;
+  resourceName: string;
 }> {}
 
 const toSchedule = (
@@ -477,10 +478,7 @@ export const ScanConfigProvider = () =>
 
       if (current === undefined) {
         const created = yield* websecurityscanner
-          .createProjectsScanConfigs({
-            parent: `projects/${env.project}`,
-            body: desired,
-          })
+          .createProjectsScanConfigs({ ...desired, parent: `projects/${env.project}` })
           .pipe(
             Effect.catchTag("Conflict", () => getScanConfig(lookupName)),
             // A just-reserved static IP can take up to a minute to be visible.
@@ -495,7 +493,7 @@ export const ScanConfigProvider = () =>
 
       if (current === undefined) {
         return yield* new ScanConfigNotResolved({
-          name: lookupName.length > 0 ? lookupName : displayName,
+          resourceName: lookupName.length > 0 ? lookupName : displayName,
         });
       }
 
@@ -556,9 +554,9 @@ export const ScanConfigProvider = () =>
 
       if (updateMask.length > 0) {
         current = yield* websecurityscanner.patchProjectsScanConfigs({
+          ...desired,
           name,
           updateMask,
-          body: { ...desired, name },
         });
       }
 

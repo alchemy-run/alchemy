@@ -114,11 +114,6 @@ const sameEmail = (left: string, right: string) =>
 const normalizeState = (state: string | undefined): HmacKeyState =>
   state?.toUpperCase() === "INACTIVE" ? "INACTIVE" : DEFAULT_STATE;
 
-const toSecret = (
-  value: string | Redacted.Redacted<string> | undefined,
-): Redacted.Redacted<string> | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? Redacted.make(value) : value;
-
 const toAttrs = (
   metadata: storage.HmacKeyMetadata,
   projectId: string,
@@ -142,7 +137,7 @@ const isDeleted = (metadata: storage.HmacKeyMetadata | undefined) =>
 const getByAccessId = (projectId: string, accessId: string) =>
   storage.getProjectsHmacKeys({ projectId, accessId }).pipe(
     Effect.map((metadata) => (isDeleted(metadata) ? undefined : metadata)),
-    Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("NotFound", () => Effect.undefined),
   );
 
 const waitUntilGone = (projectId: string, accessId: string) =>
@@ -165,19 +160,11 @@ const deactivateThenDelete = (projectId: string, accessId: string) =>
     if (current === undefined) return;
     if (normalizeState(current.state) === "ACTIVE") {
       yield* storage
-        .updateProjectsHmacKeys({
-          projectId,
-          accessId,
-          body: {
-            accessId,
-            state: "INACTIVE",
-            etag: current.etag,
-          },
-        })
+        .updateProjectsHmacKeys({ state: "INACTIVE", etag: current.etag, projectId, accessId })
         .pipe(
           Effect.catchTags({
-            NotFound: () => Effect.succeed(undefined),
-            Conflict: () => Effect.succeed(undefined),
+            NotFound: () => Effect.undefined,
+            Conflict: () => Effect.undefined,
           }),
         );
     }
@@ -258,7 +245,7 @@ export const HmacKeyProvider = () =>
           serviceAccountEmail,
         });
         current = created.metadata;
-        secret = toSecret(created.secret) ?? secret;
+        secret = created.secret ?? secret;
       }
 
       if (current === undefined || !current.accessId) {
@@ -284,13 +271,10 @@ export const HmacKeyProvider = () =>
             return latest;
           }
           return yield* storage.updateProjectsHmacKeys({
+            state: desiredState,
+            etag: latest.etag,
             projectId,
             accessId,
-            body: {
-              accessId,
-              state: desiredState,
-              etag: latest.etag,
-            },
           });
         }).pipe(
           Effect.retry({

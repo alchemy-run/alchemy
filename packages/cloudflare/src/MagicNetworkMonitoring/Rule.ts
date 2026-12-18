@@ -298,7 +298,7 @@ export const RuleProvider = () =>
       if (!dirty) return toAttributes(observed, accountId);
 
       const ruleId = observed.id;
-      const patched = yield* mnm.patchRule({
+      const patched = yield* mnm.editRule({
         accountId,
         ruleId,
         name,
@@ -357,7 +357,7 @@ type ObservedRule = mnm.GetRuleResponse;
 const getRule = (accountId: string, ruleId: string) =>
   mnm.getRule({ accountId, ruleId }).pipe(
     Effect.map((rule): ObservedRule | undefined => rule),
-    Effect.catchTag("MnmRuleNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("MnmRuleNotFound", () => Effect.undefined),
   );
 
 /**
@@ -421,7 +421,7 @@ const normalizeDuration = (duration: string | null | undefined): RuleDuration | 
 };
 
 const toAttributes = (
-  rule: ObservedRule | (Omit<mnm.PatchRuleResponse, "id"> & { id: string }),
+  rule: ObservedRule | (Omit<mnm.EditRuleResponse, "id"> & { id: string }),
   accountId: string,
 ): RuleAttributes => ({
   ruleId: rule.id,

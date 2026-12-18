@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -49,7 +50,7 @@ export type ClustersUserProps = {
    * Password for `ALLOYDB_BUILT_IN` users. Write-only — never returned
    * by the API. Updating this value rotates the password.
    */
-  password?: string;
+  password?: Redacted.Redacted<string>;
   /**
    * PostgreSQL roles to grant (`alloydbsuperuser`, `pg_monitor`, …).
    */
@@ -102,14 +103,14 @@ export type ClustersUser = Resource<
  * ```typescript
  * const cluster = yield* GCP.AlloyDB.Cluster("AppDb", {
  *   pscConfig: { pscEnabled: true },
- *   initialUser: { user: "postgres", password: "change-me" },
+ *   initialUser: { user: "postgres", password: Redacted.make("change-me") },
  * });
  * const primary = yield* GCP.AlloyDB.Instance("Primary", {
  *   cluster: cluster.name,
  * });
  * const appUser = yield* GCP.AlloyDB.ClustersUser("AppUser", {
  *   cluster: primary.clusterName,
- *   password: "change-me-too",
+ *   password: Redacted.make("change-me-too"),
  *   databaseRoles: ["alloydbsuperuser"],
  * });
  * ```
@@ -132,7 +133,7 @@ export const ClustersUser = Resource<ClustersUser>("GCP.AlloyDB.ClustersUser");
 export class ClustersUserNotResolved extends Data.TaggedError(
   "GCP.AlloyDB.ClustersUserNotResolved",
 )<{
-  name: string;
+  resourceName: string;
 }> {}
 
 export class ClustersUserClusterMissing extends Data.TaggedError(
@@ -144,7 +145,7 @@ export class ClustersUserClusterMissing extends Data.TaggedError(
 export class ClustersUserStillExists extends Data.TaggedError(
   "GCP.AlloyDB.ClustersUserStillExists",
 )<{
-  name: string;
+  resourceName: string;
 }> {}
 
 const lastSegment = (value: string | undefined) => {
@@ -276,12 +277,14 @@ const toAttrs = (user: alloydb.User, project: string) => {
 const getByName = (name: string) =>
   alloydb
     .getProjectsLocationsClustersUsers({ name })
-    .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+    .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 const waitUntilExists = (name: string) =>
   getByName(name).pipe(
     Effect.flatMap((user) =>
-      user ? Effect.succeed(user) : Effect.fail(new ClustersUserNotResolved({ name })),
+      user
+        ? Effect.succeed(user)
+        : Effect.fail(new ClustersUserNotResolved({ resourceName: name })),
     ),
     Effect.retry({
       while: (error) => error._tag === "GCP.AlloyDB.ClustersUserNotResolved",
@@ -293,7 +296,9 @@ const waitUntilExists = (name: string) =>
 const waitUntilGone = (name: string) =>
   getByName(name).pipe(
     Effect.flatMap((user) =>
-      user === undefined ? Effect.void : Effect.fail(new ClustersUserStillExists({ name })),
+      user === undefined
+        ? Effect.void
+        : Effect.fail(new ClustersUserStillExists({ resourceName: name })),
     ),
     Effect.retry({
       while: (error) => error._tag === "GCP.AlloyDB.ClustersUserStillExists",
@@ -444,19 +449,19 @@ export const ClustersUserProvider = () =>
       if (current === undefined) {
         const created = yield* alloydb
           .createProjectsLocationsClustersUsers({
-            parent,
-            userId,
-            body: toBody(news, userType, {
+            ...toBody(news, userType, {
               includePassword: true,
               includeKeepExtraRoles: true,
             }),
+            parent,
+            userId,
           })
-          .pipe(Effect.catchTag("Conflict", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         current = created !== undefined ? created : yield* waitUntilExists(name);
       }
 
       if (current === undefined) {
-        return yield* new ClustersUserNotResolved({ name });
+        return yield* new ClustersUserNotResolved({ resourceName: name });
       }
 
       const passwordChanged =
@@ -475,11 +480,11 @@ export const ClustersUserProvider = () =>
 
         current = yield* alloydb
           .patchProjectsLocationsClustersUsers({
-            name,
-            updateMask: updateMask.join(","),
-            body: toBody(news, userType, {
+            ...toBody(news, userType, {
               includePassword: passwordChanged,
             }),
+            name,
+            updateMask: updateMask.join(","),
           })
           .pipe(
             Effect.retry({

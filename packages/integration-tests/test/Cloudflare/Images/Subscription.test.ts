@@ -24,13 +24,15 @@ test.provider.skipIf(canUpload)(
       const { accountId } = yield* yield* CloudflareEnvironment;
       const cleanup = makeSubscriptionCleanup();
       const error = yield* Effect.acquireRelease(
-        images.createV1({
+        images.createImage({
           accountId,
           id: "alchemy-subscription-entitlement-probe",
           url: "https://developers.cloudflare.com/og-docs.png",
         }),
         (image) =>
-          image.id ? images.deleteV1({ accountId, imageId: image.id }).pipe(cleanup) : Effect.void,
+          image.id
+            ? images.deleteImage({ accountId, imageId: image.id }).pipe(cleanup)
+            : Effect.void,
       ).pipe(Effect.scoped, Effect.flip);
       expect(error).toMatchObject({ _tag: "ImagesAccessNotEnabled", code: 5403 });
       yield* stack.destroy();
@@ -51,7 +53,6 @@ test.provider.skipIf(!canUpload)(
       const { accountId } = yield* yield* CloudflareEnvironment;
       const cleanup = makeSubscriptionCleanup();
       const variant = Cloudflare.Images.Variant("Variant", {
-        name: "alchemySubscriptionUpload",
         fit: "contain",
         width: 100,
         height: 100,
@@ -77,14 +78,14 @@ test.provider.skipIf(!canUpload)(
       yield* Effect.gen(function* () {
         const upload = (suffix: string) =>
           Effect.acquireRelease(
-            images.createV1({
+            images.createImage({
               accountId,
               id: `${deployed.subscription.subscriptionId}-${suffix}`,
               url: "https://developers.cloudflare.com/og-docs.png",
             }),
             (image) =>
               image.id
-                ? images.deleteV1({ accountId, imageId: image.id }).pipe(
+                ? images.deleteImage({ accountId, imageId: image.id }).pipe(
                     Effect.catchTag("ImageNotFound", () => Effect.void),
                     cleanup,
                   )
@@ -161,7 +162,7 @@ test.provider.skipIf(!canUpload)(
         expect(delivered(imageId)).toBe(true);
       }).pipe(Effect.timeout("60 seconds"), Effect.scoped);
       yield* stack.deploy(variant);
-      yield* images.getV1Variant({ accountId, variantId: deployed.source.variantName });
+      yield* images.getVariant({ accountId, variantId: deployed.source.variantName });
       yield* stack.destroy();
     }).pipe(
       Effect.scoped,

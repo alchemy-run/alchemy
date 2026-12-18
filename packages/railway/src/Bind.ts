@@ -1,6 +1,7 @@
 import * as Binding from "alchemy/Binding";
 import type { Rpc } from "alchemy/Rpc";
-import { unpackEnvValue } from "alchemy/RuntimeContext";
+import { encodeRpcArgs } from "alchemy/RpcArgs";
+import { readEnvValue } from "alchemy/RuntimeContext";
 import { isYieldableEffectLike } from "alchemy/Util/effect";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -22,11 +23,10 @@ export class RpcUnauthorized extends Data.TaggedError("Railway.RpcUnauthorized")
   readonly method: string;
 }> {}
 
-const fromProcessEnv = (key: string): string => {
-  const unpacked = unpackEnvValue<unknown>(process.env[key]);
-  if (typeof unpacked === "string") return unpacked;
-  return "";
-};
+const fromProcessEnv = (key: string): Effect.Effect<string> =>
+  Effect.map(readEnvValue<unknown>(key), (unpacked) =>
+    typeof unpacked === "string" ? unpacked : "",
+  );
 
 type RpcTarget = {
   readonly Type: string;
@@ -73,13 +73,14 @@ const makeStub = <Shape>(options: { readonly baseUrl: string; readonly token: st
             }
             const response = yield* Effect.tryPromise({
               try: () =>
+                // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- untyped Proxy RPC stub; an HttpClient requirement would be invisible to callers' Shape and unsatisfied at runtime
                 fetch(`${baseUrl}${RPC_PATH_PREFIX}${encodeURIComponent(prop)}`, {
                   method: "POST",
                   headers: {
                     "content-type": "application/json",
                     [RPC_TOKEN_HEADER]: token,
                   },
-                  body: JSON.stringify(args),
+                  body: encodeRpcArgs(args),
                   signal: AbortSignal.timeout(25_000),
                 }),
               catch: (cause) => new RpcCallError({ method: prop, cause }),
@@ -97,6 +98,7 @@ const makeStub = <Shape>(options: { readonly baseUrl: string; readonly token: st
               (value as { _tag?: unknown })._tag === RPC_ERROR_TAG &&
               "error" in value
             ) {
+              // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- forwards the remote service's error as it arrived over RPC
               return yield* Effect.fail((value as { error: unknown }).error);
             }
             return value;
@@ -126,9 +128,9 @@ const bindRpc = <Shape, Req = never>(
     }
 
     const keys = rpcEnvKeys(logicalIdOf(targetEff));
-    const hostName = fromProcessEnv(keys.host);
-    const port = fromProcessEnv(keys.port);
-    const token = fromProcessEnv(keys.token);
+    const hostName = yield* fromProcessEnv(keys.host);
+    const port = yield* fromProcessEnv(keys.port);
+    const token = yield* fromProcessEnv(keys.token);
     const baseUrl =
       hostName.length > 0
         ? `http://${hostName}:${port.length > 0 ? port : String(DEFAULT_RPC_PORT)}`

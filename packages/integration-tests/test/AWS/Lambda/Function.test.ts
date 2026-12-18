@@ -7,23 +7,30 @@ import * as iam from "@distilled.cloud/aws/iam";
 import * as Lambda from "@distilled.cloud/aws/lambda";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { State } from "alchemy/State";
+import { zipCode } from "alchemy/Util/zip";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
 import { aliasFunction, AliasFunction } from "./fixtures/alias-handler.ts";
+import CorsFunctionLive, { allowedOrigin, CorsFunction } from "./fixtures/cors-handler.ts";
 import { TestFunction, TestFunctionLive } from "./handler.ts";
 import StreamingFunctionLive, { StreamingFunction } from "./streaming-handler.ts";
 
 const asyncHandlerPath = fileURLToPath(new URL("./async-handler.ts", import.meta.url));
 const namedHandlerPath = fileURLToPath(new URL("./named-handler.ts", import.meta.url));
+const nodeVersionHandlerPath = fileURLToPath(
+  new URL("./fixtures/node-version-handler.ts", import.meta.url),
+);
 const timeoutHandlerPath = fileURLToPath(new URL("./timeout-handler.ts", import.meta.url));
 const externalPackageHandlerPath = fileURLToPath(
   new URL("./external-package-handler.ts", import.meta.url),
@@ -195,6 +202,50 @@ test.provider(
   {
     tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "live"],
     timeout: 120_000,
+  },
+);
+
+test.provider(
+  "runs on nodejs26.x and switches runtime in place",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deploy = (runtime: "nodejs24.x" | "nodejs26.x") =>
+        stack.deploy(
+          AWS.Lambda.Function("NodeVersionFn", {
+            main: nodeVersionHandlerPath,
+            functionUrl: false,
+            runtime,
+          }),
+        );
+      const nodeVersion = Effect.fn(function* (functionName: string) {
+        const response = yield* Lambda.invoke({ FunctionName: functionName, Payload: "{}" });
+        expect(response.FunctionError).toBeUndefined();
+        const payload = response.Payload
+          ? yield* response.Payload.pipe(Stream.decodeText(), Stream.mkString)
+          : "";
+        return (JSON.parse(payload) as { version: string }).version;
+      });
+
+      const node26 = yield* deploy("nodejs26.x");
+      const created = yield* Lambda.getFunctionConfiguration({ FunctionName: node26.functionName });
+      expect(created.Runtime).toBe("nodejs26.x");
+      expect(yield* nodeVersion(node26.functionName)).toMatch(/^v26\./);
+
+      const node24 = yield* deploy("nodejs24.x");
+      expect(node24.functionName).toBe(node26.functionName);
+      const updated = yield* Lambda.getFunctionConfiguration({ FunctionName: node24.functionName });
+      expect(updated.Runtime).toBe("nodejs24.x");
+      expect(yield* nodeVersion(node24.functionName)).toMatch(/^v24\./);
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(node24.functionName);
+      yield* assertRoleDeleted(node24.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  {
+    tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "live"],
+    timeout: 180_000,
   },
 );
 
@@ -395,6 +446,59 @@ test.provider(
       expect(yield* describeGroup).toBeUndefined();
     }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
   { tags: ["provider:aws", "provider:aws:lambda", "provider:aws:logs", "live"], timeout: 180_000 },
+);
+
+test.provider(
+  "sets and updates the execution role's permissions boundary",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const boundaryDocument = (action: string) => ({
+        Version: "2012-10-17" as const,
+        Statement: [{ Effect: "Allow" as const, Action: [action], Resource: ["*"] }],
+      });
+
+      const deploy = (boundary: "first" | "second") =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const first = yield* AWS.IAM.Policy("BoundaryFirst", {
+              policyDocument: boundaryDocument("logs:*"),
+            });
+            const second = yield* AWS.IAM.Policy("BoundarySecond", {
+              policyDocument: boundaryDocument("logs:*"),
+            });
+            const fn = yield* AWS.Lambda.Function("BoundaryFn", {
+              main: timeoutHandlerPath,
+              handler: "handler",
+              isExternal: true,
+              functionUrl: false,
+              permissionsBoundary: (boundary === "first" ? first : second).policyArn,
+            });
+            return {
+              roleName: fn.roleName,
+              first: first.policyArn,
+              second: second.policyArn,
+            };
+          }),
+        );
+
+      const boundaryOf = (roleName: string) =>
+        iam
+          .getRole({ RoleName: roleName })
+          .pipe(Effect.map((role) => role.Role.PermissionsBoundary?.PermissionsBoundaryArn));
+
+      const created = yield* deploy("first");
+      expect(yield* boundaryOf(created.roleName)).toBe(created.first);
+
+      const updated = yield* deploy("second");
+      expect(updated.roleName).toBe(created.roleName);
+      expect(yield* boundaryOf(updated.roleName)).toBe(updated.second);
+
+      yield* stack.destroy();
+      yield* assertRoleDeleted(created.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags: ["provider:aws", "provider:aws:lambda", "provider:aws:iam", "live"], timeout: 180_000 },
 );
 
 // Roles deployed by older Alchemy versions have no guard; the next deploy
@@ -744,6 +848,131 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 240_000 },
 );
 
+// #2659: `read` must observe every setting reconcile converges — environment,
+// tracing, code, URL auth/CORS, log retention, execution-role policies — or
+// an out-of-band change reads as `unchanged` and drift never repairs it.
+test.provider(
+  "drift detects and repairs out-of-band configuration, code, URL and role changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const fn = yield* stack.deploy(
+        AWS.Lambda.Function("DriftConfigFn", {
+          main: timeoutHandlerPath,
+          handler: "handler",
+          isExternal: true,
+          functionUrl: { authType: "NONE" },
+          env: { DRIFT_MARKER: "declared" },
+          logging: { retention: "1 week" },
+        }),
+      );
+      const target = { name: stack.name, stage: stack.stage };
+      const detect = Drift.detect(target).pipe(
+        Effect.map((result) => result.resources.DriftConfigFn),
+        Effect.provide(stack.state),
+      );
+      expect((yield* detect)?.action).toBe("unchanged");
+      const deployed = yield* Lambda.getFunctionConfiguration({ FunctionName: fn.functionName });
+
+      const settled = Lambda.getFunctionConfiguration({ FunctionName: fn.functionName }).pipe(
+        Effect.repeat({
+          until: (config) => config.LastUpdateStatus === "Successful",
+          schedule: Schedule.spaced("1 second"),
+          times: 30,
+        }),
+      );
+      yield* Lambda.updateFunctionConfiguration({
+        FunctionName: fn.functionName,
+        Environment: {
+          Variables: {
+            ...deployed.Environment?.Variables,
+            DRIFT_MARKER: Redacted.make("out-of-band"),
+          },
+        },
+        TracingConfig: { Mode: "Active" },
+      }).pipe(
+        Effect.retry({
+          while: (e) => e._tag === "ResourceConflictException",
+          schedule: Schedule.exponential(500),
+          times: 8,
+        }),
+      );
+      yield* settled;
+      yield* Lambda.updateFunctionCode({
+        FunctionName: fn.functionName,
+        ZipFile: Redacted.make(yield* zipCode("export const handler = async () => 'replaced';")),
+      }).pipe(
+        Effect.retry({
+          while: (e) => e._tag === "ResourceConflictException",
+          schedule: Schedule.exponential(500),
+          times: 8,
+        }),
+      );
+      yield* settled;
+      yield* Lambda.updateFunctionUrlConfig({
+        FunctionName: fn.functionName,
+        AuthType: "AWS_IAM",
+        Cors: { AllowOrigins: ["https://example.com"] },
+      }).pipe(
+        Effect.retry({
+          while: (e) => e._tag === "ResourceConflictException",
+          schedule: Schedule.exponential(500),
+          times: 8,
+        }),
+      );
+      yield* Logs.putRetentionPolicy({
+        logGroupName: `/aws/lambda/${fn.functionName}`,
+        retentionInDays: 30,
+      });
+      yield* iam.detachRolePolicy({
+        RoleName: fn.roleName,
+        PolicyArn: "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+      });
+
+      const drifted = yield* detect.pipe(
+        Effect.repeat({
+          until: (result) =>
+            result?.attr?.tracing === "Active" &&
+            result.attr.codeSha256 !== deployed.CodeSha256 &&
+            result.attr.functionUrlConfig?.authType === "AWS_IAM" &&
+            result.attr.logRetentionInDays === 30 &&
+            result.attr.executionRole?.managedPolicyArns.length === 0,
+          schedule: Schedule.spaced("2 seconds"),
+          times: 15,
+        }),
+      );
+      expect(drifted?.action).toBe("drifted");
+      expect(drifted?.attr?.environment?.DRIFT_MARKER).toBeDefined();
+      expect(drifted?.attr?.functionUrlConfig?.cors?.AllowOrigins).toEqual(["https://example.com"]);
+
+      const repaired = yield* Drift.repair(target).pipe(Effect.provide(stack.state));
+      expect(repaired.resources.DriftConfigFn?.action).toBe("repaired");
+      expect((yield* detect)?.action).toBe("unchanged");
+
+      const config = yield* Lambda.getFunctionConfiguration({ FunctionName: fn.functionName });
+      const marker = config.Environment?.Variables?.DRIFT_MARKER;
+      expect(marker?.pipe(Redacted.value)).toBe("declared");
+      expect(config.TracingConfig?.Mode).toBe("PassThrough");
+      expect(config.CodeSha256).toBe(deployed.CodeSha256);
+      const url = yield* Lambda.getFunctionUrlConfig({ FunctionName: fn.functionName });
+      expect(url.AuthType).toBe("NONE");
+      expect(url.Cors?.AllowOrigins ?? []).toEqual([]);
+      const groups = yield* Logs.describeLogGroups({
+        logGroupNamePrefix: `/aws/lambda/${fn.functionName}`,
+      });
+      expect(groups.logGroups?.[0]?.retentionInDays).toBe(7);
+      const attached = yield* iam.listAttachedRolePolicies({ RoleName: fn.roleName });
+      expect(attached.AttachedPolicies?.map((policy) => policy.PolicyArn)).toContain(
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+      );
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(fn.functionName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 300_000 },
+);
+
 // #1536: drift recreates a deleted function without its bindings, then
 // attaches them — the environment and IAM statements come back.
 test.provider(
@@ -787,7 +1016,7 @@ test.provider(
 
       const config = yield* Lambda.getFunctionConfiguration({ FunctionName: fn.functionName });
       const marker = config.Environment?.Variables?.DRIFT_MARKER;
-      expect(Redacted.isRedacted(marker) ? Redacted.value(marker) : marker).toBe("bound");
+      expect(marker?.pipe(Redacted.value)).toBe("bound");
       const policies = yield* iam.listRolePolicies({ RoleName: fn.roleName });
       const documents = yield* Effect.all(
         policies.PolicyNames.map((PolicyName) =>
@@ -834,6 +1063,68 @@ test.provider(
 
       yield* stack.destroy();
       yield* assertFunctionDeleted(deployed.functionName);
+    }).pipe(
+      Effect.tap(() => stack.destroy()),
+      Effect.onError(() => stack.destroy().pipe(Effect.ignore)),
+    ),
+  { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 180_000 },
+);
+
+// `HttpRouter.cors` answers the preflight itself, and adds its headers to
+// every other response through a pre-response handler, which only a request
+// root runs (#4079).
+test.provider(
+  "HttpRouter.cors adds its headers to GET, POST, 404 and 500 Function URL responses",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { functionName, functionUrl } = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* CorsFunction;
+        }).pipe(Effect.provide(CorsFunctionLive)),
+      );
+      const base = functionUrl!.replace(/\/$/, "");
+
+      // Send `request` from the allowed origin, retrying until the fresh
+      // Function URL serves `status`.
+      const send = (request: HttpClientRequest.HttpClientRequest, status: number) =>
+        HttpClient.execute(request.pipe(HttpClientRequest.setHeader("origin", allowedOrigin))).pipe(
+          Effect.flatMap((response) =>
+            response.status === status
+              ? Effect.succeed(response)
+              : Effect.fail(new Error(`Expected ${status}, got ${response.status}`)),
+          ),
+          Effect.retry({
+            schedule: Schedule.max([Schedule.exponential(500), Schedule.recurs(10)]),
+          }),
+        );
+
+      const preflight = yield* send(
+        HttpClientRequest.make("OPTIONS")(`${base}/echo`).pipe(
+          HttpClientRequest.setHeader("access-control-request-method", "POST"),
+        ),
+        204,
+      );
+      expect(preflight.headers["access-control-allow-origin"]).toBe(allowedOrigin);
+
+      const get = yield* send(HttpClientRequest.get(`${base}/hello`), 200);
+      expect(yield* get.text).toBe("hello");
+      const post = yield* send(
+        HttpClientRequest.post(`${base}/echo`).pipe(HttpClientRequest.bodyText("ping")),
+        200,
+      );
+      expect(yield* post.json).toEqual({ body: "ping" });
+      const missing = yield* send(HttpClientRequest.get(`${base}/missing`), 404);
+      const failed = yield* send(HttpClientRequest.get(`${base}/boom`), 500);
+
+      for (const response of [get, post, missing, failed]) {
+        expect(response.headers["access-control-allow-origin"]).toBe(allowedOrigin);
+        expect(response.headers["access-control-allow-credentials"]).toBe("true");
+      }
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(functionName);
     }).pipe(
       Effect.tap(() => stack.destroy()),
       Effect.onError(() => stack.destroy().pipe(Effect.ignore)),
@@ -1113,7 +1404,7 @@ const assertFunctionReady = Effect.fn(function* (functionName: string, marker: s
   expect(Configuration?.State).toBe("Active");
   expect(Configuration?.LastUpdateStatus).toBe("Successful");
   const observed = Configuration?.Environment?.Variables?.READINESS_MARKER;
-  expect(Redacted.isRedacted(observed) ? Redacted.value(observed) : observed).toBe(marker);
+  expect(observed?.pipe(Redacted.value)).toBe(marker);
 
   expect(yield* invokeHttpFunction(functionName, "/readiness")).toBe(marker);
 });
@@ -1266,6 +1557,74 @@ test.provider(
       yield* restore;
       yield* stack.destroy();
       yield* assertRoleDeleted(original.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  {
+    tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "live"],
+    timeout: 180_000,
+  },
+);
+
+// A cycle precreates before its peers reconcile, but a name from a resource
+// outside the cycle resolves first, so precreate names the function with it.
+test.provider(
+  "a cyclic function precreates a name from a resource outside its cycle",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { fn, queueName } = yield* stack.deploy(
+        Effect.gen(function* () {
+          const queue = yield* AWS.SQS.Queue("NamingQueue");
+          const fn = yield* AWS.Lambda.Function("CyclicNamed", {
+            main: asyncHandlerPath,
+            functionName: queue.queueName.pipe(Output.map((name) => `${name.slice(-56)}-named`)),
+            functionUrl: false,
+          });
+          yield* fn.bind`Self`({ env: { SELF_NAME: fn.functionName } });
+          return { fn, queueName: queue.queueName };
+        }),
+      );
+      expect(fn.functionName).toBe(`${queueName.slice(-56)}-named`);
+      const live = yield* Lambda.getFunction({ FunctionName: fn.functionName });
+      const selfName = live.Configuration?.Environment?.Variables?.SELF_NAME;
+      expect(selfName?.pipe(Redacted.value)).toBe(fn.functionName);
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(fn.functionName);
+      yield* assertRoleDeleted(fn.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  {
+    tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "provider:aws:sqs", "live"],
+    timeout: 180_000,
+  },
+);
+
+// A name derived from a peer in the function's own cycle is still unresolved
+// when the function precreates, so precreate refuses to guess one.
+test.provider(
+  "a cyclic function refuses a name derived from a peer in its cycle",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const error = yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            const peer = yield* AWS.Lambda.Function("NamingPeer", {
+              main: asyncHandlerPath,
+              functionUrl: false,
+            });
+            const fn = yield* AWS.Lambda.Function("PeerNamed", {
+              main: asyncHandlerPath,
+              functionName: peer.functionName.pipe(
+                Output.map((name) => `${name.slice(-56)}-named`),
+              ),
+              functionUrl: false,
+            });
+            yield* peer.bind`Named`({ env: { NAMED: fn.functionName } });
+            return fn;
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "UnresolvedIdentity", logicalId: "PeerNamed" });
+      yield* stack.destroy();
     }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
   {
     tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "live"],

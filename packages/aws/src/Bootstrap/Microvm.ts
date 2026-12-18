@@ -1,9 +1,12 @@
+import { RuntimeConfigProviderLive } from "alchemy/Runtime";
 import {
   entrypointLayer,
   resolveProgram,
   runProcess,
   stackConstant,
 } from "alchemy/Runtime/Bootstrap";
+import { DebugLogLevel } from "alchemy/Util/Env";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 /**
  * Process bootstrap core for `AWS.Lambda.MicrovmImage` images. The runtime
  * (`bun` | `node`) is chosen at deploy time, and each is an optional peer,
@@ -16,7 +19,6 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-import { MinimumLogLevel } from "effect/References";
 
 export interface MicrovmBootstrapOptions {
   /** Port to serve on when the VM does not inject `PORT`. */
@@ -40,25 +42,28 @@ export const bootstrapMicrovm = (
 ): Promise<void> => {
   // The HTTP server listens on `PORT`; default it to the image's port when
   // the VM does not inject one.
-  process.env.PORT ??= String(options.port);
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: sets the environment the program's ConfigProvider reads
+  const port = (process.env.PORT ??= String(options.port));
 
   const platform = Layer.mergeAll(
     runtime.services,
     FetchHttpClient.layer,
+    SecureRandom.layerWebCrypto,
     Logger.layer([Logger.consolePretty()]),
   );
 
-  const program = resolveProgram("default", { telemetry: true }).pipe(
+  const program = resolveProgram("default").pipe(
     Effect.provide(
       entrypointLayer(entrypoint).pipe(
         Layer.provideMerge(stackConstant(options.stack.name, options.stack.stage)),
         Layer.provideMerge(runtime.httpServer),
         Layer.provideMerge(platform),
-        Layer.provideMerge(Layer.succeed(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info")),
+        Layer.provideMerge(RuntimeConfigProviderLive),
+        Layer.provideMerge(DebugLogLevel),
       ),
     ),
     Effect.scoped,
   );
 
-  return runProcess(`MicroVM (port ${process.env.PORT})`, program);
+  return runProcess(`MicroVM (port ${port})`, program);
 };

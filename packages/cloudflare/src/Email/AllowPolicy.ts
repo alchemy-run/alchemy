@@ -1,4 +1,4 @@
-import * as emailSecurity from "@distilled.cloud/cloudflare/email-security";
+import * as emailSecurity from "@distilled.cloud/cloudflare/unstable/email_security";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -158,7 +158,7 @@ export const AllowPolicyProvider = () =>
 
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* emailSecurity.listSettingAllowPolicies.pages({ accountId }).pipe(
+      return yield* emailSecurity.listAllowPolicies.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -213,7 +213,7 @@ export const AllowPolicyProvider = () =>
 
       // 2. Ensure — create when missing.
       if (!observed) {
-        const created = yield* emailSecurity.createSettingAllowPolicy({
+        const created = yield* emailSecurity.createAllowPolicy({
           accountId,
           ...desired,
         });
@@ -235,7 +235,7 @@ export const AllowPolicyProvider = () =>
         return toAttributes(observed, accountId);
       }
 
-      const patched = yield* emailSecurity.patchSettingAllowPolicy({
+      const patched = yield* emailSecurity.editAllowPolicy({
         accountId,
         policyId: observed.id,
         ...desired,
@@ -245,7 +245,7 @@ export const AllowPolicyProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       yield* emailSecurity
-        .deleteSettingAllowPolicy({
+        .deleteAllowPolicy({
           accountId: output.accountId,
           policyId: output.policyId,
         })
@@ -253,16 +253,16 @@ export const AllowPolicyProvider = () =>
     }),
   });
 
-type ObservedAllowPolicy = emailSecurity.GetSettingAllowPolicyResponse;
+type ObservedAllowPolicy = emailSecurity.GetAllowPolicyResponse;
 
 /**
  * Read an allow policy by id, mapping "gone" (`AllowPolicyNotFound`,
  * HTTP 404) to `undefined`.
  */
 const getPolicy = (accountId: string, policyId: string) =>
-  emailSecurity.getSettingAllowPolicy({ accountId, policyId }).pipe(
+  emailSecurity.getAllowPolicy({ accountId, policyId }).pipe(
     Effect.map((policy): ObservedAllowPolicy | undefined => policy),
-    Effect.catchTag("AllowPolicyNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("AllowPolicyNotFound", () => Effect.undefined),
   );
 
 /**
@@ -271,7 +271,7 @@ const getPolicy = (accountId: string, policyId: string) =>
  * oldest match for determinism.
  */
 const findByPattern = (accountId: string, pattern: string) =>
-  emailSecurity.listSettingAllowPolicies.items({ accountId, pattern }).pipe(
+  emailSecurity.listAllowPolicies.items({ accountId, pattern }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk)
@@ -295,8 +295,8 @@ const withDefaults = (news: AllowPolicyProps) => ({
 const toAttributes = (
   policy:
     | ObservedAllowPolicy
-    | emailSecurity.CreateSettingAllowPolicyResponse
-    | emailSecurity.PatchSettingAllowPolicyResponse,
+    | emailSecurity.CreateAllowPolicyResponse
+    | emailSecurity.EditAllowPolicyResponse,
   accountId: string,
 ): AllowPolicyAttributes => ({
   policyId: policy.id,

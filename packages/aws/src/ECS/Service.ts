@@ -3,27 +3,27 @@ import * as ecs from "@distilled.cloud/aws/ecs";
 import * as elbv2 from "@distilled.cloud/aws/elastic-load-balancing-v2";
 import * as iam from "@distilled.cloud/aws/iam";
 import type { Region } from "@distilled.cloud/aws/Region";
-import * as route53 from "@distilled.cloud/aws/route-53";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved, stripExportEffects } from "alchemy/Diff";
 import type { DnsConfig } from "alchemy/DNS/Adapter";
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
-import { Resource } from "alchemy/Resource";
-import type { HostRuntimeContext, ServerHost } from "alchemy/Runtime/Process";
+import { type LookupMethod, Resource } from "alchemy/Resource";
+import type { HostRuntimeContext } from "alchemy/Runtime/Process";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags, diffTags } from "alchemy/Tags";
 import { toMillis, toWireSeconds } from "alchemy/Util/Duration";
 import * as Data from "effect/Data";
+import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { HttpClient } from "effect/http/HttpClient";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { Certificate } from "../ACM/Certificate.ts";
 import { ScalableTarget } from "../ApplicationAutoScaling/ScalableTarget.ts";
 import { ScalingPolicy } from "../ApplicationAutoScaling/ScalingPolicy.ts";
 import { Service as CloudMapService } from "../CloudMap/Service.ts";
@@ -37,12 +37,11 @@ import {
 import type { SubnetId } from "../EC2/Subnet.ts";
 import type { VpcId } from "../EC2/Vpc.ts";
 import {
-  makeBunBootstrap,
   makeImageSource,
   type BundledImageSource,
   type DockerfileImageSource,
+  type EcrRegistryImageSource,
   type ImageSourceLike,
-  type RegistryImageSource,
 } from "../ECR/ImageSource.ts";
 import type { ListenerAction, ListenerRuleCondition } from "../ELBv2/common.ts";
 import { Listener } from "../ELBv2/Listener.ts";
@@ -50,7 +49,9 @@ import { ListenerRule } from "../ELBv2/ListenerRule.ts";
 import { LoadBalancer } from "../ELBv2/LoadBalancer.ts";
 import { TargetGroup, type TargetGroupArn } from "../ELBv2/TargetGroup.ts";
 import { AWSEnvironment, type AccountID } from "../Environment.ts";
+import { plainJson } from "../internal/Observe.ts";
 import { syncLogGroupRetention, type LogRetentionConfig } from "../Logs/LogRetention.ts";
+import { type Partition } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 import { findPublicHostedZoneId } from "../Route53/HostedZoneLookup.ts";
@@ -72,7 +73,8 @@ import {
 } from "./Task.ts";
 
 export type ServiceName = string;
-export type ServiceArn = `arn:aws:ecs:${RegionID}:${AccountID}:service/${string}/${ServiceName}`;
+export type ServiceArn =
+  `arn:${Partition}:ecs:${RegionID}:${AccountID}:service/${string}/${ServiceName}`;
 
 export const isService = (value: any): value is Service =>
   typeof value === "object" &&
@@ -682,6 +684,15 @@ export interface ServicePropsBase extends PlatformProps {
   deploymentStabilizationTimeout?: Duration.Input;
 
   /**
+   * Wait for the ECS deployment to reach `COMPLETED` (and target health to
+   * converge) before create and update return. Set `false` to return as soon
+   * as ECS accepts the create or update; the rollout continues on its own.
+   * Deletes still wait for the service to drain.
+   * @default true
+   */
+  waitForStableDeployment?: boolean;
+
+  /**
    * Deployment controller (`ECS`, `CODE_DEPLOY`, `EXTERNAL`). The controller
    * type is immutable — changing it replaces the service.
    */
@@ -804,7 +815,10 @@ export interface ImageOwningServicePropsBase
    * env-var name → SSM Parameter Store parameter ARN or Secrets Manager
    * secret ARN. Wired as container `secrets` (`valueFrom`), with the
    * execution role granted `ssm:GetParameters` /
-   * `secretsmanager:GetSecretValue` on exactly the referenced ARNs.
+   * `secretsmanager:GetSecretValue` on exactly the referenced ARNs. A
+   * secret ARN may name a JSON key or pin a version
+   * (`arn:…:secret:name-AbCdEf:::versionId`): a new version is a new task
+   * definition, so tasks restart with it.
    */
   secrets?: Record<string, string>;
 
@@ -829,8 +843,8 @@ export interface BundledServiceProps extends ImageOwningServicePropsBase, Bundle
 /** Build the user's own Dockerfile into the service's image. */
 export interface DockerfileServiceProps
   extends ImageOwningServicePropsBase, DockerfileImageSource {}
-/** Run a pre-built registry image, mirrored into ECR. */
-export interface ImageServiceProps extends ImageOwningServicePropsBase, RegistryImageSource {}
+/** Run a pre-built registry image, mirrored into ECR unless `mirror: false`. */
+export interface ImageServiceProps extends ImageOwningServicePropsBase, EcrRegistryImageSource {}
 
 /**
  * Service props — either reference an existing task definition (`task:`) or
@@ -910,6 +924,13 @@ export interface Service extends Resource<
      */
     ingressKind?: "owned" | "shared";
 
+    /**
+     * Desired count, networking, load balancers, service registries, the
+     * declared deployment/placement/execute-command settings and the tags,
+     * as observed. Lets `alchemy drift` detect out-of-band changes.
+     */
+    configuration?: ReturnType<typeof observeServiceConfiguration>;
+
     /** Family of the synthesized task definition (image-owning form only). */
     taskFamily?: string;
     /** Name of the primary container (image-owning form only). */
@@ -941,8 +962,20 @@ export interface Service extends Resource<
     };
   },
   TaskBindingContract,
-  Providers
+  Providers,
+  ServiceLookup
 > {}
+
+/**
+ * Props for {@link Service.lookup}: find a service this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface ServiceLookup {
+  /** The name or ARN of the cluster the service runs in. */
+  cluster: string;
+  /** The name of the existing service. */
+  serviceName: string;
+}
 
 export type ServiceServices = Credentials | Region | ServerHost | AWSEnvironment;
 
@@ -962,7 +995,8 @@ export interface ServiceRuntimeContext extends HostRuntimeContext {
  *
  * The service's image comes from one of four sources:
  *
- * - `image` — run a pre-built registry image, mirrored into ECR.
+ * - `image` — run a pre-built registry image, mirrored into ECR unless
+ *   `mirror: false`.
  * - `context` — build your own Dockerfile.
  * - `main` — bundle an inline Effect program (servers return `{ fetch }`).
  * - `task:` — deploy an existing `AWS.ECS.Task`'s definition; the Service
@@ -1017,6 +1051,39 @@ export interface ServiceRuntimeContext extends HostRuntimeContext {
  *     };
  *   }).pipe(Effect.provide(AWS.DynamoDB.PutItemHttp)),
  * );
+ * ```
+ *
+ * ### Caching Build Layers
+ * Builds reuse the local BuildKit cache of the machine they run on, and
+ * nothing but the image is pushed. A builder that has never built the image,
+ * such as a fresh CI runner, reruns every step. Set `build.cache: true` to keep
+ * every stage's layers at the image repository's `:buildcache` tag, so fresh
+ * builders skip unchanged steps. For another backend, pass BuildKit's own
+ * `--cache-from` / `--cache-to` values as `from` and `to`.
+ *
+ * **Example:** Cache layers in the image repository
+ * ```typescript
+ * const api = yield* AWS.ECS.Service("Api", {
+ *   cluster,
+ *   context: "./api",
+ *   port: 8080,
+ *   build: { cache: true },
+ * });
+ * ```
+ *
+ * **Example:** Cache layers in GitHub Actions
+ * ```typescript
+ * const api = yield* AWS.ECS.Service("Api", {
+ *   cluster,
+ *   context: "./api",
+ *   port: 8080,
+ *   build: {
+ *     cache: {
+ *       from: ["type=gha,scope=api"],
+ *       to: ["type=gha,scope=api,mode=max"],
+ *     },
+ *   },
+ * });
  * ```
  *
  * ### Bundling & Tree-shaking
@@ -1326,32 +1393,117 @@ export interface ServiceRuntimeContext extends HostRuntimeContext {
  * });
  * ```
  *
+ * ### Looking up an existing service
+ * `Service.lookup` references a service Alchemy doesn't manage (created in the
+ * console or by another stack), found by `cluster` and `serviceName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing service
+ * ```typescript
+ * const web = AWS.ECS.Service.lookup({ cluster: "shared", serviceName: "web" });
+ * const serviceArn = web.serviceArn;
+ * ```
+ *
  * @resource
  */
-export const Service: Platform<Service, ServiceServices, ServiceShape, ServiceRuntimeContext> =
-  Platform("AWS.ECS.Service", {
-    createRuntimeContext: createContainerRuntimeContext("AWS.ECS.Service") as (
-      id: string,
-    ) => ServiceRuntimeContext,
-    // Compose the managed load balancer (owned ALB/listeners or shared-listener
-    // rules + target groups) as REAL namespaced child resources before the core
-    // service resource is declared.
-    transformProps: (id, props) => transformServiceProps(id, props),
-    // Autoscaling references the service's own Output attributes (cluster/name/
-    // target-group ARNs), so it composes AFTER the resource exists.
-    onCreate: (resource, props) =>
-      // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- Platform onCreate hook type is Effect<void, never, any>; failures still propagate at runtime
-      composeServiceScaling(
-        resource as Service,
-        props as ServiceProps,
-        // Typed failures (e.g. RequestCountScalingRequiresLoadBalancer)
-        // surface through the deploy like any resource-construction error.
-      ) as Effect.Effect<void, never, any>,
-  });
+export const Service: Platform<Service, ServiceServices, ServiceShape, ServiceRuntimeContext> &
+  LookupMethod<Service> = Platform("AWS.ECS.Service", {
+  createRuntimeContext: createContainerRuntimeContext("AWS.ECS.Service") as (
+    id: string,
+  ) => ServiceRuntimeContext,
+  // Compose the managed load balancer (owned ALB/listeners or shared-listener
+  // rules + target groups) as REAL namespaced child resources before the core
+  // service resource is declared.
+  transformProps: (id, props) => transformServiceProps(id, props),
+  // Autoscaling references the service's own Output attributes (cluster/name/
+  // target-group ARNs), so it composes AFTER the resource exists.
+  // Typed failures (e.g. RequestCountScalingRequiresLoadBalancer) surface
+  // through the deploy like any resource-construction error.
+  onCreate: (resource, props) => composeServiceScaling(resource as Service, props as ServiceProps),
+});
 
 /** The BYO task reference, when the props use the `task:` form. */
+/**
+ * The service settings reconcile converges, as observed on `service`.
+ * `read` and `reconcile` share it so a converged service reads unchanged.
+ * Settings whose prop is unset are left unchanged by `updateService`, so
+ * they are only observed when declared; the desired count is not observed
+ * while autoscaling owns it.
+ */
+const observeServiceConfiguration = (
+  service: ecs.Service,
+  props: ServiceProps | undefined,
+  tags: Record<string, string>,
+) => {
+  const declared = <V>(key: keyof ServiceProps, value: V) =>
+    props?.[key] === undefined ? undefined : value;
+  const vpc = service.networkConfiguration?.awsvpcConfiguration;
+  return plainJson({
+    desiredCount: props?.scaling === undefined ? service.desiredCount : undefined,
+    networkConfiguration: vpc && {
+      subnets: [...(vpc.subnets ?? [])].sort(),
+      securityGroups: [...(vpc.securityGroups ?? [])].sort(),
+      assignPublicIp: vpc.assignPublicIp,
+    },
+    loadBalancers: service.loadBalancers?.length
+      ? [...service.loadBalancers].sort((a, b) =>
+          JSON.stringify(a).localeCompare(JSON.stringify(b)),
+        )
+      : undefined,
+    serviceRegistries: service.serviceRegistries?.length ? service.serviceRegistries : undefined,
+    platformVersion: declared("platformVersion", service.platformVersion),
+    deploymentConfiguration: declared("deploymentConfiguration", service.deploymentConfiguration),
+    healthCheckGracePeriodSeconds: declared(
+      "healthCheckGracePeriod",
+      service.healthCheckGracePeriodSeconds,
+    ),
+    capacityProviderStrategy: declared(
+      "capacityProviderStrategy",
+      service.capacityProviderStrategy,
+    ),
+    placementConstraints: declared("placementConstraints", service.placementConstraints),
+    placementStrategy: declared("placementStrategy", service.placementStrategy),
+    enableExecuteCommand: declared("enableExecuteCommand", service.enableExecuteCommand),
+    propagateTags: declared("propagateTags", service.propagateTags),
+    availabilityZoneRebalancing: declared(
+      "availabilityZoneRebalancing",
+      service.availabilityZoneRebalancing,
+    ),
+    tags,
+  });
+};
+
+const ecsTagRecord = (tags: ecs.Tag[] | undefined): Record<string, string> =>
+  Object.fromEntries(
+    (tags ?? []).flatMap((t) =>
+      typeof t.key === "string" && typeof t.value === "string" ? [[t.key, t.value]] : [],
+    ),
+  );
+
 const taskRefOf = (props: ServiceProps | undefined) =>
   props !== undefined && "task" in props ? props.task : undefined;
+
+/**
+ * The names of what a service creates for its own task definition: its
+ * family, roles, image repository and log group. Derived from the logical id,
+ * so a service whose deploy failed before its attributes were saved can still
+ * find, and delete, them.
+ */
+const ownedTaskNames = Effect.fn(function* (id: string) {
+  return {
+    taskFamily: yield* createPhysicalName({ id: `${id}-task`, maxLength: 255, lowercase: true }),
+    taskRoleName: yield* createPhysicalName({ id: `${id}-task-role`, maxLength: 64 }),
+    executionRoleName: yield* createPhysicalName({ id: `${id}-execution-role`, maxLength: 64 }),
+    repositoryName: yield* createPhysicalName({
+      id: `${id}-repo`,
+      // ECS caps an image reference at 255 characters: the registry host,
+      // this name and a 64-character tag must all fit.
+      maxLength: 128,
+      lowercase: true,
+    }),
+    logGroupName: yield* createPhysicalName({ id: `${id}-logs`, maxLength: 512, lowercase: true }),
+  };
+});
 
 // ───────────────────────────────────────────────────────────────────────────
 // Managed load balancer — composition (the StaticSite pattern)
@@ -1477,7 +1629,7 @@ interface ManagedSgPort {
  */
 const managedSgIngress = (
   staticPorts: ManagedSgPort[],
-  dynamicPort: number | unknown | undefined,
+  dynamicPort: unknown,
 ): SecurityGroupRuleData[] => {
   const rulesOf = (entries: ManagedSgPort[]): SecurityGroupRuleData[] => {
     const seen = new Set<string>();
@@ -1580,10 +1732,7 @@ const composeServiceRegistry = (id: string, props: ServiceProps) =>
  * namespace and rewrite the props to reference their outputs (the internal
  * `ingress` prop and `serviceRegistries`). A no-op at runtime.
  */
-const transformServiceProps = (
-  id: string,
-  props: ServiceProps,
-): Effect.Effect<ServiceProps, unknown, any> =>
+const transformServiceProps = (id: string, props: ServiceProps) =>
   Effect.gen(function* () {
     // Composition is a plan/deploy concern — never runs inside bundles.
     if (globalThis.__ALCHEMY_RUNTIME__) {
@@ -2054,6 +2203,13 @@ const composeManagedIngress = (
             ],
           };
 
+    // ECS registers a service only with a target group a load balancer
+    // already forwards to, so record every listener and rule that forwards
+    // to each group; the service receives the group's ARN once they exist.
+    const attachments = new Map<string, Output.Output<string>[]>();
+    const attach = (tgKey: string, arn: Output.Output<string>) =>
+      attachments.set(tgKey, [...(attachments.get(tgKey) ?? []), arn]);
+
     // ── owned ALB + listeners ───────────────────────────────────────────
     let alb: LoadBalancer | undefined;
     const ownedListeners = new Map<number, Listener>();
@@ -2101,23 +2257,31 @@ const composeManagedIngress = (
                   messageBody: "Not Found",
                 },
               ];
-        ownedListeners.set(
-          spec.port,
-          yield* Listener(`Listener-${spec.port}`, {
-            loadBalancerArn: alb.loadBalancerArn as any,
-            port: spec.port,
-            protocol: spec.protocol.toUpperCase() as
-              | "HTTP"
-              | "HTTPS"
-              | "TCP"
-              | "UDP"
-              | "TCP_UDP"
-              | "TLS",
-            certificateArn:
-              spec.protocol === "https" || spec.protocol === "tls" ? certificateArn : undefined,
-            defaultActions,
-          }),
-        );
+        const listener = yield* Listener(`Listener-${spec.port}`, {
+          loadBalancerArn: alb.loadBalancerArn as any,
+          port: spec.port,
+          protocol: spec.protocol.toUpperCase() as
+            | "HTTP"
+            | "HTTPS"
+            | "TCP"
+            | "UDP"
+            | "TCP_UDP"
+            | "TLS",
+          certificateArn:
+            spec.protocol === "https" || spec.protocol === "tls" ? certificateArn : undefined,
+          defaultActions,
+        });
+        ownedListeners.set(spec.port, listener);
+        const defaultTgKey = conditionless
+          ? conditionless.action.type === "forward"
+            ? conditionless.action.tgKey
+            : undefined
+          : trueLike
+            ? "default|"
+            : undefined;
+        if (defaultTgKey !== undefined) {
+          attach(defaultTgKey, listener.listenerArn);
+        }
       }
     }
 
@@ -2163,13 +2327,16 @@ const composeManagedIngress = (
           ? r.listen
           : config.listener!;
       const priority = r.rule.priority ?? deriveRulePriority(`${namespacePrefix}/${ruleId}`);
-      yield* ListenerRule(ruleId, {
+      const listenerRule = yield* ListenerRule(ruleId, {
         listenerArn: ruleListener.listenerArn as any,
         priority,
         conditions,
         actions: [actionToListenerAction(r.action)],
         tags: props.tags,
       });
+      if (r.action.type === "forward") {
+        attach(r.action.tgKey, listenerRule.ruleArn);
+      }
     }
 
     // ── primary listener (attrs + URL derivation) ───────────────────────
@@ -2205,7 +2372,10 @@ const composeManagedIngress = (
       securityGroupId: managedSg?.groupId as unknown as string | undefined,
       domain: domain?.name,
       targets: [...tgSpecs.values()].map((spec) => ({
-        targetGroupArn: targetGroups.get(spec.key)!.targetGroupArn as unknown as string,
+        targetGroupArn: Output.all(
+          targetGroups.get(spec.key)!.targetGroupArn,
+          ...(attachments.get(spec.key) ?? []),
+        ).pipe(Output.map(([arn]) => arn)) as unknown as string,
         containerPort: spec.forwardPort,
         container: spec.container,
       })),
@@ -2231,10 +2401,7 @@ const composeManagedIngress = (
  * because the scalable target's `resourceId` and the request-count metric's
  * `ResourceLabel` are derived from the service's own Output attributes.
  */
-const composeServiceScaling = (
-  service: Service,
-  props: ServiceProps | undefined,
-): Effect.Effect<void, unknown, any> =>
+const composeServiceScaling = (service: Service, props: ServiceProps | undefined) =>
   Effect.gen(function* () {
     // Composition is a plan/deploy concern — never runs inside bundles.
     if (globalThis.__ALCHEMY_RUNTIME__) {
@@ -2364,7 +2531,15 @@ const syncTaskSecretsPolicy = Effect.fn(function* ({
   }
   const serviceOf = (arn: string) => arn.split(":")[2];
   const ssmArns = secretArns.filter((arn) => serviceOf(arn) === "ssm");
-  const secretsManagerArns = secretArns.filter((arn) => serviceOf(arn) === "secretsmanager");
+  // A reference may carry `:json-key:version-stage:version-id`; the grant
+  // is on the secret itself.
+  const secretsManagerArns = [
+    ...new Set(
+      secretArns
+        .filter((arn) => serviceOf(arn) === "secretsmanager")
+        .map((arn) => arn.split(":").slice(0, 7).join(":")),
+    ),
+  ];
   yield* iam.putRolePolicy({
     RoleName: roleName,
     PolicyName: SECRETS_POLICY_NAME,
@@ -2453,7 +2628,7 @@ const observeServiceConvergence = (input: {
   mode: ServiceConvergenceMode;
 }): Effect.Effect<
   ServiceConvergenceSnapshot,
-  ecs.DescribeServicesError | elbv2.DescribeTargetHealthError,
+  ecs.DescribeServicesError | ecs.ListServiceDeploymentsError | elbv2.DescribeTargetHealthError,
   ServiceConvergenceDependencies
 > =>
   Effect.gen(function* () {
@@ -2462,7 +2637,7 @@ const observeServiceConvergence = (input: {
         cluster: input.clusterArn,
         services: [input.serviceName],
       })
-      .pipe(Effect.catchTag("ClusterNotFoundException", () => Effect.succeed(undefined)));
+      .pipe(Effect.catchTag("ClusterNotFoundException", () => Effect.undefined));
     const service = described?.services?.find(
       (candidate) => candidate.serviceName === input.serviceName && candidate.status !== "INACTIVE",
     );
@@ -2475,29 +2650,49 @@ const observeServiceConvergence = (input: {
       };
     }
 
-    const targetGroupArns = [
-      ...new Set(
-        (service.loadBalancers ?? []).flatMap((loadBalancer) =>
-          loadBalancer.targetGroupArn ? [loadBalancer.targetGroupArn] : [],
-        ),
-      ),
+    // A load balancer is one target "slot". With native blue/green, ECS
+    // alternates the tasks between the configured group and
+    // `advancedConfiguration.alternateTargetGroupArn` while DescribeServices
+    // keeps reporting the configured one, so a slot counts the targets of
+    // both groups — it converges wherever ECS put the tasks.
+    const targetGroupSlots = [
+      ...new Map(
+        (service.loadBalancers ?? []).flatMap((loadBalancer) => {
+          const arns = [
+            ...new Set(
+              [
+                loadBalancer.targetGroupArn,
+                loadBalancer.advancedConfiguration?.alternateTargetGroupArn,
+              ].filter((arn): arn is string => arn !== undefined && arn !== ""),
+            ),
+          ];
+          return arns.length > 0 ? [[arns.join("|"), arns] as const] : [];
+        }),
+      ).values(),
     ];
     const targetGroups = yield* Effect.forEach(
-      targetGroupArns,
-      (targetGroupArn) =>
-        elbv2.describeTargetHealth({ TargetGroupArn: targetGroupArn }).pipe(
-          Effect.map((health) => ({
-            missing: false,
-            states: (health.TargetHealthDescriptions ?? []).map(
-              (target) => target.TargetHealth?.State,
+      targetGroupSlots,
+      (arns) =>
+        Effect.forEach(arns, (targetGroupArn) =>
+          elbv2.describeTargetHealth({ TargetGroupArn: targetGroupArn }).pipe(
+            Effect.map((health) => ({
+              missing: false,
+              states: (health.TargetHealthDescriptions ?? []).map(
+                (target) => target.TargetHealth?.State,
+              ),
+            })),
+            Effect.catchTag("TargetGroupNotFoundException", () =>
+              Effect.succeed({
+                missing: true,
+                states: [] as (string | undefined)[],
+              }),
             ),
-          })),
-          Effect.catchTag("TargetGroupNotFoundException", () =>
-            Effect.succeed({
-              missing: true,
-              states: [] as (string | undefined)[],
-            }),
           ),
+        ).pipe(
+          Effect.map((groups) => ({
+            missing: groups.every((group) => group.missing),
+            states: groups.flatMap((group) => group.states),
+          })),
         ),
       { concurrency: 4 },
     );
@@ -2528,18 +2723,52 @@ const observeServiceConvergence = (input: {
     const deployments = service.deployments ?? [];
     const primary = deployments.find((deployment) => deployment.status === "PRIMARY");
     const deploymentController = service.deploymentController?.type ?? "ECS";
+    // DEFERRED early success completes the rollout while the source revision's tasks still drain (e.g. under task
+    // scale-in protection). DescribeServices keeps it IN_PROGRESS until they stop; its service deployment says SUCCESSFUL.
+    const deferredCleanup =
+      service.deploymentConfiguration?.earlySuccessCriteria?.enable === true &&
+      service.deploymentConfiguration.earlySuccessCriteria.sourceServiceRevisionCleanup ===
+        "DEFERRED";
+    const earlySucceeded =
+      deferredCleanup && primary !== undefined
+        ? yield* ecs
+            .listServiceDeployments({
+              cluster: input.clusterArn,
+              service: input.serviceName,
+              status: ["SUCCESSFUL"],
+              createdAt: {
+                after: DateTime.toDateUtc(
+                  DateTime.subtract(DateTime.makeUnsafe(primary.createdAt ?? 0), { minutes: 5 }),
+                ),
+              },
+            })
+            .pipe(
+              Effect.map(({ serviceDeployments }) =>
+                // The revision a service deployment targets has the id of its deployment, `ecs-svc/<id>`.
+                (serviceDeployments ?? []).some(
+                  (deployment) =>
+                    deployment.targetServiceRevisionArn?.split("/").pop() ===
+                    primary.id?.split("/").pop(),
+                ),
+              ),
+            )
+        : false;
     const countsConverged =
       service.schedulingStrategy === "DAEMON"
         ? pendingCount === 0
-        : runningCount === desiredCount && pendingCount === 0;
+        : deferredCleanup
+          ? (primary?.runningCount ?? 0) >= desiredCount
+          : runningCount === desiredCount && pendingCount === 0;
     const deploymentConverged =
-      deployments.length === 1 &&
+      (deferredCleanup || deployments.length === 1) &&
       primary !== undefined &&
       (input.expectedDeploymentId === undefined || primary.id === input.expectedDeploymentId) &&
       primary.taskDefinition === input.expectedTaskDefinitionArn &&
-      (deploymentController === "ECS"
-        ? primary.rolloutState === "COMPLETED"
-        : primary.rolloutState === undefined || primary.rolloutState === "COMPLETED");
+      (deferredCleanup
+        ? earlySucceeded
+        : deploymentController === "ECS"
+          ? primary.rolloutState === "COMPLETED"
+          : primary.rolloutState === undefined || primary.rolloutState === "COMPLETED");
     const targetsConverged = targetGroups.every(
       (targetGroup) =>
         !targetGroup.missing &&
@@ -2568,7 +2797,10 @@ const waitForServiceConvergence = (input: {
   timeout?: Duration.Input;
 }): Effect.Effect<
   ServiceConvergenceSnapshot,
-  ecs.DescribeServicesError | elbv2.DescribeTargetHealthError | ServiceDidNotStabilize,
+  | ecs.DescribeServicesError
+  | ecs.ListServiceDeploymentsError
+  | elbv2.DescribeTargetHealthError
+  | ServiceDidNotStabilize,
   ServiceConvergenceDependencies
 > => {
   const pollIntervalMillis = 5_000;
@@ -2637,7 +2869,6 @@ export const serviceImageInput = (props: ServiceProps) => {
     platform: taskImagePlatform(imageProps.runtimePlatform),
     port: imageProps.port,
     isExternal: imageProps.isExternal,
-    bootstrap: makeBunBootstrap(source.handler ?? "default"),
   };
 };
 
@@ -2733,7 +2964,7 @@ export const ServiceProvider = () =>
           .describeLoadBalancers({
             LoadBalancerArns: [ingress.loadBalancerArn],
           })
-          .pipe(Effect.catchTag("LoadBalancerNotFoundException", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("LoadBalancerNotFoundException", () => Effect.undefined));
         const dnsName = described?.LoadBalancers?.[0]?.DNSName;
         if (!dnsName) {
           return undefined;
@@ -2841,43 +3072,16 @@ export const ServiceProvider = () =>
         tags: Record<string, string>;
         session: { note: (message: string) => Effect.Effect<void> };
       }) {
-        const family =
-          output?.taskFamily ??
-          (yield* createPhysicalName({
-            id: `${id}-task`,
-            maxLength: 255,
-            lowercase: true,
-          }));
-        const taskRoleName =
-          output?.taskRoleName ??
-          (yield* createPhysicalName({
-            id: `${id}-task-role`,
-            maxLength: 64,
-          }));
-        const executionRoleName =
-          output?.executionRoleName ??
-          (yield* createPhysicalName({
-            id: `${id}-execution-role`,
-            maxLength: 64,
-          }));
+        const names = yield* ownedTaskNames(id);
+        const family = output?.taskFamily ?? names.taskFamily;
+        const taskRoleName = output?.taskRoleName ?? names.taskRoleName;
+        const executionRoleName = output?.executionRoleName ?? names.executionRoleName;
         const taskPolicyName = yield* createPhysicalName({
           id: `${id}-task-policy`,
           maxLength: 128,
         });
-        const repositoryName =
-          output?.repositoryName ??
-          (yield* createPhysicalName({
-            id: `${id}-repo`,
-            maxLength: 256,
-            lowercase: true,
-          }));
-        const logGroupName =
-          output?.logGroupName ??
-          (yield* createPhysicalName({
-            id: `${id}-logs`,
-            maxLength: 512,
-            lowercase: true,
-          }));
+        const repositoryName = output?.repositoryName ?? names.repositoryName;
+        const logGroupName = output?.logGroupName ?? names.logGroupName;
 
         const taskRoleArn =
           output?.taskRoleArn ?? (yield* createTaskRoleIfNotExists({ id, roleName: taskRoleName }));
@@ -2889,13 +3093,13 @@ export const ServiceProvider = () =>
         // already-attached ARNs; a `LimitExceededException` means the
         // policy was NOT attached, so it propagates and fails the deploy
         // rather than silently shipping a role with missing permissions.
-        yield* Effect.all(
-          (news.taskRoleManagedPolicyArns ?? []).map((policyArn) =>
+        yield* Effect.forEach(
+          news.taskRoleManagedPolicyArns ?? [],
+          (policyArn) =>
             iam.attachRolePolicy({
               RoleName: taskRoleName,
               PolicyArn: policyArn,
             }),
-          ),
           { concurrency: "unbounded" },
         );
 
@@ -3094,7 +3298,8 @@ export const ServiceProvider = () =>
 
       return {
         stables: ["serviceArn", "serviceName", "clusterArn"],
-        diff: Effect.fn(function* ({ id, olds, news, output }) {
+        diff: Effect.fn(function* ({ id, olds, news: desired, output }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return;
           // serviceName change → delete-first replace (name is the identity).
           if ((yield* toServiceName(id, olds ?? {})) !== (yield* toServiceName(id, news ?? {}))) {
@@ -3151,6 +3356,25 @@ export const ServiceProvider = () =>
             }
           }
         }),
+        lookup: Effect.fn(function* ({ cluster, serviceName }) {
+          const described = yield* ecs
+            .describeServices({ cluster, services: [serviceName], include: ["TAGS"] })
+            .pipe(Effect.catchTag("ClusterNotFoundException", () => Effect.undefined));
+          const service = described?.services?.[0];
+          if (!service?.serviceArn || service.status === "INACTIVE") return undefined;
+          return {
+            serviceArn: service.serviceArn as ServiceArn,
+            serviceName: service.serviceName!,
+            clusterArn: service.clusterArn as ClusterArn,
+            taskDefinitionArn: service.taskDefinition!,
+            status: service.status ?? "ACTIVE",
+            configuration: observeServiceConfiguration(
+              service,
+              undefined,
+              ecsTagRecord(service.tags),
+            ),
+          };
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const clusterArn = output?.clusterArn ?? clusterArnOf(olds?.cluster);
           if (clusterArn === undefined) {
@@ -3168,18 +3392,27 @@ export const ServiceProvider = () =>
               services: [serviceName],
               include: ["TAGS"],
             })
-            .pipe(Effect.catchTag("ClusterNotFoundException", () => Effect.succeed(undefined)));
+            .pipe(Effect.catchTag("ClusterNotFoundException", () => Effect.undefined));
           const service = described?.services?.[0];
           if (!service?.serviceArn) {
             return undefined;
           }
+          // A deploy that failed after creating the service (it never
+          // stabilized) saved no attributes: recover the names of the task
+          // infrastructure it created, so a delete removes them too.
+          const recovered =
+            output?.taskFamily === undefined && olds !== undefined && taskRefOf(olds) === undefined
+              ? yield* ownedTaskNames(id)
+              : {};
           return {
             ...output!,
+            ...recovered,
             serviceArn: service.serviceArn as ServiceArn,
             serviceName: service.serviceName!,
             clusterArn: service.clusterArn as ClusterArn,
             taskDefinitionArn: service.taskDefinition!,
             status: service.status ?? "ACTIVE",
+            configuration: observeServiceConfiguration(service, olds, ecsTagRecord(service.tags)),
           };
         }),
         list: () =>
@@ -3294,7 +3527,7 @@ export const ServiceProvider = () =>
               services: [serviceName],
               include: ["TAGS"],
             })
-            .pipe(Effect.catchTag("ClusterNotFoundException", () => Effect.succeed(undefined)));
+            .pipe(Effect.catchTag("ClusterNotFoundException", () => Effect.undefined));
           const observed = described?.services?.find(
             (s) =>
               s.serviceName === serviceName && s.status !== "INACTIVE" && s.status !== "DRAINING",
@@ -3329,38 +3562,51 @@ export const ServiceProvider = () =>
           };
 
           if (!observed?.serviceArn) {
-            const created = yield* ecs.createService({
-              ...mutableInput(news, task, network, securityGroups),
-              // With autoscaling, `desiredCount` is only the initial size
-              // (defaulting to `scaling.min`) — the scalable target owns it
-              // from then on.
-              desiredCount: news.desiredCount ?? news.scaling?.min ?? 1,
-              serviceName,
-              cluster: clusterArn,
-              loadBalancers: loadBalancersOf(news, task),
-              serviceRegistries: news.serviceRegistries,
-              deploymentController: news.deploymentController,
-              schedulingStrategy: news.schedulingStrategy,
-              role: news.role,
-              tags: toEcsTags(desiredTags),
-              enableECSManagedTags: news.enableECSManagedTags ?? true,
-            });
+            const created = yield* ecs
+              .createService({
+                ...mutableInput(news, task, network, securityGroups),
+                // With autoscaling, `desiredCount` is only the initial size
+                // (defaulting to `scaling.min`) — the scalable target owns it
+                // from then on.
+                desiredCount: news.desiredCount ?? news.scaling?.min ?? 1,
+                serviceName,
+                cluster: clusterArn,
+                loadBalancers: loadBalancersOf(news, task),
+                serviceRegistries: news.serviceRegistries,
+                deploymentController: news.deploymentController,
+                schedulingStrategy: news.schedulingStrategy,
+                role: news.role,
+                tags: toEcsTags(desiredTags),
+                enableECSManagedTags: news.enableECSManagedTags ?? true,
+              })
+              .pipe(
+                Effect.retry({
+                  // ECS assumes `advancedConfiguration.roleArn` (blue/green) to
+                  // validate the target groups. A role created in the same apply
+                  // may not have propagated through IAM yet — retry bounded.
+                  while: (e) => e._tag === "ServiceRoleNotAssumable",
+                  schedule: Schedule.max([Schedule.spaced("5 seconds"), Schedule.recurs(12)]),
+                }),
+              );
             const service = created.service;
             if (!service?.serviceArn) {
               return yield* Effect.die(new Error("createService returned no service"));
             }
-            yield* session.note(`Waiting for ECS service ${serviceName} to stabilize`);
-            const stable = yield* waitForServiceConvergence({
-              clusterArn,
-              serviceName,
-              expectedTaskDefinitionArn: task.taskDefinitionArn,
-              expectedDeploymentId: service.deployments?.find(
-                (deployment) => deployment.status === "PRIMARY",
-              )?.id,
-              mode: "stable",
-              timeout: news.deploymentStabilizationTimeout,
-            });
-            const stableService = stable.service!;
+            let stableService = service;
+            if (news.waitForStableDeployment !== false) {
+              yield* session.note(`Waiting for ECS service ${serviceName} to stabilize`);
+              const stable = yield* waitForServiceConvergence({
+                clusterArn,
+                serviceName,
+                expectedTaskDefinitionArn: task.taskDefinitionArn,
+                expectedDeploymentId: service.deployments?.find(
+                  (deployment) => deployment.status === "PRIMARY",
+                )?.id,
+                mode: "stable",
+                timeout: news.deploymentStabilizationTimeout,
+              });
+              stableService = stable.service!;
+            }
             // Legacy inline ingress recorded in prior attrs (service itself
             // was missing — e.g. recreated) is stale now: reap it.
             yield* reapLegacyIngress({ output, session });
@@ -3380,6 +3626,7 @@ export const ServiceProvider = () =>
               clusterArn: stableService.clusterArn as ClusterArn,
               taskDefinitionArn: stableService.taskDefinition!,
               status: stableService.status ?? "ACTIVE",
+              configuration: observeServiceConfiguration(stableService, news, desiredTags),
               ...ingressAttrs,
               ...ownedAttributes,
             };
@@ -3415,25 +3662,31 @@ export const ServiceProvider = () =>
             .pipe(
               // The service may still be transitioning (e.g. a prior
               // deployment settling). updateService rejects with
-              // ServiceNotActiveException until it returns to ACTIVE — retry
-              // bounded.
+              // ServiceNotActiveException until it returns to ACTIVE. ECS also
+              // assumes `advancedConfiguration.roleArn` (blue/green) to validate
+              // the target groups, and a role created in the same apply may not
+              // have propagated through IAM yet. Retry both, bounded.
               Effect.retry({
-                while: (e) => e._tag === "ServiceNotActiveException",
-                schedule: Schedule.max([Schedule.spaced("5 seconds"), Schedule.recurs(8)]),
+                while: (e) =>
+                  e._tag === "ServiceNotActiveException" || e._tag === "ServiceRoleNotAssumable",
+                schedule: Schedule.max([Schedule.spaced("5 seconds"), Schedule.recurs(12)]),
               }),
             );
-          yield* session.note(`Waiting for ECS service ${serviceName} to stabilize`);
-          const stable = yield* waitForServiceConvergence({
-            clusterArn,
-            serviceName,
-            expectedTaskDefinitionArn: task.taskDefinitionArn,
-            expectedDeploymentId: updated.service?.deployments?.find(
-              (deployment) => deployment.status === "PRIMARY",
-            )?.id,
-            mode: "stable",
-            timeout: news.deploymentStabilizationTimeout,
-          });
-          const stableService = stable.service!;
+          let stableService = updated.service ?? observed;
+          if (news.waitForStableDeployment !== false) {
+            yield* session.note(`Waiting for ECS service ${serviceName} to stabilize`);
+            const stable = yield* waitForServiceConvergence({
+              clusterArn,
+              serviceName,
+              expectedTaskDefinitionArn: task.taskDefinitionArn,
+              expectedDeploymentId: updated.service?.deployments?.find(
+                (deployment) => deployment.status === "PRIMARY",
+              )?.id,
+              mode: "stable",
+              timeout: news.deploymentStabilizationTimeout,
+            });
+            stableService = stable.service!;
+          }
 
           // Sync tags — diff observed service tags against desired.
           const observedTags = Object.fromEntries(
@@ -3481,6 +3734,7 @@ export const ServiceProvider = () =>
             clusterArn: stableService.clusterArn as ClusterArn,
             taskDefinitionArn: stableService.taskDefinition!,
             status: stableService.status ?? "ACTIVE",
+            configuration: observeServiceConfiguration(stableService, news, desiredTags),
             ...ingressAttrs,
             ...ownedAttributes,
           };

@@ -5,6 +5,7 @@ import type { Input } from "./Input.ts";
 import * as Output from "./Output.ts";
 import type { BindingNode } from "./Plan.ts";
 import type { ResourceBinding } from "./Resource.ts";
+import { bytesToBase64 } from "./Util/base64.ts";
 import { isPlainData, isPrimitive, mapPlainData } from "./Util/data.ts";
 
 export type Diff = NoopDiff | UpdateDiff | ReplaceDiff;
@@ -26,6 +27,21 @@ export interface UpdateDiff {
   action: "update";
   /** properties that won't change as part of this update */
   stables?: string[];
+  /**
+   * What this update destroys inside the resource. The plan lists each under
+   * the resource's row like a deleted resource (`- table reports
+   * (Neon.Table)`), so an update that deletes stored data says so before it
+   * is applied.
+   */
+  deletes?: DeletedItem[];
+}
+
+/** One thing an in-place update destroys inside its resource. */
+export interface DeletedItem {
+  /** What is deleted, named for a person reading the plan, e.g. `table reports`. */
+  name: string;
+  /** Its type, shown in parentheses like a resource's, e.g. `Neon.Table`. */
+  type: string;
 }
 
 export interface ReplaceDiff {
@@ -92,9 +108,14 @@ const _stripUnresolved = (
   if (value == null || isPrimitive(value)) return value;
   if (Output.isExpr(value) || Effect.isEffect(value)) return undefined;
   // Serializable leaves — the only class instances persisted state may
-  // carry (StateEncoding knows Redacted/Duration; Date JSON-encodes).
-  // Rebuilding them structurally would strip their prototype.
-  if (Redacted.isRedacted(value) || Duration.isDuration(value) || value instanceof Date) {
+  // carry (StateEncoding knows Redacted/Duration/Date/bytes). Rebuilding
+  // them structurally would strip their prototype.
+  if (
+    Redacted.isRedacted(value) ||
+    Duration.isDuration(value) ||
+    value instanceof Date ||
+    value instanceof Uint8Array
+  ) {
     return value;
   }
   if (isPlainData(value)) {
@@ -120,6 +141,30 @@ const _stripUnresolved = (
  */
 export const stripEffects = <T>(value: T): T => _stripEffects(value) as T;
 
+/**
+ * Strip the Effects inside a program host's `exports` prop, leaving every
+ * other prop as it is.
+ *
+ * A `Platform` host (an Effect-native Lambda, Cloud Run service, systemd unit,
+ * …) carries its program's runtime handlers in `exports`. They are Effects, so
+ * they never resolve at plan time, and `isResolved(news)` stays `false` for
+ * every such host. A `diff` that returns early on `isResolved(news)` then never
+ * reaches its code-hash comparison, and a change to the program alone plans as
+ * a `noop`. The code hash stands for the program, so strip `exports` first:
+ *
+ * ```ts
+ * diff: Effect.fn(function* ({ id, news: desired, output }) {
+ *   const news = stripExportEffects(desired);
+ *   if (!isResolved(news)) return undefined;
+ *   // … compare the bundle hash against `output`
+ * }),
+ * ```
+ */
+export const stripExportEffects = <T>(news: T): T =>
+  typeof news === "object" && news !== null && "exports" in news
+    ? ({ ...news, exports: stripEffects((news as { exports: unknown }).exports) } as T)
+    : news;
+
 const _stripEffects = (
   value: unknown,
   // Ancestor-path cycle guard — see _stripUnresolved (#1082).
@@ -131,7 +176,12 @@ const _stripEffects = (
   // yieldable and would otherwise be misclassified as plain Effects.
   if (Output.isExpr(value)) return value;
   if (Effect.isEffect(value)) return undefined;
-  if (Redacted.isRedacted(value) || Duration.isDuration(value) || value instanceof Date) {
+  if (
+    Redacted.isRedacted(value) ||
+    Duration.isDuration(value) ||
+    value instanceof Date ||
+    value instanceof Uint8Array
+  ) {
     return value;
   }
   if (isPlainData(value)) {
@@ -223,12 +273,15 @@ const canonicalize = (
   if (Redacted.isRedacted(value)) {
     return {
       _tag: "Redacted",
-      value: Redacted.value(value),
+      value: canonicalize(Redacted.value(value), stripNullish, ancestors),
     };
   }
   // JSON-safe leaves compare by their serialized form (Duration/Date have
   // toJSON).
   if (Duration.isDuration(value) || value instanceof Date) return value;
+  // Bytes compare by content.
+  if (value instanceof Uint8Array) return { __bytes__: bytesToBase64(value) };
+  if (typeof value === "bigint") return { __bigint__: value.toString() };
   if (isPlainData(value)) {
     const rebuilt = mapPlainData(value, ancestors, (child) =>
       canonicalize(child, stripNullish, ancestors),

@@ -173,7 +173,25 @@ export interface ProjectAttributes {
   createdOn: string;
 }
 
-export type Project = Resource<TypeId, ProjectProps, ProjectAttributes, never, Providers>;
+export type Project = Resource<
+  TypeId,
+  ProjectProps,
+  ProjectAttributes,
+  never,
+  Providers,
+  ProjectLookup
+>;
+
+/**
+ * Props for {@link Project.lookup}: find a Pages project this stack doesn't
+ * manage, by its name.
+ */
+export interface ProjectLookup {
+  /**
+   * The name of the existing project (its `<name>.pages.dev` subdomain).
+   */
+  name: string;
+}
 
 /**
  * A Cloudflare Pages project (direct-upload).
@@ -233,6 +251,20 @@ export type Project = Resource<TypeId, ProjectProps, ProjectAttributes, never, P
  * });
  * ```
  *
+ * ### Looking up an existing project
+ * `Project.lookup` references a project Alchemy doesn't manage (created in
+ * the dashboard or by another stack), found by `name`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Attach a custom domain to an existing project
+ * ```typescript
+ * const project = Cloudflare.Pages.Project.lookup({ name: "my-site" });
+ * const domain = yield* Cloudflare.Pages.Domain("site-domain", {
+ *   projectName: project.name,
+ *   name: "www.example.com",
+ * });
+ * ```
+ *
  * @see https://developers.cloudflare.com/pages/
  *
  * @resource
@@ -250,7 +282,7 @@ export const isProject = (value: unknown): value is Project =>
 export const ProjectProvider = () =>
   Provider.succeed(Project, {
     stables: ["projectId", "accountId", "name", "subdomain", "createdOn"],
-    diff: Effect.fn(function* ({ id, olds, news, output }) {
+    diff: Effect.fn(function* ({ id, olds, news = {}, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       if (!isResolved(news)) return undefined;
       if ((output?.accountId ?? accountId) !== accountId) {
@@ -268,6 +300,11 @@ export const ProjectProvider = () =>
       }
       return undefined;
     }),
+    lookup: Effect.fn(function* ({ name }) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const observed = yield* getProject(accountId, name);
+      return observed ? toAttributes(observed, accountId) : undefined;
+    }),
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
@@ -283,7 +320,7 @@ export const ProjectProvider = () =>
       const observed = yield* getProject(acct, name);
       return observed ? Unowned(toAttributes(observed, acct)) : undefined;
     }),
-    reconcile: Effect.fn(function* ({ id, news, output }) {
+    reconcile: Effect.fn(function* ({ id, news = {}, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const name = news.name ?? output?.name ?? (yield* createProjectName(id));
 
@@ -295,7 +332,7 @@ export const ProjectProvider = () =>
       //    race by re-reading.
       if (!observed) {
         observed = yield* pages
-          .createProject({
+          .createPage({
             accountId,
             name,
             productionBranch: news.productionBranch ?? "main",
@@ -319,7 +356,7 @@ export const ProjectProvider = () =>
       //    explicit nulls.
       const patch = buildProjectPatch(news, observed);
       if (patch !== undefined) {
-        observed = yield* pages.patchProject({
+        observed = yield* pages.editPage({
           accountId,
           projectName: name,
           ...patch,
@@ -333,7 +370,7 @@ export const ProjectProvider = () =>
       // Deleting a project deletes its deployments and detaches custom
       // domains. A missing project is success — delete is idempotent.
       yield* pages
-        .deleteProject({
+        .deletePage({
           accountId: output.accountId,
           projectName: output.name,
         })
@@ -344,7 +381,7 @@ export const ProjectProvider = () =>
     // Attributes shape `read` returns.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* pages.listProjects.pages({ accountId }).pipe(
+      return yield* pages.listPages.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -367,10 +404,7 @@ export const ProjectProvider = () =>
 // Observation
 // ---------------------------------------------------------------------------
 
-type ObservedProject =
-  | pages.GetProjectResponse
-  | pages.CreateProjectResponse
-  | pages.PatchProjectResponse;
+type ObservedProject = pages.GetPageResponse | pages.CreatePageResponse | pages.EditPageResponse;
 
 /**
  * Read a project by name, mapping "gone" (`ProjectNotFound`, Cloudflare
@@ -378,8 +412,8 @@ type ObservedProject =
  */
 const getProject = (accountId: string, projectName: string) =>
   pages
-    .getProject({ accountId, projectName })
-    .pipe(Effect.catchTag("ProjectNotFound", () => Effect.succeed(undefined)));
+    .getPage({ accountId, projectName })
+    .pipe(Effect.catchTag("ProjectNotFound", () => Effect.undefined));
 
 /**
  * Pages project names form the `<name>.pages.dev` subdomain: lowercase
@@ -404,10 +438,10 @@ const toAttributes = (project: ObservedProject, accountId: string): ProjectAttri
 // Desired-state mapping
 // ---------------------------------------------------------------------------
 
-type ApiBuildConfig = NonNullable<pages.CreateProjectRequest["buildConfig"]>;
-type ApiDeploymentConfigs = NonNullable<pages.CreateProjectRequest["deploymentConfigs"]>;
+type ApiBuildConfig = pages.CreatePageRequestBuildConfig;
+type ApiDeploymentConfigs = pages.CreatePageRequestDeploymentConfigs;
 type ApiEnvConfig = NonNullable<ApiDeploymentConfigs["production"]>;
-type ObservedEnvConfig = pages.GetProjectResponse["deploymentConfigs"]["production"];
+type ObservedEnvConfig = pages.DeploymentConfigValues;
 
 const toApiBuildConfig = (config: BuildConfig | undefined): ApiBuildConfig | undefined =>
   config === undefined
@@ -485,7 +519,7 @@ const mergeRecord = (
 
 const toApiDeploymentConfigs = (
   desired: DeploymentConfigs | undefined,
-  observed: pages.GetProjectResponse["deploymentConfigs"] | undefined,
+  observed: pages.ProjectDeploymentConfigs | undefined,
 ): ApiDeploymentConfigs | undefined => {
   if (desired === undefined) return undefined;
   const configs: ApiDeploymentConfigs = {};
@@ -503,7 +537,7 @@ const toApiDeploymentConfigs = (
 // ---------------------------------------------------------------------------
 
 type ProjectPatchBody = Pick<
-  pages.PatchProjectRequest,
+  pages.EditPageRequest,
   "productionBranch" | "buildConfig" | "deploymentConfigs"
 >;
 
@@ -547,9 +581,8 @@ const buildProjectPatch = (
   return dirty ? patch : undefined;
 };
 
-const observedDeploymentConfigs = (
-  observed: ObservedProject,
-): pages.GetProjectResponse["deploymentConfigs"] => observed.deploymentConfigs;
+const observedDeploymentConfigs = (observed: ObservedProject): pages.ProjectDeploymentConfigs =>
+  observed.deploymentConfigs;
 
 const buildConfigDirty = (
   desired: BuildConfig,
@@ -568,7 +601,7 @@ const buildConfigDirty = (
 
 const deploymentConfigsDirty = (
   desired: ApiDeploymentConfigs,
-  observed: pages.GetProjectResponse["deploymentConfigs"] | undefined,
+  observed: pages.ProjectDeploymentConfigs | undefined,
 ): boolean =>
   (desired.preview !== undefined && envConfigDirty(desired.preview, observed?.preview)) ||
   (desired.production !== undefined && envConfigDirty(desired.production, observed?.production));

@@ -100,17 +100,12 @@ class ResourceRequestFailed extends Data.TaggedError("ResourceRequestFailed")<{
   readonly statusMessage: string | undefined;
 }> {}
 
-/** Unwrap distilled's sensitive-string decoding to a plain string. */
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
 const parseProperties = (
-  properties: string | Redacted.Redacted<string> | undefined,
+  properties: Redacted.Redacted<string> | undefined,
 ): Record<string, unknown> => {
-  const raw = plain(properties);
-  if (raw === undefined) return {};
+  if (properties === undefined) return {};
   try {
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(Redacted.value(properties));
     return parsed !== null && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};
@@ -220,7 +215,7 @@ export const CloudControlResourceProvider = () =>
       const getResource = Effect.fn(function* (typeName: string, identifier: string) {
         return yield* cloudcontrol.getResource({ TypeName: typeName, Identifier: identifier }).pipe(
           Effect.map((r) => r.ResourceDescription),
-          Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)),
+          Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
         );
       });
 
@@ -260,7 +255,7 @@ export const CloudControlResourceProvider = () =>
               TypeName: typeName,
               TypeVersionId: news.typeVersionId,
               RoleArn: news.roleArn,
-              DesiredState: JSON.stringify(news.desiredState),
+              DesiredState: Redacted.make(JSON.stringify(news.desiredState)),
             });
             const settled = yield* waitForRequest(created.ProgressEvent!.RequestToken!, typeName);
             identifier = settled.Identifier!;
@@ -279,7 +274,7 @@ export const CloudControlResourceProvider = () =>
                 TypeVersionId: news.typeVersionId,
                 RoleArn: news.roleArn,
                 Identifier: identifier,
-                PatchDocument: JSON.stringify(patch),
+                PatchDocument: Redacted.make(JSON.stringify(patch)),
               });
               yield* waitForRequest(updated.ProgressEvent!.RequestToken!, typeName);
               description = yield* getResource(typeName, identifier);
@@ -303,7 +298,7 @@ export const CloudControlResourceProvider = () =>
             })
             .pipe(
               Effect.map((r) => r.ProgressEvent),
-              Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)),
+              Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
             );
           if (deleted?.RequestToken !== undefined) {
             yield* waitForRequest(deleted.RequestToken, output.typeName).pipe(

@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import {
@@ -389,6 +390,32 @@ export type AlertPolicy = Resource<
  * });
  * ```
  *
+ * ### Alerting on a Log-Based Metric
+ * A condition can filter on a `GCP.Logging.Metric` from the same deploy.
+ * Cloud Monitoring can't see a new metric for a few seconds; the policy
+ * waits for it, so both deploy together.
+ *
+ * **Example:** Alert when a log-based metric counts an error
+ * ```typescript
+ * const errors = yield* GCP.Logging.Metric("Errors", {
+ *   filter: "severity>=ERROR",
+ * });
+ * const policy = yield* GCP.Monitoring.AlertPolicy("AnyError", {
+ *   conditions: [
+ *     {
+ *       displayName: "Any error",
+ *       conditionThreshold: {
+ *         filter: Output.interpolate`resource.type = "global" AND metric.type = "logging.googleapis.com/user/${errors.metricId}"`,
+ *         comparison: "COMPARISON_GT",
+ *         thresholdValue: 0,
+ *         duration: "0s",
+ *         aggregations: [{ alignmentPeriod: "60s", perSeriesAligner: "ALIGN_COUNT" }],
+ *       },
+ *     },
+ *   ],
+ * });
+ * ```
+ *
  * ### Updating a Policy
  * **Example:** Lower the threshold and disable the policy
  * ```typescript
@@ -418,7 +445,7 @@ export const AlertPolicy = Resource<AlertPolicy>("GCP.Monitoring.AlertPolicy");
 export class AlertPolicyNotResolved extends Data.TaggedError(
   "GCP.Monitoring.AlertPolicyNotResolved",
 )<{
-  name: string;
+  resourceName: string;
 }> {}
 
 const lastSegment = (value: string) => {
@@ -572,10 +599,26 @@ const withConditionNames = (
   });
 };
 
+/**
+ * Cloud Monitoring answers `AlertPolicyMetricNotFound` for a condition on a
+ * log-based metric (`logging.googleapis.com/user/...`) until the metric,
+ * created moments earlier in the same deploy, becomes visible to it. Retry
+ * create and patch on that error alone, so a policy and its new
+ * `GCP.Logging.Metric` deploy together; any other error fails at once.
+ */
+const metricPendingRetry = {
+  while: (
+    error: monitoring.CreateProjectsAlertPoliciesError | monitoring.PatchProjectsAlertPoliciesError,
+  ) => error._tag === "AlertPolicyMetricNotFound",
+  // Observed visible within ~10s of the metric's creation; give it up to 50s.
+  schedule: Schedule.spaced("5 seconds"),
+  times: 10,
+} as const;
+
 const getByName = (name: string) =>
   monitoring
     .getProjectsAlertPolicies({ name })
-    .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+    .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 const listOwned = (project: string) =>
   monitoring.listProjectsAlertPolicies
@@ -671,21 +714,22 @@ export const AlertPolicyProvider = () =>
       if (current === undefined) {
         const created = yield* monitoring
           .createProjectsAlertPolicies({
+            ...body,
+            conditions: news.conditions.map((condition) =>
+              toApiCondition({ ...condition, name: undefined }),
+            ),
             name: parentOf(env.project),
-            body: {
-              ...body,
-              conditions: news.conditions.map((condition) =>
-                toApiCondition({ ...condition, name: undefined }),
-              ),
-            },
           })
-          .pipe(Effect.catchTag("Conflict", () => findOwned(env.project, id)));
+          .pipe(
+            Effect.retry(metricPendingRetry),
+            Effect.catchTag("Conflict", () => findOwned(env.project, id)),
+          );
         current = created ?? undefined;
       }
 
       if (current === undefined) {
         return yield* new AlertPolicyNotResolved({
-          name: output?.name ?? displayName,
+          resourceName: output?.name ?? displayName,
         });
       }
 
@@ -726,15 +770,14 @@ export const AlertPolicyProvider = () =>
       ].filter((field): field is string => field !== undefined);
 
       if (updateMask.length > 0) {
-        current = yield* monitoring.patchProjectsAlertPolicies({
-          name,
-          updateMask: updateMask.join(","),
-          body: {
+        current = yield* monitoring
+          .patchProjectsAlertPolicies({
             ...body,
-            name,
             conditions: withConditionNames(news.conditions, current.conditions),
-          },
-        });
+            name,
+            updateMask: updateMask.join(","),
+          })
+          .pipe(Effect.retry(metricPendingRetry));
       }
 
       return toAttrs(current, env.project);

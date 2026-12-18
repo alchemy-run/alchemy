@@ -1,15 +1,6 @@
 import * as bda from "@distilled.cloud/aws/bedrock-data-automation";
 import { diffTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
-
-/**
- * Unwrap a Bedrock Data Automation `SensitiveString` (decoded as `Redacted`)
- * to its plain string value. `String(redacted)` would yield `"<redacted>"`,
- * not the value.
- */
-export const unredact = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /**
  * Coerce a Bedrock Data Automation wire tag list (`{ key, value }[]`) into a
@@ -32,7 +23,7 @@ export const toBdaTagList = (tags: Record<string, string>): bda.Tag[] =>
 export const readBdaTags = Effect.fn(function* (resourceARN: string) {
   const response = yield* bda
     .listTagsForResource({ resourceARN })
-    .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+    .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
   return toBdaTagRecord(response?.tags);
 });
 

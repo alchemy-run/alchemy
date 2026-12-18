@@ -1,5 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
@@ -42,6 +43,20 @@ import type { MySQL } from "./MySQL.ts";
  * });
  * ```
  *
+ * ### Configuration errors
+ * `connectionString` and `directConnectionString` fail with
+ * `MySQLUrlMissing` when no URL is bound or set, and with
+ * `Config.ConfigError` when the configuration source can't be read.
+ *
+ * **Example:** Fall back only when the URL is missing
+ * ```typescript
+ * const url = yield* conn.connectionString.pipe(
+ *   Effect.catchTag("Railway.MySQLUrlMissing", () =>
+ *     Effect.succeed(Redacted.make("mysql://localhost:3306/dev")),
+ *   ),
+ * ); // a ConfigError still fails
+ * ```
+ *
  * @binding
  * @product MySQL
  * @category Storage & Databases
@@ -63,18 +78,28 @@ export const connectEnvKeys = (mysql: Pick<MySQL, "LogicalId">) => {
 };
 
 export class MySQLUrlMissing extends Data.TaggedError("Railway.MySQLUrlMissing")<{
-  name: string;
+  resourceName: string;
 }> {}
 
 export interface ConnectMySQLClient {
   /**
    * Private (`{name}.railway.internal`) connection string. Pass this to
    * {@link Drizzle.MySQL} or `SQL.MySQL` from a {@link Service}.
+   * Fails with `MySQLUrlMissing` or `Config.ConfigError`.
    */
-  connectionString: Effect.Effect<Redacted.Redacted<string>, MySQLUrlMissing, RuntimeContext>;
+  connectionString: Effect.Effect<
+    Redacted.Redacted<string>,
+    MySQLUrlMissing | Config.ConfigError,
+    RuntimeContext
+  >;
   /**
    * Same private URI — Railway MySQL has no proxy-pooler split. Kept so
    * callers matching the `ConnectPostgres` shape keep working.
+   * Fails with `MySQLUrlMissing` or `Config.ConfigError`.
    */
-  directConnectionString: Effect.Effect<Redacted.Redacted<string>, MySQLUrlMissing, RuntimeContext>;
+  directConnectionString: Effect.Effect<
+    Redacted.Redacted<string>,
+    MySQLUrlMissing | Config.ConfigError,
+    RuntimeContext
+  >;
 }

@@ -149,7 +149,7 @@ export const RuleProvider = () =>
       // account-wide rule list. Enumerate every site (paginated), collect
       // their ruleset ids, then fan out the per-ruleset rule list and
       // flatten — the same listRules read path each rule's `read` uses.
-      const sites = yield* rum.listSiteInfos.pages({ accountId }).pipe(
+      const sites = yield* rum.listSiteInfo.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) => Array.from(chunk).flatMap((page) => page.result ?? [])),
       );
@@ -328,7 +328,7 @@ type ObservedRule = NonNullable<NonNullable<rum.ListRulesResponse["rules"]>>[num
 const listRules = (accountId: string, rulesetId: string) =>
   rum.listRules({ accountId, rulesetId }).pipe(
     Effect.map((response): readonly ObservedRule[] | undefined => response.rules ?? []),
-    Effect.catchTag("RulesetNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("RulesetNotFound", () => Effect.undefined),
   );
 
 const toRule = (rule: rum.CreateRuleResponse | rum.UpdateRuleResponse): ObservedRule => rule;

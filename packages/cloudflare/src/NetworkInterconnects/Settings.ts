@@ -99,8 +99,8 @@ export const NetworkInterconnectSettingsProvider = () =>
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const observed = yield* cni
-        .getSetting({ accountId })
-        .pipe(Effect.catchTag("Forbidden", () => Effect.succeed(undefined)));
+        .getSettings({ accountId })
+        .pipe(Effect.catchTag("Forbidden", () => Effect.undefined));
       if (observed === undefined) return [];
       return [
         {
@@ -117,7 +117,7 @@ export const NetworkInterconnectSettingsProvider = () =>
       // there is nothing to "own", so a cold read adopts freely (never
       // `Unowned`). The observed value at adoption time becomes the
       // `initialDefaultAsn` restored on destroy.
-      const observed = yield* cni.getSetting({ accountId });
+      const observed = yield* cni.getSettings({ accountId });
       const initialDefaultAsn =
         output !== undefined ? output.initialDefaultAsn : observed.defaultAsn;
       return {
@@ -131,7 +131,7 @@ export const NetworkInterconnectSettingsProvider = () =>
       const { accountId } = yield* yield* CloudflareEnvironment;
 
       // 1. Observe — the singleton always exists; read its live value.
-      const observed = yield* cni.getSetting({ accountId });
+      const observed = yield* cni.getSettings({ accountId });
 
       // 2. Capture — the pre-management value, restored on destroy.
       //    `output` (including an adoption read) already carries it;
@@ -148,7 +148,7 @@ export const NetworkInterconnectSettingsProvider = () =>
           initialDefaultAsn,
         };
       }
-      const updated = yield* cni.putSetting({
+      const updated = yield* cni.updateSettings({
         accountId,
         defaultAsn: news.defaultAsn,
       });
@@ -163,8 +163,8 @@ export const NetworkInterconnectSettingsProvider = () =>
       const { accountId, initialDefaultAsn } = output;
       // Observe — restore the pre-management value; skip the call when
       // it already matches (idempotent re-delete after a crashed run).
-      const observed = yield* cni.getSetting({ accountId });
+      const observed = yield* cni.getSettings({ accountId });
       if (observed.defaultAsn === initialDefaultAsn) return;
-      yield* cni.putSetting({ accountId, defaultAsn: initialDefaultAsn });
+      yield* cni.updateSettings({ accountId, defaultAsn: initialDefaultAsn });
     }),
   });

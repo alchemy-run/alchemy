@@ -2,8 +2,10 @@ import * as stream from "@distilled.cloud/cloudflare/stream";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
@@ -28,14 +30,14 @@ export type LiveInputOutputProps = {
    * Immutable — Cloudflare's update endpoint only toggles `enabled`, so
    * changing the URL triggers a replacement.
    */
-  url: string;
+  url: Redacted.Redacted<string>;
   /**
    * The streamKey used to authenticate against the output's target.
    *
    * Immutable — Cloudflare's update endpoint only toggles `enabled`, so
    * changing the streamKey triggers a replacement.
    */
-  streamKey: string;
+  streamKey: Redacted.Redacted<string>;
   /**
    * When enabled, live video streamed to the associated live input is
    * sent to the output URL. When disabled, live video is not sent to the
@@ -62,11 +64,11 @@ export type LiveInputOutputAttributes = {
   /**
    * The URL the output restreams to.
    */
-  url: string;
+  url: Redacted.Redacted<string>;
   /**
    * The streamKey used to authenticate against the output's target.
    */
-  streamKey: string;
+  streamKey: Redacted.Redacted<string>;
   /**
    * Whether live video is sent to the output URL while streaming to the
    * associated live input.
@@ -99,7 +101,7 @@ export type LiveInputOutput = Resource<
  *
  * const youtube = yield* Cloudflare.Stream.LiveInputOutput("YouTube", {
  *   liveInputId: input.liveInputId,
- *   url: "rtmps://a.rtmps.youtube.com/live2",
+ *   url: Redacted.make("rtmps://a.rtmps.youtube.com/live2"),
  *   streamKey: youtubeStreamKey,
  * });
  * ```
@@ -109,7 +111,7 @@ export type LiveInputOutput = Resource<
  * ```typescript
  * const youtube = yield* Cloudflare.Stream.LiveInputOutput("YouTube", {
  *   liveInputId: input.liveInputId,
- *   url: "rtmps://a.rtmps.youtube.com/live2",
+ *   url: Redacted.make("rtmps://a.rtmps.youtube.com/live2"),
  *   streamKey: youtubeStreamKey,
  *   enabled: false,
  * });
@@ -150,11 +152,11 @@ export const LiveInputOutputProvider = () =>
       }
       // The destination is immutable — only `enabled` can be updated.
       const oldUrl = output?.url ?? olds?.url;
-      if (oldUrl !== undefined && oldUrl !== news.url) {
+      if (oldUrl !== undefined && !sameValue(oldUrl, news.url)) {
         return { action: "replace" } as const;
       }
       const oldStreamKey = output?.streamKey ?? olds?.streamKey;
-      if (oldStreamKey !== undefined && oldStreamKey !== news.streamKey) {
+      if (oldStreamKey !== undefined && !sameValue(oldStreamKey, news.streamKey)) {
         return { action: "replace" } as const;
       }
       // `enabled` is mutable via PUT — default engine update logic.
@@ -261,13 +263,6 @@ export const LiveInputOutputProvider = () =>
     }),
   });
 
-type ObservedOutput = {
-  enabled?: boolean | null;
-  streamKey?: string | null;
-  uid?: string | null;
-  url?: string | null;
-};
-
 /**
  * Find an output by uid under a live input, mapping "gone" — either the
  * output missing from the list or the parent live input deleted
@@ -277,21 +272,21 @@ type ObservedOutput = {
 const findOutput = (accountId: string, liveInputId: string, outputId: string) =>
   stream.listLiveInputOutputs({ accountId, liveInputIdentifier: liveInputId }).pipe(
     Effect.map((page) => page.result.find((candidate) => candidate.uid === outputId)),
-    Effect.catchTag("LiveInputNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("LiveInputNotFound", () => Effect.undefined),
   );
 
 const toAttributes = (
   output:
     | stream.CreateLiveInputOutputResponse
     | stream.UpdateLiveInputOutputResponse
-    | ObservedOutput,
+    | stream.StreamOutput,
   accountId: string,
   liveInputId: string,
 ): LiveInputOutputAttributes => ({
   outputId: output.uid ?? "",
   liveInputId,
   accountId,
-  url: output.url ?? "",
-  streamKey: output.streamKey ?? "",
+  url: output.url ?? Redacted.make(""),
+  streamKey: output.streamKey ?? Redacted.make(""),
   enabled: output.enabled ?? true,
 });

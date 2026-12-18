@@ -14,6 +14,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import { stageSuffix } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -30,7 +31,7 @@ const zoneName =
 
 // Deterministic per-run hostnames on the standing test zone (never derive
 // names from Date.now()).
-const suffix = process.env.PULL_REQUEST ?? process.env.USER ?? "local";
+const suffix = stageSuffix();
 
 const resolveZone = Effect.gen(function* () {
   const { accountId } = yield* yield* CloudflareEnvironment;
@@ -48,7 +49,7 @@ const resolveZone = Effect.gen(function* () {
  */
 const listAffinityRules = Effect.fn(function* (zoneId: string, scriptName: string) {
   const entrypoint = yield* rulesets
-    .getPhasForZone({ zoneId, rulesetPhase: "http_request_late_transform" })
+    .getEntrypointForZone({ zoneId, rulesetPhase: "http_request_late_transform" })
     .pipe(Effect.catchTag("RulesetNotFound", () => Effect.succeed(undefined)));
   return (entrypoint?.rules ?? [])
     .flatMap((rule) => {

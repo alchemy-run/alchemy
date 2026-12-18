@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -10,7 +11,12 @@ import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
 
-export type CustomPageType = "identity_denied" | "forbidden";
+export class CustomPageUnexpectedResponse extends Data.TaggedError("CustomPageUnexpectedResponse")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+export type CustomPageType = "login" | "identity_denied" | "forbidden" | "interstitial";
 
 export type CustomPageProps = {
   /**
@@ -22,15 +28,35 @@ export type CustomPageProps = {
    */
   name?: string;
   /**
-   * The type of Access event the page is shown for. `identity_denied` is
-   * shown when a user's identity is rejected by policy; `forbidden` is shown
-   * when access is blocked outright. Changing the type replaces the page.
+   * The Access page this template replaces:
+   * - `login` — the sign-in page. Must contain exactly one
+   *   `<cf-access-authbox></cf-access-authbox>`.
+   * - `identity_denied` — shown when a signed-in user fails an identity rule.
+   * - `forbidden` — shown when a request fails a non-identity rule (e.g. a
+   *   service-auth policy).
+   * - `interstitial` — approves or denies a command-line login. Must contain
+   *   exactly one `<cf-access-cli-approval></cf-access-cli-approval>`.
+   *
+   * Changing the type replaces the page.
    */
   type: CustomPageType;
   /**
-   * The custom HTML served for the page.
+   * The HTML served for the page. With `contractVersion` set, it is a Liquid
+   * template. Each type gets its own variables: `app_name`, `app_domain`,
+   * `org`, `idps` and `message` (login); `app`, `ray_id`, `user` and
+   * `policy_evaluation` (denial pages); `app`, `requesting_tool` and `user`
+   * (interstitial). Output is HTML-escaped, missing variables render empty,
+   * and JavaScript is not allowed.
    */
   customHtml: string;
+  /**
+   * Version of the Liquid template contract `customHtml` is written against,
+   * as reported by Cloudflare's template validator
+   * (`cf zero-trust access custom-pages validate`). Set it (>= 1) to render
+   * `customHtml` as a sanitized Liquid template; omit it to serve a legacy
+   * page verbatim.
+   */
+  contractVersion?: number;
 };
 
 export type CustomPage = Resource<
@@ -45,15 +71,39 @@ export type CustomPage = Resource<
     name: string;
     /** The Access event type the page is shown for. */
     type: CustomPageType;
+    /** Liquid template contract version, or `undefined` for a legacy page. */
+    contractVersion: number | undefined;
   },
   never,
-  Providers
+  Providers,
+  CustomPageLookup
 >;
 
 /**
- * A Cloudflare Zero Trust Access custom page. Replaces the default Access
- * block pages (`identity_denied` / `forbidden`) with custom HTML, which can
- * then be selected on an Access application.
+ * Props for {@link CustomPage.lookup}: find an Access custom page this stack
+ * doesn't manage, by its id or its name.
+ */
+export type CustomPageLookup =
+  | {
+      /**
+       * The UUID of the existing custom page.
+       */
+      customPageId: string;
+    }
+  | {
+      /**
+       * The name of the existing custom page. Names are not unique; the
+       * first page with this exact name is used.
+       */
+      name: string;
+    };
+
+/**
+ * A Cloudflare Zero Trust Access custom page. Replaces the built-in Access
+ * login, block (`identity_denied` / `forbidden`) and command-line approval
+ * (`interstitial`) pages with custom HTML or a Liquid template. Assign it to
+ * an application with `Cloudflare.Access.Application`'s `customPages`.
+ *
  * ### Creating a Custom Page
  * **Example:** Custom forbidden page
  * ```typescript
@@ -72,12 +122,62 @@ export type CustomPage = Resource<
  * });
  * ```
  *
+ * ### Liquid templates
+ * **Example:** Branded login page
+ * ```typescript
+ * const login = yield* Cloudflare.Access.CustomPage("Login", {
+ *   type: "login",
+ *   contractVersion: 2,
+ *   customHtml: `<html><body>
+ *     <h1>Sign in to {{ app_name }}</h1>
+ *     {% if message.text.size > 0 %}<p role="status">{{ message.text }}</p>{% endif %}
+ *     <cf-access-authbox></cf-access-authbox>
+ *   </body></html>`,
+ * });
+ * ```
+ *
+ * **Example:** Denial page that explains which checks failed
+ * ```typescript
+ * const denied = yield* Cloudflare.Access.CustomPage("Denied", {
+ *   type: "identity_denied",
+ *   contractVersion: 2,
+ *   customHtml: `<html><body>
+ *     <h1>You can't open {{ app.name }}</h1>
+ *     {% if user.email %}<p>Signed in as {{ user.email }}.</p>{% endif %}
+ *     {% if ray_id %}<p>Ray ID: {{ ray_id }}</p>{% endif %}
+ *   </body></html>`,
+ * });
+ * ```
+ *
+ * ### Assigning to an Application
+ * **Example:** Per-application login and denial pages
+ * ```typescript
+ * const app = yield* Cloudflare.Access.Application("Grafana", {
+ *   type: "self_hosted",
+ *   domain: "grafana.example.com",
+ *   customPages: [login.customPageId, denied.customPageId],
+ * });
+ * ```
+ *
  * ### Updating the HTML
  * **Example:** HTML and name converge in place
  * ```typescript
  * const page = yield* Cloudflare.Access.CustomPage("Forbidden", {
  *   type: "forbidden",
  *   customHtml: "<html><body><h1>Still denied</h1></body></html>",
+ * });
+ * ```
+ *
+ * ### Looking up an existing page
+ * `CustomPage.lookup` references a page Alchemy doesn't manage (created in
+ * the dashboard or by another stack), found by `customPageId` or `name`. It
+ * is read during plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Show an existing page on the organization
+ * ```typescript
+ * const forbidden = Cloudflare.Access.CustomPage.lookup({ name: "Forbidden" });
+ * yield* Cloudflare.Access.Organization("Org", {
+ *   customPages: { forbidden: forbidden.customPageId },
  * });
  * ```
  *
@@ -121,6 +221,18 @@ export const CustomPageProvider = () =>
       }
       // name/customHtml converge via PUT.
     }),
+    lookup: Effect.fn(function* (props) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const customPageId =
+        "customPageId" in props
+          ? props.customPageId
+          : (yield* findPageByName(accountId, props.name))?.uid;
+      if (!customPageId) return undefined;
+      const page = yield* zeroTrust
+        .getAccessCustomPage({ accountId, customPageId })
+        .pipe(Effect.catchTag("AccessCustomPageNotFound", () => Effect.undefined));
+      return page?.uid ? toAttrs(page, accountId) : undefined;
+    }),
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
@@ -130,7 +242,7 @@ export const CustomPageProvider = () =>
             accountId: acct,
             customPageId: output.customPageId,
           })
-          .pipe(Effect.catchTag("AccessCustomPageNotFound", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("AccessCustomPageNotFound", () => Effect.undefined));
         if (direct && direct.uid) {
           return toAttrs(direct, acct);
         }
@@ -140,7 +252,7 @@ export const CustomPageProvider = () =>
       if (!existing || !existing.uid) return undefined;
       const full = yield* zeroTrust
         .getAccessCustomPage({ accountId: acct, customPageId: existing.uid })
-        .pipe(Effect.catchTag("AccessCustomPageNotFound", () => Effect.succeed(undefined)));
+        .pipe(Effect.catchTag("AccessCustomPageNotFound", () => Effect.undefined));
       if (!full || !full.uid) return undefined;
       return toAttrs(full, acct);
     }),
@@ -158,14 +270,14 @@ export const CustomPageProvider = () =>
             accountId: acct,
             customPageId: output.customPageId,
           })
-          .pipe(Effect.catchTag("AccessCustomPageNotFound", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("AccessCustomPageNotFound", () => Effect.undefined));
       }
       if (!observed || !observed.uid) {
         const byName = yield* findPageByName(acct, name);
         if (byName?.uid) {
           observed = yield* zeroTrust
             .getAccessCustomPage({ accountId: acct, customPageId: byName.uid })
-            .pipe(Effect.catchTag("AccessCustomPageNotFound", () => Effect.succeed(undefined)));
+            .pipe(Effect.catchTag("AccessCustomPageNotFound", () => Effect.undefined));
         }
       }
 
@@ -178,6 +290,7 @@ export const CustomPageProvider = () =>
             name,
             type: news.type,
             customHtml: news.customHtml,
+            contractVersion: news.contractVersion,
           })
           .pipe(
             Effect.catch((err) =>
@@ -189,7 +302,9 @@ export const CustomPageProvider = () =>
             ),
           );
         if (!created.uid) {
-          return yield* Effect.fail(new Error("CustomPage: created page missing uid"));
+          return yield* new CustomPageUnexpectedResponse({
+            message: "CustomPage: created page missing uid",
+          });
         }
         return toAttrs({ ...created, type: news.type }, acct);
       }
@@ -199,7 +314,8 @@ export const CustomPageProvider = () =>
       if (
         observed.name !== name ||
         observed.type !== news.type ||
-        observed.customHtml !== news.customHtml
+        observed.customHtml !== news.customHtml ||
+        (observed.contractVersion ?? 0) !== (news.contractVersion ?? 0)
       ) {
         const updated = yield* zeroTrust.updateAccessCustomPage({
           accountId: acct,
@@ -207,11 +323,13 @@ export const CustomPageProvider = () =>
           name,
           type: news.type,
           customHtml: news.customHtml,
+          contractVersion: news.contractVersion,
         });
         observed = {
           uid: updated.uid ?? observed.uid,
           name: updated.name ?? name,
           type: updated.type ?? news.type,
+          contractVersion: updated.contractVersion ?? news.contractVersion,
         };
       }
 
@@ -246,6 +364,7 @@ const toAttrs = (observed: ObservedPage, accountId: string) => ({
   accountId,
   name: observed.name ?? "",
   type: (observed.type ?? "forbidden") as CustomPageType,
+  contractVersion: observed.contractVersion ?? undefined,
 });
 
 type ObservedPage = {
@@ -253,4 +372,5 @@ type ObservedPage = {
   name?: string | null;
   type?: string | null;
   customHtml?: string | null;
+  contractVersion?: number | null;
 };

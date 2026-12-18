@@ -11,9 +11,9 @@ import { listAllZones } from "../Zone/lookup.ts";
 import { defineZarazEvents } from "./ZarazEventTypes.ts";
 
 export type Workflow = zaraz.GetWorkflowResponse;
-export type Settings = zaraz.PutConfigRequest["settings"];
-export type Analytics = NonNullable<zaraz.PutConfigRequest["analytics"]>;
-export type Consent = NonNullable<zaraz.PutConfigRequest["consent"]>;
+export type Settings = zaraz.UpdateConfigRequestSettings;
+export type Analytics = zaraz.UpdateConfigRequestAnalytics;
+export type Consent = zaraz.UpdateConfigRequestConsent;
 
 export type ConfigProps = {
   /**
@@ -99,7 +99,7 @@ export type ConfigAttributes = {
   /**
    * General Zaraz settings.
    */
-  settings: zaraz.GetConfigResponse["settings"];
+  settings: zaraz.GetConfigResponseSettings;
   /**
    * Zaraz tools keyed by tool id.
    */
@@ -119,11 +119,11 @@ export type ConfigAttributes = {
   /**
    * Cloudflare Monitoring settings.
    */
-  analytics?: zaraz.GetConfigResponse["analytics"];
+  analytics?: zaraz.GetConfigResponseAnalytics | null | undefined;
   /**
    * Consent management configuration.
    */
-  consent?: zaraz.GetConfigResponse["consent"];
+  consent?: zaraz.GetConfigResponseConsent | null | undefined;
   /**
    * Single Page Application support.
    */
@@ -214,8 +214,9 @@ export const ConfigProvider = () =>
             // (missing permission / code-10000 auth blip surfaced as
             // Unauthorized, or a 403/404) must be skipped, not fail the whole
             // enumeration.
-            Effect.catchTag(["InvalidRoute", "Unauthorized", "Forbidden", "NotFound"], () =>
-              Effect.succeed(undefined),
+            Effect.catchTag(
+              ["InvalidRoute", "Unauthorized", "Forbidden", "NotFound"],
+              () => Effect.undefined,
             ),
           ),
         { concurrency: 10 },
@@ -259,11 +260,11 @@ export const ConfigProvider = () =>
 
       const updatedConfig = deepEqual(comparableConfig(observedConfig), comparableConfig(desired))
         ? observedConfig
-        : yield* zaraz.putConfig(toPutConfig(zoneId, desired));
+        : yield* zaraz.updateConfig(toPutConfig(zoneId, desired));
       const updatedWorkflow =
         desiredWorkflow === observed.workflow
           ? observed.workflow
-          : yield* zaraz.putZaraz({
+          : yield* zaraz.updateWorkflow({
               zoneId,
               workflow: desiredWorkflow,
             });
@@ -276,13 +277,13 @@ export const ConfigProvider = () =>
       // rather than published, so resetting the config before switching the
       // workflow back would leave the published config untouched.
       if (olds.workflow !== undefined) {
-        yield* zaraz.putZaraz({
+        yield* zaraz.updateWorkflow({
           zoneId: output.zoneId,
           workflow: "realtime",
         });
       }
       const defaults = yield* zaraz.getDefault({ zoneId: output.zoneId });
-      yield* zaraz.putConfig(toPutConfig(output.zoneId, defaults));
+      yield* zaraz.updateConfig(toPutConfig(output.zoneId, defaults));
     }),
   });
 
@@ -301,7 +302,10 @@ const observe = (zoneId: string) =>
     workflow: zaraz.getWorkflow({ zoneId }),
   }).pipe(Effect.map(({ config, workflow }) => toAttributes(zoneId, config, workflow)));
 
-type ConfigResponse = zaraz.GetConfigResponse | zaraz.PutConfigResponse | zaraz.GetDefaultResponse;
+type ConfigResponse =
+  | zaraz.GetConfigResponse
+  | zaraz.UpdateConfigResponse
+  | zaraz.GetDefaultResponse;
 
 const toAttributes = (
   zoneId: string,
@@ -352,7 +356,7 @@ const desiredConfig = (observed: ConfigResponse, props: ConfigProps): ConfigResp
   historyChange: props.historyChange ?? observed.historyChange,
 });
 
-const toPutConfig = (zoneId: string, config: ConfigResponse): zaraz.PutConfigRequest =>
+const toPutConfig = (zoneId: string, config: ConfigResponse): zaraz.UpdateConfigRequest =>
   stripUndefinedFields({
     zoneId,
     dataLayer: config.dataLayer,
@@ -365,7 +369,7 @@ const toPutConfig = (zoneId: string, config: ConfigResponse): zaraz.PutConfigReq
     analytics: config.analytics ? (stripNullFields(config.analytics) as Analytics) : undefined,
     consent: config.consent ? (stripNullFields(config.consent) as Consent) : undefined,
     historyChange: config.historyChange ?? undefined,
-  }) as zaraz.PutConfigRequest;
+  }) as zaraz.UpdateConfigRequest;
 
 const comparableConfig = (config: ConfigResponse) => {
   const { zoneId: _, ...request } = toPutConfig("", config);

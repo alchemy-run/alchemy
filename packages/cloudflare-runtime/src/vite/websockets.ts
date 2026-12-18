@@ -15,6 +15,11 @@ export function handleWebSocket(
   httpServer: vite.HttpServer,
   address: string | URL,
   proxySharedSecret: string,
+  /**
+   * Whether Vite's HMR server answers `vite*` upgrades (dev with `server.ws`
+   * enabled). Otherwise, as in preview, they are closed instead of left hanging.
+   */
+  viteWebSocket = false,
 ): () => void {
   const upstreamBase = typeof address === "string" ? new URL(address) : address;
 
@@ -65,14 +70,21 @@ export function handleWebSocket(
     const url = workerRequestUrl(request.url, base);
 
     const isViteRequest = request.headers["sec-websocket-protocol"]?.startsWith("vite") ?? false;
+    const isDevToolsRequest = url.pathname === "/__devtools/__ws";
     const isSandboxRequest = hasSandboxOrigin(url.origin);
 
-    // Vite handles its own HMR upgrades; forward Sandbox preview URLs anyway.
-    if (isViteRequest && !isSandboxRequest) {
+    // Vite handles its own HMR upgrades and Vite DevTools its socket; forward
+    // Sandbox preview URLs anyway.
+    if ((isViteRequest || isDevToolsRequest) && !isSandboxRequest) {
+      // With `server.ws: false` no handler answers HMR upgrades: close them
+      // rather than leave the client waiting.
+      if (isViteRequest && !viteWebSocket) socket.destroy();
       return;
     }
 
-    const target = new URL(url.pathname + url.search, upstreamBase);
+    // Not `new URL(pathname, upstreamBase)`: a `//host/` path would name
+    // another host to connect to (see `workerRequestUrl`).
+    const target = workerRequestUrl(request.url, upstreamBase);
     // A raw TCP tunnel rather than a `node:http` client request: Bun's
     // `node:http` client never emits `upgrade`, so the handshake would hang
     // there. Writing the request head and piping both ways relays the
@@ -187,10 +199,16 @@ interface SocketActivity {
 const socketActivity = (socket: Duplex): SocketActivity => ({
   written: ((socket as Partial<NodeNet.Socket>).bytesWritten ?? 0) + socket.writableLength,
   listeners: (["data", "error", "close", "end"] as const).reduce(
-    (count, event) => count + socket.listenerCount(event),
+    (count, event) =>
+      count + socket.rawListeners(event).filter((listener) => !isNoop(listener)).length,
     0,
   ),
 });
+
+// An empty listener can't take the socket. Vite 8.3.5's HMR `upgrade` listener
+// attaches `socket.on("error", noop)` to every upgrade it doesn't handle.
+const isNoop = (listener: Function) =>
+  /^(?:function\s*[\w$]*\s*)?\(\s*\)\s*(?:=>\s*)?\{\s*\}$/.test(listener.toString());
 
 // A listener that takes an upgrade writes its handshake or refusal, or
 // subscribes to the socket synchronously, before it answers: `ws` listens for

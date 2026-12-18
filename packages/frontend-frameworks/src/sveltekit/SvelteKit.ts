@@ -72,6 +72,13 @@ export interface SvelteKitTargetConfig {
    * reconstruct the framework with the same options.
    */
   readonly kit?: Record<string, unknown> | undefined;
+  /**
+   * Source maps for the server bundle the target's finishing pass writes,
+   * chained through the maps kit's server build wrote
+   * ({@link SvelteKitOptions.sourcemap}).
+   * @default false
+   */
+  readonly sourcemap?: FrameworkCore.ServerSourcemap | undefined;
 }
 
 /** Inputs the framework passes when asking the target for a kit `Adapter`. */
@@ -104,6 +111,12 @@ export interface SvelteKitAdapterContext {
          * remote()-lowered bindings; without it the platform is local-only.
          */
         readonly services?: unknown;
+        /**
+         * Overrides for the dev platform's workerd process (opaque to the
+         * framework half; the Cloudflare target takes `cloudflare-runtime`
+         * `WorkerdOptions`).
+         */
+        readonly workerd?: unknown;
         /**
          * Absolute path of kit's static directory (`kit.files.assets`), for
          * a target whose dev platform serves its files (the Cloudflare
@@ -205,6 +218,15 @@ export interface SvelteKitOptions {
   readonly vite?: ViteModule.InlineConfig | undefined;
   /** Adapter behavior forwarded to the target via its config. */
   readonly adapter?: SvelteKitAdapterOptions | undefined;
+  /**
+   * Source maps for the deployed server bundle. Kit's server build writes
+   * maps by default, and the target's finishing pass chains its own maps
+   * through them, so frames resolve to the project's `src/`. Client maps
+   * are unaffected: they follow the project's Vite config. `"hidden"`
+   * omits the `//# sourceMappingURL` comment.
+   * @default false
+   */
+  readonly sourcemap?: FrameworkCore.ServerSourcemap | undefined;
   readonly dev?:
     | {
         /** Default dev-server port (overridden by `FrameworkDevOptions.port`). */
@@ -231,6 +253,12 @@ export interface SvelteKitOptions {
          * remote()-lowered bindings; without it the platform is local-only.
          */
         readonly services?: unknown;
+        /**
+         * Overrides for the dev platform's workerd process (opaque to the
+         * framework half; the Cloudflare target takes `cloudflare-runtime`
+         * `WorkerdOptions`).
+         */
+        readonly workerd?: unknown;
       }
     | undefined;
 }
@@ -358,6 +386,7 @@ export const make: (
       compatibilityFlags: options?.compatibilityFlags,
       adapter: options?.adapter,
       kit: options?.kit,
+      sourcemap: options?.sourcemap,
     };
 
     const resolveTarget = (root: string) =>
@@ -538,7 +567,7 @@ export const make: (
       );
     });
 
-    const devInProcess: Framework["Service"]["dev"] = Effect.fn(function* (devOptions) {
+    const dev: Framework["Service"]["dev"] = Effect.fn(function* (devOptions) {
       const root = devOptions?.root ?? baseRoot;
       const target = yield* resolveTarget(root);
       yield* requireAdapterHook(target);
@@ -548,6 +577,7 @@ export const make: (
           env: options?.dev?.env,
           bindings: options?.dev?.bindings,
           services: options?.dev?.services,
+          workerd: options?.dev?.workerd,
           assetsDirectory: NodePath.resolve(
             root,
             (options?.kit?.files as { assets?: string } | undefined)?.assets ?? "static",
@@ -599,35 +629,6 @@ export const make: (
       }
       return { url };
     });
-
-    // Constructing the SvelteKit plugin loads the project's `@sveltejs/kit`
-    // module graph, which misbehaves when several projects load it
-    // concurrently in one process (partially-initialized module bindings —
-    // `Cannot access 'kit_options' before initialization`). A process hosting
-    // many sites' dev servers (the alchemy dev sidecar) hits exactly that, so
-    // run the dev server in a dedicated child process instead (see
-    // core/DevChild.ts). Inside that child — or when the options cannot cross
-    // the process boundary (deploy-target VALUES, live vite plugins from the
-    // e2e harness) — the in-process path runs directly.
-    const dev: Framework["Service"]["dev"] = (devOptions) => {
-      if (FrameworkCore.isInsideDevChild() || !FrameworkCore.isJsonSerializable(options)) {
-        return devInProcess(devOptions);
-      }
-      const root = devOptions?.root ?? baseRoot;
-      const port = devOptions?.port ?? options?.dev?.port;
-      return FrameworkCore.runDevChild({
-        framework: "sveltekit",
-        module: "@alchemy.run/frontend-frameworks/sveltekit",
-        callerUrl: import.meta.url,
-        rootDir: root,
-        makeOptions: { ...options, root },
-        devOptions: {
-          root,
-          ...(port !== undefined ? { port } : {}),
-          ...(devOptions?.host !== undefined ? { host: devOptions.host } : {}),
-        },
-      });
-    };
 
     return Framework.of({ build, dev });
   });

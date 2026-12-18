@@ -9,12 +9,9 @@ import {
 } from "alchemy/Auth/AuthProvider";
 import { displayRedacted } from "alchemy/Auth/Credentials";
 import { getEnvRedacted, mapPromptCancellation } from "alchemy/Auth/Env";
-import {
-  storedSecret,
-  storedValueText,
-  validateFieldValues,
-} from "alchemy/Auth/StoredAuthProvider";
+import { storedSecret, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
@@ -238,7 +235,7 @@ export const makeGitHubAuth = (authOptions?: GitHubAuthOptions) =>
         mapPromptCancellation,
         Effect.flatMap((input) => {
           const trimmed = (input ?? "").trim();
-          return trimmed === "" ? Effect.succeed(undefined) : normalizeGitHubBaseUrl(trimmed);
+          return trimmed === "" ? Effect.undefined : normalizeGitHubBaseUrl(trimmed);
         }),
       );
 
@@ -418,7 +415,7 @@ export const makeGitHubAuth = (authOptions?: GitHubAuthOptions) =>
                     fixed !== undefined
                       ? undefined
                       : values.baseUrl !== undefined
-                        ? yield* normalizeGitHubBaseUrl(storedValueText(values.baseUrl) ?? "")
+                        ? yield* normalizeGitHubBaseUrl(reveal(values.baseUrl) ?? "")
                         : undefined;
                   const token = Redacted.value(storedSecret(values.token) ?? Redacted.make(""));
                   yield* Interaction.success("GitHub: credentials saved.");

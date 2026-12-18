@@ -25,6 +25,13 @@ import { readMigrationRecords } from "./Records.ts";
  * is copied into Alchemy's table once and the foreign table is left frozen
  * (never written, never dropped). From then on Alchemy's table is the only
  * bookkeeping.
+ *
+ * History is forward-only and linear. An edited or deleted applied file
+ * fails with `RewrittenMigrationHistoryError`, and a pending file that
+ * sorts before an applied one fails with `NonLinearMigrationHistoryError`.
+ * An applied file renamed with unchanged contents keeps its row under the
+ * new name, so renaming a late file to sort last fixes the order without
+ * rerunning it anywhere.
  */
 export type MigrationsInput =
   | string
@@ -127,6 +134,14 @@ const hashMigrationsDir = (dir: string) =>
     ),
   );
 
+/**
+ * Read the records {@link runMigrations} would read, given the directory's
+ * hashes (none when there is no `.sql` file to apply), so a plan refuses a
+ * directory the deploy couldn't read: its layout, its records.
+ */
+const checkRecords = (dir: string, hashes: Record<string, string>) =>
+  Object.keys(hashes).length === 0 ? Effect.void : Effect.asVoid(readMigrationRecords(dir));
+
 /** The result of one migration sync, ready to stamp into attributes. */
 export interface MigrationRun {
   resolved: ResolvedMigrations;
@@ -166,7 +181,8 @@ export const runMigrations = <E, R>(options: {
 /**
  * Prior migration files whose contents changed or that disappeared from
  * the directory, relative to the hashes persisted on the last deploy.
- * Additive files (new names) are not rewritten history.
+ * Additive files (new names) are not rewritten history, and neither is a
+ * file renamed with its contents unchanged.
  */
 export const rewrittenMigrationHistory = (
   previous: Record<string, string> | undefined,
@@ -175,10 +191,14 @@ export const rewrittenMigrationHistory = (
   if (previous === undefined) return undefined;
   const changed: string[] = [];
   const removed: string[] = [];
+  const added = Object.keys(next).filter((name) => previous[name] === undefined);
   for (const name of Object.keys(previous)) {
     const hash = next[name];
-    if (hash === undefined) removed.push(name);
-    else if (hash !== previous[name]) changed.push(name);
+    if (hash === undefined) {
+      const renamed = added.findIndex((other) => next[other] === previous[name]);
+      if (renamed === -1) removed.push(name);
+      else added.splice(renamed, 1);
+    } else if (hash !== previous[name]) changed.push(name);
   }
   changed.sort();
   removed.sort();
@@ -199,7 +219,12 @@ export type MigrationHistoryChange =
  * Classify the migration half of a provider `diff`:
  * - `none` — hashes and bookkeeping table are unchanged
  * - `pending` — new files and/or a table rename; apply in place
- * - `rewritten` — an already-applied file was edited or removed
+ * - `rewritten` — an already-applied file was edited or removed (a rename
+ *   with unchanged contents is neither)
+ *
+ * A directory the deploy couldn't read (an unsupported layout, unreadable
+ * records) fails here, at plan. A create never reaches `diff`: its
+ * directory is read when the deploy applies it, before any migration runs.
  */
 export const classifyMigrationHistory = (options: {
   news: { migrations?: MigrationsInput };
@@ -209,11 +234,16 @@ export const classifyMigrationHistory = (options: {
         migrationsHashes: Record<string, string>;
       }
     | undefined;
-}): Effect.Effect<MigrationHistoryChange, MigrationError, FileSystem.FileSystem | Path.Path> =>
+}): Effect.Effect<
+  MigrationHistoryChange,
+  MigrationError | DrizzleV0LayoutError,
+  FileSystem.FileSystem | Path.Path
+> =>
   Effect.gen(function* () {
     const input = migrationsInputOf(options.news);
     if (!input) return { kind: "none" } as const;
     const newHashes = yield* hashMigrationsDir(input.dir);
+    yield* checkRecords(input.dir, newHashes);
     const rewritten = rewrittenMigrationHistory(options.output?.migrationsHashes, newHashes);
     if (rewritten) {
       return { kind: "rewritten", ...rewritten } as const;
@@ -244,8 +274,33 @@ export const diffMigrations = (options: {
         migrationsHashes: Record<string, string>;
       }
     | undefined;
-}): Effect.Effect<boolean, MigrationError, FileSystem.FileSystem | Path.Path> =>
-  classifyMigrationHistory(options).pipe(Effect.map((change) => change.kind !== "none"));
+}): Effect.Effect<
+  boolean,
+  MigrationError | DrizzleV0LayoutError,
+  FileSystem.FileSystem | Path.Path
+> => classifyMigrationHistory(options).pipe(Effect.map((change) => change.kind !== "none"));
+
+/** The attributes every SQL database resource with `migrations` exposes. */
+export interface MigrationAttributes {
+  /** Directory of the applied SQL migrations. */
+  migrationsDir: string | undefined;
+  /** Migration bookkeeping table. */
+  migrationsTable: string | undefined;
+  /** Applied migration content hashes. */
+  migrationsHashes: Record<string, string>;
+}
+
+/**
+ * Carry migration attributes from prior state (`read`, `list`), defaulting
+ * to none recorded.
+ */
+export const migrationAttributesOf = (
+  prior: Partial<MigrationAttributes> | undefined,
+): MigrationAttributes => ({
+  migrationsDir: prior?.migrationsDir,
+  migrationsTable: prior?.migrationsTable,
+  migrationsHashes: prior?.migrationsHashes ?? {},
+});
 
 /**
  * The migration attributes every SQL database resource persists, threaded
@@ -262,11 +317,7 @@ export const migrationsAttrs = (options: {
         migrationsHashes: Record<string, string>;
       }
     | undefined;
-}): {
-  migrationsDir: string | undefined;
-  migrationsTable: string | undefined;
-  migrationsHashes: Record<string, string>;
-} => ({
+}): MigrationAttributes => ({
   migrationsDir: options.input?.dir,
   migrationsTable: options.run?.resolved.table ?? options.output?.migrationsTable,
   migrationsHashes: options.run?.hashes ?? options.output?.migrationsHashes ?? {},

@@ -173,7 +173,7 @@ export const HostnameContentListProvider = () =>
                 hostnames,
                 (h) =>
                   observeContentList(zone.id, h.id).pipe(
-                    Effect.catchTag("Forbidden", () => Effect.succeed(undefined)),
+                    Effect.catchTag("Forbidden", () => Effect.undefined),
                   ),
                 { concurrency: 10 },
               ),
@@ -240,7 +240,7 @@ export const HostnameContentListProvider = () =>
       if (observed && sameContentList(observed, desired)) {
         return observed;
       }
-      yield* web3.putHostnameIpfsUniversalPathContentList({
+      yield* web3.updateHostnameIpfsUniversalPathContentList({
         zoneId,
         identifier: hostnameId,
         action: desired.action,
@@ -255,7 +255,7 @@ export const HostnameContentListProvider = () =>
       // gone (or no longer a universal-path gateway), there is nothing
       // left to reset.
       yield* web3
-        .putHostnameIpfsUniversalPathContentList({
+        .updateHostnameIpfsUniversalPathContentList({
           zoneId: output.zoneId,
           identifier: output.hostnameId,
           action: "block",
@@ -294,9 +294,7 @@ const observeContentList = (zoneId: string, hostnameId: string) =>
       })),
     } satisfies HostnameContentListAttributes;
   }).pipe(
-    Effect.catchTag(["Web3HostnameNotFound", "InvalidWeb3HostnameTarget"], () =>
-      Effect.succeed(undefined),
-    ),
+    Effect.catchTag(["Web3HostnameNotFound", "InvalidWeb3HostnameTarget"], () => Effect.undefined),
   );
 
 /**

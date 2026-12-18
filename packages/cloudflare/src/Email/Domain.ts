@@ -1,13 +1,19 @@
-import * as emailSecurity from "@distilled.cloud/cloudflare/email-security";
+import * as emailSecurity from "@distilled.cloud/cloudflare/unstable/email_security";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
+
+export class EmailDomainInvalidProps extends Data.TaggedError("EmailDomainInvalidProps")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 const EmailSecurityDomainTypeId = "Cloudflare.Email.Domain" as const;
 type EmailSecurityDomainTypeId = typeof EmailSecurityDomainTypeId;
@@ -226,14 +232,13 @@ export const DomainProvider = () =>
         observed = yield* findByName(accountId, news.domain);
       }
       if (!observed) {
-        return yield* Effect.fail(
-          new Error(
+        return yield* new EmailDomainInvalidProps({
+          message:
             `Domain "${news.domain}" is not onboarded to Email Security on ` +
-              `account ${accountId}. Cloudflare.Email.Domain only ` +
-              `manages settings on an existing domain — onboard the domain ` +
-              `in the Email Security dashboard first.`,
-          ),
-        );
+            `account ${accountId}. Cloudflare.Email.Domain only ` +
+            `manages settings on an existing domain — onboard the domain ` +
+            `in the Email Security dashboard first.`,
+        });
       }
 
       // 2. Sync — diff observed settings against the declared props and
@@ -242,7 +247,7 @@ export const DomainProvider = () =>
       if (delta === undefined) {
         return toAttributes(observed, accountId);
       }
-      const patched = yield* emailSecurity.patchSettingDomain({
+      const patched = yield* emailSecurity.editDomain({
         accountId,
         domainId: observed.id ?? "",
         ...delta,
@@ -254,7 +259,7 @@ export const DomainProvider = () =>
       // DESTRUCTIVE: this offboards the domain from Email Security — its
       // mail flow is no longer scanned. Already-gone is success.
       yield* emailSecurity
-        .deleteSettingDomain({
+        .deleteDomain({
           accountId: output.accountId,
           domainId: output.domainId,
         })
@@ -268,7 +273,7 @@ export const DomainProvider = () =>
     // nothing to enumerate — return [].
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* emailSecurity.listSettingDomains.pages({ accountId }).pipe(
+      return yield* emailSecurity.listDomains.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -282,23 +287,23 @@ export const DomainProvider = () =>
     }),
   });
 
-type ObservedDomain = emailSecurity.GetSettingDomainResponse;
+type ObservedDomain = emailSecurity.GetDomainResponse;
 
 /**
  * Read a domain by id, mapping "gone" (`EmailSecurityDomainNotFound`,
  * HTTP 404) to `undefined`.
  */
 const getDomain = (accountId: string, domainId: string) =>
-  emailSecurity.getSettingDomain({ accountId, domainId }).pipe(
+  emailSecurity.getDomain({ accountId, domainId }).pipe(
     Effect.map((domain): ObservedDomain | undefined => domain),
-    Effect.catchTag("EmailSecurityDomainNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("EmailSecurityDomainNotFound", () => Effect.undefined),
   );
 
 /**
  * Find an onboarded domain by exact name.
  */
 const findByName = (accountId: string, domain: string) =>
-  emailSecurity.listSettingDomains.items({ accountId, domain: [domain] }).pipe(
+  emailSecurity.listDomains.items({ accountId, domain: [domain] }).pipe(
     Stream.runCollect,
     Effect.map((chunk) => Array.from(chunk).find((d): d is ObservedDomain => d.domain === domain)),
   );
@@ -318,8 +323,8 @@ const sameArray = (observed: readonly string[] | null | undefined, desired: read
 const settingsDelta = (
   observed: ObservedDomain,
   news: DomainProps,
-): Omit<emailSecurity.PatchSettingDomainRequest, "accountId" | "domainId"> | undefined => {
-  const delta: Omit<emailSecurity.PatchSettingDomainRequest, "accountId" | "domainId"> = {};
+): Omit<emailSecurity.EditDomainRequest, "accountId" | "domainId"> | undefined => {
+  const delta: Omit<emailSecurity.EditDomainRequest, "accountId" | "domainId"> = {};
   let dirty = false;
   if (
     news.allowedDeliveryModes !== undefined &&
@@ -377,7 +382,7 @@ const settingsDelta = (
 };
 
 const toAttributes = (
-  domain: ObservedDomain | emailSecurity.PatchSettingDomainResponse,
+  domain: ObservedDomain | emailSecurity.EditDomainResponse,
   accountId: string,
 ): DomainAttributes => ({
   domainId: domain.id ?? "",

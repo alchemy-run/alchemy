@@ -1,4 +1,4 @@
-import * as ddos from "@distilled.cloud/cloudflare/ddos-protection";
+import * as magicTransit from "@distilled.cloud/cloudflare/magic-transit";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -137,7 +137,7 @@ export const TcpFlowProtectionFilterProvider = () =>
       //    Cloudflare's side, so there is no AlreadyExists race to
       //    tolerate.
       if (!observed) {
-        observed = yield* ddos.createAdvancedTcpProtectionTcpFlowProtectionFilter({
+        observed = yield* magicTransit.createAdvancedTcpProtectionConfigTcpFlowProtectionFilter({
           accountId,
           expression: news.expression,
           mode: news.mode,
@@ -148,7 +148,7 @@ export const TcpFlowProtectionFilterProvider = () =>
       //    patch entirely on a no-op.
       const dirty = observed.expression !== news.expression || observed.mode !== news.mode;
       if (dirty) {
-        observed = yield* ddos.patchAdvancedTcpProtectionTcpFlowProtectionFilterItem({
+        observed = yield* magicTransit.updateAdvancedTcpProtectionConfigTcpFlowProtectionFilter({
           accountId,
           filterId: observed.id,
           expression: news.expression,
@@ -161,7 +161,7 @@ export const TcpFlowProtectionFilterProvider = () =>
 
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* ddos.listAdvancedTcpProtectionTcpFlowProtectionFilters
+      return yield* magicTransit.listAdvancedTcpProtectionConfigTcpFlowProtectionFilters
         .pages({ accountId })
         .pipe(
           Stream.runCollect,
@@ -179,8 +179,8 @@ export const TcpFlowProtectionFilterProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* ddos
-        .deleteAdvancedTcpProtectionTcpFlowProtectionFilterItem({
+      yield* magicTransit
+        .deleteAdvancedTcpProtectionConfigTcpFlowProtectionFilter({
           accountId: output.accountId,
           filterId: output.filterId,
         })
@@ -188,21 +188,21 @@ export const TcpFlowProtectionFilterProvider = () =>
     }),
   });
 
-type ObservedFilter = ddos.GetAdvancedTcpProtectionTcpFlowProtectionFilterItemResponse;
+type ObservedFilter = magicTransit.GetAdvancedTcpProtectionConfigTcpFlowProtectionFilterResponse;
 
 /**
  * Read a filter by id, mapping "gone" (`TcpFlowProtectionFilterNotFound`,
  * HTTP 404) to `undefined`.
  */
 const getFilter = (accountId: string, filterId: string) =>
-  ddos
-    .getAdvancedTcpProtectionTcpFlowProtectionFilterItem({
+  magicTransit
+    .getAdvancedTcpProtectionConfigTcpFlowProtectionFilter({
       accountId,
       filterId,
     })
     .pipe(
       Effect.map((filter): ObservedFilter | undefined => filter),
-      Effect.catchTag("TcpFlowProtectionFilterNotFound", () => Effect.succeed(undefined)),
+      Effect.catchTag("TcpFlowProtectionFilterNotFound", () => Effect.undefined),
     );
 
 /**
@@ -211,7 +211,7 @@ const getFilter = (accountId: string, filterId: string) =>
  * the oldest for determinism.
  */
 const findByExpression = (accountId: string, expression: string) =>
-  ddos.listAdvancedTcpProtectionTcpFlowProtectionFilters.items({ accountId }).pipe(
+  magicTransit.listAdvancedTcpProtectionConfigTcpFlowProtectionFilters.items({ accountId }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk)

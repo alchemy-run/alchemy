@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -41,11 +42,11 @@ export interface MicrosoftTeamsChannelConfigurationProps {
   /**
    * Name of the Microsoft Teams channel. Informational only.
    */
-  teamsChannelName?: string;
+  teamsChannelName?: Redacted.Redacted<string>;
   /**
    * Name of the Microsoft Teams team. Informational only.
    */
-  teamName?: string;
+  teamName?: Redacted.Redacted<string>;
   /**
    * ARN of the IAM role that defines the permissions for running commands
    * from this channel (the channel role). Must trust
@@ -170,9 +171,9 @@ export const MicrosoftTeamsChannelConfigurationProvider = () =>
       });
 
       const configurationArn = Effect.fn(function* (configurationName: string) {
-        const { accountId } = yield* AWSEnvironment.current;
+        const { accountId, partition } = yield* AWSEnvironment.current;
         // Chatbot chat-configuration ARNs are global (no region component).
-        return `arn:aws:chatbot::${accountId}:chat-configuration/microsoft-teams-channel/${configurationName}`;
+        return `arn:${partition}:chatbot::${accountId}:chat-configuration/microsoft-teams-channel/${configurationName}`;
       });
 
       const observeConfiguration = (arn: string) =>
@@ -181,7 +182,7 @@ export const MicrosoftTeamsChannelConfigurationProvider = () =>
           Effect.map((r) => r.ChannelConfiguration),
           // Typed via the distilled chatbot patch — the wire error is a
           // ResourceNotFoundException outside the Smithy model's union.
-          Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)),
+          Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
         );
 
       const observedTags = (arn: string) =>

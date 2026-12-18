@@ -1,8 +1,8 @@
 import { HttpServer, type HttpEffect } from "alchemy/Http";
 import * as Output from "alchemy/Output";
 import { serveRpc } from "alchemy/Rpc";
-import type { ProcessContext } from "alchemy/Runtime/Process";
-import { packEnvValueKeepRedacted, unpackEnvValue } from "alchemy/RuntimeContext";
+import type { ProcessContext } from "alchemy/Runtime/ServerHost";
+import { packEnvValueKeepRedacted, readEnvValue } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -50,25 +50,22 @@ export const makeMicrovmRuntimeContext = (id: string): ProcessContext => {
         env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
         return key;
       }),
-    get: <T>(key: string) =>
-      // Read straight from `process.env` — see `unpackEnvValue` for why
-      // this must never resolve through `Config.String`.
-      Effect.sync(() => unpackEnvValue<T>(process.env[key]) as T),
+    get: <T>(key: string) => readEnvValue<T>(key) as Effect.Effect<T>,
     run: ((effect: Effect.Effect<void, never, any>) =>
       Effect.sync(() => {
         runners.push(effect);
       })) as unknown as ProcessContext["run"],
     serve,
     exports: Effect.sync(() => ({
-      default: Effect.all(
-        runners.map((eff) =>
+      default: Effect.forEach(
+        runners,
+        (eff) =>
           Effect.forever(
             eff.pipe(
               Effect.tapError((err) => Effect.logError(err)),
               Effect.ignore,
             ),
           ),
-        ),
         { concurrency: "unbounded" },
       ),
     })),

@@ -1,4 +1,4 @@
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as network from "@distilled.cloud/cloudflare/network";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -134,8 +134,8 @@ export const HostnameRouteProvider = () =>
       //    is eventually consistent right after the conflicting create) so the
       //    sync step takes the squatting route over.
       if (!observed) {
-        observed = yield* zeroTrust
-          .createNetworkHostnameRoute({
+        observed = yield* network
+          .createRouteHostname({
             accountId,
             hostname: news.hostname,
             tunnelId: news.tunnelId,
@@ -164,7 +164,7 @@ export const HostnameRouteProvider = () =>
       if (!dirty) {
         return toAttributes(observed, accountId);
       }
-      const updated = yield* zeroTrust.patchNetworkHostnameRoute({
+      const updated = yield* network.editRouteHostname({
         accountId,
         hostnameRouteId: observed.id!,
         hostname: news.hostname,
@@ -175,8 +175,8 @@ export const HostnameRouteProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* zeroTrust
-        .deleteNetworkHostnameRoute({
+      yield* network
+        .deleteRouteHostname({
           accountId: output.accountId,
           hostnameRouteId: output.hostnameRouteId,
         })
@@ -188,7 +188,7 @@ export const HostnameRouteProvider = () =>
     // rows, and hydrate each into the exact `read` Attributes shape.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* zeroTrust.listNetworkHostnameRoutes.pages({ accountId }).pipe(
+      return yield* network.listRouteHostname.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -218,17 +218,17 @@ type ObservedRoute = {
  * `deletedAt`) to `undefined`.
  */
 const observeRoute = (accountId: string, hostnameRouteId: string) =>
-  zeroTrust.getNetworkHostnameRoute({ accountId, hostnameRouteId }).pipe(
+  network.getRouteHostname({ accountId, hostnameRouteId }).pipe(
     Effect.map((route) => (route.deletedAt != null ? undefined : route)),
-    Effect.catchTag("HostnameRouteNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("HostnameRouteNotFound", () => Effect.undefined),
   );
 
 /**
  * Find a live hostname route by exact hostname (unique per account).
  */
 const findByHostname = (accountId: string, hostname: string) =>
-  zeroTrust
-    .listNetworkHostnameRoutes({ accountId })
+  network
+    .listRouteHostname({ accountId })
     .pipe(
       Effect.map((list) =>
         (list.result ?? []).find(

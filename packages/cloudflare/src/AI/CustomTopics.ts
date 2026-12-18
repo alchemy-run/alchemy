@@ -137,8 +137,9 @@ export const CustomTopicsProvider = () =>
             }),
             // AI Security is entitlement-gated and zones may be partial
             // or deleted out-of-band — skip any zone we can't read.
-            Effect.catchTag(["AiSecurityNotEntitled", "ZoneNotAuthorized", "Forbidden"], () =>
-              Effect.succeed(undefined),
+            Effect.catchTag(
+              ["AiSecurityNotEntitled", "ZoneNotAuthorized", "Forbidden"],
+              () => Effect.undefined,
             ),
           ),
         { concurrency: 10 },
@@ -162,7 +163,7 @@ export const CustomTopicsProvider = () =>
       if (!zoneId) return undefined;
       const observed = yield* aiSecurity.getCustomTopic({ zoneId }).pipe(
         // Zone deleted out-of-band — the singleton is gone with it.
-        Effect.catchTag("ZoneNotAuthorized", () => Effect.succeed(undefined)),
+        Effect.catchTag("ZoneNotAuthorized", () => Effect.undefined),
       );
       if (observed === undefined) return undefined;
       // The list is a singleton that always exists (default empty) —
@@ -193,7 +194,7 @@ export const CustomTopicsProvider = () =>
       if (topicsEqual(observedTopics, desired)) {
         return { zoneId, topics: observedTopics, initialTopics };
       }
-      const updated = yield* aiSecurity.putCustomTopic({
+      const updated = yield* aiSecurity.updateCustomTopic({
         zoneId,
         topics: desired,
       });
@@ -211,8 +212,8 @@ export const CustomTopicsProvider = () =>
       // nothing we can restore.
       const observed = yield* aiSecurity.getCustomTopic({ zoneId }).pipe(
         Effect.catchTags({
-          ZoneNotAuthorized: () => Effect.succeed(undefined),
-          AiSecurityNotEntitled: () => Effect.succeed(undefined),
+          ZoneNotAuthorized: () => Effect.undefined,
+          AiSecurityNotEntitled: () => Effect.undefined,
         }),
       );
       if (observed === undefined) return;
@@ -220,7 +221,7 @@ export const CustomTopicsProvider = () =>
       // matches (idempotent re-delete after a crashed run).
       if (topicsEqual(normalizeTopics(observed.topics), initialTopics)) return;
       yield* aiSecurity
-        .putCustomTopic({ zoneId, topics: initialTopics })
+        .updateCustomTopic({ zoneId, topics: initialTopics })
         .pipe(Effect.catchTag("ZoneNotAuthorized", () => Effect.void));
     }),
   });

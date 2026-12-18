@@ -65,8 +65,8 @@ export type AuthConfigProps = {
    */
   certificateId?: string;
   /**
-   * Visibility of the auth config.
-   * @default "PRIVATE"
+   * Visibility of the auth config. Unset leaves it to Application
+   * Integration, which no longer accepts `PRIVATE`.
    */
   visibility?: AuthConfigVisibility;
 };
@@ -134,12 +134,10 @@ export const AuthConfig = Resource<AuthConfig>("GCP.Integrations.AuthConfig");
 export class AuthConfigNotResolved extends Data.TaggedError(
   "GCP.Integrations.AuthConfigNotResolved",
 )<{
-  name: string;
+  resourceName: string;
 }> {}
 
 const DEFAULT_CREDENTIAL_TYPE: CredentialType = "USERNAME_AND_PASSWORD";
-const DEFAULT_VISIBILITY: AuthConfigVisibility = "PRIVATE";
-
 const resourceName = (project: string, location: string, authConfigId: string) =>
   `${locationParent(project, location)}/authConfigs/${authConfigId}`;
 
@@ -168,10 +166,10 @@ const toAttrs = (
 
 const getByName = (name: string) =>
   name.length === 0
-    ? Effect.succeed(undefined)
+    ? Effect.undefined
     : integrations
         .getProjectsLocationsAuthConfigs({ name })
-        .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 const listAt = (parent: string, project: string, region: string) =>
   integrations.listProjectsLocationsAuthConfigs.pages({ parent, pageSize: 100 }).pipe(
@@ -189,7 +187,7 @@ const findOwned = (parent: string, id: string) =>
     Stream.filterEffect((config) => ownedByAlchemy(id, config.description)),
     Stream.runHead,
     Effect.map((option) => (option._tag === "Some" ? option.value : undefined)),
-    Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("NotFound", () => Effect.undefined),
   );
 
 export const AuthConfigProvider = () =>
@@ -248,7 +246,7 @@ export const AuthConfigProvider = () =>
       const description = encodeOwnership(ownership, news.description);
       const displayName = news.displayName ?? authConfigId;
       const credentialType = news.credentialType ?? DEFAULT_CREDENTIAL_TYPE;
-      const visibility = news.visibility ?? DEFAULT_VISIBILITY;
+      const visibility = news.visibility;
       const decryptedCredential = credentialBody(news.decryptedCredential, credentialType);
 
       let current = yield* getByName(output?.name ?? name);
@@ -260,26 +258,25 @@ export const AuthConfigProvider = () =>
         const created = yield* integrations
           .createProjectsLocationsAuthConfigs({
             parent,
-            body: {
-              displayName,
-              description,
-              decryptedCredential,
-              certificateId: news.certificateId,
-              visibility,
-            },
+            displayName,
+            description,
+            decryptedCredential,
+            certificateId: news.certificateId,
+            visibility,
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(parent, id)));
         current = created ?? (yield* findOwned(parent, id));
       }
 
       if (current === undefined) {
-        return yield* new AuthConfigNotResolved({ name });
+        return yield* new AuthConfigNotResolved({ resourceName: name });
       }
 
       const currentName = current.name ?? name;
       const displayChanged = !sameText(current.displayName, displayName);
       const descriptionChanged = (current.description ?? "") !== description;
-      const visibilityChanged = !sameText(current.visibility, visibility);
+      const visibilityChanged =
+        visibility !== undefined && !sameText(current.visibility, visibility);
       const certificateChanged = !sameText(current.certificateId, news.certificateId);
       const credentialChanged = news.decryptedCredential !== undefined;
 
@@ -299,14 +296,11 @@ export const AuthConfigProvider = () =>
             certificateChanged ? "certificate_id" : undefined,
             credentialChanged ? "decrypted_credential" : undefined,
           ),
-          body: {
-            name: currentName,
-            displayName,
-            description,
-            decryptedCredential,
-            certificateId: news.certificateId,
-            visibility,
-          },
+          displayName,
+          description,
+          decryptedCredential,
+          certificateId: news.certificateId,
+          visibility,
         });
       }
 

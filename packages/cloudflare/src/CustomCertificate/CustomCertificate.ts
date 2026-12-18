@@ -1,9 +1,10 @@
 import crypto from "node:crypto";
-import * as customCertificates from "@distilled.cloud/cloudflare/custom-certificates";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
@@ -267,7 +268,7 @@ export const CustomCertificateProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          customCertificates.listCustomCertificates.pages({ zoneId: zone.id }).pipe(
+          ssl.listCustomCertificates.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -366,10 +367,10 @@ export const CustomCertificateProvider = () =>
       //    constraint on Cloudflare's side, so there is no AlreadyExists
       //    race to tolerate.
       if (!observed) {
-        observed = yield* customCertificates.createCustomCertificate({
+        observed = yield* ssl.createCustomCertificate({
           zoneId,
           certificate: news.certificate,
-          privateKey: news.privateKey ? Redacted.value(news.privateKey) : undefined,
+          privateKey: news.privateKey,
           customCsrId,
           bundleMethod: news.bundleMethod,
           type: news.type,
@@ -396,13 +397,13 @@ export const CustomCertificateProvider = () =>
         news.policy !== undefined && (observed.policyRestrictions ?? undefined) !== news.policy;
 
       if (certDirty || bundleDirty || geoDirty || policyDirty) {
-        observed = yield* customCertificates.patchCustomCertificate({
+        observed = yield* ssl.editCustomCertificate({
           zoneId,
           customCertificateId: observed.id,
           ...(certDirty
             ? {
                 certificate: news.certificate,
-                privateKey: news.privateKey ? Redacted.value(news.privateKey) : undefined,
+                privateKey: news.privateKey,
                 customCsrId,
                 deploy: news.deploy,
               }
@@ -418,7 +419,7 @@ export const CustomCertificateProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* customCertificates
+      yield* ssl
         .deleteCustomCertificate({
           zoneId: output.zoneId,
           customCertificateId: output.certificateId,
@@ -431,16 +432,16 @@ export const CustomCertificateProvider = () =>
 // Helpers
 // ---------------------------------------------------------------------------
 
-type ObservedCertificate = customCertificates.GetCustomCertificateResponse;
+type ObservedCertificate = ssl.GetCustomCertificateResponse;
 
 /**
  * Read a certificate by id, mapping "gone" (`CustomCertificateNotFound`,
  * HTTP 404) to `undefined`.
  */
 const getCertificate = (zoneId: string, customCertificateId: string) =>
-  customCertificates.getCustomCertificate({ zoneId, customCertificateId }).pipe(
+  ssl.getCustomCertificate({ zoneId, customCertificateId }).pipe(
     Effect.map((cert): ObservedCertificate | undefined => cert),
-    Effect.catchTag("CustomCertificateNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("CustomCertificateNotFound", () => Effect.undefined),
   );
 
 /**
@@ -451,7 +452,7 @@ const getCertificate = (zoneId: string, customCertificateId: string) =>
  * oldest upload for determinism.
  */
 const findByExpiry = (zoneId: string, expiresAtMs: number) =>
-  customCertificates.listCustomCertificates.items({ zoneId }).pipe(
+  ssl.listCustomCertificates.items({ zoneId }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk)
@@ -466,13 +467,22 @@ const findByExpiry = (zoneId: string, expiresAtMs: number) =>
  * wrapped in `Effect.try` so a malformed PEM surfaces as a typed failure
  * instead of a thrown exception.
  */
+class CertificateParseError extends Data.TaggedError("CertificateParseError")<{
+  message: string;
+  cause?: unknown;
+}> {}
+
 const parseCertificate = (pem: string) =>
   Effect.try({
     try: () => {
       const x509 = new crypto.X509Certificate(pem);
       return { expiresAtMs: Date.parse(x509.validTo) };
     },
-    catch: (cause) => new Error(`failed to parse certificate PEM: ${cause}`, { cause }),
+    catch: (cause) =>
+      new CertificateParseError({
+        message: `failed to parse certificate PEM: ${cause instanceof Error ? cause.message : String(cause)}`,
+        cause,
+      }),
   });
 
 /**
@@ -505,7 +515,7 @@ const syncPriority = (
     if (priority === undefined || observed.priority === priority) {
       return observed;
     }
-    yield* customCertificates.putPrioritize({
+    yield* ssl.updateCustomCertificatePrioritize({
       zoneId,
       certificates: [{ id: observed.id, priority }],
     });

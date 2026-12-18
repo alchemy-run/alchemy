@@ -7,7 +7,7 @@ import {
   stampedOf,
   type MigrationsInput,
 } from "@alchemy.run/sql/Migrations";
-import { hashImports, readSqlFile, splitSqliteStatements } from "@alchemy.run/sql/SqlFile";
+import { applySqlImports, hashImports, splitSqliteStatements } from "@alchemy.run/sql/SqlFile";
 import * as d1 from "@distilled.cloud/cloudflare/d1";
 import { isResolved } from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
@@ -28,7 +28,7 @@ import type { Providers } from "../Providers.ts";
 import { makeD1MigrationExecutor } from "./ApplyMigrations.ts";
 import { cloneDatabase } from "./CloneDatabase.ts";
 import { importD1Database } from "./ImportDatabase.ts";
-import { withLocalD1Executor, withLocalD1Query } from "./LocalD1Gateway.ts";
+import { localD1IsEmpty, withLocalD1Executor, withLocalD1Query } from "./LocalD1Gateway.ts";
 
 export const isDatabase = (value: unknown): value is Database =>
   isResourceOfType(value, "Cloudflare.D1Database");
@@ -87,10 +87,19 @@ export type DatabaseProps = {
    * first deploy: the old tool's applied history is copied into Alchemy's
    * table (validated against the local files) and the old table is left
    * frozen — never written, never dropped. From then on Alchemy owns the
-   * migration state.
+   * migration state. A wrangler-migrated directory converted with
+   * `drizzle-kit up` adopts the same way: wrangler's rows (`0000_init.sql`)
+   * follow drizzle-kit's rename (`<timestamp>_init/migration.sql`).
    *
    * Pending migrations are detected on each deploy and applied in order as
    * part of `update`.
+   *
+   * History is forward-only and linear. A new file must sort after every
+   * applied one, or the deploy fails with `NonLinearMigrationHistoryError`;
+   * an edited or deleted applied file fails with
+   * `RewrittenMigrationHistoryError`. Renaming an applied file without
+   * changing its contents keeps it applied. See
+   * [Migrations](https://alchemy.run/sql/effect-sql/migrations#change-migration-history-safely).
    */
   migrations?: MigrationsInput;
   /**
@@ -130,8 +139,27 @@ export type Database = Resource<
     importHashes: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  DatabaseLookup
 >;
+
+/**
+ * Props for {@link Database.lookup}: find a D1 database this stack doesn't
+ * manage, by its id or its name.
+ */
+export type DatabaseLookup =
+  | {
+      /**
+       * The Cloudflare-assigned ID (UUID) of the existing database.
+       */
+      databaseId: string;
+    }
+  | {
+      /**
+       * The name of the existing database.
+       */
+      name: string;
+    };
 
 /**
  * A Cloudflare D1 serverless SQL database built on SQLite.
@@ -262,6 +290,31 @@ export type Database = Resource<
  *   .run();
  * ```
  *
+ * ### Looking up an existing database
+ * `Database.lookup` binds a database Alchemy doesn't manage (created in the
+ * dashboard, with wrangler or by another stack), found by `databaseId` or
+ * `name`. It is read during plan/deploy and never created, migrated, updated
+ * or deleted.
+ *
+ * **Example:** By name
+ * ```typescript
+ * const db = yield* Cloudflare.D1.QueryDatabase(
+ *   Cloudflare.D1.Database.lookup({ name: "app" }),
+ * );
+ * ```
+ *
+ * **Example:** By ID, in an async Worker's `env`
+ * ```typescript
+ * const worker = yield* Cloudflare.Worker("Worker", {
+ *   main: "./src/worker.ts",
+ *   env: {
+ *     DB: Cloudflare.D1.Database.lookup({
+ *       databaseId: "4f3a1c2e-8b7d-4e6f-9a0b-1c2d3e4f5a6b",
+ *     }),
+ *   },
+ * });
+ * ```
+ *
  * @see https://developers.cloudflare.com/d1/
  *
  * @resource
@@ -269,6 +322,16 @@ export type Database = Resource<
  * @category Storage & Databases
  */
 export const Database = Resource<Database>("Cloudflare.D1Database");
+
+/**
+ * Keep the persisted replication shape when the live mode matches. An omitted
+ * persisted configuration means disabled, as it does during reconcile.
+ */
+const resolveObservedD1ReadReplication = (
+  observed: Database["Attributes"]["readReplication"],
+  persisted: Database["Attributes"]["readReplication"],
+): Database["Attributes"]["readReplication"] =>
+  (observed?.mode ?? "disabled") === (persisted?.mode ?? "disabled") ? persisted : observed;
 
 export const ProviderLive = () =>
   Provider.succeed(Database, {
@@ -325,7 +388,7 @@ export const ProviderLive = () =>
     // same Attributes shape `read`'s name-lookup branch returns.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* d1.listDatabases.pages({ accountId }).pipe(
+      return yield* d1.listD1.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -348,31 +411,60 @@ export const ProviderLive = () =>
         ),
       );
     }),
+    lookup: Effect.fn(function* (props) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const databaseId =
+        "databaseId" in props
+          ? props.databaseId
+          : yield* d1.listD1.items({ accountId, name: props.name }).pipe(
+              Stream.filter((db) => db.name === props.name),
+              Stream.runHead,
+              Effect.map((match) => Option.getOrUndefined(match)?.uuid ?? undefined),
+            );
+      if (!databaseId) return undefined;
+      const db = yield* d1
+        .getD1({ accountId, databaseId })
+        .pipe(Effect.catchTag("DatabaseNotFound", () => Effect.undefined));
+      if (!db) return undefined;
+      return {
+        databaseId: db.uuid ?? databaseId,
+        databaseName: db.name ?? databaseId,
+        // Distilled widened generated string enums to open unions.
+        jurisdiction: (db.jurisdiction ?? "default") as Jurisdiction,
+        readReplication: (db.readReplication ?? undefined) as
+          | { mode: "auto" | "disabled" }
+          | undefined,
+        accountId,
+        migrationsDir: undefined,
+        migrationsTable: undefined,
+        migrationsHashes: {},
+        importHashes: {},
+      };
+    }),
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       if (output?.databaseId) {
-        return yield* d1
-          .getDatabase({ accountId: output.accountId, databaseId: output.databaseId })
-          .pipe(
-            Effect.map((db) => ({
-              databaseId: db.uuid ?? output.databaseId,
-              databaseName: db.name ?? output.databaseName,
-              jurisdiction: output.jurisdiction,
-              // Distilled widened generated string enums to open unions.
-              readReplication: (db.readReplication ?? undefined) as
-                | { mode: "auto" | "disabled" }
-                | undefined,
-              accountId: output.accountId,
-              migrationsDir: output.migrationsDir,
-              migrationsTable: output.migrationsTable,
-              migrationsHashes: output.migrationsHashes,
-              importHashes: output.importHashes,
-            })),
-            Effect.catchTag("DatabaseNotFound", () => Effect.succeed(undefined)),
-          );
+        return yield* d1.getD1({ accountId: output.accountId, databaseId: output.databaseId }).pipe(
+          Effect.map((db) => ({
+            databaseId: db.uuid ?? output.databaseId,
+            databaseName: db.name ?? output.databaseName,
+            jurisdiction: output.jurisdiction,
+            // Distilled widened generated string enums to open unions.
+            readReplication: resolveObservedD1ReadReplication(
+              (db.readReplication ?? undefined) as { mode: "auto" | "disabled" } | undefined,
+              output.readReplication,
+            ),
+            accountId: output.accountId,
+            migrationsDir: output.migrationsDir,
+            migrationsTable: output.migrationsTable,
+            migrationsHashes: output.migrationsHashes,
+            importHashes: output.importHashes,
+          })),
+          Effect.catchTag("DatabaseNotFound", () => Effect.undefined),
+        );
       }
       const name = yield* createDatabaseName(id, olds?.name);
-      const match = yield* d1.listDatabases.items({ accountId, name }).pipe(
+      const match = yield* d1.listD1.items({ accountId, name }).pipe(
         Stream.filter((db) => db.name === name),
         Stream.runHead,
         Effect.map(Option.getOrUndefined),
@@ -412,11 +504,11 @@ export const ProviderLive = () =>
         | undefined;
       if (output?.databaseId) {
         observed = yield* d1
-          .getDatabase({ accountId: acct, databaseId: output.databaseId })
-          .pipe(Effect.catchTag("DatabaseNotFound", () => Effect.succeed(undefined)));
+          .getD1({ accountId: acct, databaseId: output.databaseId })
+          .pipe(Effect.catchTag("DatabaseNotFound", () => Effect.undefined));
       }
       if (!observed) {
-        observed = yield* d1.listDatabases.items({ accountId: acct, name }).pipe(
+        observed = yield* d1.listD1.items({ accountId: acct, name }).pipe(
           Stream.filter((db) => db.name === name),
           Stream.runHead,
           Effect.map(Option.getOrUndefined),
@@ -431,7 +523,7 @@ export const ProviderLive = () =>
       const isFirstCreation = !observed;
       if (!observed) {
         const db = yield* d1
-          .createDatabase({
+          .createD1({
             accountId: acct,
             name,
             jurisdiction: jurisdiction !== "default" ? jurisdiction : undefined,
@@ -440,7 +532,7 @@ export const ProviderLive = () =>
           .pipe(
             Effect.catchTag("InvalidProperty", () =>
               Effect.gen(function* () {
-                const match = yield* d1.listDatabases.items({ accountId: acct, name }).pipe(
+                const match = yield* d1.listD1.items({ accountId: acct, name }).pipe(
                   Stream.filter((db) => db.name === name),
                   Stream.runHead,
                   Effect.map(Option.getOrUndefined),
@@ -471,7 +563,7 @@ export const ProviderLive = () =>
           ? desiredReplicationMode !== "disabled"
           : observedReplicationMode !== desiredReplicationMode
       ) {
-        const updated = yield* d1.patchDatabase({
+        const updated = yield* d1.editD1({
           accountId: acct,
           databaseId,
           readReplication: { mode: desiredReplicationMode },
@@ -503,7 +595,7 @@ export const ProviderLive = () =>
             stamped: stampedOf(output),
             withExecutor: (apply) =>
               Effect.gen(function* () {
-                const queryDb = yield* d1.queryDatabase;
+                const queryDb = yield* d1.queryD1;
                 yield* apply(
                   makeD1MigrationExecutor((sql) => queryDb({ accountId: acct, databaseId, sql })),
                 );
@@ -511,18 +603,18 @@ export const ProviderLive = () =>
           })
         : undefined;
 
-      // Sync imports — `runImports` skips files whose hash matches
-      // previously-imported state. On first create the previous map
-      // is empty so all listed files import.
-      const importHashes = news.importFiles?.length
-        ? yield* runImports(
-            acct,
+      const importHashes = yield* applySqlImports({
+        importFiles: news.importFiles,
+        rootDir: yield* rootDir,
+        previous: output?.importHashes,
+        apply: (file) =>
+          importD1Database({
+            accountId: acct,
             databaseId,
-            news.importFiles,
-            yield* rootDir,
-            output?.importHashes ?? {},
-          )
-        : {};
+            sqlData: file.sql,
+            filename: file.id,
+          }).pipe(Effect.asVoid),
+      });
 
       return {
         databaseId,
@@ -542,7 +634,7 @@ export const ProviderLive = () =>
     }),
     delete: Effect.fn(function* ({ output }) {
       yield* d1
-        .deleteDatabase({ accountId: output.accountId, databaseId: output.databaseId })
+        .deleteD1({ accountId: output.accountId, databaseId: output.databaseId })
         .pipe(Effect.catchTag("DatabaseNotFound", () => Effect.void));
     }),
   });
@@ -577,6 +669,16 @@ export const ProviderLocal = () =>
       // doesn't include them.
       const runtimeContext = yield* Effect.context<RuntimeServices | HttpClient.HttpClient>();
 
+      // Resource state can outlive the simulator's storage (a deleted
+      // `.alchemy/local/d1`, a state store shared with another checkout), so
+      // recorded migration/import hashes don't prove the data is there.
+      // Observe the simulator whenever state says something was applied.
+      const lostLocalData = (output: Database["Attributes"] | undefined) =>
+        output?.databaseId &&
+        (hasEntries(output.migrationsHashes) || hasEntries(output.importHashes))
+          ? localD1IsEmpty(output.databaseId).pipe(Effect.provideContext(runtimeContext))
+          : Effect.succeed(false);
+
       return {
         stables: ["accountId"],
         diff: Effect.fn(function* ({ news = {}, output }) {
@@ -585,6 +687,9 @@ export const ProviderLocal = () =>
           if (!isResolved(news)) return undefined;
           if (output.accountId !== accountId) {
             return { action: "replace" } as const;
+          }
+          if (yield* lostLocalData(output)) {
+            return { action: "update" } as const;
           }
           // Detect migration/import file drift — same rules as the live
           // provider.
@@ -606,6 +711,10 @@ export const ProviderLocal = () =>
         reconcile: Effect.fn(function* ({ id, news = {}, output }) {
           const accountId = yield* localAccountId;
           const databaseId = output?.databaseId ?? generateLocalId();
+          // An empty simulator lost the data the recorded import hashes
+          // describe, so every import file re-applies. Migrations need no
+          // such check: they run against the database's own ledger.
+          const dataLost = hasEntries(output?.importHashes) && (yield* lostLocalData(output));
 
           // Sync migrations — the shared pipeline, driven through the
           // ephemeral local gateway so the SAME bookkeeping applies
@@ -622,36 +731,20 @@ export const ProviderLocal = () =>
               })
             : undefined;
 
-          // Sync imports — locally an import file is just multi-statement
-          // SQL, executed through the same gateway. Files whose hash matches
-          // previously-imported state are skipped (mirroring `runImports`).
-          const importHashes: Record<string, string> = { ...output?.importHashes };
-          if (news.importFiles?.length) {
-            const importRootDir = yield* rootDir;
-            const pending: Array<{ path: string; sql: string; hash: string }> = [];
-            for (const filePath of news.importFiles) {
-              const file = yield* readSqlFile(importRootDir, filePath);
-              if (importHashes[filePath] === file.hash) continue;
-              pending.push({ path: filePath, sql: file.sql, hash: file.hash });
-            }
-            if (pending.length > 0) {
-              yield* withLocalD1Query(databaseId, (query) =>
-                Effect.forEach(
-                  pending,
-                  (file) => {
-                    // One statement per batch entry: the simulator's SQLite
-                    // rejects a whole file over its statement length limit.
-                    const batch = splitSqliteStatements(file.sql).map((sql) => ({ sql }));
-                    return batch.length > 0 ? query({ batch }) : Effect.void;
-                  },
-                  { discard: true },
-                ),
-              ).pipe(Effect.provideContext(runtimeContext));
-              for (const file of pending) {
-                importHashes[file.path] = file.hash;
-              }
-            }
-          }
+          // Locally an import file is just multi-statement SQL, executed
+          // through the same gateway.
+          const importHashes = yield* applySqlImports({
+            importFiles: news.importFiles,
+            rootDir: yield* rootDir,
+            previous: dataLost ? undefined : output?.importHashes,
+            apply: (file) =>
+              withLocalD1Query(databaseId, (query) => {
+                // One statement per batch entry: the simulator's SQLite
+                // rejects a whole file over its statement length limit.
+                const batch = splitSqliteStatements(file.sql).map((sql) => ({ sql }));
+                return batch.length > 0 ? query({ batch }) : Effect.void;
+              }).pipe(Effect.asVoid, Effect.provideContext(runtimeContext)),
+          });
 
           return {
             databaseId,
@@ -691,6 +784,9 @@ const createDatabaseName = (id: string, name: string | undefined) =>
 
 const rootDir = Effect.sync(() => process.cwd());
 
+const hasEntries = (record: Record<string, string> | undefined) =>
+  record !== undefined && Object.keys(record).length > 0;
+
 /**
  * Resolve a clone source spec into a concrete database UUID. Looks up by
  * name through `listDatabases` when only a name is provided.
@@ -703,7 +799,7 @@ const resolveCloneSource = (source: CloneSource, accountId: string) =>
     }
     if ("name" in source && source.name) {
       const name = source.name as unknown as string;
-      const match = yield* d1.listDatabases.items({ accountId, name }).pipe(
+      const match = yield* d1.listD1.items({ accountId, name }).pipe(
         Stream.filter((db) => db.name === name),
         Stream.runHead,
         Effect.map(Option.getOrUndefined),
@@ -714,34 +810,4 @@ const resolveCloneSource = (source: CloneSource, accountId: string) =>
       return match.uuid;
     }
     return yield* Effect.die("Invalid clone source: must provide databaseId or name");
-  });
-
-/**
- * Read each `importFiles` entry and run it through the D1 import flow,
- * skipping files whose hash matches the previously-imported hash.
- */
-const runImports = (
-  accountId: string,
-  databaseId: string,
-  importFiles: ReadonlyArray<string>,
-  rootDir: string,
-  previous: Record<string, string>,
-) =>
-  Effect.gen(function* () {
-    const hashes: Record<string, string> = { ...previous };
-    for (const filePath of importFiles) {
-      const file = yield* readSqlFile(rootDir, filePath);
-      if (previous[filePath] === file.hash) {
-        hashes[filePath] = file.hash;
-        continue;
-      }
-      yield* importD1Database({ accountId, databaseId, sqlData: file.sql, filename: file.id });
-      hashes[filePath] = file.hash;
-    }
-    // Drop entries for files no longer listed.
-    const tracked = new Set(importFiles);
-    for (const key of Object.keys(hashes)) {
-      if (!tracked.has(key)) delete hashes[key];
-    }
-    return hashes;
   });

@@ -4,6 +4,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import { syncFraudDetectorTags } from "./internal.ts";
 
@@ -23,7 +24,7 @@ export interface RuleDefinition {
    * references variables and evaluates to a boolean, e.g.
    * `$order_price > 1000 and $email == "unknown"`.
    */
-  expression: string;
+  expression: Redacted.Redacted<string>;
   /**
    * Names of the outcomes returned when the rule matches. Must reference
    * existing Fraud Detector outcomes.
@@ -108,7 +109,7 @@ export interface DetectorVersion extends Resource<
  *   rules: [
  *     {
  *       ruleId: "high_risk",
- *       expression: '$email == "fraud@example.com"',
+ *       expression: Redacted.make('$email == "fraud@example.com"'),
  *       outcomes: ["review"],
  *     },
  *   ],
@@ -127,7 +128,7 @@ export const DetectorVersionProvider = () =>
       const getVersion = Effect.fn(function* (detectorId: string, detectorVersionId: string) {
         return yield* frauddetector
           .getDetectorVersion({ detectorId, detectorVersionId })
-          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
       });
 
       /**
@@ -140,7 +141,7 @@ export const DetectorVersionProvider = () =>
         for (const rule of rules) {
           const existing = yield* frauddetector
             .getRules({ detectorId, ruleId: rule.ruleId })
-            .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+            .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
           const details = existing?.ruleDetails ?? [];
           if (details.length === 0) {
             const created = yield* frauddetector.createRule({

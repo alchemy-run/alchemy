@@ -12,6 +12,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
@@ -19,6 +20,7 @@ import {
   WebFunctionPermission,
   type WebFunctionEndpointRef,
 } from "../Lambda/WebFunctionPermission.ts";
+import { cloudFrontHostedZoneId, partitionOfArn } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import {
   MANAGED_ALL_VIEWER_EXCEPT_HOST_HEADER_POLICY_ID,
@@ -26,7 +28,22 @@ import {
 } from "./ManagedPolicies.ts";
 import { OriginAccessControl } from "./OriginAccessControl.ts";
 
-const CLOUDFRONT_HOSTED_ZONE_ID = "Z2FDTNDATAQYW2" as const;
+export class AdoptedDistributionNotFound extends Data.TaggedError("AdoptedDistributionNotFound")<{
+  readonly message: string;
+  readonly distributionId: string;
+}> {}
+
+export class DistributionConflict extends Data.TaggedError("DistributionConflict")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+export class DistributionUnexpectedResponse extends Data.TaggedError(
+  "DistributionUnexpectedResponse",
+)<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 class DistributionFunctionAssociationPending extends Data.TaggedError(
   "DistributionFunctionAssociationPending",
@@ -129,8 +146,10 @@ export interface DistributionOrigin {
   };
   /**
    * Custom headers CloudFront adds to every request it sends to the origin.
+   * CloudFront marks header values sensitive (they often carry a shared
+   * secret the origin checks), so each value is `Redacted`.
    */
-  customHeaders?: Record<string, string>;
+  customHeaders?: Record<string, Redacted.Redacted<string>>;
   /**
    * Origin Shield configuration.
    */
@@ -343,6 +362,17 @@ const isFunctionAssociationPending = (error: cloudfront.InvalidArgument) => {
 
 export interface DistributionProps {
   /**
+   * ID of an existing distribution to adopt, e.g. one created by Terraform
+   * or in the console. The first deploy takes over this distribution, keeping
+   * its ID and `*.cloudfront.net` domain, instead of creating one, and
+   * destroying the stack deletes it. An ID that does not exist fails with
+   * `AdoptedDistributionNotFound` rather than creating a new distribution.
+   * Pointing at a different distribution later replaces with that one. A
+   * change that replaces the distribution (`staging`) creates a new one as
+   * usual.
+   */
+  distributionId?: string;
+  /**
    * Alternate domain names routed to this distribution.
    */
   aliases?: string[];
@@ -373,10 +403,10 @@ export interface DistributionProps {
    */
   customErrorResponses?: Input<cloudfront.CustomErrorResponse[]>;
   /**
-   * Human-readable distribution comment.
+   * Human-readable distribution comment (CloudFront marks it sensitive).
    * @default ""
    */
-  comment?: string;
+  comment?: Redacted.Redacted<string>;
   /**
    * Whether the distribution should serve traffic.
    * @default true
@@ -499,7 +529,14 @@ export interface Distribution extends Resource<
      */
     url: string;
     /**
-     * Route 53 hosted zone ID for CloudFront aliases.
+     * Route 53 hosted zone ID for alias records that target this
+     * distribution. It depends on the partition:
+     * [`Z2FDTNDATAQYW2`](https://docs.aws.amazon.com/Route53/latest/APIReference/API_AliasTarget.html)
+     * in `aws`,
+     * [`Z3RFFRIM2A3IF5`](https://docs.amazonaws.cn/en_us/aws/latest/userguide/route53.html)
+     * in `aws-cn` and
+     * [`Z02010231DDS20FNRTLEC`](https://docs.aws.eu/esc/latest/userguide/route53.html)
+     * in `aws-eusc`.
      */
     hostedZoneId: string;
     /**
@@ -513,7 +550,7 @@ export interface Distribution extends Resource<
     /**
      * Current comment.
      */
-    comment: string;
+    comment: Redacted.Redacted<string>;
     /**
      * Whether the distribution is enabled.
      */
@@ -536,8 +573,18 @@ export interface Distribution extends Resource<
     tags: Record<string, string>;
   },
   DistributionBinding,
-  Providers
+  Providers,
+  DistributionLookup
 > {}
+
+/**
+ * Props for {@link Distribution.lookup}: find a distribution this stack doesn't
+ * manage, in the ambient account.
+ */
+export interface DistributionLookup {
+  /** The id of the existing distribution. */
+  distributionId: string;
+}
 
 const DistributionResource = Resource<Distribution>("AWS.CloudFront.Distribution");
 
@@ -781,6 +828,36 @@ const withWebFunctionOrigins = (
  * To purge at runtime from a Lambda Function, bind
  * `CloudFront.CreateInvalidation(distribution)` instead.
  *
+ * ### Adopting an existing distribution
+ * Pass `distributionId` to manage a distribution another tool created. The
+ * first deploy takes it over, so clients pinned to its ID or
+ * `*.cloudfront.net` domain keep working, and from then on its config is
+ * whatever the props declare.
+ *
+ * **Example:** Adopt a distribution created by Terraform
+ * ```typescript
+ * const cdn = yield* AWS.CloudFront.Distribution("Cdn", {
+ *   distributionId: "E2ABCDEF123456",
+ *   aliases: ["cdn.example.com"],
+ *   origins: [{ id: "origin", domainName: "origin.example.com" }],
+ *   defaultCacheBehavior: {
+ *     targetOriginId: "origin",
+ *     viewerProtocolPolicy: "redirect-to-https",
+ *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing distribution
+ * `Distribution.lookup` references a distribution Alchemy doesn't manage (created in the
+ * console or by another stack), found by `distributionId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Point a DNS record at an existing distribution
+ * ```typescript
+ * const cdn = AWS.CloudFront.Distribution.lookup({ distributionId: "E2ABCDEF123456" });
+ * const domainName = cdn.domainName;
+ * ```
+ *
  * @resource
  */
 export const Distribution: typeof DistributionResource = Object.assign(
@@ -838,7 +915,7 @@ export const DistributionProvider = () =>
         );
         const distribution = yield* cloudfront.getDistribution({ Id: distributionId }).pipe(
           Effect.map((response) => response.Distribution),
-          Effect.catchTag("NoSuchDistribution", () => Effect.succeed(undefined)),
+          Effect.catchTag("NoSuchDistribution", () => Effect.undefined),
         );
 
         if (!distribution?.Id) {
@@ -889,7 +966,7 @@ export const DistributionProvider = () =>
               .getDistributionConfig({
                 Id: item.Id,
               })
-              .pipe(Effect.catchTag("NoSuchDistribution", () => Effect.succeed(undefined)));
+              .pipe(Effect.catchTag("NoSuchDistribution", () => Effect.undefined));
 
             if (config?.DistributionConfig?.CallerReference === callerReference) {
               yield* Effect.logInfo(
@@ -977,24 +1054,59 @@ export const DistributionProvider = () =>
         // `Staging` is create-only at the CloudFront API level; toggling it
         // requires a fresh distribution. Everything else updates in place via
         // the whole-config `updateDistribution` PUT.
-        diff: Effect.fn(function* ({ olds, news: _news }) {
+        diff: Effect.fn(function* ({ olds, news: _news, output }) {
           if (!isResolved(_news)) return undefined;
           const news = _news as DistributionProps;
+          // Pointing `distributionId` at a distribution this resource doesn't
+          // track adopts it as a replacement.
+          if (
+            news.distributionId !== undefined &&
+            news.distributionId !== olds?.distributionId &&
+            news.distributionId !== output?.distributionId
+          ) {
+            return { action: "replace" } as const;
+          }
           if ((olds?.staging ?? false) !== (news.staging ?? false)) {
             return { action: "replace" } as const;
           }
         }),
-        read: Effect.fn(function* ({ instanceId, output }) {
+        lookup: Effect.fn(function* ({ distributionId }) {
+          const current = yield* getCurrent(distributionId);
+          if (!current) return undefined;
+          return toAttrs(
+            current.distribution,
+            current.etag,
+            current.tags,
+            yield* resolveUrl(current.distribution),
+          );
+        }),
+        read: Effect.fn(function* ({ instanceId, olds, output, previous }) {
           // Without cached attributes, fall back to the deterministic
           // caller reference (= instanceId). A create interrupted during
           // its multi-minute deployment wait leaves a `creating` row with
           // no attributes; the engine asks `read` to recover it before
           // deleting, so returning `undefined` here would drop the row and
           // orphan the (already created) distribution.
+          //
+          // A distribution named by `distributionId` is adopted on purpose:
+          // the ID is the consent. A replacement whose pin is the generation
+          // being replaced creates a new distribution instead.
+          const adopting =
+            output === undefined &&
+            olds?.distributionId !== undefined &&
+            olds.distributionId !== previous?.distributionId;
           const current = output?.distributionId
             ? yield* getCurrent(output.distributionId)
-            : yield* getByCallerReference(instanceId);
+            : adopting
+              ? yield* getCurrent(olds.distributionId!)
+              : yield* getByCallerReference(instanceId);
           if (!current) {
+            if (adopting) {
+              return yield* new AdoptedDistributionNotFound({
+                message: `CloudFront distribution '${olds.distributionId}' does not exist.`,
+                distributionId: olds.distributionId!,
+              });
+            }
             return undefined;
           }
 
@@ -1046,7 +1158,7 @@ export const DistributionProvider = () =>
                               | Distribution["Attributes"]
                               | undefined,
                         )
-                      : Effect.succeed(undefined),
+                      : Effect.undefined,
                   ),
                 ),
               { concurrency: 10 },
@@ -1148,11 +1260,9 @@ export const DistributionProvider = () =>
                       );
                       const recovered = yield* getByCallerReference(callerReference);
                       if (!recovered?.distribution.Id) {
-                        return yield* Effect.fail(
-                          new Error(
-                            `CloudFront distribution with caller reference '${callerReference}' already exists but could not be recovered`,
-                          ),
-                        );
+                        return yield* new DistributionConflict({
+                          message: `CloudFront distribution with caller reference '${callerReference}' already exists but could not be recovered`,
+                        });
                       }
                       return {
                         distributionId: recovered.distribution.Id,
@@ -1187,7 +1297,9 @@ export const DistributionProvider = () =>
               );
 
             if (!created.distributionId) {
-              return yield* Effect.fail(new Error("createDistribution returned no distribution"));
+              return yield* new DistributionUnexpectedResponse({
+                message: "createDistribution returned no distribution",
+              });
             }
 
             yield* Effect.logInfo(
@@ -1250,7 +1362,9 @@ export const DistributionProvider = () =>
             );
 
           if (!updated.Distribution?.Id) {
-            return yield* Effect.fail(new Error("updateDistribution returned no distribution"));
+            return yield* new DistributionUnexpectedResponse({
+              message: "updateDistribution returned no distribution",
+            });
           }
 
           // Sync tags — diff observed cloud tags against desired and apply
@@ -1574,6 +1688,30 @@ const fillUndefined = <T>(desired: T, observed: T): T => {
 const originKind = (origin: cloudfront.Origin) =>
   origin.VpcOriginConfig ? "vpc" : origin.S3OriginConfig ? "s3" : "custom";
 
+/**
+ * What CloudFront stores for the members an origin leaves out when it is
+ * created. `UpdateDistribution` requires them, so an origin an update adds
+ * (no observed copy to fill from) is completed with these.
+ */
+const originDefaults = (origin: cloudfront.Origin): cloudfront.Origin => ({
+  Id: origin.Id,
+  DomainName: origin.DomainName,
+  OriginPath: "",
+  CustomHeaders: { Quantity: 0 },
+  ConnectionAttempts: 3,
+  ConnectionTimeout: 10,
+  OriginShield: { Enabled: false },
+  ...(originKind(origin) === "custom"
+    ? {
+        CustomOriginConfig: {
+          ...origin.CustomOriginConfig!,
+          OriginReadTimeout: 30,
+          OriginKeepaliveTimeout: 5,
+        },
+      }
+    : {}),
+});
+
 export const mergeWithObservedConfig = (
   desired: cloudfront.DistributionConfig,
   observed: cloudfront.DistributionConfig,
@@ -1584,7 +1722,8 @@ export const mergeWithObservedConfig = (
     merged.Origins = {
       ...merged.Origins,
       Items: merged.Origins.Items.map((item) => {
-        const current = observedOrigins.find((origin) => origin.Id === item.Id) ?? item;
+        const current = observedOrigins.find((origin) => origin.Id === item.Id);
+        if (current === undefined) return fillUndefined(item, originDefaults(item));
         if (originKind(current) === originKind(item)) return fillUndefined(item, current);
         // An origin that changes kind (custom <-> S3 <-> VPC) under the same
         // id must not inherit the old kind's config or access control:
@@ -1596,7 +1735,11 @@ export const mergeWithObservedConfig = (
           OriginAccessControlId: _oac,
           ...shared
         } = current;
-        return fillUndefined(item, shared as cloudfront.Origin);
+        // The new kind's config has no observed copy: complete it too.
+        return fillUndefined(
+          fillUndefined(item, shared as cloudfront.Origin),
+          originDefaults(item),
+        );
       }),
     };
   }
@@ -1671,7 +1814,7 @@ const toConfig = (
         Items: props.customErrorResponses as cloudfront.CustomErrorResponse[],
       }
     : undefined,
-  Comment: props.comment ?? "",
+  Comment: props.comment ?? Redacted.make(""),
   Logging: props.logging
     ? {
         Enabled: props.logging.enabled ?? true,
@@ -1781,13 +1924,10 @@ const toAttrs = (
   distributionArn: distribution.ARN,
   domainName: distribution.DomainName,
   url,
-  hostedZoneId: CLOUDFRONT_HOSTED_ZONE_ID,
+  hostedZoneId: cloudFrontHostedZoneId(partitionOfArn(distribution.ARN)),
   status: distribution.Status,
   aliases: distribution.DistributionConfig.Aliases?.Items ?? [],
-  comment:
-    typeof distribution.DistributionConfig.Comment === "string"
-      ? distribution.DistributionConfig.Comment
-      : "",
+  comment: distribution.DistributionConfig.Comment,
   enabled: distribution.DistributionConfig.Enabled,
   etag,
   inProgressInvalidationBatches: distribution.InProgressInvalidationBatches,

@@ -1,4 +1,5 @@
 import * as r2 from "@distilled.cloud/cloudflare/r2";
+import * as r2Unstable from "@distilled.cloud/cloudflare/unstable/r2";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -14,6 +15,11 @@ import { generateLocalId } from "../LocalRuntime.ts";
 import type * as Cloudflare from "../Providers.ts";
 import * as Zone from "../Zone/index.ts";
 import { abortMultipartUploads } from "./internal/MultipartUploads.ts";
+
+export class BucketOperationFailed extends Data.TaggedError("BucketOperationFailed")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 export const isBucket = (value: any): value is Bucket =>
   isResourceOfType(value, "Cloudflare.R2.Bucket");
@@ -192,7 +198,10 @@ export type BucketProps = {
    */
   storageClass?: Bucket.StorageClass;
   /**
-   * Jurisdiction where objects in this bucket are guaranteed to be stored.
+   * Jurisdiction where objects in this bucket are guaranteed to be stored:
+   * `"eu"` (the European Union), `"us"` (the United States), or `"fedramp"`
+   * (FedRAMP-compliant data centers). `"default"` places no restriction.
+   * Changing it replaces the bucket.
    * @default "default"
    */
   jurisdiction?: Bucket.Jurisdiction;
@@ -310,8 +319,26 @@ export type Bucket = Resource<
     publicDomain: string | undefined;
   },
   never,
-  Cloudflare.Providers
+  Cloudflare.Providers,
+  BucketLookup
 >;
+
+/**
+ * Props for {@link Bucket.lookup}: find an R2 bucket this stack doesn't
+ * manage, by its name.
+ */
+export type BucketLookup = {
+  /**
+   * The name of the existing bucket.
+   */
+  name: string;
+  /**
+   * The jurisdiction the bucket lives in. A bucket name is unique only
+   * within its jurisdiction.
+   * @default "default"
+   */
+  jurisdiction?: Bucket.Jurisdiction;
+};
 
 /**
  * A Cloudflare R2 object storage bucket with S3-compatible API.
@@ -588,6 +615,24 @@ export type Bucket = Resource<
  * });
  * ```
  *
+ * ### Detecting and Repairing Drift
+ *
+ * `alchemy drift` reads the live bucket configuration, including custom
+ * domains, the managed `r2.dev` domain, lifecycle rules and CORS. Bucket
+ * lock rules and Local Uploads are checked once declared; an undeclared
+ * setting remains unmanaged. Cloudflare-managed domain verification and TLS
+ * issuance status are informational, not desired configuration.
+ *
+ * A failed subresource read fails the drift check rather than treating
+ * inaccessible configuration as empty. Repair restores the last-deployed
+ * configuration, not the objects stored in the bucket.
+ *
+ * **Example:** Review drift before repairing the production stage
+ * ```sh
+ * alchemy drift --stage prod
+ * alchemy drift --stage prod --repair
+ * ```
+ *
  * ### Deleting a Bucket
  *
  * R2 refuses to delete a bucket that still has objects in it, and alchemy
@@ -612,6 +657,29 @@ export type Bucket = Resource<
  * );
  * ```
  *
+ * ### Looking up an existing bucket
+ * `Bucket.lookup` binds a bucket Alchemy doesn't manage (created in the
+ * dashboard or by another stack), found by `name` and, outside the default
+ * jurisdiction, `jurisdiction`. It is read during plan/deploy and never
+ * created, updated or deleted.
+ *
+ * **Example:** By name
+ * ```typescript
+ * const assets = yield* Cloudflare.R2.ReadBucket(
+ *   Cloudflare.R2.Bucket.lookup({ name: "assets" }),
+ * );
+ * ```
+ *
+ * **Example:** In a jurisdiction, in an async Worker's `env`
+ * ```typescript
+ * const worker = yield* Cloudflare.Worker("Worker", {
+ *   main: "./src/worker.ts",
+ *   env: {
+ *     ASSETS: Cloudflare.R2.Bucket.lookup({ name: "assets", jurisdiction: "eu" }),
+ *   },
+ * });
+ * ```
+ *
  * @resource
  * @product R2
  * @category Storage & Databases
@@ -622,7 +690,7 @@ export const Bucket = Resource<Bucket>("Cloudflare.R2.Bucket", {
 
 export declare namespace Bucket {
   export type StorageClass = "Standard" | "InfrequentAccess";
-  export type Jurisdiction = "default" | "eu" | "fedramp";
+  export type Jurisdiction = "default" | "eu" | "us" | "fedramp";
   export type Location = "apac" | "eeur" | "enam" | "weur" | "wnam" | "oc";
   export type LifecycleRule = {
     id: string;
@@ -681,7 +749,7 @@ export const ProviderLive = () =>
           .items({
             accountId,
             bucketName,
-            cfR2Jurisdiction: jurisdiction,
+            jurisdiction,
             perPage: 1000,
           })
           .pipe(
@@ -690,10 +758,10 @@ export const ProviderLive = () =>
             ),
             Stream.map((o) => o.key),
             Stream.runForEachArray((chunk) =>
-              r2.deleteObjects({
+              r2.bulkDeleteObjects({
                 accountId,
                 bucketName,
-                cfR2Jurisdiction: jurisdiction,
+                jurisdiction,
                 body: [...chunk],
               }),
             ),
@@ -729,7 +797,7 @@ export const ProviderLive = () =>
         options?: { retryMissing?: boolean },
       ) {
         const { accountId } = yield* yield* CloudflareEnvironment;
-        const fetch = r2.listBucketDomainCustoms({
+        const fetch = r2.listBucketDomainCustom({
           accountId,
           bucketName,
           jurisdiction,
@@ -745,7 +813,7 @@ export const ProviderLive = () =>
               )
         ).pipe(
           Effect.map((response) => response.domains.map(toCustomDomainAttributes)),
-          Effect.catchTag("NoSuchBucket", () => Effect.succeed(undefined)),
+          Effect.catchTag("NoSuchBucket", () => Effect.undefined),
         );
       });
 
@@ -759,9 +827,9 @@ export const ProviderLive = () =>
           const { accountId } = yield* yield* CloudflareEnvironment;
           const observed = yield* listCustomDomains(bucketName, jurisdiction);
           if (!observed) {
-            return yield* Effect.fail(
-              new Error(`Cannot reconcile custom domains for missing R2 bucket "${bucketName}"`),
-            );
+            return yield* new BucketOperationFailed({
+              message: `Cannot reconcile custom domains for missing R2 bucket "${bucketName}"`,
+            });
           }
           const observedByDomain = new Map(observed.map((domain) => [domain.domain, domain]));
           const desiredDomains = new Set(desired.map((domain) => domain.name));
@@ -841,7 +909,7 @@ export const ProviderLive = () =>
                 }
 
                 const updated = yield* r2
-                  .updateBucketDomainCustom({
+                  .editBucketDomainCustom({
                     accountId,
                     bucketName,
                     domain: domain.name,
@@ -874,7 +942,7 @@ export const ProviderLive = () =>
         options?: { retryMissing?: boolean },
       ) {
         const { accountId } = yield* yield* CloudflareEnvironment;
-        const fetch = r2.listBucketDomainManageds({
+        const fetch = r2.getBucketDomainManaged({
           accountId,
           bucketName,
           jurisdiction,
@@ -892,7 +960,7 @@ export const ProviderLive = () =>
           // The hostname exists whether or not public access is on; a
           // disabled domain serves 401, so only report it while enabled.
           Effect.map((response) => (response.enabled ? response.domain : undefined)),
-          Effect.catchTag("NoSuchBucket", () => Effect.succeed(undefined)),
+          Effect.catchTag("NoSuchBucket", () => Effect.undefined),
         );
       });
 
@@ -904,7 +972,7 @@ export const ProviderLive = () =>
         Effect.gen(function* () {
           const { accountId } = yield* yield* CloudflareEnvironment;
           const observed = yield* r2
-            .listBucketDomainManageds({
+            .getBucketDomainManaged({
               accountId,
               bucketName,
               jurisdiction,
@@ -921,7 +989,7 @@ export const ProviderLive = () =>
           }
 
           const updated = yield* r2
-            .putBucketDomainManaged({
+            .replaceBucketDomainManaged({
               accountId,
               bucketName,
               enabled: desired,
@@ -979,6 +1047,107 @@ export const ProviderLive = () =>
           return all;
         });
 
+      // Hydrate a bucket into the exact `read` Attributes shape, so `list`
+      // results are directly usable by `delete` (which needs `domains` to
+      // tear down custom domains) and lookups report the bucket's real config.
+      const hydrateBucket = (
+        accountId: string,
+        bucket: {
+          name: string;
+          jurisdiction: Bucket.Jurisdiction;
+          storageClass: Bucket.StorageClass;
+          location: Bucket.Location | undefined;
+        },
+      ) =>
+        Effect.gen(function* () {
+          // The hydration reads are independent — issue them
+          // concurrently so each bucket costs one round-trip of wall
+          // clock instead of four (a large leaked-bucket census can
+          // otherwise blow the nuke scan's per-provider timeout).
+          const readLifecycleRules = r2
+            .getBucketLifecycle({
+              accountId,
+              bucketName: bucket.name,
+              jurisdiction: bucket.jurisdiction,
+            })
+            .pipe(
+              Effect.map((observed) => (observed.rules ?? []).map(toLifecycleRule)),
+              Effect.catchTag("NoSuchBucket", () => Effect.succeed([] as Bucket.LifecycleRule[])),
+            );
+          const readCors = r2
+            .getBucketCors({
+              accountId,
+              bucketName: bucket.name,
+              jurisdiction: bucket.jurisdiction,
+            })
+            .pipe(
+              Effect.map((observed) => (observed.rules ?? []).map(toCorsRule)),
+              Effect.catchTag(["NoSuchBucket", "NoCorsConfiguration"], () =>
+                Effect.succeed([] as Bucket.CorsRule[]),
+              ),
+            );
+          const [domains, lifecycleRules, cors, publicDomain] = yield* Effect.all(
+            [
+              listCustomDomains(bucket.name, bucket.jurisdiction, {
+                retryMissing: false,
+              }).pipe(Effect.map((d) => d ?? [])),
+              readLifecycleRules,
+              readCors,
+              listManagedDomain(bucket.name, bucket.jurisdiction, {
+                retryMissing: false,
+              }),
+            ] as const,
+            { concurrency: 4 },
+          );
+          return {
+            bucketName: bucket.name,
+            storageClass: bucket.storageClass,
+            jurisdiction: bucket.jurisdiction,
+            location: bucket.location,
+            accountId,
+            domains,
+            lifecycleRules,
+            cors,
+            locks: undefined,
+            localUploads: undefined,
+            publicDomain,
+          };
+        }).pipe(
+          // The custom-domain endpoint intermittently 500s ("Failed to
+          // access or modify the bucket policy"), and some buckets 500
+          // PERSISTENTLY. The blanket Cloudflare retry policy already
+          // retries each call's transient blips; don't stack another
+          // retry here (the budgets multiply into minutes per bucket).
+          // A bucket that still 500s must not abort the account-wide
+          // enumeration (nuke would then see ZERO buckets) — degrade
+          // it to an un-hydrated shape; delete can still tear the
+          // bucket down.
+          Effect.catchTag("InternalServerError", () =>
+            Effect.succeed({
+              bucketName: bucket.name,
+              storageClass: bucket.storageClass,
+              jurisdiction: bucket.jurisdiction,
+              location: bucket.location,
+              accountId,
+              domains: [] as Bucket.CustomDomain[],
+              lifecycleRules: [] as Bucket.LifecycleRule[],
+              cors: [] as Bucket.CorsRule[],
+              locks: undefined,
+              localUploads: undefined,
+              publicDomain: undefined,
+            }),
+          ),
+        );
+
+      const retryMissingBucket = <Value, Err extends { _tag: string }, Env>(
+        read: Effect.Effect<Value, Err, Env>,
+      ) =>
+        Effect.retry(read, {
+          while: (error) => error._tag === "NoSuchBucket",
+          schedule: r2BucketEndpointConsistencySchedule,
+          times: 5,
+        });
+
       const reconcileLifecycleRules = (
         bucketName: string,
         jurisdiction: Bucket.Jurisdiction,
@@ -1007,7 +1176,7 @@ export const ProviderLive = () =>
           }
 
           yield* r2
-            .putBucketLifecycle({
+            .replaceBucketLifecycle({
               accountId,
               bucketName,
               jurisdiction,
@@ -1070,7 +1239,7 @@ export const ProviderLive = () =>
           }
 
           yield* r2
-            .putBucketCors({
+            .replaceBucketCors({
               accountId,
               bucketName,
               jurisdiction,
@@ -1122,7 +1291,7 @@ export const ProviderLive = () =>
           }
 
           yield* r2
-            .putBucketLock({
+            .replaceBucketLock({
               accountId,
               bucketName,
               jurisdiction,
@@ -1148,7 +1317,7 @@ export const ProviderLive = () =>
         // is always disabled (reconcile refuses `true` up front).
         if (jurisdiction !== "default") return false;
         const { accountId } = yield* yield* CloudflareEnvironment;
-        const observed = yield* r2.getBucketLocalUploads({ accountId, bucketName }).pipe(
+        const observed = yield* r2Unstable.getBucketLocalUpload({ accountId, bucketName }).pipe(
           Effect.retry({
             while: (e) => e._tag === "NoSuchBucket",
             schedule: r2BucketEndpointConsistencySchedule,
@@ -1156,12 +1325,14 @@ export const ProviderLive = () =>
         );
         if (observed.enabled === desired) return desired;
         // The PUT response omits `enabled`; a successful PUT applied `desired`.
-        yield* r2.putBucketLocalUploads({ accountId, bucketName, enabled: desired }).pipe(
-          Effect.retry({
-            while: (e) => e._tag === "NoSuchBucket",
-            schedule: r2BucketEndpointConsistencySchedule,
-          }),
-        );
+        yield* r2Unstable
+          .replaceBucketLocalUpload({ accountId, bucketName, enabled: desired })
+          .pipe(
+            Effect.retry({
+              while: (e) => e._tag === "NoSuchBucket",
+              schedule: r2BucketEndpointConsistencySchedule,
+            }),
+          );
         return desired;
       });
 
@@ -1173,7 +1344,7 @@ export const ProviderLive = () =>
             // R2 buckets are account-scoped but partitioned by jurisdiction, so
             // enumerate each jurisdiction. Accounts not entitled to a given
             // jurisdiction (e.g. `fedramp`) reject the route — treat as empty.
-            const jurisdictions: Bucket.Jurisdiction[] = ["default", "eu", "fedramp"];
+            const jurisdictions: Bucket.Jurisdiction[] = ["default", "eu", "us", "fedramp"];
             const perJurisdiction = yield* Effect.forEach(
               jurisdictions,
               (jurisdiction) =>
@@ -1181,100 +1352,15 @@ export const ProviderLive = () =>
                   // An account not entitled to a jurisdiction rejects the list
                   // route with `Forbidden` ("Access Denied") or `InvalidRoute`
                   // — there are simply no buckets there, so treat as empty.
-                  // @ts-expect-error
                   Effect.catchTag(["InvalidRoute", "Forbidden"], () => Effect.succeed([])),
                 ),
               { concurrency: jurisdictions.length },
             );
             const buckets = perJurisdiction.flat();
 
-            // Hydrate each bucket into the exact `read` Attributes shape so the
-            // result is directly usable by `delete` (which needs `domains` to
-            // tear down custom domains).
-            return yield* Effect.forEach(
-              buckets,
-              (bucket) =>
-                Effect.gen(function* () {
-                  // The hydration reads are independent — issue them
-                  // concurrently so each bucket costs one round-trip of wall
-                  // clock instead of four (a large leaked-bucket census can
-                  // otherwise blow the nuke scan's per-provider timeout).
-                  const [domains, lifecycleRules, cors, publicDomain] = yield* Effect.all(
-                    [
-                      listCustomDomains(bucket.name, bucket.jurisdiction, {
-                        retryMissing: false,
-                      }).pipe(Effect.map((d) => d ?? [])),
-                      r2
-                        .getBucketLifecycle({
-                          accountId,
-                          bucketName: bucket.name,
-                          jurisdiction: bucket.jurisdiction,
-                        })
-                        .pipe(
-                          Effect.map((observed) => (observed.rules ?? []).map(toLifecycleRule)),
-                          Effect.catchTag("NoSuchBucket", () =>
-                            Effect.succeed([] as Bucket.LifecycleRule[]),
-                          ),
-                        ),
-                      r2
-                        .getBucketCors({
-                          accountId,
-                          bucketName: bucket.name,
-                          jurisdiction: bucket.jurisdiction,
-                        })
-                        .pipe(
-                          Effect.map((observed) => (observed.rules ?? []).map(toCorsRule)),
-                          Effect.catchTag(["NoSuchBucket", "NoCorsConfiguration"], () =>
-                            Effect.succeed([] as Bucket.CorsRule[]),
-                          ),
-                        ),
-                      listManagedDomain(bucket.name, bucket.jurisdiction, {
-                        retryMissing: false,
-                      }),
-                    ] as const,
-                    { concurrency: 4 },
-                  );
-                  return {
-                    bucketName: bucket.name,
-                    storageClass: bucket.storageClass,
-                    jurisdiction: bucket.jurisdiction,
-                    location: bucket.location,
-                    accountId,
-                    domains,
-                    lifecycleRules,
-                    cors,
-                    locks: undefined,
-                    localUploads: undefined,
-                    publicDomain,
-                  };
-                }).pipe(
-                  // The custom-domain endpoint intermittently 500s ("Failed to
-                  // access or modify the bucket policy"), and some buckets 500
-                  // PERSISTENTLY. The blanket Cloudflare retry policy already
-                  // retries each call's transient blips; don't stack another
-                  // retry here (the budgets multiply into minutes per bucket).
-                  // A bucket that still 500s must not abort the account-wide
-                  // enumeration (nuke would then see ZERO buckets) — degrade
-                  // it to an un-hydrated shape; delete can still tear the
-                  // bucket down.
-                  Effect.catchTag("InternalServerError", () =>
-                    Effect.succeed({
-                      bucketName: bucket.name,
-                      storageClass: bucket.storageClass,
-                      jurisdiction: bucket.jurisdiction,
-                      location: bucket.location,
-                      accountId,
-                      domains: [] as Bucket.CustomDomain[],
-                      lifecycleRules: [] as Bucket.LifecycleRule[],
-                      cors: [] as Bucket.CorsRule[],
-                      locks: undefined,
-                      localUploads: undefined,
-                      publicDomain: undefined,
-                    }),
-                  ),
-                ),
-              { concurrency: 10 },
-            );
+            return yield* Effect.forEach(buckets, (bucket) => hydrateBucket(accountId, bucket), {
+              concurrency: 10,
+            });
           }),
         diff: Effect.fn(function* ({ id, olds = {}, news = {}, output }) {
           if (!isResolved(news)) return undefined;
@@ -1350,7 +1436,7 @@ export const ProviderLive = () =>
               bucketName: name,
               jurisdiction,
             })
-            .pipe(Effect.catchTag("NoSuchBucket", () => Effect.succeed(undefined)));
+            .pipe(Effect.catchTag("NoSuchBucket", () => Effect.undefined));
 
           // Ensure — create if missing. R2 reports a concurrent create
           // (or partial state-persistence failure) as
@@ -1365,6 +1451,14 @@ export const ProviderLive = () =>
                 locationHint: news.locationHint,
               })
               .pipe(
+                // R2 refuses a name deleted less than a minute ago (a
+                // delete-then-create replacement, or a destroy and redeploy):
+                // wait the block out rather than fail the deploy.
+                Effect.retry({
+                  while: (e) => e._tag === "BucketRecreationBlocked",
+                  schedule: Schedule.spaced("5 seconds"),
+                  times: 14,
+                }),
                 Effect.catchTag("BucketAlreadyExists", () =>
                   r2
                     .getBucket({
@@ -1396,7 +1490,7 @@ export const ProviderLive = () =>
           const observedStorageClass = observed.storageClass ?? "Standard";
           if (observedStorageClass !== desiredStorageClass) {
             observed = yield* r2
-              .patchBucket({
+              .editBucket({
                 accountId: acct,
                 bucketName: name,
                 storageClass: desiredStorageClass,
@@ -1475,8 +1569,9 @@ export const ProviderLive = () =>
           };
         }),
         delete: Effect.fn(function* ({ olds = {}, output, force }) {
-          yield* Effect.all(
-            (output.domains ?? []).map((domain) =>
+          yield* Effect.forEach(
+            output.domains ?? [],
+            (domain) =>
               r2
                 .deleteBucketDomainCustom({
                   accountId: output.accountId,
@@ -1485,7 +1580,6 @@ export const ProviderLive = () =>
                   jurisdiction: output.jurisdiction,
                 })
                 .pipe(Effect.catchTag(["DomainNotFound", "NoSuchBucket"], () => Effect.void)),
-            ),
             { concurrency: "unbounded" },
           );
 
@@ -1574,33 +1668,115 @@ export const ProviderLive = () =>
             ),
           );
         }),
+        lookup: Effect.fn(function* (props) {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const bucket = yield* r2
+            .getBucket({
+              accountId,
+              bucketName: props.name,
+              jurisdiction: props.jurisdiction,
+            })
+            .pipe(Effect.catchTag("NoSuchBucket", () => Effect.undefined));
+          if (!bucket) return undefined;
+          return yield* hydrateBucket(accountId, {
+            name: bucket.name ?? props.name,
+            // Distilled widened generated string enums to open unions.
+            storageClass: (bucket.storageClass ?? "Standard") as Bucket.StorageClass,
+            jurisdiction: (bucket.jurisdiction ??
+              props.jurisdiction ??
+              "default") as Bucket.Jurisdiction,
+            location: normalizeLocation(bucket.location),
+          });
+        }),
         read: Effect.fn(function* ({ id, output, olds }) {
           const { accountId } = yield* yield* CloudflareEnvironment;
           const name = output?.bucketName ?? (yield* createBucketName(id, olds?.name));
           const acct = output?.accountId ?? accountId;
-          return yield* r2
+          const bucket = yield* r2
             .getBucket({
               accountId: acct,
               bucketName: name,
               jurisdiction: output?.jurisdiction ?? olds?.jurisdiction,
             })
-            .pipe(
-              Effect.map((bucket) => ({
-                bucketName: bucket.name!,
-                // Distilled widened generated string enums to open unions.
-                storageClass: (bucket.storageClass ?? "Standard") as Bucket.StorageClass,
-                jurisdiction: (bucket.jurisdiction ?? "default") as Bucket.Jurisdiction,
-                location: normalizeLocation(bucket.location),
-                accountId: acct,
-                domains: output?.domains ?? [],
-                lifecycleRules: output?.lifecycleRules ?? [],
-                cors: output?.cors ?? [],
-                locks: output?.locks,
-                localUploads: output?.localUploads,
-                publicDomain: output?.publicDomain,
-              })),
-              Effect.catchTag("NoSuchBucket", () => Effect.succeed(undefined)),
-            );
+            .pipe(Effect.catchTag("NoSuchBucket", () => Effect.undefined));
+          if (!bucket) return undefined;
+          const attrs = {
+            bucketName: bucket.name ?? name,
+            storageClass: (bucket.storageClass ?? "Standard") as Bucket.StorageClass,
+            jurisdiction: (bucket.jurisdiction ??
+              output?.jurisdiction ??
+              olds?.jurisdiction ??
+              "default") as Bucket.Jurisdiction,
+            location: normalizeLocation(bucket.location),
+            accountId: acct,
+          };
+          if (!output) {
+            return {
+              ...attrs,
+              domains: [],
+              lifecycleRules: [],
+              cors: [],
+              locks: undefined,
+              localUploads: undefined,
+              publicDomain: undefined,
+            };
+          }
+          const scope = {
+            accountId: acct,
+            bucketName: attrs.bucketName,
+            jurisdiction: attrs.jurisdiction,
+          };
+          const previousDomains = new Map(output.domains?.map((domain) => [domain.domain, domain]));
+          const readCors = r2.getBucketCors(scope).pipe(
+            retryMissingBucket,
+            Effect.map(({ rules }) => (rules ?? []).map(toCorsRule)),
+            Effect.catchTag("NoCorsConfiguration", () => Effect.succeed([] as Bucket.CorsRule[])),
+          );
+          const configuration = yield* Effect.all(
+            {
+              domains: r2.listBucketDomainCustom(scope).pipe(
+                retryMissingBucket,
+                Effect.map(({ domains }) =>
+                  domains
+                    .map(toCustomDomainAttributes)
+                    .map((domain) => {
+                      const previous = previousDomains.get(domain.domain);
+                      return previous ? { ...domain, status: previous.status } : domain;
+                    })
+                    .sort((left, right) => left.domain.localeCompare(right.domain)),
+                ),
+              ),
+              lifecycleRules: r2.getBucketLifecycle(scope).pipe(
+                retryMissingBucket,
+                Effect.map(({ rules }) => (rules ?? []).map(toLifecycleRule)),
+              ),
+              cors: readCors,
+              publicDomain: r2.getBucketDomainManaged(scope).pipe(
+                retryMissingBucket,
+                Effect.map(({ enabled, domain }) => (enabled ? domain : undefined)),
+              ),
+              locks:
+                olds?.locks === undefined && output.locks === undefined
+                  ? Effect.undefined
+                  : r2.getBucketLock(scope).pipe(
+                      retryMissingBucket,
+                      Effect.map(({ rules }) => sortLockRules((rules ?? []).map(toLockRule))),
+                    ),
+              localUploads:
+                olds?.localUploads === undefined && output.localUploads === undefined
+                  ? Effect.undefined
+                  : attrs.jurisdiction !== "default"
+                    ? Effect.succeed(false)
+                    : r2Unstable
+                        .getBucketLocalUpload({ accountId: acct, bucketName: attrs.bucketName })
+                        .pipe(
+                          retryMissingBucket,
+                          Effect.map(({ enabled }) => enabled),
+                        ),
+            },
+            { concurrency: 6 },
+          );
+          return { ...attrs, ...configuration };
         }),
       };
     }),
@@ -1721,7 +1897,7 @@ const sameCustomDomainConfig = (
   deepEqual(observed.ciphers, desired.ciphers) &&
   observed.minTLS === desired.minTLS;
 
-type LifecycleRuleResponse = NonNullable<r2.GetBucketLifecycleResponse["rules"]>[number];
+type LifecycleRuleResponse = r2.LifecycleRule;
 
 const toLifecycleRule = (rule: LifecycleRuleResponse): Bucket.LifecycleRule => ({
   id: rule.id,
@@ -1733,7 +1909,12 @@ const toLifecycleRule = (rule: LifecycleRuleResponse): Bucket.LifecycleRule => (
   deleteObjectsTransition: rule.deleteObjectsTransition
     ? { condition: rule.deleteObjectsTransition.condition ?? undefined }
     : undefined,
-  storageClassTransitions: rule.storageClassTransitions ?? undefined,
+  // `InfrequentAccess` is the only storage class R2 documents.
+  storageClassTransitions: rule.storageClassTransitions?.flatMap((transition) =>
+    transition.storageClass === "InfrequentAccess"
+      ? [{ condition: transition.condition, storageClass: "InfrequentAccess" }]
+      : [],
+  ),
 });
 
 const normalizeLifecycleRule = (rule: BucketLifecycleRule): Bucket.LifecycleRule => ({
@@ -1749,7 +1930,7 @@ const normalizeLifecycleRule = (rule: BucketLifecycleRule): Bucket.LifecycleRule
   storageClassTransitions: rule.storageClassTransitions,
 });
 
-type CorsRuleResponse = NonNullable<r2.GetBucketCorsResponse["rules"]>[number];
+type CorsRuleResponse = r2.CorsRule;
 
 const toCorsRule = (rule: CorsRuleResponse): Bucket.CorsRule => ({
   id: rule.id ?? undefined,
@@ -1770,9 +1951,7 @@ const normalizeCorsRule = (rule: BucketCorsRule): Bucket.CorsRule => ({
   maxAgeSeconds: rule.maxAgeSeconds,
 });
 
-const toCorsPutPayload = (
-  rule: BucketCorsRule,
-): NonNullable<r2.PutBucketCorsRequest["rules"]>[number] => ({
+const toCorsPutPayload = (rule: BucketCorsRule): r2.CorsRule => ({
   id: rule.id,
   allowed: {
     methods: rule.allowedMethods,
@@ -1783,9 +1962,7 @@ const toCorsPutPayload = (
   maxAgeSeconds: rule.maxAgeSeconds,
 });
 
-const toLifecyclePutPayload = (
-  rule: BucketLifecycleRule,
-): NonNullable<r2.PutBucketLifecycleRequest["rules"]>[number] => ({
+const toLifecyclePutPayload = (rule: BucketLifecycleRule): r2.LifecycleRule => ({
   id: rule.id,
   enabled: rule.enabled ?? true,
   conditions: { prefix: rule.prefix ?? "" },
@@ -1794,7 +1971,7 @@ const toLifecyclePutPayload = (
   storageClassTransitions: rule.storageClassTransitions,
 });
 
-type LockRuleResponse = NonNullable<r2.GetBucketLockResponse["rules"]>[number];
+type LockRuleResponse = r2.BucketLockRule;
 
 const sortLockRules = (rules: Bucket.LockRule[]): Bucket.LockRule[] =>
   [...rules].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

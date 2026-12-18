@@ -1,4 +1,4 @@
-import * as contentScanning from "@distilled.cloud/cloudflare/content-scanning";
+import * as contentScanning from "@distilled.cloud/cloudflare/content_scan";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -124,10 +124,10 @@ export const ContentScanningProvider = () =>
       const rows = yield* Effect.forEach(
         allZones.map((zone) => zone.id),
         (zoneId) =>
-          contentScanning.getContentScanning({ zoneId }).pipe(
+          contentScanning.getContentScan({ zoneId }).pipe(
             Effect.map((observed) => toAttributes(zoneId, observed, statusOf(observed))),
             // Plan-gated or partial zones reject the route; skip them.
-            Effect.catchTag("InvalidRoute", () => Effect.succeed(undefined)),
+            Effect.catchTag("InvalidRoute", () => Effect.undefined),
           ),
         { concurrency: 10 },
       );
@@ -148,9 +148,9 @@ export const ContentScanningProvider = () =>
     read: Effect.fn(function* ({ output, olds }) {
       const zoneId = output?.zoneId ?? (olds?.zoneId as string | undefined);
       if (!zoneId) return undefined;
-      const observed = yield* contentScanning.getContentScanning({ zoneId }).pipe(
+      const observed = yield* contentScanning.getContentScan({ zoneId }).pipe(
         // Zone deleted out-of-band — the setting is gone with it.
-        Effect.catchTag("InvalidRoute", () => Effect.succeed(undefined)),
+        Effect.catchTag("InvalidRoute", () => Effect.undefined),
       );
       if (observed === undefined) return undefined;
       // The setting is a singleton that always exists with a Cloudflare
@@ -166,7 +166,7 @@ export const ContentScanningProvider = () =>
       const zoneId = news.zoneId as string;
 
       // 1. Observe — the setting always exists; read its live status.
-      const observed = yield* contentScanning.getContentScanning({ zoneId });
+      const observed = yield* contentScanning.getContentScan({ zoneId });
 
       // 2. Capture — the pre-management status, restored on destroy.
       //    `output` (including an adoption read) already carries it;
@@ -179,7 +179,7 @@ export const ContentScanningProvider = () =>
       if (statusOf(observed) === desired) {
         return toAttributes(zoneId, observed, initialValue);
       }
-      const updated = yield* contentScanning.putContentScanning({
+      const updated = yield* contentScanning.updateContentScan({
         zoneId,
         value: desired,
       });
@@ -190,14 +190,14 @@ export const ContentScanningProvider = () =>
       const { zoneId, initialValue } = output;
       // Observe — if the zone itself is gone, so is the setting.
       const observed = yield* contentScanning
-        .getContentScanning({ zoneId })
-        .pipe(Effect.catchTag("InvalidRoute", () => Effect.succeed(undefined)));
+        .getContentScan({ zoneId })
+        .pipe(Effect.catchTag("InvalidRoute", () => Effect.undefined));
       if (observed === undefined) return;
       // Restore the pre-management status; skip the call when it already
       // matches (idempotent re-delete after a crashed run).
       if (statusOf(observed) === initialValue) return;
       yield* contentScanning
-        .putContentScanning({ zoneId, value: initialValue })
+        .updateContentScan({ zoneId, value: initialValue })
         .pipe(Effect.catchTag("InvalidRoute", () => Effect.void));
     }),
   });
@@ -208,12 +208,12 @@ export const ContentScanningProvider = () =>
  * `disabled`.
  */
 const statusOf = (
-  setting: contentScanning.GetContentScanningResponse | contentScanning.PutContentScanningResponse,
+  setting: contentScanning.GetContentScanResponse | contentScanning.UpdateContentScanResponse,
 ): ContentScanningStatus => (setting.value === "enabled" ? "enabled" : "disabled");
 
 const toAttributes = (
   zoneId: string,
-  setting: contentScanning.GetContentScanningResponse | contentScanning.PutContentScanningResponse,
+  setting: contentScanning.GetContentScanResponse | contentScanning.UpdateContentScanResponse,
   initialValue: ContentScanningStatus,
 ): Attributes => ({
   zoneId,

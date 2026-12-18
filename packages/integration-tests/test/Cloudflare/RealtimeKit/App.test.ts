@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as realtimeKit from "@distilled.cloud/cloudflare/realtime-kit";
+import * as realtime from "@distilled.cloud/cloudflare/unstable/realtime";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -18,7 +18,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // list apps (entitled) or we pin the typed tag and no-op the lifecycle.
 const probeEntitlement = Effect.gen(function* () {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  return yield* realtimeKit.getApp({ accountId }).pipe(
+  return yield* realtime.listKitApps({ accountId }).pipe(
     Effect.as(true),
     Effect.catchTag("Forbidden", () => Effect.succeed(false)),
   );
@@ -27,7 +27,7 @@ const probeEntitlement = Effect.gen(function* () {
 // The scoped API token the test harness mints propagates eventually-
 // consistently — ride out 403 blips on out-of-band verification calls.
 const listApps = (accountId: string) =>
-  realtimeKit.getApp({ accountId }).pipe(
+  realtime.listKitApps({ accountId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -37,7 +37,8 @@ const listApps = (accountId: string) =>
   );
 
 // Deterministic name — RealtimeKit apps cannot be deleted, so every run of
-// this suite adopts the same app instead of leaking a new one. The Preset
+// this suite adopts the same app instead of leaking a new one, so the name is
+// shared by every user rather than derived from the stage. The Preset
 // and Webhook suites share this name and adopt the same app.
 const APP_NAME = "alchemy-rtk-test-app";
 
@@ -69,7 +70,7 @@ test.provider(
 
       const { accountId } = yield* yield* CloudflareEnvironment;
       // The typed tag — not UnknownCloudflareError, not a status check.
-      const error = yield* realtimeKit.getApp({ accountId }).pipe(Effect.flip);
+      const error = yield* realtime.listKitApps({ accountId }).pipe(Effect.flip);
       expect(error._tag).toEqual("Forbidden");
 
       yield* stack.destroy();

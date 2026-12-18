@@ -28,6 +28,7 @@ export * as RemovalPolicy from "./RemovalPolicy.ts";
 export { renamedFrom } from "./Rename.ts";
 export * from "./Resource.ts";
 export * from "./ResourceContext.ts";
+export { make as RequestContext, type RequestContextClass } from "./RequestContext.ts";
 export * as Schema from "./Schema.ts";
 export * as Secrets from "./Secrets/index.ts";
 export { Stack, type SecretProviders, type StackSecrets } from "./Stack.ts";
@@ -40,6 +41,7 @@ export * as Telemetry from "./Telemetry.ts";
 // downstream `.d.ts` emissions (fixes TS2883 in user files).
 export { AuthProviders } from "./Auth/AuthProvider.ts";
 export { Cli } from "./Report.ts";
+export * as Events from "./Events.ts";
 export * as Report from "./Report.ts";
 export type { Dependencies } from "./Dependencies.ts";
 export type { Named } from "./Named.ts";

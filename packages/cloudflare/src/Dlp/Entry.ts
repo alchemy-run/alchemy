@@ -133,13 +133,13 @@ export const EntryProvider = () =>
     // exact `read` Attributes shape.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* zeroTrust.listDlpEntryCustoms.pages({ accountId }).pipe(
+      return yield* zeroTrust.listDlpEntries.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
             (page.result ?? [])
               .filter(
-                (entry): entry is zeroTrust.DlpEntriesListResultItemCase0 =>
+                (entry): entry is zeroTrust.EntryWithUploadStatusCustomEntry =>
                   "type" in entry && entry.type === "custom",
               )
               .map((entry) => toAttributes(entry, accountId)),
@@ -157,7 +157,7 @@ export const EntryProvider = () =>
 
       // 2. Ensure — create when missing.
       if (!observed) {
-        const created = yield* zeroTrust.createDlpEntryCustom({
+        const created = yield* zeroTrust.createDlpEntry({
           accountId,
           name,
           enabled: news.enabled ?? true,
@@ -191,7 +191,7 @@ export const EntryProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       yield* zeroTrust
-        .deleteDlpEntryCustom({
+        .deleteDlpEntry({
           accountId: output.accountId,
           entryId: output.entryId,
         })
@@ -217,13 +217,24 @@ type ObservedEntry = {
  * the `custom` variant of the response union.
  */
 const observeEntry = (accountId: string, entryId: string) =>
-  zeroTrust.getDlpEntryCustom({ accountId, entryId }).pipe(
-    Effect.map((entry) =>
-      "type" in entry && entry.type === "custom"
-        ? (entry as zeroTrust.DlpEntriesGetResultCase0)
+  zeroTrust.getDlpEntry({ accountId, entryId }).pipe(
+    Effect.map((entry): ObservedEntry | undefined =>
+      entry.type === "custom" &&
+      entry.id != null &&
+      entry.name != null &&
+      entry.enabled != null &&
+      entry.pattern != null
+        ? {
+            id: entry.id,
+            name: entry.name,
+            enabled: entry.enabled,
+            pattern: entry.pattern,
+            description: entry.description,
+            profileId: entry.profileId,
+          }
         : undefined,
     ),
-    Effect.catchTag("DlpEntryNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("DlpEntryNotFound", () => Effect.undefined),
   );
 
 const createEntryName = (id: string, name: string | undefined) =>

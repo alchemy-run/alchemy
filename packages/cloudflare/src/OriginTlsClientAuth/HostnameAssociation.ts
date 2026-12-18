@@ -1,4 +1,4 @@
-import * as originTls from "@distilled.cloud/cloudflare/origin-tls-client-auth";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -191,7 +191,7 @@ export const HostnameAssociationProvider = () =>
       if (observed && observed.certId === certId && observed.enabled === news.enabled) {
         return toAttributes(observed, zoneId, hostname);
       }
-      const put = yield* originTls.putHostname({
+      const put = yield* ssl.updateOriginTlsClientAuthHostname({
         zoneId,
         config: [{ hostname, certId, enabled: news.enabled }],
       });
@@ -209,8 +209,8 @@ export const HostnameAssociationProvider = () =>
       // the association.
       const observed = yield* observeAssociation(zoneId, hostname);
       if (!observed) return;
-      yield* originTls
-        .putHostname({
+      yield* ssl
+        .updateOriginTlsClientAuthHostname({
           zoneId,
           // `enabled: null` voids the association; Cloudflare still requires
           // the pinned certificate id in the payload.
@@ -234,11 +234,11 @@ export const HostnameAssociationProvider = () =>
 // Observe a hostname's association, mapping "never configured" (HTTP 404 /
 // code 1553) and "voided" (`enabled: null`) to `undefined`.
 const observeAssociation = (zoneId: string, hostname: string) =>
-  originTls.getHostname({ zoneId, hostname }).pipe(
+  ssl.getOriginTlsClientAuthHostname({ zoneId, hostname }).pipe(
     Effect.map((assoc) =>
       assoc.enabled === null || assoc.enabled === undefined ? undefined : assoc,
     ),
-    Effect.catchTag("HostnameAssociationNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("HostnameAssociationNotFound", () => Effect.undefined),
   );
 
 type AssociationShape = {

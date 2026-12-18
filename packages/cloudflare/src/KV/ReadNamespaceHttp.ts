@@ -38,7 +38,7 @@ export const makeReadKVHttpClient = (
   const getOne = (key: string, type: string) =>
     scope.pipe(
       Effect.flatMap(({ accountId, namespaceId }) =>
-        authorize(kv.getNamespaceValue({ accountId, namespaceId, keyName: key })).pipe(
+        authorize(kv.getKey({ accountId, namespaceId, keyName: key })).pipe(
           Effect.flatMap((res) => materializeBody(res.body, type)),
           Effect.catchTag("KeyNotFound", () => Effect.succeed(null)),
         ),
@@ -50,7 +50,7 @@ export const makeReadKVHttpClient = (
     scope.pipe(
       Effect.flatMap(({ accountId, namespaceId }) =>
         authorize(
-          kv.bulkGetNamespaceKeys({
+          kv.bulkGetKeys({
             accountId,
             namespaceId,
             keys,
@@ -71,17 +71,16 @@ export const makeReadKVHttpClient = (
 
   const getWithMetadataOne = (key: string, type: string) =>
     scope.pipe(
-      Effect.flatMap(({ accountId, namespaceId }) =>
-        Effect.all({
-          value: authorize(kv.getNamespaceValue({ accountId, namespaceId, keyName: key })).pipe(
-            Effect.flatMap((res) => materializeBody(res.body, type)),
-            Effect.catchTag("KeyNotFound", () => Effect.succeed(null)),
-          ),
-          metadata: authorize(
-            kv.getNamespaceMetadata({ accountId, namespaceId, keyName: key }),
-          ).pipe(Effect.catchTag(["KeyNotFound", "NamespaceNotFound"], () => Effect.succeed(null))),
-        }),
-      ),
+      Effect.flatMap(({ accountId, namespaceId }) => {
+        const value = authorize(kv.getKey({ accountId, namespaceId, keyName: key })).pipe(
+          Effect.flatMap((res) => materializeBody(res.body, type)),
+          Effect.catchTag("KeyNotFound", () => Effect.succeed(null)),
+        );
+        const metadata = authorize(kv.getMetadata({ accountId, namespaceId, keyName: key })).pipe(
+          Effect.catchTag(["KeyNotFound", "NamespaceNotFound"], () => Effect.succeed(null)),
+        );
+        return Effect.all({ value, metadata });
+      }),
       Effect.mapError(toKVNamespaceError),
       Effect.map(({ value, metadata }) => ({
         value,
@@ -119,7 +118,7 @@ export const makeReadKVHttpClient = (
       scope.pipe(
         Effect.flatMap(({ accountId, namespaceId }) =>
           authorize(
-            kv.listNamespaceKeys({
+            kv.listKeys({
               accountId,
               namespaceId,
               prefix: options?.prefix ?? undefined,
@@ -177,5 +176,5 @@ const decodeValue = (value: unknown, type: string): unknown => {
   if (type === "json") {
     return typeof value === "string" ? JSON.parse(value) : value;
   }
-  return typeof value === "string" ? value : String(value);
+  return typeof value === "string" ? value : JSON.stringify(value);
 };

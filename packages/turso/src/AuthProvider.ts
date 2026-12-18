@@ -4,9 +4,9 @@ import { getEnv, getEnvRedacted } from "alchemy/Auth/Env";
 import {
   makeStoredAuthProvider,
   storedSecret,
-  storedValueText,
   type StoredAuthConfig,
 } from "alchemy/Auth/StoredAuthProvider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -39,7 +39,7 @@ const readEnvironment = Effect.gen(function* () {
   const apiKey = yield* getEnvRedacted("TURSO_API_KEY");
   const token = apiToken ?? apiKey;
   if (token === undefined || Redacted.value(token).trim().length === 0) {
-    return yield* new AuthError({
+    return yield* AuthError.make({
       message: "Turso CI credentials not found. Set TURSO_API_TOKEN or TURSO_API_KEY.",
     });
   }
@@ -76,7 +76,7 @@ const tursoAuth = makeStoredAuthProvider<TursoResolvedCredentials>({
     type: "apiToken",
     apiToken: storedSecret(values.apiToken) ?? Redacted.make(""),
     apiBaseUrl: DEFAULT_API_BASE_URL,
-    organization: storedValueText(values.organization),
+    organization: reveal(values.organization),
     source: { type: source },
   }),
   readEnvironment,

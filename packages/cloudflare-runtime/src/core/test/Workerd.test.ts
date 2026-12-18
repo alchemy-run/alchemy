@@ -2,16 +2,26 @@ import * as NodeNet from "node:net";
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, layer } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import type { Config } from "../workerd/Config.ts";
+import { bin as workerdBin } from "../workerd/internal/workerd.ts";
 import * as Workerd from "../workerd/Workerd.ts";
+
+/** Run `effect` with `env` as its configuration, as Workerd reads its settings through `Config`. */
+const withEnv =
+  (env: Record<string, string>) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.provideService(effect, ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(env));
 
 const services = Layer.provide(Workerd.WorkerdLive, NodeServices.layer);
 
@@ -95,6 +105,74 @@ layer(services, { excludeTestServices: true })((it) => {
         },
       });
     }),
+  );
+
+  // A stand-in for workerd that never reads its stdin: this Node binary,
+  // preloading `script`. It runs wherever the tests do, Windows included.
+  const standIn = Effect.fn(function* (script: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const preload = path.join(dir, "preload.cjs");
+    yield* fs.writeFileString(preload, script);
+    return {
+      bin: process.execPath,
+      env: { NODE_OPTIONS: `--require "${preload.replaceAll("\\", "/")}"` },
+    };
+  });
+
+  // Larger than a pipe's buffer, so the write is still pending when workerd goes away.
+  const largeConfig: Config = {
+    sockets: [{ name: "http", address: "127.0.0.1:0", service: { name: "test" } }],
+    services: [
+      {
+        name: "test",
+        worker: {
+          compatibilityDate: "2026-03-10",
+          modules: [
+            {
+              name: "main.js",
+              esModule: `export default { fetch: () => new Response(${JSON.stringify("x".repeat(1 << 20))}) };`,
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  it.effect(
+    "reports why workerd exited before reading its config",
+    () =>
+      Effect.gen(function* () {
+        const options = yield* standIn(
+          `process.stderr.write("config rejected\\n"); process.exit(1);`,
+        );
+        const workerd = yield* Workerd.Workerd;
+        const error = yield* workerd.serve(largeConfig, undefined, options).pipe(Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "SystemError",
+          subtag: "WorkerdStartFailed",
+          detail: { stderr: "config rejected", exitCode: 1 },
+        });
+      }).pipe(Effect.provide(NodeServices.layer)),
+    { timeout: 30_000 },
+  );
+
+  it.effect(
+    "an interrupted start leaves no unhandled stdin error",
+    () =>
+      Effect.gen(function* () {
+        // Blocks without reading stdin until the scope kills it.
+        const options = yield* standIn(
+          `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);`,
+        );
+        const workerd = yield* Workerd.Workerd;
+        const error = yield* workerd
+          .serve(largeConfig, undefined, options)
+          .pipe(Effect.timeout(300), Effect.flip, Effect.scoped);
+        expect(error).toMatchObject({ _tag: "TimeoutError" });
+      }).pipe(Effect.provide(NodeServices.layer)),
+    { timeout: 30_000 },
   );
 
   // On Windows, workerd/kj does not enforce exclusive socket binding by
@@ -460,27 +538,34 @@ describe("parseV8Flags", () => {
  * exists when V8 started with the flag, so the response tells whether the
  * flags reached the process.
  */
-const serveGcProbe = (config: Pick<Config, "v8Flags"> = {}) =>
+const serveGcProbe = (
+  config: Pick<Config, "v8Flags"> = {},
+  options?: Pick<Workerd.ServeOptions, "bin" | "env">,
+) =>
   Effect.gen(function* () {
     const workerd = yield* Workerd.Workerd;
-    const ports = yield* workerd.serve({
-      ...config,
-      sockets: [{ name: "http", address: "127.0.0.1:0", service: { name: "test" } }],
-      services: [
-        {
-          name: "test",
-          worker: {
-            compatibilityDate: "2026-03-10",
-            modules: [
-              {
-                name: "main.js",
-                esModule: "export default { fetch: () => new Response(typeof globalThis.gc) };",
-              },
-            ],
+    const ports = yield* workerd.serve(
+      {
+        ...config,
+        sockets: [{ name: "http", address: "127.0.0.1:0", service: { name: "test" } }],
+        services: [
+          {
+            name: "test",
+            worker: {
+              compatibilityDate: "2026-03-10",
+              modules: [
+                {
+                  name: "main.js",
+                  esModule: "export default { fetch: () => new Response(typeof globalThis.gc) };",
+                },
+              ],
+            },
           },
-        },
-      ],
-    });
+        ],
+      },
+      undefined,
+      options,
+    );
     const response = yield* Effect.promise(() =>
       fetch(`http://127.0.0.1:${ports.http}/`, {
         signal: AbortSignal.timeout(10_000),
@@ -514,8 +599,9 @@ layer(services)("v8Flags", (it) => {
     `passes the flags in ${Workerd.V8_FLAGS_ENV} to workerd`,
     () =>
       Effect.gen(function* () {
-        vi.stubEnv(Workerd.V8_FLAGS_ENV, "--expose-gc");
-        expect(yield* serveGcProbe()).toBe("function");
+        expect(yield* serveGcProbe().pipe(withEnv({ [Workerd.V8_FLAGS_ENV]: "--expose-gc" }))).toBe(
+          "function",
+        );
       }),
     { timeout: 30_000 },
   );
@@ -528,10 +614,98 @@ layer(services)("v8Flags", (it) => {
       `prefers config flag ${configFlag} over environment flag ${envFlag}`,
       () =>
         Effect.gen(function* () {
-          vi.stubEnv(Workerd.V8_FLAGS_ENV, envFlag);
-          expect(yield* serveGcProbe({ v8Flags: [configFlag] })).toBe(expected);
+          expect(
+            yield* serveGcProbe({ v8Flags: [configFlag] }).pipe(
+              withEnv({ [Workerd.V8_FLAGS_ENV]: envFlag }),
+            ),
+          ).toBe(expected);
         }),
       { timeout: 30_000 },
     );
   }
+});
+
+layer(services)("bin and env", (it) => {
+  it.effect.skipIf(process.platform === "win32")(
+    "runs the given binary with the extra environment variables",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const marker = path.join(dir, "marker");
+        const bin = path.join(dir, "workerd");
+        yield* fs.writeFileString(
+          bin,
+          `#!/bin/sh\nprintf '%s' "$WORKERD_TEST_MARKER" > ${JSON.stringify(marker)}\nexec ${JSON.stringify(workerdBin)} "$@"\n`,
+        );
+        yield* fs.chmod(bin, 0o755);
+        expect(yield* serveGcProbe({}, { bin, env: { WORKERD_TEST_MARKER: "wrapped" } })).toBe(
+          "undefined",
+        );
+        expect(yield* fs.readFileString(marker)).toBe("wrapped");
+      }).pipe(Effect.provide(NodeServices.layer)),
+    { timeout: 30_000 },
+  );
+
+  it.effect.skipIf(process.platform === "win32")(
+    `runs the binary in ${Workerd.PATH_ENV}`,
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const marker = path.join(dir, "marker");
+        const bin = path.join(dir, "workerd");
+        yield* fs.writeFileString(
+          bin,
+          `#!/bin/sh\nprintf env > ${JSON.stringify(marker)}\nexec ${JSON.stringify(workerdBin)} "$@"\n`,
+        );
+        yield* fs.chmod(bin, 0o755);
+        yield* serveGcProbe().pipe(withEnv({ [Workerd.PATH_ENV]: bin }));
+        expect(yield* fs.readFileString(marker)).toBe("env");
+      }).pipe(Effect.provide(NodeServices.layer)),
+    { timeout: 30_000 },
+  );
+});
+
+describe("parseAddressInUse", () => {
+  it("finds the socket or address in use", () => {
+    // Rust server on macOS, Linux and Windows.
+    expect(
+      Workerd.parseAddressInUse('Socket "entry": bind(): Address already in use (os error 48)\n'),
+    ).toEqual({ socket: "entry" });
+    expect(
+      Workerd.parseAddressInUse(
+        'Socket "entry:local": bind(): Address already in use (os error 98)\n',
+      ),
+    ).toEqual({ socket: "entry:local" });
+    expect(
+      Workerd.parseAddressInUse(
+        'Socket "entry": bind(): Only one usage of each socket address (protocol/network address/port) is normally permitted. (os error 10048)\n',
+      ),
+    ).toEqual({ socket: "entry" });
+    // C++ server over tokio-backed sockets names neither, including Windows'
+    // `SO_EXCLUSIVEADDRUSE` case.
+    expect(
+      Workerd.parseAddressInUse(
+        "*** Fatal uncaught kj::Exception: rust/cxx/kj-rs-io/ffi.rs:209: failed: bind(): Address already in use (os error 48)\n",
+      ),
+    ).toEqual({});
+    expect(
+      Workerd.parseAddressInUse(
+        "*** Fatal uncaught kj::Exception: rust/cxx/kj-rs-io\\ffi.rs:209: failed: bind(): An attempt was made to access a socket in a way forbidden by its access permissions. (os error 10013)\n",
+      ),
+    ).toEqual({});
+    // C++ server over kj's sockets.
+    expect(
+      Workerd.parseAddressInUse(
+        "kj/async-io-unix.c++:1: failed: Address already in use; toString() = 127.0.0.1:8787; stack: 7ff6a1b2c3d4\n",
+      ),
+    ).toEqual({ address: "127.0.0.1:8787" });
+    // Other bind failures are not address-in-use.
+    expect(
+      Workerd.parseAddressInUse('Socket "entry": bind(): Permission denied (os error 13)\n'),
+    ).toBeUndefined();
+  });
 });

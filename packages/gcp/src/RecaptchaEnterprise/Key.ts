@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
 import {
   createInternalLabels,
@@ -43,7 +44,7 @@ export type AppleDeveloperId = {
   /**
    * Input-only Apple DeviceCheck private key (`.p8` contents).
    */
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
   /**
    * Apple team id (10 characters).
    */
@@ -275,7 +276,7 @@ export type Key = Resource<
 export const Key = Resource<Key>("GCP.RecaptchaEnterprise.Key");
 
 export class KeyNotResolved extends Data.TaggedError("GCP.RecaptchaEnterprise.KeyNotResolved")<{
-  name: string;
+  resourceName: string;
 }> {}
 
 type KeyKind = "web" | "android" | "ios" | "express";
@@ -403,7 +404,16 @@ const platformBody = (news: KeyProps, kind: KeyKind) => {
     return { androidSettings: news.androidSettings ?? {} };
   }
   if (kind === "ios") {
-    return { iosSettings: news.iosSettings ?? {} };
+    const settings = news.iosSettings ?? {};
+    return {
+      iosSettings: {
+        ...settings,
+        appleDeveloperId: settings.appleDeveloperId && {
+          ...settings.appleDeveloperId,
+          privateKey: settings.appleDeveloperId.privateKey,
+        },
+      },
+    };
   }
   if (kind === "express") {
     return { expressSettings: {} };
@@ -587,17 +597,14 @@ export const KeyProvider = () =>
 
       if (current === undefined) {
         const created = yield* recaptchaenterprise
-          .createProjectsKeys({
-            parent: `projects/${env.project}`,
-            body: desired,
-          })
+          .createProjectsKeys({ ...desired, parent: `projects/${env.project}` })
           .pipe(Effect.catchTag("Conflict", () => findOwnedKey(env.project, id, lookupName)));
         current = created ?? undefined;
       }
 
       if (current === undefined) {
         return yield* new KeyNotResolved({
-          name: lookupName.length > 0 ? lookupName : displayName,
+          resourceName: lookupName.length > 0 ? lookupName : displayName,
         });
       }
 
@@ -635,11 +642,7 @@ export const KeyProvider = () =>
       );
 
       if (updateMask.length > 0) {
-        current = yield* recaptchaenterprise.patchProjectsKeys({
-          name,
-          updateMask,
-          body: { ...desired, name },
-        });
+        current = yield* recaptchaenterprise.patchProjectsKeys({ ...desired, name, updateMask });
       }
 
       return toAttrs(current, env.project);

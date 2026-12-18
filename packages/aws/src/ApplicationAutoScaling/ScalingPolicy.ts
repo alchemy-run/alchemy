@@ -7,6 +7,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { plainJson } from "../internal/Observe.ts";
 import type { Providers } from "../Providers.ts";
 import { SERVICE_NAMESPACES, retryWhileTargetPropagates } from "./internal.ts";
 
@@ -43,16 +44,26 @@ export interface ScalingPolicyProps {
    * (e.g. `ECSServiceAverageCPUUtilization`) or a customized CloudWatch
    * metric specification against a target value.
    *
-   * Exactly one of `targetTracking` or `stepScaling` must be provided.
+   * Exactly one of `targetTracking`, `stepScaling` or `predictiveScaling` must be provided.
    */
   targetTracking?: aas.TargetTrackingScalingPolicyConfiguration;
   /**
    * Step scaling configuration — apply step adjustments in response to a
    * CloudWatch alarm you manage.
    *
-   * Exactly one of `targetTracking` or `stepScaling` must be provided.
+   * Exactly one of `targetTracking`, `stepScaling` or `predictiveScaling` must be provided.
    */
   stepScaling?: aas.StepScalingPolicyConfiguration;
+  /**
+   * Predictive scaling configuration — forecast load from metric history and
+   * scale out ahead of it. Never scales in.
+   *
+   * Only ECS services support it. Switching a policy between
+   * `predictiveScaling` and another configuration replaces the policy.
+   *
+   * Exactly one of `targetTracking`, `stepScaling` or `predictiveScaling` must be provided.
+   */
+  predictiveScaling?: aas.PredictiveScalingPolicyConfiguration;
 }
 
 export interface ScalingPolicy extends Resource<
@@ -80,7 +91,7 @@ export interface ScalingPolicy extends Resource<
      */
     scalableDimension: aas.ScalableDimension;
     /**
-     * Policy type (`TargetTrackingScaling` or `StepScaling`).
+     * Policy type (`TargetTrackingScaling`, `StepScaling` or `PredictiveScaling`).
      */
     policyType: aas.PolicyType;
     /**
@@ -88,6 +99,21 @@ export interface ScalingPolicy extends Resource<
      * a target tracking policy.
      */
     alarms: { alarmName: string; alarmArn: string }[];
+    /**
+     * Target-tracking configuration, as observed. Lets `alchemy drift`
+     * detect out-of-band changes.
+     */
+    targetTracking?: aas.TargetTrackingScalingPolicyConfiguration;
+    /**
+     * Step-scaling configuration, as observed. Lets `alchemy drift` detect
+     * out-of-band changes.
+     */
+    stepScaling?: aas.StepScalingPolicyConfiguration;
+    /**
+     * Predictive-scaling configuration, as observed. Lets `alchemy drift`
+     * detect out-of-band changes.
+     */
+    predictiveScaling?: aas.PredictiveScalingPolicyConfiguration;
   },
   never,
   Providers
@@ -97,8 +123,8 @@ export interface ScalingPolicy extends Resource<
  * An Application Auto Scaling scaling policy attached to a scalable target.
  *
  * Supports `TargetTrackingScaling` (Application Auto Scaling creates and
- * manages the CloudWatch alarms) and `StepScaling` (you attach the policy to
- * your own alarm). The policy applies to the scalable target identified by
+ * manages the CloudWatch alarms), `StepScaling` (you attach the policy to
+ * your own alarm) and `PredictiveScaling` (capacity follows a forecast). The policy applies to the scalable target identified by
  * the (`serviceNamespace`, `resourceId`, `scalableDimension`) triple, which
  * must be registered (see {@link ScalableTarget}) before the policy is
  * created — pass the target's outputs so deployment orders correctly.
@@ -164,13 +190,38 @@ export interface ScalingPolicy extends Resource<
  * });
  * ```
  *
+ * ### Predictive Scaling
+ * Predictive scaling forecasts load from the metric's history and raises
+ * capacity ahead of it. It never scales in, and only ECS services support it.
+ *
+ * **Example:** Forecast ECS Service CPU
+ * ```typescript
+ * yield* ScalingPolicy("ApiForecastPolicy", {
+ *   serviceNamespace: target.serviceNamespace,
+ *   resourceId: target.resourceId,
+ *   scalableDimension: target.scalableDimension,
+ *   predictiveScaling: {
+ *     MetricSpecifications: [
+ *       {
+ *         TargetValue: 60,
+ *         PredefinedMetricPairSpecification: {
+ *           PredefinedMetricType: "ECSServiceCPUUtilization",
+ *         },
+ *       },
+ *     ],
+ *     // "ForecastOnly" (the default) only records the forecast.
+ *     Mode: "ForecastAndScale",
+ *   },
+ * });
+ * ```
+ *
  * @resource
  */
 export const ScalingPolicy = Resource<ScalingPolicy>("AWS.ApplicationAutoScaling.ScalingPolicy");
 
 /**
  * Raised before any AWS call when a `ScalingPolicy` declares both or neither
- * of `targetTracking` / `stepScaling` — the two configurations are mutually
+ * of `targetTracking` / `stepScaling` / `predictiveScaling` — the configurations are mutually
  * exclusive and exactly one is required.
  */
 export class ScalingPolicyConfigurationConflict extends Data.TaggedError(
@@ -180,11 +231,15 @@ export class ScalingPolicyConfigurationConflict extends Data.TaggedError(
 const validateConfiguration = (props: {
   targetTracking?: aas.TargetTrackingScalingPolicyConfiguration;
   stepScaling?: aas.StepScalingPolicyConfiguration;
+  predictiveScaling?: aas.PredictiveScalingPolicyConfiguration;
 }) =>
-  (props.targetTracking === undefined) === (props.stepScaling === undefined)
+  [props.targetTracking, props.stepScaling, props.predictiveScaling].filter(
+    (config) => config !== undefined,
+  ).length !== 1
     ? Effect.fail(
         new ScalingPolicyConfigurationConflict({
-          message: "Exactly one of targetTracking or stepScaling must be provided.",
+          message:
+            "Exactly one of targetTracking, stepScaling or predictiveScaling must be provided.",
         }),
       )
     : Effect.void;
@@ -237,6 +292,9 @@ export const ScalingPolicyProvider = () =>
           alarmName: alarm.AlarmName,
           alarmArn: alarm.AlarmARN,
         })),
+        targetTracking: plainJson(policy.TargetTrackingScalingPolicyConfiguration),
+        stepScaling: plainJson(policy.StepScalingPolicyConfiguration),
+        predictiveScaling: plainJson(policy.PredictiveScalingPolicyConfiguration),
       });
 
       return {
@@ -259,7 +317,7 @@ export const ScalingPolicyProvider = () =>
             { concurrency: 4 },
           ).pipe(Effect.map((groups) => groups.flat())),
 
-        diff: Effect.fn(function* ({ id, news, olds }) {
+        diff: Effect.fn(function* ({ id, news, olds, output }) {
           if (!isResolved(news)) return undefined;
           const oldName = yield* toName(id, olds ?? {});
           const newName = yield* toName(id, news);
@@ -274,6 +332,19 @@ export const ScalingPolicyProvider = () =>
             if (oldValue !== undefined && isResolved(oldValue) && oldValue !== news[key]) {
               return { action: "replace" } as const;
             }
+          }
+          // PutScalingPolicy refuses to turn a predictive scaling policy into
+          // another type, or another type into one ("You cannot change a
+          // PredictiveScaling policy to a non PredictiveScaling policy, or
+          // vice versa"). An explicit name is reused, so the old policy has
+          // to go first.
+          const wasPredictive =
+            output?.policyType !== undefined
+              ? output.policyType === "PredictiveScaling"
+              : olds?.predictiveScaling !== undefined;
+          const hadPolicy = output !== undefined || olds !== undefined;
+          if (hadPolicy && wasPredictive !== (news.predictiveScaling !== undefined)) {
+            return { action: "replace", deleteFirst: news.policyName !== undefined } as const;
           }
         }),
 
@@ -295,7 +366,9 @@ export const ScalingPolicyProvider = () =>
           const policyName = yield* toName(id, news);
           const policyType: aas.PolicyType = news.targetTracking
             ? "TargetTrackingScaling"
-            : "StepScaling";
+            : news.predictiveScaling
+              ? "PredictiveScaling"
+              : "StepScaling";
 
           // Ensure + sync — `putScalingPolicy` is the single
           // create-or-update API, keyed by (name, target triple); it
@@ -312,6 +385,7 @@ export const ScalingPolicyProvider = () =>
               PolicyType: policyType,
               TargetTrackingScalingPolicyConfiguration: news.targetTracking,
               StepScalingPolicyConfiguration: news.stepScaling,
+              PredictiveScalingPolicyConfiguration: news.predictiveScaling,
             }),
           );
 

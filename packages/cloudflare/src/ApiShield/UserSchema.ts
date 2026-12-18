@@ -1,4 +1,4 @@
-import * as apiGateway from "@distilled.cloud/cloudflare/api-gateway";
+import * as apiSecurity from "@distilled.cloud/cloudflare/api-security";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -178,8 +178,8 @@ export const UserSchemaProvider = () =>
       // matches the desired one cannot be updated in place — converge by
       // recreating it.
       if (observed && (observed.source ?? "") !== news.schema) {
-        yield* apiGateway
-          .deleteUserSchema({ zoneId, schemaId: observed.schemaId })
+        yield* apiSecurity
+          .deleteSchemaValidationLegacySchema({ zoneId, schemaId: observed.schemaId })
           .pipe(Effect.catchTag("SchemaNotFound", () => Effect.void));
         observed = undefined;
       }
@@ -188,7 +188,7 @@ export const UserSchemaProvider = () =>
       //    no AlreadyExists race to tolerate.
       if (!observed) {
         const file = yield* Effect.sync(() => new File([news.schema], `${name}.json`));
-        const created = yield* apiGateway.createUserSchema({
+        const created = yield* apiSecurity.createSchemaValidationLegacySchema({
           zoneId,
           file,
           kind: "openapi_v3",
@@ -202,7 +202,7 @@ export const UserSchemaProvider = () =>
       //    disable direction is a replacement, handled by diff). Skip the
       //    patch entirely on a no-op.
       if (desiredEnabled && !(observed.validationEnabled ?? false)) {
-        const patched = yield* apiGateway.patchUserSchema({
+        const patched = yield* apiSecurity.setSchemaValidationLegacySchemaValidation({
           zoneId,
           schemaId: observed.schemaId,
           validationEnabled: true,
@@ -215,8 +215,8 @@ export const UserSchemaProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* apiGateway
-        .deleteUserSchema({
+      yield* apiSecurity
+        .deleteSchemaValidationLegacySchema({
           zoneId: output.zoneId,
           schemaId: output.schemaId,
         })
@@ -232,7 +232,7 @@ export const UserSchemaProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          apiGateway.listUserSchemas.pages({ zoneId: zone.id }).pipe(
+          apiSecurity.listSchemaValidationLegacySchemas.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -255,7 +255,7 @@ export const UserSchemaProvider = () =>
   });
 
 type ObservedSchema = Pick<
-  apiGateway.GetUserSchemaResponse,
+  apiSecurity.GetSchemaValidationLegacySchemaResponse,
   "schemaId" | "name" | "kind" | "source" | "validationEnabled" | "createdAt"
 >;
 
@@ -264,9 +264,9 @@ type ObservedSchema = Pick<
  * code 19400) to `undefined`.
  */
 const getSchema = (zoneId: string, schemaId: string) =>
-  apiGateway.getUserSchema({ zoneId, schemaId }).pipe(
+  apiSecurity.getSchemaValidationLegacySchema({ zoneId, schemaId }).pipe(
     Effect.map((schema): ObservedSchema | undefined => schema),
-    Effect.catchTag("SchemaNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("SchemaNotFound", () => Effect.undefined),
   );
 
 /**
@@ -275,7 +275,7 @@ const getSchema = (zoneId: string, schemaId: string) =>
  * because generated names are deterministic per logical ID.
  */
 const findByName = (zoneId: string, name: string) =>
-  apiGateway.listUserSchemas.items({ zoneId }).pipe(
+  apiSecurity.listSchemaValidationLegacySchemas.items({ zoneId }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk).find(

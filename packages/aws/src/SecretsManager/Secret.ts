@@ -14,6 +14,11 @@ import type { PolicyDocument } from "../IAM/Policy.ts";
 import { normalizePolicyDocument, stringifyPolicyDocument } from "../IAM/Policy.ts";
 import type { Providers } from "../Providers.ts";
 
+export class SecretUnexpectedResponse extends Data.TaggedError("SecretUnexpectedResponse")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
 export interface GenerateSecretStringProps extends secretsmanager.GetRandomPasswordRequest {
   /**
    * JSON template merged with the generated password.
@@ -60,6 +65,15 @@ export interface SecretProps {
    * Alchemy.
    */
   resourcePolicy?: PolicyDocument | string;
+  /**
+   * Fail the deploy with `PublicPolicyException` when `resourcePolicy` grants
+   * broad access to the secret, such as a wildcard principal
+   * (`PutResourcePolicy`'s `BlockPublicPolicy`). AWS checks the policy on each
+   * deploy while this is on, including a policy attached before it was
+   * turned on.
+   * @default false
+   */
+  blockPublicPolicy?: boolean;
   /**
    * Number of days (a whole number from 7 to 30) AWS keeps the secret recoverable after Alchemy
    * deletes it (`DeleteSecret`'s `RecoveryWindowInDays`).
@@ -113,10 +127,30 @@ export interface Secret extends Resource<
      * Tags on the secret.
      */
     tags: Record<string, string>;
+    /**
+     * The resource-based policy (canonical JSON), as observed. Lets
+     * `alchemy drift` detect out-of-band changes.
+     */
+    resourcePolicy?: string;
   },
   never,
-  Providers
+  Providers,
+  SecretLookup
 > {}
+
+/**
+ * Props for {@link Secret.lookup}: find a secret this stack doesn't manage,
+ * in the ambient account and region, by its name or ARN.
+ */
+export type SecretLookup =
+  | {
+      /** The name of the existing secret. */
+      secretName: string;
+    }
+  | {
+      /** The ARN of the existing secret. */
+      secretArn: string;
+    };
 
 /**
  * An AWS Secrets Manager secret.
@@ -163,6 +197,29 @@ export interface Secret extends Resource<
  *     ],
  *   },
  * });
+ * ```
+ *
+ * **Example:** Block Public Policies
+ * ```typescript
+ * // the deploy fails with PublicPolicyException if the policy grants broad access
+ * const secret = yield* Secret("SharedSecret", {
+ *   secretString: Redacted.make("shared-value"),
+ *   resourcePolicy,
+ *   blockPublicPolicy: true,
+ * });
+ * ```
+ *
+ * ### Looking up an existing secret
+ * `Secret.lookup` references a secret Alchemy doesn't manage (created in the
+ * console or by another stack), found by `secretName` or `secretArn`. It is
+ * read during plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Read an existing secret from a function
+ * ```typescript
+ * const apiKey = AWS.SecretsManager.Secret.lookup({ secretName: "prod/api-key" });
+ *
+ * // init
+ * const getSecretValue = yield* AWS.SecretsManager.GetSecretValue(apiKey);
  * ```
  *
  * @resource
@@ -265,21 +322,45 @@ export const SecretProvider = () =>
             ...request
           } = props.generateSecretString;
           const password = yield* secretsmanager.getRandomPassword(request);
-          const generated = password.RandomPassword
-            ? typeof password.RandomPassword === "string"
-              ? password.RandomPassword
-              : Redacted.value(password.RandomPassword)
-            : "";
+          // The password goes into the template's JSON, so it is read plain here.
+          const generated = password.RandomPassword ? Redacted.value(password.RandomPassword) : "";
           const template = JSON.parse(secretStringTemplate) as Record<string, unknown>;
           return {
-            SecretString: JSON.stringify({
-              ...template,
-              [generateStringKey]: generated,
-            }),
+            SecretString: Redacted.make(
+              JSON.stringify({
+                ...template,
+                [generateStringKey]: generated,
+              }),
+            ),
           } as const;
         }
 
         return {} as const;
+      });
+
+      /**
+       * The attributes `read` and `reconcile` both report, observed on the
+       * secret, so a converged secret reads unchanged. The version is the
+       * live `AWSCURRENT` one, so a value written out of band shows up.
+       */
+      const observeSecretAttributes = Effect.fn(function* (
+        described: secretsmanager.DescribeSecretResponse & { ARN: string; Name: string },
+      ) {
+        const policy = yield* secretsmanager.getResourcePolicy({ SecretId: described.ARN }).pipe(
+          Effect.map((response) => response.ResourcePolicy),
+          Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
+        );
+        return {
+          secretArn: described.ARN,
+          secretName: described.Name,
+          versionId: Object.entries(described.VersionIdsToStages ?? {}).find(([, stages]) =>
+            stages?.includes("AWSCURRENT"),
+          )?.[0],
+          description: described.Description,
+          kmsKeyId: described.KmsKeyId,
+          tags: toTagRecord(described.Tags),
+          resourcePolicy: policy === undefined ? undefined : normalizePolicyDocument(policy),
+        };
       });
 
       const readSecret = Effect.fn(function* (secretId: string) {
@@ -287,7 +368,7 @@ export const SecretProvider = () =>
           .describeSecret({
             SecretId: secretId,
           })
-          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
         // A secret with `DeletedDate` set is scheduled for deletion (our
         // delete uses `ForceDeleteWithoutRecovery`, which still completes
         // asynchronously). It cannot be updated, so treat it as missing —
@@ -323,7 +404,7 @@ export const SecretProvider = () =>
       const restoreIfPendingDeletion = Effect.fn(function* (id: string, secretId: string) {
         const described = yield* secretsmanager
           .describeSecret({ SecretId: secretId })
-          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
         if (!described?.DeletedDate) {
           return;
         }
@@ -360,6 +441,17 @@ export const SecretProvider = () =>
             return { action: "replace" } as const;
           }
         }),
+        lookup: Effect.fn(function* (props) {
+          const described = yield* readSecret(
+            "secretArn" in props ? props.secretArn : props.secretName,
+          );
+          if (!described?.ARN || !described.Name) return undefined;
+          return yield* observeSecretAttributes({
+            ...described,
+            ARN: described.ARN,
+            Name: described.Name,
+          });
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const secretName = output?.secretName ?? (yield* toSecretName(id, olds ?? {}));
           const described = yield* readSecret(output?.secretArn ?? secretName);
@@ -367,14 +459,11 @@ export const SecretProvider = () =>
             return undefined;
           }
 
-          return {
-            secretArn: described.ARN,
-            secretName: described.Name,
-            versionId: output?.versionId,
-            description: described.Description,
-            kmsKeyId: described.KmsKeyId,
-            tags: toTagRecord(described.Tags),
-          };
+          return yield* observeSecretAttributes({
+            ...described,
+            ARN: described.ARN,
+            Name: described.Name,
+          });
         }),
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           yield* validateRecoveryWindow(news.recoveryWindowInDays);
@@ -426,7 +515,9 @@ export const SecretProvider = () =>
           }
 
           if (!observed?.ARN || !observed.Name) {
-            return yield* Effect.fail(new Error(`Failed to describe Secret '${secretName}'`));
+            return yield* new SecretUnexpectedResponse({
+              message: `Failed to describe Secret '${secretName}'`,
+            });
           }
 
           const secretArn = observed.ARN;
@@ -477,17 +568,22 @@ export const SecretProvider = () =>
             .getResourcePolicy({ SecretId: secretArn })
             .pipe(
               Effect.map((response) => response.ResourcePolicy),
-              Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)),
+              Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
             );
 
           if (desiredPolicy !== undefined) {
+            // AWS checks `BlockPublicPolicy` only on the call that carries it
+            // and never stores it, so re-put the policy whenever the check is
+            // on: enabling it must catch a public policy already attached.
             if (
+              news.blockPublicPolicy === true ||
               observedPolicy === undefined ||
               normalizePolicyDocument(observedPolicy) !== normalizePolicyDocument(desiredPolicy)
             ) {
               yield* secretsmanager.putResourcePolicy({
                 SecretId: secretArn,
                 ResourcePolicy: desiredPolicy,
+                BlockPublicPolicy: news.blockPublicPolicy,
               });
             }
           } else if (observedPolicy !== undefined) {
@@ -497,12 +593,32 @@ export const SecretProvider = () =>
           }
 
           yield* session.note(secretArn);
+          // DescribeSecret lags writes (and a just-restored secret), so poll
+          // until it reflects the description written above.
+          const final = yield* secretsmanager.describeSecret({ SecretId: secretArn }).pipe(
+            Effect.retry({
+              while: (e) => e._tag === "ResourceNotFoundException",
+              schedule: Schedule.spaced("1 second"),
+              times: 10,
+            }),
+            Effect.repeat({
+              until: (described) =>
+                news.description === undefined || described.Description === news.description,
+              schedule: Schedule.spaced("1 second"),
+              times: 10,
+            }),
+          );
+          const attributes = yield* observeSecretAttributes({
+            ...final,
+            ARN: secretArn,
+            Name: observed.Name,
+          });
           return {
-            secretArn,
-            secretName: observed.Name,
-            versionId: hasNewValue ? (updated.VersionId ?? output?.versionId) : output?.versionId,
-            description: news.description,
-            kmsKeyId: news.kmsKeyId,
+            ...attributes,
+            // DescribeSecret can lag a just-written value.
+            versionId: hasNewValue
+              ? (updated.VersionId ?? attributes.versionId)
+              : attributes.versionId,
             tags: desiredTags,
           };
         }),

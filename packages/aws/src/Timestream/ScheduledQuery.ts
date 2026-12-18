@@ -5,11 +5,26 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import { withQueryEndpoint } from "./internal.ts";
+
+export class ScheduledQueryInvalidProps extends Data.TaggedError("ScheduledQueryInvalidProps")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+export class ScheduledQueryUnexpectedResponse extends Data.TaggedError(
+  "ScheduledQueryUnexpectedResponse",
+)<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 export type ScheduledQueryState = TSQ.ScheduledQueryState;
 
@@ -39,7 +54,7 @@ export interface ScheduledQueryProps {
   /**
    * The SQL the scheduled query runs on each invocation.
    */
-  queryString: string;
+  queryString: Redacted.Redacted<string>;
   /**
    * When to run the query — a cron (`cron(0 12 * * ? *)`) or rate
    * (`rate(1 hour)`) expression.
@@ -101,8 +116,18 @@ export interface ScheduledQuery extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  ScheduledQueryLookup
 > {}
+
+/**
+ * Props for {@link ScheduledQuery.lookup}: find a scheduled query this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface ScheduledQueryLookup {
+  /** The ARN of the existing scheduled query. */
+  scheduledQueryArn: string;
+}
 
 /**
  * An Amazon Timestream for LiveAnalytics scheduled query — a SQL query
@@ -124,9 +149,9 @@ export interface ScheduledQuery extends Resource<
  * import * as Timestream from "@alchemy.run/aws/Timestream";
  *
  * const rollup = yield* Timestream.ScheduledQuery("HourlyRollup", {
- *   queryString: `SELECT host, AVG(measure_value::double) AS avg_cpu
+ *   queryString: Redacted.make(`SELECT host, AVG(measure_value::double) AS avg_cpu
  *                 FROM "metrics"."cpu"
- *                 WHERE time > ago(1h) GROUP BY host`,
+ *                 WHERE time > ago(1h) GROUP BY host`),
  *   scheduleExpression: "rate(1 hour)",
  *   notificationTopicArn: topic.topicArn,
  *   executionRoleArn: role.roleArn,
@@ -156,6 +181,16 @@ export interface ScheduledQuery extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing scheduled query
+ * `ScheduledQuery.lookup` references a scheduled query Alchemy doesn't manage (created in the
+ * console or by another stack), found by `scheduledQueryArn`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing scheduled query
+ * ```typescript
+ * const existing = AWS.Timestream.ScheduledQuery.lookup({ scheduledQueryArn: "..." });
+ * ```
+ *
  * @resource
  */
 export const ScheduledQuery = Resource<ScheduledQuery>("AWS.Timestream.ScheduledQuery");
@@ -175,7 +210,7 @@ const toTagRecord = (
 const readScheduledQuery = Effect.fn(function* (scheduledQueryArn: string) {
   const response = yield* withQueryEndpoint(
     TSQ.describeScheduledQuery({ ScheduledQueryArn: scheduledQueryArn }),
-  ).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+  ).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
   if (!response?.ScheduledQuery) {
     return undefined;
   }
@@ -185,7 +220,7 @@ const readScheduledQuery = Effect.fn(function* (scheduledQueryArn: string) {
       EffectStream.runCollect,
       Effect.map((chunk) => Array.from(chunk)),
     ),
-  ).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+  ).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
   if (!tags) {
     return undefined;
   }
@@ -234,6 +269,11 @@ export const ScheduledQueryProvider = () =>
               (attrs): attrs is ScheduledQuery["Attributes"] => attrs !== undefined,
             );
           }),
+        lookup: Effect.fn(function* ({ scheduledQueryArn }) {
+          const state = yield* readScheduledQuery(scheduledQueryArn);
+          if (!state) return undefined;
+          return state;
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const state = output?.scheduledQueryArn
             ? yield* readScheduledQuery(output.scheduledQueryArn)
@@ -251,7 +291,7 @@ export const ScheduledQueryProvider = () =>
             JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
           if (
             oldName !== newName ||
-            olds.queryString !== news.queryString ||
+            !sameValue(olds.queryString, news.queryString) ||
             olds.scheduleExpression !== news.scheduleExpression ||
             olds.notificationTopicArn !== news.notificationTopicArn ||
             olds.executionRoleArn !== news.executionRoleArn ||
@@ -264,7 +304,9 @@ export const ScheduledQueryProvider = () =>
         }),
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           if (!news) {
-            return yield* Effect.fail(new Error("Timestream ScheduledQuery requires props"));
+            return yield* new ScheduledQueryInvalidProps({
+              message: "Timestream ScheduledQuery requires props",
+            });
           }
           const name = output?.name ?? (yield* createScheduledQueryName(id, news));
           const internalTags = yield* createInternalTags(id);
@@ -307,9 +349,9 @@ export const ScheduledQueryProvider = () =>
             yield* session.note(`Creating scheduled query ${name}...`);
             state = yield* findScheduledQueryByName(name);
             if (state === undefined) {
-              return yield* Effect.fail(
-                new Error(`failed to read created scheduled query ${name}`),
-              );
+              return yield* new ScheduledQueryUnexpectedResponse({
+                message: `failed to read created scheduled query ${name}`,
+              });
             }
           }
 
@@ -348,9 +390,9 @@ export const ScheduledQueryProvider = () =>
 
           const final = yield* readScheduledQuery(state.scheduledQueryArn);
           if (!final) {
-            return yield* Effect.fail(
-              new Error(`failed to read reconciled scheduled query ${name}`),
-            );
+            return yield* new ScheduledQueryUnexpectedResponse({
+              message: `failed to read reconciled scheduled query ${name}`,
+            });
           }
           return final;
         }),

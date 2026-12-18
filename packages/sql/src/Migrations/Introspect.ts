@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import type { MigrationError, SqlExecutor } from "./Format.ts";
-import { quoteIdentifier, sqlLiteral } from "./Utils.ts";
+import { quoteIdentifier, scalarText, sqlLiteral } from "./Utils.ts";
 
 export interface TableColumn {
   name: string;
@@ -9,8 +9,8 @@ export interface TableColumn {
 
 /**
  * List a table's columns (empty when the table doesn't exist), normalized
- * across dialects. `schema` defaults to the connection's current/default
- * schema.
+ * across dialects. `schema` defaults to the executor's `defaultSchema`, then
+ * the connection's current/default schema.
  */
 export const tableColumns = (
   executor: SqlExecutor,
@@ -23,7 +23,7 @@ export const tableColumns = (
         Effect.map((rows) =>
           rows.map((row) => ({
             name: String(row.name),
-            type: String(row.type ?? "").toUpperCase(),
+            type: scalarText(row.type ?? "").toUpperCase(),
           })),
         ),
         // A missing table yields an empty PRAGMA result, not an error, but
@@ -36,14 +36,18 @@ export const tableColumns = (
           `SELECT column_name AS name, data_type AS type
              FROM information_schema.columns
             WHERE table_name = ${sqlLiteral(table)}
-              AND table_schema = ${schema ? sqlLiteral(schema) : "current_schema()"}
+              AND table_schema = ${
+                (schema ?? executor.defaultSchema)
+                  ? sqlLiteral(schema ?? executor.defaultSchema)
+                  : "current_schema()"
+              }
             ORDER BY ordinal_position;`,
         )
         .pipe(
           Effect.map((rows) =>
             rows.map((row) => ({
               name: String(row.name),
-              type: String(row.type ?? "").toUpperCase(),
+              type: scalarText(row.type ?? "").toUpperCase(),
             })),
           ),
         );
@@ -60,10 +64,45 @@ export const tableColumns = (
           Effect.map((rows) =>
             rows.map((row) => ({
               name: String(row.name),
-              type: String(row.type ?? "").toUpperCase(),
+              type: scalarText(row.type ?? "").toUpperCase(),
             })),
           ),
           Effect.orElseSucceed(() => []),
+        );
+    case "tsql":
+      return executor
+        .query(
+          `SELECT COLUMN_NAME AS name, DATA_TYPE AS type
+             FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_NAME = ${sqlLiteral(table, "tsql")}
+              AND TABLE_SCHEMA = ${schema ? sqlLiteral(schema, "tsql") : "SCHEMA_NAME()"}
+            ORDER BY ORDINAL_POSITION;`,
+        )
+        .pipe(
+          Effect.map((rows) =>
+            rows.map((row) => ({
+              name: scalarText(row.name),
+              type: scalarText(row.type ?? "").toUpperCase(),
+            })),
+          ),
+        );
+    case "googlesql":
+      // The default schema is the empty string; named schemas qualify tables.
+      return executor
+        .query(
+          `SELECT COLUMN_NAME AS name, SPANNER_TYPE AS type
+             FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_NAME = ${sqlLiteral(table, "googlesql")}
+              AND TABLE_SCHEMA = ${sqlLiteral(schema ?? "", "googlesql")}
+            ORDER BY ORDINAL_POSITION`,
+        )
+        .pipe(
+          Effect.map((rows) =>
+            rows.map((row) => ({
+              name: scalarText(row.name),
+              type: scalarText(row.type ?? "").toUpperCase(),
+            })),
+          ),
         );
   }
 };
@@ -73,7 +112,9 @@ export const tableColumns = (
  * versioning trick drizzle uses (there is deliberately no version column):
  *
  * - `absent`         — no table
- * - `drizzle-shaped` — has `hash` (drizzle v1 / alchemy current)
+ * - `drizzle-shaped` — has `hash` and `name` (drizzle v1 / alchemy current)
+ * - `drizzle-v0`     — drizzle-orm 0.x's `id`, `hash`, `created_at`, no
+ *   `name`
  * - `legacy-alchemy` — `name` + `applied_at`, no `hash` (pre-registry Alchemy)
  * - `legacy-2col`    — two columns, no `name`/`hash` (oldest Alchemy shape,
  *   where the primary column carried the migration name)
@@ -84,6 +125,7 @@ export const tableColumns = (
 export type TableShape =
   | "absent"
   | "drizzle-shaped"
+  | "drizzle-v0"
   | "legacy-alchemy"
   | "legacy-2col"
   | "wrangler"
@@ -92,7 +134,10 @@ export type TableShape =
 export const classifyTable = (columns: TableColumn[]): TableShape => {
   if (columns.length === 0) return "absent";
   const names = new Set(columns.map((c) => c.name));
-  if (names.has("hash")) return "drizzle-shaped";
+  if (names.has("hash") && names.has("name")) return "drizzle-shaped";
+  if (names.has("hash")) {
+    return names.has("id") && names.has("created_at") ? "drizzle-v0" : "unknown";
+  }
   if (names.has("name") && names.has("applied_at")) {
     const id = columns.find((c) => c.name === "id");
     return id && /INT/.test(id.type) ? "wrangler" : "legacy-alchemy";

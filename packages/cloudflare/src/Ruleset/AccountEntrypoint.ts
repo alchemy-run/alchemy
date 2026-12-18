@@ -8,7 +8,7 @@ import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
-import type { OutputRule, Phase } from "./Ruleset.ts";
+import { requireRuleset, type OutputRule, type Phase } from "./Ruleset.ts";
 
 const TypeId = "Cloudflare.Rulesets.AccountEntrypoint" as const;
 type TypeId = typeof TypeId;
@@ -17,7 +17,7 @@ type TypeId = typeof TypeId;
  * A rule inside an account phase entrypoint — same shape Cloudflare accepts
  * on the entrypoint PUT endpoint.
  */
-export type AccountEntrypointRule = NonNullable<rulesets.PutPhasForAccountRequest["rules"]>[number];
+export type AccountEntrypointRule = rulesets.RequestRuleInput;
 
 export type AccountEntrypointProps = {
   /**
@@ -206,12 +206,12 @@ export const AccountEntrypointProvider = () =>
       const rows = yield* Effect.forEach(
         entrypoints,
         (entry) =>
-          rulesets.getPhasForAccount({ accountId, rulesetPhase: entry.phase }).pipe(
+          rulesets.getEntrypointForAccount({ accountId, rulesetPhase: entry.phase }).pipe(
             Effect.map((ruleset) => toAttributes(accountId, ruleset)),
             // Removed/empty out-of-band or plan-gated phases are skipped.
             Effect.catchTags({
-              RulesetNotFound: () => Effect.succeed(undefined),
-              Forbidden: () => Effect.succeed(undefined),
+              RulesetNotFound: () => Effect.undefined,
+              Forbidden: () => Effect.undefined,
             }),
           ),
         { concurrency: 10 },
@@ -232,9 +232,9 @@ export const AccountEntrypointProvider = () =>
       // The entrypoint is a per-phase singleton that Cloudflare creates
       // lazily — there is nothing to "own", so a cold read adopts freely
       // (mirrors the zone-level `Cloudflare.Ruleset.Ruleset`).
-      return yield* rulesets.getPhasForAccount({ accountId, rulesetPhase: phase }).pipe(
+      return yield* rulesets.getEntrypointForAccount({ accountId, rulesetPhase: phase }).pipe(
         Effect.map((ruleset) => toAttributes(accountId, ruleset)),
-        Effect.catchTag("RulesetNotFound", () => Effect.succeed(undefined)),
+        Effect.catchTag("RulesetNotFound", () => Effect.undefined),
       );
     }),
 
@@ -244,13 +244,15 @@ export const AccountEntrypointProvider = () =>
       // PUT is a true upsert on the phase entrypoint — one call observes
       // nothing and converges everything, whether the entrypoint exists yet
       // or not.
-      const ruleset = yield* rulesets.putPhasForAccount({
-        accountId,
-        rulesetPhase: news.phase,
-        name,
-        description: news.description,
-        rules: news.rules,
-      });
+      const ruleset = yield* rulesets
+        .updateEntrypointForAccount({
+          accountId,
+          rulesetPhase: news.phase,
+          name,
+          description: news.description,
+          rules: news.rules,
+        })
+        .pipe(Effect.flatMap(requireRuleset));
       return toAttributes(accountId, ruleset);
     }),
 
@@ -259,7 +261,7 @@ export const AccountEntrypointProvider = () =>
       // rules we own. Idempotent: an entrypoint that never materialized (or
       // was removed out-of-band) is not an error.
       yield* rulesets
-        .putPhasForAccount({
+        .updateEntrypointForAccount({
           accountId: output.accountId,
           rulesetPhase: olds.phase,
           name: output.name,
@@ -272,7 +274,9 @@ export const AccountEntrypointProvider = () =>
 
 const toAttributes = (
   accountId: string,
-  ruleset: rulesets.GetPhasResponse | rulesets.PutPhasResponse,
+  ruleset:
+    | rulesets.GetEntrypointForAccountResponse
+    | rulesets.UpdateEntrypointForAccountResponseResult,
 ): AccountEntrypointAttributes => ({
   rulesetId: ruleset.id,
   accountId,

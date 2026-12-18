@@ -1,4 +1,4 @@
-import * as aisearch from "@distilled.cloud/cloudflare/aisearch";
+import * as aiSearch from "@distilled.cloud/cloudflare/unstable/ai_search";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -20,16 +20,13 @@ export type SearchInstanceSourceType = "r2" | "web-crawler";
 /**
  * Generation model used to answer AI Search queries.
  */
-export type SearchModel = Exclude<NonNullable<aisearch.CreateInstanceRequest["aiSearchModel"]>, "">;
+export type SearchModel = string;
 
 /**
  * Embedding model used to vectorize indexed content. Cannot be changed
  * after creation (it defines the vector space).
  */
-export type EmbeddingModel = Exclude<
-  NonNullable<aisearch.CreateInstanceRequest["embeddingModel"]>,
-  ""
->;
+export type EmbeddingModel = string;
 
 /**
  * Reranking model applied to retrieved results.
@@ -40,34 +37,32 @@ export type RerankingModel = "@cf/baai/bge-reranker-base";
  * Data-source specific indexing parameters (R2 prefix / include / exclude
  * filters, or web-crawler options).
  */
-export type SourceParams = NonNullable<aisearch.CreateInstanceRequest["sourceParams"]>;
+export type SourceParams = aiSearch.CreateInstanceRequestSourceParams;
 
 /**
  * Controls which storage backends are used during indexing.
  */
-export type IndexMethod = NonNullable<aisearch.CreateInstanceRequest["indexMethod"]>;
+export type IndexMethod = aiSearch.CreateInstanceRequestIndexMethod;
 
 /**
  * Keyword indexing options.
  */
-export type IndexingOptions = NonNullable<aisearch.CreateInstanceRequest["indexingOptions"]>;
+export type IndexingOptions = aiSearch.CreateInstanceRequestIndexingOptions;
 
 /**
  * Custom metadata fields extracted at indexing time.
  */
-export type CustomMetadata = NonNullable<aisearch.CreateInstanceRequest["customMetadata"]>;
+export type CustomMetadata = aiSearch.CreateInstanceRequestCustomMetadata;
 
 /**
  * Retrieval-time options (boosting and keyword match mode).
  */
-export type RetrievalOptions = NonNullable<aisearch.CreateInstanceRequest["retrievalOptions"]>;
+export type RetrievalOptions = aiSearch.CreateInstanceRequestRetrievalOptions;
 
 /**
  * Public REST endpoint configuration for the instance.
  */
-export type PublicEndpointParams = NonNullable<
-  aisearch.CreateInstanceRequest["publicEndpointParams"]
->;
+export type PublicEndpointParams = aiSearch.CreateInstanceRequestPublicEndpointParams;
 
 /**
  * Similarity-cache threshold preset.
@@ -295,8 +290,25 @@ export type SearchInstance = Resource<
   SearchInstanceProps,
   SearchInstanceAttributes,
   never,
-  Providers
+  Providers,
+  SearchInstanceLookup
 >;
+
+/**
+ * Props for {@link SearchInstance.lookup}: find an AI Search instance this
+ * stack doesn't manage, by its id within a namespace.
+ */
+export interface SearchInstanceLookup {
+  /**
+   * The id (name) of the existing instance.
+   */
+  instanceId: string;
+  /**
+   * The namespace the instance lives in.
+   * @default "default"
+   */
+  namespace?: string;
+}
 
 /**
  * A Cloudflare.AI. Search (formerly AutoRAG) instance — a fully managed
@@ -518,6 +530,22 @@ export type SearchInstance = Resource<
  * };
  * ```
  *
+ * ### Looking up an existing instance
+ * `SearchInstance.lookup` binds an instance Alchemy doesn't manage (created in
+ * the dashboard or by another stack), found by `instanceId` within its
+ * `namespace` (`default` when omitted). It is read during plan/deploy and
+ * never created, updated or deleted.
+ *
+ * **Example:** In an async Worker's `env`
+ * ```typescript
+ * const worker = yield* Cloudflare.Worker("Api", {
+ *   main: "./src/api.ts",
+ *   env: {
+ *     SEARCH: Cloudflare.AI.SearchInstance.lookup({ instanceId: "docs-search" }),
+ *   },
+ * });
+ * ```
+ *
  * @see https://developers.cloudflare.com/ai-search/
  *
  * @resource
@@ -589,6 +617,12 @@ export const SearchInstanceProvider = () =>
       }
       return undefined;
     }),
+    lookup: Effect.fn(function* (props) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const namespace = resolveNamespace(props.namespace);
+      const observed = yield* getInstance(accountId, namespace, props.instanceId);
+      return observed ? toAttributes(observed, accountId, namespace) : undefined;
+    }),
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
@@ -605,7 +639,7 @@ export const SearchInstanceProvider = () =>
       // SearchInstances are namespace-scoped, so enumerate every namespace
       // (always including the account-provided `default`) and fan out a
       // paginated instance list per namespace.
-      const namespaces = yield* aisearch.listNamespaces.pages({ accountId }).pipe(
+      const namespaces = yield* aiSearch.listNamespace.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) => (page.result ?? []).map((ns) => ns.name)),
@@ -615,7 +649,7 @@ export const SearchInstanceProvider = () =>
       const rows = yield* Effect.forEach(
         allNamespaces,
         (namespace) =>
-          aisearch.listNamespaceInstances.pages({ accountId, namespace }).pipe(
+          aiSearch.listNamespaceInstances.pages({ accountId, namespace }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -644,7 +678,7 @@ export const SearchInstanceProvider = () =>
         // full desired body. If Cloudflare rejects the request because
         // the instance already exists (a race), fall through to the
         // sync path against the observed instance.
-        const ensured = yield* aisearch
+        const ensured = yield* aiSearch
           .createNamespaceInstance({
             accountId: acct,
             namespace,
@@ -680,7 +714,7 @@ export const SearchInstanceProvider = () =>
           // completion — the deploy must not block on indexing (the
           // scheduled sync is the backstop if this transiently fails).
           if ((news.indexOnCreate ?? false) && news.source !== undefined) {
-            yield* aisearch
+            yield* aiSearch
               .createNamespaceInstanceJob({
                 accountId: acct,
                 namespace,
@@ -725,7 +759,7 @@ export const SearchInstanceProvider = () =>
         return toAttributes(observed, acct, namespace);
       }
 
-      const updated = yield* aisearch
+      const updated = yield* aiSearch
         .updateNamespaceInstance({
           accountId: acct,
           namespace,
@@ -739,7 +773,7 @@ export const SearchInstanceProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       // The managed Vectorize index is torn down asynchronously; a missing
       // instance or namespace (already deleted) is success.
-      yield* aisearch
+      yield* aiSearch
         .deleteNamespaceInstance({
           accountId: output.accountId,
           namespace: output.namespace,
@@ -788,7 +822,7 @@ const retryTokenPropagation = <A, E extends { _tag: string }, R>(effect: Effect.
     }),
   );
 
-type ObservedInstance = aisearch.ReadNamespaceInstanceResponse;
+type ObservedInstance = aiSearch.GetNamespaceInstanceResponse;
 
 /**
  * Resolve the namespace name an instance lives in, defaulting to the
@@ -802,12 +836,10 @@ const resolveNamespace = (namespace: string | undefined): string => namespace ??
  * code 7002) or its whole namespace is (`NamespaceNotFound`, code 7063).
  */
 const getInstance = (accountId: string, namespace: string, id: string) =>
-  aisearch
-    .readNamespaceInstance({ accountId, namespace, id })
+  aiSearch
+    .getNamespaceInstance({ accountId, namespace, id })
     .pipe(
-      Effect.catchTag(["AiSearchInstanceNotFound", "NamespaceNotFound"], () =>
-        Effect.succeed(undefined),
-      ),
+      Effect.catchTag(["AiSearchInstanceNotFound", "NamespaceNotFound"], () => Effect.undefined),
     );
 
 const createInstanceId = (id: string, instanceId: string | undefined) =>

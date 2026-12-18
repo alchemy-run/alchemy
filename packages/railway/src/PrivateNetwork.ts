@@ -12,7 +12,11 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { projectServices as fetchProjectServices } from "./GraphQL.ts";
+import {
+  environmentPatchCommit,
+  projectServices as fetchProjectServices,
+  readEnvironmentConfig,
+} from "./GraphQL.ts";
 import { sanitizeRailwayName } from "./Metadata.ts";
 import { ownedProjects, projectEnvironmentIds } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
@@ -44,10 +48,6 @@ const endpointFields = <E>(endpoint: Query<RailwayPrivateNetworkEndpoint, E>) =>
 });
 type PrivateNetworkEndpointValue = UnwrapPlan<ReturnType<typeof endpointFields>>;
 
-const readEnvironmentConfig = Query.fn((id: string) => ({
-  config: Railway.environment({ id }).config,
-}));
-
 const readPrivateNetworks = Query.fn((environmentId: string) =>
   Railway.privateNetworks({ environmentId }).pipe(Query.map(networkFields)),
 );
@@ -62,11 +62,6 @@ const readServiceName = Query.fn((id: string) => ({ name: Railway.service({ id }
 const endpointNameAvailable = Query.fn(
   (input: { environmentId: string; privateNetworkId: string; prefix: string }) =>
     Railway.privateNetworkEndpointNameAvailable(input),
-);
-
-const environmentPatchCommit = Query.fn(
-  (input: { environmentId: string; commitMessage: string; patch: unknown }) =>
-    Railway.environmentPatchCommit(input),
 );
 
 /**
@@ -92,7 +87,7 @@ const NetworkConfig = Schema.Struct({
 });
 
 const readNetworkConfig = Effect.fn(function* (environmentId: string) {
-  const environment = yield* readEnvironmentConfig(environmentId);
+  const environment = yield* readEnvironmentConfig({ id: environmentId });
   return yield* Schema.decodeUnknownEffect(NetworkConfig)(environment.config);
 });
 
@@ -126,9 +121,9 @@ const waitForNetworkConfig = (
 
 export class PrivateNetworkNameUnsupported extends Data.TaggedError(
   "Railway.PrivateNetworkNameUnsupported",
-)<{ name: string }> {
+)<{ resourceName: string }> {
   override get message() {
-    return `Railway manages one private network per environment. Custom network '${this.name}' is no longer supported; remove the legacy declaration and use PrivateNetwork without a name.`;
+    return `Railway manages one private network per environment. Custom network '${this.resourceName}' is no longer supported; remove the legacy declaration and use PrivateNetwork without a name.`;
   }
 }
 
@@ -260,7 +255,7 @@ export const PrivateNetwork: typeof PrivateNetworkResource = Object.assign(
 );
 
 export class PrivateNetworkNotCreated extends Data.TaggedError("Railway.PrivateNetworkNotCreated")<{
-  name: string;
+  resourceName: string;
   environmentId: string;
 }> {}
 
@@ -309,7 +304,7 @@ const toNetworkAttrs = (
 
 const resolveNetworkName = Effect.fn(function* (name?: string) {
   if (name !== undefined && name !== PLATFORM_NETWORK_NAME) {
-    return yield* new PrivateNetworkNameUnsupported({ name });
+    return yield* new PrivateNetworkNameUnsupported({ resourceName: name });
   }
   return PLATFORM_NETWORK_NAME;
 });
@@ -364,7 +359,9 @@ const ensureNetwork = Effect.fn(function* (environmentId: string) {
   const network = yield* observeNetwork({ environmentId, name: PLATFORM_NETWORK_NAME }).pipe(
     Effect.flatMap((network) =>
       network === undefined
-        ? Effect.fail(new PrivateNetworkNotCreated({ name: PLATFORM_NETWORK_NAME, environmentId }))
+        ? Effect.fail(
+            new PrivateNetworkNotCreated({ resourceName: PLATFORM_NETWORK_NAME, environmentId }),
+          )
         : Effect.succeed(network),
     ),
     Effect.retry({
@@ -399,7 +396,7 @@ export const PrivateNetworkProvider = () =>
       const name = output?.name ?? olds?.name ?? PLATFORM_NETWORK_NAME;
       if (environmentId === undefined) return undefined;
       const config = yield* readNetworkConfig(environmentId).pipe(
-        Effect.catchTag("RailwayNotFound", () => Effect.succeed(undefined)),
+        Effect.catchTag("RailwayNotFound", () => Effect.undefined),
       );
       if (config === undefined || config.privateNetworkDisabled === true) {
         return undefined;
@@ -721,7 +718,7 @@ const getEndpoint = (input: {
     serviceId: input.serviceId,
   }).pipe(
     Effect.map((endpoint) => (endpoint == null || isGoneEndpoint(endpoint) ? undefined : endpoint)),
-    Effect.catchTag("RailwayNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("RailwayNotFound", () => Effect.undefined),
   );
 
 const resolveServiceName = (serviceId: string, hint?: string) =>
@@ -734,7 +731,7 @@ const resolveServiceName = (serviceId: string, hint?: string) =>
 
 export class PrivateNetworkEndpointNameUnavailable extends Data.TaggedError(
   "Railway.PrivateNetworkEndpointNameUnavailable",
-)<{ name: string; privateNetworkId: string; serviceId: string }> {}
+)<{ endpointName: string; privateNetworkId: string; serviceId: string }> {}
 
 const waitUntilEndpointNamed = (input: {
   environmentId: string;
@@ -823,7 +820,7 @@ export const PrivateNetworkEndpointProvider = () =>
             id: service.id,
             name: service.name,
             deletedAt: service.deletedAt,
-          })).pipe(Effect.catchTag("RailwayNotFound", () => Effect.succeed(undefined)));
+          })).pipe(Effect.catchTag("RailwayNotFound", () => Effect.undefined));
           const services = (live ?? []).filter((service) => service.deletedAt == null);
           const nested = yield* Effect.forEach(owned, (network) =>
             Effect.forEach(services, (service) =>
@@ -911,7 +908,7 @@ export const PrivateNetworkEndpointProvider = () =>
             });
             if (!available) {
               return yield* new PrivateNetworkEndpointNameUnavailable({
-                name: desiredPrefix,
+                endpointName: desiredPrefix,
                 privateNetworkId,
                 serviceId,
               });

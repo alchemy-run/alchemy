@@ -8,19 +8,18 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, getStableContextDir, resolveMainPath } from "alchemy/Bundle/TempRoot";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
-import { Resource, type ResourceBinding } from "alchemy/Resource";
-import {
-  createHostRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { type LookupMethod, Resource, type ResourceBinding } from "alchemy/Resource";
+import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
+import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags, createTagsList, hasAlchemyTags, hasTags } from "alchemy/Tags";
 import { toSeconds } from "alchemy/Util/Duration";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -34,8 +33,29 @@ import type { Credentials } from "../Credentials.ts";
 import { buildAndPushEcrImage } from "../ECR/Image.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
+import { managedPolicyArn } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import { readAppRunnerTags, syncAppRunnerTags, toWireTags } from "./internal.ts";
+
+export class ServiceOperationFailed extends Data.TaggedError("ServiceOperationFailed")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+export class ServiceInvalidProps extends Data.TaggedError("ServiceInvalidProps")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+export class ServiceUnexpectedResponse extends Data.TaggedError("ServiceUnexpectedResponse")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+export class ServiceConflict extends Data.TaggedError("ServiceConflict")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 /**
  * Container image source for an App Runner service.
@@ -61,17 +81,17 @@ export interface ServiceImageRepository {
    * Command App Runner runs to start the container. Overrides the image's
    * default start command.
    */
-  startCommand?: string;
+  startCommand?: Redacted.Redacted<string>;
   /**
    * Environment variables available to the running service.
    */
-  runtimeEnvironmentVariables?: Record<string, string>;
+  runtimeEnvironmentVariables?: Record<string, Redacted.Redacted<string>>;
   /**
    * Secrets exposed as environment variables. Values are Secrets Manager
    * secret ARNs or SSM parameter ARNs (the instance role must be able to
    * read them).
    */
-  runtimeEnvironmentSecrets?: Record<string, string>;
+  runtimeEnvironmentSecrets?: Record<string, Redacted.Redacted<string>>;
 }
 
 /**
@@ -371,8 +391,23 @@ export interface Service extends Resource<
     /** IAM policy statements attached to the managed instance role. */
     policyStatements?: PolicyStatement[];
   },
-  Providers
+  Providers,
+  ServiceLookup
 > {}
+
+/**
+ * Props for {@link Service.lookup}: find a service this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export type ServiceLookup =
+  | {
+      /** The ARN of the existing service. */
+      serviceArn: string;
+    }
+  | {
+      /** The name of the existing service. */
+      serviceName: string;
+    };
 
 export type ServiceServices = Credentials | Region | ServerHost | AWSEnvironment;
 
@@ -416,7 +451,7 @@ export interface ServiceRuntimeContext extends HostRuntimeContext {
  *     imageIdentifier: `${repository.repositoryUri}:latest`,
  *     imageRepositoryType: "ECR",
  *     port: "8080",
- *     runtimeEnvironmentVariables: { NODE_ENV: "production" },
+ *     runtimeEnvironmentVariables: { NODE_ENV: Redacted.make("production") },
  *   },
  *   accessRoleArn: accessRole.roleArn,
  *   autoDeploymentsEnabled: true,
@@ -486,14 +521,25 @@ export interface ServiceRuntimeContext extends HostRuntimeContext {
  * });
  * ```
  *
+ * ### Looking up an existing service
+ * `Service.lookup` references a service Alchemy doesn't manage (created in the
+ * console or by another stack), found by `serviceArn` or `serviceName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Point a domain at an existing service
+ * ```typescript
+ * const api = AWS.AppRunner.Service.lookup({ serviceName: "api" });
+ * const serviceUrl = api.serviceUrl;
+ * ```
+ *
  * @resource
  */
-export const Service: Platform<Service, ServiceServices, ServiceShape, ServiceRuntimeContext> =
-  Platform("AWS.AppRunner.Service", {
-    createRuntimeContext: createHostRuntimeContext("AWS.AppRunner.Service") as (
-      id: string,
-    ) => ServiceRuntimeContext,
-  });
+export const Service: Platform<Service, ServiceServices, ServiceShape, ServiceRuntimeContext> &
+  LookupMethod<Service> = Platform("AWS.AppRunner.Service", {
+  createRuntimeContext: createHostRuntimeContext("AWS.AppRunner.Service") as (
+    id: string,
+  ) => ServiceRuntimeContext,
+});
 
 class AppRunnerServiceNotSettled extends Data.TaggedError("AppRunnerServiceNotSettled")<{
   readonly serviceArn: string;
@@ -531,24 +577,15 @@ const normalizeMemory = (memory: string): string =>
     "12 GB": "12288",
   })[memory] ?? memory;
 
-/** Unwrap distilled's sensitive-string decoding to a plain value. */
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
-const plainRecord = (
-  record: { [key: string]: string | Redacted.Redacted<string> | undefined } | undefined,
-): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(record ?? {}).flatMap(([key, value]) => {
-      const v = plain(value);
-      return v === undefined ? [] : [[key, v]];
-    }),
-  );
-
-const sameRecord = (a: Record<string, string>, b: Record<string, string>): boolean => {
+const sameRecord = (
+  a: { readonly [key: string]: Redacted.Redacted<string> | undefined },
+  b: { readonly [key: string]: Redacted.Redacted<string> | undefined },
+): boolean => {
   const aKeys = Object.keys(a).sort();
   const bKeys = Object.keys(b).sort();
-  return aKeys.length === bKeys.length && aKeys.every((k, i) => k === bKeys[i] && a[k] === b[k]);
+  return (
+    aKeys.length === bKeys.length && aKeys.every((k, i) => k === bKeys[i] && sameValue(a[k], b[k]))
+  );
 };
 
 /** Props with the source resolved (either given or built from `main`). */
@@ -645,17 +682,15 @@ const sourceDrifted = (
     image?.ImageIdentifier !== desired.imageIdentifier ||
     image?.ImageRepositoryType !== desired.imageRepositoryType ||
     (desired.port !== undefined && config?.Port !== desired.port) ||
-    (desired.startCommand !== undefined && plain(config?.StartCommand) !== desired.startCommand) ||
+    (desired.startCommand !== undefined &&
+      !sameValue(config?.StartCommand, desired.startCommand)) ||
     (desired.runtimeEnvironmentVariables !== undefined &&
       !sameRecord(
-        plainRecord(config?.RuntimeEnvironmentVariables),
+        config?.RuntimeEnvironmentVariables ?? {},
         desired.runtimeEnvironmentVariables,
       )) ||
     (desired.runtimeEnvironmentSecrets !== undefined &&
-      !sameRecord(
-        plainRecord(config?.RuntimeEnvironmentSecrets),
-        desired.runtimeEnvironmentSecrets,
-      )) ||
+      !sameRecord(config?.RuntimeEnvironmentSecrets ?? {}, desired.runtimeEnvironmentSecrets)) ||
     (news.autoDeploymentsEnabled !== undefined &&
       observed?.AutoDeploymentsEnabled !== news.autoDeploymentsEnabled) ||
     (news.accessRoleArn !== undefined &&
@@ -881,7 +916,9 @@ export const ServiceProvider = () =>
                 Effect.filterOrFail(
                   (existing) => hasTags(tags, existing.Role?.Tags),
                   () =>
-                    new Error(`Role '${roleName}' already exists and is not managed by alchemy`),
+                    new ServiceConflict({
+                      message: `Role '${roleName}' already exists and is not managed by alchemy`,
+                    }),
                 ),
               ),
             ),
@@ -921,9 +958,9 @@ export const ServiceProvider = () =>
           );
         const repository = created.repository;
         if (!repository?.repositoryUri) {
-          return yield* Effect.fail(
-            new Error(`Failed to resolve ECR repository '${repositoryName}'`),
-          );
+          return yield* new ServiceOperationFailed({
+            message: `Failed to resolve ECR repository '${repositoryName}'`,
+          });
         }
         return { repositoryUri: repository.repositoryUri };
       });
@@ -1106,7 +1143,7 @@ await bootstrap(entrypoint);
       const readService = Effect.fn(function* (arn: string) {
         const response = yield* apprunner
           .describeService({ ServiceArn: arn })
-          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
         const service = response?.Service;
         return service === undefined || statusIs(service.Status, "DELETED") ? undefined : service;
       });
@@ -1156,20 +1193,20 @@ await bootstrap(entrypoint);
       // deleted right after.
       const waitUntilGone = Effect.fn(function* (arn: string) {
         yield* readService(arn).pipe(
-          Effect.flatMap((service) => {
-            if (service === undefined) return Effect.void;
-            if (statusIs(service.Status, "DELETE_FAILED")) {
-              return Effect.fail(
-                new Error(`App Runner service '${arn}' failed to delete (status: DELETE_FAILED)`),
-              );
-            }
-            return Effect.fail(
-              new AppRunnerServiceNotSettled({
+          Effect.flatMap(
+            Effect.fnUntraced(function* (service) {
+              if (service === undefined) return;
+              if (statusIs(service.Status, "DELETE_FAILED")) {
+                return yield* new ServiceOperationFailed({
+                  message: `App Runner service '${arn}' failed to delete (status: DELETE_FAILED)`,
+                });
+              }
+              return yield* new AppRunnerServiceNotSettled({
                 serviceArn: arn,
                 status: service.Status,
-              }),
-            );
-          }),
+              });
+            }),
+          ),
           Effect.retry({
             while: (e) => e instanceof AppRunnerServiceNotSettled,
             schedule: Schedule.max([Schedule.fixed("10 seconds"), Schedule.recurs(60)]),
@@ -1218,7 +1255,8 @@ await bootstrap(entrypoint);
           "accessRoleName",
         ],
 
-        diff: Effect.fn(function* ({ id, olds, news }) {
+        diff: Effect.fn(function* ({ id, olds, news: desired, output }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return undefined;
           if ((yield* toName(id, olds ?? {})) !== (yield* toName(id, news ?? {}))) {
             return { action: "replace" } as const;
@@ -1227,8 +1265,23 @@ await bootstrap(entrypoint);
           if ((news?.kmsKeyArn ?? undefined) !== (olds?.kmsKeyArn ?? undefined)) {
             return { action: "replace" } as const;
           }
+          // A change to the program alone leaves the props untouched; the
+          // bundle hash (the image tag) stands for it.
+          if (output?.codeHash !== undefined && news.main !== undefined) {
+            const { hash } = yield* bundleProgram(news);
+            if (hash !== output.codeHash) return { action: "update" } as const;
+          }
         }),
 
+        lookup: Effect.fn(function* (props) {
+          const service =
+            "serviceArn" in props
+              ? yield* readService(props.serviceArn)
+              : yield* findByName(props.serviceName);
+          return service === undefined
+            ? undefined
+            : toAttrs(service, platformAttributesOf(undefined));
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const service = output?.serviceArn
             ? yield* readService(output.serviceArn)
@@ -1240,6 +1293,7 @@ await bootstrap(entrypoint);
         }),
 
         reconcile: Effect.fn(function* ({ id, news, bindings, output, session }) {
+          const { partition } = yield* AWSEnvironment.current;
           const name = output?.serviceName ?? (yield* toName(id, news));
           const internalTags = yield* createInternalTags(id);
           const desiredTags = { ...internalTags, ...news.tags };
@@ -1284,7 +1338,7 @@ await bootstrap(entrypoint);
                 roleName: accessRoleName,
                 principal: "build.apprunner.amazonaws.com",
                 managedPolicyArns: [
-                  "arn:aws:iam::aws:policy/service-role/AWSAppRunnerServicePolicyForECRAccess",
+                  managedPolicyArn(partition, "service-role/AWSAppRunnerServicePolicyForECRAccess"),
                 ],
               }));
 
@@ -1313,16 +1367,15 @@ await bootstrap(entrypoint);
               port,
             });
 
-            // App Runner env values must be strings — JSON-encode the rest.
+            // App Runner takes every environment value as a sensitive member.
             const runtimeEnvironmentVariables = Object.fromEntries(
-              Object.entries({
-                ...bindingEnv,
-                ...alchemyEnv,
-                ...news.env,
-              }).map(([key, value]) => [
-                key,
-                typeof value === "string" ? value : JSON.stringify(value),
-              ]),
+              Object.entries(
+                envStrings({
+                  ...bindingEnv,
+                  ...alchemyEnv,
+                  ...news.env,
+                }),
+              ).map(([key, value]) => [key, Redacted.make(value)]),
             );
 
             effective = {
@@ -1357,25 +1410,23 @@ await bootstrap(entrypoint);
                 Object.keys(binding.data?.env ?? {}).length > 0,
             )
           ) {
-            return yield* Effect.fail(
-              new Error(
+            return yield* new ServiceInvalidProps({
+              message:
                 `App Runner service '${name}' received capability bindings but uses ` +
-                  "the low-level `imageRepository` form. Bindings attach IAM policies " +
-                  "and environment variables to the Alchemy-managed instance role, " +
-                  "which only exists for Effect-native services (`main`). Either use " +
-                  "the Effect-native form or grant the permissions on your own " +
-                  "`instanceConfiguration.instanceRoleArn`.",
-              ),
-            );
+                "the low-level `imageRepository` form. Bindings attach IAM policies " +
+                "and environment variables to the Alchemy-managed instance role, " +
+                "which only exists for Effect-native services (`main`). Either use " +
+                "the Effect-native form or grant the permissions on your own " +
+                "`instanceConfiguration.instanceRoleArn`.",
+            });
           }
 
           if (effective.imageRepository === undefined) {
-            return yield* Effect.fail(
-              new Error(
+            return yield* new ServiceInvalidProps({
+              message:
                 `App Runner service '${name}' needs either \`imageRepository\` ` +
-                  "(container-image form) or `main` (Effect-native form)",
-              ),
-            );
+                "(container-image form) or `main` (Effect-native form)",
+            });
           }
           const desired = effective as ResolvedServiceProps;
 
@@ -1418,18 +1469,17 @@ await bootstrap(entrypoint);
           // for the service to settle before mutating it.
           const settled = yield* waitForSettled(observed.ServiceArn);
           if (settled === undefined) {
-            return yield* Effect.fail(
-              new Error(`App Runner service '${name}' disappeared while reconciling`),
-            );
+            return yield* new ServiceUnexpectedResponse({
+              message: `App Runner service '${name}' disappeared while reconciling`,
+            });
           }
           observed = settled;
           if (statusIs(observed.Status, "CREATE_FAILED")) {
-            return yield* Effect.fail(
-              new Error(
+            return yield* new ServiceOperationFailed({
+              message:
                 `App Runner service '${name}' failed to create (status: CREATE_FAILED). ` +
-                  "Check the service's event and application logs in CloudWatch.",
-              ),
-            );
+                "Check the service's event and application logs in CloudWatch.",
+            });
           }
 
           // 3. Sync — compare each user-specified aspect against OBSERVED
@@ -1475,9 +1525,9 @@ await bootstrap(entrypoint);
             });
             const updated = yield* waitForSettled(observed.ServiceArn);
             if (updated === undefined) {
-              return yield* Effect.fail(
-                new Error(`App Runner service '${name}' disappeared while updating`),
-              );
+              return yield* new ServiceUnexpectedResponse({
+                message: `App Runner service '${name}' disappeared while updating`,
+              });
             }
             observed = updated;
           }

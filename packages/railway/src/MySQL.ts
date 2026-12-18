@@ -13,24 +13,30 @@ import {
   type VolumeInstanceUpdateInput,
   type VolumeState,
 } from "@distilled.cloud/railway";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { Unowned, stripUnowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
+  addServiceInstance,
   environmentServiceInstances,
-  waitUntilDeleted,
-  projectServices,
   environmentVolumes,
+  projectServices,
+  sharedWithOtherEnvironments,
+  waitUntilDeleted,
 } from "./GraphQL.ts";
+import { serviceLogs, serviceTail } from "./internal/Logs.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
+import { readServiceRegion, syncServiceRegion } from "./ServiceRegion.ts";
+import { waitOutVolumeCreateThrottle, withEnvironmentConfigLock } from "./transient.ts";
 
 const serviceFields = <E>(service: Query<Service, E>) => ({
   id: service.id,
@@ -106,11 +112,18 @@ const serviceInstanceDeployV2 = Query.fn((args: { environmentId: string; service
   Railway.serviceInstanceDeployV2(args),
 );
 const deploymentCancel = Query.fn((args: { id: string }) => Railway.deploymentCancel(args));
-const serviceDelete = Query.fn((args: { id: string }) => Railway.serviceDelete(args));
-const volumeCreate = Query.fn((args: { input: VolumeCreateInput }) => {
+// Railway keeps one service per project with an instance per environment.
+// Scoping by `environmentId` removes only that instance; Railway drops the
+// service once no instances remain. Omitting it deletes every environment.
+const serviceDelete = Query.fn((id: string, environmentId: string | undefined) =>
+  Railway.serviceDelete({ id, environmentId }),
+);
+const createVolume = Query.fn((args: { input: VolumeCreateInput }) => {
   const volume = Railway.volumeCreate(args);
   return { id: volume.id, name: volume.name };
 });
+const volumeCreate = (args: { input: VolumeCreateInput }) =>
+  waitOutVolumeCreateThrottle(createVolume(args));
 const volumeUpdate = Query.fn((volumeId: string, name: string) => ({
   id: Railway.volumeUpdate({ volumeId, input: { name } }).id,
 }));
@@ -130,7 +143,10 @@ const variableUpsert = Query.fn(
     serviceId: string;
     name: string;
     value: string;
-  }) => Railway.variableUpsert({ input: { ...input, skipDeploys: true } }),
+  }) =>
+    Railway.variableUpsert({
+      input: { ...input, value: Redacted.make(input.value), skipDeploys: true },
+    }),
 );
 
 /**
@@ -251,20 +267,32 @@ export type MySQL = Resource<
      * Private MySQL URI (`{name}.railway.internal:3306`). Prefer
      * {@link ConnectMySQL} from a {@link Service}.
      */
-    connectionUri: string;
+    connectionUri: Redacted.Redacted<string>;
     /**
      * Public TCP-proxy URI. Empty when `public` is false. Use this from
      * the laptop / deploy-time migrations.
      */
-    publicConnectionUri: string;
+    publicConnectionUri: Redacted.Redacted<string>;
     /** Latest deployment id, if one exists. */
     deploymentId: string | undefined;
-    /** Latest deployment status (`SUCCESS`, `DEPLOYING`, …). */
-    deploymentStatus: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  MySQLLookup
 >;
+
+/**
+ * Props for {@link MySQL.lookup}: find a MySQL service this stack
+ * doesn't manage by its project, environment and id.
+ */
+export interface MySQLLookup {
+  /** Railway project id. */
+  projectId: string;
+  /** Railway environment id. */
+  environmentId: string;
+  /** Railway service id of the MySQL container. */
+  serviceId: string;
+}
 
 const resolveMySQLProps = (
   props: MySQLProps | Effect.Effect<MySQLProps, never, Providers>,
@@ -353,6 +381,29 @@ const MySQLResource = Resource<MySQL>("Railway.MySQL");
  * });
  * ```
  *
+ * ### Connection URIs are Redacted
+ * `connectionUri` and `publicConnectionUri` are `Redacted<string>`, so
+ * state encryption seals them and logs print `<redacted>`. Bound into a
+ * host's `env`, they arrive as the plain URI. Anywhere else, unwrap them
+ * with `Redacted.value`.
+ *
+ * **Example:** Bind the URI into env
+ * ```typescript
+ * const ping = yield* Railway.Function("Ping", {
+ *   project: site,
+ *   main: "./src/ping.ts",
+ *   env: { MYSQL_URL: db.connectionUri }, // a plain string in process.env
+ * });
+ * ```
+ *
+ * **Example:** Read the plain URI at deploy time
+ * ```typescript
+ * import * as Output from "alchemy/Output";
+ * import * as Redacted from "effect/Redacted";
+ *
+ * const url = db.publicConnectionUri.pipe(Output.map(Redacted.value));
+ * ```
+ *
  * ### Image
  * Default is official MySQL 9. Pass `image` to pin another tag.
  *
@@ -376,6 +427,21 @@ const MySQLResource = Resource<MySQL>("Railway.MySQL");
  * export const Db = Railway.MySQL("Db", { project: Site });
  * ```
  *
+ * ### Looking up an existing MySQL service
+ * `MySQL.lookup` references a MySQL service Alchemy doesn't manage (created in
+ * the Railway dashboard or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted.
+ *
+ * **Example:** Connect to an existing MySQL
+ * ```typescript
+ * const db = Railway.MySQL.lookup({
+ *   projectId: "a1b2c3d4-…",
+ *   environmentId: "e5f6a7b8-…",
+ *   serviceId: "c9d0e1f2-…",
+ * });
+ * const url = db.connectionUri;
+ * ```
+ *
  * @resource
  * @product MySQL
  */
@@ -391,7 +457,7 @@ export const MySQL: typeof MySQLResource = Object.assign(
 export const mysql = MySQL;
 
 export class MySQLNotCreated extends Data.TaggedError("Railway.MySQLNotCreated")<{
-  name: string;
+  resourceName: string;
   projectId: string;
 }> {}
 
@@ -406,7 +472,7 @@ export class MySQLDeployFailed extends Data.TaggedError("Railway.MySQLDeployFail
 }> {}
 
 export class MySQLVolumeNotCreated extends Data.TaggedError("Railway.MySQLVolumeNotCreated")<{
-  name: string;
+  resourceName: string;
   serviceId: string;
 }> {}
 
@@ -438,9 +504,6 @@ const environmentIdOf = (value: unknown): string | undefined => {
     ? rec.environmentId
     : undefined;
 };
-
-const unwrapSecret = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 const generatePassword = Effect.sync(() => {
   const bytes = randomBytes(16);
@@ -548,6 +611,7 @@ const desiredVariables = (input: {
 
 const toAttrs = (input: {
   service: CloudService;
+  region: string | undefined;
   instance: CloudAttributeInstance | undefined;
   volume: CloudInstance | undefined;
   proxy: CloudProxy | undefined;
@@ -566,7 +630,7 @@ const toAttrs = (input: {
     projectId: input.projectId,
     environmentId: input.environmentId,
     image: input.instance?.source?.image ?? undefined,
-    region: input.instance?.region ?? undefined,
+    region: input.region,
     volumeId: input.volume?.volumeId || input.volume?.volume.id || "",
     volumeInstanceId: input.volume?.id ?? "",
     tcpProxyId: input.proxy?.id,
@@ -574,7 +638,7 @@ const toAttrs = (input: {
     tcpProxyPort: proxyPort,
     user: input.user,
     database: input.database,
-    connectionUri:
+    connectionUri: Redacted.make(
       input.password.length > 0
         ? privateConnectionUri({
             user: input.user,
@@ -583,11 +647,12 @@ const toAttrs = (input: {
             database: input.database,
           })
         : "",
-    publicConnectionUri:
+    ),
+    publicConnectionUri: Redacted.make(
       input.password.length > 0 &&
-      domain !== undefined &&
-      domain.length > 0 &&
-      proxyPort !== undefined
+        domain !== undefined &&
+        domain.length > 0 &&
+        proxyPort !== undefined
         ? publicConnectionUri({
             user: input.user,
             password: input.password,
@@ -596,21 +661,21 @@ const toAttrs = (input: {
             database: input.database,
           })
         : "",
+    ),
     deploymentId: input.instance?.latestDeployment?.id,
-    deploymentStatus: input.instance?.latestDeployment?.status,
   };
 };
 
 const getById = (serviceId: string) =>
   readService(serviceId).pipe(
     Effect.map((service) => (isGoneService(service) ? undefined : service)),
-    Effect.catchTag("RailwayNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("RailwayNotFound", () => Effect.undefined),
   );
 
 const getInstance = (environmentId: string, serviceId: string) =>
   readServiceInstance(environmentId, serviceId).pipe(
     Effect.map((instance) => (isGoneInstance(instance) ? undefined : instance)),
-    Effect.catchTag("RailwayNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("RailwayNotFound", () => Effect.undefined),
   );
 
 const listProjectServices = (projectId: string) =>
@@ -627,7 +692,7 @@ const findByName = (projectId: string, name: string) =>
 const getVolumeByInstanceId = (volumeInstanceId: string) =>
   readVolumeInstance(volumeInstanceId).pipe(
     Effect.map((instance) => (isGoneVolume(instance) ? undefined : instance)),
-    Effect.catchTag("RailwayNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("RailwayNotFound", () => Effect.undefined),
   );
 
 const listVolumeInstances = (environmentId: string, projectId: string) =>
@@ -672,7 +737,9 @@ const deleteProxy = (id: string) =>
     Effect.asVoid,
   );
 
-const asVariableMap = (value: unknown): Record<string, string> => {
+const asVariableMap = (variables: unknown): Record<string, string> => {
+  // distilled marks the variables map sensitive, so it arrives as Redacted.
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -740,6 +807,25 @@ const waitForInstance = (environmentId: string, serviceId: string) =>
     Effect.catchTag("Railway.MySQLPending", () => getInstance(environmentId, serviceId)),
   );
 
+/**
+ * Wait for the instance {@link addServiceInstance} added. A new environment
+ * gets many at once, so this waits longer than for a created service's, and
+ * fails rather than continue without one.
+ */
+const waitForAddedInstance = (environmentId: string, serviceId: string) =>
+  getInstance(environmentId, serviceId).pipe(
+    Effect.flatMap((instance) =>
+      instance === undefined
+        ? Effect.fail(new MySQLPending({ serviceId, status: "creating" }))
+        : Effect.succeed(instance),
+    ),
+    Effect.retry({
+      while: (e) => e._tag === "Railway.MySQLPending",
+      times: 40,
+      schedule: Schedule.spaced("2 seconds"),
+    }),
+  );
+
 const waitForDeployment = (environmentId: string, serviceId: string) =>
   getInstance(environmentId, serviceId).pipe(
     Effect.flatMap((instance) => {
@@ -777,8 +863,9 @@ const waitForVolume = (
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.MySQLVolumePending",
-      times: 10,
-      schedule: Schedule.spaced("3 seconds"),
+      // A new environment creates many volumes, which sync slowly.
+      times: 18,
+      schedule: Schedule.spaced("5 seconds"),
     }),
     Effect.catchTag("Railway.MySQLVolumePending", () => observe),
   );
@@ -798,6 +885,79 @@ const passwordFromVars = (vars: Record<string, string>, fallback?: string): stri
   return fallback !== undefined && fallback.length > 0 ? fallback : undefined;
 };
 
+/**
+ * Observe a MySQL from its last known attributes or its props. `lookup`
+ * passes the ids it was given as a partial `output`, as a refresh would.
+ */
+const readMySQLAttributes = Effect.fn(function* ({
+  id,
+  olds,
+  output,
+}: {
+  id: string;
+  olds?: MySQLProps;
+  output?: Partial<MySQL["Attributes"]>;
+}) {
+  const projectId =
+    output?.projectId ?? (olds !== undefined ? projectIdOf(olds.project) : undefined);
+  const environmentId =
+    output?.environmentId ??
+    (olds !== undefined
+      ? (environmentIdOf(olds.environment) ?? environmentIdOf(olds.project))
+      : undefined);
+  const name = yield* resolveName(id, olds?.name, output?.name);
+  const byId =
+    output?.serviceId !== undefined && output.serviceId.length > 0
+      ? yield* getById(output.serviceId)
+      : undefined;
+  const found = byId ?? (projectId !== undefined ? yield* findByName(projectId, name) : undefined);
+  if (found === undefined) return undefined;
+  const resolvedProjectId = projectIdOf(found) ?? projectId ?? "";
+  const resolvedEnvId =
+    environmentId ?? environmentIdOf(olds?.project) ?? output?.environmentId ?? "";
+  const instance =
+    resolvedEnvId.length > 0 ? yield* getInstance(resolvedEnvId, found.id) : undefined;
+  const volume =
+    output?.volumeInstanceId !== undefined && output.volumeInstanceId.length > 0
+      ? yield* getVolumeByInstanceId(output.volumeInstanceId)
+      : resolvedEnvId.length > 0 && resolvedProjectId.length > 0
+        ? yield* findVolume(
+            resolvedEnvId,
+            resolvedProjectId,
+            (row) =>
+              (row.serviceId ?? undefined) === found.id ||
+              (output?.volumeId !== undefined && row.volumeId === output.volumeId),
+          )
+        : undefined;
+  const proxy =
+    resolvedEnvId.length > 0 ? yield* findProxy(resolvedEnvId, found.id, MYSQL_PORT) : undefined;
+  const vars =
+    resolvedProjectId.length > 0 && resolvedEnvId.length > 0
+      ? yield* listVariableMap(resolvedProjectId, resolvedEnvId, found.id)
+      : {};
+  const region = yield* readServiceRegion({
+    environmentId: resolvedEnvId,
+    projectId: resolvedProjectId,
+    serviceId: found.id,
+    legacy: instance?.region,
+  });
+  const attrs = toAttrs({
+    service: found,
+    instance,
+    region,
+    volume,
+    proxy,
+    projectId: resolvedProjectId,
+    environmentId: resolvedEnvId,
+    user: vars.MYSQLUSER ?? vars.MYSQL_USER ?? output?.user ?? DEFAULT_MYSQL_USER,
+    password: passwordFromVars(vars) ?? "",
+    database:
+      vars.MYSQLDATABASE ?? vars.MYSQL_DATABASE ?? output?.database ?? DEFAULT_MYSQL_DATABASE,
+  });
+  if (output !== undefined) return attrs;
+  return matchesAlchemyPhysicalName(found.name) ? attrs : Unowned(attrs);
+});
+
 export const MySQLProvider = () =>
   Provider.succeed(MySQL, {
     stables: ["serviceId", "projectId", "environmentId", "volumeId"],
@@ -810,69 +970,37 @@ export const MySQLProvider = () =>
       const projectChanged = nextProject !== undefined && nextProject !== output.projectId;
       const nextEnv = environmentIdOf(news.environment);
       const environmentChanged = nextEnv !== undefined && nextEnv !== output.environmentId;
-      const regionChanged = news.region !== undefined && news.region !== output.region;
+      // Railway reports no region for some instances; an unobserved region
+      // is not a change, or every deploy would replace the database.
+      const regionChanged =
+        news.region !== undefined && output.region !== undefined && news.region !== output.region;
       if (projectChanged || environmentChanged || regionChanged) {
         return { action: "replace" as const };
+      }
+      // State written before the URIs were Redacted holds them as plain
+      // strings, password included. Re-observe so they are stored Redacted.
+      if (
+        !Redacted.isRedacted(output.connectionUri) ||
+        !Redacted.isRedacted(output.publicConnectionUri)
+      ) {
+        return { action: "update" as const };
       }
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ id, olds, output }) {
-      const projectId =
-        output?.projectId ?? (olds !== undefined ? projectIdOf(olds.project) : undefined);
-      const environmentId =
-        output?.environmentId ??
-        (olds !== undefined
-          ? (environmentIdOf(olds.environment) ?? environmentIdOf(olds.project))
-          : undefined);
-      const name = yield* resolveName(id, olds?.name, output?.name);
-      const byId =
-        output?.serviceId !== undefined && output.serviceId.length > 0
-          ? yield* getById(output.serviceId)
-          : undefined;
-      const found =
-        byId ?? (projectId !== undefined ? yield* findByName(projectId, name) : undefined);
-      if (found === undefined) return undefined;
-      const resolvedProjectId = projectIdOf(found) ?? projectId ?? "";
-      const resolvedEnvId =
-        environmentId ?? environmentIdOf(olds?.project) ?? output?.environmentId ?? "";
-      const instance =
-        resolvedEnvId.length > 0 ? yield* getInstance(resolvedEnvId, found.id) : undefined;
-      const volume =
-        output?.volumeInstanceId !== undefined && output.volumeInstanceId.length > 0
-          ? yield* getVolumeByInstanceId(output.volumeInstanceId)
-          : resolvedEnvId.length > 0 && resolvedProjectId.length > 0
-            ? yield* findVolume(
-                resolvedEnvId,
-                resolvedProjectId,
-                (row) =>
-                  (row.serviceId ?? undefined) === found.id ||
-                  (output?.volumeId !== undefined && row.volumeId === output.volumeId),
-              )
-            : undefined;
-      const proxy =
-        resolvedEnvId.length > 0
-          ? yield* findProxy(resolvedEnvId, found.id, MYSQL_PORT)
-          : undefined;
-      const vars =
-        resolvedProjectId.length > 0 && resolvedEnvId.length > 0
-          ? yield* listVariableMap(resolvedProjectId, resolvedEnvId, found.id)
-          : {};
-      const attrs = toAttrs({
-        service: found,
-        instance,
-        volume,
-        proxy,
-        projectId: resolvedProjectId,
-        environmentId: resolvedEnvId,
-        user: vars.MYSQLUSER ?? vars.MYSQL_USER ?? output?.user ?? DEFAULT_MYSQL_USER,
-        password: passwordFromVars(vars) ?? "",
-        database:
-          vars.MYSQLDATABASE ?? vars.MYSQL_DATABASE ?? output?.database ?? DEFAULT_MYSQL_DATABASE,
-      });
-      if (output !== undefined) return attrs;
-      return matchesAlchemyPhysicalName(found.name) ? attrs : Unowned(attrs);
-    }),
+    lookup: ({ projectId, environmentId, serviceId }) =>
+      // The ids find it; an empty name only stops `read` deriving a physical
+      // name, which needs a deploy's resource context. Railway answers an id
+      // it doesn't know with Not Authorized, so that is a miss too.
+      readMySQLAttributes({
+        id: serviceId,
+        output: { projectId, environmentId, serviceId, name: "" },
+      }).pipe(
+        Effect.map((attrs) => (attrs === undefined ? undefined : stripUnowned(attrs))),
+        Effect.catchTag("RailwayForbidden", () => Effect.undefined),
+      ),
+
+    read: readMySQLAttributes,
 
     list: Effect.fn(function* () {
       const projects = yield* ownedProjects();
@@ -916,6 +1044,7 @@ export const MySQLProvider = () =>
                       toAttrs({
                         service,
                         instance,
+                        region: instance.region ?? undefined,
                         projectId: project.projectId,
                         environmentId,
                         volume: volumes.find((row) => row.serviceId === service.id),
@@ -977,49 +1106,73 @@ export const MySQLProvider = () =>
         DEFAULT_MYSQL_DATABASE;
       const password =
         passwordFromVars(existingVars) ??
-        (props.password !== undefined ? unwrapSecret(props.password) : undefined) ??
+        (props.password !== undefined ? reveal(props.password) : undefined) ??
         (yield* generatePassword);
       const variables = desiredVariables({ user, password, database });
 
+      const existed = current !== undefined;
+
       if (current === undefined) {
         const created = yield* serviceCreate({
-          input: { projectId, environmentId, name, source: { image: sourceImage }, variables },
-        }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.succeed(undefined)));
+          input: {
+            projectId,
+            environmentId,
+            name,
+            source: { image: sourceImage },
+            variables: Redacted.make(variables),
+          },
+        }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
         current = created ?? (yield* findByName(projectId, name));
       }
 
       if (current === undefined || isGoneService(current)) {
-        return yield* new MySQLNotCreated({ name, projectId });
+        return yield* new MySQLNotCreated({ resourceName: name, projectId });
       }
 
       if (current.name !== name) {
         current = yield* serviceUpdate({ id: current.id, input: { name } });
       }
 
-      let instance = yield* waitForInstance(environmentId, current.id);
+      // Railway doesn't fan an existing service out to other environments: a
+      // database another environment created has no instance in this one.
+      const added = existed && (yield* getInstance(environmentId, current.id)) === undefined;
+      if (added) yield* addServiceInstance(environmentId, current.id, sourceImage);
+      let instance = added
+        ? yield* waitForAddedInstance(environmentId, current.id)
+        : yield* waitForInstance(environmentId, current.id);
       let needsDeploy = false;
 
       const observedImage = instance?.source?.image ?? undefined;
       const imageChanged = sourceImage !== undefined && !sameImage(observedImage, sourceImage);
-      const observedRegion = instance?.region ?? undefined;
-      const regionChanged = props.region !== undefined && props.region !== observedRegion;
       const sleepOn = instance?.sleepApplication !== false;
       const observedStart = instance?.startCommand ?? undefined;
       const startChanged = startCommand !== undefined && observedStart !== startCommand;
-      if (imageChanged || regionChanged || sleepOn || startChanged) {
-        yield* serviceInstanceUpdate({
+      if (imageChanged || sleepOn || startChanged) {
+        yield* withEnvironmentConfigLock(
           environmentId,
-          serviceId: current.id,
-          input: {
-            ...(imageChanged ? { source: { image: sourceImage } } : {}),
-            ...(regionChanged ? { region: props.region } : {}),
-            ...(sleepOn ? { sleepApplication: false } : {}),
-            ...(startChanged ? { startCommand } : {}),
-          },
-        });
+          serviceInstanceUpdate({
+            environmentId,
+            serviceId: current.id,
+            input: {
+              ...(imageChanged ? { source: { image: sourceImage } } : {}),
+              ...(sleepOn ? { sleepApplication: false } : {}),
+              ...(startChanged ? { startCommand } : {}),
+            },
+          }),
+        );
         needsDeploy = true;
         instance = (yield* getInstance(environmentId, current.id)) ?? instance;
       }
+
+      // Placement lives in `deploy.multiRegionConfig`; `ServiceInstance.region`
+      // is often null, so it can't be written or compared directly.
+      const region = yield* syncServiceRegion({
+        environmentId,
+        projectId,
+        serviceId: current.id,
+        region: props.region,
+        legacy: instance?.region,
+      });
 
       const envChanged = yield* syncEnv({
         projectId,
@@ -1041,10 +1194,20 @@ export const MySQLProvider = () =>
         );
       }
       if (volume === undefined) {
+        // An earlier, interrupted run's volume can be listed only a while after
+        // it was created: when the service already had its instance here, wait
+        // for it rather than create a second one.
+        const mayBeUnlisted = existed && !added;
         volume = yield* findVolume(
           environmentId,
           projectId,
           (row) => (row.serviceId ?? undefined) === current!.id || row.volume.name === volumeName,
+        ).pipe(
+          Effect.repeat({
+            until: (found) => found !== undefined || !mayBeUnlisted,
+            times: 6,
+            schedule: Schedule.spaced("5 seconds"),
+          }),
         );
       }
       if (volume === undefined) {
@@ -1063,7 +1226,10 @@ export const MySQLProvider = () =>
         volume = yield* waitForVolume(environmentId, projectId, created.id);
       }
       if (volume === undefined || isGoneVolume(volume)) {
-        return yield* new MySQLVolumeNotCreated({ name: volumeName, serviceId: current.id });
+        return yield* new MySQLVolumeNotCreated({
+          resourceName: volumeName,
+          serviceId: current.id,
+        });
       }
       if (volume.volume.name !== volumeName) {
         yield* stampVolumeName(volume.volumeId, volumeName);
@@ -1089,7 +1255,7 @@ export const MySQLProvider = () =>
       if (wantPublic && proxy === undefined) {
         const created = yield* tcpProxyCreate({
           input: { applicationPort: MYSQL_PORT, environmentId, serviceId: current.id },
-        }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.succeed(undefined)));
+        }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
         proxy =
           created !== undefined && !isGoneProxy(created)
             ? created
@@ -1136,6 +1302,7 @@ export const MySQLProvider = () =>
       return toAttrs({
         service: current,
         instance,
+        region,
         volume,
         proxy,
         projectId,
@@ -1168,16 +1335,29 @@ export const MySQLProvider = () =>
         }
       }
       // Delete the SERVICE next — its teardown cascades onto the proxies.
+      // Another environment may share it (see addServiceInstance), so delete
+      // only this environment's instance; Railway drops the service with its
+      // last instance.
+      const scoped = environmentId.length > 0;
       if (serviceId.length > 0) {
-        yield* serviceDelete({ id: serviceId }).pipe(
+        yield* serviceDelete(serviceId, scoped ? environmentId : undefined).pipe(
           Effect.catchTag("RailwayNotFound", () => Effect.void),
         );
         yield* waitUntilDeleted(
           "Service",
           serviceId,
-          getById(serviceId).pipe(Effect.map((service) => service === undefined)),
+          scoped
+            ? getInstance(environmentId, serviceId).pipe(
+                Effect.map((instance) => instance === undefined),
+              )
+            : getById(serviceId).pipe(Effect.map((service) => service === undefined)),
         );
       }
+      // The volume is shared too: delete it only once no environment uses it.
+      const shared =
+        scoped &&
+        serviceId.length > 0 &&
+        (yield* sharedWithOtherEnvironments(serviceId, environmentId));
       // Proxies usually disappear with the service; wait for the cascade
       // instead of fighting the teardown's lock, then force-delete any
       // survivor (which no-ops on NotFound).
@@ -1198,7 +1378,7 @@ export const MySQLProvider = () =>
       } else if (output.tcpProxyId !== undefined && output.tcpProxyId.length > 0) {
         yield* deleteProxy(output.tcpProxyId);
       }
-      if (output.volumeId.length > 0) {
+      if (output.volumeId.length > 0 && !shared) {
         yield* volumeDelete({ volumeId: output.volumeId }).pipe(
           Effect.catchTag("RailwayNotFound", () => Effect.void),
         );
@@ -1211,4 +1391,7 @@ export const MySQLProvider = () =>
         yield* waitUntilDeleted("Volume", output.volumeId, check);
       }
     }),
+
+    logs: ({ output, options }) => serviceLogs(output, options),
+    tail: ({ output }) => serviceTail(output),
   });

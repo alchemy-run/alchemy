@@ -251,7 +251,7 @@ export const SendingSubdomainProvider = () =>
       //    adds the records — that is not a deploy failure).
       const ensured =
         news.previewEnabled !== undefined && observed.previewEnabled !== news.previewEnabled
-          ? yield* emailSending.editSubdomain({
+          ? yield* emailSending.updateSubdomain({
               zoneId,
               subdomainId: observed.tag,
               previewEnabled: news.previewEnabled,
@@ -297,7 +297,7 @@ type ObservedSubdomain = emailSending.GetSubdomainResponse;
 const getSubdomain = (zoneId: string, subdomainId: string) =>
   emailSending.getSubdomain({ zoneId, subdomainId }).pipe(
     Effect.map((subdomain): ObservedSubdomain | undefined => subdomain),
-    Effect.catchTag("SendingSubdomainNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("SendingSubdomainNotFound", () => Effect.undefined),
   );
 
 /**

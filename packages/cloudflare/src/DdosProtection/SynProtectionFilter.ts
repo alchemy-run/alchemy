@@ -1,4 +1,4 @@
-import * as ddos from "@distilled.cloud/cloudflare/ddos-protection";
+import * as magicTransit from "@distilled.cloud/cloudflare/magic-transit";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -111,18 +111,20 @@ export const SynProtectionFilterProvider = () =>
     // as an empty enumeration rather than an error.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* ddos.listAdvancedTcpProtectionSynProtectionFilters.pages({ accountId }).pipe(
-        Stream.runCollect,
-        Effect.map((chunk) =>
-          Array.from(chunk).flatMap((page) =>
-            (page.result ?? []).map((filter) => toAttributes(filter, accountId)),
+      return yield* magicTransit.listAdvancedTcpProtectionConfigSynProtectionFilters
+        .pages({ accountId })
+        .pipe(
+          Stream.runCollect,
+          Effect.map((chunk) =>
+            Array.from(chunk).flatMap((page) =>
+              (page.result ?? []).map((filter) => toAttributes(filter, accountId)),
+            ),
           ),
-        ),
-        Effect.catchTags({
-          AdvancedTcpProtectionNotEntitled: () => Effect.succeed([]),
-          Forbidden: () => Effect.succeed([]),
-        }),
-      );
+          Effect.catchTags({
+            AdvancedTcpProtectionNotEntitled: () => Effect.succeed([]),
+            Forbidden: () => Effect.succeed([]),
+          }),
+        );
     }),
 
     read: Effect.fn(function* ({ output, olds }) {
@@ -157,7 +159,7 @@ export const SynProtectionFilterProvider = () =>
       //    Cloudflare's side, so there is no AlreadyExists race to
       //    tolerate.
       if (!observed) {
-        observed = yield* ddos.createAdvancedTcpProtectionSynProtectionFilter({
+        observed = yield* magicTransit.createAdvancedTcpProtectionConfigSynProtectionFilter({
           accountId,
           expression: news.expression,
           mode: news.mode,
@@ -168,7 +170,7 @@ export const SynProtectionFilterProvider = () =>
       //    patch entirely on a no-op.
       const dirty = observed.expression !== news.expression || observed.mode !== news.mode;
       if (dirty) {
-        observed = yield* ddos.patchAdvancedTcpProtectionSynProtectionFilterItem({
+        observed = yield* magicTransit.updateAdvancedTcpProtectionConfigSynProtectionFilter({
           accountId,
           filterId: observed.id,
           expression: news.expression,
@@ -180,8 +182,8 @@ export const SynProtectionFilterProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* ddos
-        .deleteAdvancedTcpProtectionSynProtectionFilterItem({
+      yield* magicTransit
+        .deleteAdvancedTcpProtectionConfigSynProtectionFilter({
           accountId: output.accountId,
           filterId: output.filterId,
         })
@@ -189,16 +191,16 @@ export const SynProtectionFilterProvider = () =>
     }),
   });
 
-type ObservedFilter = ddos.GetAdvancedTcpProtectionSynProtectionFilterItemResponse;
+type ObservedFilter = magicTransit.GetAdvancedTcpProtectionConfigSynProtectionFilterResponse;
 
 /**
  * Read a filter by id, mapping "gone" (`SynProtectionFilterNotFound`,
  * HTTP 404) to `undefined`.
  */
 const getFilter = (accountId: string, filterId: string) =>
-  ddos.getAdvancedTcpProtectionSynProtectionFilterItem({ accountId, filterId }).pipe(
+  magicTransit.getAdvancedTcpProtectionConfigSynProtectionFilter({ accountId, filterId }).pipe(
     Effect.map((filter): ObservedFilter | undefined => filter),
-    Effect.catchTag("SynProtectionFilterNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("SynProtectionFilterNotFound", () => Effect.undefined),
   );
 
 /**
@@ -207,7 +209,7 @@ const getFilter = (accountId: string, filterId: string) =>
  * the oldest for determinism.
  */
 const findByExpression = (accountId: string, expression: string) =>
-  ddos.listAdvancedTcpProtectionSynProtectionFilters.items({ accountId }).pipe(
+  magicTransit.listAdvancedTcpProtectionConfigSynProtectionFilters.items({ accountId }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk)

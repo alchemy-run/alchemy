@@ -161,7 +161,7 @@ export const GoogleTagGatewayProvider = () =>
             }),
             // Zone deleted out-of-band, or the scoped token can't see this
             // zone — skip it rather than failing the whole enumeration.
-            Effect.catchTag(["InvalidRoute", "Forbidden"], () => Effect.succeed(undefined)),
+            Effect.catchTag(["InvalidRoute", "Forbidden"], () => Effect.undefined),
           ),
         { concurrency: 10 },
       );
@@ -223,7 +223,7 @@ export const GoogleTagGatewayProvider = () =>
       if (observed !== undefined && configEquals(observed, desired)) {
         return { zoneId, ...observed, initialConfig };
       }
-      const updated = yield* googleTagGateway.putConfig({
+      const updated = yield* googleTagGateway.updateConfig({
         zoneId,
         enabled: desired.enabled,
         endpoint: desired.endpoint,
@@ -256,7 +256,7 @@ export const GoogleTagGatewayProvider = () =>
       // crashed run).
       if (configEquals(toConfig(observed), target)) return;
       yield* googleTagGateway
-        .putConfig({
+        .updateConfig({
           zoneId,
           enabled: target.enabled,
           endpoint: target.endpoint,
@@ -278,13 +278,13 @@ const resolve = Effect.fn(function* (zone: Reference) {
 });
 
 type ConfigResponse = NonNullable<
-  googleTagGateway.GetConfigResponse | googleTagGateway.PutConfigResponse
+  googleTagGateway.GetConfigResponse | googleTagGateway.UpdateConfigResponse
 >;
 
 const toConfig = (response: ConfigResponse): Config => ({
   enabled: response.enabled,
   endpoint: response.endpoint,
-  hideOriginalIp: response.hideOriginalIp,
+  hideOriginalIp: response.hideOriginalIp ?? false,
   measurementId: response.measurementId,
   setUpTag: response.setUpTag ?? undefined,
 });

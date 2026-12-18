@@ -13,12 +13,10 @@ import { browserOAuth } from "alchemy/Auth/BrowserOAuth";
 import { displayRedacted } from "alchemy/Auth/Credentials";
 import { getEnvRedactedRequired, getEnvRequired, mapPromptCancellation } from "alchemy/Auth/Env";
 import { withProfileCredentialsLock } from "alchemy/Auth/Lock";
-import {
-  storedSecret,
-  storedValueText,
-  validateFieldValues,
-} from "alchemy/Auth/StoredAuthProvider";
+import { refreshAndSave } from "alchemy/Auth/Refresh";
+import { storedSecret, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -305,7 +303,7 @@ export const PlanetscaleAuth = AuthProviderLayer<
               method: "stored" as const,
               tokenId: Redacted.value(storedSecret(values.tokenId) ?? Redacted.make("")),
               token: Redacted.value(storedSecret(values.token) ?? Redacted.make("")),
-              organization: storedValueText(values.organization) ?? "",
+              organization: reveal(values.organization) ?? "",
             })),
             Effect.tap(() => Interaction.success("Planetscale: credentials saved.")),
           )
@@ -356,32 +354,31 @@ export const PlanetscaleAuth = AuthProviderLayer<
               const fresh =
                 creds.expires > now + 10_000
                   ? creds
-                  : yield* OAuthClient.refresh(creds).pipe(
-                      // Only the refresh round-trip maps to NeedsReauth — a
-                      // failed persist afterwards is a local I/O AuthError and
-                      // passes through untouched.
-                      Effect.mapError((e) =>
-                        NeedsReauth.make({
-                          provider: PLANETSCALE_AUTH_PROVIDER_NAME,
-                          profile: profileName,
-                          message: `Planetscale OAuth refresh failed. ${reauth}`,
-                          cause: e,
-                        }),
+                  : yield* refreshAndSave(
+                      OAuthClient.refresh(creds).pipe(
+                        // Only the refresh round-trip maps to NeedsReauth — a
+                        // failed persist afterwards is a local I/O AuthError
+                        // and passes through untouched.
+                        Effect.mapError((e) =>
+                          NeedsReauth.make({
+                            provider: PLANETSCALE_AUTH_PROVIDER_NAME,
+                            profile: profileName,
+                            message: `Planetscale OAuth refresh failed. ${reauth}`,
+                            cause: e,
+                          }),
+                        ),
                       ),
+                      (fresh) =>
+                        updateConfig?.({
+                          method: "oauth",
+                          organization: cfg.organization,
+                          clientId: fresh.clientId,
+                          access: Redacted.value(fresh.access),
+                          refresh: Redacted.value(fresh.refresh),
+                          expires: fresh.expires,
+                          scopes: fresh.scopes,
+                        }) ?? Effect.void,
                     );
-              if (fresh !== creds) {
-                yield* (
-                  updateConfig?.({
-                    method: "oauth",
-                    organization: cfg.organization,
-                    clientId: fresh.clientId,
-                    access: Redacted.value(fresh.access),
-                    refresh: Redacted.value(fresh.refresh),
-                    expires: fresh.expires,
-                    scopes: fresh.scopes,
-                  }) ?? Effect.void
-                );
-              }
               return {
                 type: "oauth" as const,
                 accessToken: fresh.access,
@@ -406,6 +403,7 @@ export const PlanetscaleAuth = AuthProviderLayer<
       profileName: string,
       config: PlanetscaleAuthConfig,
       updateConfig?: (config: PlanetscaleAuthConfig) => Effect.Effect<void, AuthError>,
+      reload?: Effect.Effect<PlanetscaleAuthConfig, AuthError>,
     ) =>
       Match.value(config).pipe(
         Match.when({ method: "stored" }, (stored) => Effect.succeed(stored)),
@@ -422,23 +420,51 @@ export const PlanetscaleAuth = AuthProviderLayer<
             if (!OAuthClient.usesCurrentClient(credentials)) {
               return yield* configureOAuth(profileName);
             }
-            const refreshed = yield* withProfileCredentialsLock(
+            // Refresh tokens are single-use: refresh with the token stored
+            // now, read under the lock, not the one `config` was read with.
+            const outcome = yield* withProfileCredentialsLock(
               profileName,
-              Interaction.info("Planetscale: refreshing OAuth credentials...").pipe(
-                Effect.andThen(OAuthClient.refresh(credentials)),
-                Effect.flatMap((credentials) => {
-                  const config = {
-                    ...oauth,
-                    clientId: credentials.clientId,
-                    access: Redacted.value(credentials.access),
-                    refresh: Redacted.value(credentials.refresh),
-                    expires: credentials.expires,
-                    scopes: credentials.scopes,
-                  };
-                  return (updateConfig?.(config) ?? Effect.void).pipe(Effect.as(config));
-                }),
-                Effect.tap(() => Interaction.success("Planetscale: OAuth credentials refreshed.")),
-              ),
+              Effect.gen(function* () {
+                const current = yield* reload ?? Effect.succeed(oauth);
+                if (current.method !== "oauth") return { type: "browser" as const };
+                const currentCredentials: OAuthClient.OAuthCredentials = {
+                  type: "oauth",
+                  clientId: current.clientId,
+                  access: Redacted.make(current.access),
+                  refresh: Redacted.make(current.refresh),
+                  expires: current.expires,
+                  scopes: current.scopes,
+                };
+                if (!OAuthClient.usesCurrentClient(currentCredentials)) {
+                  return { type: "browser" as const };
+                }
+                return yield* Interaction.info("Planetscale: refreshing OAuth credentials...").pipe(
+                  Effect.andThen(
+                    refreshAndSave(
+                      OAuthClient.refresh(currentCredentials).pipe(
+                        Effect.map((credentials) => ({
+                          ...current,
+                          clientId: credentials.clientId,
+                          access: Redacted.value(credentials.access),
+                          refresh: Redacted.value(credentials.refresh),
+                          expires: credentials.expires,
+                          scopes: credentials.scopes,
+                        })),
+                      ),
+                      (config) => updateConfig?.(config) ?? Effect.void,
+                    ),
+                  ),
+                  // Saved above, under the lock, when the caller can take it;
+                  // otherwise handed back for the caller to save.
+                  Effect.map((config) => ({
+                    type: "refreshed" as const,
+                    config: updateConfig === undefined ? config : undefined,
+                  })),
+                  Effect.tap(() =>
+                    Interaction.success("Planetscale: OAuth credentials refreshed."),
+                  ),
+                );
+              }),
             ).pipe(
               Effect.catchTag(
                 [
@@ -447,10 +473,13 @@ export const PlanetscaleAuth = AuthProviderLayer<
                   "OAuthServerUnavailable",
                   "OAuthInvalidResponse",
                 ],
-                () => configureOAuth(profileName),
+                () => Effect.succeed({ type: "browser" as const }),
               ),
             );
-            return refreshed;
+            if (outcome.type === "browser") {
+              return yield* configureOAuth(profileName);
+            }
+            return outcome.config;
           }),
         ),
         Match.exhaustive,
@@ -467,10 +496,8 @@ export const PlanetscaleAuth = AuthProviderLayer<
         Clock.currentTimeMillis,
       ]).pipe(
         Effect.map(([creds, now]): ProviderDetails => {
-          const sourceStr =
-            "details" in creds.source && creds.source.details
-              ? `${creds.source.type} - ${creds.source.details}`
-              : creds.source.type;
+          const source: PlanetscaleResolvedCredentials["source"] = creds.source;
+          const sourceStr = source.details ? `${source.type} - ${source.details}` : source.type;
           return Match.value(creds).pipe(
             Match.when({ type: "apiToken" }, (c) => ({
               lines: [

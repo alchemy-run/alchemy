@@ -1,3 +1,4 @@
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import {
@@ -7,6 +8,7 @@ import {
   Cache,
   D1,
   DispatchNamespace,
+  Flagship,
   Hyperdrive,
   Images,
   KvNamespace,
@@ -22,7 +24,7 @@ import * as Docker from "./Docker.ts";
 import { Globals, Internet, Loopback, LoopbackServer, Storage } from "./globals/index.ts";
 import * as Paths from "./internal/Paths.ts";
 import * as WorkerProxy from "./proxy/WorkerProxy.ts";
-import { Registry, RegistryProxy } from "./registry/index.ts";
+import { Registry, RegistryProxy, SharedStorage } from "./registry/index.ts";
 import { Access, RemoteBindings, RemoteWorker } from "./remote-bindings/index.ts";
 import * as Runtime from "./Runtime.ts";
 import * as Workerd from "./workerd/Workerd.ts";
@@ -62,6 +64,7 @@ export const layerLocalBindings = () =>
     Cache.CacheLive,
     D1.D1Live,
     DispatchNamespace.DispatchNamespaceLive,
+    Flagship.FlagshipLive,
     Hyperdrive.HyperdriveLive,
     Images.ImagesLive,
     KvNamespace.KvNamespaceLive,
@@ -70,6 +73,7 @@ export const layerLocalBindings = () =>
     RateLimit.RateLimitLive,
     SecretsStore.SecretsStoreLive,
     SendEmail.SendEmailLive,
+    SharedStorage.SharedStorageLive,
     Stream.StreamLive,
     Workflows.WorkflowsLive,
   );
@@ -81,6 +85,7 @@ export type BindingServices =
   | Cache.Cache
   | D1.D1
   | DispatchNamespace.DispatchNamespace
+  | Flagship.Flagship
   | Hyperdrive.Hyperdrive
   | Images.Images
   | KvNamespace.KvNamespace
@@ -92,6 +97,7 @@ export type BindingServices =
   | RegistryProxy.RegistryProxy
   | SecretsStore.SecretsStore
   | SendEmail.SendEmail
+  | SharedStorage.SharedStorage
   | Stream.Stream
   | Workflows.Workflows;
 
@@ -115,4 +121,6 @@ export const layerRuntime = (config: RuntimeConfig) =>
     Layer.provide(Paths.PathsLive),
     Layer.provide(Docker.DockerLive),
     Layer.provide(Workerd.WorkerdLive),
+    // Docker, the loopback server and the registry proxy draw UUIDs from it.
+    Layer.provideMerge(SecureRandom.layerWebCrypto),
   );

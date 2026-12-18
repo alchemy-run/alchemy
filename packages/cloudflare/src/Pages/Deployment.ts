@@ -194,7 +194,7 @@ export const DeploymentProvider = () =>
       // account-wide deployment enumeration API. Enumerate every project
       // (account-scoped) first, then fan out and list each project's
       // deployments, paginating exhaustively.
-      const projects = yield* pages.listProjects.pages({ accountId }).pipe(
+      const projects = yield* pages.listPages.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) => Array.from(chunk).flatMap((page) => page.result ?? [])),
         // Account without a Pages entitlement can't list projects → nothing.
@@ -203,7 +203,7 @@ export const DeploymentProvider = () =>
       const rows = yield* Effect.forEach(
         projects,
         (project) =>
-          pages.listProjectDeployments.pages({ accountId, projectName: project.name }).pipe(
+          pages.listDeployments.pages({ accountId, projectName: project.name }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -233,7 +233,7 @@ export const DeploymentProvider = () =>
       //    immutable, so there is no sync step beyond waiting for the
       //    pipeline to finish; an empty manifest means no assets to upload.
       if (!observed) {
-        observed = yield* pages.createProjectDeployment({
+        observed = yield* pages.createDeployment({
           accountId,
           projectName,
           branch: news.branch,
@@ -255,7 +255,7 @@ export const DeploymentProvider = () =>
       // `force` (Cloudflare error 8000034) — it is removed when the project
       // itself is deleted, so tolerate and move on.
       yield* pages
-        .deleteProjectDeployment({
+        .deleteDeployment({
           accountId: output.accountId,
           projectName: output.projectName,
           deploymentId: output.deploymentId,
@@ -278,9 +278,7 @@ export const DeploymentProvider = () =>
 // Observation
 // ---------------------------------------------------------------------------
 
-type ObservedDeployment =
-  | pages.GetProjectDeploymentResponse
-  | pages.CreateProjectDeploymentResponse;
+type ObservedDeployment = pages.GetDeploymentResponse | pages.CreateDeploymentResponse;
 
 /**
  * Read a deployment by id, mapping "gone" to `undefined` — either the
@@ -288,10 +286,10 @@ type ObservedDeployment =
  * project no longer exists (`ProjectNotFound`, code 8000007).
  */
 const getDeployment = (accountId: string, projectName: string, deploymentId: string) =>
-  pages.getProjectDeployment({ accountId, projectName, deploymentId }).pipe(
+  pages.getDeployment({ accountId, projectName, deploymentId }).pipe(
     Effect.catchTags({
-      DeploymentNotFound: () => Effect.succeed(undefined),
-      ProjectNotFound: () => Effect.succeed(undefined),
+      DeploymentNotFound: () => Effect.undefined,
+      ProjectNotFound: () => Effect.undefined,
     }),
   );
 
@@ -310,7 +308,7 @@ const awaitDeployment = (accountId: string, projectName: string, created: Observ
     const observed: ObservedDeployment = isTerminalStage(created.latestStage)
       ? created
       : yield* pages
-          .getProjectDeployment({
+          .getDeployment({
             accountId,
             projectName,
             deploymentId: created.id,

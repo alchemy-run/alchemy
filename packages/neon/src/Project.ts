@@ -5,7 +5,7 @@ import {
   stampedOf,
   type MigrationsInput,
 } from "@alchemy.run/sql/Migrations";
-import { hashImports, readSqlFile } from "@alchemy.run/sql/SqlFile";
+import { hashImports } from "@alchemy.run/sql/SqlFile";
 import {
   deleteProject,
   getConnectionURI,
@@ -16,6 +16,7 @@ import {
   listProjects,
   type ListProjectsResponse,
   type Project as NeonProject,
+  type ProjectQuota as NeonProjectQuota,
   createProject as sdkCreateProject,
   updateProject,
 } from "@distilled.cloud/neon";
@@ -24,12 +25,16 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { toWireSeconds } from "alchemy/Util/Duration";
 import { recordsEqual } from "alchemy/Util/equal";
+import * as ByteSize from "effect/ByteSize";
 import * as Data from "effect/Data";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { runPgMigrations, runSql } from "./Migrations.ts";
+import { runImports, runPgMigrations } from "./Migrations.ts";
 import { parsePostgresOrigin, type PostgresOrigin } from "./PostgresOrigin.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -50,6 +55,45 @@ export type NeonRegion =
   | "azure-gwc";
 
 export type NeonPgVersion = 14 | 15 | 16 | 17 | 18;
+
+export type ProjectQuota = {
+  /**
+   * Wall-clock time the project's computes may be active per billing period.
+   * Accepts any `Duration.Input` (e.g. `"10 hours"`; a bare number is
+   * milliseconds); the wire unit is whole seconds.
+   */
+  activeTime?: Duration.Input;
+  /**
+   * CPU time the project's computes may use per billing period. Accepts any
+   * `Duration.Input`; the wire unit is whole seconds.
+   */
+  computeTime?: Duration.Input;
+  /**
+   * Data that may be written across all branches per billing period. Accepts
+   * any `ByteSize.Input` (e.g. `"5 GB"`; a bare number is bytes).
+   */
+  writtenData?: ByteSize.Input;
+  /**
+   * Data that may be transferred out through the proxy per billing period.
+   * Accepts any `ByteSize.Input`.
+   */
+  dataTransfer?: ByteSize.Input;
+  /** Maximum logical size of each branch. Accepts any `ByteSize.Input`. */
+  logicalSize?: ByteSize.Input;
+};
+
+export type ProjectQuotaLimits = {
+  /** Wall-clock seconds the project's computes may be active per billing period. */
+  activeTimeSeconds: number;
+  /** CPU seconds the project's computes may use per billing period. */
+  computeTimeSeconds: number;
+  /** Bytes that may be written across all branches per billing period. */
+  writtenDataBytes: number;
+  /** Bytes that may be transferred out through the proxy per billing period. */
+  dataTransferBytes: number;
+  /** Maximum logical size of each branch, in bytes. */
+  logicalSizeBytes: number;
+};
 
 export type ProjectProps = {
   /**
@@ -89,9 +133,8 @@ export type ProjectProps = {
   databaseName?: string;
   /**
    * Number of seconds of WAL history retained on the project for
-   * point-in-time branching/restore.
-   *
-   * @default 86400
+   * point-in-time branching/restore. When unset, Neon's plan default is
+   * kept (e.g. 21600 on the free plan, 86400 on paid plans).
    */
   historyRetentionSeconds?: number;
   /**
@@ -107,6 +150,16 @@ export type ProjectProps = {
    */
   enableLogicalReplication?: boolean;
   /**
+   * Consumption limits for the project. A limit of `0` or an omitted field is
+   * unlimited. Reaching a limit suspends the project's computes until the
+   * billing period resets. Omitting `quota` leaves the observed quota unchanged.
+   * A byte size that is negative, fractional or above
+   * `Number.MAX_SAFE_INTEGER` bytes fails the plan with `InvalidProjectQuota`.
+   *
+   * @see https://neon.com/docs/guides/consumption-limits
+   */
+  quota?: ProjectQuota;
+  /**
    * SQL migrations to apply against the default branch's primary database.
    * Accepts a directory path, a `Drizzle.Schema` resource, or
    * `{ dir, table? }`.
@@ -116,6 +169,13 @@ export type ProjectProps = {
    * one-way conversion on first deploy: the old tool's applied history is
    * copied into Alchemy's table and the old table is left frozen. No
    * baselining required.
+   *
+   * History is forward-only and linear. A new file must sort after every
+   * applied one, or the deploy fails with `NonLinearMigrationHistoryError`;
+   * an edited or deleted applied file fails with
+   * `RewrittenMigrationHistoryError`. Renaming an applied file without
+   * changing its contents keeps it applied. See
+   * [Migrations](https://alchemy.run/sql/effect-sql/migrations#change-migration-history-safely).
    */
   migrations?: MigrationsInput;
   /**
@@ -166,6 +226,8 @@ export type Project = Resource<
     historyRetentionSeconds: number;
     /** Whether logical replication is enabled. Once enabled it cannot be disabled. */
     enableLogicalReplication: boolean;
+    /** Observed consumption limits in whole seconds and bytes, where `0` is unlimited. */
+    quota: ProjectQuotaLimits;
     /** Directory of the applied SQL migrations. */
     migrationsDir: string | undefined;
     /** Migration bookkeeping table. */
@@ -176,8 +238,18 @@ export type Project = Resource<
     importHashes: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  ProjectLookup
 >;
+
+/**
+ * Props for {@link Project.lookup}: find a project this stack
+ * doesn't manage by its id.
+ */
+export interface ProjectLookup {
+  /** Neon project id, e.g. `"plain-wave-12345678"`. */
+  projectId: string;
+}
 
 type ProjectAttributes = Project["Attributes"];
 
@@ -208,6 +280,17 @@ type ProjectAttributes = Project["Attributes"];
  * });
  * ```
  *
+ * **Example:** Project with consumption limits
+ * ```typescript
+ * const project = yield* Neon.Project("my-project", {
+ *   quota: {
+ *     activeTime: "10 hours",
+ *     computeTime: "150 minutes",
+ *     writtenData: "5 GB",
+ *   },
+ * });
+ * ```
+ *
  * ### Migrations and seed data
  * **Example:** Apply migrations and seed files
  * ```typescript
@@ -225,6 +308,18 @@ type ProjectAttributes = Project["Attributes"];
  * ```
  *
  * @see https://neon.tech/docs/manage/projects/
+ *
+ * ### Looking up an existing project
+ * `Project.lookup` references a project Alchemy doesn't manage (created in
+ * the Neon Console or by another stack). It is read during plan/deploy,
+ * never created, updated or deleted.
+ * Its connection URIs point at the default branch's first database.
+ *
+ * **Example:** Connect to an existing project
+ * ```typescript
+ * const db = Neon.Project.lookup({ projectId: "plain-wave-12345678" });
+ * const url = db.connectionUri;
+ * ```
  *
  * @resource
  * @product Project
@@ -245,7 +340,7 @@ export const ProjectProvider = () =>
           hydrateProjectAttributes(project).pipe(
             // A project can be deleted between the list call and
             // hydration — skip it rather than fail the whole enumeration.
-            Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+            Effect.catchTag("NotFound", () => Effect.undefined),
           ),
         { concurrency: 10 },
       );
@@ -275,13 +370,20 @@ export const ProjectProvider = () =>
       }
       if (
         oldName !== name ||
-        (news.historyRetentionSeconds ?? 86400) !== (output?.historyRetentionSeconds ?? 86400)
+        (news.historyRetentionSeconds !== undefined &&
+          news.historyRetentionSeconds !== output?.historyRetentionSeconds)
       ) {
         return { action: "update" } as const;
       }
       if (
         news.enableLogicalReplication !== undefined &&
         news.enableLogicalReplication !== (output?.enableLogicalReplication ?? false)
+      ) {
+        return { action: "update" } as const;
+      }
+      if (
+        news.quota !== undefined &&
+        !quotasEqual(yield* resolveQuota(news.quota), output?.quota ?? unlimitedQuota)
       ) {
         return { action: "update" } as const;
       }
@@ -296,11 +398,19 @@ export const ProjectProvider = () =>
       }
       return undefined;
     }),
-    read: Effect.fn(function* ({ id, output, olds }) {
+    lookup: Effect.fn(function* ({ projectId }) {
+      const found = yield* getProject({ project_id: projectId }).pipe(
+        Effect.map(({ project }) => project),
+        Effect.catchTag("NotFound", () => Effect.undefined),
+      );
+      return found === undefined ? undefined : yield* hydrateProjectAttributes(found);
+    }),
+
+    read: Effect.fn(function* ({ id, output, olds, previous }) {
       if (output?.projectId) {
         return yield* getProject({ project_id: output.projectId }).pipe(
           Effect.flatMap(({ project }) => hydrateProjectAttributes(project, output)),
-          Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+          Effect.catchTag("NotFound", () => Effect.undefined),
         );
       }
       const name = yield* createProjectName(id, olds?.name);
@@ -317,9 +427,12 @@ export const ProjectProvider = () =>
         migrationsDir: (olds && migrationsInputOf(olds))?.dir,
         migrationsTable: (olds && migrationsInputOf(olds))?.table,
       });
+      // The generation a delete-first replacement is about to free is ours.
+      if (attrs && attrs.projectId === previous?.projectId) return attrs;
       return attrs && Unowned(attrs);
     }),
     reconcile: Effect.fn(function* ({ id, news = {}, output }) {
+      const desiredQuota = news.quota && (yield* resolveQuota(news.quota));
       const name = news.name ?? output?.projectName ?? (yield* createProjectName(id, undefined));
       // Names are not ownership evidence; approval applies only to the observed ID.
       const authorize = (
@@ -338,7 +451,7 @@ export const ProjectProvider = () =>
       let observed: ObservedProject | undefined = output?.projectId
         ? yield* getProject({ project_id: output.projectId }).pipe(
             Effect.map(({ project }) => project),
-            Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+            Effect.catchTag("NotFound", () => Effect.undefined),
           )
         : undefined;
       if (!observed) {
@@ -363,9 +476,13 @@ export const ProjectProvider = () =>
             },
             history_retention_seconds: news.historyRetentionSeconds,
             org_id: news.orgId,
-            settings: news.enableLogicalReplication
-              ? { enable_logical_replication: true }
-              : undefined,
+            settings:
+              news.enableLogicalReplication || desiredQuota
+                ? {
+                    enable_logical_replication: news.enableLogicalReplication || undefined,
+                    quota: desiredQuota && toNeonQuota(desiredQuota),
+                  }
+                : undefined,
           },
         }).pipe(
           Effect.catchTag("Conflict", (error) =>
@@ -389,21 +506,23 @@ export const ProjectProvider = () =>
           reason: "Neon logical replication cannot be disabled once enabled",
         });
       }
-      const retention = news.historyRetentionSeconds ?? 86400;
-      if (
-        observed.name !== name ||
-        observed.history_retention_seconds !== retention ||
-        (news.enableLogicalReplication === true && !replication)
-      ) {
+      const retention = news.historyRetentionSeconds;
+      const syncRetention =
+        retention !== undefined && observed.history_retention_seconds !== retention;
+      const enableReplication = news.enableLogicalReplication === true && !replication;
+      const quota =
+        desiredQuota && !quotasEqual(desiredQuota, quotaOf(observed))
+          ? toNeonQuota(desiredQuota)
+          : undefined;
+      if (observed.name !== name || syncRetention || enableReplication || quota) {
         const updated = yield* updateProject({
           project_id: observed.id,
           project: {
             name: observed.name !== name ? name : undefined,
-            history_retention_seconds:
-              observed.history_retention_seconds !== retention ? retention : undefined,
+            history_retention_seconds: syncRetention ? retention : undefined,
             settings:
-              news.enableLogicalReplication === true && !replication
-                ? { enable_logical_replication: true }
+              enableReplication || quota
+                ? { enable_logical_replication: enableReplication || undefined, quota }
                 : undefined,
           },
         });
@@ -468,7 +587,7 @@ export const ProjectProvider = () =>
     }),
   });
 
-const rootDir = Effect.sync(process.cwd);
+const rootDir = Effect.sync(() => process.cwd());
 
 const createProjectName = (id: string, name: string | undefined) =>
   Effect.gen(function* () {
@@ -511,7 +630,11 @@ export class OperationFailed extends Data.TaggedError("NeonOperationFailed")<{
   operationId: string;
   action: string;
   status: string;
-}> {}
+}> {
+  override get message() {
+    return `Neon operation ${this.operationId} (${this.action}) ended ${this.status}`;
+  }
+}
 
 export class OperationPending extends Data.TaggedError("NeonOperationPending")<{
   operationId: string;
@@ -614,6 +737,67 @@ const listAllProjects = Effect.gen(function* () {
 
 type ObservedProject = NeonProject | ListProjectsResponse["projects"][number];
 
+export class InvalidProjectQuota extends Data.TaggedError("InvalidProjectQuota")<{
+  message: string;
+}> {}
+
+const unlimitedQuota: ProjectQuotaLimits = {
+  activeTimeSeconds: 0,
+  computeTimeSeconds: 0,
+  writtenDataBytes: 0,
+  dataTransferBytes: 0,
+  logicalSizeBytes: 0,
+};
+
+const quotaBytes = (field: keyof ProjectQuota, input: ByteSize.Input | undefined) =>
+  input === undefined
+    ? Effect.succeed(0)
+    : Effect.fromOption(Option.flatMap(ByteSize.fromInput(input), ByteSize.toNumber)).pipe(
+        Effect.mapError(
+          () =>
+            new InvalidProjectQuota({
+              message: `quota.${field} must be a whole, non-negative byte size of at most ${Number.MAX_SAFE_INTEGER} bytes`,
+            }),
+        ),
+      );
+
+const resolveQuota = Effect.fn(function* (quota: ProjectQuota) {
+  const limits: ProjectQuotaLimits = {
+    activeTimeSeconds: toWireSeconds(quota.activeTime) ?? 0,
+    computeTimeSeconds: toWireSeconds(quota.computeTime) ?? 0,
+    writtenDataBytes: yield* quotaBytes("writtenData", quota.writtenData),
+    dataTransferBytes: yield* quotaBytes("dataTransfer", quota.dataTransfer),
+    logicalSizeBytes: yield* quotaBytes("logicalSize", quota.logicalSize),
+  };
+  return limits;
+});
+
+const quotaOf = (project: ObservedProject): ProjectQuotaLimits => {
+  const quota = project.settings?.quota;
+  return {
+    activeTimeSeconds: quota?.active_time_seconds ?? 0,
+    computeTimeSeconds: quota?.compute_time_seconds ?? 0,
+    writtenDataBytes: quota?.written_data_bytes ?? 0,
+    dataTransferBytes: quota?.data_transfer_bytes ?? 0,
+    logicalSizeBytes: quota?.logical_size_bytes ?? 0,
+  };
+};
+
+const toNeonQuota = (quota: ProjectQuotaLimits): NeonProjectQuota => ({
+  active_time_seconds: quota.activeTimeSeconds,
+  compute_time_seconds: quota.computeTimeSeconds,
+  written_data_bytes: quota.writtenDataBytes,
+  data_transfer_bytes: quota.dataTransferBytes,
+  logical_size_bytes: quota.logicalSizeBytes,
+});
+
+const quotasEqual = (a: ProjectQuotaLimits, b: ProjectQuotaLimits) =>
+  a.activeTimeSeconds === b.activeTimeSeconds &&
+  a.computeTimeSeconds === b.computeTimeSeconds &&
+  a.writtenDataBytes === b.writtenDataBytes &&
+  a.dataTransferBytes === b.dataTransferBytes &&
+  a.logicalSizeBytes === b.logicalSizeBytes;
+
 /**
  * Hydrate a project summary (from the list API) into the exact `read`
  * Attributes shape — resolving the default branch, its primary database, and
@@ -670,33 +854,10 @@ const hydrateProjectAttributes = (
       pooledOrigin: parsePostgresOrigin(conn.pooled),
       historyRetentionSeconds: project.history_retention_seconds ?? 86400,
       enableLogicalReplication: project.settings?.enable_logical_replication === true,
+      quota: quotaOf(project),
       migrationsDir: opts.migrationsDir,
       migrationsTable: opts.migrationsTable,
       migrationsHashes: opts.migrationsHashes ?? {},
       importHashes: opts.importHashes ?? {},
     } satisfies ProjectAttributes;
-  });
-
-const runImports = (
-  connectionUri: Redacted.Redacted<string>,
-  importFiles: ReadonlyArray<string>,
-  rootDir: string,
-  previous: Record<string, string>,
-) =>
-  Effect.gen(function* () {
-    const hashes: Record<string, string> = { ...previous };
-    for (const filePath of importFiles) {
-      const file = yield* readSqlFile(rootDir, filePath);
-      if (previous[filePath] === file.hash) {
-        hashes[filePath] = file.hash;
-        continue;
-      }
-      yield* runSql(connectionUri, file.sql);
-      hashes[filePath] = file.hash;
-    }
-    const tracked = new Set(importFiles);
-    for (const key of Object.keys(hashes)) {
-      if (!tracked.has(key)) delete hashes[key];
-    }
-    return hashes;
   });

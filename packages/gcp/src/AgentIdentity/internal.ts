@@ -1,8 +1,10 @@
 import * as agentidentity from "@distilled.cloud/gcp/agentidentity_v1";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { tagRecord } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { ALCHEMY_LABEL_PREFIX, stripInternalLabels } from "../Labels.ts";
 
@@ -13,7 +15,7 @@ export const COLLECTION = "authProviders";
 export class AuthProviderNotResolved extends Data.TaggedError(
   "GCP.AgentIdentity.AuthProviderNotResolved",
 )<{
-  name: string;
+  resourceName: string;
 }> {}
 
 export const lastSegment = (value: string) => {
@@ -125,7 +127,7 @@ export const clipDescription = (description: string | undefined) => {
 
 export type ThreeLeggedOAuthParams = {
   clientId?: string;
-  clientSecret?: string;
+  clientSecret?: Redacted.Redacted<string>;
   authorizationUrl?: string;
   tokenUrl?: string;
   defaultContinueUri?: string;
@@ -134,12 +136,12 @@ export type ThreeLeggedOAuthParams = {
 
 export type TwoLeggedOAuthParams = {
   clientId?: string;
-  clientSecret?: string;
+  clientSecret?: Redacted.Redacted<string>;
   tokenUrl?: string;
 };
 
 export type ApiKeyParams = {
-  apiKey?: string;
+  apiKey?: Redacted.Redacted<string>;
 };
 
 export type AuthProviderTypeParams = {
@@ -191,13 +193,13 @@ export const hasSecretUpdate = (
 ) => {
   if (news === undefined || olds === undefined) return false;
   const apiKeyChanged =
-    news.apiKey?.apiKey !== undefined && news.apiKey.apiKey !== olds.apiKey?.apiKey;
+    news.apiKey?.apiKey !== undefined && !sameValue(news.apiKey.apiKey, olds.apiKey?.apiKey);
   const threeSecretChanged =
     news.threeLeggedOauth?.clientSecret !== undefined &&
-    news.threeLeggedOauth.clientSecret !== olds.threeLeggedOauth?.clientSecret;
+    !sameValue(news.threeLeggedOauth.clientSecret, olds.threeLeggedOauth?.clientSecret);
   const twoSecretChanged =
     news.twoLeggedOauth?.clientSecret !== undefined &&
-    news.twoLeggedOauth.clientSecret !== olds.twoLeggedOauth?.clientSecret;
+    !sameValue(news.twoLeggedOauth.clientSecret, olds.twoLeggedOauth?.clientSecret);
   return apiKeyChanged || threeSecretChanged || twoSecretChanged;
 };
 
@@ -240,19 +242,32 @@ export const typeParamsBody = (
 ): agentidentity.AuthProviderTypeParams | undefined => {
   if (params === undefined) return undefined;
   return {
-    threeLeggedOauth: params.threeLeggedOauth,
-    twoLeggedOauth: params.twoLeggedOauth,
-    apiKey: params.apiKey,
+    threeLeggedOauth:
+      params.threeLeggedOauth === undefined
+        ? undefined
+        : {
+            ...params.threeLeggedOauth,
+            clientSecret: params.threeLeggedOauth.clientSecret,
+          },
+    twoLeggedOauth:
+      params.twoLeggedOauth === undefined
+        ? undefined
+        : {
+            ...params.twoLeggedOauth,
+            clientSecret: params.twoLeggedOauth.clientSecret,
+          },
+    apiKey:
+      params.apiKey === undefined ? undefined : { ...params.apiKey, apiKey: params.apiKey.apiKey },
     geAuthProvider: params.geAuthProvider === undefined ? undefined : {},
   };
 };
 
 export const getByName = (name: string) =>
   name.length === 0
-    ? Effect.succeed(undefined)
+    ? Effect.undefined
     : agentidentity
         .getProjectsLocationsAuthProviders({ name })
-        .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
 const listPages = (parent: string) =>
   agentidentity.listProjectsLocationsAuthProviders

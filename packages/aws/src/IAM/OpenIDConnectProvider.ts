@@ -37,21 +37,35 @@ export interface OpenIDConnectProvider extends Resource<
   {
     /** The ARN of the OIDC provider. */
     openIDConnectProviderArn: string;
-    /** The URL of the identity provider. */
+    /**
+     * The URL of the identity provider, with its `https://` scheme. IAM stores
+     * the URL without the scheme; it is added back here.
+     */
     url: string;
-    /** The client IDs (audiences) registered with the provider. */
+    /** The client IDs (audiences) registered with the provider, sorted. */
     clientIDList: string[];
     /**
-     * Reflects the desired state — `undefined` when the user opted out of
-     * managing thumbprints (AWS auto-manages them for well-known IdPs).
+     * The certificate thumbprints registered with the provider, sorted. When
+     * `thumbprintList` is not declared these are the thumbprints AWS manages
+     * for the issuer.
      */
-    thumbprintList: string[] | undefined;
+    thumbprintList: string[];
     /** The tags applied to the provider. */
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  OpenIDConnectProviderLookup
 > {}
+
+/**
+ * Props for {@link OpenIDConnectProvider.lookup}: find an open ID connect provider this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface OpenIDConnectProviderLookup {
+  /** The open ID connect provider arn of the existing open ID connect provider. */
+  openIDConnectProviderArn: string;
+}
 
 /**
  * An IAM OpenID Connect provider for web identity federation.
@@ -68,11 +82,38 @@ export interface OpenIDConnectProvider extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing open ID connect provider
+ * `OpenIDConnectProvider.lookup` references an open ID connect provider Alchemy doesn't manage (created in the
+ * console or by another stack), found by `openIDConnectProviderArn`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing open ID connect provider
+ * ```typescript
+ * const existing = AWS.IAM.OpenIDConnectProvider.lookup({ openIDConnectProviderArn: "my-open-id-connect-provider" });
+ * ```
+ *
  * @resource
  */
 export const OpenIDConnectProvider = Resource<OpenIDConnectProvider>(
   "AWS.IAM.OpenIDConnectProvider",
 );
+
+/**
+ * IAM stores an issuer URL without its scheme and returns lists in its own
+ * order. `read` and `reconcile` both build attributes here, so a `read` after
+ * a `reconcile` returns exactly what the `reconcile` saved (#4076).
+ */
+const toAttributes = (
+  providerArn: string,
+  provider: { Url?: string; ClientIDList?: string[]; ThumbprintList?: string[] },
+  tags: Record<string, string>,
+): OpenIDConnectProvider["Attributes"] => ({
+  openIDConnectProviderArn: providerArn,
+  url: `https://${(provider.Url ?? "").replace(/^https?:\/\//, "")}`,
+  clientIDList: [...(provider.ClientIDList ?? [])].sort(),
+  thumbprintList: [...(provider.ThumbprintList ?? [])].sort(),
+  tags,
+});
 
 export const OpenIDConnectProviderProvider = () =>
   Provider.effect(
@@ -81,8 +122,8 @@ export const OpenIDConnectProviderProvider = () =>
       const oidcArnFromUrl = (url: string) =>
         AWSEnvironment.current.pipe(
           Effect.map(
-            ({ accountId }) =>
-              `arn:aws:iam::${accountId}:oidc-provider/${url.replace(/^https?:\/\//, "")}`,
+            ({ accountId, partition }) =>
+              `arn:${partition}:iam::${accountId}:oidc-provider/${url.replace(/^https?:\/\//, "")}`,
           ),
         );
 
@@ -91,7 +132,7 @@ export const OpenIDConnectProviderProvider = () =>
           .getOpenIDConnectProvider({
             OpenIDConnectProviderArn: providerArn,
           })
-          .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.succeed(undefined)));
+          .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
         return response;
       });
 
@@ -104,18 +145,12 @@ export const OpenIDConnectProviderProvider = () =>
           const tags = yield* iam.listOpenIDConnectProviderTags({
             OpenIDConnectProviderArn: providerArn,
           });
-          return {
-            openIDConnectProviderArn: providerArn,
-            url: provider.Url,
-            clientIDList: provider.ClientIDList ?? [],
-            thumbprintList: provider.ThumbprintList ?? [],
-            tags: toTagRecord(tags.Tags),
-          };
+          return toAttributes(providerArn, provider, toTagRecord(tags.Tags));
         }).pipe(
           // A peer test may delete a provider between
           // `listOpenIDConnectProviders` and hydrating its tags — skip the
           // vanished entry rather than failing the whole enumeration.
-          Effect.catchTag("NoSuchEntityException", () => Effect.succeed(undefined)),
+          Effect.catchTag("NoSuchEntityException", () => Effect.undefined),
         );
 
       return {
@@ -142,6 +177,16 @@ export const OpenIDConnectProviderProvider = () =>
             return { action: "replace" } as const;
           }
         }),
+        lookup: Effect.fn(function* ({ openIDConnectProviderArn: providerArn }) {
+          const provider = yield* readProvider(providerArn);
+          if (!provider?.Url) {
+            return undefined;
+          }
+          const tags = yield* iam.listOpenIDConnectProviderTags({
+            OpenIDConnectProviderArn: providerArn,
+          });
+          return toAttributes(providerArn, provider, toTagRecord(tags.Tags));
+        }),
         read: Effect.fn(function* ({ olds, output }) {
           const providerArn =
             output?.openIDConnectProviderArn ??
@@ -159,13 +204,7 @@ export const OpenIDConnectProviderProvider = () =>
           const tags = yield* iam.listOpenIDConnectProviderTags({
             OpenIDConnectProviderArn: providerArn,
           });
-          return {
-            openIDConnectProviderArn: providerArn,
-            url: provider.Url,
-            clientIDList: provider.ClientIDList ?? [],
-            thumbprintList: provider.ThumbprintList ?? [],
-            tags: toTagRecord(tags.Tags),
-          };
+          return toAttributes(providerArn, provider, toTagRecord(tags.Tags));
         }),
         reconcile: Effect.fn(function* ({ news, output, session }) {
           // The OIDC provider's ARN is deterministic from its URL, so we
@@ -265,13 +304,18 @@ export const OpenIDConnectProviderProvider = () =>
           }
 
           yield* session.note(providerArn);
-          return {
-            openIDConnectProviderArn: providerArn,
-            url: news.url,
-            clientIDList: desiredClientIds,
-            thumbprintList: desiredThumbprints,
-            tags: desiredTags,
-          };
+          // The synced state, in the form `read` returns: IAM's URL, the
+          // desired client IDs, and the desired thumbprints or, when none are
+          // declared, the ones AWS manages.
+          return toAttributes(
+            providerArn,
+            {
+              Url: observed?.Url ?? news.url,
+              ClientIDList: desiredClientIds,
+              ThumbprintList: desiredThumbprints ?? observedThumbprints,
+            },
+            desiredTags,
+          );
         }),
         delete: Effect.fn(function* ({ output }) {
           yield* iam

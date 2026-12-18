@@ -204,13 +204,13 @@ export const OrganizationApiKeyProvider = () =>
         projectId: news.projectId,
         keyId: created.id,
         name: created.name,
-        key: Redacted.isRedacted(created.key) ? created.key : Redacted.make(created.key),
+        key: created.key,
         createdAt: created.created_at,
       });
     }),
     delete: Effect.fn(function* ({ output }) {
       const observed = yield* observeKey(output, output.name, output).pipe(
-        Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+        Effect.catchTag("NotFound", () => Effect.undefined),
       );
       if (!observed) return;
       if (observed.project_id !== output.projectId) return yield* recoveryError();

@@ -140,7 +140,7 @@ export const SnippetRulesProvider = () =>
             // reject the route; skip them. (`listObservedRules` already maps
             // the snippet-rules 404 to an empty list, which becomes
             // `undefined` above.)
-            Effect.catchTag(["Forbidden", "Unauthorized"], () => Effect.succeed(undefined)),
+            Effect.catchTag(["Forbidden", "Unauthorized"], () => Effect.undefined),
           ),
         { concurrency: 10 },
       );
@@ -183,7 +183,7 @@ export const SnippetRulesProvider = () =>
       // matches the desired state.
       const observed = yield* listObservedRules(zoneId);
       if (!rulesEqual(desired, observed)) {
-        yield* snippets.putRule({ zoneId, rules: desired });
+        yield* snippets.updateRule({ zoneId, rules: desired });
       }
 
       // Re-read so attributes reflect Cloudflare's canonical view.

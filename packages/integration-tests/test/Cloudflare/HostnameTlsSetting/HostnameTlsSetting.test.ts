@@ -3,11 +3,12 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as hostnames from "@distilled.cloud/cloudflare/hostnames";
+import * as zones from "@distilled.cloud/cloudflare/zones";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -47,25 +48,27 @@ test.provider(
 
       // Reading a hostname's override works on any zone; the standing test
       // zone has no overrides, so the probe resolves to "none".
-      const observed = yield* hostnames
-        .listSettingsTls({
+      const observed = yield* zones
+        .getHostnameSettingsTls({
           zoneId,
           settingId: "min_tls_version",
         })
         .pipe(
           Effect.map((settings) =>
-            settings.find((setting) => setting.hostname === `alchemy-htls-gate.${zoneName}`),
+            settings.result.find(
+              (setting) => setting.hostname === `${testName("alchemy-htls-gate")}.${zoneName}`,
+            ),
           ),
         );
       expect(observed).toBeUndefined();
 
       // The standard testing zone lacks the ACM entitlement — a write must
       // fail with the typed entitlement tag (Cloudflare code 1450).
-      const error = yield* hostnames
-        .putSettingTls({
+      const error = yield* zones
+        .updateHostnameSettingsTls({
           zoneId,
           settingId: "min_tls_version",
-          hostname: `alchemy-htls-gate.${zoneName}`,
+          hostname: `${testName("alchemy-htls-gate")}.${zoneName}`,
           value: "1.2",
         })
         .pipe(
@@ -168,12 +171,16 @@ test.provider.skipIf(!acmZoneId || !acmHostname)(
       expect(created.value).toEqual("1.2");
 
       // Out-of-band verification via the distilled API.
-      const live = yield* hostnames
-        .listSettingsTls({
+      const live = yield* zones
+        .getHostnameSettingsTls({
           zoneId,
           settingId: "min_tls_version",
         })
-        .pipe(Effect.map((settings) => settings.find((setting) => setting.hostname === hostname)));
+        .pipe(
+          Effect.map((settings) =>
+            settings.result.find((setting) => setting.hostname === hostname),
+          ),
+        );
       expect(live).toBeDefined();
       expect(live!.value).toEqual("1.2");
 
@@ -191,26 +198,34 @@ test.provider.skipIf(!acmZoneId || !acmHostname)(
       expect(updated.hostname).toEqual(hostname);
       expect(updated.value).toEqual("1.3");
 
-      const liveUpdated = yield* hostnames
-        .listSettingsTls({
+      const liveUpdated = yield* zones
+        .getHostnameSettingsTls({
           zoneId,
           settingId: "min_tls_version",
         })
-        .pipe(Effect.map((settings) => settings.find((setting) => setting.hostname === hostname)));
+        .pipe(
+          Effect.map((settings) =>
+            settings.result.find((setting) => setting.hostname === hostname),
+          ),
+        );
       expect(liveUpdated!.value).toEqual("1.3");
 
       yield* stack.destroy();
 
       // Removal is eventually consistent — poll the GET (bounded) until
       // the override disappears and the hostname reverts to zone defaults.
-      const gone = yield* hostnames.listSettingsTls({ zoneId, settingId: "min_tls_version" }).pipe(
-        Effect.map((settings) => settings.find((setting) => setting.hostname === hostname)),
-        Effect.repeat({
-          schedule: Schedule.spaced("3 seconds"),
-          until: (entry) => entry === undefined,
-          times: 10,
-        }),
-      );
+      const gone = yield* zones
+        .getHostnameSettingsTls({ zoneId, settingId: "min_tls_version" })
+        .pipe(
+          Effect.map((settings) =>
+            settings.result.find((setting) => setting.hostname === hostname),
+          ),
+          Effect.repeat({
+            schedule: Schedule.spaced("3 seconds"),
+            until: (entry) => entry === undefined,
+            times: 10,
+          }),
+        );
       expect(gone).toBeUndefined();
     }).pipe(logLevel),
   {

@@ -1,4 +1,4 @@
-import * as originTls from "@distilled.cloud/cloudflare/origin-tls-client-auth";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
@@ -107,7 +107,7 @@ export const SettingProvider = () =>
       const rows = yield* Effect.forEach(
         allZones.map((zone) => zone.id),
         (zoneId) =>
-          originTls.getSetting({ zoneId }).pipe(
+          ssl.getOriginTlsClientAuthSettings({ zoneId }).pipe(
             Effect.map((observed): SettingAttributes => {
               const enabled = observed.enabled ?? false;
               // Enumeration adopts the live value as the pre-management
@@ -115,7 +115,7 @@ export const SettingProvider = () =>
               return { zoneId, enabled, initialEnabled: enabled };
             }),
             // Plan-gated or partial zones reject the route; skip them.
-            Effect.catchTag("InvalidRoute", () => Effect.succeed(undefined)),
+            Effect.catchTag("InvalidRoute", () => Effect.undefined),
           ),
         { concurrency: 10 },
       );
@@ -136,7 +136,7 @@ export const SettingProvider = () =>
     read: Effect.fn(function* ({ output, olds }) {
       const zoneId = output?.zoneId ?? (olds?.zoneId as string | undefined);
       if (!zoneId) return undefined;
-      const observed = yield* originTls.getSetting({ zoneId });
+      const observed = yield* ssl.getOriginTlsClientAuthSettings({ zoneId });
       const enabled = observed.enabled ?? false;
       // The setting is a singleton that always exists with a Cloudflare
       // default — there is nothing to "own", so a cold read adopts freely
@@ -151,7 +151,7 @@ export const SettingProvider = () =>
       const zoneId = news.zoneId as string;
 
       // 1. Observe — the setting always exists; read its live value.
-      const observed = yield* originTls.getSetting({ zoneId });
+      const observed = yield* ssl.getOriginTlsClientAuthSettings({ zoneId });
       const observedEnabled = observed.enabled ?? false;
 
       // 2. Capture — the pre-management value, restored on destroy.
@@ -164,7 +164,7 @@ export const SettingProvider = () =>
       if (observedEnabled === news.enabled) {
         return { zoneId, enabled: observedEnabled, initialEnabled };
       }
-      const updated = yield* originTls.putSetting({
+      const updated = yield* ssl.updateOriginTlsClientAuthSettings({
         zoneId,
         enabled: news.enabled,
       });
@@ -179,8 +179,8 @@ export const SettingProvider = () =>
       const { zoneId, initialEnabled } = output;
       // Observe — restore the pre-management value; skip the call when it
       // already matches (idempotent re-delete after a crashed run).
-      const observed = yield* originTls.getSetting({ zoneId });
+      const observed = yield* ssl.getOriginTlsClientAuthSettings({ zoneId });
       if ((observed.enabled ?? false) === initialEnabled) return;
-      yield* originTls.putSetting({ zoneId, enabled: initialEnabled });
+      yield* ssl.updateOriginTlsClientAuthSettings({ zoneId, enabled: initialEnabled });
     }),
   });

@@ -2,9 +2,11 @@ import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as certificatemanager from "@distilled.cloud/gcp/certificatemanager_v1";
+import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -40,6 +42,13 @@ test.provider(
           });
         }),
       );
+      yield* expectFound(
+        GCP.CertificateManager.DnsAuthorization.lookup({
+          dnsAuthorizationId: created.dnsAuthorizationId,
+          location: created.location,
+        }),
+        created,
+      );
 
       expect(created.name).toContain("/dnsAuthorizations/");
       expect(created.dnsAuthorizationId).toEqual(expect.any(String));
@@ -51,6 +60,13 @@ test.provider(
       expect(created.dnsResourceRecordName).toEqual(expect.any(String));
       expect(created.dnsResourceRecordType).toEqual("CNAME");
       expect(created.dnsResourceRecordData).toEqual(expect.any(String));
+      // `updateTime` advances when managed certificates using this auth activate or renew.
+      expect(created).not.toHaveProperty("updateTime");
+
+      const drift = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+      );
+      expect(drift.resources.WwwAuth?.action).toEqual("unchanged");
 
       const fetched = yield* certificatemanager.getProjectsLocationsDnsAuthorizations({
         name: created.name,

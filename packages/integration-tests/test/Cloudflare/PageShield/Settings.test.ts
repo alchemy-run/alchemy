@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as pageShield from "@distilled.cloud/cloudflare/page-shield";
+import * as clientSideSecurity from "@distilled.cloud/cloudflare/client-side-security";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -29,7 +29,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getSettings = (zoneId: string) =>
-  pageShield.getPageShield({ zoneId }).pipe(
+  clientSideSecurity.getSettings({ zoneId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -41,8 +41,8 @@ const getSettings = (zoneId: string) =>
 // reporting flags. Tests start from here so `initial*` capture is
 // deterministic, and destroy must put the zone back here.
 const setBaseline = (zoneId: string) =>
-  pageShield
-    .putPageShield({
+  clientSideSecurity
+    .updateSettings({
       zoneId,
       enabled: false,
       useCloudflareReportingEndpoint: true,
@@ -149,8 +149,8 @@ test.provider(
 
       // The test zone lacks the connection-monitor entitlement — the
       // distilled call must fail with the typed entitlement tag.
-      const error = yield* pageShield
-        .putPageShield({
+      const error = yield* clientSideSecurity
+        .updateSettings({
           zoneId,
           enabled: true,
           useCloudflareReportingEndpoint: true,

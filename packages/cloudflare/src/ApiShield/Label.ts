@@ -1,4 +1,4 @@
-import * as apiGateway from "@distilled.cloud/cloudflare/api-gateway";
+import * as webAssets from "@distilled.cloud/cloudflare/web-assets";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -110,7 +110,7 @@ export const LabelProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          apiGateway.listLabels.pages({ zoneId: zone.id, source: "user" }).pipe(
+          webAssets.listLabels.pages({ zoneId: zone.id, source: "user" }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -183,8 +183,8 @@ export const LabelProvider = () =>
       //    `LabelAlreadyExists` (Cloudflare code 70009): converge by
       //    re-reading the label that won the race.
       if (!observed) {
-        observed = yield* apiGateway
-          .bulkCreateLabelUsers({
+        observed = yield* webAssets
+          .bulkCreateLabelUser({
             zoneId,
             body: [{ name, description: news.description }],
           })
@@ -204,7 +204,7 @@ export const LabelProvider = () =>
       //    patch call entirely on a no-op.
       const desired = news.description ?? "";
       if (observed.description !== desired) {
-        observed = yield* apiGateway.patchLabelUser({
+        observed = yield* webAssets.editLabelUser({
           zoneId,
           name,
           description: desired,
@@ -215,14 +215,14 @@ export const LabelProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* apiGateway
+      yield* webAssets
         .deleteLabelUser({ zoneId: output.zoneId, name: output.name })
         .pipe(Effect.catchTag("LabelNotFound", () => Effect.void));
     }),
   });
 
 type ObservedLabel = Pick<
-  apiGateway.GetLabelUserResponse,
+  webAssets.GetLabelUserResponse,
   "name" | "description" | "source" | "createdAt" | "lastUpdated"
 >;
 
@@ -231,9 +231,9 @@ type ObservedLabel = Pick<
  * code 70014) to `undefined`.
  */
 const getLabel = (zoneId: string, name: string) =>
-  apiGateway.getLabelUser({ zoneId, name }).pipe(
+  webAssets.getLabelUser({ zoneId, name }).pipe(
     Effect.map((label): ObservedLabel | undefined => label),
-    Effect.catchTag("LabelNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("LabelNotFound", () => Effect.undefined),
   );
 
 /**

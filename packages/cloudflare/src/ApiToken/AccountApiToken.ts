@@ -236,8 +236,8 @@ export const AccountApiTokenProvider = () =>
             .pipe(
               Effect.map((token) => token),
               Effect.catchTags({
-                InvalidRoute: () => Effect.succeed(undefined),
-                TokenNotFound: () => Effect.succeed(undefined),
+                InvalidRoute: () => Effect.undefined,
+                TokenNotFound: () => Effect.undefined,
               }),
             )
         : undefined;
@@ -259,7 +259,7 @@ export const AccountApiTokenProvider = () =>
         if (!result.value) {
           return yield* Effect.die(`Cloudflare did not return a value for token "${name}".`);
         }
-        return buildAttributes(result, Redacted.make(result.value), accountId);
+        return buildAttributes(result, result.value, accountId);
       }
 
       // Sync — the update API replaces all mutable fields (name,
@@ -329,8 +329,8 @@ export const AccountApiTokenProvider = () =>
         .pipe(
           Effect.map((token) => buildAttributes(token, output.value, output.accountId)),
           Effect.catchTags({
-            InvalidRoute: () => Effect.succeed(undefined),
-            TokenNotFound: () => Effect.succeed(undefined),
+            InvalidRoute: () => Effect.undefined,
+            TokenNotFound: () => Effect.undefined,
           }),
         );
     }),

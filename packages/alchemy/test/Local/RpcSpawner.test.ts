@@ -1,8 +1,11 @@
+import { delimiter } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "@alchemy.run/test";
 import { newWebSocketRpcSession, type RpcStub } from "capnweb";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
@@ -10,16 +13,18 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { DEV_CA_CERTS_ENV } from "@/Local/DevTrust.ts";
 import { unwrapRpcHandlers } from "@/Local/RpcSerialization.ts";
 import type { RpcProxyApi } from "@/Local/RpcServer.ts";
 import { encodeSessionEnvironment, SESSION_ENV_PARAM } from "@/Local/RpcServerEnvironment.ts";
 import {
   layerServer,
   RpcSpawner,
-  LOGS_PATH,
+  spawnerLogsUrl,
   parseSidecarLogLine,
   type RpcSpawnPayload,
 } from "@/Local/RpcSpawner.ts";
+import { rpcSubpath } from "@/Local/RpcToken.ts";
 import { PlatformServices } from "@/Util/PlatformServices.ts";
 import {
   assertPidExited,
@@ -71,6 +76,26 @@ describe(
     );
 
     it.live(
+      "refuses requests that do not carry the spawner's token",
+      () =>
+        Effect.gen(function* () {
+          const url = yield* RpcSpawner.useSync((spawner) => spawner.url);
+          const origin = new URL(url).origin;
+          const spawn = yield* postRaw(origin, samplePayload(FIXTURE_TS_URL));
+          expect(spawn.status).toBe(401);
+          const forged = yield* postRaw(
+            `${origin}/${"0".repeat(64)}`,
+            samplePayload(FIXTURE_TS_URL),
+          );
+          expect(forged.status).toBe(401);
+          const client = yield* HttpClient.HttpClient;
+          const logs = yield* client.get(`${origin}/logs`).pipe(Effect.orDie);
+          expect(logs.status).toBe(401);
+        }).pipe(Effect.provide(services)),
+      { timeout: 60_000 },
+    );
+
+    it.live(
       "omitEnv withholds matching env vars from the sidecar",
       () =>
         Effect.acquireUseRelease(
@@ -110,6 +135,30 @@ describe(
     );
 
     it.live(
+      "passes the dev session's trusted CAs to the sidecar, not to this process",
+      () =>
+        Effect.gen(function* () {
+          const files = ["/ca/floci.pem", "/ca/portless.pem"].join(delimiter);
+          const url = yield* RpcSpawner.useSync((spawner) => spawner.url);
+          const wsUrl = yield* post(url, samplePayload(FIXTURE_TS_URL));
+          expect(yield* sidecarEnv(wsUrl, [DEV_CA_CERTS_ENV])).toEqual([files]);
+          expect(process.env[DEV_CA_CERTS_ENV]).not.toBe(files);
+        }).pipe(
+          Effect.provide(
+            Layer.provideMerge(
+              layerServer({
+                profile: undefined,
+                envFile: undefined,
+                env: { [DEV_CA_CERTS_ENV]: ["/ca/floci.pem", "/ca/portless.pem"].join(delimiter) },
+              }),
+              Layer.merge(PlatformServices, FetchHttpClient.layer),
+            ),
+          ),
+        ),
+      { timeout: 60_000 },
+    );
+
+    it.live(
       "rejects malformed spawn payloads and non-file URLs",
       () =>
         Effect.gen(function* () {
@@ -141,7 +190,7 @@ describe(
         Effect.gen(function* () {
           const url = yield* RpcSpawner.useSync((spawner) => spawner.url);
           const client = yield* HttpClient.HttpClient;
-          const response = yield* client.get(new URL(LOGS_PATH, url).toString());
+          const response = yield* client.get(spawnerLogsUrl(url));
           const frames = yield* response.stream.pipe(
             Stream.decodeText,
             Stream.splitLines,
@@ -227,6 +276,44 @@ describe(
     );
 
     it.live(
+      "reports when a sidecar exits before announcing its address",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const entry = yield* fs.makeTempFileScoped({ suffix: ".ts" });
+          yield* fs.writeFileString(entry, "process.exit(17);");
+          const url = yield* RpcSpawner.useSync((spawner) => spawner.url);
+          const response = yield* postRaw(url, samplePayload(pathToFileURL(entry).href));
+          expect(response.status).toBe(500);
+          expect(response.body).toContain("exited with code 17 before reporting its address");
+
+          const secondResponse = yield* postRaw(url, samplePayload(pathToFileURL(entry).href));
+          expect(secondResponse.status).toBe(500);
+          expect(secondResponse.body).toContain("exited with code 17 before reporting its address");
+
+          yield* fs.writeFileString(entry, `import ${JSON.stringify(FIXTURE_B_TS_URL)};`);
+          const wsUrl = yield* post(url, samplePayload(pathToFileURL(entry).href));
+          expect(yield* echoWebSocket(wsUrl, "hello")).toBe("echo:hello");
+        }).pipe(Effect.provide(services)),
+      { timeout: 10_000 },
+    );
+
+    it.live(
+      "reports when a signal kills a sidecar before it announces its address",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const entry = yield* fs.makeTempFileScoped({ suffix: ".ts" });
+          yield* fs.writeFileString(entry, 'process.kill(process.pid, "SIGKILL");');
+          const url = yield* RpcSpawner.useSync((spawner) => spawner.url);
+          const response = yield* postRaw(url, samplePayload(pathToFileURL(entry).href));
+          expect(response.status).toBe(500);
+          expect(response.body).toContain("was killed before reporting its address");
+        }).pipe(Effect.provide(services)),
+      { timeout: 10_000 },
+    );
+
+    it.live(
       "url returned for a crash-on-boot fixture is not a usable RPC endpoint",
       () =>
         Effect.gen(function* () {
@@ -242,7 +329,7 @@ describe(
             if (r.status !== 200) {
               return { unusable: true } as const;
             }
-            const usable = yield* canOpenWebSocket(new URL("/parent", r.body));
+            const usable = yield* canOpenWebSocket(new URL(rpcSubpath(r.body, "/parent")));
             return { unusable: !usable } as const;
           }).pipe(
             Effect.flatMap((r) =>
@@ -266,7 +353,7 @@ describe(
           // Subscribe BEFORE spawning (headers received = subscription
           // registered server-side) — with a subscriber connected, the
           // spawner must route sidecar output here instead of its console.
-          const response = yield* client.get(new URL(LOGS_PATH, url).toString());
+          const response = yield* client.get(spawnerLogsUrl(url));
           const collector = yield* response.stream.pipe(
             Stream.decodeText,
             Stream.splitLines,
@@ -340,7 +427,7 @@ const withEchoHandlers = <A>(
   use: (handlers: Pick<EchoClient, "echo" | "env">) => Effect.Effect<A>,
 ): Effect.Effect<A, Error> =>
   Effect.gen(function* () {
-    yield* openWebSocket(new URL("/parent", rpcUrl));
+    yield* openWebSocket(new URL(rpcSubpath(rpcUrl, "/parent")));
     // Sessions carry their stack environment (real clients — the
     // RpcProviderProxy — always send one; a session without it is an error).
     const sessionUrl = new URL(rpcUrl);

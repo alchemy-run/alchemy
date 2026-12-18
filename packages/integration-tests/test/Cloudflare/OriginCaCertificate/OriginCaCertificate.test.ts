@@ -1,13 +1,14 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as originCa from "@distilled.cloud/cloudflare/origin-ca-certificates";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../../names.ts";
 import { TEST_CSR } from "./fixtures/csr.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
@@ -27,7 +28,7 @@ const zoneName = "alchemy-test-2.us";
 // consistently across Cloudflare's edge — ride out 403 blips (`Forbidden`,
 // declared in the distilled error union) on out-of-band verification calls.
 const getCertificate = (certificateId: string) =>
-  originCa.getOriginCaCertificate({ certificateId }).pipe(
+  ssl.getOriginCaCertificate({ certificateId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -54,7 +55,7 @@ test.provider(
   "issue, verify, and revoke a certificate",
   (stack) =>
     Effect.gen(function* () {
-      const hostname = `originissue.${zoneName}`;
+      const hostname = `${testName("originissue")}.${zoneName}`;
       yield* stack.destroy();
 
       const cert = yield* stack.deploy(
@@ -104,7 +105,7 @@ test.provider(
   "list enumerates issued certificates",
   (stack) =>
     Effect.gen(function* () {
-      const hostname = `originlist.${zoneName}`;
+      const hostname = `${testName("originlist")}.${zoneName}`;
       yield* stack.destroy();
 
       const cert = yield* stack.deploy(
@@ -144,7 +145,7 @@ test.provider(
 // engine state (their rows lose `attr`, so `stack.destroy()` can't reclaim
 // them). Revoked/absent both count as cleaned up.
 const revokeQuietly = (certificateId: string) =>
-  originCa.deleteOriginCaCertificate({ certificateId }).pipe(
+  ssl.deleteOriginCaCertificate({ certificateId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -158,7 +159,7 @@ test.provider(
   "recovers a creating-state row whose Output-valued hostnames were lost (#736)",
   (stack) =>
     Effect.gen(function* () {
-      const hostname = `originwedged.${zoneName}`;
+      const hostname = `${testName("originwedged")}.${zoneName}`;
       yield* stack.destroy();
 
       const deployCert = () =>
@@ -261,7 +262,7 @@ test.provider(
   "replacement on requestedValidity change",
   (stack) =>
     Effect.gen(function* () {
-      const hostname = `originvalidity.${zoneName}`;
+      const hostname = `${testName("originvalidity")}.${zoneName}`;
       yield* stack.destroy();
 
       const initial = yield* stack.deploy(
@@ -302,8 +303,8 @@ test.provider(
   "replacement on hostnames change",
   (stack) =>
     Effect.gen(function* () {
-      const hostname = `originhostsa.${zoneName}`;
-      const altHostname = `originhostsb.${zoneName}`;
+      const hostname = `${testName("originhostsa")}.${zoneName}`;
+      const altHostname = `${testName("originhostsb")}.${zoneName}`;
       yield* stack.destroy();
 
       const initial = yield* stack.deploy(

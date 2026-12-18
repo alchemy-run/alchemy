@@ -1,5 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
@@ -50,6 +51,20 @@ import type { Postgres } from "./Postgres.ts";
  * });
  * ```
  *
+ * ### Configuration errors
+ * `connectionString` and `directConnectionString` fail with
+ * `PostgresUrlMissing` when no URL is bound or set, and with
+ * `Config.ConfigError` when the configuration source can't be read.
+ *
+ * **Example:** Fall back only when the URL is missing
+ * ```typescript
+ * const url = yield* conn.connectionString.pipe(
+ *   Effect.catchTag("Railway.PostgresUrlMissing", () =>
+ *     Effect.succeed(Redacted.make("postgres://localhost:5432/dev")),
+ *   ),
+ * ); // a ConfigError still fails
+ * ```
+ *
  * @binding
  * @product Postgres
  * @category Storage & Databases
@@ -74,22 +89,28 @@ export const connectEnvKeys = (postgres: Pick<Postgres, "LogicalId">) => {
 };
 
 export class PostgresUrlMissing extends Data.TaggedError("Railway.PostgresUrlMissing")<{
-  name: string;
+  resourceName: string;
 }> {}
 
 export interface ConnectPostgresClient {
   /**
    * Private (`{name}.railway.internal`) connection string. Pass this to
    * {@link Drizzle.Postgres} or `SQL.Postgres` from a {@link Service}.
+   * Fails with `PostgresUrlMissing` or `Config.ConfigError`.
    */
-  connectionString: Effect.Effect<Redacted.Redacted<string>, PostgresUrlMissing, RuntimeContext>;
+  connectionString: Effect.Effect<
+    Redacted.Redacted<string>,
+    PostgresUrlMissing | Config.ConfigError,
+    RuntimeContext
+  >;
   /**
    * Same private URI — Railway Postgres has no PgBouncer split. Kept so
    * callers matching the Fly `ConnectPostgres` shape keep working.
+   * Fails with `PostgresUrlMissing` or `Config.ConfigError`.
    */
   directConnectionString: Effect.Effect<
     Redacted.Redacted<string>,
-    PostgresUrlMissing,
+    PostgresUrlMissing | Config.ConfigError,
     RuntimeContext
   >;
 }

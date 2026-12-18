@@ -1,4 +1,4 @@
-import * as ddos from "@distilled.cloud/cloudflare/ddos-protection";
+import * as magicTransit from "@distilled.cloud/cloudflare/magic-transit";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -168,7 +168,7 @@ export const DdosAllowlistEntryProvider = () =>
 
       // 3. Ensure — create when missing.
       if (!observed) {
-        observed = yield* ddos.createAdvancedTcpProtectionAllowlist({
+        observed = yield* magicTransit.createAdvancedTcpProtectionConfigAllowlist({
           accountId,
           prefix: news.prefix,
           comment,
@@ -180,7 +180,7 @@ export const DdosAllowlistEntryProvider = () =>
       //    patch entirely on a no-op.
       const dirty = observed.comment !== comment || observed.enabled !== enabled;
       if (dirty) {
-        observed = yield* ddos.patchAdvancedTcpProtectionAllowlistItem({
+        observed = yield* magicTransit.updateAdvancedTcpProtectionConfigAllowlistPrefix({
           accountId,
           prefixId: observed.id,
           comment,
@@ -192,8 +192,8 @@ export const DdosAllowlistEntryProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* ddos
-        .deleteAdvancedTcpProtectionAllowlistItem({
+      yield* magicTransit
+        .deleteAdvancedTcpProtectionConfigAllowlistPrefix({
           accountId: output.accountId,
           prefixId: output.allowlistId,
         })
@@ -202,7 +202,7 @@ export const DdosAllowlistEntryProvider = () =>
 
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* ddos.listAdvancedTcpProtectionAllowlists.pages({ accountId }).pipe(
+      return yield* magicTransit.listAdvancedTcpProtectionConfigAllowlist.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -220,16 +220,16 @@ export const DdosAllowlistEntryProvider = () =>
     }),
   });
 
-type ObservedEntry = ddos.GetAdvancedTcpProtectionAllowlistItemResponse;
+type ObservedEntry = magicTransit.GetAdvancedTcpProtectionConfigAllowlistPrefixResponse;
 
 /**
  * Read an allowlist entry by id, mapping "gone" (`AllowlistEntryNotFound`,
  * HTTP 404) to `undefined`.
  */
 const getEntry = (accountId: string, prefixId: string) =>
-  ddos.getAdvancedTcpProtectionAllowlistItem({ accountId, prefixId }).pipe(
+  magicTransit.getAdvancedTcpProtectionConfigAllowlistPrefix({ accountId, prefixId }).pipe(
     Effect.map((entry): ObservedEntry | undefined => entry),
-    Effect.catchTag("AllowlistEntryNotFound", () => Effect.succeed(undefined)),
+    Effect.catchTag("AllowlistEntryNotFound", () => Effect.undefined),
   );
 
 /**
@@ -237,7 +237,7 @@ const getEntry = (accountId: string, prefixId: string) =>
  * same prefix, pick the oldest for determinism.
  */
 const findByPrefix = (accountId: string, prefix: string) =>
-  ddos.listAdvancedTcpProtectionAllowlists.items({ accountId }).pipe(
+  magicTransit.listAdvancedTcpProtectionConfigAllowlist.items({ accountId }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk)

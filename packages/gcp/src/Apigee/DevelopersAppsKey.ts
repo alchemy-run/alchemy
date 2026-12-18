@@ -4,8 +4,10 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -51,7 +53,7 @@ export type DevelopersAppsKeyProps = {
    * omitted, a unique secret is generated. Immutable — changing it
    * replaces the key.
    */
-  consumerSecret?: string;
+  consumerSecret?: Redacted.Redacted<string>;
   /**
    * Scopes to apply to the key.
    */
@@ -87,7 +89,7 @@ export type DevelopersAppsKey = Resource<
     /** Consumer key. */
     consumerKey: string;
     /** Consumer secret. */
-    consumerSecret: string | undefined;
+    consumerSecret: Redacted.Redacted<string> | undefined;
     /** Parent developer email. */
     developer: string;
     /** Parent app name. */
@@ -147,7 +149,7 @@ export const DevelopersAppsKey = Resource<DevelopersAppsKey>("GCP.Apigee.Develop
 export class DevelopersAppsKeyNotResolved extends Data.TaggedError(
   "GCP.Apigee.DevelopersAppsKeyNotResolved",
 )<{
-  name: string;
+  resourceName: string;
 }> {}
 
 const developerEmailOf = (developer: string) =>
@@ -168,14 +170,16 @@ const toKeyId = (id: string, explicit: string | undefined, existing?: string) =>
     return yield* createPhysicalName({ id, maxLength: 64, lowercase: true });
   });
 
-const toSecret = (id: string, explicit: string | undefined) =>
+const toSecret = (id: string, explicit: Redacted.Redacted<string> | undefined) =>
   Effect.gen(function* () {
     if (explicit !== undefined) return explicit;
-    return yield* createPhysicalName({
-      id: `${id}-secret`,
-      maxLength: 64,
-      lowercase: true,
-    });
+    return Redacted.make(
+      yield* createPhysicalName({
+        id: `${id}-secret`,
+        maxLength: 64,
+        lowercase: true,
+      }),
+    );
   });
 
 const productsOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
@@ -206,7 +210,7 @@ const toAttrs = (
 const getByName = (name: string) =>
   apigee
     .getOrganizationsDevelopersAppsKeys({ name })
-    .pipe(Effect.catchTag(["NotFound", "ApigeeResourceNotFound"], () => Effect.succeed(undefined)));
+    .pipe(Effect.catchTag(["NotFound", "ApigeeResourceNotFound"], () => Effect.undefined));
 
 const listDeveloperEmails = (organization: string) =>
   apigee
@@ -242,7 +246,7 @@ export const DevelopersAppsKeyProvider = () =>
       const secretChanged =
         previousSecret !== undefined &&
         news.consumerSecret !== undefined &&
-        news.consumerSecret !== previousSecret;
+        !sameValue(news.consumerSecret, previousSecret);
       const developerChanged =
         previousDeveloper !== undefined &&
         developerEmailOf(news.developer) !== developerEmailOf(previousDeveloper);
@@ -343,20 +347,18 @@ export const DevelopersAppsKeyProvider = () =>
       if (current === undefined) {
         const created = yield* apigee
           .createOrganizationsDevelopersAppsKeys({
+            consumerKey,
+            consumerSecret,
+            expiresInSeconds: news.expiresInSeconds,
+            attributes: recordToAttributes(attributes),
             parent,
-            body: {
-              consumerKey,
-              consumerSecret,
-              expiresInSeconds: news.expiresInSeconds,
-              attributes: recordToAttributes(attributes),
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
       }
 
       if (current === undefined) {
-        return yield* new DevelopersAppsKeyNotResolved({ name });
+        return yield* new DevelopersAppsKeyNotResolved({ resourceName: name });
       }
 
       const observedAttributes = attributesToRecord(current.attributes);
@@ -370,14 +372,12 @@ export const DevelopersAppsKeyProvider = () =>
 
       if (scopesChanged || productsChanged || statusChanged || attributesChanged) {
         current = yield* apigee.updateDeveloperAppKeyOrganizationsDevelopersAppsKeys({
+          consumerKey,
+          scopes: news.scopes,
+          apiProducts: news.apiProducts,
+          attributes: recordToAttributes(attributes),
           name,
           action: statusChanged ? status : undefined,
-          body: {
-            consumerKey,
-            scopes: news.scopes,
-            apiProducts: news.apiProducts,
-            attributes: recordToAttributes(attributes),
-          },
         });
       }
 

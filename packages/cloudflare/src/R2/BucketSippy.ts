@@ -260,7 +260,7 @@ export const BucketSippyProvider = () =>
       const observed = yield* r2.getBucketSippy({ accountId: acct, bucketName, jurisdiction }).pipe(
         Effect.map((config): r2.GetBucketSippyResponse | undefined => config),
         // The bucket itself is gone — so is its Sippy configuration.
-        Effect.catchTag("NoSuchBucket", () => Effect.succeed(undefined)),
+        Effect.catchTag("NoSuchBucket", () => Effect.undefined),
       );
       // A bucket with Sippy never configured (or disabled) reads back as
       // `{ enabled: false }` — that is "absent" for this resource.
@@ -285,15 +285,15 @@ export const BucketSippyProvider = () =>
       // present — so observe/ensure/sync collapse into one idempotent
       // call. Source/destination secrets are write-only, so an observed
       // config can never be diffed against the desired one anyway.
-      const synced = yield* r2.putBucketSippy({
+      const synced = yield* r2.enableBucketSippy({
         accountId: acct,
         bucketName,
         jurisdiction,
         source: toRequestSource(news.source),
         destination: {
           provider: "r2",
-          accessKeyId: Redacted.value(news.destination.accessKeyId),
-          secretAccessKey: Redacted.value(news.destination.secretAccessKey),
+          accessKeyId: news.destination.accessKeyId,
+          secretAccessKey: news.destination.secretAccessKey,
         },
       });
 
@@ -305,7 +305,7 @@ export const BucketSippyProvider = () =>
       // success (`{ enabled: false }`); a missing bucket means there is
       // nothing left to disable — both make delete idempotent.
       yield* r2
-        .deleteBucketSippy({
+        .disableBucketSippy({
           accountId: output.accountId,
           bucketName: output.bucketName,
           jurisdiction: output.jurisdiction,
@@ -359,14 +359,14 @@ const toRequestSource = (source: BucketSippySource) =>
         provider: "aws" as const,
         bucket: source.bucket,
         region: source.region,
-        accessKeyId: Redacted.value(source.accessKeyId),
-        secretAccessKey: Redacted.value(source.secretAccessKey),
+        accessKeyId: source.accessKeyId,
+        secretAccessKey: source.secretAccessKey,
       }
     : {
         provider: "gcs" as const,
         bucket: source.bucket,
         clientEmail: source.clientEmail,
-        privateKey: Redacted.value(source.privateKey),
+        privateKey: source.privateKey,
       };
 
 const toAttributes = (
@@ -395,6 +395,10 @@ const toAttributes = (
     provider: config.destination?.provider ?? undefined,
     account: config.destination?.account ?? undefined,
     bucket: config.destination?.bucket ?? undefined,
-    accessKeyId: config.destination?.accessKeyId ?? undefined,
+    // The attribute is a plain string, so the SDK's redacted value is revealed.
+    accessKeyId:
+      config.destination?.accessKeyId == null
+        ? undefined
+        : Redacted.value(config.destination.accessKeyId),
   },
 });

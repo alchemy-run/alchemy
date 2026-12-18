@@ -1,6 +1,6 @@
 import { stateStoreScope } from "@alchemy.run/cloudflare/Alchemist/StateStore";
 import { expect, it } from "@alchemy.run/test";
-import { providerContext } from "alchemy/Alchemist/routes/state";
+import * as Alchemist from "alchemy/Alchemist";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import { ArtifactStore, createArtifactStore } from "alchemy/Artifacts";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
@@ -66,14 +66,16 @@ const withIsolatedHome = <A, E, R>(effect: (envFile: string) => Effect.Effect<A,
           }
         }),
     );
+    const tempHome = ConfigProvider.layer(ConfigProvider.fromUnknown({ ALCHEMY_HOME: dir }));
     return yield* effect(envFile).pipe(
       Effect.provide(
         Layer.mergeAll(
-          Layer.provide(ProfileStoreLive, PlatformServices),
-          Layer.provide(CredentialsStoreLive, PlatformServices),
+          // The stores read `ALCHEMY_HOME` through the ConfigProvider they're given.
+          Layer.provide(ProfileStoreLive, Layer.merge(PlatformServices, tempHome)),
+          Layer.provide(CredentialsStoreLive, Layer.merge(PlatformServices, tempHome)),
           Layer.succeed(AlchemyContext, { dotAlchemy: dir, dev: false, adopt: false }),
           Interaction.layerNonInteractive(),
-          ConfigProvider.layer(ConfigProvider.fromUnknown({})),
+          tempHome,
           FetchHttpClient.layer,
           Layer.succeed(ArtifactStore, createArtifactStore()),
         ),
@@ -93,7 +95,7 @@ const resolveStateStoreScope = (target: { readonly profile?: string; readonly en
     );
     if (cloudflare === undefined) return yield* Effect.die(new Error("no cloudflare provider"));
     return yield* stateStoreScope(undefined).pipe(
-      Effect.provide(yield* providerContext(cloudflare, target)),
+      Effect.provide(yield* Alchemist.State.providerContext(cloudflare, target)),
     );
   });
 

@@ -5,11 +5,19 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import { toTagRecord } from "./internal.ts";
+
+export class LocationApiKeyUnexpectedResponse extends Data.TaggedError(
+  "LocationApiKeyUnexpectedResponse",
+)<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 /**
  * What a Location API key is allowed to call. Keys authorize *unsigned*
@@ -29,9 +37,10 @@ export interface ApiKeyRestrictions {
   allowResources: string[];
   /**
    * Optional HTTP referer patterns the key may be used from, e.g.
-   * `["https://example.com/*"]`.
+   * `[Redacted.make("https://example.com/*")]` (Location marks referers
+   * sensitive).
    */
-  allowReferers?: string[];
+  allowReferers?: Redacted.Redacted<string>[];
 }
 
 export interface ApiKeyProps {
@@ -89,8 +98,18 @@ export interface ApiKey extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  ApiKeyLookup
 > {}
+
+/**
+ * Props for {@link ApiKey.lookup}: find an API key this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface ApiKeyLookup {
+  /** The key name of the existing API key. */
+  keyName: string;
+}
 
 /**
  * An Amazon Location Service API key. API keys authorize **unsigned**
@@ -130,10 +149,20 @@ export interface ApiKey extends Resource<
  *   restrictions: {
  *     allowActions: ["geo:GetMap*"],
  *     allowResources: ["arn:aws:geo:*:*:map/*"],
- *     allowReferers: ["https://example.com/*"],
+ *     allowReferers: [Redacted.make("https://example.com/*")],
  *   },
  *   expireTime: "2027-01-01T00:00:00Z",
  * });
+ * ```
+ *
+ * ### Looking up an existing API key
+ * `ApiKey.lookup` references an API key Alchemy doesn't manage (created in the
+ * console or by another stack), found by `keyName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing API key
+ * ```typescript
+ * const existing = AWS.Location.ApiKey.lookup({ keyName: "my-api-key" });
  * ```
  *
  * @resource
@@ -146,16 +175,10 @@ const createKeyName = (id: string, props: { keyName?: string | undefined }) =>
     return yield* createPhysicalName({ id, maxLength: 100 });
   });
 
-const unredact = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const toRestrictions = (restrictions: location.ApiKeyRestrictions): ApiKeyRestrictions => ({
   allowActions: [...restrictions.AllowActions],
   allowResources: [...restrictions.AllowResources],
-  allowReferers:
-    restrictions.AllowReferers === undefined
-      ? undefined
-      : (restrictions.AllowReferers as (string | Redacted.Redacted<string>)[]).map(unredact),
+  allowReferers: restrictions.AllowReferers ? [...restrictions.AllowReferers] : undefined,
 });
 
 /** Order-insensitive structural comparison of key restrictions. */
@@ -164,7 +187,8 @@ const sameRestrictions = (a: ApiKeyRestrictions, b: ApiKeyRestrictions) => {
     JSON.stringify({
       actions: [...r.allowActions].sort(),
       resources: [...r.allowResources].sort(),
-      referers: [...(r.allowReferers ?? [])].sort(),
+      // Referers compare by their plain text.
+      referers: (r.allowReferers ?? []).map((referer) => Redacted.value(referer)).sort(),
     });
   return norm(a) === norm(b);
 };
@@ -172,12 +196,12 @@ const sameRestrictions = (a: ApiKeyRestrictions, b: ApiKeyRestrictions) => {
 const readKey = Effect.fn(function* (keyName: string) {
   const found = yield* location
     .describeKey({ KeyName: keyName })
-    .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+    .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
   if (!found) return undefined;
   return {
     keyName: found.KeyName,
     keyArn: found.KeyArn,
-    key: Redacted.make(unredact(found.Key)),
+    key: found.Key,
     restrictions: toRestrictions(found.Restrictions),
     expireTime: found.ExpireTime ? found.ExpireTime.toISOString() : undefined,
     description: found.Description ? found.Description : undefined,
@@ -206,6 +230,11 @@ export const ApiKeyProvider = () =>
             });
             return hydrated.filter((attrs): attrs is ApiKey["Attributes"] => attrs !== undefined);
           }),
+        lookup: Effect.fn(function* ({ keyName }) {
+          const state = yield* readKey(keyName);
+          if (!state) return undefined;
+          return state;
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const keyName = output?.keyName ?? (yield* createKeyName(id, olds ?? {}));
           const state = yield* readKey(keyName);
@@ -238,19 +267,25 @@ export const ApiKeyProvider = () =>
                 KeyName: keyName,
                 Restrictions: desiredRestrictions,
                 Description: news.description,
-                ExpireTime: news.expireTime ? new Date(news.expireTime) : undefined,
+                ExpireTime: news.expireTime
+                  ? // oxlint-disable-next-line effecttsgo/global-date-in-effect -- `new Date` reads timezone-less date-times as local time; `DateTime.makeUnsafe` would read them as UTC
+                    new Date(news.expireTime)
+                  : undefined,
                 NoExpiry: news.expireTime ? undefined : (news.noExpiry ?? true),
                 Tags: desiredTags,
               })
               .pipe(Effect.catchTag("ConflictException", () => Effect.void));
             state = yield* readKey(keyName);
             if (state === undefined) {
-              return yield* Effect.fail(new Error(`failed to read created API key ${keyName}`));
+              return yield* new LocationApiKeyUnexpectedResponse({
+                message: `failed to read created API key ${keyName}`,
+              });
             }
           }
 
           const desiredExpireTime = news.expireTime
-            ? new Date(news.expireTime).toISOString()
+            ? // oxlint-disable-next-line effecttsgo/global-date-in-effect -- `new Date` reads timezone-less date-times as local time; `DateTime.makeUnsafe` would read them as UTC
+              new Date(news.expireTime).toISOString()
             : undefined;
           if (
             state.description !== (news.description ?? undefined) ||
@@ -261,7 +296,10 @@ export const ApiKeyProvider = () =>
               KeyName: keyName,
               Description: news.description,
               Restrictions: desiredRestrictions,
-              ExpireTime: desiredExpireTime ? new Date(desiredExpireTime) : undefined,
+              ExpireTime: desiredExpireTime
+                ? // oxlint-disable-next-line effecttsgo/global-date-in-effect -- `new Date` reads timezone-less date-times as local time; `DateTime.makeUnsafe` would read them as UTC
+                  new Date(desiredExpireTime)
+                : undefined,
               NoExpiry: desiredExpireTime ? undefined : true,
               // Required to update a key that has been used recently.
               ForceUpdate: true,
@@ -286,7 +324,9 @@ export const ApiKeyProvider = () =>
 
           const final = yield* readKey(keyName);
           if (!final) {
-            return yield* Effect.fail(new Error(`failed to read reconciled API key ${keyName}`));
+            return yield* new LocationApiKeyUnexpectedResponse({
+              message: `failed to read reconciled API key ${keyName}`,
+            });
           }
           return final;
         }),
