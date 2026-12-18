@@ -27,6 +27,7 @@ export * from "./ExternalStorage.ts";
 export * from "./FederationIssuer.ts";
 export * from "./FederationRule.ts";
 export * from "./Invite.ts";
+export * from "./IpAllowlist.ts";
 export * from "./Memory.ts";
 export * from "./MemoryStore.ts";
 export * from "./PollWork.ts";

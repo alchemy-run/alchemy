@@ -18,6 +18,7 @@ import { ExternalStorage, ExternalStorageProvider } from "./ExternalStorage.ts";
 import { FederationIssuer, FederationIssuerProvider } from "./FederationIssuer.ts";
 import { FederationRule, FederationRuleProvider } from "./FederationRule.ts";
 import { Invite, InviteProvider } from "./Invite.ts";
+import { IpAllowlist, IpAllowlistProvider } from "./IpAllowlist.ts";
 import { Memory, MemoryProvider } from "./Memory.ts";
 import { MemoryStore, MemoryStoreProvider } from "./MemoryStore.ts";
 import { RbacGroup, RbacGroupProvider } from "./RbacGroup.ts";
@@ -59,6 +60,7 @@ export const providers = () =>
       Deployment,
       Environment,
       Invite,
+      IpAllowlist,
       FederationIssuer,
       FederationRule,
       ServiceAccount,
@@ -90,6 +92,7 @@ export const providers = () =>
         DeploymentProvider(),
         EnvironmentProvider(),
         InviteProvider(),
+        IpAllowlistProvider(),
         FederationIssuerProvider(),
         FederationRuleProvider(),
         ServiceAccountProvider(),

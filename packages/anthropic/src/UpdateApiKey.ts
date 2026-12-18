@@ -25,6 +25,10 @@ export interface UpdateApiKeyOptions {
  * you trust with that.
  * :::
  *
+ * To delete an Admin API key itself, call `deleteAdminApiKey` from
+ * `@distilled.cloud/anthropic/organizations` under `Anthropic.asAdmin`: a
+ * key that removes admin keys is not something to leave bound in a host.
+ *
  * ### Turning a key off
  * **Example:** Deactivate a leaked key
  * ```typescript
