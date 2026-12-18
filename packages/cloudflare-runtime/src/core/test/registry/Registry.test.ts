@@ -271,6 +271,53 @@ describe.each(watcherModes)(
       }).pipe(Effect.provide(NodeServices.layer)),
     );
 
+    // Several dev processes share one registry directory. On Windows a
+    // rename onto an entry another process has open, or is removing, fails
+    // with EPERM for a moment.
+    it.live(
+      "writes an entry other registries are reading and replacing",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const home = yield* fs.makeTempDirectoryScoped({
+            prefix: "cloudflare-runtime-test",
+          });
+          const sharedServices = Registry.RegistryLive.pipe(
+            Layer.provideMerge(Paths.PathsLive),
+            Layer.provide(
+              ConfigProvider.layer(
+                ConfigProvider.fromUnknown({
+                  CLOUDFLARE_RUNTIME_HOME: home,
+                  CLOUDFLARE_RUNTIME_FILE_SYSTEM_SUPPORTS_WATCHER: fileSystemSupportsWatcher,
+                }),
+              ),
+            ),
+            Layer.provideMerge(NodeServices.layer),
+          );
+          const entry = registryEntry("contended-entry");
+          const subscriber = subscriberEntry(entry.scriptName);
+          // Each process has its own registry: its own lock and its own reads.
+          const process = (index: number) =>
+            Effect.gen(function* () {
+              const registry = yield* Registry.Registry;
+              yield* registry
+                .read([subscriber])
+                .pipe(Effect.forever, Effect.forkScoped({ startImmediately: true }));
+              yield* Effect.forEach(
+                Array.from({ length: 100 }),
+                (_, write) =>
+                  // Closing the write's scope removes the entry, as a stopping worker does.
+                  Effect.scoped(
+                    registry.write({ ...entry, debugPortAddress: `127.0.0.1:${index}${write}` }),
+                  ),
+                { discard: true },
+              );
+            }).pipe(Effect.scoped, Effect.provide(sharedServices));
+          yield* Effect.forEach([1, 2, 3, 4], process, { concurrency: "unbounded", discard: true });
+        }).pipe(Effect.provide(NodeServices.layer)),
+      { timeout: 60_000 },
+    );
+
     it.live("publishes complete entries atomically during creation and replacement", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;

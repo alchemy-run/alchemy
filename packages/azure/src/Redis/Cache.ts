@@ -19,6 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -104,7 +105,7 @@ export interface CacheRedisConfiguration {
    * configuration setting changes; a change to it alone is not detected.
    * @default none
    */
-  rdbStorageConnectionString?: string;
+  rdbStorageConnectionString?: Redacted.Redacted<string>;
   /**
    * Enable AOF persistence to a storage account (Premium only).
    * @default false
@@ -115,13 +116,13 @@ export interface CacheRedisConfiguration {
    * back (see `rdbStorageConnectionString`).
    * @default none
    */
-  aofStorageConnectionString0?: string;
+  aofStorageConnectionString0?: Redacted.Redacted<string>;
   /**
    * Second storage account connection string for AOF persistence. Not read
    * back (see `rdbStorageConnectionString`).
    * @default none
    */
-  aofStorageConnectionString1?: string;
+  aofStorageConnectionString1?: Redacted.Redacted<string>;
   /**
    * Auth method for the persistence storage account: `SAS` or
    * `ManagedIdentity`.
@@ -490,7 +491,6 @@ export interface Cache extends Resource<
  * **Example:** Count hits with an access key from an Azure Function
  * ```typescript
  * import * as Redis from "@alchemy.run/redis";
- * import * as Redacted from "effect/Redacted";
  *
  * // init
  * const host = yield* cache.hostName;
@@ -502,7 +502,7 @@ export interface Cache extends Resource<
  * const url = Redis.connectionUrl({
  *   host: hostName,
  *   port: 6380,
- *   password: Redacted.value(primaryKey!),
+ *   password: primaryKey!,
  *   tls: true,
  * });
  * const count = yield* Redis.run(url, "INCR", ["hits"]);
@@ -629,8 +629,8 @@ const toConfiguration = (config: CacheRedisConfiguration | undefined) => {
   };
   const secrets: WireConfiguration = {
     rdb_storage_connection_string: c.rdbStorageConnectionString,
-    aof_storage_connection_string_0: c.aofStorageConnectionString0,
-    aof_storage_connection_string_1: c.aofStorageConnectionString1,
+    aof_storage_connection_string_0: c.aofStorageConnectionString0?.pipe(Redacted.value),
+    aof_storage_connection_string_1: c.aofStorageConnectionString1?.pipe(Redacted.value),
   };
   const strip = (value: WireConfiguration) =>
     Object.fromEntries(
@@ -706,7 +706,8 @@ export const CacheProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       const sku = news.sku ?? "Basic";
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||

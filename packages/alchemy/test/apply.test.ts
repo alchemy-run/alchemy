@@ -824,6 +824,20 @@ describe("basic operations", { tags: ["unit", "local"] }, () => {
     }),
   );
 
+  test.provider("a stage-dependent field resolves through Output.fromEffect (#1220)", (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const string = yield* Effect.gen(function* () {
+        const B = yield* TestResource("B", {
+          string: Output.fromEffect(Stack.useSync((s) => `site-${s.stage}`)),
+        });
+        return B.string;
+      }).pipe(stack.deploy);
+      expect(string).toEqual(`site-${stack.stage}`);
+      yield* stack.destroy();
+    }),
+  );
+
   test.provider("a mapEffect read by many props runs once per deploy", (stack) =>
     Effect.gen(function* () {
       let runs = 0;

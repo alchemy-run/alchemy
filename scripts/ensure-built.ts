@@ -22,6 +22,10 @@
 // `node_modules/.cache/distilled-bundle/<package>` (bundle-lib prunes unknown
 // files from `lib/`).
 //
+// When distilled is a clean checkout of a commit that distilled's CI published
+// to pkg.distilled.cloud, the bundle step copies the bundled JavaScript out of
+// those tarballs instead, and falls back to bundle-lib when any is missing.
+//
 // Before any of that, distilled packages without a `lib/` (a fresh checkout)
 // are emitted with their own `tsrs -b`. Only the SDKs the workspace depends on
 // (and their distilled dependencies) are emitted; the rest of distilled's
@@ -37,6 +41,8 @@ import { Argument, Command } from "effect/cli";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { FetchHttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { ChildProcess } from "effect/process";
@@ -251,12 +257,111 @@ const staleDistilled = Effect.fn(function* (root: string) {
   );
 });
 
-const bundleDistilled = Effect.fn(function* (root: string) {
+const writeDistilledStamps = Effect.fn(function* (root: string, names: ReadonlyArray<string>) {
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(path.dirname(distilledStamp(root, path, names[0]!)), {
+    recursive: true,
+  });
+  yield* Effect.forEach(names, (name) => fs.writeFileString(distilledStamp(root, path, name), ""));
+});
+
+const PREBUILT_REGISTRY = "https://pkg.distilled.cloud";
+
+/** Files bundle-lib writes in `lib/`; it leaves the `.d.ts` files as tsrs emitted them. */
+const isBundleOutput = (file: string) => /\.js(\.map)?$/.test(file) || file.endsWith(".json");
+
+/** Fails before it touches `lib/` when distilled has local changes or a tarball is missing. */
+const usePrebuiltDistilled = Effect.fn(
+  function* (distilled: string, names: ReadonlyArray<string>) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner;
+    const git = (...args: Array<string>) =>
+      spawner.string(ChildProcess.make("git", ["-C", distilled, ...args]));
+    if ((yield* git("status", "--porcelain")).trim() !== "") {
+      return yield* Effect.fail(new Error("distilled has local changes"));
+    }
+    const commit = (yield* git("rev-parse", "HEAD")).trim();
+    const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+    const temp = yield* fs.makeTempDirectoryScoped({ prefix: "distilled-prebuilt-" });
+    const packages = ["core", ...names];
+    yield* Effect.forEach(
+      packages,
+      Effect.fnUntraced(function* (name) {
+        const response = yield* client.get(
+          `${PREBUILT_REGISTRY}/@distilled.cloud/${name}/${commit}`,
+        );
+        yield* fs.writeFile(
+          path.join(temp, `${name}.tgz`),
+          new Uint8Array(yield* response.arrayBuffer),
+        );
+        yield* fs.makeDirectory(path.join(temp, name));
+        const exitCode = yield* spawner.exitCode(
+          ChildProcess.make("tar", ["-xzf", `${name}.tgz`, "-C", name], { cwd: temp }),
+        );
+        if (exitCode !== 0) {
+          return yield* Effect.fail(new Error(`tar exited with code ${exitCode} for ${name}`));
+        }
+      }),
+      { concurrency: 8 },
+    );
+    yield* Effect.forEach(
+      packages,
+      Effect.fnUntraced(function* (name) {
+        const lib = path.join(distilled, "packages", name, "lib");
+        const prebuilt = path.join(temp, name, "package", "lib");
+        const files = (yield* fs.readDirectory(prebuilt, { recursive: true })).filter(
+          isBundleOutput,
+        );
+        const keep = new Set(files);
+        const stale = (yield* fs.readDirectory(lib, { recursive: true })).filter(
+          (file) => isBundleOutput(file) && !keep.has(file),
+        );
+        yield* Effect.forEach(stale, (file) => fs.remove(path.join(lib, file)), {
+          concurrency: 64,
+          discard: true,
+        });
+        yield* Effect.forEach(
+          files,
+          (file) =>
+            fs
+              .makeDirectory(path.dirname(path.join(lib, file)), { recursive: true })
+              .pipe(Effect.andThen(fs.copyFile(path.join(prebuilt, file), path.join(lib, file)))),
+          { concurrency: 64, discard: true },
+        );
+      }),
+      { concurrency: 4, discard: true },
+    );
+    return commit;
+  },
+  Effect.scoped,
+  Effect.provide(FetchHttpClient.layer),
+);
+
+const bundleDistilled = Effect.fn(function* (root: string) {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner;
   const stale = yield* staleDistilled(root);
   if (stale.length === 0) return;
+  const prebuilt = yield* usePrebuiltDistilled(
+    path.join(root, "submodules", "distilled"),
+    stale,
+  ).pipe(
+    Effect.timeout("2 minutes"),
+    Effect.tap((commit) =>
+      Effect.logInfo(
+        `Using the published build of distilled ${commit.slice(0, 10)}: ${stale.join(", ")}`,
+      ),
+    ),
+    Effect.as(true),
+    Effect.catch((error) =>
+      Effect.logInfo(
+        `No published build of distilled to use (${error instanceof Error ? error.message : String(error)})`,
+      ).pipe(Effect.as(false)),
+    ),
+  );
+  if (prebuilt) return yield* writeDistilledStamps(root, stale);
   yield* Effect.logInfo(`Bundling stale distilled packages: ${stale.join(", ")}`);
   const pathEnv = yield* Config.String("PATH").pipe(Config.withDefault(""));
   const exitCode = yield* spawner.exitCode(
@@ -281,10 +386,7 @@ const bundleDistilled = Effect.fn(function* (root: string) {
   if (exitCode !== 0) {
     return yield* Effect.fail(new Error(`Distilled bundle failed with exit code ${exitCode}`));
   }
-  yield* fs.makeDirectory(path.dirname(distilledStamp(root, path, stale[0]!)), {
-    recursive: true,
-  });
-  yield* Effect.forEach(stale, (name) => fs.writeFileString(distilledStamp(root, path, name), ""));
+  yield* writeDistilledStamps(root, stale);
 });
 
 const command = Command.make(

@@ -17,7 +17,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // (`Forbidden`, declared in the distilled error union) on the test's
 // own out-of-band verification calls.
 const getSettings = (accountId: string) =>
-  zeroTrust.getDeviceSetting({ accountId }).pipe(
+  zeroTrust.getDeviceSettings({ accountId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),

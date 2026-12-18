@@ -134,8 +134,8 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
       if (!entries.every(([, value]) => value._tag === "Effect"))
         return wrongArguments(site, "Effect.all");
       return Effect.succeed(
-        lazy(() =>
-          Effect.gen(function* () {
+        lazy(
+          Effect.fn(function* () {
             const out: Record<string, V> = {};
             for (const [key, value] of entries)
               out[key] = yield* (value as V & { _tag: "Effect" }).run;
@@ -145,8 +145,8 @@ export const make = (kit: Kit): { readonly models: Models; readonly values: Reco
       );
     }
     return Effect.succeed(
-      lazy(() =>
-        Effect.gen(function* () {
+      lazy(
+        Effect.fn(function* () {
           const items = yield* each("Effect.all", given, site);
           const out: Array<V> = [];
           for (const item of items) {

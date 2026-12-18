@@ -1,4 +1,4 @@
-import * as workers from "@distilled.cloud/cloudflare/workers";
+import * as observability from "@distilled.cloud/cloudflare/observability";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -262,8 +262,8 @@ export const ObservabilityDestinationProvider = () =>
       //    to tell a creation race (converge via sync below) from a
       //    genuine failure (re-fail).
       if (!observed) {
-        const created = yield* workers
-          .createObservabilityDestination({
+        const created = yield* observability
+          .createDestination({
             accountId,
             name,
             enabled,
@@ -301,8 +301,8 @@ export const ObservabilityDestinationProvider = () =>
         observed.configuration.url !== url ||
         !sameHeaders(observed.configuration.headers, headers, appliedHeaders)
       ) {
-        const patched = yield* workers
-          .patchObservabilityDestination({
+        const patched = yield* observability
+          .updateDestination({
             accountId,
             slug: observed.slug,
             enabled,
@@ -330,8 +330,8 @@ export const ObservabilityDestinationProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* workers
-        .deleteObservabilityDestination({
+      yield* observability
+        .deleteDestination({
           accountId: output.accountId,
           slug: output.slug,
         })
@@ -345,7 +345,7 @@ export const ObservabilityDestinationProvider = () =>
     // write-only on the API, so — like `read` — they never appear here.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* workers.listObservabilityDestinations.items({ accountId }).pipe(
+      return yield* observability.listDestinations.items({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).map((observed) => toAttributes(observed, accountId)),
@@ -354,10 +354,10 @@ export const ObservabilityDestinationProvider = () =>
     }),
   });
 
-type ObservedDestination = workers.ListObservabilityDestinationsResponse["result"][number];
+type ObservedDestination = observability.ObservabilityDestination;
 
 const isObservedDestination = (
-  value: ObservedDestination | workers.CreateObservabilityDestinationResponse,
+  value: ObservedDestination | observability.CreateDestinationResponse,
 ): value is ObservedDestination => Predicate.hasProperty(value.configuration, "headers");
 
 const createDestinationName = (id: string) => createPhysicalName({ id, lowercase: true });
@@ -367,7 +367,7 @@ const createDestinationName = (id: string) => createPhysicalName({ id, lowercase
  * so observation goes through the list endpoint.
  */
 const findBySlug = (accountId: string, slug: string) =>
-  workers.listObservabilityDestinations.items({ accountId }).pipe(
+  observability.listDestinations.items({ accountId }).pipe(
     Stream.filter((d) => d.slug === slug),
     Stream.runCollect,
     Effect.map((chunk) => Array.from(chunk).at(0)),
@@ -378,7 +378,7 @@ const findBySlug = (accountId: string, slug: string) =>
  * uniqueness, so a match identifies the destination.
  */
 const findByName = (accountId: string, name: string) =>
-  workers.listObservabilityDestinations.items({ accountId }).pipe(
+  observability.listDestinations.items({ accountId }).pipe(
     Stream.filter((d) => d.name === name),
     Stream.runCollect,
     Effect.map((chunk) => Array.from(chunk).at(0)),
@@ -398,7 +398,7 @@ const freshObserved = (accountId: string, slug: string) =>
           // succeeded and this read except via an out-of-band delete racing
           // us — surface that as the typed not-found the API would raise.
           Effect.fail(
-            workers.ObservabilityDestinationNotFound.make({
+            observability.ObservabilityDestinationNotFound.make({
               code: 0,
               message: `observability destination "${slug}" disappeared during reconcile`,
             }),
@@ -436,15 +436,6 @@ const sameHeaders = (
   );
 };
 
-/**
- * `destinationConf` as `Redacted`. Distilled marks it sensitive, so newer
- * versions already return it `Redacted`; older ones return a string.
- */
-const toRedacted = (
-  conf: string | Redacted.Redacted<string> | null | undefined,
-): Redacted.Redacted<string> | undefined =>
-  conf == null ? undefined : Redacted.isRedacted(conf) ? conf : Redacted.make(conf);
-
 const toAttributes = (
   observed: ObservedDestination,
   accountId: string,
@@ -456,6 +447,6 @@ const toAttributes = (
   url: observed.configuration.url,
   // Distilled widens generated string enums to open unions (`string & {}`).
   logpushDataset: observed.configuration.logpushDataset as ObservabilityDataset,
-  destinationConf: toRedacted(observed.configuration.destinationConf),
+  destinationConf: observed.configuration.destinationConf ?? undefined,
   scripts: [...observed.scripts],
 });

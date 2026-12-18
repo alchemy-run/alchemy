@@ -5,6 +5,7 @@ import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import { CachePolicy } from "../CloudFront/CachePolicy.ts";
 import { Distribution, type DistributionBehavior } from "../CloudFront/Distribution.ts";
@@ -35,8 +36,9 @@ import { normalizeWebsiteDomain, type RouterProps } from "./shared.ts";
  * ### Creating Routers
  * **Example:** Basic Router
  * ```typescript
+ * const zone = yield* AWS.Route53.HostedZone("Zone", { name: "example.com" });
  * const router = yield* Router("WebsiteRouter", {
- *   domain: { name: "example.com", hostedZoneId },
+ *   domain: { name: "example.com", hostedZoneId: zone.hostedZoneId },
  * });
  * ```
  *
@@ -538,7 +540,6 @@ const stringifyResolvedString = (
 ): Input<string> =>
   typeof value === "string"
     ? build(value)
-    : Effect.isEffect(value)
-      ? // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- TODO: Input<string> carries Effect<string, any, any> until Resource carries its requirements (see Input.ts)
-        value.pipe(Effect.map((resolved) => build(resolved)))
+    : Config.isConfig(value)
+      ? Config.map(value, build)
       : value.pipe(Output.map((resolved) => build(resolved)));

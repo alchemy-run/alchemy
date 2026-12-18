@@ -43,10 +43,10 @@ const ttlSeconds = (ttlMs: number | undefined): number | undefined => {
  */
 export const kvHttpSink = (
   namespace: KvHttpNamespace,
-): SeedSink<kv.PutNamespaceValueError, kv.CloudflareOpContext> => ({
+): SeedSink<kv.PutKeyError, kv.CloudflareOpContext> => ({
   putText: (key, value, ttlMs) => {
     const expirationTtl = ttlSeconds(ttlMs);
-    return kv.putNamespaceValue({
+    return kv.putKey({
       accountId: namespace.accountId,
       namespaceId: namespace.namespaceId,
       keyName: key,

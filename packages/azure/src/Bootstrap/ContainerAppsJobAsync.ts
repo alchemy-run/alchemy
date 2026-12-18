@@ -37,6 +37,7 @@ const decode = (raw: string | undefined): unknown => {
 /** Run `handler.run(env)` once, then exit with its outcome. */
 export const run = async (handler: AsyncJobHandler, envKeys: readonly string[]): Promise<void> => {
   const env: Record<string, unknown> = {};
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: the async entry gives the user's handler its env, with no Effect runtime
   for (const key of envKeys) env[key] = decode(process.env[key]);
   console.log("Container Apps job starting...");
   try {

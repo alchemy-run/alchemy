@@ -146,7 +146,7 @@ export const RoutingSubdomainProvider = () =>
       // Unlock the subdomain's records, then remove the Email Routing ones at
       // this exact name. Idempotent: nothing left to remove is success.
       yield* emailRouting
-        .patchDns({ zoneId, name })
+        .unlockDns({ zoneId, name })
         .pipe(Effect.catchTag("EmailRoutingSubdomainNotFound", () => Effect.void));
       const records = yield* dns.listRecords.items({ zoneId, name: { exact: name } }).pipe(
         Stream.filter(
