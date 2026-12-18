@@ -173,7 +173,7 @@ it.live(
               ),
             ),
           ),
-          Layer.provideMerge(GCP.Region("europe-west1")),
+          Layer.provideMerge(GCP.region("europe-west1")),
         ),
       );
 

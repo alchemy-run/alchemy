@@ -4,13 +4,14 @@ import type * as Layer from "effect/Layer";
 import { GcpEnvironment } from "./Environment.ts";
 
 export type { RegionalEndpointMode, RegionName } from "@distilled.cloud/gcp/Region";
+export { Region, RegionalEndpoints } from "@distilled.cloud/gcp/Region";
 
 /**
  * Override the default GCP region — the region regional resources land in
  * when created without an explicit `location` / `region`.
  *
  * The region normally comes with the credentials (the profile's
- * `region`), else `us-central1`. Provide `GCP.Region(...)` on the
+ * `region`), else `us-central1`. Provide `GCP.region(...)` on the
  * providers layer to override that for a stack. There is no environment
  * variable: Google's SDKs don't define one, and deployed GCP runtimes
  * read their region from the metadata server. A resource that should live elsewhere takes
@@ -24,7 +25,7 @@ export type { RegionalEndpointMode, RegionName } from "@distilled.cloud/gcp/Regi
  *   "App",
  *   {
  *     providers: GCP.providers().pipe(
- *       Layer.provideMerge(GCP.Region("europe-west1")),
+ *       Layer.provideMerge(GCP.region("europe-west1")),
  *     ),
  *     state: Alchemy.localState(),
  *   },
@@ -32,7 +33,7 @@ export type { RegionalEndpointMode, RegionName } from "@distilled.cloud/gcp/Regi
  * );
  * ```
  */
-export const Region = (region: DistilledRegion.RegionName): Layer.Layer<DistilledRegion.Region> =>
+export const region = (region: DistilledRegion.RegionName): Layer.Layer<DistilledRegion.Region> =>
   DistilledRegion.of(region);
 
 /**
@@ -49,12 +50,12 @@ export const Region = (region: DistilledRegion.RegionName): Layer.Layer<Distille
  * **Example:** Keep every regional request in-region
  * ```typescript
  * GCP.providers().pipe(
- *   Layer.provideMerge(GCP.Region("europe-west1")),
- *   Layer.provideMerge(GCP.RegionalEndpoints("prefer")),
+ *   Layer.provideMerge(GCP.region("europe-west1")),
+ *   Layer.provideMerge(GCP.regionalEndpoints("prefer")),
  * );
  * ```
  */
-export const RegionalEndpoints = (
+export const regionalEndpoints = (
   mode: DistilledRegion.RegionalEndpointMode,
 ): Layer.Layer<DistilledRegion.RegionalEndpoints> => DistilledRegion.regionalEndpoints(mode);
 

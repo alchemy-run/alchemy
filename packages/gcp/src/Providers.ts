@@ -4948,14 +4948,14 @@ let cachedProviders: ReturnType<typeof makeProviders> | undefined;
  * Provide your own GCP `Credentials` to deploy with another source, e.g.
  * keyless Workload Identity through the metadata server on GKE, GCE or
  * Cloud Run. The profile is then never read, nothing is written under the
- * Alchemy home, and the project (and region, unless `GCP.Region` overrides
+ * Alchemy home, and the project (and region, unless `GCP.region` overrides
  * it) come from those credentials. Minted tokens are refreshed shortly
  * before they expire, so long deploys keep running.
  *
  * ```typescript
  * providers: GCP.providers().pipe(
  *   Layer.provide(GCP.fromMetadataServer()),
- *   Layer.provideMerge(GCP.Region("europe-west1")),
+ *   Layer.provideMerge(GCP.region("europe-west1")),
  * ),
  * ```
  *
