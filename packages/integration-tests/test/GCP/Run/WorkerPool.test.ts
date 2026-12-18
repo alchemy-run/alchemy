@@ -38,8 +38,9 @@ test.provider(
             description: "test run worker pool",
             labels: { env: "test" },
             scaling: { manualInstanceCount: 0 },
-            // Shorthand for the main container's image.
-            image: WORKER_IMAGE,
+            // Shorthand for the main container's image (a tag other than
+            // the default's, so the shorthand is what applies).
+            image: `${WORKER_IMAGE}:latest`,
           });
         }),
       );
@@ -56,7 +57,7 @@ test.provider(
       expect(created.location).toEqual("us-central1");
       expect(created.description).toEqual("test run worker pool");
       expect(created.labels).toMatchObject({ env: "test" });
-      expect(created.image).toEqual(WORKER_IMAGE);
+      expect(created.image).toEqual(`${WORKER_IMAGE}:latest`);
       expect(created.terminalConditionState).toEqual("CONDITION_SUCCEEDED");
 
       const fetched = yield* cloudrun.getProjectsLocationsWorkerPools({
@@ -65,7 +66,7 @@ test.provider(
       expect(fetched.name).toEqual(created.name);
       expect(fetched.labels?.env).toEqual("test");
       expect(fetched.description).toEqual("test run worker pool");
-      expect(fetched.template?.containers?.[0]?.image).toEqual(WORKER_IMAGE);
+      expect(fetched.template?.containers?.[0]?.image).toEqual(`${WORKER_IMAGE}:latest`);
       expect(fetched.scaling?.manualInstanceCount).toEqual(0);
 
       const updated = yield* stack.deploy(

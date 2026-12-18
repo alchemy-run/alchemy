@@ -98,8 +98,9 @@ test.provider(
             description: "prod run service",
             labels: { env: "prod", role: "api" },
             ingress: "INGRESS_TRAFFIC_INTERNAL_ONLY",
-            // `image` is shorthand for the main container's image.
-            image: HELLO_IMAGE,
+            // `image` is shorthand for the main container's image (a tag
+            // other than the default's, so the shorthand is what applies).
+            image: `${HELLO_IMAGE}:latest`,
             template: {
               timeout: "60s",
               containers: [{ env: [{ name: "ENV", value: "prod" }] }],
@@ -122,7 +123,7 @@ test.provider(
       expect(refetched.labels?.role).toEqual("api");
       expect(refetched.ingress).toEqual("INGRESS_TRAFFIC_INTERNAL_ONLY");
       expect(refetched.template?.timeout).toEqual("60s");
-      expect(refetched.template?.containers?.[0]?.image).toEqual(HELLO_IMAGE);
+      expect(refetched.template?.containers?.[0]?.image).toEqual(`${HELLO_IMAGE}:latest`);
       expect(
         refetched.template?.containers?.[0]?.env?.some(
           (env) => env.name === "ENV" && env.value === "prod",
