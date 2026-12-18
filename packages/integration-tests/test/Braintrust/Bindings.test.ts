@@ -1075,6 +1075,8 @@ describe("Braintrust bindings", { tags }, () => {
   // OpenAI comes back 401 with OpenAI's JSON body. Without the bound secret
   // the proxy answers 401 itself ("Braintrust gateway error: no provider
   // credentials available"), and a model no bound secret serves isn't found.
+  // The gateway answers the same for a model it no longer routes
+  // (gpt-3.5-turbo-instruct, gpt-4.1-nano), so these calls use gpt-4.1-mini.
   const reachedOpenAi = <A, E extends { readonly _tag: string; readonly message?: string }>(
     call: (
       clients: Effect.Success<ReturnType<typeof opsInit>>,
@@ -1125,7 +1127,7 @@ describe("Braintrust bindings", { tags }, () => {
       "calls OpenAI with the bound secret's key",
       Effect.gen(function* () {
         const reached = yield* reachedOpenAi(({ complete }) =>
-          complete({ model: "gpt-3.5-turbo-instruct", prompt: "hi" }),
+          complete({ model: "gpt-4.1-mini", prompt: "hi" }),
         );
         expectReachedProvider(reached);
       }),
@@ -1151,7 +1153,7 @@ describe("Braintrust bindings", { tags }, () => {
       "calls OpenAI with the bound secret's key",
       Effect.gen(function* () {
         const reached = yield* reachedOpenAi(({ auto }) =>
-          auto({ model: "gpt-4.1-nano", messages: [{ role: "user", content: "hi" }] }),
+          auto({ model: "gpt-4.1-mini", messages: [{ role: "user", content: "hi" }] }),
         );
         expectReachedProvider(reached);
       }),
