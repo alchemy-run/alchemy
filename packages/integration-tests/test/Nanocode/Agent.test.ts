@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareApiLive } from "@alchemy.run/cloudflare/Providers";
+import { Remote } from "@alchemy.run/nanocode";
 import { create, socket, type SocketFrame } from "@alchemy.run/nanocode/Client";
 import { Agent } from "@alchemy.run/nanocode/Cloudflare";
 import { expect } from "@alchemy.run/test";
@@ -140,6 +141,21 @@ test(
       expect(await transport.hands()).toEqual([]);
       expect(Array.isArray(await transport.subagents!.agents())).toBe(true);
     });
+    const attach = (hand: { url: string; token: string }) =>
+      Effect.callback<string | number>((resume) => {
+        const client = new WebSocket(hand.url, Remote.wireProtocols(hand.token));
+        client.binaryType = "arraybuffer";
+        const decoder = new Remote.WireDecoder(65536);
+        client.onmessage = ({ data }) => {
+          for (const frame of decoder.decode(new Uint8Array(data))) resume(Effect.succeed(frame));
+        };
+        client.onclose = ({ code }) => resume(Effect.succeed(code));
+        return Effect.sync(() => client.close());
+      }).pipe(Effect.timeout("10 seconds"));
+    const hand = yield* Effect.promise(() => transport.hand());
+    expect(yield* attach(hand!)).toBe(Remote.handAccepted);
+    yield* Effect.promise(() => transport.handToken());
+    expect(yield* attach(hand!)).toBe(1008);
     const files = yield* r2
       .listObjects({ accountId, bucketName })
       .pipe(Effect.provide(CloudflareApiLive()));
