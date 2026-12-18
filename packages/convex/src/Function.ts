@@ -117,7 +117,12 @@ export interface FunctionDeclaration<
   readonly error: Error;
   /** An internal function can only be called by other functions. */
   readonly internal: Internal;
+  /** Where `Convex.Server` runs it. Absent means Convex's default runtime. */
+  readonly runtime?: FunctionRuntime;
 }
+
+/** Convex's default runtime, or its Node.js runtime, which runs only actions. */
+export type FunctionRuntime = "default" | "node";
 
 export interface FunctionSpec<
   Args extends Codec,
@@ -136,6 +141,12 @@ export interface FunctionSpec<
    * @default false
    */
   readonly internal?: Internal;
+  /**
+   * Run it in Convex's Node.js runtime, as a `"use node"` file does. Only an
+   * action can. `Convex.Server` bundles it apart from the other functions.
+   * @default "default"
+   */
+  readonly runtime?: FunctionRuntime;
 }
 
 /** The value a function returns. */

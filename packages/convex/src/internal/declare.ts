@@ -38,5 +38,6 @@ export const declare =
         returns: spec.returns as Returns,
         error: spec.error as Error,
         internal: (spec.internal ?? false) as Internal,
+        runtime: spec.runtime ?? "default",
       } satisfies FunctionDeclaration<Kind, Path, Args, Returns, Error, Internal>,
     );

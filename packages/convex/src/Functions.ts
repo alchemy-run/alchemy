@@ -564,6 +564,9 @@ export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
 type DeclarationInput<T> = Input<T> | Declared<Input<T>, Providers>;
 type DeclarationProps<T> = { [K in keyof T]: DeclarationInput<T[K]> };
 
+/** A Convex Cloud deployment or a self-hosted backend, as `Convex.Functions` takes it. */
+export type FunctionsTargetInput = DeclarationProps<FunctionsTarget>;
+
 /** A folder supplies the exports. A Layer here only captures config and bindings. */
 type Folder = DeclarationProps<FunctionsProps> & {
   functions?: FunctionsLayer;
