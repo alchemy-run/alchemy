@@ -192,7 +192,7 @@ export const attenuate = Effect.fn(function* (
   token: Redacted.Redacted<string>,
   caveats: readonly Caveat[],
 ) {
-  const macaroons = decodeToken(Redacted.value(token));
+  const macaroons = token.pipe(Redacted.value, decodeToken);
   if (!caveats.every(encodable) || !macaroons?.some((m) => m.location === PERMISSION_LOCATION)) {
     return Option.none<Redacted.Redacted<string>>();
   }
