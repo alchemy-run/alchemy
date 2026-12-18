@@ -95,6 +95,10 @@ layer(BunServices.layer)("Railway local context", (test) => {
             "    cargo build --release",
             'run --mount="type=cache,target=/root/.cache/pip" pip install -r requirements.txt',
             "RUN printf '%s\\n' '--mount=type=cache,target=/data' > /tmp/flag",
+            'RUN --mount=type=cache,target="/root/.npm" \\',
+            "    # a comment line inside the continuation",
+            "    --mount=type=cache,target=/second \\",
+            "    npm ci",
           ].join("\n"),
         );
         const hash = yield* hashRailwayLocalContext({ context: root });
@@ -116,6 +120,8 @@ layer(BunServices.layer)("Railway local context", (test) => {
           'run --mount="type=cache,target=/root/.cache/pip,id=s/svc-/root/.cache/pip" pip',
         );
         expect(tar).toContain("'--mount=type=cache,target=/data' > /tmp/flag");
+        expect(tar).toContain('--mount="type=cache,target=/root/.npm,id=s/svc-/root/.npm"');
+        expect(tar).toContain("--mount=type=cache,target=/second,id=s/svc-/second");
       }).pipe(Effect.scoped),
     { tags: ["unit", "provider:railway", "local"] },
   );

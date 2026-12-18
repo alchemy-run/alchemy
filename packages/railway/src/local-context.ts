@@ -333,11 +333,13 @@ export const prepareRailwayLocalContext = Effect.fn(function* (source: RailwayLo
  * that builds anywhere else builds on Railway too. A mount without an `id`
  * is keyed by its target, as BuildKit keys it.
  */
-const flagValue = String.raw`(?:"[^"\n]*"|'[^'\n]*'|[^\s\\"']+)`;
-// A RUN instruction and its leading flags, which may span line continuations.
-// The command after them is never touched: it may mention `--mount=` as data.
+// A flag value, which may quote all or part of itself.
+const flagValue = String.raw`(?:"[^"\n]*"|'[^'\n]*'|[^\s\\"'])+`;
+// A RUN instruction and its leading flags, which may span line continuations
+// with comment lines between them. The command after them is never touched:
+// it may mention `--mount=` as data.
 const runFlags = new RegExp(
-  String.raw`^([ \t]*RUN)((?:(?:[ \t]|\\\r?\n)+--[\w-]+(?:=${flagValue})?)+)`,
+  String.raw`^([ \t]*RUN)((?:(?:[ \t]|\\\r?\n(?:[ \t]*#[^\n]*\n)*)+--[\w-]+(?:=${flagValue})?)+)`,
   "gim",
 );
 const mountFlag = new RegExp(String.raw`--mount=(${flagValue})`, "g");
@@ -345,8 +347,8 @@ const mountFlag = new RegExp(String.raw`--mount=(${flagValue})`, "g");
 const prefixCacheMounts = (dockerfile: string, serviceId: string) => {
   const prefix = `s/${serviceId}-`;
   const prefixMount = (flag: string, raw: string) => {
-    const quote = raw[0] === '"' || raw[0] === "'" ? raw[0] : "";
-    const fields = (quote ? raw.slice(1, -1) : raw).split(",");
+    const quoted = /["']/.test(raw);
+    const fields = raw.replace(/"([^"]*)"|'([^']*)'/g, "$1$2").split(",");
     const value = (...keys: string[]) => {
       const field = fields.find((field) => keys.some((key) => field.startsWith(`${key}=`)));
       return field?.slice(field.indexOf("=") + 1);
@@ -361,7 +363,8 @@ const prefixCacheMounts = (dockerfile: string, serviceId: string) => {
       if (target === undefined) return flag;
       fields.push(`id=${prefix}${target}`);
     }
-    return `--mount=${quote}${fields.join(",")}${quote}`;
+    const spec = fields.join(",");
+    return `--mount=${quoted ? `"${spec}"` : spec}`;
   };
   return dockerfile.replace(
     runFlags,
