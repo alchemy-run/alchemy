@@ -1,6 +1,8 @@
+import { Credentials } from "@distilled.cloud/discord/Credentials";
 import { Retry as DiscordRetry } from "@distilled.cloud/discord/Retry";
 import * as DeployRetry from "alchemy/DeployRetry";
 import * as Provider from "alchemy/Provider";
+import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import { Application, ApplicationProvider } from "./Application.ts";
@@ -39,7 +41,7 @@ import { Webhook, WebhookProvider } from "./Webhook.ts";
 import { WelcomeScreen, WelcomeScreenProvider } from "./WelcomeScreen.ts";
 import { Widget, WidgetProvider } from "./Widget.ts";
 
-export { Credentials } from "@distilled.cloud/discord/Credentials";
+export { Credentials };
 
 export class Providers extends Provider.ProviderCollection<Providers>()("Discord") {}
 
@@ -116,6 +118,9 @@ const make = () =>
       ),
     ),
     Layer.provideMerge(Layer.succeed(DiscordRetry, DeployRetry.policy)),
+    // The bot token comes from outside (`Discord.botToken`), and lifecycle
+    // operations read it from the providers' outputs: pass it through.
+    Layer.provideMerge(Layer.effect(Credentials, Effect.service(Credentials))),
     Layer.provideMerge(FetchHttpClient.layer),
     Layer.orDie,
   );
