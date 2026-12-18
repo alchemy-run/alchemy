@@ -135,7 +135,7 @@ test.provider(
         identifier: first.glossaryId,
       });
       expect(glossary.name).toEqual("Bank");
-      expect(glossary.description).toEqual("What the bank's words mean.");
+      expect(glossary.description?.pipe(Redacted.value)).toEqual("What the bank's words mean.");
       const published = yield* termsOf(first.domainId, first.glossaryId, 5);
       expect(Object.keys(published).sort()).toEqual(
         ["Account", "Balance", "Customer", "HeldBy", "Overdrawn"].sort(),

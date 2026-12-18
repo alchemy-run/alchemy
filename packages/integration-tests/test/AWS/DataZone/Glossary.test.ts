@@ -80,11 +80,11 @@ test.provider(
         identifier: created.glossaryId,
       });
       expect(glossary.name).toEqual(created.glossaryName);
-      expect(glossary.description).toEqual(v1.description);
+      expect(glossary.description?.pipe(Redacted.value)).toEqual(v1.description);
       expect(glossary.status).toEqual("ENABLED");
       const term = yield* findTerm(created.domainId, created.overdrawnId);
       expect(term?.name).toEqual("Overdrawn");
-      expect(term?.longDescription).toEqual(v1.overdrawn.long);
+      expect(term?.longDescription?.pipe(Redacted.value)).toEqual(v1.overdrawn.long);
       expect(term?.termRelations?.isA).toEqual([created.accountId]);
       expect((yield* findTerm(created.domainId, created.savingsId!))?.name).toEqual(
         "SavingsAccount",

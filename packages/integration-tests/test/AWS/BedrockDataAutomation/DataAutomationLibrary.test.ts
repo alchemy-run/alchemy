@@ -90,7 +90,7 @@ test.provider(
       const created = yield* findLibrary(library.libraryArn);
       expect(created).toBeDefined();
       expect(created!.libraryName).toBe(library.libraryName);
-      expect(created!.libraryDescription ?? "").toBe("alchemy test library");
+      expect(created!.libraryDescription?.pipe(Redacted.value) ?? "").toBe("alchemy test library");
       const tags = yield* bda
         .listTagsForResource({ resourceARN: library.libraryArn })
         .pipe(Effect.map((r) => Object.fromEntries((r.tags ?? []).map((t) => [t.key, t.value]))));
