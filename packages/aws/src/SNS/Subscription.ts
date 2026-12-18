@@ -149,6 +149,12 @@ export const SubscriptionProvider = () =>
       return rows.filter((row): row is NonNullable<typeof row> => row !== undefined);
     }),
     diff: Effect.fn(function* ({ news, olds }) {
+      // A topic's and an endpoint's ARN are stable across their updates, so an
+      // unresolved one means that resource is being replaced: the
+      // subscription moves with it.
+      if (!isResolved(news.topicArn) || !isResolved(news.endpoint)) {
+        return { action: "replace" } as const;
+      }
       if (!isResolved(news)) return undefined;
       if (news.protocol !== olds.protocol) {
         return { action: "replace" } as const;
@@ -192,25 +198,8 @@ export const SubscriptionProvider = () =>
               InvalidParameterException: () => Effect.undefined,
             }),
           );
-        // A cached subscription on another topic or endpoint is stale: diff
-        // cannot see a topic replacement while the new ARN is unresolved.
-        const current =
-          observed?.Attributes?.TopicArn === topicArn &&
-          (endpoint === undefined || observed.Attributes?.Endpoint === endpoint);
-        if (observed && current) {
+        if (observed) {
           subscriptionArn = output.subscriptionArn;
-        } else if (observed) {
-          yield* sns.unsubscribe({ SubscriptionArn: output.subscriptionArn }).pipe(
-            Effect.catchTags({
-              NotFoundException: () => Effect.void,
-              InvalidParameterException: () => Effect.void,
-            }),
-          );
-          subscriptionArn = yield* findSubscription({
-            topicArn,
-            protocol,
-            endpoint,
-          });
         }
       } else {
         subscriptionArn = yield* findSubscription({

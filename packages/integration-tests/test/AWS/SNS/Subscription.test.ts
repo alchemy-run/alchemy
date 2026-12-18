@@ -106,50 +106,61 @@ test.provider(
   },
 );
 
-// Renaming the topic replaces it. The subscription's diff sees an unresolved
-// `topicArn` and updates in place, so reconcile must move it to the new topic.
+// A renamed topic or queue is replaced, so the subscription's `topicArn` or
+// `endpoint` is unresolved at plan time. The subscription must be replaced
+// with it rather than keep pointing at the old, deleted resource.
 test.provider(
-  "follows a replaced topic",
+  "follows a replaced topic and queue",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const deployWith = (topicName: string) =>
+      const deployWith = (names: { topic: string; queue: string }) =>
         stack.deploy(
           Effect.gen(function* () {
-            const topic = yield* AWS.SNS.Topic("FollowTopic", { topicName });
-            const queue = yield* AWS.SQS.Queue("FollowQueue");
+            const topic = yield* AWS.SNS.Topic("FollowTopic", {
+              topicName: `${stack.stage}-sns-follow-${names.topic}`,
+            });
+            const queue = yield* AWS.SQS.Queue("FollowQueue", {
+              queueName: `${stack.stage}-sns-follow-${names.queue}`,
+            });
             const subscription = yield* Subscription("FollowSubscription", {
               topicArn: topic.topicArn,
               protocol: "sqs",
               endpoint: queue.queueArn,
               returnSubscriptionArn: true,
             });
-            return { topic, subscription };
+            return { topic, queue, subscription };
           }),
         );
 
-      const initial = yield* deployWith("alchemy-test-sns-follow-a");
-      const replaced = yield* deployWith("alchemy-test-sns-follow-b");
-
-      expect(replaced.topic.topicArn).not.toEqual(initial.topic.topicArn);
-      expect(replaced.subscription.topicArn).toEqual(replaced.topic.topicArn);
-
-      const attributes = yield* SNS.getSubscriptionAttributes({
-        SubscriptionArn: replaced.subscription.subscriptionArn,
+      const expectSubscribed = Effect.fn(function* (deployed: {
+        topic: { topicArn: string };
+        queue: { queueArn: string };
+        subscription: { subscriptionArn: string };
+      }) {
+        const attributes = yield* SNS.getSubscriptionAttributes({
+          SubscriptionArn: deployed.subscription.subscriptionArn,
+        });
+        expect(attributes.Attributes?.TopicArn).toBe(deployed.topic.topicArn);
+        expect(attributes.Attributes?.Endpoint).toBe(deployed.queue.queueArn);
       });
-      expect(attributes.Attributes?.TopicArn).toBe(replaced.topic.topicArn);
 
-      const subscribers = yield* SNS.listSubscriptionsByTopic({
-        TopicArn: replaced.topic.topicArn,
-      });
-      expect(subscribers.Subscriptions?.map((s) => s.SubscriptionArn)).toContain(
-        replaced.subscription.subscriptionArn,
-      );
+      const initial = yield* deployWith({ topic: "a", queue: "a" });
+      yield* expectSubscribed(initial);
+
+      const topicReplaced = yield* deployWith({ topic: "b", queue: "a" });
+      expect(topicReplaced.topic.topicArn).not.toEqual(initial.topic.topicArn);
+      yield* expectSubscribed(topicReplaced);
+      yield* assertSubscriptionDeleted(initial.subscription.subscriptionArn);
+
+      const queueReplaced = yield* deployWith({ topic: "b", queue: "b" });
+      expect(queueReplaced.queue.queueArn).not.toEqual(topicReplaced.queue.queueArn);
+      yield* expectSubscribed(queueReplaced);
+      yield* assertSubscriptionDeleted(topicReplaced.subscription.subscriptionArn);
 
       yield* stack.destroy();
-      yield* assertSubscriptionDeleted(initial.subscription.subscriptionArn);
-      yield* assertSubscriptionDeleted(replaced.subscription.subscriptionArn);
+      yield* assertSubscriptionDeleted(queueReplaced.subscription.subscriptionArn);
     }),
   {
     tags: ["provider:aws", "provider:aws:sns", "provider:aws:sqs", "live"],
