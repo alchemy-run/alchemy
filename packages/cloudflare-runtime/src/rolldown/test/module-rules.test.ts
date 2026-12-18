@@ -77,20 +77,23 @@ describe("module rules", () => {
   it.skipIf(process.platform === "win32")(
     "matches a file under a symlinked directory by its real path",
     async () => {
-      const real = fileURLToPath(
-        new URL("./fixtures/module-rules-symlink-dir/real/note.md", import.meta.url),
-      );
+      const real = (name: string) =>
+        fileURLToPath(new URL(`./fixtures/module-rules-symlink-dir/real/${name}`, import.meta.url));
       const built = await buildFixture({
         fixture: "module-rules-symlink-dir/index.ts",
         pluginOptions: {
           compatibilityDate: "2025-07-01",
-          moduleRules: [{ type: "Text", test: (path: string) => path === real }],
+          moduleRules: [
+            { type: "Text", test: (path: string) => path === real("note.md") },
+            // Wins over the built-in `.txt` rule on the path as imported.
+            { type: "Data", test: (path: string) => path === real("data.txt") },
+          ],
         },
       });
       await using miniflare = await createMiniflareFromRolldown(built.output, {
         compatibilityDate: "2025-07-01",
       });
-      expect(await miniflare.fetchText("/")).toBe(await readFile(real, "utf8"));
+      expect(await miniflare.fetchText("/")).toBe(`${await readFile(real("note.md"), "utf8")}Data`);
     },
   );
 

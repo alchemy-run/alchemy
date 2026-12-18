@@ -35,22 +35,21 @@ export const additionalModulesPlugin = createPlugin("additional-modules", (optio
   // Built-in rules see the same imports as without user rules. User rules
   // only claim plain imported files: entries, externals, virtual ids and
   // query imports (`?init`, `?raw`, ...) belong to other plugins.
-  const matchType = (
-    source: string,
-    resolved: { id: string; external?: boolean | string },
+  const userType = (
+    id: string,
+    resolved: { external?: boolean | string },
     importer: string | undefined,
   ) => {
     const userRule =
-      importer && !resolved.external && isPlainFile(resolved.id)
-        ? userRules.find((rule) => rule.test(sanitizePath(resolved.id)))
+      importer && !resolved.external && isPlainFile(id)
+        ? userRules.find((rule) => rule.test(sanitizePath(id)))
         : undefined;
-    if (userRule) {
-      return userRule.type ?? uploadedType(resolved.id) ?? "Data";
-    }
-    return builtinFilter.some((pattern) => pattern.test(source))
-      ? MODULE_RULES.find((rule) => rule.pattern.test(resolved.id))?.type
-      : undefined;
+    return userRule && (userRule.type ?? uploadedType(id) ?? "Data");
   };
+  const builtinType = (source: string, id: string) =>
+    builtinFilter.some((pattern) => pattern.test(source))
+      ? MODULE_RULES.find((rule) => rule.pattern.test(id))?.type
+      : undefined;
   return {
     vite: {
       enforce: "pre",
@@ -71,16 +70,17 @@ export const additionalModulesPlugin = createPlugin("additional-modules", (optio
             return;
           }
 
-          // A rule matches the path as imported first, then the real path, so
-          // `types.txt` → `types.d.ts` is Text and a glob over a symlinked
-          // directory's real location still matches.
+          // Rules see the path as imported (`types.txt` → `types.d.ts` is
+          // Text). User rules also see the real path, so a glob over a
+          // symlinked directory's real location still wins over the built-ins.
           const imported = await importedPath(source, resolved.id, importer);
-          const importedType =
-            imported === resolved.id
+          const userImported = userType(imported, resolved, importer);
+          const userReal =
+            userImported || imported === resolved.id
               ? undefined
-              : matchType(source, { ...resolved, id: imported }, importer);
-          const id = importedType ? imported : resolved.id;
-          const type = importedType ?? matchType(source, resolved, importer);
+              : userType(resolved.id, resolved, importer);
+          const id = userReal ? resolved.id : imported;
+          const type = userImported ?? userReal ?? builtinType(source, imported);
           if (!type) {
             return resolved;
           }
