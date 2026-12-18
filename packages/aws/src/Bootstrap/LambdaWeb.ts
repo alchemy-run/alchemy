@@ -22,13 +22,13 @@ import {
   stackFromEnv,
 } from "alchemy/Runtime/Bootstrap";
 import { ManagedHttpShutdown } from "alchemy/Runtime/ManagedHttpShutdown";
+import { DebugLogLevel, optionalEnv } from "alchemy/Util/Env";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import { MinimumLogLevel } from "effect/References";
 import * as Scope from "effect/Scope";
 import { SecretEnvLive } from "../Lambda/SecretEnv.ts";
 
@@ -36,8 +36,8 @@ import { SecretEnvLive } from "../Lambda/SecretEnv.ts";
  * The `host:port` Lambda routes requests to, or `127.0.0.1:3000` when
  * `AWS_LAMBDA_HTTP_ENDPOINT` is unset (local runs).
  */
-const lambdaHttpEndpoint = () => {
-  const value = process.env.AWS_LAMBDA_HTTP_ENDPOINT;
+const lambdaHttpEndpoint = Effect.gen(function* () {
+  const value = yield* optionalEnv("AWS_LAMBDA_HTTP_ENDPOINT");
   const separator = value?.lastIndexOf(":") ?? -1;
   if (value === undefined || separator <= 0) {
     return { host: "127.0.0.1", port: 3000 };
@@ -46,7 +46,7 @@ const lambdaHttpEndpoint = () => {
     host: value.slice(0, separator).replace(/^\[(.*)\]$/, "$1"),
     port: Number(value.slice(separator + 1)),
   };
-};
+});
 
 /**
  * Lambda sends `SIGTERM` and terminates the environment 1 second later.
@@ -60,8 +60,6 @@ const SHUTDOWN_BUDGET_MS = 1000;
  * and run it with a Node HTTP server bound to `AWS_LAMBDA_HTTP_ENDPOINT`.
  */
 export const bootstrap = (entrypoint: unknown): Promise<void> => {
-  const { host, port } = lambdaHttpEndpoint();
-
   const platform = Layer.mergeAll(
     NodeServices.layer,
     FetchHttpClient.layer,
@@ -74,13 +72,19 @@ export const bootstrap = (entrypoint: unknown): Promise<void> => {
     Layer.provideMerge(Credentials.fromEnv()),
     Layer.provideMerge(Region.fromEnv()),
     Layer.provideMerge(Endpoint.fromEnv()),
-    Layer.provideMerge(NodeHttpServer({ hostname: host, port })),
+    Layer.provideMerge(
+      Layer.unwrap(
+        Effect.map(lambdaHttpEndpoint, ({ host, port }) =>
+          NodeHttpServer({ hostname: host, port }),
+        ),
+      ),
+    ),
     Layer.provideMerge(platform),
     Layer.provideMerge(RuntimeConfigProviderLive),
     // Secrets the function's configuration only names, read into
     // `process.env` first: the runtime ConfigProvider snapshots it.
     Layer.provideMerge(SecretEnvLive),
-    Layer.provideMerge(Layer.succeed(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info")),
+    Layer.provideMerge(DebugLogLevel),
   );
 
   const program = Effect.gen(function* () {

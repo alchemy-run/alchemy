@@ -3,7 +3,7 @@ import * as VolumeActions from "@distilled.cloud/hetzner/volume_actions";
 import * as Volumes from "@distilled.cloud/hetzner/volumes";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import {
-  matchesPackageRoot,
+  externalizeInstalled,
   normalizeInstallTargets,
   resolvePackageInstallIdentity,
   type PackageInstall,
@@ -70,22 +70,6 @@ export interface ExtraFile {
   readonly source: string;
   readonly destination: string;
 }
-
-const matchesConfiguredExternal = (
-  external: rolldown.InputOptions["external"],
-  moduleId: string,
-  parentId: string | undefined,
-  isResolved: boolean,
-): boolean => {
-  if (external === undefined) return false;
-  if (typeof external === "function") {
-    return external(moduleId, parentId, isResolved) === true;
-  }
-  const matchers = Array.isArray(external) ? external : [external];
-  return matchers.some((matcher) =>
-    typeof matcher === "string" ? matcher === moduleId : matcher.test(moduleId),
-  );
-};
 
 export { extraFileDestination };
 
@@ -203,8 +187,7 @@ export const createHetznerHostedSupport = ({
     const cwd = yield* findCwdForBundle(realMain);
 
     const requested = yield* normalizeInstallTargets(props.build?.install);
-    const installRoots = new Set(Object.keys(requested));
-    const configuredExternal = props.build?.input?.external;
+    const installedExternal = externalizeInstalled(requested, props.build?.input?.external);
 
     const buildBundle = Effect.fn(function* (
       entry: string,
@@ -218,10 +201,7 @@ export const createHetznerHostedSupport = ({
           platform: "node",
           external: (moduleId, parentId, isResolved) => {
             if (moduleId === "bun" || moduleId.startsWith("bun:")) return true;
-            for (const root of installRoots) {
-              if (matchesPackageRoot(moduleId, root)) return true;
-            }
-            return matchesConfiguredExternal(configuredExternal, moduleId, parentId, isResolved);
+            return installedExternal(moduleId, parentId, isResolved);
           },
           resolve: {
             conditionNames: [...Bundle.NODE_CONDITION_NAMES],

@@ -13,16 +13,6 @@ export const sameId = (a: string | undefined, b: string | undefined) => lower(a)
 /** Last segment of an ARM resource ID. */
 export const nameOf = (armId: string) => armId.split("/").filter(Boolean).pop();
 
-/** Replace `Redacted` leaves with their plain values (for the wire). */
-export const unredact = (value: unknown): unknown => {
-  if (Redacted.isRedacted(value)) return Redacted.value(value);
-  if (Array.isArray(value)) return value.map(unredact);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, unredact(v)]));
-  }
-  return value;
-};
-
 /**
  * Whether every field set in `desired` matches `observed`. Keys in `skip`
  * (write-only secrets Azure never returns) and `Redacted` values are

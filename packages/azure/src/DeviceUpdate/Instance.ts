@@ -34,7 +34,7 @@ export interface DeviceUpdateDiagnosticStorage {
    * Azure never returns it, so it is sent whenever the storage account or
    * the diagnostics setting changes.
    */
-  connectionString?: string | Redacted.Redacted<string>;
+  connectionString?: Redacted.Redacted<string>;
 }
 
 export interface InstanceProps {

@@ -9,6 +9,7 @@ import * as MysqlClient from "@effect/sql-mysql2/MysqlClient";
 import * as Alchemy from "alchemy";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -123,7 +124,7 @@ const readTcpProxies = Query.fn((environmentId: string, serviceId: string) =>
 
 const asVariableMap = (variables: unknown): Record<string, string> => {
   // distilled marks the variables map sensitive, so it arrives as Redacted.
-  const value = Redacted.isRedacted(variables) ? Redacted.value(variables) : variables;
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }

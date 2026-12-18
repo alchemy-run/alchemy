@@ -12,6 +12,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { RuntimeContext, sanitizeKey } from "alchemy/RuntimeContext";
 import type { Self } from "alchemy/Self";
+import { reveal } from "alchemy/Util/Redaction";
 import { ClusterSchema, Entity as EffectEntity } from "effect/cluster";
 import type {
   AlreadyProcessingMessage,
@@ -603,7 +604,7 @@ const clientOf = (entity: AnyEntity, declaration: Effect.Effect<Entity, never, a
     if (!globalThis.__ALCHEMY_RUNTIME__) yield* bindRoute(entity.type, service, objects);
     return makeNamespace(entity, {
       url,
-      token: token === undefined ? "" : Redacted.isRedacted(token) ? Redacted.value(token) : token,
+      token: token === undefined ? "" : reveal(token),
       service,
       objects,
     }) as unknown as EntityNamespace<Rpc.Any>;

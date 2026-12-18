@@ -54,7 +54,7 @@ export const Telemetry = Effect.gen(function* () {
 /**
  * A Cloudflare Worker using Azure bindings: an external host, so each
  * binding assigns its role to the Entra service principal Alchemy creates
- * for the Worker, and calls sign in with that principal's client secret.
+ * for the Worker, and calls sign in with the Worker's Workers OIDC tokens.
  * One route per binding; each answers `{ ok, result | error }` so a failure
  * surfaces the Azure error in the test.
  */

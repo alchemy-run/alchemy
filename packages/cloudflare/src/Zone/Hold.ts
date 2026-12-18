@@ -186,7 +186,7 @@ export const HoldProvider = () =>
       // 3. Sync — patch includeSubdomains when the observed value differs.
       if (normalizeIncludeSubdomains(observed.includeSubdomains) !== desiredIncludeSubdomains) {
         const patched = yield* zones
-          .patchHold({
+          .editHold({
             zoneId,
             includeSubdomains: desiredIncludeSubdomains,
           })
@@ -225,7 +225,7 @@ const normalizeIncludeSubdomains = (value: unknown): boolean => value === true |
 
 const toAttributes = (
   zoneId: string,
-  hold: zones.GetHoldResponse | zones.CreateHoldResponse | zones.PatchHoldResponse,
+  hold: zones.GetHoldResponse | zones.CreateHoldResponse | zones.EditHoldResponse,
 ): HoldAttributes => ({
   zoneId,
   hold: hold.hold === true,

@@ -3,14 +3,15 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as mnf from "@distilled.cloud/azure/managednetworkfabric";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { runPaidOnly } from "../gates.ts";
 import { logLevel, subscription, tags, waitGone } from "./util.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
 const infraCircuitId = process.env.AZURE_NEXUS_INFRA_ER_CIRCUIT_ID ?? "";
-const infraKey = process.env.AZURE_NEXUS_INFRA_ER_AUTH_KEY ?? "";
+const infraKey = Redacted.make(process.env.AZURE_NEXUS_INFRA_ER_AUTH_KEY ?? "");
 const workloadCircuitId = process.env.AZURE_NEXUS_WORKLOAD_ER_CIRCUIT_ID ?? "";
-const workloadKey = process.env.AZURE_NEXUS_WORKLOAD_ER_AUTH_KEY ?? "";
+const workloadKey = Redacted.make(process.env.AZURE_NEXUS_WORKLOAD_ER_AUTH_KEY ?? "");
 
 const get = (resourceGroupName: string, networkFabricControllerName: string) =>
   Effect.gen(function* () {

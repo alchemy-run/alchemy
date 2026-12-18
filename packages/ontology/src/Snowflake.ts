@@ -1,3 +1,4 @@
+import { reveal } from "alchemy/Util/Redaction";
 /**
  * An ontology in Snowflake: every statement is a row of one table, and the
  * tables and class views are views Snowflake answers over it.
@@ -94,7 +95,7 @@ export const Engine = <E = never, R = never>(options: {
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient;
       const given = Effect.isEffect(options.token) ? yield* options.token : options.token;
-      const token = Redacted.isRedacted(given) ? Redacted.value(given) : given;
+      const token = reveal(given);
       const base = `https://${options.account}.snowflakecomputing.com/api/v2/statements`;
       const signed = HttpClientRequest.setHeaders({
         Authorization: `Bearer ${token}`,

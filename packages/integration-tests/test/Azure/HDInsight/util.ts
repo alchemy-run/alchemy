@@ -5,7 +5,6 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import { secret } from "../secret.ts";
 
 export const logLevel = Effect.provideService(
   MinimumLogLevel,
@@ -63,7 +62,7 @@ export const accountKey = (resourceGroupName: string, accountName: string) =>
       resourceGroupName,
       accountName,
     });
-    return secret(keys.keys?.[0]?.value ?? "");
+    return keys.keys?.[0]?.value ?? Redacted.make("");
   });
 
 /** A minimal Hadoop cluster on the storage from `clusterStorage`. */

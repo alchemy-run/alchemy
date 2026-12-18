@@ -7,11 +7,11 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -93,7 +93,7 @@ export type Channel = Resource<
      * Activation token the provider uses to register the channel. Present
      * while the channel is `PENDING`.
      */
-    activationToken: string | undefined;
+    activationToken: Redacted.Redacted<string> | undefined;
     /** Server-assigned UUID4, stable until delete. */
     uid: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -282,7 +282,7 @@ const toAttrs = (channel: eventarc.Channel, project: string, region: string) => 
     labels: userLabels(channel.labels),
     pubsubTopic: channel.pubsubTopic,
     state: channel.state,
-    activationToken: revealOptional(channel.activationToken),
+    activationToken: channel.activationToken,
     uid: channel.uid,
     createTime: channel.createTime,
     updateTime: channel.updateTime,

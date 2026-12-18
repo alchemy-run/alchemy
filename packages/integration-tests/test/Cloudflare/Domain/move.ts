@@ -74,7 +74,7 @@ export const migrationWorkflow = Effect.fn(function* (
   workflowClass: string = MIGRATION_WORKFLOW,
 ) {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  const settings = yield* workers.getScriptScriptAndVersionSetting({ accountId, scriptName });
+  const settings = yield* workers.getLegacyScriptAndVersionSettings({ accountId, scriptName });
   const binding = (settings.bindings ?? []).find(
     (binding) => binding.type === "workflow" && binding.name === workflowClass,
   );
@@ -224,7 +224,7 @@ export const depositsOf = (url: string, key: string, expected?: ReadonlyArray<nu
  */
 export const boundClasses = Effect.fn(function* (scriptName: string) {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  const settings = yield* workers.getScriptScriptAndVersionSetting({ accountId, scriptName });
+  const settings = yield* workers.getLegacyScriptAndVersionSettings({ accountId, scriptName });
   const classes: Record<string, string | undefined> = {};
   for (const binding of settings.bindings ?? [])
     if (binding.type === "durable_object_namespace" && "className" in binding && binding.className)
@@ -236,7 +236,7 @@ export const boundClasses = Effect.fn(function* (scriptName: string) {
 /** The Worker's Durable Object bindings: each binding's name, and the class it binds. */
 export const doBindings = Effect.fn(function* (scriptName: string) {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  const settings = yield* workers.getScriptScriptAndVersionSetting({ accountId, scriptName });
+  const settings = yield* workers.getLegacyScriptAndVersionSettings({ accountId, scriptName });
   const bindings: Record<string, string> = {};
   for (const binding of settings.bindings ?? [])
     if (binding.type === "durable_object_namespace" && "className" in binding && binding.className)

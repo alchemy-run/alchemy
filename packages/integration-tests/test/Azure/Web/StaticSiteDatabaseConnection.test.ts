@@ -72,13 +72,12 @@ const program = (timeout: number | undefined) =>
             staticSiteName: site.staticSiteName,
             resourceId: database.databaseId,
             region: group.location,
-            connectionString: Output.interpolate`Server=tcp:${server.fullyQualifiedDomainName},1433;Database=${database.databaseName};User ID=alchemyadmin;Password=${adminPassword};Encrypt=true;Connection Timeout=${timeout};`,
+            connectionString: Redacted.make(
+              Output.interpolate`Server=tcp:${server.fullyQualifiedDomainName},1433;Database=${database.databaseName};User ID=alchemyadmin;Password=${adminPassword};Encrypt=true;Connection Timeout=${timeout};`,
+            ),
           });
     return { group, server, database, site, connection };
   });
-
-const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
 
 // Static Web Apps database connections were retired on 2025-11-30
 // (https://learn.microsoft.com/azure/static-web-apps/database-overview):
@@ -101,12 +100,14 @@ test.provider.skipIf(!process.env.AZURE_TEST_SWA_DATABASE_CONNECTIONS)(
       expect(observed.properties?.resourceId.toLowerCase()).toEqual(
         database.databaseId.toLowerCase(),
       );
-      expect(reveal(observed.properties?.connectionString)).toContain("Connection Timeout=30");
+      expect(observed.properties?.connectionString?.pipe(Redacted.value)).toContain(
+        "Connection Timeout=30",
+      );
 
       // In-place update: the connection string.
       yield* stack.deploy(program(60));
       const updated = yield* showConnection(group.resourceGroupName, site.staticSiteName);
-      expect(reveal(updated.properties?.connectionString)).toEqual(
+      expect(updated.properties?.connectionString?.pipe(Redacted.value)).toEqual(
         connectionString(server.fullyQualifiedDomainName, database.databaseName, 60),
       );
 
@@ -152,7 +153,7 @@ test.provider(
           properties: {
             resourceId: `/subscriptions/${subscriptionId}/resourceGroups/${group.resourceGroupName}/providers/Microsoft.Sql/servers/probe/databases/probe`,
             region: "centralus",
-            connectionString: connectionString("probe", "probe", 30),
+            connectionString: Redacted.make(connectionString("probe", "probe", 30)),
           },
         })
         .pipe(Effect.flip);

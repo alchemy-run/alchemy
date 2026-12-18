@@ -37,7 +37,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getTotalTls = (zoneId: string) =>
-  acm.getTotalTl({ zoneId }).pipe(
+  acm.getTotalTls({ zoneId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -97,7 +97,7 @@ describe.sequential(
 
           // Enabling Total TLS requires the ACM add-on; the distilled call
           // must fail with the typed entitlement tag (code 1450).
-          const error = yield* acm.updateTotalTl({ zoneId, enabled: true }).pipe(
+          const error = yield* acm.editTotalTls({ zoneId, enabled: true }).pipe(
             Effect.retry({
               while: (e) => e._tag === "Forbidden",
               schedule: forbiddenRetrySchedule,

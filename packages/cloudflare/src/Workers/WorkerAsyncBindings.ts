@@ -560,11 +560,13 @@ const toValueBinding = (
     };
   }
   if (Redacted.isRedacted(value)) {
+    // Keep the secret `Redacted`: the binding data is persisted in state,
+    // and a `StateEncryption` seals only `Redacted` values.
     const val = Redacted.value(value);
     return {
       type: "secret_text",
       name: bindingName,
-      text: typeof val === "string" ? val : JSON.stringify(val),
+      text: Redacted.make(typeof val === "string" ? val : JSON.stringify(val)),
     };
   }
   return {

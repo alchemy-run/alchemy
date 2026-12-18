@@ -32,7 +32,7 @@ import {
 import { dispatchRpcMethod, processEvent } from "../WorkerBridge.ts";
 import { makeRequestEffect } from "./HttpServer.ts";
 import workerdModule from "./Module.ts";
-import { fromWorkerdSocket, type TcpSocket } from "./Socket.ts";
+import { fromInboundSocket, type InboundSocket } from "./Socket.ts";
 
 /** workerd's `WorkerEntrypoint` (or `DurableObject`) base class. */
 export type WorkerdEntrypointClass = abstract new (ctx: any, env: any) => object;
@@ -246,7 +246,9 @@ export const makeEntrypointBridge =
           const connect = built.export.shape.connect;
           return [
             typeof connect === "function"
-              ? (connect as (socket: TcpSocket) => Effect.Effect<void>)(fromWorkerdSocket(socket))
+              ? (connect as (socket: InboundSocket) => Effect.Effect<void>)(
+                  fromInboundSocket(socket),
+                )
               : missingHandler(exportName, "connect"),
             built.export.services,
           ] as const;

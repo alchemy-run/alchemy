@@ -287,23 +287,22 @@ export const of = (model: Model.Any, entries: Entries): Mention<unknown, unknown
             // What the graph records the mention as: a piece of the model, not a tool.
             refers: { relation: op.operation, kind: "Domain", name: `${api.apiName}.${op.name}` },
             spec: command ? { ...spec, parameters: withoutCommandId(op.rpc.payloadSchema) } : spec,
-            handler: (payload: unknown) =>
-              Effect.gen(function* () {
-                const call = Option.getOrUndefined(yield* Effect.serviceOption(ToolCall));
-                // The command's id is the tool call's, so a call that is run
-                // again after a crash sends the command once, and two calls
-                // never share one.
-                const sent =
-                  command && call !== undefined
-                    ? { ...(payload as object), commandId: `${call.conversationId}:${call.callId}` }
-                    : payload;
-                const value = yield* invoke(yield* clientOf, op, sent, {
-                  // The session's request context is in this fiber: carry
-                  // it to the command's middleware, as a Worker's client does.
-                  [ACTING]: JSON.stringify(yield* RequestContext.capture),
-                });
-                return wrapped ? { value } : value;
-              }).pipe(Effect.provideContext(context)),
+            handler: Effect.fn(function* (payload: unknown) {
+              const call = Option.getOrUndefined(yield* Effect.serviceOption(ToolCall));
+              // The command's id is the tool call's, so a call that is run
+              // again after a crash sends the command once, and two calls
+              // never share one.
+              const sent =
+                command && call !== undefined
+                  ? { ...(payload as object), commandId: `${call.conversationId}:${call.callId}` }
+                  : payload;
+              const value = yield* invoke(yield* clientOf, op, sent, {
+                // The session's request context is in this fiber: carry
+                // it to the command's middleware, as a Worker's client does.
+                [ACTING]: JSON.stringify(yield* RequestContext.capture),
+              });
+              return wrapped ? { value } : value;
+            }, Effect.provideContext(context)),
           };
         }) as unknown as ReadonlyArray<never>;
       }),

@@ -17,11 +17,11 @@ import { refreshAndSave } from "alchemy/Auth/Refresh";
 import {
   collectFieldValues,
   storedSecret,
-  storedValueText,
   validateFieldValues,
   type StoredValues,
 } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -92,7 +92,7 @@ const apiKeyFields: ReadonlyArray<ConfigureField> = [
 const storedConfig = (values: StoredValues): DaytonaAuthConfig => ({
   method: "stored",
   apiKey: Redacted.value(storedSecret(values.apiKey) ?? Redacted.make("")),
-  apiBaseUrl: storedValueText(values.apiBaseUrl),
+  apiBaseUrl: reveal(values.apiBaseUrl),
 });
 
 const toOAuthCredentials = (

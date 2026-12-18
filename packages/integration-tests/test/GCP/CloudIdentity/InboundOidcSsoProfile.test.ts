@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as cloudidentity from "@distilled.cloud/gcp/cloudidentity_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { customer, logLevel, runLifecycle } from "./common.ts";
 
@@ -75,7 +76,7 @@ test.provider.skipIf(!runLifecycle)(
             customer,
             displayName: "Okta",
             idpConfig: { issuerUri: "https://idp.example.com" },
-            rpConfig: { clientId: "google-rp", clientSecret: "secret" },
+            rpConfig: { clientId: "google-rp", clientSecret: Redacted.make("secret") },
           });
         }),
       );

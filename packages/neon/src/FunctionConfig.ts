@@ -1,8 +1,8 @@
 import { createPhysicalName } from "alchemy/PhysicalName";
 import type { ResourceBinding } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import type { FunctionBinding, FunctionProps } from "./Function.ts";
 
 export class FunctionConfigurationError extends Data.TaggedError("FunctionConfigurationError")<{
@@ -75,7 +75,7 @@ export const functionEnvironment = Effect.fn(function* (
         return yield* new FunctionConfigurationError({
           message: `Invalid Function environment key ${key}`,
         });
-      const plain = Redacted.isRedacted(value) ? Redacted.value(value) : value;
+      const plain = reveal(value);
       if (key in env && env[key] !== plain)
         return yield* new FunctionConfigurationError({
           message: `Conflicting Function environment key ${key}`,
