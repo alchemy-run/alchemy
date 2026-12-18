@@ -117,8 +117,7 @@ const toAttributes = (
   orgId: key.org_id,
   name: key.name,
   previewName: key.preview_name,
-  url:
-    key.url == null ? undefined : Redacted.isRedacted(key.url) ? key.url : Redacted.make(key.url),
+  url: key.url ?? undefined,
   created: key.created ?? undefined,
 });
 
