@@ -182,6 +182,8 @@ export interface ServedFunction<F extends FunctionEntry = FunctionEntry, Registe
     readonly registered?: Registered;
     /** Absent for an ordinary Convex function. */
     readonly layer?: Layer.Layer<any, ConfigError, DeclarationServices>;
+    /** The export of `main` that serves it, when Alchemy generated `main`. @internal */
+    readonly exportName?: string;
   };
 }
 

@@ -10,6 +10,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import Press from "./fixtures/server/Backend.ts";
+import TablesOnly from "./fixtures/server/TablesOnly.ts";
 import { containerFor, makeSiteBackend, options, startBackend } from "./selfhosted.ts";
 
 const { test } = Test.make({
@@ -23,10 +24,10 @@ test.provider(
       yield* stack.destroy();
       const backend = yield* makeSiteBackend;
       yield* startBackend(stack, "server", backend);
-      yield* stack.deploy(
+      const server = yield* stack.deploy(
         Effect.gen(function* () {
           const container = yield* containerFor("Backend-server", backend);
-          yield* Press.pipe(
+          return yield* Press.pipe(
             Convex.deployTo({
               backend: {
                 url: Output.map(container.id, () => backend.url),
@@ -43,7 +44,10 @@ test.provider(
       );
 
       const api = Convex.api<typeof Press>();
-      const client = new ConvexHttpClient(backend.url);
+      // The server's own output, set by the push.
+      expect(server.url).toBe(backend.url);
+      expect(server.siteUrl).toBeUndefined();
+      const client = new ConvexHttpClient(server.url);
       const accepted = yield* Effect.tryPromise(() =>
         client.mutation(api.press.submit, { headline: "From one file" }),
       );
@@ -52,6 +56,33 @@ test.provider(
       expect(accepted).toBe(true);
       expect(read).toEqual({ title: "Morning", headlines: ["From one file"] });
       expect(printed).toBe(createHash("sha256").update("Morning\nFrom one file").digest("hex"));
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a Convex.Server with tables and no functions still pushes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "tables", backend);
+      const server = yield* stack.deploy(
+        Effect.gen(function* () {
+          const container = yield* containerFor("Backend-tables", backend);
+          return yield* TablesOnly.pipe(
+            Convex.deployTo({
+              backend: {
+                url: Output.map(container.id, () => backend.url),
+                adminKey: backend.adminKey,
+              },
+            }),
+          );
+        }),
+      );
+      // The URL is bound only by a push that succeeded.
+      expect(server.url).toBe(backend.url);
       yield* stack.destroy();
     }),
   options,

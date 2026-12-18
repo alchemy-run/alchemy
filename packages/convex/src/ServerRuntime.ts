@@ -11,11 +11,10 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { deploymentVariables } from "./internal/runtime.ts";
-import { servers } from "./internal/server/registry.ts";
-import { FunctionSource, serve } from "./Serve.ts";
-import type { ServerFunction } from "./ServerResource.ts";
+import { serve } from "./Serve.ts";
+import { definitionOf, type ServerFunction } from "./ServerResource.ts";
 
-const layers = new Map<string, Layer.Layer<any, ConfigError>>();
+const layers = new WeakMap<object, Layer.Layer<any, ConfigError>>();
 
 /**
  * The handlers of a server's functions, built once per Convex isolate from
@@ -23,8 +22,8 @@ const layers = new Map<string, Layer.Layer<any, ConfigError>>();
  * Layers: their files are left out of its bundle. Their functions get a
  * handler that only fails, which nothing calls.
  */
-const serverLayer = (server: unknown, id: string, functions: ReadonlyArray<ServerFunction>) => {
-  const cached = layers.get(id);
+const serverLayer = (server: object, functions: ReadonlyArray<ServerFunction>) => {
+  const cached = layers.get(server);
   if (cached !== undefined) return cached;
   // Each declaration's key, as the handler `Convex.serve` looks it up by.
   const context = (handler: (fn: ServerFunction) => unknown, list = functions) =>
@@ -54,22 +53,14 @@ const serverLayer = (server: unknown, id: string, functions: ReadonlyArray<Serve
       ),
     ),
   );
-  layers.set(id, layer);
+  layers.set(server, layer);
   return layer;
 };
 
-/**
- * Serve the function at `path` of the server `id`, whose file's default
- * export is `server`. `main` is the generated module, where the deploy finds
- * the export.
- */
-export const serverFunction = (server: unknown, id: string, path: string, main: string) => {
-  const functions = servers.get(id)?.functions ?? [];
+/** Serve the function at `path` of `server`, the default export of the server's file. */
+export const serverFunction = (server: object, path: string) => {
+  const functions = definitionOf(server)?.functions ?? [];
   const fn = functions.find((candidate) => candidate.path === path);
-  if (fn === undefined) {
-    throw new Error(`The Convex.Server "${id}" lists no function "${path}".`);
-  }
-  return Object.defineProperty(serve(fn, serverLayer(server, id, functions)), FunctionSource, {
-    value: { main, runtime: fn.runtime ?? "default", fn },
-  });
+  if (fn === undefined) throw new Error(`The Convex.Server lists no function "${path}".`);
+  return serve(fn, serverLayer(server, functions));
 };

@@ -19,7 +19,12 @@ import type {
 import { type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
 import type { FunctionKind } from "../../Function.ts";
 import type { ServedHttp } from "../../Http.ts";
-import { type FunctionEntry, FunctionSource, type ServedFunction } from "../../Serve.ts";
+import {
+  type FunctionEntry,
+  FunctionSource,
+  isServedFunction,
+  type ServedFunction,
+} from "../../Serve.ts";
 import { schema as schemaOf, type SchemaInput } from "../../Table.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
 import type { BuildOptions } from "../bundle/projectConfig.ts";
@@ -200,6 +205,9 @@ export const describeModules = Effect.fn(function* (
       );
     }
     placed.set(real, { label, node });
+    // A module that Alchemy generated names its export: importing it would make a second copy of the app.
+    const named = isServedFunction(target) ? target[FunctionSource].exportName : undefined;
+    if (named !== undefined) return { main: real, name: named };
     if (!entry.names) {
       const exports: Readonly<Record<string, unknown>> = yield* Effect.tryPromise({
         try: () => import(entry.url.href),

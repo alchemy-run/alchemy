@@ -11,6 +11,7 @@ import type { ConfigError } from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import type * as Redacted from "effect/Redacted";
 import type { AnyComponent } from "./Component.ts";
 import type { CronJob } from "./CronJob.ts";
@@ -18,7 +19,6 @@ import type { FunctionDeclaration } from "./Function.ts";
 import type { FunctionsTargetInput } from "./Functions.ts";
 import type { ServedHttp } from "./Http.ts";
 import { runtimeContext } from "./internal/runtime.ts";
-import { register } from "./internal/server/registry.ts";
 import type { Providers } from "./Providers.ts";
 import type { SchemaInput } from "./Table.ts";
 
@@ -47,14 +47,36 @@ export interface ServerProps<
   readonly env?: Record<string, string | Redacted.Redacted<string>>;
 }
 
-declare const DeclaredFunctions: unique symbol;
+/** Where a server keeps its props: on the value its file exports, and on the shape it serves. @internal */
+export const ServerDefinition = Symbol.for("@alchemy.run/convex/ServerDefinition");
 
-/** Only a type: the functions of a server, which `Convex.api` types a client from. */
+/** The functions of a server, which `Convex.api` types a client from. */
 export interface ServerFunctions<Fns extends ReadonlyArray<ServerFunction>> {
-  readonly [DeclaredFunctions]?: Fns;
+  readonly [ServerDefinition]: ServerProps<Fns>;
 }
 
-export interface ServerAttributes {}
+/**
+ * The props a server keeps. Inside Convex `main` is undefined: Convex has no
+ * `import.meta`, and only the deploy reads it.
+ * @internal
+ */
+export const definitionOf = (value: unknown): ServerProps | undefined => {
+  const props = Predicate.hasProperty(value, ServerDefinition)
+    ? value[ServerDefinition]
+    : undefined;
+  if (!Predicate.hasProperty(props, "functions") || !Array.isArray(props.functions))
+    return undefined;
+  const main =
+    Predicate.hasProperty(props, "main") && typeof props.main === "string" ? props.main : "";
+  return { ...props, main, functions: props.functions };
+};
+
+export interface ServerAttributes {
+  /** The URL of the deployment, once the functions are pushed. Clients connect to it. */
+  url: string;
+  /** Where the HTTP routes answer, once the functions are pushed. Absent for a self-hosted backend. */
+  siteUrl: string | undefined;
+}
 
 /** What the state keeps of a server: the declarations stay in its file. */
 export interface ServerResourceProps extends PlatformProps {
@@ -65,7 +87,7 @@ export interface Server extends Resource<
   "Convex.Server",
   ServerResourceProps,
   ServerAttributes,
-  never,
+  ServerAttributes,
   Providers
 > {}
 
@@ -100,16 +122,24 @@ const createRuntimeContext = (id: string): BaseRuntimeContext => {
         env[key] = Output.map(output, packEnvValueKeepRedacted);
         return key;
       }),
-    // At deploy the Layers have run, so `env` holds every `Config` they read.
-    serve: (_fetch, options) =>
-      globalThis.__ALCHEMY_RUNTIME__
-        ? Effect.sync(() => {
-            shape = options?.shape ?? {};
-          })
-        : Effect.promise(() => import("./internal/server/deploy.ts")).pipe(
-            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the stack that yields the server provides what the push needs
-            Effect.flatMap(({ deploy }) => deploy(id, env)),
-          ),
+    // A server with only tables still pushes.
+    alwaysServe: true,
+    // At deploy the Layer has run, so `env` holds every `Config` it read.
+    serve: (_fetch, options) => {
+      if (globalThis.__ALCHEMY_RUNTIME__) {
+        return Effect.sync(() => {
+          shape = options?.shape ?? {};
+        });
+      }
+      const props = definitionOf(options?.shape);
+      if (props === undefined || props.main === "") {
+        return Effect.die(new Error(`Convex.Server "${id}" needs \`main: import.meta.url\`.`));
+      }
+      return Effect.promise(() => import("./internal/server/deploy.ts")).pipe(
+        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the stack that yields the server provides what the push needs
+        Effect.flatMap(({ deploy }) => deploy(id, props, env)),
+      );
+    },
     exports: Effect.sync(() => ({ shape })),
   };
 };
@@ -158,21 +188,27 @@ export const Server = <const Fns extends ReadonlyArray<ServerFunction>, R = neve
   Providers | ServerTarget | Exclude<R, PlatformServices | RuntimeContext>
 > &
   ServerFunctions<Fns> => {
-  register(id, props);
-  return ServerPlatform(
+  const served = ServerPlatform(
     id,
     { main: props.main },
     Effect.gen(function* () {
-      const shape: Record<string, unknown> = {};
+      const shape: Record<string | symbol, unknown> = { [ServerDefinition]: props };
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the signature types the Layer against every declaration
       for (const fn of props.functions) shape[fn.path] = yield* Effect.service(fn);
       return shape;
     }).pipe(Effect.provide(layer)),
   );
+  return Object.assign(served, { [ServerDefinition]: props });
 };
 
 export const ServerProvider = () =>
   Provider.succeed(ServerPlatform, {
-    reconcile: () => Effect.succeed({}),
+    // The push binds the URLs, so they are known only once it succeeded.
+    reconcile: ({ id, bindings }) => {
+      const pushed = bindings.at(-1)?.data;
+      return pushed === undefined
+        ? Effect.die(new Error(`Convex.Server "${id}" was not pushed.`))
+        : Effect.succeed(pushed);
+    },
     delete: () => Effect.void,
   });

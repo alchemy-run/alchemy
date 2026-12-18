@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { builtinModules } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as Bundle from "alchemy/Bundle";
-import type * as Output from "alchemy/Output";
+import * as Output from "alchemy/Output";
+import { Self } from "alchemy/Self";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -9,10 +11,10 @@ import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import type * as rolldown from "rolldown";
 import { Functions } from "../../Functions.ts";
-import { isServedFunction, type ServedFunction } from "../../Serve.ts";
-import { ServerTarget } from "../../ServerResource.ts";
+import { FunctionSource, type ServedFunction } from "../../Serve.ts";
+import { type Server, type ServerProps, ServerTarget } from "../../ServerResource.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
-import { servers } from "./registry.ts";
+import { siteUrlOf } from "../deployment.ts";
 
 const NODE_FILE = /\.node\.[cm]?[jt]sx?$/;
 const LEFT_OUT = "\0convex-node-file:";
@@ -68,12 +70,12 @@ const RUNTIMES = [
  */
 export const deploy = (
   id: string,
+  props: ServerProps,
   env: Record<string, Output.Output<string | Redacted.Redacted<string>>>,
 ): Effect.Effect<void, never, any> =>
   Effect.gen(function* () {
-    const props = servers.get(id);
     const target = yield* Effect.serviceOption(ServerTarget);
-    if (props === undefined || Option.isNone(target)) {
+    if (Option.isNone(target)) {
       return yield* Effect.die(
         new InvalidConvexProject({
           path: "target",
@@ -84,7 +86,9 @@ export const deploy = (
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const main = fileURLToPath(props.main);
-    const dir = path.join(yield* packageRoot(path.dirname(main)), ".alchemy", "convex", id);
+    // The id names the folder only in part: it may hold any character, and two namespaces may share it.
+    const folder = `${id.replace(/[^A-Za-z0-9_-]/g, "_")}-${createHash("sha256").update(main).digest("hex").slice(0, 8)}`;
+    const dir = path.join(yield* packageRoot(path.dirname(main)), ".alchemy", "convex", folder);
     yield* fs.remove(dir, { recursive: true, force: true });
     yield* fs.makeDirectory(dir, { recursive: true });
 
@@ -100,7 +104,7 @@ export const deploy = (
           `import { serverFunction } from "@alchemy.run/convex/ServerRuntime";`,
           ...listed.map(
             (fn, index) =>
-              `export const f${index} = serverFunction(server, ${JSON.stringify(id)}, ${JSON.stringify(fn.path)}, import.meta.url);`,
+              `export const f${index} = serverFunction(server, ${JSON.stringify(fn.path)});`,
           ),
           "",
         ].join("\n"),
@@ -112,22 +116,29 @@ export const deploy = (
           // Node.js modules stay imports: Convex refuses them in the default runtime.
           external: [/^convex(\/|$)/, /^node:/, ...builtinModules],
           plugins: node ? [] : [nodeFilesLeftOut()],
-          // Convex's default runtime has no `import.meta`. The push replaces `import.meta.url`.
+          // Convex's default runtime has no `import.meta`.
           transform: { define: { "import.meta.env": "undefined" } },
           resolve: {
             conditionNames: ["convex", node ? "node" : "browser", "module", "import", "default"],
           },
         },
-        { format: "esm", dir, entryFileNames: `${name}-[hash].js`, codeSplitting: false },
+        { format: "esm", dir, entryFileNames: `${name}.js`, codeSplitting: false },
       );
       const file = path.resolve(dir, output.files[0].path);
-      const exports: Record<string, unknown> = yield* Effect.promise(
-        () => import(pathToFileURL(file).href),
+      // The push takes each function by its export, with the stack's own declaration.
+      functions.push(
+        ...listed.map((fn, index): ServedFunction => ({
+          [FunctionSource]: {
+            main: file,
+            runtime: node ? "node" : "default",
+            fn,
+            exportName: `f${index}`,
+          },
+        })),
       );
-      functions.push(...Object.values(exports).filter(isServedFunction));
     }
 
-    yield* Functions(`${id}Functions`, {
+    const pushed = yield* Functions(`${id}Functions`, {
       ...target.value,
       functions,
       ...(props.schema === undefined ? {} : { schema: props.schema }),
@@ -135,5 +146,11 @@ export const deploy = (
       ...(props.http === undefined ? {} : { http: props.http }),
       ...(props.components === undefined ? {} : { components: props.components }),
       env: { ...props.env, ...env },
+    });
+    // The server's URLs depend on the push, so whatever reads them waits for it.
+    const server = yield* Self<Server>("Convex.Server");
+    yield* server.bind("Push", {
+      url: pushed.url,
+      siteUrl: Output.map(pushed.url, siteUrlOf),
     });
   }).pipe(Effect.orDie);
