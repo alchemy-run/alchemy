@@ -946,15 +946,14 @@ export const make = (kit: Kit, tools: Tools) => {
       return Channel.mapAccum(
         self,
         (): V | undefined => undefined,
-        (state: V | undefined, item) =>
-          Effect.gen(function* () {
-            const before = state ?? (yield* to.fn(initial)());
-            const pair = yield* to.fn(f)(before, item);
-            const [next, out] = yield* to.read(tools.items(to.name, pair, to.site));
-            const values = yield* to.read(tools.items(to.name, out, to.site));
-            // A pair whose second is an array has a first before it.
-            return [next!, values] as const;
-          }),
+        Effect.fn(function* (state: V | undefined, item) {
+          const before = state ?? (yield* to.fn(initial)());
+          const pair = yield* to.fn(f)(before, item);
+          const [next, out] = yield* to.read(tools.items(to.name, pair, to.site));
+          const values = yield* to.read(tools.items(to.name, out, to.site));
+          // A pair whose second is an array has a first before it.
+          return [next!, values] as const;
+        }),
       );
     }),
     "effect/Channel:buffer": over("Channel.buffer", (to, self, [options]) => {
@@ -1412,8 +1411,9 @@ export const make = (kit: Kit, tools: Tools) => {
       ? rejection.fields.reason
       : undefined;
   const keptOfArrays = (to: Given, self: Real, filter: (item: V) => Effect.Effect<V, Held>): Real =>
-    Channel.filterMapEffect(self, (chunk: V) =>
-      Effect.gen(function* () {
+    Channel.filterMapEffect(
+      self,
+      Effect.fn(function* (chunk: V) {
         const kept: Array<V> = [];
         for (const item of yield* to.read(tools.items(to.name, chunk, to.site))) {
           const made_ = yield* sorted(to, yield* filter(item));

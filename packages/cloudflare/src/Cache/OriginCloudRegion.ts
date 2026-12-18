@@ -219,7 +219,7 @@ export const OriginCloudRegionProvider = () =>
       ) {
         return observed;
       }
-      const upserted = yield* cache.putOriginCloudRegion({
+      const upserted = yield* cache.updateOriginCloudRegion({
         zoneId,
         // Path param and body `origin_ip` must match or Cloudflare rejects
         // the request with a 400.
@@ -264,7 +264,7 @@ const toAttributes = (
   zoneId: string,
   response:
     | cache.GetOriginCloudRegionResponse
-    | cache.PutOriginCloudRegionResponse
+    | cache.UpdateOriginCloudRegionResponse
     | cache.ListOriginCloudRegionsResponse["result"][number],
 ): OriginCloudRegionAttributes => ({
   zoneId,

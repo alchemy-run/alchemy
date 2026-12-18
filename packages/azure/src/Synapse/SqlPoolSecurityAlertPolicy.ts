@@ -22,7 +22,6 @@ import {
   sqlPoolChildRef,
   sqlPoolWhere,
   syncSetting,
-  unwrapSecret,
 } from "./common.ts";
 
 /** The setting is a singleton named `default`. */
@@ -121,7 +120,7 @@ const settingSync = (
   subscriptionId: string,
   ref: SqlPoolChildAttrs,
   desired: synapse.SecurityAlertPolicyPropertiesInput,
-  storageAccountAccessKey: string | undefined,
+  storageAccountAccessKey: Redacted.Redacted<string> | undefined,
 ) => ({
   label: `synapse security alert policy on sql pool ${ref.sqlPoolName}`,
   get: getSetting(subscriptionId, ref),
@@ -179,7 +178,7 @@ export const SqlPoolSecurityAlertPolicyProvider = () =>
         subscriptionId,
         ref,
         securityAlertProperties(news),
-        unwrapSecret(news.storageAccountAccessKey),
+        news.storageAccountAccessKey,
       );
       // The key is write-only: re-send the policy when it changed.
       const observed = yield* sync.get;

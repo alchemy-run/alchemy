@@ -6,13 +6,13 @@ import cloudflare, { type CloudflareVitePluginOptions } from "@alchemy.run/cloud
 import { viteBuildOutputPlugin, type ViteBuildOutput } from "alchemy/Bundle/Vite";
 import { hashDirectory, type MemoOptions } from "alchemy/Command/Memo";
 import { findAvailablePort, initialCwd } from "alchemy/Util/Node";
+import { reveal } from "alchemy/Util/Redaction";
 import { makeResourceLogger } from "alchemy/Util/ResourceOutput";
 import { sha256Object } from "alchemy/Util/sha256";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
 import type * as vite from "vite";
 import { readAssets } from "../Assets.ts";
 import { resolveBuildEnv } from "../BuildEnv.ts";
@@ -106,7 +106,7 @@ export const viteDev = (
 ) =>
   Effect.gen(function* () {
     yield* Effect.sync(() => {
-      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- writes a process-wide flag the Vite plugin reads; Config is read-only
+      // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- sets a flag the Vite plugin reads inside Vite, which runs no Effect
       process.env[ALCHEMY_CLOUDFLARE_VITE_INJECTED] = "1";
     });
     const vite = yield* Effect.promise(() => loadVite(rootDir));
@@ -209,7 +209,7 @@ export const viteBuildInProcess = (
     });
     const context = yield* Effect.context<never>();
     yield* Effect.promise(async () => {
-      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- writes a process-wide flag the Vite plugin reads; Config is read-only
+      // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- sets a flag the Vite plugin reads inside Vite, which runs no Effect
       process.env[ALCHEMY_CLOUDFLARE_VITE_INJECTED] = "1";
       const vite = await loadVite(rootDir);
       const builder = await vite.createBuilder(
@@ -246,7 +246,7 @@ const getDefine = (env: Record<string, unknown>) =>
   Object.fromEntries(
     Object.entries(env).flatMap(([key, raw]) => {
       if (!key.startsWith("VITE_")) return [];
-      const value = Redacted.isRedacted(raw) ? Redacted.value(raw) : raw;
+      const value = reveal(raw);
       return [[`import.meta.env.${key}`, JSON.stringify(value)] as const];
     }),
   );

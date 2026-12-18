@@ -1,7 +1,8 @@
 import * as GitHub from "@alchemy.run/github";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { MARKER, PostAnswer } from "./PostAnswer.tool.ts";
+import { Answered } from "./Answered.state.ts";
+import { MARKER, PostAnswer, TooManyAnswers } from "./PostAnswer.tool.ts";
 import { Repo } from "./Repo.ts";
 
 /**
@@ -13,10 +14,13 @@ export const PostAnswerLive = PostAnswer.make(
     const comment = yield* GitHub.CreateIssueComment(yield* Repo);
 
     return Effect.fn(function* ({ issue, markdown }) {
+      const { count } = yield* Answered;
+      if (count >= 3) return yield* new TooManyAnswers({ count });
       const posted = yield* comment({
         issue_number: Number(issue),
         body: `${markdown}\n\n${MARKER}`,
       }).pipe(Effect.orDie);
+      yield* Answered.update((answered) => ({ count: answered.count + 1 }));
       return { url: posted.html_url };
     });
   }),

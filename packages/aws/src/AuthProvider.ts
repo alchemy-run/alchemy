@@ -30,13 +30,10 @@ import {
   getEnvRequired,
   mapPromptCancellation,
 } from "alchemy/Auth/Env";
-import {
-  storedSecret,
-  storedValueText,
-  validateFieldValues,
-} from "alchemy/Auth/StoredAuthProvider";
+import { storedSecret, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
 import { exec } from "alchemy/Util/exec";
+import { reveal } from "alchemy/Util/Redaction";
 import * as EffectConsole from "effect/Console";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -413,7 +410,7 @@ export const AwsAuth = AuthProviderLayer<AwsAuthConfig, AwsResolvedCredentials>(
             const accessKeyId = storedSecret(values.accessKeyId);
             const secretAccessKey = storedSecret(values.secretAccessKey);
             const sessionToken = storedSecret(values.sessionToken);
-            const region = storedValueText(values.region) ?? "";
+            const region = reveal(values.region) ?? "";
             if (accessKeyId === undefined || secretAccessKey === undefined) {
               return yield* AuthError.make({
                 message: "AWS: required key fields are missing.",
@@ -437,23 +434,19 @@ export const AwsAuth = AuthProviderLayer<AwsAuthConfig, AwsResolvedCredentials>(
               accountId,
               accessKeyId: Redacted.value(accessKeyId),
               secretAccessKey: Redacted.value(secretAccessKey),
-              sessionToken: sessionToken === undefined ? undefined : Redacted.value(sessionToken),
+              sessionToken: reveal(sessionToken),
               region,
             };
           }),
         ),
         Match.when("sso", () =>
           validateFieldValues(AWS_AUTH_PROVIDER_NAME, ssoFields, input.values).pipe(
-            Effect.flatMap((values) =>
-              configureSso(profileName, storedValueText(values.ssoProfile) ?? ""),
-            ),
+            Effect.flatMap((values) => configureSso(profileName, reveal(values.ssoProfile) ?? "")),
           ),
         ),
         Match.when("console-login", () =>
           validateFieldValues(AWS_AUTH_PROVIDER_NAME, loginFields, input.values).pipe(
-            Effect.flatMap((values) =>
-              configureConsoleLogin(storedValueText(values.loginProfile) ?? ""),
-            ),
+            Effect.flatMap((values) => configureConsoleLogin(reveal(values.loginProfile) ?? "")),
           ),
         ),
         Match.when("aws-profile", () =>
@@ -463,7 +456,7 @@ export const AwsAuth = AuthProviderLayer<AwsAuthConfig, AwsResolvedCredentials>(
               awsProfileFields,
               input.values,
             );
-            const awsProfile = storedValueText(values.awsProfile) ?? "";
+            const awsProfile = reveal(values.awsProfile) ?? "";
             const method = yield* detectProfileMethod(awsProfile);
             if (method === "sso") return yield* configureSso(profileName, awsProfile);
             if (method === "console-login") return yield* configureConsoleLogin(awsProfile);

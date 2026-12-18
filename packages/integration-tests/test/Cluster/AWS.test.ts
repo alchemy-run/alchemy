@@ -6,6 +6,7 @@ import * as Core from "@alchemy.run/test/Core";
 import * as ecs from "@distilled.cloud/aws/ecs";
 import * as secretsmanager from "@distilled.cloud/aws/secrets-manager";
 import * as State from "alchemy/State";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -102,12 +103,7 @@ describe.skipIf(!!process.env.FAST)(
                 SecretId: parts.slice(0, 7).join(":"),
                 VersionId: parts[9],
               });
-              const value =
-                SecretString === undefined
-                  ? ""
-                  : Redacted.isRedacted(SecretString)
-                    ? Redacted.value(SecretString)
-                    : SecretString;
+              const value = SecretString === undefined ? "" : reveal(SecretString);
               // Neither the value, nor the password inside the URL, nor
               // any secret in the JSON object of the rest.
               const pieces =

@@ -1,5 +1,6 @@
 import * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -86,8 +87,7 @@ export const staticConnectionSource = (
  * connection string itself must never be stored.
  */
 export const connectionSourceDigest = (source: StaticConnectionSource): Output.Output<string> => {
-  const digest = (value: string | Redacted.Redacted<string>) =>
-    sha256(typeof value === "string" ? value : Redacted.value(value));
+  const digest = (value: string | Redacted.Redacted<string>) => sha256(reveal(value));
   return Output.isOutput(source)
     ? (Output.mapEffect(digest)(
         source as Output.Output<string | Redacted.Redacted<string>>,

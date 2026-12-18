@@ -24,7 +24,7 @@ export interface SecretWriteOptions {
 export interface WriteSecretClient {
   /** Write a new version of the secret; returns it without its value. */
   set(
-    value: string | Redacted.Redacted<string>,
+    value: Redacted.Redacted<string>,
     options?: SecretWriteOptions,
   ): Effect.Effect<SecretVersionInfo, secrets.SetSecretError, RuntimeContext>;
   /**

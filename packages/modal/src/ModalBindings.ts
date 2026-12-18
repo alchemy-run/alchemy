@@ -319,5 +319,5 @@ export const streamRouter =
 /** A task's command router: its URL and JWT, from `sandboxGetCommandRouterAccess`. */
 export interface RouterAccess {
   readonly url: string;
-  readonly jwt: string;
+  readonly jwt: Redacted.Redacted<string>;
 }

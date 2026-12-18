@@ -16,6 +16,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { exec } from "alchemy/Util/exec";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -591,7 +592,7 @@ describe("WikiPage Git fixtures", (it) => {
               expect(env.GIT_CONFIG_VALUE_0).toMatch(/^Authorization: Basic /);
               expect(env.GIT_TRACE).toBeUndefined();
               const plain = (value: string | Redacted.Redacted<string> | undefined) =>
-                Redacted.isRedacted(value) ? Redacted.value(value) : value!;
+                reveal(value)!;
               directories.add(plain(env.HOME));
               expect(yield* fs.readFileString(plain(env.GIT_CONFIG_GLOBAL))).toBe("");
             }

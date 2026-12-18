@@ -11,6 +11,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { withEnvironmentConfigLock } from "./transient.ts";
 
 /**
  * Collect every node of a connection. `select` projects one node, e.g.
@@ -55,6 +56,46 @@ export const environmentPatchCommit = Query.fn(
     skipDeploys?: boolean;
   }) => Railway.environmentPatchCommit(input),
 );
+
+/**
+ * Add an existing service's instance to an environment. Railway doesn't fan an
+ * existing service out to other environments, so a database another
+ * environment created can have no instance here; this adds one, as Railway's
+ * own IaC does.
+ */
+export const addServiceInstance = (environmentId: string, serviceId: string, image: string) =>
+  withEnvironmentConfigLock(
+    environmentId,
+    environmentPatchCommit({
+      environmentId,
+      commitMessage: "Add service instance",
+      patch: { services: { [serviceId]: { source: { image } } } },
+    }),
+  );
+
+/**
+ * Whether an environment other than `environmentId` holds an instance of the
+ * service. A database {@link addServiceInstance} shared with another
+ * environment keeps its volume when this environment's copy is deleted.
+ */
+export const sharedWithOtherEnvironments = (serviceId: string, environmentId: string) =>
+  collect(
+    Railway.service({ id: serviceId })
+      .serviceInstances({ first: 50 })
+      .pipe(
+        Query.map((instance) => ({
+          environmentId: instance.environmentId,
+          deletedAt: instance.deletedAt,
+        })),
+      ),
+  ).pipe(
+    Effect.map((instances) =>
+      instances.some(
+        (instance) => instance.deletedAt == null && instance.environmentId !== environmentId,
+      ),
+    ),
+    Effect.catchTag("RailwayNotFound", () => Effect.succeed(false)),
+  );
 
 const environmentDeleted = Query.fn((id: string, projectId: string) => ({
   deletedAt: Railway.environment({ id, projectId }).deletedAt,

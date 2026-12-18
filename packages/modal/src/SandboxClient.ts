@@ -21,7 +21,7 @@ import * as Stream from "effect/Stream";
 import { buildImage, gpuConfig, ImageBuildOps, type ImageBuildSpec } from "./ImageBuild.ts";
 import { environmentOf, type ErrorOf, operations, seconds } from "./internal.ts";
 import { connectTcp } from "./internal/TcpConnect.ts";
-import { streamRouter, withRouter } from "./ModalBindings.ts";
+import { type RouterAccess, streamRouter, withRouter } from "./ModalBindings.ts";
 import { type ModalMounts, modalMountsOf, type SandboxMount } from "./Mounts.ts";
 
 /** A sandbox ended (or never became ready) before the call could finish. */
@@ -690,7 +690,7 @@ export type SandboxOps = Effect.Success<typeof SandboxOps>;
 const routerOps = {
   execStart: withRouter(router.taskExecStart),
   execStdinWrite: withRouter(router.taskExecStdinWrite),
-  execStdioRead: withRouter(router.taskExecStdioRead),
+  execStdioRead: streamRouter(router.taskExecStdioRead),
   execWait: withRouter(router.taskExecWait),
   // A running command's output, each chunk as the router sends it; the
   // stream ends when the command closes the descriptor.
@@ -756,7 +756,7 @@ export const sandboxHandle = (
   });
 
   const viaRouter = <Op, A, E>(
-    resolve: (access: { readonly url: string; readonly jwt: string }) => Effect.Effect<Op>,
+    resolve: (access: RouterAccess) => Effect.Effect<Op>,
     f: (op: Op, taskId: string) => Effect.Effect<A, E>,
   ) =>
     Effect.gen(function* () {
@@ -827,8 +827,8 @@ export const sandboxHandle = (
       });
     }
     const read = (fileDescriptor: router.TaskExecStdioFileDescriptor) =>
-      stdioRead({ taskId: id, execId, offset: "0", fileDescriptor }).pipe(
-        Effect.map(({ items }) => streamText(items)),
+      Stream.runCollect(stdioRead({ taskId: id, execId, offset: "0", fileDescriptor })).pipe(
+        Effect.map(streamText),
       );
     const [stdout, stderr, exit] = yield* Effect.all(
       [

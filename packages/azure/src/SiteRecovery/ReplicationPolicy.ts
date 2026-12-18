@@ -94,7 +94,7 @@ export interface ReplicationPolicy extends Resource<
     /** Replication provider of the policy, e.g. `A2A`. */
     instanceType: string;
     /** Provider-specific settings as observed in Azure. */
-    providerSpecificDetails: Record<string, unknown>;
+    providerSpecificDetails: Partial<asr.PolicyProviderSpecificDetails>;
   },
   never,
   Providers
@@ -157,8 +157,8 @@ const getPolicy = (
     })
     .pipe(retryWhileVaultRegistering, orUndefinedIfNotFound);
 
-const detailsOf = (observed: Observed) =>
-  (observed.properties?.providerSpecificDetails ?? {}) as Record<string, unknown>;
+const detailsOf = (observed: Observed): Partial<asr.PolicyProviderSpecificDetails> =>
+  observed.properties?.providerSpecificDetails ?? {};
 
 /**
  * The observed shape of the desired input: the service reports

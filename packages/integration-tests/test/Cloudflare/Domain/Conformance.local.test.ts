@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { conformance, rebuild, waitForReady } from "../../Domain/conformance/conformance.ts";
+import { lag } from "../../Domain/conformance/lag.ts";
 import { throughput } from "../../Domain/conformance/throughput.ts";
 import Stack, { StackV1 } from "./fixtures/conformance-stack.ts";
 
@@ -25,6 +26,12 @@ describe("Domain on Cloudflare (alchemy dev)", { tags: ["provider:cloudflare", "
 
   conformance({ test, url: Effect.map(stack, ({ url }) => url), kind: "local" });
   throughput({
+    test,
+    kind: "local",
+    label: "Cloudflare (alchemy dev)",
+    url: Effect.map(stack, ({ url }) => url),
+  });
+  lag({
     test,
     kind: "local",
     label: "Cloudflare (alchemy dev)",

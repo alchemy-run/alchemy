@@ -225,8 +225,9 @@ export const ImagesLive = Layer.effect(
             };
             // Serve hosted variant URLs (`/__cf_local/imagedelivery/...`)
             // from the entry chain, mirroring Miniflare's core entry routing
-            // (`SERVICE_IMAGES_DELIVERY`). Sits inside the `plugin:entry`
-            // middleware (order 0) and before the user worker.
+            // (`SERVICE_IMAGES_DELIVERY`). Sits after `plugin:entry` and
+            // before `assets:router`, so a Worker's static assets never
+            // answer a variant URL.
             const deliveryMiddleware: Plugin.Middleware = {
               name: "images:delivery",
               worker: {
@@ -253,7 +254,8 @@ export const ImagesLive = Layer.effect(
                 bindings: [{ name: "IMAGES", service: { name: SERVICE_IMAGES } }],
               },
               upstreamBindingName: "UPSTREAM",
-              order: 1,
+              // Between `plugin:entry` (-2) and `assets:router` (-1)
+              order: -1.5,
             };
             return {
               services: [...storeServices, imagesService],

@@ -8,6 +8,7 @@ import { deepEqual, isResolved } from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal, revealDeep } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -407,25 +408,11 @@ const artifactHashOf = Effect.fn(function* (props: DeploymentProps) {
  */
 const TRIGGERS_HASH_SALT = "alchemy/Prisma.Deployment/triggers/v1";
 
-const unwrapRedacted = (value: unknown): unknown => {
-  if (Redacted.isRedacted(value)) return value.pipe(Redacted.value, unwrapRedacted);
-  if (Array.isArray(value)) return value.map(unwrapRedacted);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, unwrapRedacted(item)]),
-    );
-  }
-  return value;
-};
-
 const triggersHashOf = (triggers: unknown) =>
   sha256Object({
     salt: TRIGGERS_HASH_SALT,
-    triggers: unwrapRedacted(triggers) ?? null,
+    triggers: revealDeep(triggers) ?? null,
   });
-
-const persistedTriggersHash = (value: Redacted.Redacted<string> | string | undefined) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /**
  * Whether the declared `triggers` inputs differ from the fingerprint the
@@ -444,7 +431,7 @@ const triggersChanged = Effect.fn(function* (
   triggers: unknown,
   persisted: Redacted.Redacted<string> | string | undefined,
 ) {
-  const recorded = persistedTriggersHash(persisted);
+  const recorded = reveal(persisted);
   if (triggers === undefined || recorded === undefined) return false;
   if (!isResolved({ triggers })) return true;
   return (yield* triggersHashOf(triggers)) !== recorded;

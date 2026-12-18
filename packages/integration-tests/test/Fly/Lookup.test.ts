@@ -101,7 +101,7 @@ describe.concurrent("lookup", () => {
                 const probe = yield* Fly.App("lookup-missing-probe");
                 return yield* Fly.Secret(id, {
                   app: probe,
-                  value: Output.interpolate`${lookup}`,
+                  value: Output.map(Output.interpolate`${lookup}`, Redacted.make),
                 });
               }),
             ),
