@@ -127,31 +127,39 @@ export const SpritesCredentialsFromAmbientOrEnv: Layer.Layer<SpritesCredentials>
 /**
  * Build a `SpritesCredentials` layer from the current Alchemy profile's
  * Fly `spritesToken`, or `SPRITES_TOKEN` in CI. The Sprites API rejects a
- * Fly token, so a profile without a Sprites token fails the first Sprites
- * call with `CredentialsUnavailable`; nothing else needs one.
+ * Fly token, so a profile saved without a Sprites token mints one from its
+ * Fly token on the first Sprites call and saves it. In CI, a missing
+ * `SPRITES_TOKEN` fails that call with `CredentialsUnavailable`; nothing
+ * else needs one.
  */
 export const spritesFromAuthProvider = () =>
   Layer.effect(
     SpritesCredentials,
-    lazyCredentials<FlyResolvedCredentials>()(
-      FLY_AUTH_PROVIDER_NAME,
-      (creds) => creds.spritesToken,
-    ).pipe(
+    lazyCredentials<FlyResolvedCredentials>()(FLY_AUTH_PROVIDER_NAME, (creds) => creds).pipe(
       Effect.map((resolve) =>
         resolve.pipe(
-          Effect.flatMap((token) =>
-            token !== undefined && Redacted.value(token).trim().length > 0
-              ? Effect.succeed({ token })
-              : Effect.fail(
-                  CredentialsUnavailable.make({
-                    provider: FLY_AUTH_PROVIDER_NAME,
-                    message:
-                      "Sprites need a Sprites token: the Sprites API rejects a Fly token. " +
-                      "Create one at sprites.dev/account or with `sprite login`, then set " +
-                      "`SPRITES_TOKEN` or add `spritesToken` to the Fly profile " +
-                      "(`alchemy login fly`).",
-                  }),
-                ),
+          Effect.flatMap(({ spritesToken, mintSpritesToken }) =>
+            spritesToken !== undefined && Redacted.value(spritesToken).trim().length > 0
+              ? Effect.succeed({ token: spritesToken })
+              : mintSpritesToken !== undefined
+                ? mintSpritesToken.pipe(
+                    Effect.map((token) => ({ token })),
+                    Effect.mapError((cause) =>
+                      CredentialsUnavailable.make({
+                        provider: FLY_AUTH_PROVIDER_NAME,
+                        message: `Could not create a Sprites token: ${cause.message}`,
+                        cause,
+                      }),
+                    ),
+                  )
+                : Effect.fail(
+                    CredentialsUnavailable.make({
+                      provider: FLY_AUTH_PROVIDER_NAME,
+                      message:
+                        "Sprites need a Sprites token: the Sprites API rejects a Fly token. " +
+                        "Set `SPRITES_TOKEN` to one from `fly tokens create sprites`.",
+                    }),
+                  ),
           ),
           Effect.orDie,
         ),
