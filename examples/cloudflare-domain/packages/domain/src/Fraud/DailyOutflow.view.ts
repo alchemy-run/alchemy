@@ -28,11 +28,13 @@ const crossed = (
     before,
     after,
   }: {
-    readonly before: { readonly total: number };
+    readonly before: { readonly day: string; readonly total: number };
     readonly after: { readonly day: string; readonly total: number } | null;
   },
 ) =>
-  after && before.total < REVIEW_THRESHOLD && after.total >= REVIEW_THRESHOLD
+  after &&
+  (before.day === after.day ? before.total : 0) < REVIEW_THRESHOLD &&
+  after.total >= REVIEW_THRESHOLD
     ? new DailyOutflowExceeded({ day: after.day, total: after.total })
     : undefined;
 

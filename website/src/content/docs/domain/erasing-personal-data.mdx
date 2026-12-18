@@ -195,9 +195,7 @@ export const EraseCustomerLive = EraseCustomer.toLayer(
           const customer = yield* customers.get(key);
           const dashboard = yield* dashboards.get(Customer.ref(key)).pipe(Effect.orDie);
           return {
-            accounts: Object.keys(Option.getOrUndefined(dashboard)?.balances ?? {}).map(
-              (id) => Account.ref(id).id,
-            ),
+            accounts: Option.getOrUndefined(dashboard)?.openedAccounts ?? [],
             username: customer._tag === "Registered" ? customer.username : null,
           };
         }),
