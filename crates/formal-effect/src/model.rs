@@ -509,6 +509,10 @@ pub struct Model {
     pub histories: Vec<Sym>,
     /// Some code reads a `version`: each instance keeps how many events it has recorded.
     pub versioned: bool,
+    /// The views some policy or saga reads, each with what reads it. A platform gives a view
+    /// an event a moment after it is recorded, so what reads one of these can read it as it
+    /// was before: a search has such a view catch up as a step of its own.
+    pub lagged: Vec<(Sym, Vec<Sym>)>,
     /// The times a command can be handled at: one where nothing in the model reads the time.
     pub times: Vec<f64>,
 }
@@ -1825,6 +1829,20 @@ impl Model {
                 .collect(),
             histories,
             versioned: program.module.versioned,
+            lagged: views
+                .iter()
+                .map(|view| {
+                    let readers: Vec<Sym> = program
+                        .module
+                        .layers
+                        .iter()
+                        .filter(|(_, built)| crate::prove::mentions(built, view.name))
+                        .map(|(reaction, _)| *reaction)
+                        .collect();
+                    (view.name, readers)
+                })
+                .filter(|(_, readers)| !readers.is_empty())
+                .collect(),
             times,
             walks: request.walks,
             seed: request.seed,

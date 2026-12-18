@@ -9671,7 +9671,9 @@ static GROWS: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec:
 
 /// Each view a policy or a saga reads, said as what is taken for granted of it.
 ///
-/// A reaction that reads a view is run with the view holding every event recorded so far.
+/// The built-in search gives a view an event as a step of its own, so a reaction can read
+/// the view before or after. A model written out for a model checker runs a reaction with
+/// the view holding every event recorded so far.
 /// A platform does not promise that: a view is given an event a moment after the instance
 /// records it, unless the command asked to wait, so what reacts to one event can read a
 /// view that has not had the next. A rule that leans on what the reaction read is then one

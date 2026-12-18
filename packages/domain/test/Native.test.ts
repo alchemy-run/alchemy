@@ -455,16 +455,30 @@ it.effect(
       expect(report.unread ?? []).toEqual([]);
       expect(standings(report)).toEqual({
         NoGuestIsLeftWaiting: "checked",
-        NoHallSeatsTwo: "checked",
+        NoHallSeatsTwo: "broken",
         AHallThatHadGuestsSeatedOne: "broken",
       });
+      // A platform gives the view each arrival a moment after it is recorded, and gives the
+      // usher the same arrival by itself: the view catching up is a step of its own.
       // Both guests are counted before either is ushered: the usher reads two, twice.
       expect(steps(report, "AHallThatHadGuestsSeatedOne")).toEqual([
         "Arrive",
         "Arrive",
+        "⟳ Doors catches up",
         "↳ Usher",
         "↳ Usher",
       ]);
+      // And the other way: each usher runs before the view has caught up, reads a hall
+      // nobody has come to, and seats. Two are seated in one hall.
+      expect(steps(report, "NoHallSeatsTwo")).toEqual([
+        "Arrive",
+        "↳ Usher",
+        "Arrive",
+        "↳ Usher",
+        "⟳ Doors catches up",
+      ]);
+      // Nothing is taken for granted of the view: it is as late as a platform lets it be.
+      expect((report.assumed ?? []).filter((line) => line.includes("Doors"))).toEqual([]);
     }),
   60_000,
 );
@@ -1220,7 +1234,17 @@ it.effect.skipIf(!CHECKER)(
         });
       const read = yield* foyer("tla");
       expect(read.unread ?? []).toEqual([]);
-      expect(standings(read)).toEqual(standings(yield* foyer("explicit")));
+      // The module written out has the view hold every event when the attendant reads it,
+      // and says so. The built-in search has the view catch up as a step of its own, and
+      // finds the hall that seats two.
+      expect(read.assumed).toEqual([
+        expect.stringMatching(/^Turnstile holds every event recorded when Attendant reads it: /),
+      ]);
+      expect(standings(yield* foyer("explicit"))).toEqual({
+        NoPatronIsLeftQueued: "checked",
+        NoHallSeatsTwo: "broken",
+        AHallThatHadPatronsSeatedOne: "broken",
+      });
       expect(standings(read)).toEqual({
         NoPatronIsLeftQueued: "checked",
         NoHallSeatsTwo: "checked",

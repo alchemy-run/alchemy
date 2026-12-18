@@ -153,12 +153,9 @@
   },
   "Foyer.Foyer": {
     "NoPatronIsLeftQueued": "checked: ComeIn is not shown to keep it",
-    "NoHallSeatsTwo": "checked: the proof is not followed through ComeIn: line 96, `.filter(…)` is something only a search runs",
+    "NoHallSeatsTwo": "broken",
     "AHallThatHadPatronsSeatedOne": "broken",
-    "models reached": 111,
-    "taken for granted": [
-      "Turnstile holds every event recorded when Attendant reads it: a platform gives a view an event a moment after it is recorded, so one read then may be behind, and a rule that rests on what was read is not held to that"
-    ]
+    "models reached": 309
   },
   "Funnel.Funnel": {
     "PurseNeverOverdrawn": "broken",
@@ -755,12 +752,9 @@
   },
   "Usher.Theatre": {
     "NoGuestIsLeftWaiting": "checked: Arrive is not shown to keep it",
-    "NoHallSeatsTwo": "checked: the proof is not followed through Arrive: line 90, `.filter(…)` is something only a search runs",
+    "NoHallSeatsTwo": "broken",
     "AHallThatHadGuestsSeatedOne": "broken",
-    "models reached": 111,
-    "taken for granted": [
-      "Doors holds every event recorded when Usher reads it: a platform gives a view an event a moment after it is recorded, so one read then may be behind, and a rule that rests on what was read is not held to that"
-    ]
+    "models reached": 309
   },
   "Vault.Vault": {
     "ASlipForEveryDeposit": "checked: it reads Coffer, and is proved only of whole numbers that are exact",

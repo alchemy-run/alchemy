@@ -367,7 +367,11 @@ fn main() {
         ));
     }
     report.refuted = refuted;
-    assumed.extend(prove::read_as_caught_up(&model));
+    // The built-in search has a view catch up as a step of its own. One written out for a
+    // model checker does not, and says what that takes for granted.
+    if request.engine.as_deref() == Some("tla") {
+        assumed.extend(prove::read_as_caught_up(&model));
+    }
     report.assumed = assumed;
     if request.proofs {
         report.questions = Some(model::Questions {

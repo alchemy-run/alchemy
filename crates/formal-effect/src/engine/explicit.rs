@@ -80,6 +80,10 @@ pub(super) struct State {
     timers: Vec<(Sym, Value)>,
     /// Each key of each view the engine folds, with what it holds.
     views: Vec<(Sym, Arc<str>, Value)>,
+    /// What a view some reaction reads held under a key before an event it has been given
+    /// here and a platform may not have given it yet, oldest first: nothing for a key it
+    /// did not hold. A reaction reads the oldest of a key, until the view catches up.
+    behind: Vec<(Sym, Arc<str>, Value)>,
     /// What each projection was given that the instances do not show: under a key, an event
     /// and its source's state.
     fed: Vec<(Sym, Arc<str>, Value, Value)>,
@@ -283,12 +287,22 @@ impl Host for Step<'_> {
                 None => {}
             }
         }
-        let held = self
+        // A view that has not caught up is read as it was before what it has yet to be given.
+        let late = self
             .state
-            .views
+            .behind
             .iter()
             .find(|(of, under, _)| *of == view && *under == key)
-            .map(|(.., held)| held.clone());
+            .map(|(.., was)| was.clone());
+        let held = match late {
+            Some(was) => (!matches!(was, Value::Undef)).then_some(was),
+            None => self
+                .state
+                .views
+                .iter()
+                .find(|(of, under, _)| *of == view && *under == key)
+                .map(|(.., held)| held.clone()),
+        };
         if self.run.is_some() {
             self.added
                 .push(Outcome::Read(held.clone().unwrap_or(Value::Undef)));
@@ -895,6 +909,7 @@ fn deliver(
             } else {
                 None
             };
+            let current_was = current.clone();
             let mut after = current;
             if let Some(evolve) = evolve {
                 let made = program.call(
@@ -905,6 +920,41 @@ fn deliver(
                 )?;
                 // A view that gives nothing back for a key no longer holds it.
                 after = (!matches!(made, Value::Null | Value::Undef)).then_some(made);
+                // What reads it may read it as it was, until it catches up.
+                // It is behind only to what reads it, and only while something that does is
+                // waiting to run: with nothing to read it, when it catches up changes nothing.
+                let read_by = model
+                    .lagged
+                    .iter()
+                    .find(|(of, _)| *of == view.name)
+                    .map(|(_, readers)| readers.as_slice())
+                    .unwrap_or(&[]);
+                let awaited = state.tasks.iter().any(|task| {
+                    // One that waits for its turn, or for something it is given, reads
+                    // nothing until then.
+                    if !ready(model, state, task) {
+                        return false;
+                    }
+                    let by = task.by as usize;
+                    let name = match model.policies.get(by) {
+                        Some(policy) => policy.name,
+                        None => model.sagas[by - model.policies.len()].name,
+                    };
+                    read_by.contains(&name)
+                });
+                // It is read as it was before the first of what it has yet to be given, and
+                // catches up with all of it at once.
+                let already = state
+                    .behind
+                    .iter()
+                    .any(|(of, under, _)| *of == view.name && **under == *key);
+                if after != current_was && awaited && !already {
+                    state.behind.push((
+                        view.name,
+                        key.clone(),
+                        current_was.clone().unwrap_or(Value::Undef),
+                    ));
+                }
                 match (place, &after) {
                     (Ok(at), Some(next)) => state.views[at].2 = next.clone(),
                     (Ok(at), None) => {
@@ -1037,6 +1087,8 @@ fn rebuild(model: &Model, state: &mut State) -> Res<()> {
     let clock = state.clock;
     let log = std::mem::take(&mut state.log);
     state.views.clear();
+    // Built again, every view holds what it is built from.
+    state.behind.clear();
     state.fed.clear();
     let mut built = Ok(());
     for (aggregate, id, event, at) in &log {
@@ -2027,7 +2079,8 @@ impl Search<'_> {
             .iter()
             .map(|task| !ready(model, state, task))
             .collect();
-        if waiting.iter().all(|waits| *waits) {
+        // Nothing is left to react, and every view holds what it has been given.
+        if waiting.iter().all(|waits| *waits) && state.behind.is_empty() {
             out.settled = true;
             let given = world(model, state);
             // What holds in the end is looked at where nothing is scheduled either.
@@ -2108,6 +2161,22 @@ impl Search<'_> {
             let passed = model.times[next.clock as usize] - model.times[state.clock as usize];
             out.next
                 .push((next, Arc::from(format!("  ⏲ {}", span(passed))), false));
+        }
+        // A view that is behind catches up, one event at a time and the oldest first.
+        for index in 0..state.behind.len() {
+            let (view, key, _) = &state.behind[index];
+            if state.behind[..index]
+                .iter()
+                .any(|(of, under, _)| of == view && under == key)
+            {
+                continue;
+            }
+            let label = format!("  ⟳ {} catches up", program.names.text(*view));
+            let mut next = state.clone();
+            next.behind.remove(index);
+            out.transitions += 1;
+            out.next.push((next, Arc::from(label), false));
+            taken(&mut out);
         }
         // A command that was scheduled lands, at any time from now.
         for index in 0..state.timers.len() {

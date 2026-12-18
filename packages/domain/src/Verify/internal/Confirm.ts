@@ -120,6 +120,8 @@ const stepOf = (
   // One thing that reacts, by its name alone: one handled again, or run late, is a way
   // delivery goes wrong that a real run is not driven to.
   if (/^↳ [A-Za-z_]\w*$/.test(text)) return "reaction";
+  // A view given an event it was behind on: one more thing a platform does in its turn.
+  if (/^⟳ [A-Za-z_]\w* catches up$/.test(text)) return "reaction";
   const found = /^([A-Za-z_]\w*) (\{.*?\})(?: as (\{.*\}))?$/.exec(text);
   if (!found) return undefined;
   // The numbers JSON has no way to write are written bare in a trace.
