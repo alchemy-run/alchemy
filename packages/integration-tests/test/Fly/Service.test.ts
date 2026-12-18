@@ -1215,7 +1215,12 @@ describe.concurrent("Service", () => {
               },
               "SharedSecretApi",
             );
-            return { site, ip, api };
+            // A sibling with no secrets of its own must not see the scoped one.
+            const sibling = yield* Echo(
+              { app: site, env: { PLAIN_FLAG: "sibling" } },
+              "SiblingApi",
+            );
+            return { site, ip, api, sibling };
           }),
         );
 
@@ -1242,6 +1247,15 @@ describe.concurrent("Service", () => {
           }),
         );
         expect(yield* getText(deployed.api.url!)).toEqual("shared-app-secret-v1");
+
+        const siblingMachine = yield* machines.getMachine({
+          app_name: deployed.site.appName,
+          machine_id: deployed.sibling.machineId,
+        });
+        expect(siblingMachine.config?.processes?.[0]?.ignore_app_secrets).toBe(true);
+        expect(
+          (siblingMachine.config?.processes?.[0]?.secrets ?? []).map((secret) => secret.name),
+        ).not.toContain(scoped);
 
         // Removing the Service from the shared App deletes its scoped App
         // secret while leaving the shared App intact.

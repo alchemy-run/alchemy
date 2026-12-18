@@ -785,9 +785,10 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  * `API_KEY`, which stays in the App untouched. The Machine sees the
  * App's other secrets as they were at deploy; one set later with
  * `fly secrets set` reaches it on the next deploy. A Service in a shared
- * App (`app`) uses the same scoped App secret storage and deletes its
- * scoped secrets on destroy; sibling Machines or Services without
- * `ignore_app_secrets: true` still inherit the shared App's vault.
+ * App (`app`) stores its values the same way and deletes them on destroy.
+ * Every Service in a shared App lists only the App's unscoped secrets, so
+ * one Service never sees another's; a Machine Alchemy doesn't manage
+ * (`fly deploy`) still sees every App secret.
  *
  * `Config.Redacted("API_KEY")` is `Redacted<string>`. Unwrap with
  * `Redacted.value` only where you need the raw string.
@@ -1216,8 +1217,11 @@ const syncBoundSecrets = Effect.fn(function* (
   fqn: string,
   desired: Record<string, Redacted.Redacted<string>>,
   previous: { secrets: Record<string, BoundSecret>; version: number | undefined },
+  // A Service in a shared App lists the App's other secrets even with none
+  // of its own, so it never sees a sibling Service's scoped secrets.
+  isolate: boolean,
 ) {
-  if (Object.keys(desired).length === 0 && Object.keys(previous.secrets).length === 0) {
+  if (!isolate && Object.keys(desired).length === 0 && Object.keys(previous.secrets).length === 0) {
     return { secrets: {}, others: [], version: previous.version };
   }
   const prefix = yield* boundSecretPrefix(fqn);
@@ -1366,17 +1370,21 @@ const deleteBoundSecrets = Effect.fn(function* (
  * env var the program reads, but only with `ignore_app_secrets`, which
  * hides every App secret the process does not list. So the App's other
  * secrets (attachments, `fly secrets set`) are listed under their own
- * names, as they were at deploy.
+ * names, as they were at deploy. In a shared App every Service sets it,
+ * even with no scoped secrets of its own, to hide its siblings' secrets.
  */
-const secretMappings = (bound: {
-  secrets: Record<string, BoundSecret>;
-  others: string[];
-}): FlyMachineConfig["processes"] => {
+const secretMappings = (
+  bound: {
+    secrets: Record<string, BoundSecret>;
+    others: string[];
+  },
+  isolate: boolean,
+): FlyMachineConfig["processes"] => {
   const mapped = Object.entries(bound.secrets).map(([envVar, secret]) => ({
     env_var: envVar,
     name: secret.name,
   }));
-  if (mapped.length === 0) return undefined;
+  if (mapped.length === 0 && !isolate) return undefined;
   const entries = [...mapped, ...bound.others.map((name) => ({ env_var: name, name }))].sort(
     (left, right) => left.env_var.localeCompare(right.env_var),
   );
@@ -2158,11 +2166,12 @@ export const ServiceProvider = () =>
             output?.appName === appName
               ? { secrets: output.secrets ?? {}, version: output.secretsVersion }
               : { secrets: {}, version: undefined },
+            !ownsApp,
           );
           if (boundSecrets.version !== undefined) secretVersions.push(boundSecrets.version);
           const minSecretsVersion =
             secretVersions.length > 0 ? Math.max(...secretVersions) : undefined;
-          const processes = secretMappings(boundSecrets);
+          const processes = secretMappings(boundSecrets, !ownsApp);
           if (policy.shutdown && !props.isExternal) {
             env.ALCHEMY_FLY_SHUTDOWN_TIMEOUT_MS = String(policy.shutdown.timeoutMs);
           }
