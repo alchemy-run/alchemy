@@ -57,6 +57,7 @@ test(
       { replicasPerNodeGroup: 6 },
       { numNodeGroups: 0 },
       { port: 0 },
+      { transitEncryption: { enabled: false, mode: "preferred" as const } },
     ];
     for (const props of invalid) {
       const error = validateReplicationGroupProps({

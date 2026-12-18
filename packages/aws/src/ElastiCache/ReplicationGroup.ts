@@ -49,11 +49,12 @@ export interface ReplicationGroupProps {
   snapshotWindow?: string;
   autoMinorVersionUpgrade?: boolean;
   /**
-   * TLS for client connections. `false` turns it off. `mode` picks whether
-   * clients may still connect without TLS (`"preferred"`) or must use it
-   * (`"required"`). An existing group without TLS turns it on in
-   * `"preferred"` mode; set `"required"` once clients use TLS.
-   * @default {} (TLS on, in ElastiCache's default mode)
+   * TLS for client connections. `false` (or `{ enabled: false }`) turns it
+   * off. `mode` picks whether clients may still connect without TLS
+   * (`"preferred"`) or must use it (`"required"`). An existing group without
+   * TLS turns it on in `"preferred"` mode; set `"required"` once clients use
+   * TLS.
+   * @default { enabled: true }
    */
   transitEncryption?: false | TransitEncryption;
   atRestEncryptionEnabled?: boolean;
@@ -73,8 +74,13 @@ export interface ReplicationGroupProps {
 /** In-transit encryption settings for a {@link ReplicationGroup}. */
 export interface TransitEncryption {
   /**
+   * Whether clients connect over TLS.
+   * @default true
+   */
+  enabled?: boolean;
+  /**
    * `"preferred"` accepts both TLS and plaintext connections; `"required"`
-   * accepts only TLS.
+   * accepts only TLS. Requires `enabled` to be `true`.
    * @default ElastiCache's default for a new group; `"preferred"` when
    * turning TLS on for an existing one
    */
@@ -152,6 +158,13 @@ export const validateReplicationGroupProps = (
   }
   if (props.multiAzEnabled === true && props.automaticFailoverEnabled !== true) {
     return invalid("multiAzEnabled requires automaticFailoverEnabled to be true");
+  }
+  if (
+    props.transitEncryption &&
+    props.transitEncryption.enabled === false &&
+    props.transitEncryption.mode !== undefined
+  ) {
+    return invalid("transitEncryption.mode requires transitEncryption.enabled");
   }
   return undefined;
 };
@@ -361,8 +374,11 @@ export const ReplicationGroupProvider = () =>
             ...(yield* createInternalTags(id)),
             ...props.tags,
           };
-          const transitEncryption = props.transitEncryption ?? {};
-          const transitEncryptionMode = transitEncryption ? transitEncryption.mode : undefined;
+          const transitEncryptionEnabled =
+            props.transitEncryption !== false && props.transitEncryption?.enabled !== false;
+          const transitEncryptionMode = props.transitEncryption
+            ? props.transitEncryption.mode
+            : undefined;
           let group = yield* readGroup(name);
           if (!group) {
             yield* elasticache
@@ -384,7 +400,7 @@ export const ReplicationGroupProvider = () =>
                 SnapshotRetentionLimit: props.snapshotRetentionLimit,
                 SnapshotWindow: props.snapshotWindow,
                 AutoMinorVersionUpgrade: props.autoMinorVersionUpgrade,
-                TransitEncryptionEnabled: transitEncryption !== false,
+                TransitEncryptionEnabled: transitEncryptionEnabled,
                 TransitEncryptionMode: transitEncryptionMode,
                 AtRestEncryptionEnabled: props.atRestEncryptionEnabled,
                 KmsKeyId: props.kmsKeyId,
@@ -430,11 +446,13 @@ export const ReplicationGroupProvider = () =>
             "TransitEncryptionMode",
             // TLS can only be turned on for an existing group in preferred mode.
             transitEncryptionMode ??
-              (transitEncryption && !group.TransitEncryptionEnabled ? "preferred" : undefined),
+              (transitEncryptionEnabled && !group.TransitEncryptionEnabled
+                ? "preferred"
+                : undefined),
             group.TransitEncryptionMode,
           );
           // ModifyReplicationGroup rejects a mode change without the enable flag.
-          if (transitEncryption && update.TransitEncryptionMode !== undefined) {
+          if (transitEncryptionEnabled && update.TransitEncryptionMode !== undefined) {
             update.TransitEncryptionEnabled = true;
           }
           // ElastiCache reports VPC security groups and engine version on a
