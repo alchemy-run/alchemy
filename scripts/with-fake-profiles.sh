@@ -34,6 +34,8 @@ export CLOUDFLARE_ACCOUNT_EMAIL="$CLOUDFLARE_EMAIL"
 
 export DOPPLER_TOKEN=alchemy-fake-local-doppler-token
 export ANTHROPIC_API_KEY=alchemy-fake-local-anthropic-api-key
+export ANTHROPIC_ADMIN_API_KEY=alchemy-fake-local-anthropic-admin-api-key
+export ANTHROPIC_AUTH_TOKEN=alchemy-fake-local-anthropic-auth-token
 export E2B_API_KEY=alchemy-fake-local-e2b-api-key
 export FLY_API_TOKEN=alchemy-fake-local-fly-token
 

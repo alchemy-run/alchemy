@@ -9,10 +9,21 @@ import { ComplianceSettings, ComplianceSettingsProvider } from "./ComplianceSett
 import * as Credentials from "./Credentials.ts";
 import { Deployment, DeploymentProvider } from "./Deployment.ts";
 import { Environment, EnvironmentProvider } from "./Environment.ts";
+import { FederationIssuer, FederationIssuerProvider } from "./FederationIssuer.ts";
+import { FederationRule, FederationRuleProvider } from "./FederationRule.ts";
 import { Invite, InviteProvider } from "./Invite.ts";
 import { Memory, MemoryProvider } from "./Memory.ts";
 import { MemoryStore, MemoryStoreProvider } from "./MemoryStore.ts";
+import { RbacGroup, RbacGroupProvider } from "./RbacGroup.ts";
+import { ServiceAccount, ServiceAccountProvider } from "./ServiceAccount.ts";
+import {
+  ServiceAccountWorkspaceMember,
+  ServiceAccountWorkspaceMemberProvider,
+} from "./ServiceAccountWorkspaceMember.ts";
 import { Skill, SkillProvider } from "./Skill.ts";
+import { TelemetryDestination, TelemetryDestinationProvider } from "./TelemetryDestination.ts";
+import { Tunnel, TunnelProvider } from "./Tunnel.ts";
+import { TunnelCertificate, TunnelCertificateProvider } from "./TunnelCertificate.ts";
 import { UserProfile, UserProfileProvider } from "./UserProfile.ts";
 import { Vault, VaultProvider } from "./Vault.ts";
 import { VaultCredential, VaultCredentialProvider } from "./VaultCredential.ts";
@@ -40,9 +51,17 @@ export const providers = () =>
       Deployment,
       Environment,
       Invite,
+      FederationIssuer,
+      FederationRule,
+      ServiceAccount,
+      ServiceAccountWorkspaceMember,
       Memory,
       MemoryStore,
       Skill,
+      RbacGroup,
+      TelemetryDestination,
+      Tunnel,
+      TunnelCertificate,
       UserProfile,
       Vault,
       VaultCredential,
@@ -58,9 +77,17 @@ export const providers = () =>
         DeploymentProvider(),
         EnvironmentProvider(),
         InviteProvider(),
+        FederationIssuerProvider(),
+        FederationRuleProvider(),
+        ServiceAccountProvider(),
+        ServiceAccountWorkspaceMemberProvider(),
         MemoryProvider(),
         MemoryStoreProvider(),
         SkillProvider(),
+        RbacGroupProvider(),
+        TelemetryDestinationProvider(),
+        TunnelProvider(),
+        TunnelCertificateProvider(),
         UserProfileProvider(),
         VaultProvider(),
         VaultCredentialProvider(),
@@ -71,6 +98,7 @@ export const providers = () =>
     ),
     Layer.provideMerge(Credentials.providedOrDefault()),
     Layer.provideMerge(Credentials.adminProvidedOrDefault()),
+    Layer.provideMerge(Credentials.oauthProvidedOrDefault()),
     Layer.provideMerge(FetchHttpClient.layer),
     Layer.provideMerge(AnthropicAuth),
     Layer.provideMerge(ProfileStoreLive),

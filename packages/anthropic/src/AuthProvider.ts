@@ -24,11 +24,16 @@ export type AnthropicAuthConfig = StoredAuthConfig;
  * - `apiKey` (`sk-ant-api…`) belongs to one workspace and manages what lives
  *   in it: agents, environments, vaults, memory stores, skills and files.
  * - `adminApiKey` (`sk-ant-admin…`) manages the organization: workspaces,
- *   members, service accounts, groups and federation.
+ *   members, invites and rate limits.
+ * - `authToken` (`sk-ant-oat01-…`) is an OAuth access token with the
+ *   `org:admin` scope. Service accounts, federation, telemetry destinations
+ *   and MCP tunnels take nothing else. It is short-lived: in CI, set
+ *   `ANTHROPIC_AUTH_TOKEN` from a fresh sign-in or a federation exchange.
  */
 export interface AnthropicResolvedCredentials {
   apiKey: Redacted.Redacted<string> | undefined;
   adminApiKey: Redacted.Redacted<string> | undefined;
+  authToken: Redacted.Redacted<string> | undefined;
   apiBaseUrl: string;
   version: string;
   source: { type: AnthropicAuthConfig["method"] | "env"; details?: string };
@@ -37,10 +42,11 @@ export interface AnthropicResolvedCredentials {
 const readEnvironment = Effect.gen(function* () {
   const apiKey = yield* getEnvRedacted("ANTHROPIC_API_KEY");
   const adminApiKey = yield* getEnvRedacted("ANTHROPIC_ADMIN_API_KEY");
-  if (apiKey === undefined && adminApiKey === undefined) {
+  const authToken = yield* getEnvRedacted("ANTHROPIC_AUTH_TOKEN");
+  if (apiKey === undefined && adminApiKey === undefined && authToken === undefined) {
     return yield* AuthError.make({
       message:
-        "Anthropic CI credentials not found. Set ANTHROPIC_API_KEY, ANTHROPIC_ADMIN_API_KEY, or both.",
+        "Anthropic CI credentials not found. Set ANTHROPIC_API_KEY, ANTHROPIC_ADMIN_API_KEY, ANTHROPIC_AUTH_TOKEN, or several of them.",
     });
   }
   const apiBaseUrl = yield* getEnv("ANTHROPIC_BASE_URL");
@@ -48,6 +54,7 @@ const readEnvironment = Effect.gen(function* () {
   return {
     apiKey,
     adminApiKey,
+    authToken,
     apiBaseUrl: apiBaseUrl ?? DEFAULT_API_BASE_URL,
     version: version ?? DEFAULT_ANTHROPIC_VERSION,
     source: { type: "env" as const },
@@ -72,6 +79,14 @@ const anthropicAuth = makeStoredAuthProvider<AnthropicResolvedCredentials>({
       optional: true,
     },
     {
+      name: "authToken",
+      label: "OAuth access token (sk-ant-oat01-…)",
+      description:
+        "Manages service accounts, federation, telemetry destinations and MCP tunnels. From `ant auth print-credentials --profile admin --access-token` after `ant auth login --profile admin --admin`. Short-lived.",
+      secret: true,
+      optional: true,
+    },
+    {
       name: "apiBaseUrl",
       label: "API base URL",
       optional: true,
@@ -81,6 +96,7 @@ const anthropicAuth = makeStoredAuthProvider<AnthropicResolvedCredentials>({
   toResolved: (values, source) => ({
     apiKey: storedSecret(values.apiKey),
     adminApiKey: storedSecret(values.adminApiKey),
+    authToken: storedSecret(values.authToken),
     apiBaseUrl: storedValueText(values.apiBaseUrl) ?? DEFAULT_API_BASE_URL,
     version: DEFAULT_ANTHROPIC_VERSION,
     source: { type: source },
@@ -91,7 +107,7 @@ const anthropicAuth = makeStoredAuthProvider<AnthropicResolvedCredentials>({
       name: "ANTHROPIC_API_KEY",
       required: true,
       secret: true,
-      alternatives: ["ANTHROPIC_ADMIN_API_KEY"],
+      alternatives: ["ANTHROPIC_ADMIN_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
       description: "Claude API key of the workspace to deploy into.",
     },
     {
@@ -99,6 +115,13 @@ const anthropicAuth = makeStoredAuthProvider<AnthropicResolvedCredentials>({
       required: false,
       secret: true,
       description: "Admin API key, for organization resources.",
+    },
+    {
+      name: "ANTHROPIC_AUTH_TOKEN",
+      required: false,
+      secret: true,
+      description:
+        "OAuth access token with the org:admin scope, for service accounts, federation, telemetry destinations and MCP tunnels.",
     },
     {
       name: "ANTHROPIC_BASE_URL",

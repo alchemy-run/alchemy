@@ -136,3 +136,71 @@ export const asAdmin = <A, E, R>(
   Effect.flatMap(Effect.service(AdminCredentials), (admin) =>
     effect.pipe(Effect.provideService(Credentials, admin)),
   );
+
+const missingAuthToken = () =>
+  new ConfigError({
+    message:
+      "Anthropic service accounts, federation, telemetry destinations and MCP tunnels need an OAuth access token with the org:admin scope; an API key or Admin API key is refused. Sign in with `ant auth login --profile admin --admin`, then set ANTHROPIC_AUTH_TOKEN to the output of `ant auth print-credentials --profile admin --access-token`, or store it as authToken in the Anthropic profile (alchemy profile edit --reconfigure Anthropic). The token is short-lived.",
+  });
+
+/**
+ * An OAuth access token with the `org:admin` scope, as the credentials the
+ * OAuth-only operations run with: service accounts, federation, telemetry
+ * destinations and MCP tunnels answer 403 or 401 to any API key.
+ */
+export class OAuthCredentials extends Context.Service<OAuthCredentials, Effect.Effect<Config>>()(
+  "Anthropic.OAuthCredentials",
+) {}
+
+/**
+ * An `OAuthCredentials` layer that resolves the token from the current
+ * Alchemy profile, or from `ANTHROPIC_AUTH_TOKEN` in the environment. A
+ * missing token fails the first call that needs it, not the layer.
+ */
+export const oauthFromAuthProvider = () =>
+  Layer.effect(
+    OAuthCredentials,
+    Effect.gen(function* () {
+      const resolve = yield* lazyCredentials<AnthropicResolvedCredentials, ConfigError>()(
+        ANTHROPIC_AUTH_PROVIDER_NAME,
+        (creds) => creds,
+      );
+      return resolve.pipe(
+        Effect.flatMap((creds) =>
+          creds.authToken === undefined
+            ? Effect.fail(missingAuthToken())
+            : Effect.succeed({
+                apiKey: creds.authToken,
+                authToken: creds.authToken,
+                apiBaseUrl: creds.apiBaseUrl,
+                version: creds.version,
+              } satisfies Config),
+        ),
+        orDieCredentialsUnavailable(ANTHROPIC_AUTH_PROVIDER_NAME),
+      );
+    }),
+  );
+
+/** `OAuthCredentials` provided from outside wins, otherwise {@link oauthFromAuthProvider}. */
+export const oauthProvidedOrDefault = () =>
+  OAuthCredentials.pipe(
+    Effect.serviceOption,
+    Effect.map((provided) =>
+      Option.isSome(provided)
+        ? Layer.succeed(OAuthCredentials, provided.value)
+        : oauthFromAuthProvider(),
+    ),
+    Layer.unwrap,
+  );
+
+/**
+ * Runs a call with the organization's OAuth access token as a bearer, in
+ * place of an API key. Every OAuth-only resource wraps its calls in it; use
+ * it for your own calls to those operations.
+ */
+export const asOAuth = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, Exclude<R, Credentials> | OAuthCredentials> =>
+  Effect.flatMap(Effect.service(OAuthCredentials), (oauth) =>
+    effect.pipe(Effect.provideService(Credentials, oauth)),
+  );
