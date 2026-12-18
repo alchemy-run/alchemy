@@ -272,16 +272,14 @@ const matchOverride = (
   return overrides.find((item) => dimensionsEqual(item.dimensions, criteria.dimensions));
 };
 
-const serviceName = (project: string, service: string) =>
-  `projects/${project}/services/${normalizeService(service)}`;
+// Google addresses a metric or limit that holds a `/` as one escaped segment
+// (`compute.googleapis.com%2Fcpus`, `%2Fproject%2Fregion`).
+const limitName = (scope: OverrideScope) =>
+  `projects/${scope.project}/services/${normalizeService(scope.service)}/consumerQuotaMetrics/${encodeURIComponent(scope.metric)}/limits/${encodeURIComponent(scope.limit)}`;
 
 const listOverrides = (scope: OverrideScope) =>
   serviceusage.listServicesConsumerQuotaMetricsLimitsConsumerOverrides
-    .pages({
-      service: serviceName(scope.project, scope.service),
-      metricId: scope.metric,
-      limitId: scope.limit,
-    })
+    .pages({ parent: limitName(scope) })
     .pipe(
       Stream.flatMap((page) => Stream.fromIterable(page.overrides ?? [])),
       Stream.runCollect,
@@ -473,9 +471,7 @@ export const ConsumerQuotaOverrideProvider = () =>
       if (current === undefined) {
         const operation = yield* serviceusage
           .createServicesConsumerQuotaMetricsLimitsConsumerOverrides({
-            service: serviceName(project, service),
-            metricId: metric,
-            limitId: limit,
+            parent: limitName(scope),
             overrideValue: news.overrideValue,
             dimensions: Object.keys(dimensions).length > 0 ? dimensions : undefined,
             force,
@@ -488,7 +484,8 @@ export const ConsumerQuotaOverrideProvider = () =>
         current = yield* waitForOverride(scope, { dimensions });
       }
 
-      const overrideId = extractOverrideId(current.name ?? "");
+      const name = current.name ?? "";
+      const overrideId = extractOverrideId(name);
       if (overrideId === undefined) {
         return yield* new ConsumerQuotaOverrideNotResolved(scope);
       }
@@ -497,10 +494,7 @@ export const ConsumerQuotaOverrideProvider = () =>
       if (observedOverrideValue(current) !== news.overrideValue) {
         const operation =
           yield* serviceusage.patchServicesConsumerQuotaMetricsLimitsConsumerOverrides({
-            service: serviceName(project, service),
-            metricId: metric,
-            limitId: limit,
-            overrideId,
+            name,
             overrideValue: news.overrideValue,
             updateMask: "overrideValue",
             force,
@@ -533,10 +527,7 @@ export const ConsumerQuotaOverrideProvider = () =>
       const deleteForceOnly = force === true ? undefined : olds?.forceOnly;
       const operation = yield* serviceusage
         .deleteServicesConsumerQuotaMetricsLimitsConsumerOverrides({
-          service: serviceName(output.project, service),
-          metricId: output.metric,
-          limitId: output.limit,
-          overrideId: output.overrideId,
+          name: output.name,
           force: deleteForce,
           forceOnly: deleteForceOnly,
         })

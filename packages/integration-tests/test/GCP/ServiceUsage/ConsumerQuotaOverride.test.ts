@@ -22,9 +22,7 @@ const TEST_LIMIT = "/min/project";
 const listOverrides = (project: string, service: string, metric: string, limit: string) =>
   serviceusage.listServicesConsumerQuotaMetricsLimitsConsumerOverrides
     .pages({
-      service: `projects/${project}/services/${service}`,
-      metricId: metric,
-      limitId: limit,
+      parent: `projects/${project}/services/${service}/consumerQuotaMetrics/${encodeURIComponent(metric)}/limits/${encodeURIComponent(limit)}`,
     })
     .pipe(
       Stream.flatMap((page) => Stream.fromIterable(page.overrides ?? [])),
