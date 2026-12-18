@@ -1,16 +1,39 @@
+function reply(body: string): { tool?: string; input?: object; text?: string } {
+  const answered = body.includes("tool_result");
+  if (body.includes("check-python-runner")) {
+    if (answered) return { text: body.includes("109876463") ? "python-ok" : "python-failed" };
+    return { tool: "Bash", input: { command: "python -c 'print(1234567 * 89)'" } };
+  }
+  if (body.includes("check-child-runner")) {
+    if (answered) return { text: "spawned" };
+    return {
+      tool: "spawn_agent",
+      input: {
+        role: "worker",
+        task: "Return the child marker.",
+        output_contract: { kind: "string" },
+        harness: null,
+        model: null,
+        reasoning_mode: null,
+        thinking: null,
+      },
+    };
+  }
+  if (body.includes("Return the child marker.") && !answered)
+    return { tool: "submit_result", input: { output: "child-ok" } };
+  if (body.includes("declared-instructions")) {
+    if (!answered) return { tool: "whoami" };
+    return { text: body.includes("owner-alice") ? "verified" : "incorrect" };
+  }
+  if (body.includes("check-private-tools") && !body.includes("confirmed-record"))
+    return { tool: body.includes("found-record") ? "confirm" : "mcp__catalog__lookup" };
+  return { text: "split-ok" };
+}
+
 export default {
   async fetch(request?: Request) {
     const body = (await request?.text()) ?? "";
-    const declared = body.includes("declared-instructions");
-    const tool = declared
-      ? body.includes("tool_result")
-        ? undefined
-        : "whoami"
-      : !body.includes("check-private-tools") || body.includes("confirmed-record")
-        ? undefined
-        : body.includes("found-record")
-          ? "confirm"
-          : "mcp__catalog__lookup";
+    const { tool, input = {}, text } = reply(body);
     const events = [
       {
         type: "message_start",
@@ -34,15 +57,8 @@ export default {
         type: "content_block_delta",
         index: 0,
         delta: tool
-          ? { type: "input_json_delta", partial_json: "{}" }
-          : {
-              type: "text_delta",
-              text: declared
-                ? body.includes("owner-alice")
-                  ? "verified"
-                  : "incorrect"
-                : "split-ok",
-            },
+          ? { type: "input_json_delta", partial_json: JSON.stringify(input) }
+          : { type: "text_delta", text },
       },
       { type: "content_block_stop", index: 0 },
       {

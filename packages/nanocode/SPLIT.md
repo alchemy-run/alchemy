@@ -110,10 +110,27 @@ It omits prompts, responses and tool arguments.
 
 Use `workspace: { bucket, externalThresholdBytes: 65536 }` to store larger
 files in R2 under `nanocode/<encoded account>/`. The bucket retains shared
-content after session deletion. Set `workspace.python` to a separate Worker
-exporting the SDK's `PythonRunner` entrypoint. This keeps Python assets out of
-the default deployment. Set `workerLoader: true` to isolate JavaScript cells
-in dynamic Workers.
+content after session deletion. Set `workerLoader: true` to isolate JavaScript
+cells in dynamic Workers.
+
+To run Python in the shell, deploy the SDK's private Python Worker in the same stack.
+It loads the matching standard library from its own static assets. Only the sandbox
+receives the service binding.
+
+```ts
+import { Agent, Python } from "@alchemy.run/nanocode/Cloudflare";
+
+const python = yield* Python("Python");
+const assistant = yield* Agent("Assistant", {
+  token,
+  provider: "claude",
+  model: "claude-haiku-5-5",
+  workspace: { python, pythonCpuMs: 1000 },
+});
+```
+
+You can reuse a Worker that exports the SDK's `PythonRunner` entrypoint.
+Omit `workspace.python` to leave the Python module and data out of the deployment.
 
 Set `subagents: { durable: true, concurrency: 2, budgets: true }` to enable
 native subagents on Claude or Codex. Use `yield* Nanocode.subagents(client).agents`

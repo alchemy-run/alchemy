@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareApiLive } from "@alchemy.run/cloudflare/Providers";
 import { Api, Remote, Models, subagents } from "@alchemy.run/nanocode";
 import { create, socket, type SocketFrame } from "@alchemy.run/nanocode/Client";
-import { Agent } from "@alchemy.run/nanocode/Cloudflare";
+import { Agent, Python } from "@alchemy.run/nanocode/Cloudflare";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as r2 from "@distilled.cloud/cloudflare/r2";
@@ -11,6 +11,7 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import { requestWorker, waitUntilStable } from "../Cloudflare/Utils/WorkerRequest.ts";
 import Tools from "./fixtures/AgentTools.ts";
 
@@ -32,6 +33,7 @@ const stack = Alchemy.Stack(
       workersDev: false,
       env: { TOKEN: token, FILES: bucket },
     });
+    const python = yield* Python("Python");
     const { runner } = yield* Agent("Assistant", {
       authority,
       mcp: { catalog: authority },
@@ -40,6 +42,7 @@ const stack = Alchemy.Stack(
       model: Models.claude["claude-haiku-5-5"],
       autoCompactWindowTokens: 200000,
       workspace: {
+        python,
         bucket,
         externalThresholdBytes: 1,
         limits: { maxCommands: 100 },
@@ -178,6 +181,10 @@ test(
       });
       expect((yield* Api.listEvents({ session })).events.length).toBeGreaterThan(0);
       expect((yield* Api.listHands({ session })).hands).toEqual([]);
+      expect((yield* Api.listSubagents({ session, limit: 1 })).agents).toEqual([]);
+      expect((yield* Api.askSideQuestion({ session, question: "Summarize" })).text).toBe(
+        "split-ok",
+      );
       const bytes = new TextEncoder().encode("shared attachment");
       const file = yield* Api.uploadFile({ session, name: "shared.txt", body: bytes });
       expect(yield* Api.getFile({ session, path: file.path })).toEqual(bytes);
@@ -284,4 +291,51 @@ test(
     expect((yield* requestWorker(read)).status).toBe(410);
   }),
   { timeout: 90000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
+  "the native shell runs Python and the runner exposes child history",
+  Effect.gen(function* () {
+    const { url } = yield* deployed;
+    const turn = Effect.fn(function* (session: string) {
+      const requestId = session + "-check";
+      yield* Api.createTurn({
+        session,
+        body: {
+          provider: "claude",
+          model: "claude-haiku-5-5",
+          request_id: requestId,
+          prompt: "check-" + session + "-runner",
+          claude_orchestration: "direct",
+        },
+      });
+      return yield* Api.getTurn({ session, requestId }).pipe(
+        Effect.repeat({
+          while: ({ status }) => ["queued", "running", "waiting"].includes(status),
+          times: 8,
+          schedule: Schedule.spaced("1 second"),
+        }),
+      );
+    });
+    yield* Effect.gen(function* () {
+      expect(yield* turn("python")).toMatchObject({
+        status: "completed",
+        ok: { message: "python-ok" },
+      });
+      const session = "child";
+      expect(yield* turn(session)).toMatchObject({
+        status: "completed",
+        ok: { message: "spawned" },
+      });
+      const { agents } = yield* Api.listSubagents({ session });
+      expect(agents).toHaveLength(1);
+      const child = { session, agentId: agents[0].agent_id };
+      expect(yield* Api.getSubagent(child)).toMatchObject({
+        agent_id: child.agentId,
+        role: "worker",
+      });
+      expect((yield* Api.listSubagentEvents(child)).events.length).toBeGreaterThan(0);
+    }).pipe(Effect.provide(Api.Credentials.fromConfig({ baseUrl: url, token })));
+  }),
+  { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );

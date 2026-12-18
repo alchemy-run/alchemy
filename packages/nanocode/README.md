@@ -61,6 +61,13 @@ grant file access. The SDK returns `{ snapshot: true }` when it writes a checkpo
 `{ snapshot: false }` when no checkpoint is due. If it returns
 `{ busy: true }`, wait until the turn finishes before trying again.
 
+For a native model, call `yield* session.settings({ thinking: "low" })` before
+the first turn. The session persists the selection across restarts. On an idle
+session, use `yield* session.preconnect` to warm the model and
+`yield* session.sideQuestion("What did we decide?")` to ask about the conversation
+without adding a turn. `yield* session.compact` returns `{ compacted: true }` or
+`{ busy: true }`.
+
 When handling `AI.HarnessError`, inspect its `cause` for `AuthorizationError`,
 `ModelUnavailable`, `StorageError` or `RecoveryError` where applicable.
 The [GitHub issue bot](../../examples/cloudflare-nanocode-github)
@@ -82,7 +89,7 @@ to deploy the runner with a model, bearer token and optional private sandbox.
 Use `@alchemy.run/nanocode/Client` for the native SDK transport and WebSocket commands.
 Use [`Nanocode.Api`](../../examples/nanocode/remote.ts) for the Distilled Effect
 client. It covers session and turn operations, cancellation, event streams,
-files, blobs and hands. Provide a credentials layer per caller.
+files, blobs, hands, side questions and subagent management. Provide a credentials layer per caller.
 The [deployment examples](../../examples/nanocode) cover a multi-account API,
 an E2B coding sandbox and a PostgreSQL-backed Effect Cluster.
 

@@ -17,6 +17,8 @@ const modules = new Set(["bash", "internal", "node", "cloudflare", "plans", "pos
 const assets = [
   "nanocode_board.wasm",
   "psh.wasm",
+  "python.wasm",
+  "python.data",
   "interpreter.wasm",
   "nanocode_resume.wasm",
   "nanocode_wasm.wasm",
@@ -60,6 +62,7 @@ const entries = [
   "./node",
   "./cloudflare",
   "./cloudflare/objects",
+  "./cloudflare/python",
   "./cloudflare/sandbox",
   "./cloudflare/transport",
   "./postgres",

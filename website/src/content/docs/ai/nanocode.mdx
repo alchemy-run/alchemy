@@ -185,6 +185,10 @@ For a declared process, bind a private MCP Worker under each declared server nam
 
 Use `listEvents` for history and `streamEvents` to follow a session. Resume from the last persisted sequence. Live deltas have no replay cursor. The browser socket client retries only up to the configured limit without cursor progress and stops when the server revokes access.
 
+Use `Nanocode.Api.askSideQuestion({ session, question })` to ask about an existing conversation. For a runner with subagents enabled, call `listSubagents({ session, limit: 10 })`. Pass `next_after_agent_id` as `after` until it returns `null`. Address a child with `{ session, agentId: agent.agent_id }`. Use `getSubagent` for its status and `listSubagentEvents` for its history. Event pages use `next_cursor` instead of the directory cursor.
+
+To enable Python in a private shell, import `Python` from `@alchemy.run/nanocode/Cloudflare`, create a Worker with `const python = yield* Python("Python")`, and pass `workspace: { python }` to `Agent`. The Worker serves the SDK's matching data file through its private assets binding.
+
 ## Use the native runtime
 
 For native Pi, Codex, Claude or Antigravity sessions, `Nanocode.open` takes the SDK's configuration, runtime options and optional host options. Save the generated session ID and reuse it with the same scope and database to resume. Supply your own authenticated model dispatch function. Effect closes the runtime when the scope ends.
@@ -215,7 +219,7 @@ export const ask = (sessionId: string, options: Nanocode.Contracts.RuntimeOption
 
 Generate a session ID with `Nanocode.Contracts.sessionUuid()`. `open` returns the [SDK’s AgentRuntime](https://github.com/nanocodexyz/nanocode-ts). The example runs one drive step. A standalone caller must handle waiting, retries and reopening. Use the SDK’s `Session.open` for its managed loop or `AI.Process` for Alchemy session APIs.
 
-Use `submit` with `images` for attachments and `hand` for a connected tool host. `attach` and `detach` manage hand connections. Use `settings` to change runtime settings, `preconnect` to warm the model and `snapshot()` to request a checkpoint. `pending` and `replaceQueued` delegate to the runtime. Minimum write set sessions reject queue edits with a typed `HarnessError`.
+Use `submit` with `images` for attachments and `hand` for a connected tool host. `attach` and `detach` manage hand connections. Use `settings` to change runtime settings, `preconnect` to warm the model and `snapshot()` to request a checkpoint. `pending` and `replaceQueued` delegate to the runtime. Minimum write set sessions reject queue edits with a typed `HarnessError`. The pinned gate log also rejects host event appends, explicit retry records and imports of legacy turns or events. Normal recovery and event replay still work.
 
 With the pinned Nanocode 1.0 runtime, SQLite, Durable Objects and PostgreSQL all use the same gate log. A branch export can contain **zero turns** even after a completed turn and a successful snapshot. Publishing that branch preserves lineage without copying the conversation. Check `exported.turns` before importing. Managed sessions omit branching and queued edits.
 
@@ -237,3 +241,17 @@ const result = yield* session.snapshot;
 ```
 
 Both `prompt` and `send` accept PNG, JPEG, GIF and WebP bytes as a `Uint8Array`. You can also pass an SDK file reference with `name`, `path`, `type` and `size` for files already in the workspace. The model needs a permitted tool to read the file. A snapshot writes to the session’s storage and returns `{ snapshot: false }` when no new checkpoint is due. If the result is `{ busy: true }`, try again after the turn finishes.
+
+
+For a native model, set thinking effort or service tier before you submit the first turn. The session stores these settings when it reopens. The pinned runtime can acknowledge a later settings change while continuing to send the old value, so the managed session rejects late changes with `HarnessError`.
+
+```ts
+const session = harness.session("review");
+yield* session.settings({ thinking: "low" });
+yield* session.preconnect;
+yield* session.prompt("Review the patch.");
+const answer = yield* session.sideQuestion("Which file needs attention?");
+const compacted = yield* session.compact;
+```
+
+A side question leaves the conversation history unchanged. While a turn is active, compaction returns `{ busy: true }`. Wait for the turn to finish before asking a side question, changing settings or warming the model.
