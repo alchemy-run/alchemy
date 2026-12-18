@@ -1,3 +1,4 @@
+import type { InputStream, OutputStream } from "@alchemy.run/sigil/stream";
 /**
  * The capability to talk to the human driving this process.
  *
@@ -23,13 +24,13 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import type * as LogLevel from "effect/LogLevel";
 import * as Option from "effect/Option";
 import { ChildProcess } from "effect/process";
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
-import type { ReactNode } from "react";
 import { UserFacingError } from "./UserFacingError.ts";
-import { ANSI_DIM, ANSI_RESET, ansiFg, colorsEnabled, unicodeEnabled } from "./Util/Terminal.ts";
+import { colorsEnabled, terminalStyle, unicodeEnabled } from "./Util/Terminal.ts";
 import { glyphsFor, statusColor, type StatusVariant } from "./Util/Theme.ts";
 
 /** The user dismissed the active terminal interaction. */
@@ -140,8 +141,30 @@ export interface ProgressOptions {
   readonly spinning?: boolean;
 }
 
-/** A composable layout. Views are inert; only a renderer draws them. */
-export type View = ReactNode;
+/**
+ * A composable layout. Views are inert; only a renderer draws them.
+ *
+ * Any React node is a View: JSX elements, text, numbers, fragments and
+ * arrays of them. It is spelled out structurally so these declarations
+ * type-check without `@types/react` installed.
+ */
+export type View =
+  | ViewElement
+  | string
+  | number
+  | bigint
+  | boolean
+  | null
+  | undefined
+  | Iterable<View>
+  | PromiseLike<View>;
+
+/** A JSX element, as React's `ReactElement` shapes it. */
+export interface ViewElement {
+  readonly type: unknown;
+  readonly props: unknown;
+  readonly key: string | null;
+}
 
 /** What the terminal behind this process can do. */
 export interface TerminalCapabilities {
@@ -375,9 +398,9 @@ const loadSigilRuntime = importOnce(() => import("./Cli/components/view/Runtime.
 const loadCapabilities = importOnce(() => import("./Cli/components/capabilities.ts"));
 
 export interface TerminalOptions {
-  readonly stdin?: NodeJS.ReadStream;
-  readonly stdout?: NodeJS.WriteStream;
-  readonly stderr?: NodeJS.WriteStream;
+  readonly stdin?: InputStream;
+  readonly stdout?: OutputStream;
+  readonly stderr?: OutputStream;
   /** Override automatic TTY input detection. Primarily useful for tests. */
   readonly input?: boolean;
   readonly colors?: boolean;
@@ -386,7 +409,24 @@ export interface TerminalOptions {
   readonly captureConsole?: boolean;
 }
 
-export type NonInteractiveOptions = Pick<TerminalOptions, "stdout" | "colors" | "unicode">;
+export type NonInteractiveOptions = Pick<
+  TerminalOptions,
+  "stdout" | "stderr" | "colors" | "unicode"
+> & {
+  /**
+   * `--log-format json`: messages become log records (so the console's JSON
+   * sink prints them in the run log's envelope) and views print nothing, so
+   * the console carries JSON lines only.
+   */
+  readonly json?: boolean;
+};
+
+const jsonLevel: Record<StatusVariant, LogLevel.Severity> = {
+  info: "Info",
+  success: "Info",
+  warning: "Warn",
+  error: "Error",
+};
 
 const nonInteractiveFailure = (operation: string) =>
   new NonInteractiveTerminal({
@@ -396,6 +436,7 @@ const nonInteractiveFailure = (operation: string) =>
 
 export const makeNonInteractive = (options: NonInteractiveOptions = {}): Interaction["Service"] => {
   const stdout = options.stdout ?? process.stdout;
+  const stderr = options.stderr ?? process.stderr;
   const colors = options.colors ?? colorsEnabled(stdout);
   const unicode = options.unicode ?? unicodeEnabled();
   const glyphs = glyphsFor(unicode);
@@ -408,9 +449,12 @@ export const makeNonInteractive = (options: NonInteractiveOptions = {}): Interac
     alternateScreen: false,
   };
 
-  const colorize = (hex: string, value: string) =>
-    colors ? `${ansiFg(hex)}${value}${ANSI_RESET}` : value;
-  const muted = (value: string) => (colors ? `${ANSI_DIM}${value}${ANSI_RESET}` : value);
+  // Detect the color level for the status stream unless the caller decided.
+  const style = terminalStyle(
+    options.colors === undefined ? { stream: stderr } : { colors: options.colors },
+  );
+  const colorize = (hex: string, value: string) => style.hex(hex)(value);
+  const muted = style.dim;
 
   // Plain-string equivalent of the CLI's `Status` component: colored glyph,
   // the message (painted for errors), and a muted `· detail` suffix.
@@ -420,23 +464,28 @@ export const makeNonInteractive = (options: NonInteractiveOptions = {}): Interac
     return `${glyph} ${body}${detail === undefined ? "" : ` ${muted(`· ${detail}`)}`}`;
   };
 
-  const log = (variant: StatusVariant) => (message: string | MessageOptions) =>
-    Effect.sync(() => {
-      const { message: text, detail } = typeof message === "string" ? { message } : message;
-      stdout.write(`${statusText(variant, text, detail)}\n`);
-    });
+  const log = (variant: StatusVariant) => (message: string | MessageOptions) => {
+    const { message: text, detail } = typeof message === "string" ? { message } : message;
+    return options.json
+      ? Effect.logWithLevel(jsonLevel[variant])(text).pipe(
+          Effect.annotateLogs(detail === undefined ? {} : { detail }),
+        )
+      : Effect.sync(() => void stderr.write(`${statusText(variant, text, detail)}\n`));
+  };
 
   // Views are React layouts: load the static formatter only when one is
   // actually printed, so headless processes never pull in the renderer.
   const print = (view: View) =>
-    Effect.promise(loadFormat).pipe(
-      Effect.map(({ formatView }) =>
-        formatView(view, { ...terminal, columns: stdout.columns ?? terminal.columns }),
-      ),
-      Effect.flatMap((text) =>
-        text === "" ? Effect.void : Effect.sync(() => void stdout.write(`${text}\n`)),
-      ),
-    );
+    options.json
+      ? Effect.void
+      : Effect.promise(loadFormat).pipe(
+          Effect.map(({ formatView }) =>
+            formatView(view, { ...terminal, columns: stdout.columns ?? terminal.columns }),
+          ),
+          Effect.flatMap((text) =>
+            text === "" ? Effect.void : Effect.sync(() => void stdout.write(`${text}\n`)),
+          ),
+        );
 
   const unavailable = (operation: string) => Effect.fail(nonInteractiveFailure(operation));
 
@@ -525,8 +574,9 @@ export const layerSigil = (options: TerminalOptions = {}) =>
     Effect.gen(function* () {
       const { resolveCapabilities } = yield* Effect.promise(loadCapabilities);
       const { makeRuntime } = yield* Effect.promise(loadSigilRuntime);
+      const capabilities = yield* resolveCapabilities(options);
       const { service } = yield* Effect.acquireRelease(
-        Effect.sync(() => makeRuntime(options, { ...resolveCapabilities(options), input: true })),
+        Effect.sync(() => makeRuntime(options, { ...capabilities, input: true })),
         ({ dispose }) => Effect.promise(dispose),
       );
       return service;
@@ -542,12 +592,15 @@ export const layer = (options: TerminalOptions = {}) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const { resolveCapabilities } = yield* Effect.promise(loadCapabilities);
-      const capabilities = resolveCapabilities(options);
+      const capabilities = yield* resolveCapabilities(options);
       return capabilities.input
         ? layerSigil(options)
         : layerNonInteractive({
             stdout: options.stdout,
-            colors: capabilities.colors,
+            stderr: options.stderr,
+            // Only an explicit choice: the service detects the color level
+            // itself, which a resolved boolean would flatten to truecolor.
+            colors: options.colors,
             unicode: capabilities.unicode,
           });
     }),

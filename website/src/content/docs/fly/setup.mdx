@@ -1,6 +1,6 @@
 ---
 title: Setup
-description: Create a Fly org, generate an API token, and store it in a profile.
+description: Install alchemy and sign in to Fly.io, which stores the tokens a profile needs.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
@@ -8,11 +8,11 @@ import PackageManagers from "../../../components/PackageManagers.astro";
 export const pkgs = `alchemy@latest @alchemy.run/fly@latest effect @effect/platform-bun @effect/platform-node`;
 
 Everything you need before deploying to Fly.io: the alchemy package,
-a Fly organization, and an API token stored in a profile.
+a Fly organization, and a profile signed in to it.
 
 ## Prerequisites
 
-- [Bun](https://bun.sh) or Node.js 22+
+- [Node.js](https://nodejs.org) 24.11.1+ or [Bun](https://bun.sh)
 - A [Fly.io](https://fly.io) account
 - [Docker](https://docs.docker.com/get-docker/) for
   [Services](/fly/compute/services) (Alchemy builds and pushes an
@@ -28,21 +28,6 @@ org slug is where Services create their Apps, and what `Fly.App`
 uses when you omit `orgSlug` (Alchemy reads it from the current
 token).
 
-## Generate an API token
-
-In the dashboard:
-
-1. Open **Account** → **Access Tokens** (or run `fly tokens create org`
-   if you have [flyctl](https://fly.io/docs/flyctl/install/)).
-2. Create an **organization** token with permission to manage Apps
-   and Machines.
-3. Copy the token — Fly shows it **only once**.
-
-The official environment variable is `FLY_API_TOKEN`. That token is
-enough for Apps, Machines, Services, Sprites, Postgres, Redis, and
-Tigris. Alchemy mints a Sprites bearer from it when you deploy a
-Sprite.
-
 ## Create a project directory
 
 <PackageManagers init dir="my-app" />
@@ -53,38 +38,42 @@ Sprite.
 
 ## Connect alchemy to Fly
 
-There is no separate credentials step. The first time you run
-`alchemy deploy` (or `plan`, `dev`, `destroy`) on a stack that uses
-`Fly.providers()`, alchemy prompts for the token you generated above
-(and, optionally, a Machines API hostname — default
-`https://api.machines.dev/v1`). It is saved under
-`~/.alchemy/credentials/<profile>/` in your **`default`**
-[profile](/environments/profiles) and reused on every subsequent
-command.
-
-In CI (`CI=true`) alchemy skips the prompt and reads `FLY_API_TOKEN`
-(plus an optional `FLY_API_HOSTNAME`) from the environment instead.
-
-To re-run the setup later (e.g. to rotate the token, or configure a
-separate `prod` profile):
+Connect Fly to your [profile](/environments/profiles):
 
 ```sh
-# Re-run the interactive setup (e.g. to rotate the token)
-alchemy profile edit --reconfigure Fly
+alchemy profile edit --add Fly
+```
 
-# Or connect Fly in a separate `prod` profile
-alchemy profile create prod
-alchemy profile edit --profile prod --add Fly
+Alchemy opens fly.io in your browser. Approve the sign-in, pick an
+organization if you belong to several, and Alchemy creates the
+organization token and the Sprites token the profile stores. There is
+nothing to copy. The first `alchemy deploy` on a stack that uses
+`Fly.providers()` runs the same setup if the profile has no Fly yet.
 
-# Non-interactive (scripts, agents)
+To use a token you already have, choose **Paste a Fly.io token**
+instead. An organization token (`fly tokens create org`) is used as
+it is; your user token (`fly auth token`) gets an organization token
+created from it. Scripts and agents pass it as a flag:
+
+```sh
 alchemy profile edit --add Fly --method stored --set apiKey=env:FLY_API_TOKEN
 ```
 
-Inspect what's stored (secrets are redacted):
+Rerun the setup to rotate the tokens, or connect Fly in a separate
+`prod` profile:
 
 ```sh
-alchemy profile show
+alchemy profile edit --reconfigure Fly
+
+alchemy profile create prod
+alchemy profile edit --profile prod --add Fly
 ```
+
+`alchemy profile show` prints what's stored, with secrets redacted.
+
+In CI (`CI=true`) alchemy reads `FLY_API_TOKEN` from the environment
+instead, plus `SPRITES_TOKEN` (from `fly tokens create sprites`) for
+stacks that use Sprites.
 
 :::note[Docker is required for Services]
 [`Fly.Service`](/fly/compute/services) bundles your Effect program,

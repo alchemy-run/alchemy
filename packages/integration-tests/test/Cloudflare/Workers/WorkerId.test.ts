@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { MinimumLogLevel } from "effect/References";
 import * as Stream from "effect/Stream";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -24,7 +25,7 @@ const HEX_ID = /^[0-9a-f]{32}$/;
 
 /** The live script's tag straight from the account's script listing. */
 const liveScriptTag = (accountId: string, scriptName: string) =>
-  workers.listScripts.items({ accountId }).pipe(
+  workers.listLegacyScripts.items({ accountId }).pipe(
     Stream.filter((s) => s.id === scriptName),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -129,7 +130,7 @@ test.provider(
       const deploy = () =>
         stack.deploy(
           Cloudflare.Worker("AdoptIdWorker", {
-            name: "alchemy-test-workerid-adopt",
+            name: testName("alchemy-test-workerid-adopt"),
             script: script("v1"),
           }),
         );

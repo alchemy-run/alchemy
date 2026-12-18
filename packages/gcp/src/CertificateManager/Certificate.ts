@@ -7,9 +7,11 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -32,7 +34,7 @@ export type CertificateSelfManaged = {
   /** PEM-encoded certificate chain. Leaf first, then intermediates. Input-only. */
   pemCertificate?: string;
   /** PEM-encoded private key of the leaf certificate. Input-only. */
-  pemPrivateKey?: string;
+  pemPrivateKey?: Redacted.Redacted<string>;
 };
 
 export type CertificateManaged = {
@@ -112,7 +114,7 @@ export type CertificateProps = {
    * PEM private key for a self-managed certificate. Input-only. Changing
    * it replaces the certificate.
    */
-  pemPrivateKey?: string;
+  pemPrivateKey?: Redacted.Redacted<string>;
   /**
    * Nested self-managed payload. Top-level `pemCertificate` /
    * `pemPrivateKey` take precedence when both are set.
@@ -151,34 +153,52 @@ export type Certificate = Resource<
     description: string | undefined;
     /** User labels (Alchemy ownership labels stripped). */
     labels: Record<string, string>;
-    /** PEM certificate chain returned by the API. */
+    /** PEM certificate chain returned by the API (self-managed certificates only; omitted for Google-managed certificates, which rotate automatically). */
     pemCertificate: string | undefined;
-    /** Subject alternative DNS names on the certificate. */
+    /** Subject alternative DNS names on the certificate (self-managed certificates only). */
     sanDnsnames: string[];
-    /** RFC3339 expiry, if known. */
-    expireTime: string | undefined;
     /** Google-managed domains, if this is a managed certificate. */
     managedDomains: string[];
-    /** Provisioning state of a managed certificate. */
-    managedState: string | undefined;
     /** DnsAuthorization names used by a managed certificate. */
     managedDnsAuthorizations: string[];
     /** CertificateIssuanceConfig name, if set. */
     issuanceConfig: string | undefined;
     /** SPIFFE identity of a managed-identity certificate. */
     managedIdentity: string | undefined;
-    /** Provisioning-issue reason, if the managed certificate failed. */
-    provisioningIssue: string | undefined;
-    /** Resource names that currently reference this certificate. */
-    usedBy: string[];
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
-    /** RFC3339 last-update timestamp. */
-    updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  CertificateLookup
 >;
+
+/**
+ * Props for {@link Certificate.lookup}: find a certificate this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface CertificateLookup {
+  /**
+   * Certificate id (the `{certificate}` segment of
+   * `projects/{project}/locations/{location}/certificates/{certificate}`).
+   * Must be 1-63 characters, start with a letter, and match
+   * `[a-zA-Z][a-zA-Z0-9_-]*`.
+   */
+  certificateId: string;
+  /**
+   * Certificate Manager location (`global`, `us-central1`, …).
+   * `US-CENTRAL1` is accepted and normalized to `us-central1`. `DEFAULT` /
+   * `EDGE_CACHE` / `CLIENT_AUTH` / `ALL_REGIONS` certificates live in
+   * `global`; omit or set a region for a regional certificate.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Certificate Manager TLS certificate — self-managed (uploaded PEM),
@@ -230,6 +250,19 @@ export type Certificate = Resource<
  *   location: "us-central1",
  *   pemCertificate,
  *   pemPrivateKey,
+ * });
+ * ```
+ *
+ * ### Looking up an existing certificate
+ * `Certificate.lookup` references a certificate Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * certificate.
+ *
+ * **Example:** Reference an existing certificate
+ * ```typescript
+ * const certificate = GCP.CertificateManager.Certificate.lookup({
+ *   certificateId: "my-certificate",
  * });
  * ```
  *
@@ -316,7 +349,7 @@ const toId = (id: string, certificateId: string | undefined, existing?: string) 
 
 const selfManagedOf = (props: {
   pemCertificate?: string;
-  pemPrivateKey?: string;
+  pemPrivateKey?: Redacted.Redacted<string>;
   selfManaged?: CertificateSelfManaged;
 }): CertificateSelfManaged => ({
   pemCertificate: props.pemCertificate ?? props.selfManaged?.pemCertificate,
@@ -329,7 +362,7 @@ const typeOf = (
     managed?: CertificateManaged;
     managedIdentity?: CertificateManagedIdentity;
     pemCertificate?: string;
-    pemPrivateKey?: string;
+    pemPrivateKey?: Redacted.Redacted<string>;
     selfManaged?: CertificateSelfManaged;
   },
   fallback: CertificateType = "SELF_MANAGED",
@@ -378,7 +411,9 @@ const pemDiffers = (next: CertificateSelfManaged, previous: CertificateSelfManag
   if (
     next.pemPrivateKey !== undefined &&
     previous.pemPrivateKey !== undefined &&
-    normalizePem(next.pemPrivateKey) !== normalizePem(previous.pemPrivateKey)
+    // PEM text compares after normalizing line endings.
+    next.pemPrivateKey.pipe(Redacted.value, normalizePem) !==
+      previous.pemPrivateKey.pipe(Redacted.value, normalizePem)
   ) {
     return true;
   }
@@ -388,29 +423,28 @@ const pemDiffers = (next: CertificateSelfManaged, previous: CertificateSelfManag
 const toAttrs = (cert: certificatemanager.Certificate, project: string) => {
   const name = cert.name ?? "";
   const parsed = parseName(name);
+  const type = typeFromCert(cert);
   return {
     name,
     certificateId: parsed.certificateId,
     project: parsed.project || project,
     location: parsed.location,
-    type: typeFromCert(cert),
+    type,
     scope: normalizeScope(cert.scope),
     description: cert.description,
     labels: userLabels(cert.labels),
-    pemCertificate: cert.pemCertificate,
-    sanDnsnames: cert.sanDnsnames ?? [],
-    expireTime: cert.expireTime,
+    // For managed / managed-identity certificates, Google populates and
+    // rotates `pemCertificate` and `sanDnsnames` asynchronously, and
+    // `expireTime`, `managedState`, `provisioningIssue`, `usedBy`, and
+    // `updateTime` all change on their own during provisioning, map
+    // attachment, and renewal — storing them would read as drift.
+    pemCertificate: type === "SELF_MANAGED" ? cert.pemCertificate : undefined,
+    sanDnsnames: type === "SELF_MANAGED" ? (cert.sanDnsnames ?? []) : [],
     managedDomains: cert.managed?.domains ?? [],
-    managedState: cert.managed?.state,
     managedDnsAuthorizations: cert.managed?.dnsAuthorizations ?? [],
     issuanceConfig: cert.managed?.issuanceConfig,
     managedIdentity: cert.managedIdentity?.identity,
-    provisioningIssue: cert.managed?.provisioningIssue?.reason,
-    usedBy: (cert.usedBy ?? [])
-      .map((entry) => entry.name)
-      .filter((value): value is string => typeof value === "string"),
     createTime: cert.createTime,
-    updateTime: cert.updateTime,
   };
 };
 
@@ -605,6 +639,15 @@ export const CertificateProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ certificateId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation);
+      const name = resourceName(env.project, location, certificateId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const certificateId = yield* toId(id, olds?.certificateId, output?.certificateId);
@@ -639,9 +682,9 @@ export const CertificateProvider = () =>
       if (current === undefined) {
         const created = yield* certificatemanager
           .createProjectsLocationsCertificates({
+            ...toCreateBody(news, type, scope, desiredLabels),
             parent: `projects/${env.project}/locations/${location}`,
             certificateId,
-            body: toCreateBody(news, type, scope, desiredLabels),
           })
           .pipe(
             Effect.retry({
@@ -673,13 +716,10 @@ export const CertificateProvider = () =>
         ].filter((field): field is string => field !== undefined);
 
         const operation = yield* certificatemanager.patchProjectsLocationsCertificates({
+          labels: desiredLabels,
+          description: news.description,
           name,
           updateMask: updateMask.join(","),
-          body: {
-            name,
-            labels: desiredLabels,
-            description: news.description,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(name);

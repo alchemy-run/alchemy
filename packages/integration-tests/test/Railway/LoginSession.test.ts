@@ -4,15 +4,21 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
 import { Railway as RailwaySdk } from "@distilled.cloud/railway";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
+import { railwayApi } from "./limit.ts";
 
-const { test } = Test.make({ providers: Railway.providers() });
+const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
-const verifyLoginSession = Query.fn((code: string) => RailwaySdk.loginSessionVerify({ code }));
+const verifyLoginSession = Query.fn((code: Redacted.Redacted<string>) =>
+  RailwaySdk.loginSessionVerify({ code }),
+);
 
-const consumeLoginSession = Query.fn((code: string) => RailwaySdk.loginSessionConsume({ code }));
+const consumeLoginSession = Query.fn((code: Redacted.Redacted<string>) =>
+  RailwaySdk.loginSessionConsume({ code }),
+);
 
 test.provider(
   "create, verify, and cancel a login session",
@@ -21,8 +27,9 @@ test.provider(
       yield* stack.destroy();
 
       const code = yield* Railway.provideAnonymousRailway(Railway.createLoginSession());
-      expect(code).toEqual(expect.any(String));
-      expect(code.length).toBeGreaterThan(0);
+      // The pairing code is a credential until the session is consumed.
+      expect(Redacted.isRedacted(code)).toBe(true);
+      expect(Redacted.value(code).length).toBeGreaterThan(0);
 
       const url = Railway.loginSessionUrl(code, { hostname: "alchemy-test" });
       expect(url.startsWith("https://railway.com/cli-login?d=")).toBe(true);
@@ -30,7 +37,7 @@ test.provider(
       const payload = Buffer.from(encoded.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString(
         "utf8",
       );
-      expect(payload).toContain(`wordCode=${code}`);
+      expect(payload).toContain(`wordCode=${Redacted.value(code)}`);
       expect(payload).toContain("hostname=alchemy-test");
 
       const verified = yield* Railway.provideAnonymousRailway(

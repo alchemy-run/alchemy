@@ -1,5 +1,6 @@
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -220,18 +221,21 @@ export const ProfileStoreLive = Layer.effect(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
+    const random = yield* SecureRandom.SecureRandom;
+    const root = yield* rootDir;
 
-    yield* fs.makeDirectory(profileDirPath(DEFAULT_PROFILE_NAME), {
+    yield* fs.makeDirectory(profileDirPath(root, DEFAULT_PROFILE_NAME), {
       recursive: true,
     });
-    yield* fs.chmod(profileDirPath(DEFAULT_PROFILE_NAME), 0o700);
+    yield* fs.chmod(profileDirPath(root, DEFAULT_PROFILE_NAME), 0o700);
 
     const provideLockServices = <A, E>(
-      effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
+      effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom>,
     ): Effect.Effect<A, E> =>
       effect.pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, pathService),
+        Effect.provideService(SecureRandom.SecureRandom, random),
       );
 
     const decodeJson = (file: string) =>
@@ -274,7 +278,7 @@ export const ProfileStoreLive = Layer.effect(
       Effect.gen(function* () {
         yield* validateProfileName(profile);
         yield* validateProviderName(provider);
-        const dir = profileDirPath(profile);
+        const dir = profileDirPath(root, profile);
         yield* fs.makeDirectory(dir, { recursive: true });
         yield* fs.chmod(dir, 0o700);
         const document: ProviderProfileFile = {
@@ -285,7 +289,7 @@ export const ProfileStoreLive = Layer.effect(
         };
         yield* writeFileAtomic(
           fs,
-          profileProviderFilePath(profile, provider),
+          profileProviderFilePath(root, profile, provider),
           JSON.stringify(document, null, 2),
           0o600,
         );
@@ -298,7 +302,10 @@ export const ProfileStoreLive = Layer.effect(
 
         let credentialFile: string | undefined;
         for (const candidate of plan.candidates) {
-          const file = pathService.join(profileCredentialsDirPath(profile), `${candidate}.json`);
+          const file = pathService.join(
+            profileCredentialsDirPath(root, profile),
+            `${candidate}.json`,
+          );
           if (yield* fs.exists(file)) {
             credentialFile = file;
             break;
@@ -325,7 +332,7 @@ export const ProfileStoreLive = Layer.effect(
       withLock(
         "profiles-migrate",
         Effect.gen(function* () {
-          const legacy = configFilePath();
+          const legacy = configFilePath(root);
           if (!(yield* fs.exists(legacy))) return;
           const jsonResult = yield* Effect.result(decodeJson(legacy));
           if (Result.isFailure(jsonResult)) {
@@ -364,8 +371,8 @@ export const ProfileStoreLive = Layer.effect(
               );
               continue;
             }
-            yield* fs.makeDirectory(profileDirPath(name), { recursive: true });
-            yield* fs.chmod(profileDirPath(name), 0o700);
+            yield* fs.makeDirectory(profileDirPath(root, name), { recursive: true });
+            yield* fs.chmod(profileDirPath(root, name), 0o700);
             for (const [provider, rawValues] of Object.entries(providersResult.success)) {
               const validProvider = yield* Effect.result(validateProviderName(provider));
               if (Result.isFailure(validProvider)) {
@@ -380,7 +387,7 @@ export const ProfileStoreLive = Layer.effect(
               if (Result.isFailure(valuesResult)) {
                 const fallback = V0.undecodableValues(provider);
                 if (fallback !== undefined) {
-                  const target = profileProviderFilePath(name, provider);
+                  const target = profileProviderFilePath(root, name, provider);
                   if (!(yield* fs.exists(target))) {
                     yield* writeProviderFile(name, provider, fallback);
                   }
@@ -396,7 +403,7 @@ export const ProfileStoreLive = Layer.effect(
               if (values.method === "env") continue;
               // Known legacy sidecars become inline provider values.
               const migratedValues = yield* readLegacyProviderValues(name, provider, values);
-              const target = profileProviderFilePath(name, provider);
+              const target = profileProviderFilePath(root, name, provider);
               if (!(yield* fs.exists(target))) {
                 yield* writeProviderFile(name, provider, migratedValues);
               }
@@ -405,11 +412,11 @@ export const ProfileStoreLive = Layer.effect(
           const stamp = DateTime.formatIso(yield* DateTime.now)
             .replaceAll(":", "-")
             .replaceAll(".", "-");
-          const backup = pathService.join(rootDir(), `.profiles-v0-${stamp}`);
+          const backup = pathService.join(root, `.profiles-v0-${stamp}`);
           yield* fs.makeDirectory(backup, { recursive: true });
           yield* fs.chmod(backup, 0o700);
           yield* fs.rename(legacy, pathService.join(backup, "profiles.json"));
-          const credentials = credentialsDirPath();
+          const credentials = credentialsDirPath(root);
           if (yield* fs.exists(credentials)) {
             yield* fs.rename(credentials, pathService.join(backup, "credentials"));
           }
@@ -425,7 +432,7 @@ export const ProfileStoreLive = Layer.effect(
 
     const readProviderFile = (profile: string, file: string) =>
       Effect.gen(function* () {
-        const fullPath = pathService.join(profileDirPath(profile), file);
+        const fullPath = pathService.join(profileDirPath(root, profile), file);
         const json = yield* decodeJson(fullPath);
         const document = yield* Schema.decodeUnknownEffect(ProviderProfileFileSchema)(json).pipe(
           Effect.mapError((cause) =>
@@ -448,20 +455,20 @@ export const ProfileStoreLive = Layer.effect(
       yield* migrateCentralManifest;
       const manifest = emptyManifest();
       const names = yield* fs
-        .readDirectory(profilesDirPath())
+        .readDirectory(profilesDirPath(root))
         .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed<string[]>([])));
       for (const name of names) {
         if (!PROFILE_NAME_PATTERN.test(name)) continue;
-        const info = yield* fs.stat(profileDirPath(name));
+        const info = yield* fs.stat(profileDirPath(root, name));
         if (info.type !== "Directory") continue;
         const providers: Record<string, ProviderConfig> = {};
-        const files = yield* fs.readDirectory(profileDirPath(name));
+        const files = yield* fs.readDirectory(profileDirPath(root, name));
         for (const file of files.sort()) {
           if (!file.endsWith(".json")) continue;
           const read = yield* Effect.result(readProviderFile(name, file));
           if (Result.isFailure(read)) {
             yield* backupInvalidProfileFile(
-              pathService.join(profileDirPath(name), file),
+              pathService.join(profileDirPath(root, name), file),
               read.failure,
             );
             continue;
@@ -501,10 +508,10 @@ export const ProfileStoreLive = Layer.effect(
                     message: `Profile '${name}' already exists.`,
                   });
                 }
-                yield* fs.makeDirectory(profileDirPath(name), {
+                yield* fs.makeDirectory(profileDirPath(root, name), {
                   recursive: true,
                 });
-                yield* fs.chmod(profileDirPath(name), 0o700);
+                yield* fs.chmod(profileDirPath(root, name), 0o700);
               }),
             ),
           ),
@@ -533,10 +540,10 @@ export const ProfileStoreLive = Layer.effect(
                   message: `Profile '${newName}' already exists.`,
                 });
               }
-              yield* fs.rename(profileDirPath(name), profileDirPath(newName));
-              const oldCredentials = profileCredentialsDirPath(name);
+              yield* fs.rename(profileDirPath(root, name), profileDirPath(root, newName));
+              const oldCredentials = profileCredentialsDirPath(root, name);
               if (yield* fs.exists(oldCredentials)) {
-                yield* fs.rename(oldCredentials, profileCredentialsDirPath(newName));
+                yield* fs.rename(oldCredentials, profileCredentialsDirPath(root, newName));
               }
             }),
           ),
@@ -574,7 +581,7 @@ export const ProfileStoreLive = Layer.effect(
               if ((yield* readManifest).profiles[profile] === undefined) {
                 return yield* Effect.flatMap(profileNotFound(profile), Effect.fail);
               }
-              const file = profileProviderFilePath(profile, provider);
+              const file = profileProviderFilePath(root, profile, provider);
               let previous: ProviderProfileFile | undefined;
               if (yield* fs.exists(file)) {
                 const read = yield* Effect.result(
@@ -600,7 +607,7 @@ export const ProfileStoreLive = Layer.effect(
           withLock(
             "profiles",
             Effect.gen(function* () {
-              const file = profileProviderFilePath(profile, provider);
+              const file = profileProviderFilePath(root, profile, provider);
               if (!(yield* fs.exists(file))) return false;
               yield* fs.remove(file);
               return true;
@@ -619,10 +626,10 @@ export const ProfileStoreLive = Layer.effect(
           withLock(
             "profiles",
             Effect.gen(function* () {
-              const dir = profileDirPath(name);
+              const dir = profileDirPath(root, name);
               if (!(yield* fs.exists(dir))) return false;
               yield* fs.remove(dir, { recursive: true });
-              const credentials = profileCredentialsDirPath(name);
+              const credentials = profileCredentialsDirPath(root, name);
               if (yield* fs.exists(credentials)) {
                 yield* fs.remove(credentials, { recursive: true });
               }

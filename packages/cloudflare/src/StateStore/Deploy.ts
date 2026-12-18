@@ -2,19 +2,22 @@ import crypto from "node:crypto";
 import * as dns from "node:dns/promises";
 import { DEFAULT_COMPATIBILITY_DATE } from "@alchemy.run/cloudflare-runtime/core/internal/constants";
 import * as durableObjects from "@distilled.cloud/cloudflare/durable-objects";
-import * as secretsStore from "@distilled.cloud/cloudflare/secrets-store";
+import * as secretsStore from "@distilled.cloud/cloudflare/unstable/secrets_store";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as zones from "@distilled.cloud/cloudflare/zones";
 import { StateStoreError } from "alchemy/State/State";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { waitForSecretActive } from "../SecretsStore/Secret.ts";
 import { getCompatibility } from "../Workers/Compatibility.ts";
+import { contentTypeForModule } from "../Workers/ModuleContentType.ts";
 import { WorkerBundle } from "../Workers/Sources/Rolldown.ts";
-import { contentTypeForModule, putWorkerScript } from "../Workers/WorkerProvider.ts";
+import type { WorkerObservability } from "../Workers/Worker.ts";
+import { putWorkerScript } from "../Workers/WorkerProvider.ts";
 import { resolveZoneId } from "../Zone/lookup.ts";
 import { API_MAIN, STATE_STORE_VERSION } from "./Api.ts";
 import {
@@ -50,10 +53,12 @@ export const deployStateStoreWorker = Effect.fn("state_store.deploy_worker")(fun
   accountId,
   scriptName,
   domain,
+  observability = { enabled: true, logs: { enabled: true, invocationLogs: true } },
 }: {
   accountId: string;
   scriptName: string;
   domain: string | undefined;
+  observability?: WorkerObservability;
 }) {
   yield* Effect.annotateCurrentSpan({ "alchemy.state_store.script_name": scriptName });
   yield* validateStateStoreWorkerName(scriptName);
@@ -143,7 +148,7 @@ export const deployStateStoreWorker = Effect.fn("state_store.deploy_worker")(fun
           storage: yield* observedStoreStorage(accountId, scriptName),
         },
       },
-      observability: { enabled: true, logs: { enabled: true, invocationLogs: true } },
+      observability,
     },
     files: bundle.files.map(
       (file) =>
@@ -153,7 +158,7 @@ export const deployStateStoreWorker = Effect.fn("state_store.deploy_worker")(fun
     ),
   });
 
-  yield* workers.createScriptSubdomain({
+  yield* workers.createLegacyScriptSubdomain({
     accountId,
     scriptName,
     enabled: true,
@@ -165,17 +170,18 @@ export const deployStateStoreWorker = Effect.fn("state_store.deploy_worker")(fun
 
 /**
  * A store's Worker name: lowercase letters, digits, `-` and `_`, starting with
- * a letter or digit, at most 63 characters. Cloudflare takes longer names, but
- * the store serves on `<name>.<subdomain>.workers.dev`, whose labels are capped
- * at 63, and the cap keeps its secret names well under the Secrets Store's 255.
+ * a letter or digit, at most 54 characters. The store enables workers.dev
+ * previews, and Cloudflare rejects a longer script name with previews enabled
+ * (the preview hostname prefixes it); the cap also keeps its secret names well
+ * under the Secrets Store's 255.
  */
 export const validateStateStoreWorkerName = (scriptName: string) =>
-  /^[a-z0-9][a-z0-9_-]{0,62}$/.test(scriptName)
+  /^[a-z0-9][a-z0-9_-]{0,53}$/.test(scriptName)
     ? Effect.succeed(scriptName)
     : Effect.fail(
         new StateStoreError({
           message:
-            `Invalid Cloudflare State Store Worker name '${scriptName}': use 1-63 lowercase ` +
+            `Invalid Cloudflare State Store Worker name '${scriptName}': use 1-54 lowercase ` +
             `letters, digits, '-' and '_', starting with a letter or digit.`,
         }),
       );
@@ -193,7 +199,7 @@ export const findSecretSharingWorker = Effect.fn(function* ({
   scriptName: string;
 }) {
   const secretName = stateStoreSecretName(AuthTokenSecretName, scriptName);
-  return yield* workers.listScripts.items({ accountId }).pipe(
+  return yield* workers.listLegacyScripts.items({ accountId }).pipe(
     Stream.map((script) => script.id ?? undefined),
     Stream.filter(
       (name): name is string =>
@@ -223,7 +229,7 @@ export const observeDeployedVersion = Effect.fn(function* ({
   scriptName: string;
 }) {
   const settings = yield* workers
-    .getScriptScriptAndVersionSetting({ accountId, scriptName })
+    .getLegacyScriptAndVersionSettings({ accountId, scriptName })
     .pipe(Effect.catchTag(["WorkerNotFound", "WorkerHasNoVersions"], () => Effect.undefined));
   if (settings === undefined) return undefined;
   const binding = (settings.bindings ?? []).find(
@@ -294,7 +300,7 @@ const attachDomain = Effect.fn(function* ({
         }),
     ),
   );
-  yield* workers.putDomain({ accountId, hostname: domain, service: scriptName, zoneId }).pipe(
+  yield* workers.updateDomain({ accountId, hostname: domain, service: scriptName, zoneId }).pipe(
     // The script registry can lag the upload by a few seconds.
     Effect.retry({
       while: (error) => error._tag === "WorkerNotFound",
@@ -351,12 +357,10 @@ export const stateStoreSecretsExist = Effect.fn(function* ({
   ]);
   const store = yield* secretsStore.listStores.items({ accountId }).pipe(Stream.runHead);
   if (Option.isNone(store)) return false;
-  const found = yield* secretsStore.listStoreSecrets
-    .items({ accountId, storeId: store.value.id })
-    .pipe(
-      Stream.filter((secret) => names.has(secret.name)),
-      Stream.runCollect,
-    );
+  const found = yield* secretsStore.listSecrets.items({ accountId, storeId: store.value.id }).pipe(
+    Stream.filter((secret) => names.has(secret.name)),
+    Stream.runCollect,
+  );
   return new Set(Array.from(found, (secret) => secret.name)).size === names.size;
 });
 
@@ -372,7 +376,7 @@ export const encryptionKeyLost = Effect.fn(function* ({
   accountId: string;
   scriptName: string;
 }) {
-  const hasWorker = yield* workers.getScriptSetting({ accountId, scriptName }).pipe(
+  const hasWorker = yield* workers.getLegacyScriptSettings({ accountId, scriptName }).pipe(
     Effect.as(true),
     Effect.catchTag(["WorkerNotFound", "InvalidRoute", "WorkerHasNoVersions"], () =>
       Effect.succeed(false),
@@ -383,7 +387,7 @@ export const encryptionKeyLost = Effect.fn(function* ({
   const listed = Effect.gen(function* () {
     const store = yield* secretsStore.listStores.items({ accountId }).pipe(Stream.runHead);
     if (Option.isNone(store)) return false;
-    return yield* secretsStore.listStoreSecrets.items({ accountId, storeId: store.value.id }).pipe(
+    return yield* secretsStore.listSecrets.items({ accountId, storeId: store.value.id }).pipe(
       Stream.filter((secret) => secret.name === name),
       Stream.runHead,
       Effect.map(Option.isSome),
@@ -430,7 +434,7 @@ const ensureSecret = Effect.fn(function* ({
   storeId: string;
   name: string;
 }) {
-  const exists = yield* secretsStore.listStoreSecrets.items({ accountId, storeId }).pipe(
+  const exists = yield* secretsStore.listSecrets.items({ accountId, storeId }).pipe(
     Stream.filter((secret) => secret.name === name),
     Stream.runHead,
     Effect.map(Option.isSome),
@@ -438,10 +442,17 @@ const ensureSecret = Effect.fn(function* ({
   if (exists) return undefined;
   const value = yield* Effect.sync(() => crypto.randomBytes(32).toString("hex"));
   const created = yield* secretsStore
-    .createStoreSecret({
+    .createSecret({
       accountId,
       storeId,
-      body: [{ name, scopes: ["workers"], value, comment: "Alchemy Cloudflare State Store" }],
+      body: [
+        {
+          name,
+          scopes: ["workers"],
+          value: Redacted.make(value),
+          comment: "Alchemy Cloudflare State Store",
+        },
+      ],
     })
     .pipe(
       // A concurrent bootstrap created it first; keep theirs.

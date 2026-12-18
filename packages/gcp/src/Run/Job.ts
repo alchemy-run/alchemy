@@ -1,35 +1,58 @@
+import type { BuildCacheOptions } from "@alchemy.run/docker/BuildCache";
+import type { ContainerRuntime } from "@alchemy.run/docker/ContainerRuntime";
 import { Credentials } from "@distilled.cloud/gcp/Credentials";
 import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import { Unowned } from "alchemy/AdoptPolicy";
 import type * as Bundle from "alchemy/Bundle/Bundle";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps, type PlatformServices } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
-import { Resource, type ResourceBinding } from "alchemy/Resource";
-import {
-  createContainerRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { type LookupMethod, Resource, type ResourceBinding } from "alchemy/Resource";
+import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type { Scope } from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { destroyHostImageRepository, makeImageSource } from "../ArtifactRegistry/ImageSource.ts";
+import {
+  destroyHostImageRepository,
+  makeCloudRunImageSource,
+} from "../ArtifactRegistry/ImageSource.ts";
 import { GcpEnvironment } from "../Environment.ts";
-import { retryActAs, type AppliedIamGrant, type GcpHostBinding } from "../Host.ts";
+import {
+  collectHostBindings,
+  retryActAs,
+  serviceAccountUniqueId,
+  type AppliedIamGrant,
+  type GcpHostBinding,
+} from "../Host.ts";
 import {
   alchemyRuntimeEnv,
+  clearStaleBoundVolumes,
+  connectBoundVolumes,
+  hasStaleBoundNetwork,
   isManagedServiceAccount,
-  makeGcpBootstrap,
   mergeContainerEnv,
+  mountBoundVolumes,
   releaseHostIdentity,
   resolveHostIdentity,
 } from "../HostRuntime.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
+import {
+  deleteSecretEnv,
+  discardSecretEnv,
+  hasSecretEnv,
+  mergeSecretRefs,
+  pruneSecretEnv,
+  runningExecutionRefs,
+  sealSecretEnv,
+  secretRefsOf,
+} from "../internal/SecretEnv.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -48,8 +71,12 @@ const MAX_NAME_LENGTH = 49;
 export type JobEnvVar = {
   /** Environment variable name. */
   name: string;
-  /** Literal value. Mutually exclusive with `valueSource`. */
-  value?: string;
+  /**
+   * Literal value. Mutually exclusive with `valueSource`. A `Redacted`
+   * value is kept out of the job: it goes into a Secret Manager secret of
+   * the job's own, which the container reads through `secretKeyRef`.
+   */
+  value?: string | Redacted.Redacted<string>;
   /** Value sourced from Secret Manager. */
   valueSource?: {
     secretKeyRef?: {
@@ -127,7 +154,7 @@ export type JobProps = PlatformProps & {
    * Region (`us-central1`, `europe-west1`, …). Immutable — changing it
    * replaces the job. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -166,7 +193,7 @@ export type JobProps = PlatformProps & {
    */
   executionAnnotations?: Record<string, string>;
   /**
-   * Containers that run as each task. Required unless `main` is set.
+   * Containers that run as each task. Required unless `main` or `image` is set.
    */
   containers?: JobContainer[];
   /**
@@ -181,13 +208,34 @@ export type JobProps = PlatformProps & {
    */
   handler?: string;
   /**
+   * Runtime the program runs on: `node` or `bun`, optionally with the
+   * version the base image is tagged with (`"node24"`, `"bun1.3.13"`).
+   * Only used with `main`.
+   * @default "node" (`node:26-slim`)
+   */
+  runtime?: ContainerRuntime;
+  /**
+   * Container image. Beside `main`, the base the bundled program is built
+   * on, in place of the {@link runtime}'s own (`node:26-slim`, `oven/bun:1`):
+   * use it for system packages or native modules the bundle can't carry
+   * (ffmpeg, sharp); it needs the runtime's binary (`node` or `bun`) on its
+   * `PATH`. Without `main`, the image the first container runs as is —
+   * shorthand for `containers: [{ image }]`. Set this, `containers`, or
+   * `main`.
+   * @default the runtime's base image with `main`
+   */
+  image?: string;
+  /**
    * Additional environment variables for the Effect-native container.
+   * A `Redacted` value (here, or bound by a capability) is kept out of the
+   * job: it goes into a Secret Manager secret of the job's own, which the
+   * container reads through `secretKeyRef`.
    */
   env?: Record<string, any>;
   /**
-   * Bundler configuration for `main`.
+   * Bundler configuration for `main`, and the image build's layer `cache`.
    */
-  build?: Bundle.BundleConfig;
+  build?: Bundle.BundleConfig & BuildCacheOptions;
   /**
    * Max time a task attempt may run (e.g. `"600s"`).
    * @default "600s"
@@ -217,6 +265,14 @@ export type JobProps = PlatformProps & {
    * VPC Access configuration for the task.
    */
   vpcAccess?: JobVpcAccess;
+  /**
+   * Volumes to make available to containers (for example Cloud SQL instances,
+   * secrets, `emptyDir`, GCS, or NFS). Names match
+   * `containers[*].volumeMounts[*].name`. Changing them updates the job in
+   * place; `[]` removes every volume.
+   * @default the job's existing volumes are left unmanaged
+   */
+  volumes?: cloudrun.GoogleCloudRunV2VolumeList;
 };
 
 export type Job = Resource<
@@ -243,14 +299,8 @@ export type Job = Resource<
     reconciling: boolean;
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
-    /** RFC3339 last-update timestamp. */
-    updateTime: string | undefined;
-    /** Number of executions created for this job. */
-    executionCount: number | undefined;
     /** Terminal condition state (`CONDITION_SUCCEEDED`, …). */
     terminalConditionState: string | undefined;
-    /** Latest created execution name, if any. */
-    latestCreatedExecutionName: string | undefined;
     /** Image of the first container. */
     image: string | undefined;
     /** Retries per task. */
@@ -275,10 +325,38 @@ export type Job = Resource<
     iamGrants: AppliedIamGrant[];
     /** Hash of the bundled `main` program and its bootstrap (Effect-native only). */
     codeHash: string | undefined;
+    /**
+     * Secret Manager secrets holding the job's `Redacted` env values, which
+     * its tasks read through `secretKeyRef`.
+     */
+    secretEnv?: string[];
   },
   GcpHostBinding,
-  Providers
+  Providers,
+  JobLookup
 >;
+
+/**
+ * Props for {@link Job.lookup}: find a job this stack doesn't manage by its
+ * identifiers, in the ambient project unless `project` names another.
+ */
+export interface JobLookup {
+  /**
+   * Job id (the `{job}` segment of
+   * `projects/{project}/locations/{location}/jobs/{job}`).
+   */
+  jobId: string;
+  /**
+   * Region (`us-central1`, `europe-west1`, …). `US-CENTRAL1` is accepted
+   * and normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 export type JobRuntimeContext = HostRuntimeContext;
 export type JobServices = Credentials | GcpEnvironment | ServerHost;
@@ -324,6 +402,37 @@ export type JobShape =
  * });
  * ```
  *
+ * ### Mounting volumes
+ * Declare volumes on the job and mount them by name in a container. Leaving
+ * `volumes` out keeps whatever volumes the job already has; `volumes: []`
+ * removes them.
+ *
+ * **Example:** In-memory scratch space
+ * ```typescript
+ * const job = yield* GCP.Run.Job("Migrate", {
+ *   volumes: [{ name: "scratch", emptyDir: { medium: "MEMORY", sizeLimit: "128Mi" } }],
+ *   containers: [
+ *     {
+ *       image: "us-docker.pkg.dev/cloudrun/container/job:latest",
+ *       volumeMounts: [{ name: "scratch", mountPath: "/scratch" }],
+ *     },
+ *   ],
+ * });
+ * ```
+ *
+ * **Example:** Cloud SQL socket
+ * ```typescript
+ * const job = yield* GCP.Run.Job("Migrate", {
+ *   volumes: [{ name: "cloudsql", cloudSqlInstance: { instances: [db.connectionName] } }],
+ *   containers: [
+ *     {
+ *       image,
+ *       volumeMounts: [{ name: "cloudsql", mountPath: "/cloudsql" }],
+ *     },
+ *   ],
+ * });
+ * ```
+ *
  * ### Effect-native Job with bindings
  * **Example:** Drain a cache then exit
  * ```typescript
@@ -339,6 +448,35 @@ export type JobShape =
  * ) {}
  * ```
  *
+ * ### Caching Build Layers
+ * Builds reuse the local BuildKit cache of the machine they run on, and
+ * nothing but the image is pushed. A builder that has never built the image,
+ * such as a fresh CI runner, reruns every step. Set `build.cache: true` to keep
+ * every stage's layers at the image repository's `:buildcache` tag, so fresh
+ * builders skip unchanged steps. For another backend, pass BuildKit's own
+ * `--cache-from` / `--cache-to` values as `from` and `to`.
+ *
+ * **Example:** Cache layers in Artifact Registry
+ * ```typescript
+ * const migrate = yield* GCP.Run.Job("Migrate", {
+ *   main: import.meta.url,
+ *   build: { cache: true },
+ * });
+ * ```
+ *
+ * **Example:** Cache layers in GitHub Actions
+ * ```typescript
+ * const migrate = yield* GCP.Run.Job("Migrate", {
+ *   main: import.meta.url,
+ *   build: {
+ *     cache: {
+ *       from: ["type=gha,scope=migrate"],
+ *       to: ["type=gha,scope=migrate,mode=max"],
+ *     },
+ *   },
+ * });
+ * ```
+ *
  * ### Running a Job
  * **Example:** Trigger an execution
  * ```typescript
@@ -346,17 +484,25 @@ export type JobShape =
  * yield* runJob();
  * ```
  *
+ * ### Looking up an existing job
+ * `Job.lookup` references a job Alchemy doesn't manage (created in the
+ * console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared job.
+ *
+ * **Example:** Reference an existing job
+ * ```typescript
+ * const job = GCP.Run.Job.lookup({ jobId: "my-job" });
+ * ```
+ *
  * @resource
  * @category Run
  */
-export const Job: Platform<Job, JobServices, JobShape, JobRuntimeContext> = Platform(
-  "GCP.Run.Job",
-  {
+export const Job: Platform<Job, JobServices, JobShape, JobRuntimeContext> & LookupMethod<Job> =
+  Platform("GCP.Run.Job", {
     createRuntimeContext: createContainerRuntimeContext("GCP.Run.Job") as (
       id: string,
     ) => JobRuntimeContext,
-  },
-);
+  });
 
 export class JobNotResolved extends Data.TaggedError("GCP.Run.JobNotResolved")<{
   resourceName: string;
@@ -436,8 +582,6 @@ const toId = (id: string, jobId: string | undefined, existing?: string) =>
 
 const HOST_TYPE = "GCP.Run.Job";
 
-const bootstrapFor = (news: JobProps) => makeGcpBootstrap("CloudRunJob", news.handler ?? "default");
-
 const toAttrs = (
   job: cloudrun.GoogleCloudRunV2Job,
   project: string,
@@ -446,6 +590,7 @@ const toAttrs = (
     iamGrants?: AppliedIamGrant[];
     codeHash?: string;
     serviceAccountUniqueId?: string;
+    secretEnv?: string[];
   } = {},
 ): Job["Attributes"] => {
   const name = job.name ?? "";
@@ -463,12 +608,9 @@ const toAttrs = (
     generation: job.generation,
     reconciling: job.reconciling === true,
     createTime: job.createTime,
-    updateTime: job.updateTime,
-    executionCount: job.executionCount,
     terminalConditionState: job.terminalCondition?.state,
-    latestCreatedExecutionName: job.latestCreatedExecution?.name,
     image: container?.image,
-    maxRetries: task?.maxRetries,
+    maxRetries: task?.maxRetries ?? 0,
     timeout: task?.timeout,
     taskCount: job.template?.taskCount,
     parallelism: job.template?.parallelism,
@@ -482,6 +624,7 @@ const toAttrs = (
     serviceAccountUniqueId: extras.serviceAccountUniqueId,
     iamGrants: extras.iamGrants ?? [],
     codeHash: extras.codeHash,
+    secretEnv: extras.secretEnv ?? [],
   };
 };
 
@@ -500,7 +643,9 @@ const toApiContainers = (
     args: container.args,
     env: container.env?.map((item) => ({
       name: item.name,
-      value: item.value,
+      // A `Redacted` value never reaches the API: `sealSecretEnv` has moved
+      // it to Secret Manager already.
+      value: typeof item.value === "string" ? item.value : undefined,
       valueSource: item.valueSource
         ? {
             secretKeyRef: item.valueSource.secretKeyRef
@@ -552,15 +697,55 @@ const comparableEnv = (env: cloudrun.GoogleCloudRunV2EnvVarList | undefined) =>
     }))
     .sort((left, right) => left.name.localeCompare(right.name));
 
+const comparableVolumeMounts = (
+  mounts:
+    | readonly {
+        name?: string | undefined;
+        mountPath?: string | undefined;
+        subPath?: string | undefined;
+      }[]
+    | undefined,
+) =>
+  [...(mounts ?? [])]
+    .map((mount) => ({
+      name: mount.name ?? "",
+      mountPath: mount.mountPath ?? "",
+      subPath: mount.subPath ?? "",
+    }))
+    .sort((left, right) => left.mountPath.localeCompare(right.mountPath));
+
+const comparableVpcAccess = (vpc: cloudrun.GoogleCloudRunV2VpcAccess | undefined) =>
+  vpc === undefined
+    ? undefined
+    : {
+        ...(vpc.egress !== undefined ? { egress: vpc.egress } : {}),
+        ...(vpc.connector !== undefined ? { connector: vpc.connector } : {}),
+        ...(vpc.networkInterfaces !== undefined
+          ? {
+              networkInterfaces: vpc.networkInterfaces.map((iface) => ({
+                ...(iface.network !== undefined ? { network: iface.network } : {}),
+                ...(iface.subnetwork !== undefined ? { subnetwork: iface.subnetwork } : {}),
+                ...(iface.tags !== undefined && iface.tags.length > 0
+                  ? { tags: [...iface.tags].sort() }
+                  : {}),
+              })),
+            }
+          : {}),
+      };
+
 const comparableContainers = (containers: JobContainer[] | undefined) =>
   (containers ?? []).map((container) => ({
     name: container.name ?? "",
     image: container.image,
     command: container.command ?? [],
     args: container.args ?? [],
-    env: comparableEnv(container.env),
+    env: comparableEnv(toApiContainers([container])[0]?.env),
     workingDir: container.workingDir ?? "",
     limits: container.resources?.limits ? tagRecord(container.resources.limits) : {},
+    volumeMounts:
+      container.volumeMounts !== undefined
+        ? comparableVolumeMounts(container.volumeMounts)
+        : undefined,
   }));
 
 const comparableObservedContainers = (
@@ -577,6 +762,10 @@ const comparableObservedContainers = (
       env: comparableEnv(container.env),
       workingDir: container.workingDir ?? "",
       limits: user?.resources?.limits ? tagRecord(container.resources?.limits) : {},
+      volumeMounts:
+        user?.volumeMounts !== undefined
+          ? comparableVolumeMounts(container.volumeMounts)
+          : undefined,
     };
   });
 
@@ -599,12 +788,19 @@ const desiredTemplate = (
       executionEnvironment: news.executionEnvironment ?? task?.executionEnvironment,
       encryptionKey: news.encryptionKey ?? task?.encryptionKey,
       vpcAccess: news.vpcAccess ?? task?.vpcAccess,
-      volumes: task?.volumes,
+      volumes: news.volumes ?? task?.volumes,
       gpuZonalRedundancyDisabled: task?.gpuZonalRedundancyDisabled,
       nodeSelector: task?.nodeSelector,
     },
   };
 };
+
+const withoutVpcAccess = (
+  template: cloudrun.GoogleCloudRunV2ExecutionTemplate,
+): cloudrun.GoogleCloudRunV2ExecutionTemplate => ({
+  ...template,
+  template: { ...template.template, vpcAccess: undefined },
+});
 
 /** Waits on a Cloud Run long-running operation (revisions roll out in minutes). */
 const waitForOperation = (
@@ -695,11 +891,12 @@ const waitUntilGone = (name: string) =>
     }),
   );
 
-export const JobProvider = () =>
-  Provider.succeed(Job, {
+const makeJobProvider = () =>
+  Job.Provider.of({
     stables: ["name", "jobId", "project", "location", "uid", "createTime"],
 
-    diff: Effect.fn(function* ({ news, olds, output }) {
+    diff: Effect.fn(function* ({ news: desired, olds, output }) {
+      const news = stripExportEffects(desired);
       if (!isResolved(news)) return undefined;
       const env = yield* GcpEnvironment.current;
 
@@ -716,11 +913,16 @@ export const JobProvider = () =>
       // A code-only change leaves the props untouched; hash the bundled
       // program (and bootstrap) so it still surfaces as an update.
       if (output !== undefined && news.main !== undefined) {
-        const images = yield* makeImageSource;
+        const images = yield* makeCloudRunImageSource("job");
         const hash = yield* images.hash({
-          source: { main: news.main, handler: news.handler, build: news.build },
+          source: {
+            main: news.main,
+            runtime: news.runtime,
+            image: news.image,
+            handler: news.handler,
+            build: news.build,
+          },
           isExternal: news.isExternal,
-          bootstrap: bootstrapFor(news),
         });
         if (hash !== undefined && hash !== output.codeHash) {
           return { action: "update" as const };
@@ -728,6 +930,23 @@ export const JobProvider = () =>
       }
       return undefined;
     }),
+
+    lookup: Effect.fn(function* ({ jobId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, jobId);
+      const existing = yield* getByName(name);
+      if (existing === undefined || existing.deleteTime !== undefined) {
+        return undefined;
+      }
+      const attrs = toAttrs(existing, env.project, env.region);
+      // The id AWS roles trust the runtime's Google ID tokens by.
+      const uniqueId =
+        attrs.serviceAccount === undefined
+          ? undefined
+          : yield* serviceAccountUniqueId(attrs.serviceAccount);
+      return { ...attrs, serviceAccountUniqueId: uniqueId };
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -742,6 +961,7 @@ export const JobProvider = () =>
         iamGrants: output?.iamGrants,
         codeHash: output?.codeHash,
         serviceAccountUniqueId: output?.serviceAccountUniqueId,
+        secretEnv: output?.secretEnv,
       });
       return (yield* hasAlchemyLabels(id, tagRecord(existing.labels))) ? attrs : Unowned(attrs);
     }),
@@ -777,51 +997,41 @@ export const JobProvider = () =>
         ...(yield* createInternalLabels(id)),
       };
       const desiredAnnotations = userAnnotations(news.annotations);
-      const identity = yield* resolveHostIdentity({
-        project: env.project,
-        hostType: HOST_TYPE,
-        resourceName: name,
-        userServiceAccount: news.serviceAccount,
-        effectNative: news.main !== undefined,
-        bindings: bindings as ResourceBinding<GcpHostBinding>[],
-        output,
-      });
-      const serviceAccount = identity.serviceAccount;
-      let containers = news.containers;
+      const hostBindings = bindings as ResourceBinding<GcpHostBinding>[];
+      const bindingEnv = collectHostBindings(hostBindings).env;
+      // Without `main`, `image` is shorthand for the first container's image.
+      let containers: JobContainer[] | undefined =
+        news.image !== undefined && news.main === undefined
+          ? [{ ...news.containers?.[0], image: news.image }, ...(news.containers?.slice(1) ?? [])]
+          : news.containers;
       let codeHash: string | undefined;
       if (news.main !== undefined) {
-        const images = yield* makeImageSource;
-        const image = yield* images
-          .resolve({
-            id,
-            source: {
-              main: news.main,
-              handler: news.handler ?? "default",
-              build: news.build,
-            },
-            repositoryName: rfc1035(`${jobId}-src`),
-            location,
-            isExternal: news.isExternal,
-            bootstrap: bootstrapFor(news),
-            session,
-          })
-          .pipe(Effect.onError(() => identity.cleanup));
+        const images = yield* makeCloudRunImageSource("job");
+        const image = yield* images.resolve({
+          id,
+          source: {
+            main: news.main,
+            runtime: news.runtime,
+            image: news.image,
+            handler: news.handler ?? "default",
+            build: news.build,
+          },
+          repositoryName: rfc1035(`${jobId}-src`),
+          location,
+          isExternal: news.isExternal,
+          session,
+        });
         codeHash = image.codeHash;
         const container = news.containers?.[0];
         containers = [
           {
             ...container,
             image: image.imageUri,
-            env: mergeContainerEnv(
-              container?.env,
-              identity.env,
-              yield* alchemyRuntimeEnv,
-              news.env,
-            ),
+            env: mergeContainerEnv(container?.env, bindingEnv, yield* alchemyRuntimeEnv, news.env),
           },
         ];
       } else {
-        const runtimeEnv = { ...identity.env, ...news.env };
+        const runtimeEnv = { ...bindingEnv, ...news.env };
         if (Object.keys(runtimeEnv).length > 0 && containers) {
           containers = containers.map((container, index) =>
             index === 0
@@ -833,32 +1043,91 @@ export const JobProvider = () =>
           );
         }
       }
-      const effectiveNews: JobProps = { ...news, containers, serviceAccount };
 
+      // `Redacted` env values go to Secret Manager before the service
+      // account is granted to read them, and both before the job's template.
+      const secretHost = { project: env.project, hostType: HOST_TYPE, resourceName: name };
+      const secretEnv = yield* sealSecretEnv({
+        host: secretHost,
+        id,
+        containers: containers ?? [],
+        previous: output?.secretEnv,
+      });
+      if (containers !== undefined) {
+        containers = secretEnv.containers as JobContainer[];
+      }
+
+      const identity = yield* resolveHostIdentity({
+        project: env.project,
+        hostType: HOST_TYPE,
+        resourceName: name,
+        userServiceAccount: news.serviceAccount,
+        effectNative: news.main !== undefined,
+        bindings: hostBindings,
+        output,
+        grants: secretEnv.grants,
+      });
+      const serviceAccount = identity.serviceAccount;
       let current = yield* getByName(name);
       if (current?.deleteTime !== undefined) {
         yield* waitUntilGone(name);
         current = undefined;
       }
 
+      // Volumes the bindings mount (`Mount*`, `GCP.SQL.Connect`) join the
+      // declared ones. Left undeclared, the job's other volumes stay as
+      // they are.
+      const observedTask = current?.template?.template;
+      const mounted = clearStaleBoundVolumes(
+        mountBoundVolumes(
+          {
+            volumes: news.volumes ?? observedTask?.volumes,
+            containers: containers as cloudrun.GoogleCloudRunV2Container[] | undefined,
+          },
+          hostBindings,
+        ),
+        observedTask,
+      );
+      const connected = yield* connectBoundVolumes(
+        { vpcAccess: news.vpcAccess, executionEnvironment: news.executionEnvironment },
+        hostBindings,
+      );
+      // Egress a removed NFS mount added goes by sending the template
+      // without `vpcAccess` (Cloud Run rejects an empty one).
+      const staleNetwork = hasStaleBoundNetwork(connected, observedTask);
+      const effectiveNews: JobProps = {
+        ...news,
+        containers: mounted.containers as JobContainer[] | undefined,
+        volumes: mounted.volumes,
+        vpcAccess: connected.vpcAccess,
+        executionEnvironment: connected.executionEnvironment,
+        serviceAccount,
+      };
+
       if (current === undefined) {
         const created = yield* cloudrun
           .createProjectsLocationsJobs({
+            labels: desiredLabels,
+            annotations:
+              Object.keys(desiredAnnotations).length > 0 ? desiredAnnotations : undefined,
+            launchStage: news.launchStage,
+            binaryAuthorization: news.binaryAuthorization,
+            template: desiredTemplate(effectiveNews, undefined),
             parent: `projects/${env.project}/locations/${location}`,
             jobId,
-            body: {
-              labels: desiredLabels,
-              annotations:
-                Object.keys(desiredAnnotations).length > 0 ? desiredAnnotations : undefined,
-              launchStage: news.launchStage,
-              binaryAuthorization: news.binaryAuthorization,
-              template: desiredTemplate(effectiveNews, undefined),
-            },
           })
           .pipe(
             retryActAs,
             Effect.catchTag("Conflict", () => Effect.undefined),
-            Effect.onError(() => identity.cleanup),
+            Effect.onError(() =>
+              identity.cleanup.pipe(
+                Effect.andThen(
+                  output === undefined
+                    ? discardSecretEnv(secretHost, secretEnv.secrets)
+                    : Effect.void,
+                ),
+              ),
+            ),
           );
         if (created !== undefined) {
           yield* waitForOperation(created);
@@ -887,9 +1156,10 @@ export const JobProvider = () =>
       const timeoutChanged =
         news.timeout !== undefined &&
         normalizeDuration(news.timeout) !== normalizeDuration(current.template?.template?.timeout);
+      // Cloud Run v2 omits `maxRetries` from proto3 JSON when it is 0.
       const maxRetriesChanged =
         news.maxRetries !== undefined &&
-        (current.template?.template?.maxRetries ?? 3) !== news.maxRetries;
+        (current.template?.template?.maxRetries ?? 0) !== news.maxRetries;
       const taskCountChanged =
         news.taskCount !== undefined && (current.template?.taskCount ?? 1) !== news.taskCount;
       const parallelismChanged =
@@ -897,14 +1167,20 @@ export const JobProvider = () =>
       const serviceAccountChanged =
         (current.template?.template?.serviceAccount ?? "") !== serviceAccount;
       const executionEnvironmentChanged =
-        news.executionEnvironment !== undefined &&
-        (current.template?.template?.executionEnvironment ?? "") !== news.executionEnvironment;
+        effectiveNews.executionEnvironment !== undefined &&
+        (current.template?.template?.executionEnvironment ?? "") !==
+          effectiveNews.executionEnvironment;
       const encryptionKeyChanged =
         news.encryptionKey !== undefined &&
         (current.template?.template?.encryptionKey ?? "") !== news.encryptionKey;
       const vpcChanged =
-        news.vpcAccess !== undefined &&
-        stable(news.vpcAccess) !== stable(current.template?.template?.vpcAccess);
+        staleNetwork ||
+        (effectiveNews.vpcAccess !== undefined &&
+          stable(comparableVpcAccess(effectiveNews.vpcAccess)) !==
+            stable(comparableVpcAccess(current.template?.template?.vpcAccess)));
+      const volumesChanged =
+        effectiveNews.volumes !== undefined &&
+        stable(effectiveNews.volumes) !== stable(current.template?.template?.volumes ?? []);
       const launchStageChanged =
         news.launchStage !== undefined && (current.launchStage ?? "GA") !== news.launchStage;
       const binaryAuthorizationChanged =
@@ -930,21 +1206,21 @@ export const JobProvider = () =>
         executionEnvironmentChanged ||
         encryptionKeyChanged ||
         vpcChanged ||
+        volumesChanged ||
         launchStageChanged ||
         binaryAuthorizationChanged ||
         executionLabelsChanged ||
         executionAnnotationsChanged
       ) {
         const operation = yield* cloudrun.patchProjectsLocationsJobs({
+          labels: desiredLabels,
+          annotations: news.annotations !== undefined ? desiredAnnotations : current.annotations,
+          launchStage: news.launchStage ?? current.launchStage,
+          binaryAuthorization: news.binaryAuthorization ?? current.binaryAuthorization,
+          template: staleNetwork
+            ? withoutVpcAccess(desiredTemplate(effectiveNews, current))
+            : desiredTemplate(effectiveNews, current),
           name,
-          body: {
-            name,
-            labels: desiredLabels,
-            annotations: news.annotations !== undefined ? desiredAnnotations : current.annotations,
-            launchStage: news.launchStage ?? current.launchStage,
-            binaryAuthorization: news.binaryAuthorization ?? current.binaryAuthorization,
-            template: desiredTemplate(effectiveNews, current),
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(name);
@@ -954,10 +1230,25 @@ export const JobProvider = () =>
         return yield* new JobNotResolved({ resourceName: name });
       }
 
+      // New executions start from the new template; drop the secret
+      // versions neither it nor an execution still running reads.
+      if (hasSecretEnv(secretEnv.secrets, output?.secretEnv)) {
+        yield* pruneSecretEnv({
+          host: secretHost,
+          secrets: secretEnv.secrets,
+          previous: output?.secretEnv,
+          inUse: mergeSecretRefs(
+            yield* runningExecutionRefs(name),
+            secretRefsOf(current.template?.template?.containers ?? []),
+          ),
+        });
+      }
+
       return toAttrs(current, env.project, env.region, {
         iamGrants: identity.grants,
         codeHash,
         serviceAccountUniqueId: identity.uniqueId,
+        secretEnv: [...secretEnv.secrets].sort(),
       });
     }),
 
@@ -971,6 +1262,12 @@ export const JobProvider = () =>
       yield* waitUntilGone(output.name);
       // Effect-native hosts build into a per-host repository on reconcile.
       yield* destroyHostImageRepository(id, output, rfc1035(`${output.jobId}-src`));
+      yield* deleteSecretEnv(
+        { project: output.project, hostType: HOST_TYPE, resourceName: output.name },
+        output.secretEnv,
+      );
       yield* releaseHostIdentity(output);
     }),
   });
+
+export const JobProvider = () => Provider.effect(Job, Effect.sync(makeJobProvider));

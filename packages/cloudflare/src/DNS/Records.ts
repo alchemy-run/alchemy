@@ -1,13 +1,17 @@
 import * as dns from "@distilled.cloud/cloudflare/dns";
 import { Unowned } from "alchemy/AdoptPolicy";
-import { isResolved } from "alchemy/Diff";
+import { diffBindings, havePropsChanged, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
-import { resolveZoneId, type Reference as ZoneReference } from "../Zone/lookup.ts";
+import {
+  resolveZoneId,
+  zoneReferenceKey,
+  type Reference as ZoneReference,
+} from "../Zone/lookup.ts";
 
 /** Record types a {@link Records} set can manage. */
 export type RecordsType = "A" | "AAAA" | "CNAME";
@@ -232,7 +236,7 @@ export const RecordsProvider = () =>
   Provider.succeed(Records, {
     stables: ["type"],
 
-    diff: Effect.fn(function* ({ olds, news }) {
+    diff: Effect.fn(function* ({ olds, news, oldBindings, newBindings }) {
       if (!isResolved(news)) return undefined;
       // Only the record type is identity. Names, content, ttl, proxied and
       // even the zone are converged in place by reconcile (a zone move
@@ -241,9 +245,26 @@ export const RecordsProvider = () =>
       if (olds.type !== news.type) {
         return { action: "replace", deleteFirst: true } as const;
       }
+      // An explicit `noop` is final: the engine doesn't compare bindings
+      // after it, so a binding-only change must plan an update here.
+      if (
+        !isResolved(newBindings) ||
+        diffBindings(oldBindings, newBindings).some((b) => b.action !== "noop")
+      ) {
+        return undefined;
+      }
+      // A zone object is compared by its id: `Zone.lookup` re-reads the
+      // zone's changing attributes on every plan.
+      const comparable = (props: RecordsProps) => ({
+        ...props,
+        zone: zoneReferenceKey(props.zone),
+      });
+      if (!havePropsChanged(comparable(olds), comparable(news))) {
+        return { action: "noop" } as const;
+      }
     }),
 
-    read: Effect.fn(function* ({ output, olds }) {
+    read: Effect.fn(function* ({ output, olds, previous }) {
       if (output === undefined) {
         // No state of our own: records already at the declared names were
         // not created by this set (DNS records carry no ownership markers),
@@ -267,14 +288,20 @@ export const RecordsProvider = () =>
         )).flat();
         const sample = found[0]?.record;
         if (sample === undefined) return undefined;
-        return Unowned({
+        const attrs = {
           zoneId,
           type: olds.type,
           content: sample.content ?? olds.content,
           proxied: sample.proxied ?? false,
           ttl: sample.ttl ?? 1,
           names: found.map(({ name }) => name),
-        });
+        };
+        // The record set a replacement is replacing is ours.
+        const isPrevious =
+          previous?.zoneId === zoneId &&
+          previous.type === olds.type &&
+          attrs.names.every((name) => previous.names?.includes(name));
+        return isPrevious ? attrs : Unowned(attrs);
       }
       if (output.zoneId === undefined) return output;
       const zoneId = output.zoneId;

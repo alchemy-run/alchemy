@@ -30,7 +30,7 @@ export type EvaluationRunProps = {
   evaluationRunId?: string;
   /**
    * Region. Immutable — changing it replaces the run.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -269,15 +269,13 @@ export const EvaluationRunProvider = () =>
       if (current === undefined) {
         current = yield* aiplatform
           .createProjectsLocationsEvaluationRuns({
+            displayName,
+            dataSource: news.dataSource,
+            inferenceConfigs: news.inferenceConfigs,
+            evaluationConfig: news.evaluationConfig,
+            metadata: news.metadata,
+            labels: desiredLabels,
             parent: `projects/${env.project}/locations/${location}`,
-            body: {
-              displayName,
-              dataSource: news.dataSource,
-              inferenceConfigs: news.inferenceConfigs,
-              evaluationConfig: news.evaluationConfig,
-              metadata: news.metadata,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(id, env.project, location)));
       }

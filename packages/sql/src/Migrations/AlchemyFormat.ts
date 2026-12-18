@@ -3,11 +3,13 @@ import {
   convertedRowInsertSql,
   findForeignHistory,
   matchForeignRows,
+  readDrizzleV0Rows,
   toTimestampString,
 } from "./Convert.ts";
 import {
   describeRewrittenHistory,
   MigrationError,
+  NonLinearMigrationHistoryError,
   RewrittenMigrationHistoryError,
   type MigrationApplyError,
   type MigrationDialect,
@@ -77,6 +79,16 @@ const createTableSql = (
   name TEXT,
   applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );`;
+    case "tsql":
+      // T-SQL has no CREATE TABLE IF NOT EXISTS.
+      return `IF OBJECT_ID(${sqlLiteral(table, dialect)}, N'U') IS NULL
+CREATE TABLE ${quoted} (
+  id INT IDENTITY(1,1) PRIMARY KEY,
+  hash NVARCHAR(MAX) NOT NULL,
+  created_at BIGINT,
+  name NVARCHAR(MAX),
+  applied_at DATETIMEOFFSET DEFAULT SYSDATETIMEOFFSET()
+);`;
   }
 };
 
@@ -97,7 +109,9 @@ const insertSql = (
 const renameSql = (from: string, to: string, dialect: MigrationDialect): string =>
   dialect === "mysql"
     ? `RENAME TABLE ${quoteIdentifier(from, dialect)} TO ${quoteIdentifier(to, dialect)};`
-    : `ALTER TABLE ${quoteIdentifier(from, dialect)} RENAME TO ${quoteIdentifier(to, dialect)};`;
+    : dialect === "tsql"
+      ? `EXEC sp_rename ${sqlLiteral(from, dialect)}, ${sqlLiteral(to, dialect)};`
+      : `ALTER TABLE ${quoteIdentifier(from, dialect)} RENAME TO ${quoteIdentifier(to, dialect)};`;
 
 /**
  * Rebuild an in-place table (legacy Alchemy 3-column / oldest 2-column /
@@ -106,16 +120,26 @@ const renameSql = (from: string, to: string, dialect: MigrationDialect): string 
  * matching local file is a hard error — mirrors the same rule conversion
  * applies (see `matchForeignRows`).
  */
-const rebuildInPlace = (options: {
-  executor: SqlExecutor;
-  table: string;
-  records: ReadonlyArray<MigrationRecord>;
-  /** SQL expression yielding the migration name from the old table. */
-  nameExpr: string;
-  tool: "legacy-alchemy" | "wrangler";
-}) =>
+const rebuildInPlace = (
+  options:
+    | {
+        executor: SqlExecutor;
+        table: string;
+        records: ReadonlyArray<MigrationRecord>;
+        /** SQL expression yielding the migration name from the old table. */
+        nameExpr: string;
+        tool: "legacy-alchemy" | "wrangler";
+      }
+    | {
+        executor: SqlExecutor;
+        table: string;
+        records: ReadonlyArray<MigrationRecord>;
+        /** A drizzle-orm 0.x table records no name: its rows are named first. */
+        tool: "drizzle";
+      },
+) =>
   Effect.gen(function* () {
-    const { executor, table, records, nameExpr } = options;
+    const { executor, table, records } = options;
     if (executor.transactionalDdl === false) {
       return yield* new MigrationError({
         message: `Cannot automatically rebuild migration history in "${table}" on a target without transactional DDL. Convert the history explicitly before deploying.`,
@@ -123,22 +147,21 @@ const rebuildInPlace = (options: {
     }
     const dialect = executor.dialect;
     const quoted = quoteIdentifier(table, dialect);
-    const rows = yield* executor.query(
-      `SELECT ${nameExpr} AS name, applied_at FROM ${quoted} ORDER BY id;`,
-    );
+    const rows =
+      options.tool === "drizzle"
+        ? yield* readDrizzleV0Rows({ executor, from: quoted, records })
+        : (yield* executor.query(
+            `SELECT ${options.nameExpr} AS name, applied_at FROM ${quoted} ORDER BY id;`,
+          ))
+            .filter((row) => row.name !== null && row.name !== undefined)
+            .map((row) => ({
+              name: String(row.name),
+              hash: undefined,
+              createdAtMillis: undefined,
+              appliedAt: toTimestampString(row.applied_at),
+            }));
     const matched = yield* matchForeignRows({
-      history: {
-        tool: options.tool,
-        source: table,
-        rows: rows
-          .filter((row) => row.name !== null && row.name !== undefined)
-          .map((row) => ({
-            name: String(row.name),
-            hash: undefined,
-            createdAtMillis: undefined,
-            appliedAt: toTimestampString(row.applied_at),
-          })),
-      },
+      history: { tool: options.tool, source: table, rows },
       records,
     });
 
@@ -168,7 +191,7 @@ const ensureTable = (options: {
         // Greenfield for us — but possibly not for the database. Adopt any
         // history the previous tool (drizzle-kit / prisma / wrangler) left
         // behind: copy it into our table ONCE and freeze theirs. One-way.
-        const history = yield* findForeignHistory({ executor, table });
+        const history = yield* findForeignHistory({ executor, table, records });
         const converted = history ? yield* matchForeignRows({ history, records }) : [];
         if (converted.length > 0 && executor.transactionalDdl === false) {
           return yield* new MigrationError({
@@ -181,6 +204,12 @@ const ensureTable = (options: {
         ]);
         return;
       }
+      case "drizzle-v0":
+        // drizzle-orm 0.x's table at OUR resolved table name (a drizzle user's
+        // `__drizzle_migrations` adopted under an explicit `table:`): convert
+        // it in place, naming its rows as drizzle-orm 1.0 does.
+        yield* rebuildInPlace({ executor, table, records, tool: "drizzle" });
+        return;
       case "drizzle-shaped":
         // Already our column shape (shared with drizzle v1) — including
         // the case where the user pointed `table` straight at an existing
@@ -262,6 +291,39 @@ const lookupApplied = (
   return undefined;
 };
 
+/**
+ * Carry applied rows over to files renamed with unchanged contents: the
+ * row takes the file's new name, so the file is applied, not run again.
+ * Each row pairs with at most one file of the same hash.
+ */
+const carryRenames = (options: {
+  executor: SqlExecutor;
+  table: string;
+  records: ReadonlyArray<MigrationRecord>;
+  applied: Map<string, string | undefined>;
+}) =>
+  Effect.gen(function* () {
+    const { executor, table, records, applied } = options;
+    const localNames = new Set(records.flatMap((record) => aliasesOf(record.name)));
+    const orphans = [...applied].filter(
+      ([name, hash]) => hash !== undefined && !localNames.has(name),
+    );
+    const updates: string[] = [];
+    for (const record of records) {
+      if (lookupApplied(applied, record.name)) continue;
+      const index = orphans.findIndex(([, hash]) => hash === record.hash);
+      if (index === -1) continue;
+      const [from] = orphans.splice(index, 1)[0];
+      const column = bookkeepingColumns(executor.dialect, "name");
+      updates.push(
+        `UPDATE ${quoteIdentifier(table, executor.dialect)} SET ${column} = ${sqlLiteral(record.name, executor.dialect)} WHERE ${column} = ${sqlLiteral(from, executor.dialect)};`,
+      );
+      applied.delete(from);
+      applied.set(record.name, record.hash);
+    }
+    if (updates.length > 0) yield* executor.batch(updates);
+  });
+
 const applyPending = (options: {
   executor: SqlExecutor;
   table: string;
@@ -305,7 +367,11 @@ const applyPending = (options: {
  * while current records key them by `<dir>`, so both keys are honored.
  * An already-applied name whose local hash changed, or a recorded name
  * with no local file, is a hard {@link RewrittenMigrationHistoryError}
- * rather than a silent skip that would persist the new hashes.
+ * rather than a silent skip that would persist the new hashes. A file
+ * renamed with unchanged contents keeps its applied row. A pending file
+ * that sorts before an applied one is a
+ * {@link NonLinearMigrationHistoryError}: fresh databases would run the
+ * two in the opposite order.
  */
 export const applyAlchemyFormat = (options: {
   executor: SqlExecutor;
@@ -316,6 +382,7 @@ export const applyAlchemyFormat = (options: {
     const { executor, table, records } = options;
     yield* ensureTable({ executor, table, records });
     const applied = yield* appliedHistory(executor, table);
+    yield* carryRenames({ executor, table, records, applied });
     const localNames = new Set(records.flatMap((record) => aliasesOf(record.name)));
     const changed: string[] = [];
     const removed: string[] = [];
@@ -340,12 +407,32 @@ export const applyAlchemyFormat = (options: {
           "Add a new forward migration instead of editing or deleting already-applied files.",
       });
     }
+    // Records are in apply order, so a pending record before the newest
+    // applied one would run out of the order a fresh database uses.
+    let newest = records.length - 1;
+    while (newest >= 0 && !lookupApplied(applied, records[newest].name)) newest--;
+    const pending = records
+      .slice(0, Math.max(newest, 0))
+      .filter((record) => !lookupApplied(applied, record.name))
+      .map((record) => record.name);
+    if (pending.length > 0) {
+      const newestApplied = records[newest].name;
+      return yield* new NonLinearMigrationHistoryError({
+        pending,
+        newestApplied,
+        message:
+          `Pending migration ${pending.join(", ")} in "${table}" sorts before the ` +
+          `already-applied ${newestApplied}, so it would run in a different order here ` +
+          "than on a fresh database. Rename it to sort after the newest applied migration; " +
+          "databases that already applied it keep it applied under the new name.",
+      });
+    }
     yield* applyPending({ executor, table, records, applied });
   });
 
 /**
- * {@link applyAlchemyFormat} without the rewritten-history check: applied
- * names are skipped regardless of their hash. For runtime appliers (Durable
+ * {@link applyAlchemyFormat} without the history checks: applied names are
+ * skipped regardless of their hash or order. For runtime appliers (Durable
  * Object SQLite) where failing would take every instance down after a
  * deploy that already succeeded.
  */
@@ -358,5 +445,6 @@ export const applyPendingAlchemyFormat = (options: {
     const { executor, table, records } = options;
     yield* ensureTable({ executor, table, records });
     const applied = yield* appliedHistory(executor, table);
+    yield* carryRenames({ executor, table, records, applied });
     yield* applyPending({ executor, table, records, applied });
   });

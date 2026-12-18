@@ -1,25 +1,33 @@
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import type { HttpServerError } from "effect/http/HttpServerError";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Option from "effect/Option";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
-import type * as Aggregate from "./Aggregate.ts";
+import * as Socket from "effect/socket/Socket";
+import * as Stream from "effect/Stream";
 import { type Filter, matches } from "./Filter.ts";
-import { decodeEnvelope, type Kernel } from "./Kernel.ts";
+import type { Kernel } from "./Kernel.ts";
 import * as Key from "./Key.ts";
-import type {
-  Json,
-  Push,
-  StoredEvent,
-  StreamEntry,
-  StreamMeta,
-  Subscription,
-  ViewEntry,
-  ViewSnapshot,
+import {
+  type Json,
+  mustReauthorize,
+  type Push,
+  REAUTHORIZE_CLOSE_CODE,
+  type StreamEntry,
+  type StreamMeta,
+  type Subscription,
+  type ViewEntry,
+  type StoredViewSnapshot,
+  withCursor,
 } from "./Platform.ts";
 import type * as Read from "./Read.ts";
-import { contractOf, nameOf, readRpcs } from "./ReadRpcs.ts";
+import { readRpcs } from "./ReadRpcs.ts";
 import * as RequestContext from "./RequestContext.ts";
 import type * as DomainStream from "./Stream.ts";
 import type * as View from "./View.ts";
@@ -62,39 +70,61 @@ const codecsOf = (rpc: Rpc.Any): Codecs => {
   return codecs;
 };
 
-/** Encode a read's refusal (a middleware error) as the `Exit` that ends it. */
-export const refuse = (rpc: Rpc.Any, error: unknown): Effect.Effect<Json, Schema.SchemaError> =>
-  codecsOf(rpc).exit(Exit.fail(error));
+/** Encode a read's refusal (a middleware error, or a redacted defect) as the `Exit` that ends it. */
+export const refuse = (
+  rpc: Rpc.Any,
+  exit: Exit.Exit<void, unknown>,
+): Effect.Effect<Json, Schema.SchemaError> => codecsOf(rpc).exit(exit);
 
 type Validate = (request: Read.Request<unknown>, state: unknown) => Effect.Effect<void, unknown>;
 
-/** One item to push: the value to send (if the filter keeps it) and the state to judge. */
+/** One item to push: the state to judge, and the value to send once it passes (if the filter keeps it). */
 interface Item {
   readonly state: unknown;
-  readonly value: Option.Option<unknown>;
-  /** A marker (`CaughtUp`), sent as is: `validate` does not judge it. */
+  readonly value: () => Option.Option<unknown>;
+  /** A marker (`CaughtUp`) right after a judged item: it needs no judging of its own. */
   readonly marker?: true;
+  /** Where a client that has it resumes from: its entry's seq. */
+  readonly cursor?: number;
 }
+
+/** Values one `Chunk` frame carries at most: a long history goes out in pages. */
+export const PAGE_VALUES = 100;
+/** Bytes of encoded values one `Chunk` frame carries at most, past its first value. */
+export const PAGE_BYTES = 256 * 1024;
 
 /**
  * Judge each item in order and encode what passes: one `Chunk` of the kept
  * values, then, if `validate` rejected an item, the `Exit` that ends the read.
+ * A rejected read keeps the cursor its subscription had, which the client
+ * sent: the refusal carries nothing of the key's state (#2907).
  */
-const encode = (
-  entry: View.Any | Aggregate.Any | DomainStream.Any,
-  subscription: Subscription,
-  ref: unknown,
-  items: ReadonlyArray<Item>,
-  cursor: number,
-): Effect.Effect<Push> =>
-  Effect.gen(function* () {
+const encode = Effect.fn(
+  function* (
+    validate: Validate | undefined,
+    entry: View.Any | DomainStream.Any,
+    subscription: Subscription,
+    ref: unknown,
+    items: ReadonlyArray<Item>,
+    cursor: number,
+  ) {
     const rpcs = readRpcs(entry);
     const rpc = subscription.mode === "watch" ? rpcs.watch : rpcs.events;
     const codecs = codecsOf(rpc);
-    const validate = contractOf(entry).validate as Validate | undefined;
     const context = yield* RequestContext.restore(subscription.context);
-    const values: Array<unknown> = [];
+    const messages: Array<Json> = [];
+    // A page of encoded values, and where a client that has it resumes from.
+    let page: Array<Json> = [];
+    let bytes = 0;
+    const flush = (at: number) => {
+      if (page.length === 0) return;
+      messages.push({ _tag: "Chunk", requestId: subscription.requestId, values: page, cursor: at });
+      page = [];
+      bytes = 0;
+    };
     let rejection: Option.Option<unknown> = Option.none();
+    // Where the items judged so far leave the read.
+    let reached = subscription.cursor;
     for (const item of items) {
       if (validate && !item.marker) {
         const judged = yield* validate({ mode: subscription.mode, key: ref }, item.state).pipe(
@@ -106,16 +136,20 @@ const encode = (
           break;
         }
       }
-      if (Option.isSome(item.value)) values.push(item.value.value);
+      const value = item.value();
+      if (Option.isSome(value)) {
+        const [encoded] = (yield* codecs.chunk([value.value])) as ReadonlyArray<Json>;
+        const size = JSON.stringify(encoded).length;
+        if (page.length >= PAGE_VALUES || (page.length > 0 && bytes + size > PAGE_BYTES)) {
+          flush(reached);
+        }
+        page.push(encoded);
+        bytes += size;
+      }
+      if (item.cursor !== undefined) reached = item.cursor;
     }
-    const messages: Array<Json> = [];
-    if (values.length > 0) {
-      messages.push({
-        _tag: "Chunk",
-        requestId: subscription.requestId,
-        values: yield* codecs.chunk(values),
-      });
-    }
+    // The last page resumes where the push leaves the read.
+    flush(Option.isSome(rejection) ? subscription.cursor : cursor);
     if (Option.isSome(rejection)) {
       messages.push({
         _tag: "Exit",
@@ -125,140 +159,235 @@ const encode = (
     }
     return {
       messages,
-      subscription: { ...subscription, cursor },
+      subscription: Option.isSome(rejection) ? subscription : { ...subscription, cursor },
       done: Option.isSome(rejection),
     };
-  }).pipe(Effect.orDie);
+  },
+  (effect): Effect.Effect<Push> => effect.pipe(Effect.orDie),
+);
 
 /**
  * The first push of an `events` read is its history: mark its end once, with
- * a `CaughtUp` item after the history's items.
+ * a `CaughtUp` item after the history's items. The marker is judged like an
+ * item, against `current` (the key's state now), unless an item it follows
+ * was judged: so a refused caller is refused the same way whether the key
+ * has history or none (#3060).
  */
-const markCaughtUp = (subscription: Subscription, items: ReadonlyArray<Item>, cursor: number) =>
-  subscription.caughtUpSent
-    ? { subscription, items }
-    : {
-        subscription: { ...subscription, caughtUpSent: true },
-        items: [
-          ...items,
-          {
-            state: null,
-            value: Option.some({ _tag: "CaughtUp", cursor }),
-            marker: true,
-          } satisfies Item,
-        ],
-      };
+const markCaughtUp = Effect.fn(function* (
+  subscription: Subscription,
+  items: ReadonlyArray<Item>,
+  cursor: number,
+  current: () => Effect.Effect<unknown>,
+) {
+  if (subscription.caughtUpSent) return { subscription, items };
+  const marker = { value: () => Option.some({ _tag: "CaughtUp", cursor }) };
+  return {
+    subscription: { ...subscription, caughtUpSent: true },
+    items: [
+      ...items,
+      items.length > 0
+        ? ({ ...marker, state: null, marker: true } satisfies Item)
+        : ({ ...marker, state: yield* current() } satisfies Item),
+    ],
+  };
+});
 
 const where = (subscription: Subscription) => subscription.where as Filter<unknown> | undefined;
 
 /** What a view key's subscriber receives after a commit (or when it connects). */
-export const viewPush =
-  (kernel: Kernel, view: View.Any) =>
-  (
+export const viewPush = (
+  kernel: Kernel,
+  view: View.Any,
+  validatorOf: (name: string) => Validate | undefined,
+) =>
+  Effect.fn(function* (
     key: string,
     subscription: Subscription,
-    snapshot: ViewSnapshot,
+    snapshot: StoredViewSnapshot,
     entries: ReadonlyArray<ViewEntry>,
-  ): Effect.Effect<Push> =>
-    Effect.gen(function* () {
-      const ref = Key.refOf(view.definition.key, key);
-      if (subscription.mode === "watch") {
-        if (snapshot.version <= subscription.cursor) {
-          return { messages: [], subscription, done: false };
-        }
-        const state = snapshot.state === null ? null : kernel.decodeViewState(view, snapshot.state);
-        const visible = state !== null && matches(where(subscription), state) ? state : null;
-        return yield* encode(
-          view,
-          subscription,
-          ref,
-          [{ state, value: Option.some({ state: visible, cursor: snapshot.seq }) }],
-          snapshot.version,
-        );
-      }
-      const fresh = entries.filter((entry) => entry.seq > subscription.cursor);
-      const items = yield* Effect.forEach(fresh, (stored) =>
-        Effect.map(kernel.decodeViewEntry(view, stored), (decoded): Item => ({
-          state: decoded.state,
-          value: matches(where(subscription), decoded.event) ? Option.some(decoded) : Option.none(),
-        })),
+  ): Effect.fn.Return<Push> {
+    const ref = Key.refOf(view.definition.key, key);
+    const state = () =>
+      Effect.sync(() =>
+        snapshot.state === null ? null : kernel.decodeViewState(view, snapshot.state),
       );
-      const cursor = fresh.length > 0 ? fresh[fresh.length - 1]!.seq : subscription.cursor;
-      const marked = markCaughtUp(subscription, items, cursor);
-      return yield* encode(view, marked.subscription, ref, marked.items, cursor);
-    });
-
-/** What an aggregate instance's subscriber receives after a commit (or when it connects). */
-export const aggregatePush =
-  (kernel: Kernel, aggregate: Aggregate.Any) =>
-  (
-    id: string,
-    subscription: Subscription,
-    current: { readonly state: Json; readonly version: number },
-    events: ReadonlyArray<StoredEvent>,
-  ): Effect.Effect<Push> =>
-    Effect.gen(function* () {
-      const ref = { aggregate: nameOf(aggregate), id } as Aggregate.Ref;
-      const state = kernel.decodeState(aggregate, current.state);
-      if (subscription.mode === "watch") {
-        if (current.version <= subscription.cursor) {
-          return { messages: [], subscription, done: false };
-        }
-        return yield* encode(
-          aggregate,
-          subscription,
-          ref,
-          [{ state, value: Option.some({ state, cursor: current.version }) }],
-          current.version,
-        );
-      }
-      const fresh = events.filter((stored) => stored.envelope.seq > subscription.cursor);
-      // Judged against the instance's state now, since events carry no state.
-      const items = yield* Effect.forEach(fresh, (stored) =>
-        Effect.map(kernel.decodeEvent(stored.event), (event): Item => ({
-          state,
-          value: Option.some({ event, envelope: decodeEnvelope(stored.envelope) }),
-        })),
+    if (subscription.mode === "watch") {
+      const current = yield* state();
+      // Judged before the cursor is consulted, so a resume cursor skips nothing (#2907).
+      const fresh = snapshot.version > subscription.cursor;
+      return yield* encode(
+        validatorOf(view.viewName),
+        view,
+        subscription,
+        ref,
+        [
+          {
+            state: current,
+            value: () =>
+              fresh
+                ? Option.some({
+                    state:
+                      current !== null && matches(where(subscription), current) ? current : null,
+                    cursor: snapshot.seq,
+                    position: snapshot.last ?? null,
+                  })
+                : Option.none(),
+          },
+        ],
+        fresh ? snapshot.version : subscription.cursor,
       );
-      const cursor = fresh.length > 0 ? fresh[fresh.length - 1]!.envelope.seq : subscription.cursor;
-      const marked = markCaughtUp(subscription, items, cursor);
-      return yield* encode(aggregate, marked.subscription, ref, marked.items, cursor);
-    });
+    }
+    const fresh = entries.filter((entry) => entry.seq > subscription.cursor);
+    const items = yield* Effect.forEach(fresh, (stored) =>
+      Effect.map(kernel.decodeViewEntry(view, stored), (decoded): Item => ({
+        cursor: stored.seq,
+        state: decoded.state,
+        value: () =>
+          matches(where(subscription), decoded.event) ? Option.some(decoded) : Option.none(),
+      })),
+    );
+    const cursor = fresh.length > 0 ? fresh[fresh.length - 1]!.seq : subscription.cursor;
+    const marked = yield* markCaughtUp(subscription, items, cursor, state);
+    return yield* encode(
+      validatorOf(view.viewName),
+      view,
+      marked.subscription,
+      ref,
+      marked.items,
+      cursor,
+    );
+  });
 
 /** What a stream key's subscriber receives after an append (or when it connects). */
-export const streamPush =
-  (kernel: Kernel, stream: DomainStream.Any) =>
-  (
+export const streamPush = (
+  kernel: Kernel,
+  stream: DomainStream.Any,
+  validatorOf: (name: string) => Validate | undefined,
+) =>
+  Effect.fn(function* (
     key: string,
     subscription: Subscription,
     meta: StreamMeta,
     entries: ReadonlyArray<StreamEntry>,
     latest: StreamEntry | undefined,
-  ): Effect.Effect<Push> =>
-    Effect.gen(function* () {
-      const ref = Key.refOf(stream.definition.key, key);
-      if (subscription.mode === "watch") {
-        if (meta.seq <= subscription.cursor) {
-          return { messages: [], subscription, done: false };
-        }
-        const decoded = latest ? yield* kernel.decodeStreamEntry(latest) : null;
-        return yield* encode(
-          stream,
-          subscription,
-          ref,
-          [{ state: decoded, value: Option.some({ state: decoded, cursor: meta.seq }) }],
-          meta.seq,
-        );
-      }
-      const fresh = entries.filter((entry) => entry.seq > subscription.cursor);
-      // Each entry is judged as the key's latest entry at that point.
-      const items = yield* Effect.forEach(fresh, (stored) =>
-        Effect.map(kernel.decodeStreamEntry(stored), (decoded): Item => ({
-          state: decoded,
-          value: matches(where(subscription), decoded.event) ? Option.some(decoded) : Option.none(),
-        })),
+  ): Effect.fn.Return<Push> {
+    const ref = Key.refOf(stream.definition.key, key);
+    const current = () => (latest ? kernel.decodeStreamEntry(latest) : Effect.succeed(null));
+    if (subscription.mode === "watch") {
+      const decoded = yield* current();
+      // Judged before the cursor is consulted, so a resume cursor skips nothing (#2907).
+      const fresh = meta.seq > subscription.cursor;
+      return yield* encode(
+        validatorOf(stream.streamName),
+        stream,
+        subscription,
+        ref,
+        [
+          {
+            state: decoded,
+            value: () =>
+              fresh ? Option.some({ state: decoded, cursor: meta.seq }) : Option.none(),
+          },
+        ],
+        fresh ? meta.seq : subscription.cursor,
       );
-      const cursor = fresh.length > 0 ? fresh[fresh.length - 1]!.seq : subscription.cursor;
-      const marked = markCaughtUp(subscription, items, cursor);
-      return yield* encode(stream, marked.subscription, ref, marked.items, cursor);
+    }
+    const fresh = entries.filter((entry) => entry.seq > subscription.cursor);
+    // Each entry is judged as the key's latest entry at that point.
+    const items = yield* Effect.forEach(fresh, (stored) =>
+      Effect.map(kernel.decodeStreamEntry(stored), (decoded): Item => ({
+        cursor: stored.seq,
+        state: decoded,
+        value: () =>
+          matches(where(subscription), decoded.event) ? Option.some(decoded) : Option.none(),
+      })),
+    );
+    const cursor = fresh.length > 0 ? fresh[fresh.length - 1]!.seq : subscription.cursor;
+    const marked = yield* markCaughtUp(subscription, items, cursor, current);
+    return yield* encode(
+      validatorOf(stream.streamName),
+      stream,
+      marked.subscription,
+      ref,
+      marked.items,
+      cursor,
+    );
+  });
+
+/**
+ * Serve a live read's WebSocket (the current request) in this process: send
+ * what it starts with, then push on every change to the key, until the read
+ * ends or the client goes. For platforms whose keys live in the process that
+ * serves the Api, so no object holds the socket.
+ */
+export const serveSocket = Effect.fn(
+  function* (
+    subscription: Subscription,
+    push: (subscription: Subscription) => Effect.Effect<Push>,
+    changes: Stream.Stream<unknown>,
+  ) {
+    const request = yield* HttpServerRequest;
+    const socket = yield* request.upgrade;
+    const writer = yield* socket.writer;
+    let current = subscription;
+    const send = (message: Json) =>
+      writer.write(JSON.stringify(withCursor(message, current.cursor)));
+    if (subscription.refused !== undefined) {
+      yield* send({
+        _tag: "Exit",
+        requestId: subscription.requestId,
+        exit: subscription.refused,
+      }).pipe(Effect.andThen(writer.write(new Socket.CloseEvent(1000, ""))), Effect.ignore);
+      return HttpServerResponse.empty({ status: 101 });
+    }
+    // Deliver one push; whether the read ended.
+    const deliver = Effect.gen(function* () {
+      const pushed = yield* push(current);
+      current = pushed.subscription;
+      for (const message of pushed.messages) yield* send(message);
+      return pushed.done;
     });
+    let closeCode = 1000;
+    // After a change: a read due to be judged again closes, with its cursor where it was.
+    const onChange = Effect.gen(function* () {
+      if (!mustReauthorize(current, yield* Clock.currentTimeMillis)) return yield* deliver;
+      closeCode = REAUTHORIZE_CLOSE_CODE;
+      return true;
+    });
+    // When the verdict runs out, even with no change: close, so the client is judged again.
+    const { validUntil } = subscription;
+    const expires =
+      validUntil === undefined
+        ? Effect.never
+        : Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            yield* Effect.sleep(Duration.millis(Math.max(0, validUntil - now)));
+            closeCode = REAUTHORIZE_CLOSE_CODE;
+          });
+    const pushing = Effect.gen(function* () {
+      if (yield* deliver) return;
+      yield* changes.pipe(
+        Stream.mapEffect(() => onChange),
+        Stream.takeUntil((done) => done),
+        Stream.runDrain,
+      );
+    });
+    const pushes = Effect.raceFirst(pushing, expires).pipe(
+      Effect.andThen(Effect.suspend(() => writer.write(new Socket.CloseEvent(closeCode, "")))),
+      Effect.catchCause(() =>
+        writer.write(new Socket.CloseEvent(1011, "Domain could not push to this read")),
+      ),
+      Effect.ignore,
+    );
+    // The client closed: stop pushing.
+    const closed = Effect.scoped(
+      Effect.flatMap(socket.reader, ({ pull }) => Effect.forever(pull)),
+    ).pipe(Effect.ignore);
+    yield* Effect.raceFirst(pushes, closed);
+    return HttpServerResponse.empty({ status: 101 });
+  },
+  (
+    effect,
+  ): Effect.Effect<HttpServerResponse.HttpServerResponse, HttpServerError, HttpServerRequest> =>
+    effect.pipe(Effect.scoped),
+);

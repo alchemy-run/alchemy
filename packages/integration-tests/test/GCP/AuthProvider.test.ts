@@ -1,6 +1,7 @@
 import {
   GCP_AUTH_PROVIDER_NAME,
   GcpAuth,
+  gcloudCommand,
   parseGcloudLoginOutput,
   type GcpAuthConfig,
   type GcpResolvedCredentials,
@@ -11,6 +12,7 @@ import { AuthProvidersLive, getAuthProvider, presentEnvironment } from "alchemy/
 import { CredentialsStore } from "alchemy/Auth/Credentials";
 import * as Interaction from "alchemy/Interaction";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -33,6 +35,7 @@ const testLayer = (env: Record<string, string>) =>
     Layer.provideMerge(
       Layer.mergeAll(
         NodeServices.layer,
+        SecureRandom.layerWebCrypto,
         AuthProvidersLive,
         Layer.succeed(CredentialsStore, credentialsStore),
         ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
@@ -66,7 +69,28 @@ const withGcloudConfig = <A, E, R>(
       yield* fs.writeFileString(path.join(dir, "configurations", `config_${name}`), properties);
     }
     return yield* effect.pipe(Effect.provide(testLayer({ CLOUDSDK_CONFIG: dir })));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(NodeServices.layer),
+    Effect.provide(SecureRandom.layerWebCrypto),
+  );
+
+describe("gcloudCommand", { tags: ["unit", "provider:gcp", "local"] }, () => {
+  it("invokes gcloud directly on POSIX platforms", () => {
+    expect(gcloudCommand(["config", "config-helper", "--format=json"], "linux")).toEqual([
+      "gcloud",
+      ["config", "config-helper", "--format=json"],
+    ]);
+    expect(gcloudCommand(["auth", "login"], "darwin")).toEqual(["gcloud", ["auth", "login"]]);
+  });
+
+  it("wraps gcloud with cmd.exe on Windows", () => {
+    expect(gcloudCommand(["config", "config-helper", "--format=json"], "win32")).toEqual([
+      "cmd.exe",
+      ["/d", "/s", "/c", "gcloud", "config", "config-helper", "--format=json"],
+    ]);
+  });
+});
 
 describe("parseGcloudLoginOutput", { tags: ["unit", "provider:gcp", "local"] }, () => {
   it("reads the authorization URL from gcloud's prompt", () => {

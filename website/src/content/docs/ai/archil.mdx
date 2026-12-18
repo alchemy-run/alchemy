@@ -1,0 +1,41 @@
+---
+title: Archil
+description: Run a harness's sandboxes on Archil with AIArchil.Sandboxes, each started from an Archil image, named by its key and paused with its memory and files kept.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+Run a harness's [sandboxes](/ai/sandboxes) on [Archil](/archil). Each sandbox starts from an Archil image, and pausing one keeps its memory and files.
+
+## Install
+
+<PackageManagers add="@alchemy.run/archil" />
+
+`@alchemy.run/archil` is an optional peer of `@alchemy.run/ai`. Add `Archil.providers()` to your Stack and store an Archil API key in your profile, as [Setup](/archil/setup) shows.
+
+## Start sandboxes from an image
+
+`AIArchil.Sandboxes` takes the image every sandbox starts from:
+
+```typescript title="src/Sandbox.ts"
+import * as AIArchil from "@alchemy.run/ai/Archil";
+import * as Archil from "@alchemy.run/archil";
+
+const Base = Archil.Image("Base", {
+  image: "node:22-bookworm",
+});
+
+export const Sandbox = AIArchil.Sandboxes(Base);
+```
+
+The deploy builds the image. See [Images](/archil/compute/images).
+
+## Keys and suspending
+
+Archil names a sandbox by its key. `open` creates the sandbox, or returns the one with that name. `suspend` pauses a running sandbox, keeping its memory and files.
+
+Archil also pauses a sandbox on its own when it has gone 30 minutes without a connection, and resumes it on the next command, so a sandbox nobody suspended doesn't keep running. See [Sandboxes](/archil/compute/sandboxes).
+
+## The image
+
+The image needs the commands Pi installs its daemon with and OpenCode's coding tools run. `node:22-bookworm` has them all. See [What the image needs](/ai/sandboxes#what-the-image-needs).

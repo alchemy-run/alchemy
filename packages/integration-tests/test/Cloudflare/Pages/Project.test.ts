@@ -8,6 +8,7 @@ import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -16,17 +17,17 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // Deterministic per-test project names (never derived from Date.now() or
 // randomness). Project names form globally-unique *.pages.dev subdomains,
 // so they carry an alchemy-e3 prefix to avoid collisions.
-const NAME_UPDATE = "alchemy-e3-pages-update";
-const NAME_REPLACE_A = "alchemy-e3-pages-replace-a";
-const NAME_REPLACE_B = "alchemy-e3-pages-replace-b";
-const NAME_LIST = "alchemy-e3-pages-list";
+const NAME_UPDATE = testName("alchemy-e3-pages-update");
+const NAME_REPLACE_A = testName("alchemy-e3-pages-replace-a");
+const NAME_REPLACE_B = testName("alchemy-e3-pages-replace-b");
+const NAME_LIST = testName("alchemy-e3-pages-list");
 
 // The scoped API token the test harness mints propagates eventually-
 // consistently across Cloudflare's edge — ride out 403 blips (`Forbidden`,
 // declared in the distilled error union) on the test's own out-of-band
 // verification calls.
 const getProject = (accountId: string, projectName: string) =>
-  pages.getProject({ accountId, projectName }).pipe(
+  pages.getPage({ accountId, projectName }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -49,7 +50,7 @@ const expectGone = (accountId: string, projectName: string) =>
 // Purge leftovers from interrupted runs so deterministically-named tests
 // start from a clean slate.
 const purgeProject = (accountId: string, projectName: string) =>
-  pages.deleteProject({ accountId, projectName }).pipe(
+  pages.deletePage({ accountId, projectName }).pipe(
     Effect.catchTag("ProjectNotFound", () => Effect.void),
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
@@ -254,5 +255,18 @@ test.provider(
 
       yield* expectGone(accountId, NAME_REPLACE_B);
     }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:pages", "live"] },
+);
+
+test.provider(
+  "declared without props, it deploys and destroys",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      // Every prop is optional, so the declaration needs no props object.
+      const deployed = yield* stack.deploy(Cloudflare.Pages.Project("NoProps"));
+      expect(deployed.projectId).toBeTruthy();
+      yield* stack.destroy();
+    }),
   { tags: ["provider:cloudflare", "provider:cloudflare:pages", "live"] },
 );

@@ -9,12 +9,13 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { readFraudDetectorTags, syncFraudDetectorTags } from "./internal.ts";
+import { readFraudDetectorTags, snakeName, syncFraudDetectorTags } from "./internal.ts";
 
 export interface ListProps {
   /**
-   * Name of the list. If omitted, a unique lowercase name is generated from
-   * the app, stage, and logical ID. Changing the name replaces the list.
+   * Name of the list: lowercase letters, digits and underscores. If omitted,
+   * a unique name is generated from the app, stage, and logical ID. Changing
+   * the name replaces the list.
    */
   name?: string;
   /**
@@ -35,7 +36,7 @@ export interface ListProps {
    *
    * @default []
    */
-  elements?: string[];
+  elements?: Redacted.Redacted<string>[];
   /**
    * User-defined tags for the list.
    */
@@ -52,8 +53,18 @@ export interface List extends Resource<
     arn: string;
   },
   never,
-  Providers
+  Providers,
+  ListLookup
 > {}
+
+/**
+ * Props for {@link List.lookup}: find a list this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface ListLookup {
+  /** The name of the existing list. */
+  name: string;
+}
 
 /**
  * An Amazon Fraud Detector list — a set of input values for a variable (an
@@ -66,7 +77,7 @@ export interface List extends Resource<
  * const blockedIps = yield* FraudDetector.List("BlockedIps", {
  *   variableType: "IP_ADDRESS",
  *   description: "known-fraud source addresses",
- *   elements: ["203.0.113.7", "198.51.100.9"],
+ *   elements: [Redacted.make("203.0.113.7"), Redacted.make("198.51.100.9")],
  * });
  * ```
  *
@@ -78,7 +89,7 @@ export interface List extends Resource<
  * const getListElements = yield* FraudDetector.GetListElements(blockedIps);
  *
  * // runtime
- * yield* updateList({ elements: ["192.0.2.44"], updateMode: "APPEND" });
+ * yield* updateList({ elements: [Redacted.make("192.0.2.44")], updateMode: "APPEND" });
  * const { elements } = yield* getListElements({});
  * // on the Function effect:
  * // .pipe(Effect.provide(Layer.mergeAll(
@@ -87,20 +98,31 @@ export interface List extends Resource<
  * // )))
  * ```
  *
+ * ### Looking up an existing list
+ * `List.lookup` references a list Alchemy doesn't manage (created in the
+ * console or by another stack), found by `name`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing list
+ * ```typescript
+ * const existing = AWS.FraudDetector.List.lookup({ name: "my-list" });
+ * ```
+ *
  * @resource
  */
 export const List = Resource<List>("AWS.FraudDetector.List");
-
-/** Coerce a distilled sensitive element (`string | Redacted<string>`) to a plain string. */
-const toElement = (e: string | Redacted.Redacted<string>): string =>
-  typeof e === "string" ? e : Redacted.value(e);
 
 export const ListProvider = () =>
   Provider.effect(
     List,
     Effect.gen(function* () {
       const createName = Effect.fn(function* (id: string, props: ListProps) {
-        return props.name ?? (yield* createPhysicalName({ id, maxLength: 64, lowercase: true }));
+        return (
+          props.name ??
+          snakeName(
+            yield* createPhysicalName({ id, maxLength: 64, lowercase: true, delimiter: "_" }),
+          )
+        );
       });
 
       /** Look a list's metadata up by name; typed not-found → undefined. */
@@ -111,10 +133,12 @@ export const ListProvider = () =>
         return response?.lists?.find((list) => list.name === name);
       });
 
-      /** Read the full (paginated) element set of a list. */
+      /** Read the full (paginated) element set of a list, as plain values to compare as a set. */
       const getElements = Effect.fn(function* (name: string) {
         const pages = yield* frauddetector.getListElements.pages({ name }).pipe(Stream.runCollect);
-        return Array.from(pages).flatMap((page) => (page.elements ?? []).map(toElement));
+        return Array.from(pages).flatMap((page) =>
+          (page.elements ?? []).map((e) => Redacted.value(e)),
+        );
       });
 
       const toAttrs = (list: frauddetector.AllowDenyList) => ({
@@ -137,6 +161,13 @@ export const ListProvider = () =>
           ) {
             return { action: "replace" } as const;
           }
+        }),
+
+        lookup: Effect.fn(function* ({ name }) {
+          const list = yield* get(name);
+          if (list === undefined) return undefined;
+          const attrs = toAttrs(list);
+          return attrs;
         }),
 
         read: Effect.fn(function* ({ id, olds, output }) {
@@ -174,7 +205,7 @@ export const ListProvider = () =>
             // Sync — diff each mutable aspect against OBSERVED state and send
             // only the delta.
             const observedElements = yield* getElements(name);
-            const desiredSet = new Set(desiredElements);
+            const desiredSet = new Set(desiredElements.map((e) => Redacted.value(e)));
             const observedSet = new Set(observedElements);
             const elementsChanged =
               desiredSet.size !== observedSet.size ||
@@ -189,7 +220,12 @@ export const ListProvider = () =>
             if (elementsChanged || descriptionChanged || variableTypeIntroduced) {
               yield* frauddetector.updateList({
                 name,
-                ...(elementsChanged ? { elements: desiredElements, updateMode: "REPLACE" } : {}),
+                ...(elementsChanged
+                  ? {
+                      elements: desiredElements,
+                      updateMode: "REPLACE",
+                    }
+                  : {}),
                 ...(descriptionChanged ? { description: news.description } : {}),
                 ...(variableTypeIntroduced ? { variableType: news.variableType } : {}),
               });

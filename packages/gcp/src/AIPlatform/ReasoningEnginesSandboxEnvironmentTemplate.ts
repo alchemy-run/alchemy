@@ -41,7 +41,7 @@ export type ReasoningEnginesSandboxEnvironmentTemplateProps = {
   reasoningEngine: string;
   /**
    * Vertex AI location. Used when `reasoningEngine` is a bare id.
-   * Immutable. @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * Immutable. @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -303,13 +303,13 @@ export const ReasoningEnginesSandboxEnvironmentTemplateProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsReasoningEnginesSandboxEnvironmentTemplates({
-            parent,
-            body: compact({
+            ...compact({
               displayName,
               defaultContainerEnvironment: news.defaultContainerEnvironment,
               customContainerEnvironment: news.customContainerEnvironment,
               egressControlConfig: news.egressControlConfig,
             }),
+            parent,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         const done =

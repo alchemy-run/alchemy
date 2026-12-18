@@ -1,5 +1,5 @@
 import * as cci from "@distilled.cloud/gcp/contactcenterinsights_v1";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -201,7 +201,7 @@ export const ConversationsFeedbackLabelProvider = () =>
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ id, olds, output }) {
+    read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const feedbackLabelId = yield* toResourceId(
         id,
@@ -214,7 +214,9 @@ export const ConversationsFeedbackLabelProvider = () =>
       const existing = yield* getByName(name);
       if (existing === undefined) return undefined;
       const attrs = toAttrs(existing, env.project);
-      return (yield* ownedByAlchemy(id, existing.label)) ? attrs : Unowned(attrs);
+      return (yield* ownedByAlchemy(id, existing.label))
+        ? attrs
+        : unownedUnlessPrevious(attrs, previous, "name");
     }),
 
     list: () =>
@@ -239,13 +241,11 @@ export const ConversationsFeedbackLabelProvider = () =>
       if (current === undefined) {
         const created = yield* cci
           .createProjectsLocationsConversationsFeedbackLabels({
+            label,
+            labeledResource: news.labeledResource,
+            qaAnswerLabel: news.qaAnswerLabel,
             parent: news.parent,
             feedbackLabelId,
-            body: {
-              label,
-              labeledResource: news.labeledResource,
-              qaAnswerLabel: news.qaAnswerLabel,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -261,6 +261,9 @@ export const ConversationsFeedbackLabelProvider = () =>
 
       if (labelChanged || resourceChanged || qaChanged) {
         current = yield* cci.patchProjectsLocationsConversationsFeedbackLabels({
+          label,
+          labeledResource: news.labeledResource,
+          qaAnswerLabel: news.qaAnswerLabel,
           name: current.name ?? name,
           updateMask: [
             labelChanged ? "label" : undefined,
@@ -269,12 +272,6 @@ export const ConversationsFeedbackLabelProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: {
-            name: current.name ?? name,
-            label,
-            labeledResource: news.labeledResource,
-            qaAnswerLabel: news.qaAnswerLabel,
-          },
         });
       }
 

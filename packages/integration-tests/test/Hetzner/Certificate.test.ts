@@ -6,15 +6,16 @@ import * as actions from "@distilled.cloud/hetzner/actions";
 import * as certificates from "@distilled.cloud/hetzner/certificates";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "./lookup.ts";
 
 const { test } = Test.make({ providers: Hetzner.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
-const hasHetznerCreds = !!process.env.HCLOUD_TOKEN;
 const managedEnabled = !!process.env.HCLOUD_TEST_MANAGED_CERT;
 const managedDomain = process.env.HCLOUD_TEST_MANAGED_CERT_DOMAIN;
 
@@ -142,7 +143,7 @@ const waitUntilGone = (id: number) =>
     }),
   );
 
-test.provider.skipIf(!hasHetznerCreds)(
+test.provider(
   "create, update, and delete an uploaded certificate",
   (stack) =>
     Effect.gen(function* () {
@@ -152,11 +153,12 @@ test.provider.skipIf(!hasHetznerCreds)(
         Effect.gen(function* () {
           return yield* Hetzner.Certificate("UploadedCert", {
             certificate: CERT_1,
-            privateKey: KEY_1,
+            privateKey: Redacted.make(KEY_1),
             labels: { env: "test" },
           });
         }),
       );
+      yield* expectFound(Hetzner.Certificate.lookup({ name: created.name }), created);
 
       expect(created.id).toEqual(expect.any(Number));
       expect(created.name).toEqual(expect.any(String));
@@ -178,7 +180,7 @@ test.provider.skipIf(!hasHetznerCreds)(
           return yield* Hetzner.Certificate("UploadedCert", {
             name: `${created.name.slice(0, 55)}-renamed`,
             certificate: CERT_1,
-            privateKey: KEY_1,
+            privateKey: Redacted.make(KEY_1),
             labels: { env: "prod", role: "edge" },
           });
         }),
@@ -205,7 +207,7 @@ test.provider.skipIf(!hasHetznerCreds)(
   },
 );
 
-test.provider.skipIf(!hasHetznerCreds)(
+test.provider(
   "replace when the uploaded PEM changes",
   (stack) =>
     Effect.gen(function* () {
@@ -215,7 +217,7 @@ test.provider.skipIf(!hasHetznerCreds)(
         Effect.gen(function* () {
           return yield* Hetzner.Certificate("ReplaceCert", {
             certificate: CERT_1,
-            privateKey: KEY_1,
+            privateKey: Redacted.make(KEY_1),
           });
         }),
       );
@@ -228,7 +230,7 @@ test.provider.skipIf(!hasHetznerCreds)(
           return yield* Hetzner.Certificate("ReplaceCert", {
             name: created.name,
             certificate: CERT_2,
-            privateKey: KEY_2,
+            privateKey: Redacted.make(KEY_2),
           });
         }),
       );
@@ -255,7 +257,7 @@ test.provider.skipIf(!hasHetznerCreds)(
   },
 );
 
-test.provider.skipIf(!hasHetznerCreds)(
+test.provider(
   "list enumerates the deployed certificate",
   (stack) =>
     Effect.gen(function* () {
@@ -263,7 +265,10 @@ test.provider.skipIf(!hasHetznerCreds)(
 
       const deployed = yield* stack.deploy(
         Effect.gen(function* () {
-          return yield* Hetzner.Certificate("ListCert", { certificate: CERT_1, privateKey: KEY_1 });
+          return yield* Hetzner.Certificate("ListCert", {
+            certificate: CERT_1,
+            privateKey: Redacted.make(KEY_1),
+          });
         }),
       );
 
@@ -289,7 +294,7 @@ test.provider.skipIf(!hasHetznerCreds)(
 const MANAGED_PROBE_NAME = "alchemy-test-managed-probe";
 const MANAGED_PROBE_DOMAIN = "alchemy-unmanaged-probe.example.com";
 
-test.provider.skipIf(!hasHetznerCreds || managedEnabled)(
+test.provider.skipIf(managedEnabled)(
   "managed issuance is rejected when the domain is not in Hetzner DNS",
   (stack) =>
     Effect.gen(function* () {
@@ -340,7 +345,7 @@ test.provider.skipIf(!hasHetznerCreds || managedEnabled)(
   },
 );
 
-test.provider.skipIf(!hasHetznerCreds || !managedEnabled || !managedDomain)(
+test.provider.skipIf(!managedEnabled || !managedDomain)(
   "create, update, and delete a managed certificate",
   (stack) =>
     Effect.gen(function* () {

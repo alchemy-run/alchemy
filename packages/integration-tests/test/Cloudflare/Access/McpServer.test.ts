@@ -2,6 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as mcp from "@distilled.cloud/cloudflare/unstable/mcp";
 import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
@@ -14,6 +15,7 @@ import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -22,13 +24,13 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // Deterministic identifiers — the server id is the API identity, so reruns
 // converge on the same server instead of leaking. The cases run concurrently,
 // so each MUST use a distinct server id.
-const SERVER_ID = "alchemy-test-mcp-server";
-const RECREATE_SERVER_ID = "alchemy-test-mcp-server-recreate";
-const REPLACE_SERVER_ID = "alchemy-test-mcp-server-replace";
-const REPLACE_SERVER_ID_V2 = "alchemy-test-mcp-replaced";
-const SYNC_SERVER_ID = "alchemy-test-mcp-server-sync";
-const DEFERRED_SYNC_SERVER_ID = "alchemy-test-mcp-deferred-sync";
-const TOKEN_SERVER_ID = "alchemy-test-mcp-service-token";
+const SERVER_ID = testName("alc-mcp-server");
+const RECREATE_SERVER_ID = testName("alc-mcp-recreate");
+const REPLACE_SERVER_ID = testName("alc-mcp-replace");
+const REPLACE_SERVER_ID_V2 = testName("alc-mcp-replaced");
+const SYNC_SERVER_ID = testName("alc-mcp-sync");
+const DEFERRED_SYNC_SERVER_ID = testName("alc-mcp-deferred-sync");
+const TOKEN_SERVER_ID = testName("alc-mcp-service-token");
 
 // Placeholder upstreams on the standing test zone. These cases opt out of
 // Alchemy's explicit capability sync; Cloudflare may still discover in the background.
@@ -175,8 +177,8 @@ test.provider(
 
 // Read a server out-of-band, mapping "gone" to undefined.
 const getLiveServer = (accountId: string, id: string) =>
-  zeroTrust
-    .readAccessAiControlMcpServer({ accountId, id })
+  mcp
+    .readServer({ accountId, id })
     .pipe(Effect.catchTag("McpServerNotFound", () => Effect.succeed(undefined)));
 
 test.provider(
@@ -185,8 +187,8 @@ test.provider(
     Effect.gen(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
       yield* stack.destroy();
-      const error = yield* zeroTrust
-        .readAccessAiControlMcpServer({
+      const error = yield* mcp
+        .readServer({
           accountId,
           id: "alchemy-test-mcp-server-id-is-too-long",
         })
@@ -251,7 +253,7 @@ test.provider(
         Effect.gen(function* () {
           return yield* Cloudflare.Access.McpServer("Upstream", {
             serverId: SERVER_ID,
-            name: "Alchemy MCP Server",
+            name: testName("Alchemy MCP Server"),
             hostname: HOSTNAME,
             authType: "bearer",
             authCredentials: Redacted.make("alchemy-test-token-v2"),
@@ -266,7 +268,7 @@ test.provider(
         }),
       );
       expect(updated.serverId).toEqual(SERVER_ID);
-      expect(updated.name).toEqual("Alchemy MCP Server");
+      expect(updated.name).toEqual(testName("Alchemy MCP Server"));
       expect(updated.description).toEqual("alchemy mcp server v2");
       expect(updated.secureWebGateway).toEqual(true);
       expect(updated.updatedTools).toHaveLength(2);
@@ -274,7 +276,7 @@ test.provider(
       expect(updated.updatedTools.find((tool) => tool.name === "fetch")?.alias).toEqual("get_page");
 
       const liveUpdated = yield* getLiveServer(accountId, SERVER_ID);
-      expect(liveUpdated?.name).toEqual("Alchemy MCP Server");
+      expect(liveUpdated?.name).toEqual(testName("Alchemy MCP Server"));
       expect(liveUpdated?.secureWebGateway).toEqual(true);
 
       // No-op redeploy keeps the same server without drift.
@@ -282,7 +284,7 @@ test.provider(
         Effect.gen(function* () {
           return yield* Cloudflare.Access.McpServer("Upstream", {
             serverId: SERVER_ID,
-            name: "Alchemy MCP Server",
+            name: testName("Alchemy MCP Server"),
             hostname: HOSTNAME,
             authType: "bearer",
             authCredentials: Redacted.make("alchemy-test-token-v2"),
@@ -519,8 +521,8 @@ test.provider(
     Effect.gen(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
       yield* stack.destroy();
-      const serverId = "alchemy-test-mcp-adoption";
-      const external = yield* zeroTrust.createAccessAiControlMcpServer({
+      const serverId = testName("alchemy-test-mcp-adoption");
+      const external = yield* mcp.createServer({
         accountId,
         id: serverId,
         hostname: HOSTNAME,
@@ -532,7 +534,7 @@ test.provider(
           serverId,
           hostname: HOSTNAME,
           authType: "unauthenticated",
-          name: "Adopted MCP server",
+          name: testName("Adopted MCP server"),
           sync: false,
         });
       yield* Effect.gen(function* () {
@@ -553,14 +555,16 @@ test.provider(
         const adopted = yield* stack.deploy(resource().pipe(adopt(true)));
         expect(adopted.serverId).toEqual(external.id);
         expect(adopted.createdAt).toEqual(external.createdAt);
-        expect((yield* getLiveServer(accountId, serverId))?.name).toEqual("Adopted MCP server");
+        expect((yield* getLiveServer(accountId, serverId))?.name).toEqual(
+          testName("Adopted MCP server"),
+        );
         yield* stack.destroy();
         expect(yield* getLiveServer(accountId, serverId)).toBeUndefined();
       }).pipe(
         Effect.ensuring(
           // This test creates its fixture outside the stack. Reclaim that
           // exact fixture even if the adoption assertion fails.
-          zeroTrust.deleteAccessAiControlMcpServer({ accountId, id: serverId }).pipe(
+          mcp.deleteServer({ accountId, id: serverId }).pipe(
             Effect.catchTag("McpServerNotFound", () => Effect.void),
             Effect.orDie,
           ),
@@ -664,7 +668,7 @@ test.provider(
           sync: false,
         });
       const initial = yield* stack.deploy(resource("Before deletion"));
-      yield* zeroTrust.deleteAccessAiControlMcpServer({
+      yield* mcp.deleteServer({
         accountId,
         id: initial.serverId,
       });
@@ -720,10 +724,10 @@ test.provider(
       const ready =
         initial.status === "ready"
           ? initial
-          : yield* zeroTrust.syncAccessAiControlMcpServer({ accountId, id: initial.serverId }).pipe(
+          : yield* mcp.syncServer({ accountId, id: initial.serverId }).pipe(
               Effect.catchTag("McpServerSyncFailure", () => Effect.void),
               Effect.andThen(
-                zeroTrust.readAccessAiControlMcpServer({
+                mcp.readServer({
                   accountId,
                   id: initial.serverId,
                 }),
@@ -738,13 +742,13 @@ test.provider(
       expect(ready.status).toEqual("ready");
       expect(ready.tools.map((tool) => tool.name)).toContain("authenticated_v1");
       // A rejected upstream credential must retain the complete failure body.
-      yield* zeroTrust.updateAccessAiControlMcpServer({
+      yield* mcp.updateServer({
         accountId,
         id: initial.serverId,
-        authCredentials: "invalid-credential",
+        authCredentials: Redacted.make("invalid-credential"),
       });
-      const failure = yield* zeroTrust
-        .syncAccessAiControlMcpServer({
+      const failure = yield* mcp
+        .syncServer({
           accountId,
           id: initial.serverId,
         })

@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import * as SecretsStore from "@distilled.cloud/cloudflare/secrets-store";
+import * as SecretsStore from "@distilled.cloud/cloudflare/unstable/secrets_store";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import { AuthError } from "alchemy/Auth/AuthProvider";
 import { CredentialsStore } from "alchemy/Auth/Credentials";
@@ -31,6 +31,7 @@ import * as Access from "../Access.ts";
 import * as CloudflareEnvironment from "../CloudflareEnvironment.ts";
 import { EdgeSessionError, createEdgeSession } from "../EdgeSession.ts";
 import * as Cloudflare from "../Providers.ts";
+import type { WorkerObservability } from "../Workers/Worker.ts";
 import { STATE_STORE_SCRIPT_NAME, STATE_STORE_VERSION } from "./Api.ts";
 import {
   deleteStoreCredentials,
@@ -66,58 +67,50 @@ export type CloudflareStateOptions = {
    * attaches it to the store's Worker as a custom domain.
    */
   readonly domain?: string;
-} & (
-  | {
-      /**
-       * A store other than the account's default `alchemy-state-store`, by
-       * logical name: its Worker is `alchemy-state-store-<name>`.
-       */
-      readonly name?: string;
-      readonly workerName?: never;
-    }
-  | {
-      /**
-       * The store's full Worker name, instead of deriving it from `name`:
-       * 1-63 lowercase letters, digits, `-` and `_`, starting with a letter or
-       * digit. Its secrets are named after it, e.g. `acme-state` keeps its
-       * token in `AlchemyStateStoreToken_acme_state`.
-       */
-      readonly workerName: string;
-      readonly name?: never;
-    }
-);
-
-/** The state-store Worker of a store: the default's, or `alchemy-state-store-<name>`. */
-export const stateStoreScriptName = (name: string | undefined) =>
-  name === undefined ? STATE_STORE_SCRIPT_NAME : `${STATE_STORE_SCRIPT_NAME}-${name}`;
+  /**
+   * The store's Worker name, for a store other than the account's default
+   * `alchemy-state-store`: 1-54 lowercase letters, digits, `-` and `_`,
+   * starting with a letter or digit. Its secrets are named after it, e.g.
+   * `acme-state` keeps its token in `AlchemyStateStoreToken_acme_state`.
+   * @default "alchemy-state-store"
+   */
+  readonly workerName?: string;
+  /**
+   * The store Worker's observability settings.
+   * @default { enabled: true, logs: { enabled: true, invocationLogs: true } }
+   */
+  readonly observability?: WorkerObservability;
+};
 
 export const state = (options: CloudflareStateOptions = {}) =>
   Layer.effect(
     State,
     Effect.gen(function* () {
       const isCI = yield* CI;
-      const { name, domain } = options;
-      const scriptName = options.workerName ?? stateStoreScriptName(name);
+      const { workerName, domain, observability } = options;
+      const scriptName = workerName ?? STATE_STORE_SCRIPT_NAME;
       const profileName = yield* currentProfileName;
       const credStore = yield* CredentialsStore;
       const context = yield* Effect.context<Effect.Services<typeof init>>();
       const store: Provisioning.StoreRef = {
         backend: "cloudflare",
-        name,
+        flags: { name: workerName, domain },
         label: `Cloudflare State Store '${scriptName}'`,
-        configured:
-          options.workerName !== undefined ||
-          options.accountId !== undefined ||
-          domain !== undefined,
+        configured: options.accountId !== undefined,
       };
 
       const init = Effect.gen(function* () {
-        if (name !== undefined) yield* Provisioning.storeName(name);
         yield* validateStateStoreWorkerName(scriptName);
         const accountId = yield* resolveAccountId(options.accountId);
         const deployMissing = Provisioning.deployMissing(
           store,
-          bootstrap({ workerName: scriptName, profile: profileName, accountId, domain }),
+          bootstrap({
+            workerName: scriptName,
+            profile: profileName,
+            accountId,
+            domain,
+            observability,
+          }),
         );
 
         const ensureLatest = ({ url, authToken }: { url: string; authToken: string }) =>
@@ -142,6 +135,7 @@ export const state = (options: CloudflareStateOptions = {}) =>
                   accountId,
                   scriptName,
                   domain,
+                  observability,
                   profileName,
                   isCI,
                   force: false,
@@ -151,12 +145,33 @@ export const state = (options: CloudflareStateOptions = {}) =>
             return yield* Provisioning.upgradeOutdated({ ...store, observed, expected }, upgrade);
           });
 
+        // Whether the cached credentials are accepted at their URL. Renaming
+        // the account's workers.dev subdomain leaves the cached URL on a host
+        // that no longer resolves, so a first failed attempt checks where the
+        // store serves now before spending the retry budget on the old host.
+        const authorized = (credentials: HttpStateStoreCredentials) =>
+          checkCloudflareStateStoreAuth(credentials, { retry: false }).pipe(
+            Effect.catchIf(
+              (error): error is Exclude<typeof error, Access.AccessError> =>
+                error._tag !== "AccessError",
+              () =>
+                Effect.gen(function* () {
+                  const current = yield* stateStoreUrl({ accountId, scriptName, domain }).pipe(
+                    Effect.catchTag("SubdomainNotFound", () => Effect.undefined),
+                  );
+                  // A moved store needs its credentials minted again.
+                  if (current !== undefined && current !== credentials.url) return false;
+                  return yield* checkCloudflareStateStoreAuth(credentials);
+                }),
+            ),
+          );
+
         const ensureAccess = (credentials: HttpStateStoreCredentials) =>
           Effect.gen(function* () {
-            if (yield* checkHttpStateStoreAuth(credentials)) {
+            if (yield* authorized(credentials)) {
               return yield* makeCloudflareStateStore(credentials);
             }
-            // our token is wrong, force a refresh
+            // our token is wrong, or the store moved: force a refresh
             const refreshed = yield* loginWithCloudflare(
               profileName,
               true,
@@ -164,7 +179,7 @@ export const state = (options: CloudflareStateOptions = {}) =>
               accountId,
               domain,
             );
-            if (!(yield* checkHttpStateStoreAuth(refreshed))) {
+            if (!(yield* checkCloudflareStateStoreAuth(refreshed))) {
               return yield* new StateStoreError({
                 message: `${store.label} authentication failed, after refreshing credentials.`,
               });
@@ -223,6 +238,8 @@ export interface BootstrapOptions {
   accountId?: string;
   /** A hostname to serve the store on, attached as a custom domain. */
   domain?: string;
+  /** The store Worker's observability settings. See {@link CloudflareStateOptions.observability}. */
+  observability?: WorkerObservability;
   /** @default false */
   force?: boolean;
   /** @default "default" */
@@ -290,9 +307,15 @@ export const bootstrap = (options: BootstrapOptions = {}) =>
         {
           label: `${serving ? "Updating" : "Deploying"} Cloudflare State Store '${scriptName}'`,
         },
-        deployStateStore({ accountId, scriptName, domain, profileName, isCI, force }).pipe(
-          Effect.flatMap(makeCloudflareStateStore),
-        ),
+        deployStateStore({
+          accountId,
+          scriptName,
+          domain,
+          observability: options.observability,
+          profileName,
+          isCI,
+          force,
+        }).pipe(Effect.flatMap(makeCloudflareStateStore)),
       );
     }).pipe(
       Effect.withSpan("state_store.bootstrap", {
@@ -349,7 +372,7 @@ export const teardownStateStore = (options: TeardownOptions = {}) =>
 
     // 1. Delete the state-store Worker.
     yield* Interaction.info(`Deleting state store worker '${scriptName}'...`);
-    yield* workers.deleteScript({ accountId, scriptName, force: true }).pipe(
+    yield* workers.deleteLegacyScript({ accountId, scriptName, force: true }).pipe(
       Effect.asVoid,
       Effect.catchTag("WorkerNotFound", () =>
         interaction.output.info(`  Worker '${scriptName}' not found (already gone).`),
@@ -378,17 +401,15 @@ export const teardownStateStore = (options: TeardownOptions = {}) =>
       Effect.catchTag("InvalidAccountId", () => Effect.succeed([])),
     );
     for (const store of stores) {
-      const secrets = yield* SecretsStore.listStoreSecrets
-        .items({ accountId, storeId: store.id })
-        .pipe(
-          Stream.runCollect,
-          Effect.map((chunk) => Array.from(chunk)),
-          Effect.catchTag(["StoreNotFound", "InvalidAccountId"], () => Effect.succeed([])),
-        );
+      const secrets = yield* SecretsStore.listSecrets.items({ accountId, storeId: store.id }).pipe(
+        Stream.runCollect,
+        Effect.map((chunk) => Array.from(chunk)),
+        Effect.catchTag(["StoreNotFound", "InvalidAccountId"], () => Effect.succeed([])),
+      );
       const ours = secrets.filter((s) => ourSecretNames.has(s.name));
       for (const secret of ours) {
         yield* Interaction.info(`Deleting secret '${secret.name}'...`);
-        yield* SecretsStore.deleteStoreSecret({
+        yield* SecretsStore.deleteSecret({
           accountId,
           storeId: store.id,
           secretId: secret.id,
@@ -442,6 +463,7 @@ const deployStateStore = ({
   accountId,
   scriptName,
   domain,
+  observability,
   profileName,
   isCI,
   force,
@@ -449,6 +471,7 @@ const deployStateStore = ({
   accountId: string;
   scriptName: string;
   domain: string | undefined;
+  observability: WorkerObservability | undefined;
   profileName: string;
   isCI: boolean;
   /** Approves replacing a lost encryption key without asking. */
@@ -467,11 +490,19 @@ const deployStateStore = ({
           `terminal and confirm, or pass --force with --backend.`,
       });
     }
-    const { url, authToken } = yield* deployStateStoreWorker({ accountId, scriptName, domain });
+    const { url, authToken } = yield* deployStateStoreWorker({
+      accountId,
+      scriptName,
+      domain,
+      observability,
+    });
     // Cloudflare's worker upload is eventually consistent: the edge can keep
     // serving the previous version for several seconds. Wait until `/version`
     // reports the version this CLI was built against before using it.
-    yield* waitForStateStoreVersion(url, scriptName, accountId);
+    // Resolve Access headers once for the whole wait: without a service token,
+    // each resolution runs `cloudflared access login`.
+    const transformClient = yield* accessTransform(url);
+    yield* waitForStateStoreVersion(url, scriptName, accountId, transformClient);
     const credentials =
       authToken === undefined
         ? yield* loginWithCloudflare(profileName, true, scriptName, accountId, domain)
@@ -685,7 +716,7 @@ export const loginWithCloudflare = Effect.fn("state_store.login", {
 );
 
 const isStateStoreAvailable = (accountId: string, scriptName: string) =>
-  workers.getScriptSetting({ accountId, scriptName }).pipe(
+  workers.getLegacyScriptSettings({ accountId, scriptName }).pipe(
     Effect.map((setting) => setting !== undefined),
     Effect.catchTags({
       WorkerNotFound: () => Effect.succeed(false),
@@ -738,7 +769,8 @@ const observeServedVersion = (accountId: string, scriptName: string, domain?: st
         Effect.catchTag("SubdomainNotFound", () => Effect.undefined),
       );
       if (url === undefined) return undefined;
-      return (yield* checkStateStoreVersion(url, scriptName, accountId)).observed;
+      const transformClient = yield* accessTransform(url);
+      return (yield* checkStateStoreVersion(url, scriptName, accountId, transformClient)).observed;
     }).pipe(Effect.mapError(existenceUnknown(scriptName)));
     return yield* refuseNewerStore(scriptName, observed);
   });
@@ -771,6 +803,25 @@ const existenceUnknown =
       cause,
     });
 
+type RequestTransform = (
+  request: HttpClientRequest.HttpClientRequest,
+) => HttpClientRequest.HttpClientRequest;
+
+/** Attaches the Cloudflare Access headers the store's host requires, if any. */
+const accessTransform = Effect.fn(function* (url: string) {
+  const access = yield* Access.Access;
+  const accessHeaders = yield* access.getAccessHeaders(new URL(url).host);
+  return HttpClientRequest.setHeaders(accessHeaders);
+});
+
+const checkCloudflareStateStoreAuth = Effect.fn(function* (
+  credentials: HttpStateStoreCredentials,
+  options?: { readonly retry?: boolean },
+) {
+  const transformClient = yield* accessTransform(credentials.url);
+  return yield* checkHttpStateStoreAuth(credentials, { ...options, transformClient });
+});
+
 const makeCloudflareStateStore = Effect.fn(function* ({
   url,
   authToken,
@@ -778,12 +829,11 @@ const makeCloudflareStateStore = Effect.fn(function* ({
   url: string;
   authToken: string;
 }) {
-  const access = yield* Access.Access;
-  const accessHeaders = yield* access.getAccessHeaders(new URL(url).host);
+  const transformClient = yield* accessTransform(url);
   return yield* makeHttpStateStore({
     url,
     authToken,
-    transformClient: HttpClientRequest.setHeaders(accessHeaders),
+    transformClient,
     id: "cloudflare-http",
   });
 });
@@ -797,13 +847,19 @@ export class StateStoreVersionNotReady extends Data.TaggedError("StateStoreVersi
   }
 }
 
-const waitForStateStoreVersion = (url: string, scriptName: string, accountId: string) =>
+const waitForStateStoreVersion = (
+  url: string,
+  scriptName: string,
+  accountId: string,
+  transformClient: RequestTransform,
+) =>
   Effect.gen(function* () {
     // Right after a deploy the store may not answer yet: keep polling.
     const { matches, expected, observed } = yield* checkStateStoreVersion(
       url,
       scriptName,
       accountId,
+      transformClient,
     ).pipe(Effect.orElseSucceed(() => unknownVersion));
     if (!matches) {
       return yield* new StateStoreVersionNotReady({ expected, observed });
@@ -840,8 +896,16 @@ const waitForStateStoreVersion = (url: string, scriptName: string, accountId: st
 
 const checkStateStoreVersion = Effect.fn("state_store.check_version", {
   attributes: { "alchemy.state_store.op": "check_version" },
-})(function* (url: string, scriptName: string, accountId: string) {
-  const client = yield* HttpApiClient.make(StateApi, { baseUrl: url });
+})(function* (
+  url: string,
+  scriptName: string,
+  accountId: string,
+  transformClient: RequestTransform,
+) {
+  const client = yield* HttpApiClient.make(StateApi, {
+    baseUrl: url,
+    transformClient: HttpClient.mapRequest(transformClient),
+  });
   const isAvailable = yield* Effect.cached(isStateStoreAvailable(accountId, scriptName));
   // The /version route may 404 transiently after a fresh deploy
   // while Cloudflare propagates the new script to the edge, and may

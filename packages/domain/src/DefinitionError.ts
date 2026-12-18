@@ -21,9 +21,9 @@ export class DuplicateName extends Data.TaggedError("DuplicateName")<{
   }
 }
 
-/** The Domain lists the same aggregate, policy or projection twice. */
+/** The Domain lists the same aggregate, policy, projection or query twice. */
 export class DuplicateDefinition extends Data.TaggedError("DuplicateDefinition")<{
-  readonly kind: "aggregate" | "policy" | "projection";
+  readonly kind: "aggregate" | "policy" | "projection" | "query" | "rewrite" | "compaction";
   readonly entity: string;
 }> {
   override get message() {
@@ -141,6 +141,27 @@ export class WriterKeyMismatch extends Data.TaggedError("WriterKeyMismatch")<{
   }
 }
 
+/** A schema in a state, command, event, reply or rejection has no JSON form. */
+export class NoJsonForm extends Data.TaggedError("NoJsonForm")<{
+  /** Where the schema is, such as `Order.state.placedAt`. */
+  readonly path: string;
+}> {
+  override get message() {
+    return `${this.path} has no JSON form: use a Schema with one, or annotate it with toCodecJson`;
+  }
+}
+
+/** An `initial` state that does not come back the same after a trip through JSON. */
+export class InitialNotJson extends Data.TaggedError("InitialNotJson")<{
+  readonly owner: string;
+  /** Why: the JSON error, or the JSON text that comes back different. */
+  readonly detail: string;
+}> {
+  override get message() {
+    return `${this.owner}.initial does not survive JSON: ${this.detail}`;
+  }
+}
+
 // ---------------------------------------------------------------- runtime
 
 /** An aggregate receives a command it does not list. */
@@ -159,6 +180,46 @@ export class UnroutedCommand extends Data.TaggedError("UnroutedCommand")<{
 }> {
   override get message() {
     return `${this.command} is served, but no hosted aggregate handles it`;
+  }
+}
+
+/** Two aggregates or decisions of one model implement the same command. */
+export class ImplementedTwice extends Data.TaggedError("ImplementedTwice")<{
+  readonly command: string;
+  readonly first: string;
+  readonly second: string;
+}> {
+  override get message() {
+    return `${this.command} is implemented by ${this.first} and by ${this.second}`;
+  }
+}
+
+/** A decision reads an aggregate its model does not host. */
+export class UnknownRead extends Data.TaggedError("UnknownRead")<{
+  readonly decision: string;
+  readonly aggregate: string;
+}> {
+  override get message() {
+    return `${this.decision} reads ${this.aggregate}, which is not in the Domain`;
+  }
+}
+
+/** A decision records an event on an instance it did not read. */
+export class UnreadRecord extends Data.TaggedError("UnreadRecord")<{
+  readonly decision: string;
+  readonly returned: string;
+}> {
+  override get message() {
+    return `${this.decision} returned ${this.returned}, which is not an event recorded with a read instance's \`record\``;
+  }
+}
+
+/** The platform a model is hosted on can't commit decisions. */
+export class DecisionsUnsupported extends Data.TaggedError("DecisionsUnsupported")<{
+  readonly decisions: ReadonlyArray<string>;
+}> {
+  override get message() {
+    return `the platform does not host decisions (${this.decisions.join(", ")})`;
   }
 }
 
@@ -212,15 +273,6 @@ export class UnknownRequestContext extends Data.TaggedError("UnknownRequestConte
   }
 }
 
-/** An Api exposes an aggregate that declares no `read` contract. */
-export class Unreadable extends Data.TaggedError("Unreadable")<{
-  readonly aggregate: string;
-}> {
-  override get message() {
-    return `${this.aggregate} has no \`read\` contract, so an Api cannot expose it`;
-  }
-}
-
 /** An external system declares an operation named after a static of its class. */
 export class ReservedOperation extends Data.TaggedError("ReservedOperation")<{
   readonly system: string;
@@ -231,12 +283,31 @@ export class ReservedOperation extends Data.TaggedError("ReservedOperation")<{
   }
 }
 
+/** A model's command, aggregate or view is named after a static of the model's class. */
+export class ReservedMember extends Data.TaggedError("ReservedMember")<{
+  readonly model: string;
+  readonly member: string;
+}> {
+  override get message() {
+    return `Model '${this.model}' cannot have a command, aggregate or view named '${this.member}': the name is a member of the model's class`;
+  }
+}
+
 /** The Domain has sagas, but the platform runs no workflows. */
 export class MissingWorkflowEngine extends Data.TaggedError("MissingWorkflowEngine")<{
   readonly sagas: ReadonlyArray<string>;
 }> {
   override get message() {
     return `${this.sagas.join(", ")} need a platform that runs workflows`;
+  }
+}
+
+/** A view or stream guards its reads, but no Layer provides its `validate`. */
+export class UnvalidatedRead extends Data.TaggedError("UnvalidatedRead")<{
+  readonly entity: string;
+}> {
+  override get message() {
+    return `${this.entity} declares middleware or rejects, so it needs its Layer: provide ${this.entity}.toLayer(validate) to the model`;
   }
 }
 
@@ -335,6 +406,86 @@ export class NewerGeneration extends Data.TaggedError("NewerGeneration")<{
   }
 }
 
+/** Two different models with the same name are hosted on one platform, so they would share storage. */
+export class ModelHostedTwice extends Data.TaggedError("ModelHostedTwice")<{
+  readonly model: string;
+}> {
+  override get message() {
+    return `Model ${this.model} is hosted twice on one platform: give each model its own name`;
+  }
+}
+
+/** A view set to fill lazily isn't keyed by its one source, so a key can't find its own history. */
+export class LazyViewNeedsOneSource extends Data.TaggedError("LazyViewNeedsOneSource")<{
+  readonly view: string;
+}> {
+  override get message() {
+    return `${this.view} can't be lazy: a lazy view must read one aggregate and be keyed by it, so each key reads its own instance's history. Leave it out of \`lazy\`, and the deploy fills it.`;
+  }
+}
+
+/** A query is `paged` but declares no `success`: a page needs the schema of its entries. */
+export class PagedWithoutSuccess extends Data.TaggedError("PagedWithoutSuccess")<{
+  readonly query: string;
+}> {
+  override get message() {
+    return `Query '${this.query}' is \`paged\` but declares no \`success\`: name the schema of one entry`;
+  }
+}
+
+/** A query waits for a projection, view or stream the Domain does not list. */
+export class UnknownWait extends Data.TaggedError("UnknownWait")<{
+  readonly query: string;
+  readonly read: string;
+}> {
+  override get message() {
+    return `${this.query} waits for ${this.read}, which is not in the Domain`;
+  }
+}
+
+/** A rewrite or compaction is of an aggregate the Domain does not list. */
+export class UnknownAggregate extends Data.TaggedError("UnknownAggregate")<{
+  readonly owner: string;
+  readonly aggregate: string;
+}> {
+  override get message() {
+    return `${this.owner} is of ${this.aggregate}, which is not in the Domain`;
+  }
+}
+
+/** A rewrite or compaction is run that the Domain does not list. */
+export class UnlistedRewrite extends Data.TaggedError("UnlistedRewrite")<{
+  readonly kind: "rewrite" | "compaction";
+  readonly entity: string;
+}> {
+  override get message() {
+    return `The ${this.kind} ${this.entity} is not in the Domain: list it in the model's ${this.kind}s`;
+  }
+}
+
+/** A rewrite handler returned neither an event nor `null`. */
+export class InvalidRewrite extends Data.TaggedError("InvalidRewrite")<{
+  readonly rewrite: string;
+  readonly event: string;
+}> {
+  override get message() {
+    return `${this.rewrite} returned nothing for ${this.event}: return the event to keep it, another event to replace it, or null to remove it`;
+  }
+}
+
+/**
+ * A rewrite changes events a projection was given, and the projection's
+ * Layer has no `rewrite` handler to say what that means for its store.
+ */
+export class MissingRewriteHandler extends Data.TaggedError("MissingRewriteHandler")<{
+  readonly projection: string;
+  readonly rewrite: string;
+}> {
+  override get message() {
+    return `${this.rewrite} changes events ${this.projection} is given, and ${this.projection} has no rewrite handler: return { write, rewrite } from its Layer (a rewrite that does nothing is still written down)`;
+  }
+}
+
 /** Every reason a {@link DefinitionError} has. */
 export type Reason =
   | DuplicateEventTag
@@ -350,15 +501,21 @@ export type Reason =
   | UnknownStream
   | TwoWriters
   | WriterKeyMismatch
+  | NoJsonForm
+  | InitialNotJson
   | UnhandledCommand
   | UnroutedCommand
+  | ImplementedTwice
+  | UnknownRead
+  | UnreadRecord
+  | DecisionsUnsupported
   | UndeclaredDecision
   | UndeclaredEvent
   | UndeclaredEmit
   | UnknownEvent
   | UnknownRequestContext
-  | Unreadable
   | ReservedOperation
+  | ReservedMember
   | MissingWorkflowEngine
   | ForeignAppend
   | NotInModel
@@ -368,7 +525,16 @@ export type Reason =
   | DuplicateFlag
   | DuplicateCommand
   | MissingGroup
-  | NewerGeneration;
+  | NewerGeneration
+  | ModelHostedTwice
+  | LazyViewNeedsOneSource
+  | PagedWithoutSuccess
+  | UnknownWait
+  | UnvalidatedRead
+  | UnknownAggregate
+  | UnlistedRewrite
+  | InvalidRewrite
+  | MissingRewriteHandler;
 
 /**
  * A domain definition error, found while the kernel is built or when a

@@ -1,13 +1,16 @@
 import * as AWS from "@alchemy.run/aws";
-import { Image, type ImageProps } from "@alchemy.run/aws/ECR/Image";
+import { Image, ImageProvider, type ImageProps } from "@alchemy.run/aws/ECR/Image";
 import { Repository } from "@alchemy.run/aws/ECR/Repository";
+import { Docker, DockerLive, type RegistryCredentials } from "@alchemy.run/docker/Docker";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as ecr from "@distilled.cloud/aws/ecr";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -119,6 +122,104 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:ecr", "live"], timeout: 120_000 },
 );
 
+// Another deployer wins the race: just before this machine's push, the spy
+// pushes a different image under the same tag, as a concurrent deploy of the
+// same inputs on another machine (with a non-reproducible build) would.
+const pushRacingImage = Effect.fn(function* (
+  docker: Docker["Service"],
+  ref: string,
+  credentials: RegistryCredentials,
+) {
+  const repositoryUri = ref.slice(0, ref.lastIndexOf(":"));
+  const repositoryName = repositoryUri.split("/").slice(1).join("/");
+  const imageTag = ref.slice(ref.lastIndexOf(":") + 1);
+  const racerRef = `${repositoryUri}:racer`;
+  yield* docker.image.build({
+    tag: racerRef,
+    context: fixtureDir,
+    platform: "linux/amd64",
+    "build-arg": { BUILD_LABEL: "racer" },
+    args: ["--provenance=false"],
+  });
+  yield* docker.image.push(racerRef, credentials);
+  const racer = yield* ecr.batchGetImage({
+    repositoryName,
+    imageIds: [{ imageTag: "racer" }],
+  });
+  const image = racer.images?.[0];
+  yield* ecr.putImage({
+    repositoryName,
+    imageTag,
+    imageManifest: image?.imageManifest ?? "",
+    imageManifestMediaType: image?.imageManifestMediaType,
+  });
+});
+
+const RacingDocker = Layer.effect(
+  Docker,
+  Effect.gen(function* () {
+    const docker = yield* Docker;
+    const context = yield* Effect.context<Effect.Services<ReturnType<typeof pushRacingImage>>>();
+    const raced = yield* Ref.make(false);
+    return Docker.of({
+      ...docker,
+      image: {
+        ...docker.image,
+        push: (ref, credentials, ...rest) =>
+          Effect.gen(function* () {
+            if (!(yield* Ref.getAndSet(raced, true))) {
+              yield* pushRacingImage(docker, ref, credentials).pipe(
+                Effect.provideContext(context),
+                Effect.orDie,
+              );
+            }
+            return yield* docker.image.push(ref, credentials, ...rest);
+          }),
+      },
+    });
+  }),
+).pipe(Layer.provide(DockerLive));
+
+const racing = Test.make({
+  providers: ImageProvider().pipe(Layer.provide(RacingDocker), Layer.provideMerge(AWS.providers())),
+});
+
+racing.test.provider(
+  "adopts the image another deploy pushed to the same IMMUTABLE tag first",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const image = yield* stack.deploy(
+        Effect.gen(function* () {
+          const repository = yield* Repository("ImmutableRepository", {
+            imageTagMutability: "IMMUTABLE",
+          });
+          return yield* Image("RacedImage", {
+            repositoryUri: repository.repositoryUri,
+            context: fixtureDir,
+          });
+        }),
+      );
+
+      // Out-of-band: the tag holds the racer's image, and the Image reports it.
+      const racer = yield* ecr.describeImages({
+        repositoryName: image.repositoryName,
+        imageIds: [{ imageTag: "racer" }],
+      });
+      const tagged = yield* ecr.describeImages({
+        repositoryName: image.repositoryName,
+        imageIds: [{ imageTag: image.imageTag }],
+      });
+      expect(tagged.imageDetails?.[0]?.imageDigest).toBe(racer.imageDetails?.[0]?.imageDigest);
+      expect(image.digest).toBe(racer.imageDetails?.[0]?.imageDigest);
+
+      yield* stack.destroy();
+      yield* assertRepositoryDeleted(image.repositoryName);
+    }),
+  { tags: ["provider:aws", "provider:aws:ecr", "live"], timeout: 120_000 },
+);
+
 test.provider(
   "auto-creates and owns a repository when none is given",
   (stack) =>
@@ -172,6 +273,35 @@ test.provider(
       yield* stack.destroy();
 
       // Destroying an owning Image force-deletes its repository.
+      yield* assertRepositoryDeleted(image.repositoryName);
+    }),
+  { tags: ["provider:aws", "provider:aws:ecr", "live"], timeout: 120_000 },
+);
+
+test.provider(
+  "cache: true exports a layer cache ECR accepts, outside the image hash",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const image = yield* stack.deploy(Image("CachedImage", { context: fixtureDir, cache: true }));
+
+      // Out-of-band: `:buildcache` holds a BuildKit cache stored as an image
+      // manifest (ECR rejects BuildKit's default cache index).
+      const cache = yield* ecr.describeImages({
+        repositoryName: image.repositoryName,
+        imageIds: [{ imageTag: "buildcache" }],
+      });
+      expect(cache.imageDetails?.[0]?.artifactMediaType).toBe(
+        "application/vnd.buildkit.cacheconfig.v0",
+      );
+      expect(cache.imageDetails?.[0]?.imageDigest).not.toBe(image.digest);
+
+      // The cache is not part of the content hash: dropping it plans no update.
+      const plan = yield* stack.plan(Image("CachedImage", { context: fixtureDir }));
+      expect(plan.resources.CachedImage?.action).toBe("noop");
+
+      yield* stack.destroy();
       yield* assertRepositoryDeleted(image.repositoryName);
     }),
   { tags: ["provider:aws", "provider:aws:ecr", "live"], timeout: 120_000 },

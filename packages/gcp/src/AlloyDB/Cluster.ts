@@ -7,9 +7,11 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -129,7 +131,7 @@ export type InitialUser = {
   /** Database username. Defaults to `postgres` when omitted. */
   user?: string;
   /** Initial password. Create-only. */
-  password?: string;
+  password?: Redacted.Redacted<string>;
 };
 
 export type SslConfig = {
@@ -166,7 +168,7 @@ export type ClusterProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the cluster. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -302,8 +304,33 @@ export type Cluster = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ClusterLookup
 >;
+
+/**
+ * Props for {@link Cluster.lookup}: find a cluster this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface ClusterLookup {
+  /**
+   * Cluster id (the `{cluster}` segment of
+   * `projects/{project}/locations/{location}/clusters/{cluster}`). Must
+   * match `[a-z0-9-]{1,63}`.
+   */
+  clusterId: string;
+  /**
+   * Region (`us-central1`, `us-east1`, …). `US-CENTRAL1` is accepted and
+   * normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An AlloyDB for PostgreSQL cluster (regional storage layer).
@@ -322,7 +349,7 @@ export type Cluster = Resource<
  * const cluster = yield* GCP.AlloyDB.Cluster("AppDb", {
  *   location: "us-central1",
  *   pscConfig: { pscEnabled: true },
- *   initialUser: { user: "postgres", password: "change-me" },
+ *   initialUser: { user: "postgres", password: Redacted.make("change-me") },
  *   automatedBackupPolicy: { enabled: false },
  *   continuousBackupConfig: { enabled: false },
  * });
@@ -336,7 +363,7 @@ export type Cluster = Resource<
  *   network: "default",
  *   displayName: "app-db",
  *   labels: { env: "prod" },
- *   initialUser: { user: "postgres", password: "change-me" },
+ *   initialUser: { user: "postgres", password: Redacted.make("change-me") },
  * });
  * ```
  *
@@ -348,6 +375,16 @@ export type Cluster = Resource<
  *   automatedBackupPolicy: { enabled: false },
  *   continuousBackupConfig: { enabled: false },
  * });
+ * ```
+ *
+ * ### Looking up an existing cluster
+ * `Cluster.lookup` references a cluster Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared cluster.
+ *
+ * **Example:** Reference an existing cluster
+ * ```typescript
+ * const cluster = GCP.AlloyDB.Cluster.lookup({ clusterId: "my-cluster" });
  * ```
  *
  * @resource
@@ -738,7 +775,10 @@ const toCreateBody = (
     body.secondaryConfig = news.secondaryConfig;
   }
   if (news.initialUser !== undefined) {
-    body.initialUser = news.initialUser;
+    body.initialUser = {
+      ...news.initialUser,
+      password: news.initialUser.password === undefined ? undefined : news.initialUser.password,
+    };
   }
   if (news.automatedBackupPolicy !== undefined) {
     body.automatedBackupPolicy = news.automatedBackupPolicy;
@@ -825,6 +865,15 @@ export const ClusterProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ clusterId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation ?? env.region);
+      const name = resourceName(env.project, location, clusterId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const clusterId = yield* toId(id, olds?.clusterId, output?.clusterId);
@@ -878,16 +927,8 @@ export const ClusterProvider = () =>
         const body = toCreateBody(news, desiredLabels, clusterType, networkConfig, pscEnabled);
         const created = yield* (
           clusterType === "SECONDARY"
-            ? alloydb.createsecondaryProjectsLocationsClusters({
-                parent,
-                clusterId,
-                body,
-              })
-            : alloydb.createProjectsLocationsClusters({
-                parent,
-                clusterId,
-                body,
-              })
+            ? alloydb.createsecondaryProjectsLocationsClusters({ ...body, parent, clusterId })
+            : alloydb.createProjectsLocationsClusters({ ...body, parent, clusterId })
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
           yield* waitForOperation(created);
@@ -968,21 +1009,18 @@ export const ClusterProvider = () =>
 
         const patched = yield* alloydb
           .patchProjectsLocationsClusters({
+            labels: desiredLabels,
+            displayName: news.displayName,
+            annotations: news.annotations,
+            automatedBackupPolicy: news.automatedBackupPolicy,
+            continuousBackupConfig: news.continuousBackupConfig,
+            maintenanceUpdatePolicy: news.maintenanceUpdatePolicy,
+            sslConfig: news.sslConfig,
+            dataplexConfig: news.dataplexConfig,
+            subscriptionType: news.subscriptionType,
+            databaseVersion: desiredVersion,
             name,
             updateMask: updateMask.join(","),
-            body: {
-              name,
-              labels: desiredLabels,
-              displayName: news.displayName,
-              annotations: news.annotations,
-              automatedBackupPolicy: news.automatedBackupPolicy,
-              continuousBackupConfig: news.continuousBackupConfig,
-              maintenanceUpdatePolicy: news.maintenanceUpdatePolicy,
-              sslConfig: news.sslConfig,
-              dataplexConfig: news.dataplexConfig,
-              subscriptionType: news.subscriptionType,
-              databaseVersion: desiredVersion,
-            },
           })
           .pipe(
             Effect.retry({

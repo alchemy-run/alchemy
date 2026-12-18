@@ -1,4 +1,4 @@
-import * as ddos from "@distilled.cloud/cloudflare/ddos-protection";
+import * as magicTransit from "@distilled.cloud/cloudflare/magic-transit";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -160,22 +160,24 @@ export const TcpFlowProtectionRuleProvider = () =>
 
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* ddos.listAdvancedTcpProtectionTcpFlowProtectionRules.pages({ accountId }).pipe(
-        Stream.runCollect,
-        Effect.map((chunk) =>
-          Array.from(chunk).flatMap((page) =>
-            (page.result ?? []).map((rule) => toAttributes(rule, accountId)),
+      return yield* magicTransit.listAdvancedTcpProtectionConfigTcpFlowProtectionRules
+        .pages({ accountId })
+        .pipe(
+          Stream.runCollect,
+          Effect.map((chunk) =>
+            Array.from(chunk).flatMap((page) =>
+              (page.result ?? []).map((rule) => toAttributes(rule, accountId)),
+            ),
           ),
-        ),
-        // Accounts lacking the Advanced TCP Protection entitlement (or a
-        // token without access) can't enumerate rules — there is nothing
-        // to nuke, so report an empty set rather than failing.
-        Effect.catchTags({
-          AdvancedTcpProtectionNotEntitled: () =>
-            Effect.succeed<TcpFlowProtectionRuleAttributes[]>([]),
-          Forbidden: () => Effect.succeed<TcpFlowProtectionRuleAttributes[]>([]),
-        }),
-      );
+          // Accounts lacking the Advanced TCP Protection entitlement (or a
+          // token without access) can't enumerate rules — there is nothing
+          // to nuke, so report an empty set rather than failing.
+          Effect.catchTags({
+            AdvancedTcpProtectionNotEntitled: () =>
+              Effect.succeed<TcpFlowProtectionRuleAttributes[]>([]),
+            Forbidden: () => Effect.succeed<TcpFlowProtectionRuleAttributes[]>([]),
+          }),
+        );
     }),
 
     read: Effect.fn(function* ({ output, olds }) {
@@ -216,7 +218,7 @@ export const TcpFlowProtectionRuleProvider = () =>
 
       // 3. Ensure — create when missing.
       if (!observed) {
-        observed = yield* ddos.createAdvancedTcpProtectionTcpFlowProtectionRule({
+        observed = yield* magicTransit.createAdvancedTcpProtectionConfigTcpFlowProtectionRule({
           accountId,
           scope: news.scope,
           name,
@@ -233,7 +235,7 @@ export const TcpFlowProtectionRuleProvider = () =>
         observed.burstSensitivity !== news.burstSensitivity ||
         observed.rateSensitivity !== news.rateSensitivity;
       if (dirty) {
-        observed = yield* ddos.patchAdvancedTcpProtectionTcpFlowProtectionRuleItem({
+        observed = yield* magicTransit.updateAdvancedTcpProtectionConfigTcpFlowProtectionRule({
           accountId,
           ruleId: observed.id,
           mode: news.mode,
@@ -246,8 +248,8 @@ export const TcpFlowProtectionRuleProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* ddos
-        .deleteAdvancedTcpProtectionTcpFlowProtectionRuleItem({
+      yield* magicTransit
+        .deleteAdvancedTcpProtectionConfigTcpFlowProtectionRule({
           accountId: output.accountId,
           ruleId: output.ruleId,
         })
@@ -255,7 +257,7 @@ export const TcpFlowProtectionRuleProvider = () =>
     }),
   });
 
-type ObservedRule = ddos.GetAdvancedTcpProtectionTcpFlowProtectionRuleItemResponse;
+type ObservedRule = magicTransit.GetAdvancedTcpProtectionConfigTcpFlowProtectionRuleResponse;
 
 const ruleName = (props: { scope: string; name?: string }) => props.name ?? "global";
 
@@ -264,7 +266,7 @@ const ruleName = (props: { scope: string; name?: string }) => props.name ?? "glo
  * HTTP 404) to `undefined`.
  */
 const getRule = (accountId: string, ruleId: string) =>
-  ddos.getAdvancedTcpProtectionTcpFlowProtectionRuleItem({ accountId, ruleId }).pipe(
+  magicTransit.getAdvancedTcpProtectionConfigTcpFlowProtectionRule({ accountId, ruleId }).pipe(
     Effect.map((rule): ObservedRule | undefined => rule),
     Effect.catchTag("TcpFlowProtectionRuleNotFound", () => Effect.undefined),
   );
@@ -274,7 +276,7 @@ const getRule = (accountId: string, ruleId: string) =>
  * pair, pick the oldest for determinism.
  */
 const findByScopeAndName = (accountId: string, scope: string, name: string) =>
-  ddos.listAdvancedTcpProtectionTcpFlowProtectionRules.items({ accountId }).pipe(
+  magicTransit.listAdvancedTcpProtectionConfigTcpFlowProtectionRules.items({ accountId }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk)

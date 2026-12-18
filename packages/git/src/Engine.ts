@@ -1,5 +1,6 @@
 import { RuntimeContext } from "alchemy/RuntimeContext";
 /** Git operations without HTTP requests, user services, or authorization callbacks. */
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -39,12 +40,18 @@ import { sliceRandomAccess } from "./Store/PackSource.ts";
 
 const path = (repo: RepoMetaData) => ({ owner: repo.owner, repo: repo.name });
 
-const asStoreError = (error: { readonly _tag: string; readonly reason?: string }) =>
-  Schema.is(StoreError)(error)
-    ? error
-    : StoreError.make({
-        reason: `${error._tag}${error.reason === undefined ? "" : `: ${error.reason}`}`,
-      });
+const asStoreError = (error: {
+  readonly _tag: string;
+  readonly reason?: string;
+  readonly message?: string;
+}) => {
+  if (Schema.is(StoreError)(error)) return error;
+  // An RPC failure carries no `reason`: its message names the method and the cause.
+  const detail = error.reason ?? (error.message === "" ? undefined : error.message);
+  return StoreError.make({
+    reason: `${error._tag}${detail === undefined ? "" : `: ${detail}`}`,
+  });
+};
 
 const scopedMutation = <A, E, R>(
   updates: ReadonlyArray<RefUpdate>,
@@ -83,9 +90,12 @@ const make = Effect.gen(function* () {
       };
       const entry = yield* operations.resolveCached(name.owner, name.repo);
       if (entry === undefined || entry.deletedAt !== null) return yield* RepoNotFound.make(name);
-      return yield* repos.getByName(entry.repoId).getRepoMeta();
+      // The cheap read: no objects aggregate on the push path (RepoObject `readMeta`).
+      return yield* repos.getByName(entry.repoId).readMeta();
     });
 
+  /** Staging RPCs in flight per push: each holds an encoded batch. */
+  const STAGE_IN_FLIGHT = 1;
   const preparePush = (repo: RepoMetaData, input: PushInput) =>
     Effect.gen(function* () {
       const source = incomingStates.get(input);
@@ -132,12 +142,15 @@ const make = Effect.gen(function* () {
       );
       if (Option.isNone(acquired))
         return yield* StoreError.make({ reason: "push admission timed out" });
-      const started = Date.now();
+      const started = yield* Clock.currentTimeMillis;
       const stageGate = yield* Semaphore.make(6);
       const bases = new Map<string, Effect.Success<ReturnType<typeof stub.readPushBase>>>();
       const store: IngestStore = {
         insertStagedBatch: (id, objects) =>
           Effect.gen(function* () {
+            // Bound the batches in flight: each holds its encoded rows, and
+            // a large push stages faster than the DO commits (DESIGN §22.16).
+            while (staging.length >= STAGE_IN_FLIGHT) yield* Fiber.join(staging.shift()!);
             const encoded = encodeStagedBatch(objects);
             const fiber = yield* stub
               .stagePush(id, encoded)
@@ -201,7 +214,7 @@ const make = Effect.gen(function* () {
         stats: {
           objects: ingest?.objectCount ?? 0,
           bytes: hasPack ? received.total - packStart : 0,
-          ingestMs: Date.now() - started,
+          ingestMs: (yield* Clock.currentTimeMillis) - started,
           stageMs: ingest?.stageMs ?? 0,
           phases: ingest?.phases,
         },
@@ -332,6 +345,23 @@ const make = Effect.gen(function* () {
       import: (payload: Parameters<typeof operations.repos.import>[0]["payload"]) =>
         operations.repos.import({ payload }),
       compact: (repo: RepoMetaData) => operations.repos.compact({ params: path(repo) }),
+      /**
+       * Requests one garbage-collection run unless one is already active. The host
+       * must request a follow-up after the grace period to reclaim deferred objects.
+       *
+       * ### Reclaiming unreachable history
+       * **Example:** Request collection and check the last completed run
+       * ```typescript
+       * const git = yield* Git.Engine;
+       * const repo = yield* git.repositories.get({ owner: "acme", repo: "docs" });
+       * yield* git.repositories.gc(repo);
+       * const status = yield* git.repositories.gcStatus(repo);
+       * ```
+       */
+      gc: (repo: RepoMetaData, input?: { readonly graceMs?: number | undefined }) =>
+        repos.getByName(repo.repoId).startGc(input),
+      /** Where garbage collection stands for one repository. */
+      gcStatus: (repo: RepoMetaData) => repos.getByName(repo.repoId).readGcStatus(),
     },
     refs: {
       list: (repo: RepoMetaData) => repos.getByName(repo.repoId).listRefs(),

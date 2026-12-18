@@ -4,7 +4,8 @@ import { Project } from "@alchemy.run/neon/Project";
 import { providers } from "@alchemy.run/neon/Providers";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as SDK from "@distilled.cloud/neon";
+import * as SDK from "@distilled.cloud/neon/unstable/neon";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
@@ -46,12 +47,7 @@ test.provider(
         ...scope,
         token_id: first.credential.tokenId,
       });
-      expect(
-        Redacted.value(first.credential.apiToken) ===
-          (Redacted.isRedacted(revealed.api_token)
-            ? Redacted.value(revealed.api_token)
-            : revealed.api_token),
-      ).toBe(true);
+      expect(Redacted.value(first.credential.apiToken) === reveal(revealed.api_token)).toBe(true);
       expect(Redacted.isRedacted(second.credential.s3SecretAccessKey)).toBe(true);
       const changed = yield* deploy(["storage:write"]);
       expect(changed.credential.tokenId).not.toBe(first.credential.tokenId);

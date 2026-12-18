@@ -5,9 +5,11 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -46,7 +48,7 @@ export type GoldengateOggData = {
   /**
    * Console password in plain text. Create-only; omitted from attributes.
    */
-  adminPassword?: string;
+  adminPassword?: Redacted.Redacted<string>;
   /**
    * Secret Manager version holding the console password
    * (`projects/{project}/secrets/{secret}/versions/{version}`).
@@ -89,7 +91,7 @@ export type GoldengateDeploymentProps = {
   /**
    * Region (`us-central1`, `us-east4`, …). Immutable — changing it
    * replaces the deployment.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -220,8 +222,33 @@ export type GoldengateDeployment = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  GoldengateDeploymentLookup
 >;
+
+/**
+ * Props for {@link GoldengateDeployment.lookup}: find a goldengate
+ * deployment this stack doesn't manage by its identifiers, in the ambient
+ * project unless `project` names another.
+ */
+export interface GoldengateDeploymentLookup {
+  /**
+   * Deployment id (the `{goldengate_deployment}` segment of
+   * `projects/{proje
+   * ct}/locations/{location}/goldengateDeployments/{goldengate_deployment}`)
+   * .
+   */
+  goldengateDeploymentId: string;
+  /**
+   * Region (`us-central1`, `us-east4`, …).
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An Oracle Database@Google Cloud GoldenGate deployment.
@@ -260,6 +287,19 @@ export type GoldengateDeployment = Resource<
  *     adminPasswordSecretVersion: secret.latestVersionName,
  *   },
  *   labels: { env: "prod" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing goldengate deployment
+ * `GoldengateDeployment.lookup` references a goldengate deployment Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared goldengate deployment.
+ *
+ * **Example:** Reference an existing goldengate deployment
+ * ```typescript
+ * const goldengateDeployment = GCP.OracleDatabase.GoldengateDeployment.lookup({
+ *   goldengateDeploymentId: "my-goldengate-deployment",
  * });
  * ```
  *
@@ -426,6 +466,15 @@ export const GoldengateDeploymentProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ goldengateDeploymentId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation ?? env.region);
+      const name = resourceName(env.project, location, goldengateDeploymentId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const goldengateDeploymentId = yield* toPhysicalId(
@@ -477,9 +526,9 @@ export const GoldengateDeploymentProvider = () =>
       if (current === undefined) {
         const created = yield* oracle
           .createProjectsLocationsGoldengateDeployments({
+            ...toCreateBody(news, desiredLabels, displayName, odbNetwork, odbSubnet),
             parent: parentOf(env.project, location),
             goldengateDeploymentId,
-            body: toCreateBody(news, desiredLabels, displayName, odbNetwork, odbSubnet),
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -17,8 +18,8 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // A gateway allows only one provider config per (providerSlug, alias). The
 // two cases in this file run concurrently (test.provider), so they each get
 // their OWN gateway to avoid colliding on the same slug+alias.
-const LIFECYCLE_GATEWAY_ID = "alchemy-test-aigw-pc";
-const LIST_GATEWAY_ID = "alchemy-test-aigw-pc-list";
+const LIFECYCLE_GATEWAY_ID = testName("alchemy-test-aigw-pc");
+const LIST_GATEWAY_ID = testName("alchemy-test-aigw-pc-list");
 const PROVIDER_SLUG = "openai";
 const ALIAS = "default";
 // Cloudflare requires the Secrets Store secret backing a provider config to
@@ -32,7 +33,7 @@ class ProviderConfigStillExists extends Data.TaggedError("ProviderConfigStillExi
 // A missing parent gateway returns an empty list, so this also covers
 // post-destroy verification.
 const expectGone = (accountId: string, gatewayId: string, providerConfigId: string) =>
-  aiGateway.listProviderConfigs({ accountId, gatewayId, perPage: 50 }).pipe(
+  aiGateway.listGatewayProviders({ accountId, gatewayId, perPage: 50 }).pipe(
     Effect.flatMap((page) =>
       page.result.some((c) => c.id === providerConfigId)
         ? Effect.fail(new ProviderConfigStillExists())
@@ -91,7 +92,7 @@ test.provider(
       expect(initial.config.rateLimit).toBeUndefined();
 
       // Verify out-of-band via the API.
-      const live = yield* aiGateway.listProviderConfigs({
+      const live = yield* aiGateway.listGatewayProviders({
         accountId,
         gatewayId: LIFECYCLE_GATEWAY_ID,
         perPage: 50,

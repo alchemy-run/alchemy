@@ -117,7 +117,7 @@ export const AccountSettingProvider = () =>
     read: Effect.fn(function* ({ output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
-      const observed = yield* workers.getAccountSetting({ accountId: acct });
+      const observed = yield* workers.getAccountSettings({ accountId: acct });
       // The settings singleton always exists with Cloudflare defaults —
       // there is nothing to "own", so a cold read adopts freely (never
       // `Unowned`). The observed values at adoption time become the
@@ -138,7 +138,7 @@ export const AccountSettingProvider = () =>
     // observation where the observed values are the initial values).
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const observed = yield* workers.getAccountSetting({ accountId });
+      const observed = yield* workers.getAccountSettings({ accountId });
       return [
         toAttributes(
           accountId,
@@ -149,11 +149,11 @@ export const AccountSettingProvider = () =>
       ];
     }),
 
-    reconcile: Effect.fn(function* ({ news, output }) {
+    reconcile: Effect.fn(function* ({ news = {}, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
 
       // 1. Observe — the singleton always exists; read its live values.
-      const observed = yield* workers.getAccountSetting({ accountId });
+      const observed = yield* workers.getAccountSettings({ accountId });
 
       // 2. Capture — the pre-management values, restored on destroy.
       //    `output` (including an adoption read) already carries them;
@@ -181,7 +181,7 @@ export const AccountSettingProvider = () =>
         return toAttributes(accountId, observed, initialDefaultUsageModel, initialGreenCompute);
       }
 
-      yield* workers.putAccountSetting({ accountId, ...desired });
+      yield* workers.updateAccountSettings({ accountId, ...desired });
       // 4. Return — the PUT is authoritative for what we just wrote. We do
       //    NOT re-read here: `getAccountSetting` is eventually consistent and
       //    can briefly echo the pre-write values right after a PUT (observed
@@ -201,14 +201,14 @@ export const AccountSettingProvider = () =>
       // There is no DELETE API — destroy restores the pre-management
       // values. Skip the call when the live values already match
       // (idempotent re-delete after a crashed run).
-      const observed = yield* workers.getAccountSetting({ accountId });
+      const observed = yield* workers.getAccountSettings({ accountId });
       const dirty =
         (initialDefaultUsageModel !== undefined &&
           (observed.defaultUsageModel ?? undefined) !== initialDefaultUsageModel) ||
         (initialGreenCompute !== undefined &&
           (observed.greenCompute ?? undefined) !== initialGreenCompute);
       if (!dirty) return;
-      yield* workers.putAccountSetting({
+      yield* workers.updateAccountSettings({
         accountId,
         defaultUsageModel: initialDefaultUsageModel ?? observed.defaultUsageModel ?? undefined,
         greenCompute: initialGreenCompute ?? observed.greenCompute ?? undefined,
@@ -218,7 +218,7 @@ export const AccountSettingProvider = () =>
 
 const toAttributes = (
   accountId: string,
-  observed: workers.GetAccountSettingResponse,
+  observed: workers.GetAccountSettingsResponse,
   initialDefaultUsageModel: string | undefined,
   initialGreenCompute: boolean | undefined,
 ): AccountSettingAttributes => ({

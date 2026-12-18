@@ -4,11 +4,13 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { toTagRecord, unredact } from "./internal.ts";
+import { toTagRecord } from "./internal.ts";
 
 export class FrameworkUnexpectedResponse extends Data.TaggedError("FrameworkUnexpectedResponse")<{
   readonly message: string;
@@ -52,7 +54,7 @@ export interface FrameworkProps {
   /**
    * The compliance standard the framework relates to (e.g. `CIS`, `HIPAA`).
    */
-  complianceType?: string;
+  complianceType?: Redacted.Redacted<string>;
   /**
    * The control sets that make up the framework. At least one set with at
    * least one control is required.
@@ -90,8 +92,18 @@ export interface Framework extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  FrameworkLookup
 > {}
+
+/**
+ * Props for {@link Framework.lookup}: find a framework this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface FrameworkLookup {
+  /** The id of the existing framework. */
+  frameworkId: string;
+}
 
 /**
  * A custom assessment framework in AWS Audit Manager — a named collection
@@ -121,6 +133,16 @@ export interface Framework extends Resource<
  *     controls: [{ id: control.controlId }],
  *   }],
  * });
+ * ```
+ *
+ * ### Looking up an existing framework
+ * `Framework.lookup` references a framework Alchemy doesn't manage (created in the
+ * console or by another stack), found by `frameworkId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing framework
+ * ```typescript
+ * const existing = AWS.AuditManager.Framework.lookup({ frameworkId: "..." });
  * ```
  *
  * @resource
@@ -194,6 +216,12 @@ export const FrameworkProvider = () =>
               framework === undefined ? [] : [toAttributes(framework)],
             );
           }),
+        lookup: Effect.fn(function* ({ frameworkId }) {
+          const framework = yield* readFrameworkById(frameworkId);
+          if (!framework) return undefined;
+          const attrs = toAttributes(framework);
+          return attrs;
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const framework = output?.frameworkId
             ? yield* readFrameworkById(output.frameworkId)
@@ -235,7 +263,7 @@ export const FrameworkProvider = () =>
           const drifted =
             (framework.name ?? "") !== name ||
             (framework.description ?? "") !== (news.description ?? "") ||
-            (unredact(framework.complianceType) ?? "") !== (news.complianceType ?? "") ||
+            !sameValue(framework.complianceType, news.complianceType) ||
             JSON.stringify(projectControlSets(framework.controlSets ?? [])) !==
               JSON.stringify(projectControlSets(news.controlSets));
           if (drifted) {

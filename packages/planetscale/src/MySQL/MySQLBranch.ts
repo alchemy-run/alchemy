@@ -85,16 +85,62 @@ export interface MySQLBranchAttributes extends BaseBranchAttributes {}
  *   importFiles: ["./seed.sql"],
  * });
  * ```
+ *
+ * ### Deletion protection
+ * **Example:** Refuse deletes of a branch
+ * ```typescript
+ * const branch = yield* Planetscale.MySQLBranch("Staging", {
+ *   database: db,
+ *   parentBranch: "main",
+ *   deletionProtection: true,
+ * });
+ * ```
  */
 export type MySQLBranch = Resource<
   "Planetscale.MySQLBranch",
   MySQLBranchProps,
   MySQLBranchAttributes,
   never,
-  Providers
+  Providers,
+  MySQLBranchLookup
 >;
 
-/** @resource */
+/**
+ * Props for {@link MySQLBranch.lookup}: find a MySQL branch this
+ * stack doesn't manage by its database and name.
+ */
+export interface MySQLBranchLookup {
+  /** Database name. */
+  database: string;
+  /** Branch name. */
+  name: string;
+}
+
+/**
+ * A branch of a PlanetScale MySQL database.
+ *
+ * ### Deletion protection
+ * **Example:** Refuse deletes of a branch
+ * ```typescript
+ * const branch = yield* Planetscale.MySQLBranch("Staging", {
+ *   database: db,
+ *   parentBranch: "main",
+ *   deletionProtection: true,
+ * });
+ * ```
+ *
+ * ### Looking up an existing MySQL branch
+ * `MySQLBranch.lookup` references a MySQL branch Alchemy doesn't manage (created in
+ * the PlanetScale dashboard or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted.
+ *
+ * **Example:** Reference an existing branch
+ * ```typescript
+ * const main = Planetscale.MySQLBranch.lookup({ database: "app", name: "main" });
+ * ```
+ *
+ * @resource
+ */
 export const MySQLBranch = Resource<MySQLBranch>("Planetscale.MySQLBranch");
 
 export const MySQLBranchProvider = () =>

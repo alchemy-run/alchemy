@@ -16,6 +16,15 @@ export interface SvelteKitProps extends FrameworkSiteProps {
    * in state).
    */
   kit?: Record<string, unknown>;
+  /**
+   * Source maps for the server bundle, chained through the maps kit's
+   * server build writes so stack frames resolve to your `src/`. `true`
+   * adds a `//# sourceMappingURL` comment, which Node follows with
+   * `--enable-source-maps`; `"hidden"` leaves it out, for an error tracker
+   * you upload the maps to.
+   * @default false
+   */
+  sourcemap?: boolean | "hidden";
 }
 
 /**
@@ -54,5 +63,8 @@ export const SvelteKit = (id: string, props: SvelteKitProps = {}) =>
     name: "SvelteKit",
     framework: SVELTEKIT_FRAMEWORK_SPECIFIER,
     target: SVELTEKIT_NODE_TARGET_SPECIFIER,
-    options: props.kit ? { kit: props.kit } : undefined,
+    options:
+      props.kit === undefined && props.sourcemap === undefined
+        ? undefined
+        : { kit: props.kit, sourcemap: props.sourcemap },
   }).pipe(Namespace.push(id));

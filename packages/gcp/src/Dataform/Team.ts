@@ -29,7 +29,7 @@ export type TeamProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the team
    * folder. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -184,8 +184,8 @@ export const TeamProvider = () =>
       if (current === undefined) {
         const created = yield* retryTransient(
           dataform.createProjectsLocationsTeamFolders({
+            displayName,
             parent: locationParent(env.project, location),
-            body: { displayName },
           }),
         ).pipe(
           Effect.catchTag("Conflict", () => findOwned(env.project, location, id, news.displayName)),
@@ -206,9 +206,9 @@ export const TeamProvider = () =>
       if (!sameText(current.displayName, displayName)) {
         current = yield* retryTransient(
           dataform.patchProjectsLocationsTeamFolders({
+            displayName,
             name: currentName,
             updateMask: updateMaskOf("displayName"),
-            body: { displayName },
           }),
         );
       }

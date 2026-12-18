@@ -1,12 +1,10 @@
-import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Predicate from "effect/Predicate";
-import * as Queue from "effect/Queue";
-import * as Random from "effect/Random";
+import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import { type ReplayInput, type ReplayResult, type Routed, routeLive } from "./CatchUp.ts";
+import * as FanOut from "./FanOut.ts";
 import type { Delivery } from "./Platform.ts";
 
 /**
@@ -43,29 +41,10 @@ import type { Delivery } from "./Platform.ts";
 // ---------------------------------------------------------------- runtime
 
 /** A key-ordered store, as a Durable Object's storage is. */
-export interface Storage {
-  readonly get: <A>(key: string) => Effect.Effect<A | undefined>;
-  readonly put: (entries: Readonly<Record<string, unknown>>) => Effect.Effect<void>;
-  readonly delete: (keys: ReadonlyArray<string>) => Effect.Effect<void>;
-  /** Entries under `prefix`, in key order, after `startAfter`. */
-  readonly list: <A>(options: {
-    readonly prefix: string;
-    readonly startAfter?: string;
-    readonly limit?: number;
-  }) => Effect.Effect<ReadonlyArray<readonly [string, A]>>;
-  /** Run `effect` with every other call on this object held back. */
-  readonly exclusive: <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<A, E>;
-}
+export type Storage = FanOut.Storage;
 
 /** Durable, at-least-once jobs on one object: a job with the same id replaces a pending one. */
-export interface Jobs {
-  /**
-   * Run job `id` after `afterMillis`. The earliest request wins: a job already due
-   * sooner isn't postponed (every job is idempotent, so running early is safe),
-   * including one asked for while that job runs.
-   */
-  readonly schedule: (id: string, afterMillis: number) => Effect.Effect<void>;
-}
+export type Jobs = FanOut.Jobs;
 
 /** An instance listed in the directory: its source (aggregate or view) and id. */
 export interface SourceRef {
@@ -135,6 +114,17 @@ export interface SourceRpc {
    */
   readonly cursor: (ref: SourceRef, target: string) => Effect.Effect<number>;
   /**
+   * For each key of `target` it still had live deliveries staged for when its
+   * reader first asked for the `cursor`, the highest of their seqs: the `prev`
+   * of the first row the reader gives the key, which the key refuses until it
+   * has them. Kept with the cursor. Older code doesn't have it: a reader then
+   * gives its first rows no `prev`.
+   */
+  readonly floors?: (
+    ref: SourceRef,
+    target: string,
+  ) => Effect.Effect<Readonly<Record<string, number>>>;
+  /**
    * Its stored rows (events, or a view key's entries) after `after`, as stored.
    * Any code answers it: nothing in it depends on the consumer asking.
    */
@@ -166,6 +156,8 @@ export interface Read {
   readonly rows: ReadonlyArray<unknown>;
   /** Fewer rows than asked for: the end of the log, and whether it switched the target to live there. */
   readonly handoff?: Handoff;
+  /** For `after` 0: the last seq the source sent the reader's key up to `from` (see `floors`). */
+  readonly prev?: number;
 }
 
 /** A page a key read from its source. */
@@ -183,6 +175,8 @@ export interface Pulled {
    * switch to live, rather than wait.
    */
   readonly end?: boolean;
+  /** The last seq of the page's rows for the key: the next page's first `prev`. */
+  readonly last?: number;
 }
 
 export interface ConsumerRpc {
@@ -281,6 +275,12 @@ export interface RunRpc {
    */
   readonly begin: (target: string, plan: Plan) => Effect.Effect<Begin>;
   readonly phase: (target: string) => Effect.Effect<Phase>;
+  /**
+   * The run's phase, for a key holding live deliveries that no scanner pushed
+   * history to. Before `ready`, the run notes the key and tells it
+   * (`ConsumerRpc.ready`) once every source's history is in.
+   */
+  readonly whenReady: (target: string, key: string) => Effect.Effect<Phase>;
   readonly progress: (target: string) => Effect.Effect<Progress>;
 }
 
@@ -342,6 +342,18 @@ export interface Progress {
   readonly lastError?: string;
 }
 
+/** Reuse terminal results from the previous Workflow step. A slow run must
+ * not spend the Worker's request budget polling every finished run again. */
+export const pollProgress = (
+  targets: ReadonlyArray<string>,
+  previous: ReadonlyArray<Progress>,
+  read: (target: string) => Effect.Effect<Progress>,
+) =>
+  Effect.forEach(targets, (target, index) => {
+    const run = previous[index];
+    return run?.target === target && run.phase === "complete" ? Effect.succeed(run) : read(target);
+  });
+
 /** How the roles reach each other. */
 export interface Network {
   readonly node: NodeRpc;
@@ -368,8 +380,6 @@ export interface Limits {
    * right after a deploy its new code may not have reached the object yet.
    */
   readonly firstRetryMillis: number;
-  /** How long a key without sources waits before asking whether discovery is complete again. */
-  readonly pollMillis: number;
   /**
    * Instances a directory node lists before it splits into 16 children, so every
    * node's share of a listing stays bounded and the tree grows as log16 of the instances.
@@ -394,7 +404,6 @@ export const defaultLimits: Limits = {
   apply: 200,
   staleRetryMillis: 30_000,
   firstRetryMillis: 1_000,
-  pollMillis: 5_000,
   leafSize: 256,
   depth: DEPTH,
 };
@@ -450,9 +459,13 @@ const childFor = (path: string, ref: SourceRef) =>
 const parentOf = (path: string) => (path.endsWith(":") ? "" : path.slice(0, -1));
 const refKey = (ref: SourceRef) => `${enc(ref.source)}:${enc(ref.id)}`;
 
-/** A buffered delivery's place in a key's merge: timestamp, then stream, then seq. */
-export const orderKey = (target: string, delivery: Delivery) =>
-  `bf:b:${enc(target)}:${pad(delivery.envelope.at, 15)}:${enc(delivery.source)}:${pad(delivery.seq, 12)}`;
+/**
+ * A buffered delivery's place in a key's merge: time, then stream, then seq.
+ * The time is the delivery's own, or `at`, when a row of its source that comes
+ * before it has a later one (see `buffer`).
+ */
+export const orderKey = (target: string, delivery: Delivery, at: number = delivery.envelope.at) =>
+  `bf:b:${enc(target)}:${pad(at, 15)}:${enc(delivery.source)}:${pad(delivery.seq, 12)}`;
 
 // ---------------------------------------------------------------- outbox
 
@@ -482,25 +495,12 @@ const LIST_PAGE = 512;
 /** How long a key started with a wait pauses between pages that couldn't go further. */
 const WAIT_PAUSE_MS = 50;
 
-/**
- * Cloudflare refuses calls when an account puts too much load on Durable
- * Objects, and resets an isolate whose objects (many share one) use too much
- * memory. Either is a sign to send less: a refused call is tried again later,
- * not at once, so a wide run backs off to the load the account can take
- * rather than collapse under its own retries.
- */
-export const overloaded = (cause: Cause.Cause<unknown>) => {
-  const error = Cause.squash(cause);
-  return /too much load|too many concurrent|overloaded|try again later|exceeded its memory limit/i.test(
-    Predicate.hasProperty(error, "message") ? String(error.message) : String(error),
-  );
-};
-
-/** A wait after `failures` failures in a row: doubling from `base`, up to `max`, jittered. */
-const backoff = (failures: number, base: number, max: number) =>
-  Effect.map(Random.next, (jitter) =>
-    Math.round(Math.min(max, base * 2 ** Math.max(0, failures - 1)) * (0.5 + jitter)),
-  );
+export const overloaded = FanOut.overloaded;
+/** How long a call may take, beyond the work it was asked to wait for, before it counts as lost. */
+const CALL_TIMEOUT_MS = 20_000;
+/** How long a key works on its history before it answers a relay that is waiting for it. */
+const RELAY_KEY_WAIT_MS = 10_000;
+const backoff = FanOut.backoff;
 
 /** A key's pause between pages: short while it makes progress, backing off while calls fail. */
 const pause = (failures: number) =>
@@ -516,20 +516,18 @@ const pause = (failures: number) =>
 const makeRetry = (storage: Storage, jobs: Jobs, limits: Limits) => {
   const key = (id: string) => `bf:retry:${id}`;
   return {
-    later: (id: string, slowMillis: number) =>
-      Effect.gen(function* () {
-        const tries = (yield* storage.get<number>(key(id))) ?? 0;
-        yield* storage.put({ [key(id)]: tries + 1 });
-        yield* jobs.schedule(
-          id,
-          Math.min(slowMillis * 4, limits.firstRetryMillis * 2 ** Math.min(tries, 20)),
-        );
-      }),
+    later: Effect.fn(function* (id: string, slowMillis: number) {
+      const tries = (yield* storage.get<number>(key(id))) ?? 0;
+      yield* storage.put({ [key(id)]: tries + 1 });
+      yield* jobs.schedule(
+        id,
+        Math.min(slowMillis * 4, limits.firstRetryMillis * 2 ** Math.min(tries, 20)),
+      );
+    }),
     /** The job went through: its next failure retries soon again. */
-    clear: (id: string) =>
-      Effect.gen(function* () {
-        if ((yield* storage.get(key(id))) !== undefined) yield* storage.delete([key(id)]);
-      }),
+    clear: Effect.fn(function* (id: string) {
+      if ((yield* storage.get(key(id))) !== undefined) yield* storage.delete([key(id)]);
+    }),
   };
 };
 type Retry = ReturnType<typeof makeRetry>;
@@ -558,20 +556,87 @@ const readAt = (
   bounded(net.source.read(ref, target, key, after, limit)).pipe(
     Effect.catchCauseIf(
       (cause) => !overloaded(cause),
-      () =>
-        Effect.gen(function* () {
-          const from = after > 0 ? after : yield* cursorOf(net, ref, target);
-          const rows = yield* bounded(net.source.log(ref, from, limit));
-          return { from, rows } satisfies Read;
-        }),
+      Effect.fn(function* () {
+        const from = after > 0 ? after : yield* cursorOf(net, ref, target);
+        const rows = yield* bounded(net.source.log(ref, from, limit));
+        return { from, rows } satisfies Read;
+      }),
     ),
   );
 
 /** A target's generation: `view:Name#2` is 2. */
-const generationOf = (target: string) => Number(/#(\d+)$/.exec(target)?.[1] ?? 0);
+const generationOf = (target: string) => Number(/[#@](\d+)$/.exec(target)?.[1] ?? 0);
 
 /** Refused by an instance still on older code; the sender tries again later. */
 class Stale extends Data.TaggedError("Stale")<{ readonly message: string }> {}
+
+/**
+ * The first of `deliveries` a key would refuse, taking them in order from
+ * `cursors` (the last seq it has from each source): one at or below its
+ * source's cursor is a repeat, one whose `prev` is past it follows an event the
+ * key hasn't had. Revisions, and deliveries for another generation, are left out.
+ */
+export const firstGap = (
+  cursors: Readonly<Record<string, number>>,
+  deliveries: ReadonlyArray<Delivery>,
+  generation: number,
+): { readonly delivery: Delivery; readonly cursor: number } | undefined => {
+  const at: Record<string, number> = { ...cursors };
+  for (const delivery of deliveries) {
+    if (delivery.revision !== undefined || (delivery.target.generation ?? 0) !== generation)
+      continue;
+    const had = at[delivery.source] ?? 0;
+    if (had >= delivery.seq) continue;
+    if (delivery.prev !== undefined && delivery.prev > had) return { delivery, cursor: had };
+    at[delivery.source] = delivery.seq;
+  }
+  return undefined;
+};
+
+/**
+ * A key's refusal of a delivery that follows an event it hasn't had: its call
+ * fails, and the sender delivers it again, by then after the one it lacked.
+ */
+export class IntakeGap extends Data.TaggedError("IntakeGap")<{ readonly message: string }> {}
+
+/** The refusal (see `IntakeGap`) of `consumer`'s key for the delivery `firstGap` found. */
+export const intakeGap = (consumer: string, gap: NonNullable<ReturnType<typeof firstGap>>) =>
+  new IntakeGap({
+    message: `${consumer} refused ${gap.delivery.source} seq ${gap.delivery.seq}: it follows seq ${gap.delivery.prev}, and the key has ${gap.cursor}`,
+  });
+
+/** Give a key's deliveries, in order, the seq each follows: the first follows `last`. */
+const chain = (deliveries: ReadonlyArray<Delivery>, last: number | undefined) => {
+  let prev = last;
+  const chained = deliveries.map((delivery) => {
+    const out = prev === undefined ? delivery : { ...delivery, prev };
+    prev = delivery.seq;
+    return out;
+  });
+  return { chained, last: prev };
+};
+
+/** How many times a reader asks a source for its floors before it takes it to be on older code. */
+const FLOOR_TRIES = 3;
+
+/**
+ * A source's floors (see `SourceRpc.floors`). A call that fails is asked again:
+ * without them a key can take a row ahead of a commit still in the source's
+ * outbox, and drop that commit as a repeat. None from a source that still
+ * fails, which is one on older code. A call the account's load refused fails,
+ * for the caller to back off.
+ */
+const floorsAt = Effect.fn(function* (net: Network, ref: SourceRef, target: string) {
+  const floors = net.source.floors;
+  if (floors === undefined) return {} as Readonly<Record<string, number>>;
+  for (let tries = 1; ; tries += 1) {
+    const exit = yield* floors(ref, target).pipe(bounded, Effect.exit);
+    if (Exit.isSuccess(exit)) return exit.value;
+    if (overloaded(exit.cause)) return yield* Effect.failCause(exit.cause);
+    if (tries >= FLOOR_TRIES) return {} as Readonly<Record<string, number>>;
+    yield* Effect.sleep("100 millis");
+  }
+});
 
 /**
  * A source's durable outbox of control messages: staged with the state change
@@ -585,7 +650,7 @@ const outbox = (storage: Storage, jobs: Jobs, net: Network, retry: Retry) => {
   const acquire = storage.exclusive(
     Effect.gen(function* () {
       const held = yield* storage.get<number>("bf:q-lease");
-      const now = yield* Effect.sync(() => Date.now());
+      const now = yield* Clock.currentTimeMillis;
       if (held !== undefined && held > now) return false;
       yield* storage.put({ "bf:q-lease": now + OUTBOX_LEASE_MS });
       return true;
@@ -617,18 +682,17 @@ const outbox = (storage: Storage, jobs: Jobs, net: Network, retry: Retry) => {
   });
   return {
     /** Stage messages; call inside the exclusive section that commits their cause. */
-    stage: (messages: ReadonlyArray<Message>) =>
-      Effect.gen(function* () {
-        if (messages.length === 0) return;
-        const last = ((yield* storage.get<number>("bf:q-seq")) ?? 0) + messages.length;
-        const rows: Record<string, Message> = { "bf:q-seq": last as never };
-        messages.forEach((message, index) => {
-          rows[`bf:q:${pad(last - messages.length + index + 1, 12)}`] = message;
-        });
-        yield* storage.put(rows);
-        // The backstop: sent even if this instance dies before a flush runs.
-        yield* jobs.schedule("bf-flush", 5_000);
-      }),
+    stage: Effect.fn(function* (messages: ReadonlyArray<Message>) {
+      if (messages.length === 0) return;
+      const last = ((yield* storage.get<number>("bf:q-seq")) ?? 0) + messages.length;
+      const rows: Record<string, Message> = { "bf:q-seq": last as never };
+      messages.forEach((message, index) => {
+        rows[`bf:q:${pad(last - messages.length + index + 1, 12)}`] = message;
+      });
+      yield* storage.put(rows);
+      // The backstop: sent even if this instance dies before a flush runs.
+      yield* jobs.schedule("bf-flush", 5_000);
+    }),
     flush,
   };
 };
@@ -640,6 +704,8 @@ export interface SourceHost {
   readonly ref: SourceRef;
   /** Every consumer in the model this instance's code runs: a target outside it is from newer code. */
   readonly model: () => ReadonlyArray<string>;
+  /** The consumers this instance's events reach, in the code it runs now. */
+  readonly targets: () => ReadonlyArray<string>;
   /** Whether `target`'s keys are keyed by their source: each reads its own source's log. */
   readonly singleSource?: (target: string) => boolean;
   /** Its current version: the seq of its last event or entry. */
@@ -649,6 +715,12 @@ export interface SourceHost {
   readonly markLive: (target: string) => Effect.Effect<void>;
   /** Its stored rows after `after`, as stored: what a reader routes with its own code. */
   readonly log: (after: number, limit: number) => Effect.Effect<ReadonlyArray<unknown>>;
+  /**
+   * For each key of `target` it has deliveries for that it hasn't sent yet, the
+   * highest of their seqs. A host whose deliveries reach their keys before its
+   * commit returns leaves it out.
+   */
+  readonly pending?: (target: string) => Effect.Effect<Readonly<Record<string, number>>>;
 }
 
 /**
@@ -671,6 +743,8 @@ export const makeSource = (
   const kickedKey = (target: string) => `bf:kick:${enc(target)}`;
 
   const fromKey = (target: string) => `bf:from:${enc(target)}`;
+  /** `floors` as they were when a reader first asked for `target`'s cursor. */
+  const floorsKey = (target: string) => `bf:floors:${enc(target)}`;
 
   /**
    * Where live routing to `target` stopped (see `SourceRpc.cursor`), as it was
@@ -684,60 +758,100 @@ export const makeSource = (
         if (kept !== undefined) return kept;
         const routed = yield* host.routed;
         const from = routed === undefined ? yield* host.version : (routed[target] ?? 0);
-        yield* storage.put({ [fromKey(target)]: from });
+        // A key may not have yet what was staged for it before here: its reader's
+        // first row follows the last of it.
+        const floors = host.pending === undefined ? {} : yield* host.pending(target);
+        yield* storage.put({
+          [fromKey(target)]: from,
+          ...(Object.keys(floors).length > 0 ? { [floorsKey(target)]: floors } : {}),
+        });
         return from;
       }),
     );
 
-  const handoff = (target: string, key: string, through: number) =>
-    Effect.gen(function* () {
-      if (!host.model().includes(target)) return "stale" as Handoff;
-      const result = yield* storage.exclusive(
-        Effect.gen(function* () {
-          // Rows were added after the reader read up to `through`: it reads them first.
-          if ((yield* host.version) > through) return "more" as const;
-          const routed = yield* host.routed;
-          if (routed !== undefined && (routed[target] ?? 0) < through) yield* host.markLive(target);
-          yield* storage.delete([kickedKey(target)]);
-          return "live" as const;
-        }),
-      );
-      yield* trace("handoff", { source: host.ref, target, key, through, result });
-      return result as Handoff;
-    });
+  const handoff = Effect.fn(function* (target: string, key: string, through: number) {
+    if (!host.model().includes(target)) return "stale" as Handoff;
+    const result = yield* storage.exclusive(
+      Effect.gen(function* () {
+        // Rows were added after the reader read up to `through`: it reads them first.
+        if ((yield* host.version) > through) return "more" as const;
+        const routed = yield* host.routed;
+        if (routed !== undefined && (routed[target] ?? 0) < through) yield* host.markLive(target);
+        yield* storage.delete([kickedKey(target)]);
+        return "live" as const;
+      }),
+    );
+    yield* trace("handoff", { source: host.ref, target, key, through, result });
+    return result as Handoff;
+  });
+
+  const onCommit = Effect.fn(function* (target: string) {
+    if ((yield* storage.get(kickedKey(target))) !== undefined) return;
+    yield* storage.put({ [kickedKey(target)]: true });
+    yield* queue.stage([
+      host.singleSource?.(target) === true
+        ? { kind: "start", target, key: host.ref.id, ref: host.ref }
+        : { kind: "kick", target, ref: host.ref },
+    ]);
+  });
 
   return {
     /**
      * A commit withheld `target`'s deliveries: it is behind here. Ask for a
      * reader, once. Call inside the commit's exclusive section.
      */
-    onCommit: (target: string) =>
+    onCommit,
+
+    /**
+     * Ask for a reader for each target this instance is behind on. An instance
+     * lists itself in the directory after its first commit, so a consumer
+     * deployed in between may have listed the directory without it: the next
+     * commit would ask for a reader (see `onCommit`), and this does not wait
+     * for one. Call it once the instance is listed.
+     */
+    catchUp: storage.exclusive(
       Effect.gen(function* () {
-        if ((yield* storage.get(kickedKey(target))) !== undefined) return;
-        yield* storage.put({ [kickedKey(target)]: true });
-        yield* queue.stage([
-          host.singleSource?.(target) === true
-            ? { kind: "start", target, key: host.ref.id, ref: host.ref }
-            : { kind: "kick", target, ref: host.ref },
-        ]);
+        const routed = yield* host.routed;
+        // No cursors: it predates catch-up, and every consumer is taken as caught up.
+        if (routed === undefined) return;
+        const version = yield* host.version;
+        for (const target of host.targets())
+          if ((routed[target] ?? 0) !== version) yield* onCommit(target);
       }),
+    ),
 
     log: (after: number, limit: number) => host.log(after, limit),
 
     cursor: (target: string) => cursor(target),
 
-    read: (target: string, key: string, after: number, limit: number) =>
-      Effect.gen(function* () {
-        const from = after > 0 ? after : yield* cursor(target);
-        const rows = yield* host.log(from, limit);
-        if (rows.length >= limit) return { from, rows } satisfies Read;
-        // Rows are numbered without gaps: these end at `from + rows.length`.
-        return {
-          from,
-          rows,
-          handoff: yield* handoff(target, key, from + rows.length),
-        } satisfies Read;
-      }),
+    /** See `SourceRpc.floors`: kept with the cursor, as they were when it was first asked. */
+    floors: Effect.fn(function* (target: string) {
+      yield* cursor(target);
+      return (yield* storage.get<Record<string, number>>(floorsKey(target))) ?? {};
+    }),
+
+    read: Effect.fn(function* (
+      target: string,
+      key: string,
+      after: number,
+      limit: number,
+    ): Effect.fn.Return<Read> {
+      const from = after > 0 ? after : yield* cursor(target);
+      const floor =
+        after > 0
+          ? undefined
+          : (yield* storage.get<Record<string, number>>(floorsKey(target)))?.[key];
+      const prev = floor === undefined ? {} : { prev: floor };
+      const rows = yield* host.log(from, limit);
+      if (rows.length >= limit) return { from, rows, ...prev } satisfies Read;
+      // Rows are numbered without gaps: these end at `from + rows.length`.
+      return {
+        from,
+        rows,
+        handoff: yield* handoff(target, key, from + rows.length),
+        ...prev,
+      } satisfies Read;
+    }),
 
     handoff: (target: string, key: string, through: number) => handoff(target, key, through),
 
@@ -780,6 +894,8 @@ interface ScanState {
   readonly readied?: boolean;
   /** Started by a commit, not a run: it asks the run whether it is past the barrier. */
   readonly kicked?: boolean;
+  /** The source's floors when it started (see `SourceRpc.floors`): the `prev` of each key's first row. */
+  readonly floors?: Readonly<Record<string, number>>;
 }
 
 /**
@@ -803,36 +919,43 @@ export const makeScanner = (
   const getState = (target: string) => storage.get<ScanState>(stateKey(target));
 
   /** Start where the source's live routing stopped: the keys have every row before it. */
-  const start = (target: string, state: ScanState) =>
-    Effect.gen(function* () {
-      const cursor = yield* cursorOf(net, state.ref, target);
-      return yield* storage.exclusive(
-        Effect.gen(function* () {
-          const current = (yield* getState(target)) ?? state;
-          if (current.started) return current;
-          const started = { ...current, started: true, through: Math.max(current.through, cursor) };
-          yield* storage.put({ [stateKey(target)]: started });
-          return started;
-        }),
-      );
-    });
+  const start = Effect.fn(function* (target: string, state: ScanState) {
+    // Asked at once: the source answers both as of the first time either asks.
+    const [cursor, floors] = yield* Effect.all(
+      [cursorOf(net, state.ref, target), Effect.orDie(floorsAt(net, state.ref, target))],
+      { concurrency: 2 },
+    );
+    return yield* storage.exclusive(
+      Effect.gen(function* () {
+        const current = (yield* getState(target)) ?? state;
+        if (current.started) return current;
+        const started = {
+          ...current,
+          started: true,
+          through: Math.max(current.through, cursor),
+          floors,
+        };
+        yield* storage.put({ [stateKey(target)]: started });
+        return started;
+      }),
+    );
+  });
 
   /** Whether the run is past its barrier, as far as this scanner knows (it asks only if a commit started it). */
-  const pastBarrier = (target: string, state: ScanState) =>
-    Effect.gen(function* () {
-      if (state.readied) return true;
-      if (!state.kicked) return false;
-      const phase = yield* net.run.phase(target);
-      if (phase !== "ready" && phase !== "complete") return false;
-      yield* storage.exclusive(
-        Effect.gen(function* () {
-          const current = yield* getState(target);
-          if (current !== undefined && !current.readied)
-            yield* storage.put({ [stateKey(target)]: { ...current, readied: true } });
-        }),
-      );
-      return true;
-    });
+  const pastBarrier = Effect.fn(function* (target: string, state: ScanState) {
+    if (state.readied) return true;
+    if (!state.kicked) return false;
+    const phase = yield* net.run.phase(target);
+    if (phase !== "ready" && phase !== "complete") return false;
+    yield* storage.exclusive(
+      Effect.gen(function* () {
+        const current = yield* getState(target);
+        if (current !== undefined && !current.readied)
+          yield* storage.put({ [stateKey(target)]: { ...current, readied: true } });
+      }),
+    );
+    return true;
+  });
 
   const init = (target: string, ref: SourceRef, kicked = false) =>
     storage.exclusive(
@@ -857,155 +980,160 @@ export const makeScanner = (
    * keys; `next` says whether to step again now, later (the source is on older
    * code), or never (it routes the target live).
    */
-  const step = (
+  const step = Effect.fn(function* (
     target: string,
-  ): Effect.Effect<{ readonly pushed: boolean; readonly next: "now" | "later" | "never" }> =>
-    Effect.gen(function* () {
-      const found = yield* getState(target);
-      if (found === undefined || found.live) return { pushed: true, next: "never" } as const;
-      const state = found.started ? found : yield* start(target, found);
-      const rows = yield* bounded(net.source.log(state.ref, state.through, limits.page)).pipe(
-        Effect.orDie,
+  ): Effect.fn.Return<{ readonly pushed: boolean; readonly next: "now" | "later" | "never" }> {
+    const found = yield* getState(target);
+    if (found === undefined || found.live) return { pushed: true, next: "never" } as const;
+    const state = found.started ? found : yield* start(target, found);
+    const rows = yield* bounded(net.source.log(state.ref, state.through, limits.page)).pipe(
+      Effect.orDie,
+    );
+    if (rows.length > 0) {
+      const routed = yield* host.route(target, state.ref, rows);
+      const through = routed.length > 0 ? routed[routed.length - 1]!.seq : state.through;
+      const byKey = new Map<string, Array<Delivery>>();
+      for (const row of routed)
+        for (const delivery of row.deliveries) {
+          const list = byKey.get(delivery.key) ?? [];
+          list.push(delivery);
+          byKey.set(delivery.key, list);
+        }
+      // Each row follows the last one pushed to its key, or for the first, the
+      // source's floor: a key missing rows before them refuses them, and the push fails.
+      const keys: Record<string, number | true> = {};
+      yield* Effect.forEach(
+        byKey,
+        Effect.fnUntraced(function* ([key, deliveries]) {
+          const row = `${keysPrefix(target)}${enc(key)}`;
+          const pushed = yield* storage.get<number | true>(row);
+          const { chained, last } = chain(
+            deliveries,
+            typeof pushed === "number" ? pushed : state.floors?.[key],
+          );
+          keys[row] = last ?? true;
+          yield* bounded(net.consumer.push(target, key, chained)).pipe(Effect.orDie);
+        }),
+        { concurrency: limits.concurrency, discard: true },
       );
-      if (rows.length > 0) {
-        const routed = yield* host.route(target, state.ref, rows);
-        const through = routed.length > 0 ? routed[routed.length - 1]!.seq : state.through;
-        const byKey = new Map<string, Array<Delivery>>();
-        for (const row of routed)
-          for (const delivery of row.deliveries) {
-            const list = byKey.get(delivery.key) ?? [];
-            list.push(delivery);
-            byKey.set(delivery.key, list);
-          }
+      // The keys first, so a `ready` pass lists them; then, past the barrier (which no
+      // pass will tell them of), tell them here; only then move past these rows, so a
+      // step that fails telling them reads and tells them again. (`ready` marks the
+      // state before it lists keys, so a key is told by one or the other.)
+      yield* storage.exclusive(storage.put(keys));
+      const current = yield* getState(target);
+      if (current === undefined || current.through !== state.through)
+        return { pushed: state.scanned, next: "now" } as const;
+      if (yield* pastBarrier(target, current))
         yield* Effect.forEach(
-          byKey,
-          ([key, deliveries]) =>
-            bounded(net.consumer.push(target, key, deliveries)).pipe(Effect.orDie),
+          byKey.keys(),
+          (key) => bounded(net.consumer.ready(target, key, 0)).pipe(Effect.orDie),
           { concurrency: limits.concurrency, discard: true },
         );
-        // The keys first, so a `ready` pass lists them; then, past the barrier (which no
-        // pass will tell them of), tell them here; only then move past these rows, so a
-        // step that fails telling them reads and tells them again. (`ready` marks the
-        // state before it lists keys, so a key is told by one or the other.)
-        const keys: Record<string, true> = {};
-        for (const key of byKey.keys()) keys[`${keysPrefix(target)}${enc(key)}`] = true;
-        yield* storage.exclusive(storage.put(keys));
-        const current = yield* getState(target);
-        if (current === undefined || current.through !== state.through)
-          return { pushed: state.scanned, next: "now" } as const;
-        if (yield* pastBarrier(target, current))
-          yield* Effect.forEach(
-            byKey.keys(),
-            (key) => bounded(net.consumer.ready(target, key, 0)).pipe(Effect.orDie),
-            { concurrency: limits.concurrency, discard: true },
-          );
-        yield* storage.exclusive(
-          Effect.gen(function* () {
-            const latest = yield* getState(target);
-            if (latest !== undefined && latest.through === state.through)
-              yield* storage.put({ [stateKey(target)]: { ...latest, through } });
-          }),
-        );
-        if (rows.length >= limits.page) return { pushed: state.scanned, next: "now" } as const;
-      }
-      // The end of the log: ask the source to deliver live from here.
-      const after = (yield* getState(target))!;
-      const handoff = yield* bounded(net.source.handoff(after.ref, target, "", after.through)).pipe(
-        Effect.catchCause(() => Effect.succeed("stale" as Handoff)),
+      yield* storage.exclusive(
+        Effect.gen(function* () {
+          const latest = yield* getState(target);
+          if (latest !== undefined && latest.through === state.through)
+            yield* storage.put({ [stateKey(target)]: { ...latest, through } });
+        }),
       );
-      if (handoff === "more") return { pushed: after.scanned, next: "now" } as const;
+      if (rows.length >= limits.page) return { pushed: state.scanned, next: "now" } as const;
+    }
+    // The end of the log: ask the source to deliver live from here.
+    const after = (yield* getState(target))!;
+    const handoff = yield* bounded(net.source.handoff(after.ref, target, "", after.through)).pipe(
+      Effect.catchCause(() => Effect.succeed("stale" as Handoff)),
+    );
+    if (handoff === "more") return { pushed: after.scanned, next: "now" } as const;
+    yield* storage.exclusive(
+      Effect.gen(function* () {
+        const current = yield* getState(target);
+        if (current === undefined || current.through !== after.through) return;
+        yield* storage.put({
+          [stateKey(target)]: { ...current, scanned: true, live: handoff === "live" },
+        });
+      }),
+    );
+    yield* trace("scanned", { ref: after.ref, target, through: after.through, handoff });
+    // Still on older code: read on later, past what arrives meanwhile.
+    if (handoff === "stale") yield* retry.later(jobId(target), limits.staleRetryMillis);
+    else yield* retry.clear(jobId(target));
+    return { pushed: true, next: handoff === "live" ? "never" : "later" } as const;
+  });
+
+  /** Keep stepping until the history up to now is pushed, or `until` (epoch ms). */
+  const scanUntil = Effect.fn(function* (target: string, until: number) {
+    while (true) {
+      const { pushed, next } = yield* step(target);
+      if (pushed) return true;
+      if (next !== "now" || (yield* Clock.currentTimeMillis) >= until) {
+        // The rest in jobs; the run asks again.
+        if (next === "now") yield* jobs.schedule(jobId(target), 0);
+        return false;
+      }
+    }
+  });
+
+  return {
+    scan: Effect.fn(function* (target: string, ref: SourceRef, waitMillis: number) {
+      const state = yield* init(target, ref);
+      if (state.scanned) return true;
+      return yield* scanUntil(target, (yield* Clock.currentTimeMillis) + waitMillis);
+    }),
+
+    ready: Effect.fn(function* (target: string, waitMillis: number) {
+      // Marked before it lists keys: one pushed to after the listing is told by `step`.
       yield* storage.exclusive(
         Effect.gen(function* () {
           const current = yield* getState(target);
-          if (current === undefined || current.through !== after.through) return;
-          yield* storage.put({
-            [stateKey(target)]: { ...current, scanned: true, live: handoff === "live" },
-          });
+          if (current !== undefined && !current.readied)
+            yield* storage.put({ [stateKey(target)]: { ...current, readied: true } });
         }),
       );
-      yield* trace("scanned", { ref: after.ref, target, through: after.through, handoff });
-      // Still on older code: read on later, past what arrives meanwhile.
-      if (handoff === "stale") yield* retry.later(jobId(target), limits.staleRetryMillis);
-      else yield* retry.clear(jobId(target));
-      return { pushed: true, next: handoff === "live" ? "never" : "later" } as const;
-    });
-
-  /** Keep stepping until the history up to now is pushed, or `until` (epoch ms). */
-  const scanUntil = (target: string, until: number) =>
-    Effect.gen(function* () {
+      const until = (yield* Clock.currentTimeMillis) + waitMillis;
+      let after: string | undefined;
+      let done = true;
       while (true) {
-        const { pushed, next } = yield* step(target);
-        if (pushed) return true;
-        if (next !== "now" || (yield* Clock.currentTimeMillis) >= until) {
-          // The rest in jobs; the run asks again.
-          if (next === "now") yield* jobs.schedule(jobId(target), 0);
-          return false;
-        }
-      }
-    });
-
-  return {
-    scan: (target: string, ref: SourceRef, waitMillis: number) =>
-      Effect.gen(function* () {
-        const state = yield* init(target, ref);
-        if (state.scanned) return true;
-        return yield* scanUntil(target, (yield* Clock.currentTimeMillis) + waitMillis);
-      }),
-
-    ready: (target: string, waitMillis: number) =>
-      Effect.gen(function* () {
-        // Marked before it lists keys: one pushed to after the listing is told by `step`.
-        yield* storage.exclusive(
-          Effect.gen(function* () {
-            const current = yield* getState(target);
-            if (current !== undefined && !current.readied)
-              yield* storage.put({ [stateKey(target)]: { ...current, readied: true } });
+        const rows = yield* storage.list({
+          prefix: keysPrefix(target),
+          ...(after === undefined ? {} : { startAfter: after }),
+          limit: 256,
+        });
+        if (rows.length === 0) return done;
+        const settled = yield* Effect.forEach(
+          rows,
+          Effect.fn(function* ([row]) {
+            const key = decodeURIComponent(row.slice(keysPrefix(target).length));
+            while (true) {
+              const left = until - (yield* Clock.currentTimeMillis);
+              const wait = Math.max(0, Math.min(RELAY_KEY_WAIT_MS, left));
+              const result = yield* net.consumer
+                .ready(target, key, wait)
+                .pipe(Effect.timeout(`${wait + CALL_TIMEOUT_MS} millis`), Effect.orDie);
+              if (result === "settled") return true;
+              if ((yield* Clock.currentTimeMillis) >= until) return false;
+            }
           }),
+          { concurrency: limits.concurrency },
         );
-        const until = (yield* Clock.currentTimeMillis) + waitMillis;
-        let after: string | undefined;
-        let done = true;
-        while (true) {
-          const rows = yield* storage.list({
-            prefix: keysPrefix(target),
-            ...(after === undefined ? {} : { startAfter: after }),
-            limit: 256,
-          });
-          if (rows.length === 0) return done;
-          const settled = yield* Effect.forEach(
-            rows,
-            ([row]) =>
-              Effect.gen(function* () {
-                const key = decodeURIComponent(row.slice(keysPrefix(target).length));
-                while (true) {
-                  const left = until - (yield* Clock.currentTimeMillis);
-                  const wait = Math.max(0, Math.min(RELAY_KEY_WAIT_MS, left));
-                  const result = yield* net.consumer
-                    .ready(target, key, wait)
-                    .pipe(Effect.timeout(`${wait + CALL_TIMEOUT_MS} millis`), Effect.orDie);
-                  if (result === "settled") return true;
-                  if ((yield* Clock.currentTimeMillis) >= until) return false;
-                }
-              }),
-            { concurrency: limits.concurrency },
-          );
-          done = done && settled.every(Boolean);
-          after = rows[rows.length - 1]![0];
-        }
-      }),
+        done = done && settled.every(Boolean);
+        after = rows[rows.length - 1]![0];
+      }
+    }),
 
-    kick: (target: string, ref: SourceRef) =>
-      Effect.gen(function* () {
-        const state = yield* init(target, ref, true);
-        if (!state.live) yield* jobs.schedule(jobId(target), 0);
-      }),
+    kick: Effect.fn(function* (target: string, ref: SourceRef) {
+      const state = yield* init(target, ref, true);
+      if (!state.live) yield* jobs.schedule(jobId(target), 0);
+    }),
 
     /** Run a scheduled job by its id. */
-    run: (id: string) =>
-      Effect.gen(function* () {
+    run: Effect.fn(
+      function* (id: string) {
         const { next } = yield* step(id.slice("bf-scan:".length));
         if (next === "now") yield* jobs.schedule(id, 0);
-      }).pipe(Effect.catchCause(() => retry.later(id, RETRY_MS))),
+      },
+      (effect, id) => effect.pipe(Effect.catchCause(() => retry.later(id, RETRY_MS))),
+    ),
   };
 };
 
@@ -1018,10 +1146,16 @@ interface Feed {
   readonly ref: SourceRef | null;
   /** The last seq pulled. */
   readonly cursor: number;
+  /** The last seq pulled for this key, or the source's floor before one: the next pulled row's `prev`. */
+  readonly last?: number;
   /** Switched to live delivery: nothing more to pull. */
   readonly live: boolean;
   /** Deliveries from it waiting in the buffer. */
   readonly buffered: number;
+  /** The highest seq buffered from it in order (see `buffer`). */
+  readonly top?: number;
+  /** The latest time a row buffered from it was given in the merge. */
+  readonly high?: number;
 }
 
 /** What a consumer key gives the protocol. */
@@ -1052,6 +1186,18 @@ export interface ConsumerHost {
    * exclusive section.
    */
   readonly apply: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>;
+  /**
+   * `apply` for a consumer that ends up the same whether it takes deliveries
+   * one call each or all in one (a projection's log): the merge then gives it
+   * each page in one call, written once.
+   */
+  readonly applyRun?: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>;
+  /**
+   * Whether the key would refuse `delivery` (see `firstGap`): its `prev` is
+   * past what the key has from its source. The merge leaves it buffered and
+   * waits for the rows before it. A host without it takes every row by seq.
+   */
+  readonly gap?: (delivery: Delivery) => Effect.Effect<boolean>;
   /** Work an `apply` left for after its exclusive section commits (pushes, sends). */
   readonly after?: Effect.Effect<void>;
 }
@@ -1071,6 +1217,19 @@ export const makeConsumer = (
   const T = (target: string) => enc(target);
   const backfillKey = (target: string) => `bf:c:${T(target)}`;
   const doneKey = (target: string) => `bf:done:${T(target)}`;
+  /**
+   * Targets this key read as done. Done is never undone, so a read that found
+   * it needn't be repeated; only a read is remembered, never a write, which a
+   * transaction can roll back.
+   */
+  const seenDone = new Set<string>();
+  const isDone = (target: string) =>
+    seenDone.has(target)
+      ? Effect.succeed(true)
+      : Effect.map(storage.get(doneKey(target)), (done) => {
+          if (done) seenDone.add(target);
+          return !!done;
+        });
   const feedKey = (target: string, stream: string) => `bf:f:${T(target)}:${enc(stream)}`;
   const feedsPrefix = (target: string) => `bf:f:${T(target)}:`;
   /** Feeds still pulling with nothing buffered: the merge can't apply past them. */
@@ -1081,6 +1240,13 @@ export const makeConsumer = (
   const bufferPrefix = (target: string) => `bf:b:${T(target)}:`;
   /** A buffered delivery held, not counted: see `buffer`. */
   const heldKey = (row: string) => `bf:h:${row.slice("bf:b:".length)}`;
+  /**
+   * Where the buffer holds a delivery that isn't at its own time (see `buffer`),
+   * by source and seq: a repeat of it finds its row there.
+   */
+  const bySourcePrefix = (target: string) => `bf:s:${T(target)}:`;
+  const bySourceKey = (target: string, delivery: Delivery) =>
+    `${bySourcePrefix(target)}${enc(delivery.source)}:${pad(delivery.seq, 12)}`;
   const jobId = (target: string) => `bf-merge:${target}`;
   /** Keyed by its source: it has read its source's log to the end (its history is here). */
   const caughtKey = (target: string) => `bf:caught:${T(target)}`;
@@ -1102,170 +1268,248 @@ export const makeConsumer = (
     readonly pushed?: boolean;
   }
 
-  const begin = (target: string) =>
-    Effect.gen(function* () {
-      const existing = yield* storage.get<Backfill>(backfillKey(target));
-      if (existing) return existing;
-      const backfill: Backfill = { ready: false };
-      yield* storage.put({ [backfillKey(target)]: backfill });
-      yield* jobs.schedule(jobId(target), 0);
-      return backfill;
-    });
+  const begin = Effect.fn(function* (target: string) {
+    const existing = yield* storage.get<Backfill>(backfillKey(target));
+    if (existing) return existing;
+    const backfill: Backfill = { ready: false };
+    yield* storage.put({ [backfillKey(target)]: backfill });
+    yield* jobs.schedule(jobId(target), 0);
+    return backfill;
+  });
 
   /** Record a feed's buffered count and whether it starves the merge. */
   const starves = (feed: Feed | undefined) =>
     feed !== undefined && !feed.live && feed.buffered === 0;
-  const putFeed = (target: string, stream: string, feed: Feed) =>
-    Effect.gen(function* () {
-      const before = yield* storage.get<Feed>(feedKey(target, stream));
-      yield* storage.put({ [feedKey(target, stream)]: feed });
-      // The indexes change only when the feed's state does: one write per row otherwise.
-      if (before === undefined || before.live !== feed.live) {
-        if (!feed.live) yield* storage.put({ [pullingKey(target, stream)]: true });
-        else yield* storage.delete([pullingKey(target, stream)]);
-      }
-      if (before === undefined || starves(before) !== starves(feed)) {
-        if (starves(feed)) yield* storage.put({ [starvedKey(target, stream)]: true });
-        else yield* storage.delete([starvedKey(target, stream)]);
-      }
-    });
+  const putFeed = Effect.fn(function* (
+    target: string,
+    stream: string,
+    feed: Feed,
+    /** The feed as stored, when the caller just read it (`null`: it has none). */
+    stored?: Feed | null,
+  ) {
+    const before =
+      stored === undefined
+        ? yield* storage.get<Feed>(feedKey(target, stream))
+        : (stored ?? undefined);
+    yield* storage.put({ [feedKey(target, stream)]: feed });
+    // The indexes change only when the feed's state does: one write per row otherwise.
+    if (before === undefined || before.live !== feed.live) {
+      if (!feed.live) yield* storage.put({ [pullingKey(target, stream)]: true });
+      else yield* storage.delete([pullingKey(target, stream)]);
+    }
+    if (before === undefined || starves(before) !== starves(feed)) {
+      if (starves(feed)) yield* storage.put({ [starvedKey(target, stream)]: true });
+      else yield* storage.delete([starvedKey(target, stream)]);
+    }
+  });
 
-  /** Buffer deliveries in merge order. Callers hold the exclusive section. */
-  const buffer = (target: string, deliveries: ReadonlyArray<Delivery>, live: boolean) =>
-    Effect.gen(function* () {
-      // Each feed is written once per call, however many of its deliveries arrive.
-      const feeds = new Map<string, Feed>();
-      for (const delivery of deliveries) {
-        const key = orderKey(target, delivery);
-        const feed = feeds.get(delivery.source) ??
-          (yield* storage.get<Feed>(feedKey(target, delivery.source))) ?? {
-            ref: null,
-            cursor: 0,
-            // Arriving live from a source it never heard of: one with no history for this key.
-            live,
-            buffered: 0,
-          };
-        if ((yield* storage.get(key)) !== undefined) {
-          // Held live, now read from the log too: it counts.
-          if (!live && (yield* storage.get(heldKey(key))) !== undefined) {
-            yield* storage.delete([heldKey(key)]);
-            feeds.set(delivery.source, { ...feed, buffered: feed.buffered + 1 });
-          }
-          continue;
-        }
-        yield* storage.put({ [key]: delivery });
-        if (live && feed.ref !== null && !feed.live) {
-          // Live from a source this key is still reading: the source went live before
-          // the key had the rows before this one (the answer that said so was lost). Held,
-          // not counted, so the merge waits for those rows before it applies this.
-          yield* storage.put({ [heldKey(key)]: true });
-          feeds.set(delivery.source, feed);
-          continue;
-        }
-        feeds.set(delivery.source, { ...feed, buffered: feed.buffered + 1 });
+  /**
+   * Buffer deliveries in merge order. Callers hold the exclusive section.
+   *
+   * The merge takes rows by time, and a key takes a source's seq at or below
+   * the last it applied as a repeat: so a source's rows must rise in time as
+   * they rise in seq. They need not (a view key's entry has the time of the
+   * event it was made from, and an instance's clock can step back), so a row
+   * that follows one of its source with a later time is given that time. Its
+   * place in the buffer is then recorded by source and seq (`bySourceKey`).
+   */
+  const buffer = Effect.fn(function* (
+    target: string,
+    deliveries: ReadonlyArray<Delivery>,
+    live: boolean,
+  ) {
+    // Each feed is written once per call, however many of its deliveries arrive.
+    const feeds = new Map<string, Feed>();
+    /** Each feed as it was stored when first read here. */
+    const stored = new Map<string, Feed | null>();
+    for (const delivery of deliveries) {
+      if (!feeds.has(delivery.source) && !stored.has(delivery.source))
+        stored.set(
+          delivery.source,
+          (yield* storage.get<Feed>(feedKey(target, delivery.source))) ?? null,
+        );
+      const feed = feeds.get(delivery.source) ??
+        stored.get(delivery.source) ?? {
+          ref: null,
+          cursor: 0,
+          // Arriving live from a source it never heard of: one with no history for this key.
+          live,
+          buffered: 0,
+        };
+      const own = orderKey(target, delivery);
+      const top = feed.top ?? 0;
+      const high = feed.high ?? 0;
+      // Live from a source this key is still reading: the source went live before
+      // the key had the rows before this one (the answer that said so was lost). Held,
+      // not counted, so the merge waits for those rows before it applies this.
+      const holds = live && feed.ref !== null && !feed.live;
+      if (
+        delivery.seq <= top &&
+        delivery.envelope.at < high &&
+        (yield* storage.get(bySourceKey(target, delivery))) !== undefined
+      ) {
+        // A repeat of a row that isn't at its own time.
+        continue;
       }
-      for (const [stream, feed] of feeds) yield* putFeed(target, stream, feed);
-    });
+      // The next of its source: it goes after every row of its source before it.
+      const next = !holds && delivery.seq > top;
+      const at = next ? Math.max(delivery.envelope.at, high) : delivery.envelope.at;
+      const key = orderKey(target, delivery, at);
+      const counted: Feed = next
+        ? { ...feed, buffered: feed.buffered + 1, top: delivery.seq, high: at }
+        : { ...feed, buffered: feed.buffered + 1 };
+      // The next of a source this key doesn't read itself, so holds no rows of
+      // (see `holds`): every row of it in the buffer is at or below `top`, so this
+      // one isn't there. Not for a feed whose rows were buffered by code that kept
+      // no `top`.
+      const fresh = next && feed.ref === null && (feed.top !== undefined || feed.buffered === 0);
+      if (fresh) {
+        // Nothing to look up.
+      } else if (key !== own && (yield* storage.get(own)) !== undefined) {
+        // Held live at its own time, now read from the log: it moves, and counts.
+        if ((yield* storage.get(heldKey(own))) === undefined) continue;
+        yield* storage.delete([own, heldKey(own)]);
+      } else if ((yield* storage.get(key)) !== undefined) {
+        // Held live, now read from the log too: it counts.
+        if (!live && (yield* storage.get(heldKey(key))) !== undefined) {
+          yield* storage.delete([heldKey(key)]);
+          feeds.set(delivery.source, counted);
+        }
+        continue;
+      }
+      yield* storage.put(
+        key === own
+          ? { [key]: delivery }
+          : { [key]: delivery, [bySourceKey(target, delivery)]: key },
+      );
+      if (holds) {
+        yield* storage.put({ [heldKey(key)]: true });
+        feeds.set(delivery.source, feed);
+        continue;
+      }
+      feeds.set(delivery.source, counted);
+    }
+    for (const [stream, feed] of feeds) yield* putFeed(target, stream, feed, stored.get(stream));
+  });
 
   /**
    * Read a page of the source's log and route it with this key's code. At the
    * end of the log, ask the source to deliver live from there: `caughtUp` either
    * way, since the key has every row the source had.
    */
-  const readLog = (target: string, ref: SourceRef, from: number) =>
-    Effect.gen(function* () {
-      // At first, start where the source's live routing stopped: this key has the rest.
-      const read = yield* readAt(net, ref, target, host.key, from, limits.page);
-      const rows = read.rows;
-      const routed = yield* host.history!(ref, rows);
-      const through = routed.length > 0 ? routed[routed.length - 1]!.seq : read.from;
-      const deliveries = routed
-        .flatMap((row) => row.deliveries)
-        .filter((delivery) => delivery.key === host.key);
-      if (rows.length >= limits.page)
-        return { deliveries, live: false, through, caughtUp: false } satisfies Pulled & {
-          readonly caughtUp: boolean;
-        };
-      const handoff =
-        read.handoff ??
-        (yield* bounded(net.source.handoff(ref, target, host.key, through)).pipe(
-          Effect.catchCause(() => Effect.succeed("stale" as Handoff)),
-        ));
+  const readLog = Effect.fn(function* (
+    target: string,
+    ref: SourceRef,
+    from: number,
+    last: number | undefined,
+  ) {
+    // At first, start where the source's live routing stopped: this key has the rest.
+    const read = yield* readAt(net, ref, target, host.key, from, limits.page);
+    const rows = read.rows;
+    const routed = yield* host.history!(ref, rows);
+    const through = routed.length > 0 ? routed[routed.length - 1]!.seq : read.from;
+    // Each follows the last one pulled, or for the first, the source's floor.
+    const { chained: deliveries, last: pulled } = chain(
+      routed.flatMap((row) => row.deliveries).filter((delivery) => delivery.key === host.key),
+      last ?? read.prev,
+    );
+    if (rows.length >= limits.page)
       return {
         deliveries,
-        live: handoff === "live",
+        live: false,
         through,
-        // Rows were added meanwhile: read them at once.
-        end: handoff === "more",
-        caughtUp: handoff !== "more",
+        last: pulled,
+        caughtUp: false,
       } satisfies Pulled & { readonly caughtUp: boolean };
-    });
+    const handoff =
+      read.handoff ??
+      (yield* bounded(net.source.handoff(ref, target, host.key, through)).pipe(
+        Effect.catchCause(() => Effect.succeed("stale" as Handoff)),
+      ));
+    return {
+      deliveries,
+      live: handoff === "live",
+      through,
+      last: pulled,
+      // Rows were added meanwhile: read them at once.
+      end: handoff === "more",
+      caughtUp: handoff !== "more",
+    } satisfies Pulled & { readonly caughtUp: boolean };
+  });
 
   /** Pull a page for each feed that starves the merge. */
-  const pullStarved = (target: string) =>
-    Effect.gen(function* () {
-      const starved = yield* storage.list({
-        prefix: starvedPrefix(target),
-        limit: limits.concurrency * 4,
-      });
-      const streams = starved.map(([row]) =>
-        decodeURIComponent(row.slice(starvedPrefix(target).length)),
-      );
-      // A page that reached the end of its source is followed at once by the pull
-      // that switches the feed to live, so the merge never stops to wait for it.
-      const pullFeed = (stream: string): Effect.Effect<boolean> =>
-        Effect.gen(function* () {
-          const feed = yield* storage.get<Feed>(feedKey(target, stream));
-          if (!feed || feed.live || feed.ref === null) return false;
-          // Keyed by its source: the key reads the source's log and routes it itself.
-          const pulled = yield* readLog(target, feed.ref, feed.cursor).pipe(
-            // Refused (still on older code) or lost in transit: pull it again later.
-            Effect.catchCause(() => Effect.void),
-          );
-          if (pulled === undefined) return true;
-          yield* storage.exclusive(
-            Effect.gen(function* () {
-              const current = yield* storage.get<Feed>(feedKey(target, stream));
-              if (!current || current.cursor !== feed.cursor) return;
-              // Read up to the end of its source's log: its history is here, whether
-              // or not the source could switch it to live delivery yet.
-              if (
-                "caughtUp" in pulled &&
-                pulled.caughtUp &&
-                !(yield* storage.get(caughtKey(target)))
-              ) {
-                yield* storage.put({ [caughtKey(target)]: true });
-                yield* trace("caught-up", { key: host.key, target });
-              }
-              // Its only source, and nothing buffered ahead: the page is already in
-              // order, so apply it rather than buffer it.
-              const direct =
-                host.singleSource?.() === true &&
-                (yield* storage.list({ prefix: bufferPrefix(target), limit: 1 })).length === 0;
-              if (direct) {
-                for (const delivery of pulled.deliveries) yield* host.apply([delivery]);
-              } else yield* buffer(target, pulled.deliveries, false);
-              const after = (yield* storage.get<Feed>(feedKey(target, stream)))!;
-              yield* putFeed(target, stream, {
-                ...after,
-                cursor: Math.max(
-                  after.cursor,
-                  pulled.through ?? 0,
-                  ...pulled.deliveries.map((d) => d.seq),
-                ),
-                live: pulled.live,
-              });
-            }),
-          );
-          if (pulled.end === true && !pulled.live) return yield* pullFeed(stream);
-          // A source on code without the target can't deliver live yet: read again later.
-          return "caughtUp" in pulled && pulled.caughtUp === true && !pulled.live;
-        });
-      const failed = yield* Effect.forEach(streams, pullFeed, {
-        concurrency: limits.concurrency,
-      });
-      return failed.some((stale) => stale);
+  const pullStarved = Effect.fn(function* (target: string) {
+    const starved = yield* storage.list({
+      prefix: starvedPrefix(target),
+      limit: limits.concurrency * 4,
     });
+    const streams = starved.map(([row]) =>
+      decodeURIComponent(row.slice(starvedPrefix(target).length)),
+    );
+    // A page that reached the end of its source is followed at once by the pull
+    // that switches the feed to live, so the merge never stops to wait for it.
+    const pullFeed = Effect.fn(function* (stream: string): Effect.fn.Return<boolean> {
+      const feed = yield* storage.get<Feed>(feedKey(target, stream));
+      if (!feed || feed.live || feed.ref === null) return false;
+      // Keyed by its source: the key reads the source's log and routes it itself.
+      const pulled = yield* readLog(target, feed.ref, feed.cursor, feed.last).pipe(
+        // Refused (still on older code) or lost in transit: pull it again later.
+        Effect.catchCause(() => Effect.void),
+      );
+      if (pulled === undefined) return true;
+      yield* storage.exclusive(
+        Effect.gen(function* () {
+          const current = yield* storage.get<Feed>(feedKey(target, stream));
+          if (!current || current.cursor !== feed.cursor) return;
+          // Read up to the end of its source's log: its history is here, whether
+          // or not the source could switch it to live delivery yet.
+          if ("caughtUp" in pulled && pulled.caughtUp && !(yield* storage.get(caughtKey(target)))) {
+            yield* storage.put({ [caughtKey(target)]: true });
+            yield* trace("caught-up", { key: host.key, target });
+          }
+          // Its only source, and nothing buffered ahead: the page is already in
+          // order, so apply it rather than buffer it. Unless rows before it are
+          // still on their way: then the merge waits for them.
+          const first = pulled.deliveries[0];
+          const direct =
+            host.singleSource?.() === true &&
+            (yield* storage.list({ prefix: bufferPrefix(target), limit: 1 })).length === 0 &&
+            !(first !== undefined && host.gap !== undefined && (yield* host.gap(first)));
+          if (direct) yield* applyAll(pulled.deliveries);
+          else yield* buffer(target, pulled.deliveries, false);
+          const after = (yield* storage.get<Feed>(feedKey(target, stream)))!;
+          yield* putFeed(target, stream, {
+            ...after,
+            cursor: Math.max(
+              after.cursor,
+              pulled.through ?? 0,
+              ...pulled.deliveries.map((d) => d.seq),
+            ),
+            live: pulled.live,
+            ...(pulled.last === undefined ? {} : { last: pulled.last }),
+          });
+        }),
+      );
+      if (pulled.end === true && !pulled.live) return yield* pullFeed(stream);
+      // A source on code without the target can't deliver live yet: read again later.
+      return "caughtUp" in pulled && pulled.caughtUp === true && !pulled.live;
+    });
+    const failed = yield* Effect.forEach(streams, pullFeed, {
+      concurrency: limits.concurrency,
+    });
+    return failed.some((stale) => stale);
+  });
+
+  /**
+   * Apply deliveries in order: each on its own (as live, so watchers and
+   * downstream consumers see every change), or at once where the host ends up
+   * the same either way (see `ConsumerHost.applyRun`).
+   */
+  const applyAll = Effect.fn(function* (deliveries: ReadonlyArray<Delivery>) {
+    if (deliveries.length === 0) return;
+    if (host.applyRun !== undefined) return yield* host.applyRun(deliveries);
+    for (const delivery of deliveries) yield* host.apply([delivery]);
+  });
 
   /**
    * Apply buffered deliveries in merge order while no pulling feed starves the
@@ -1279,44 +1523,78 @@ export const makeConsumer = (
         if (!backfill) return "done" as const;
         if ((yield* storage.list({ prefix: starvedPrefix(target), limit: 1 })).length > 0)
           return "starved" as const;
-        // A page in merge order, each delivery applied on its own (as live, so watchers and
-        // downstream consumers see every change), each feed written once. It stops after
+        // A page in merge order (see `applyAll`), each feed written once. It stops after
         // the delivery that leaves a feed still pulling with nothing buffered.
         const page = yield* storage.list<Delivery>({
           prefix: bufferPrefix(target),
           limit: limits.apply,
         });
         const feeds = new Map<string, Feed>();
-        const applied: Array<Delivery> = [];
+        /** Each feed as it was stored when first read here. */
+        const stored = new Map<string, Feed | null>();
+        /** Rows applied here, and where a moved one's place was recorded: one delete. */
+        const applied: Array<string> = [];
         let starved = false;
-        for (const [, delivery] of page) {
-          const feed =
-            feeds.get(delivery.source) ??
-            (yield* storage.get<Feed>(feedKey(target, delivery.source)))!;
+        /** The key is missing rows before one: it stays buffered until they come. */
+        let gapped = false;
+        /** The rows to apply, in order, and the last seq of each source among them. */
+        const run: Array<Delivery> = [];
+        const taken = new Map<string, number>();
+        const generation = generationOf(target);
+        for (const [row, delivery] of page) {
+          // One that follows a row of this page has what it follows. The key is asked
+          // about each source's first, and about one that doesn't follow the row
+          // before it here: the key may have what it follows from an earlier page.
+          const before = taken.get(delivery.source);
+          if (
+            host.gap !== undefined &&
+            (before === undefined || (delivery.prev !== undefined && delivery.prev > before)) &&
+            (yield* host.gap(delivery))
+          ) {
+            gapped = true;
+            break;
+          }
+          if ((delivery.target.generation ?? 0) === generation)
+            taken.set(delivery.source, Math.max(before ?? 0, delivery.seq));
+          if (!stored.has(delivery.source))
+            stored.set(
+              delivery.source,
+              (yield* storage.get<Feed>(feedKey(target, delivery.source))) ?? null,
+            );
+          const feed = feeds.get(delivery.source) ?? stored.get(delivery.source)!;
           // A held delivery wasn't counted (see `buffer`).
-          const row = orderKey(target, delivery);
-          const held = (yield* storage.get(heldKey(row))) !== undefined;
+          // Only a key that reads the source itself holds its rows.
+          const held = feed.ref !== null && (yield* storage.get(heldKey(row))) !== undefined;
           if (held) yield* storage.delete([heldKey(row)]);
           const next = held ? feed : { ...feed, buffered: feed.buffered - 1 };
           feeds.set(delivery.source, next);
-          yield* host.apply([delivery]);
-          applied.push(delivery);
+          run.push(delivery);
+          applied.push(row);
+          if (row !== orderKey(target, delivery)) applied.push(bySourceKey(target, delivery));
           if (starves(next)) {
             starved = true;
             break;
           }
         }
         if (applied.length > 0) {
-          yield* storage.delete(page.slice(0, applied.length).map(([row]) => row));
-          for (const [stream, feed] of feeds) yield* putFeed(target, stream, feed);
+          yield* applyAll(run);
+          yield* storage.delete(applied);
+          for (const [stream, feed] of feeds)
+            yield* putFeed(target, stream, feed, stored.get(stream));
         }
+        if (gapped) return "gap" as const;
         if (starved) return "starved" as const;
         if (page.length >= limits.apply) return "more" as const;
         if (!backfill.ready) return "waiting" as const;
         if ((yield* storage.list({ prefix: pullingPrefix(target), limit: 1 })).length > 0)
           return "starved" as const;
         // Ready, every feed live and the buffer empty: done, atomically with the last apply.
-        for (const prefix of [feedsPrefix(target), starvedPrefix(target), pullingPrefix(target)]) {
+        for (const prefix of [
+          feedsPrefix(target),
+          starvedPrefix(target),
+          pullingPrefix(target),
+          bySourcePrefix(target),
+        ]) {
           while (true) {
             const rows = yield* storage.list({ prefix, limit: 128 });
             if (rows.length === 0) break;
@@ -1340,190 +1618,204 @@ export const makeConsumer = (
    * Keyed by its source: read `ref`'s log from the start. Ready at once, since
    * it has no other source to wait for. Callers hold the exclusive section.
    */
-  const follow = (target: string, ref: SourceRef) =>
-    Effect.gen(function* () {
-      const backfill = yield* begin(target);
-      if (!backfill.ready)
-        yield* storage.put({ [backfillKey(target)]: { ...backfill, ready: true } });
-      const stream = `${ref.source}/${ref.id}`;
-      const feed = yield* storage.get<Feed>(feedKey(target, stream));
-      if (feed === undefined || feed.ref === null)
-        yield* putFeed(target, stream, {
-          ref,
-          cursor: 0,
-          live: false,
-          buffered: feed?.buffered ?? 0,
-        });
-    });
+  const follow = Effect.fn(function* (target: string, ref: SourceRef) {
+    const backfill = yield* begin(target);
+    if (!backfill.ready)
+      yield* storage.put({ [backfillKey(target)]: { ...backfill, ready: true } });
+    const stream = `${ref.source}/${ref.id}`;
+    const feed = yield* storage.get<Feed>(feedKey(target, stream));
+    if (feed === undefined || feed.ref === null)
+      yield* putFeed(target, stream, {
+        ...feed,
+        ref,
+        cursor: 0,
+        live: false,
+        buffered: feed?.buffered ?? 0,
+      });
+  });
 
   /** The merge job for one target. */
   /** The merge job for one target: `true` when it couldn't go on (a call failed), and waits. */
-  const merge = (target: string): Effect.Effect<boolean> =>
-    Effect.gen(function* () {
-      const backfill = yield* storage.get<Backfill>(backfillKey(target));
-      if (!backfill) return false;
-      if (!backfill.ready) {
-        // A key with history is told it is ready by the scanners that pushed it. One
-        // fed only live (no history) has no one to tell it: it asks the run.
-        if (backfill.pushed) return false;
-        const phase = yield* net.run.phase(target).pipe(Effect.catchCause(() => Effect.void));
-        if (phase === undefined)
-          return yield* Effect.as(retry.later(jobId(target), RETRY_MS), true);
-        yield* trace("waiting", { key: host.key, target, phase });
-        if (phase !== "ready" && phase !== "complete")
-          return yield* Effect.as(jobs.schedule(jobId(target), limits.pollMillis), false);
-        yield* storage.exclusive(
-          Effect.gen(function* () {
-            const current = yield* storage.get<Backfill>(backfillKey(target));
-            if (current) yield* storage.put({ [backfillKey(target)]: { ...current, ready: true } });
-          }),
-        );
-      }
-      const outcome = yield* applyBuffered(target);
-      yield* trace("merge", { key: host.key, target, outcome });
-      if (host.after) yield* host.after;
-      if (outcome === "done" || outcome === "waiting")
-        return yield* Effect.as(retry.clear(jobId(target)), false);
-      // A remote failure never fails the job (which a durable callback would retry
-      // with a growing delay, then park): it asks again after a fixed wait.
-      const failed = outcome === "starved" ? yield* pullStarved(target) : false;
-      if (failed) return yield* Effect.as(retry.later(jobId(target), RETRY_MS), true);
-      yield* retry.clear(jobId(target));
-      yield* jobs.schedule(jobId(target), 0);
-      return false;
-    });
+  const merge = Effect.fn(function* (target: string): Effect.fn.Return<boolean> {
+    const backfill = yield* storage.get<Backfill>(backfillKey(target));
+    if (!backfill) return false;
+    if (!backfill.ready) {
+      // A key with history is told it is ready by the scanners that pushed it. One
+      // fed only live (no history) asks the run, which tells it if it isn't there yet.
+      if (backfill.pushed) return false;
+      const phase = yield* net.run
+        .whenReady(target, host.key)
+        .pipe(Effect.catchCause(() => Effect.void));
+      if (phase === undefined) return yield* Effect.as(retry.later(jobId(target), RETRY_MS), true);
+      yield* trace("waiting", { key: host.key, target, phase });
+      if (phase !== "ready" && phase !== "complete") return false;
+      yield* storage.exclusive(
+        Effect.gen(function* () {
+          const current = yield* storage.get<Backfill>(backfillKey(target));
+          if (current) yield* storage.put({ [backfillKey(target)]: { ...current, ready: true } });
+        }),
+      );
+    }
+    const outcome = yield* applyBuffered(target);
+    yield* trace("merge", { key: host.key, target, outcome });
+    if (host.after) yield* host.after;
+    if (outcome === "done" || outcome === "waiting")
+      return yield* Effect.as(retry.clear(jobId(target)), false);
+    // Rows before a buffered one are still on their way: their arrival runs the
+    // merge again, and so does this, later, in case they arrived meanwhile.
+    if (outcome === "gap") return yield* Effect.as(retry.later(jobId(target), RETRY_MS), true);
+    // A remote failure never fails the job (which a durable callback would retry
+    // with a growing delay, then park): it asks again after a fixed wait.
+    const failed = outcome === "starved" ? yield* pullStarved(target) : false;
+    if (failed) return yield* Effect.as(retry.later(jobId(target), RETRY_MS), true);
+    yield* retry.clear(jobId(target));
+    yield* jobs.schedule(jobId(target), 0);
+    return false;
+  });
 
   return {
     /**
      * Deliveries for `target` arriving at this key. `true`: apply them now, as
      * usual. `false`: the key is backfilling, and they were buffered.
      */
-    admit: (target: string, deliveries: ReadonlyArray<Delivery>) =>
-      Effect.gen(function* () {
-        const known = yield* storage.exclusive(
-          Effect.gen(function* () {
-            if (yield* storage.get(doneKey(target))) return "apply" as const;
-            if (!(yield* storage.get(backfillKey(target)))) return "unknown" as const;
-            yield* buffer(target, deliveries, true);
-            yield* jobs.schedule(jobId(target), 0);
-            return "buffered" as const;
-          }),
-        );
-        if (known !== "unknown") return known === "apply";
-        if (host.singleSource?.() === true) {
-          // Keyed by its source: it needs no one to start it. It reads its source's
-          // log, and takes these in order with it (a new instance's key reads little).
-          // Its source is the instance with its own id.
-          const source = deliveries[0]!.origin;
-          yield* storage.exclusive(
-            Effect.gen(function* () {
-              yield* follow(target, { source, id: host.key });
-              yield* buffer(target, deliveries, true);
-            }),
-          );
+    admit: Effect.fn(function* (target: string, deliveries: ReadonlyArray<Delivery>) {
+      const known = yield* storage.exclusive(
+        Effect.gen(function* () {
+          if (yield* isDone(target)) return "apply" as const;
+          if (!(yield* storage.get(backfillKey(target)))) return "unknown" as const;
+          yield* buffer(target, deliveries, true);
           yield* jobs.schedule(jobId(target), 0);
-          return false;
-        }
-        // A key's first delivery for this target: is a run still pushing history?
-        const phase = yield* net.run.phase(target);
+          return "buffered" as const;
+        }),
+      );
+      if (known !== "unknown") return known === "apply";
+      if (host.singleSource?.() === true && fromTheStart(deliveries)) {
+        // Keyed by its source, and these start at its first row: there is no
+        // history before them to read, and the source routes this key live.
         return yield* storage.exclusive(
           Effect.gen(function* () {
-            if (yield* storage.get(doneKey(target))) return true;
-            if (phase === "complete" && !(yield* storage.get(backfillKey(target)))) {
-              yield* storage.put({ [doneKey(target)]: true });
-              return true;
-            }
-            yield* begin(target);
-            yield* buffer(target, deliveries, true);
-            yield* jobs.schedule(jobId(target), 0);
-            return false;
-          }),
-        );
-      }),
-
-    push: (target: string, deliveries: ReadonlyArray<Delivery>) =>
-      Effect.gen(function* () {
-        const applied = yield* storage.exclusive(
-          Effect.gen(function* () {
-            if (target !== host.target()) {
-              yield* stale(target);
-              // An older generation's run: superseded.
+            if (yield* isDone(target)) return true;
+            if (yield* storage.get(backfillKey(target))) {
+              yield* buffer(target, deliveries, true);
+              yield* jobs.schedule(jobId(target), 0);
               return false;
             }
-            if (yield* storage.get(doneKey(target))) {
-              // Its history is in: these are newer (read from a source still on older
-              // code), and arrive as live deliveries would. The checkpoints drop repeats.
-              yield* host.apply(deliveries.map(({ history: _, ...live }) => live));
-              return true;
-            }
-            const backfill = yield* begin(target);
-            if (!backfill.pushed)
-              yield* storage.put({ [backfillKey(target)]: { ...backfill, pushed: true } });
+            yield* storage.put({ [doneKey(target)]: true });
+            return true;
+          }),
+        );
+      }
+      if (host.singleSource?.() === true) {
+        // Keyed by its source: it needs no one to start it. It reads its source's
+        // log, and takes these in order with it (a new instance's key reads little).
+        // Its source is the instance with its own id.
+        const source = deliveries[0]!.origin;
+        yield* storage.exclusive(
+          Effect.gen(function* () {
+            yield* follow(target, { source, id: host.key });
             yield* buffer(target, deliveries, true);
-            return false;
           }),
         );
-        if (applied && host.after) yield* host.after;
-      }),
-
-    start: (target: string, ref: SourceRef, waitMillis = 0) =>
-      Effect.gen(function* () {
-        const started = yield* storage.exclusive(
-          Effect.gen(function* () {
-            yield* trace("start", { key: host.key, target });
-            if (target !== host.target()) {
-              yield* stale(target);
-              // An older generation's run: superseded, nothing to wait for.
-              return "settled" as const;
-            }
-            if (yield* settled(target)) return "settled" as const;
-            yield* follow(target, ref);
-            return "pending" as const;
-          }),
-        );
-        if (started === "settled") return started;
-        // Worked on here when asked to wait; the job takes over only if it isn't done in time.
-        if (waitMillis <= 0) return yield* Effect.as(jobs.schedule(jobId(target), 0), started);
-        // Work on it here, rather than wait for an alarm to run the job: read its
-        // source's log a page at a time until it has its history, or time is up.
-        const until = (yield* Clock.currentTimeMillis) + waitMillis;
-        for (let failures = 0; ;) {
-          failures = (yield* merge(target)) ? failures + 1 : 0;
-          if (yield* settled(target)) return "settled" as const;
-          if ((yield* Clock.currentTimeMillis) >= until)
-            return yield* Effect.as(jobs.schedule(jobId(target), 0), "pending" as const);
-          yield* Effect.sleep(`${yield* pause(failures)} millis`);
-        }
-      }),
-
-    ready: (target: string, waitMillis = 0) =>
-      Effect.gen(function* () {
-        const told = yield* storage.exclusive(
-          Effect.gen(function* () {
-            yield* trace("told-ready", { key: host.key, target });
-            if (target !== host.target()) {
-              yield* stale(target);
-              return "settled" as const;
-            }
-            if (yield* storage.get(doneKey(target))) return "settled" as const;
-            const backfill = yield* begin(target);
-            if (!backfill.ready)
-              yield* storage.put({ [backfillKey(target)]: { ...backfill, ready: true } });
-            return "pending" as const;
-          }),
-        );
-        if (told === "settled") return told;
         yield* jobs.schedule(jobId(target), 0);
-        if (waitMillis <= 0) return told;
-        // Apply it here, rather than wait for an alarm to run the job.
-        const until = (yield* Clock.currentTimeMillis) + waitMillis;
-        for (let failures = 0; ;) {
-          failures = (yield* merge(target)) ? failures + 1 : 0;
-          if (yield* storage.get(doneKey(target))) return "settled" as const;
-          if ((yield* Clock.currentTimeMillis) >= until) return "pending" as const;
-          yield* Effect.sleep(`${yield* pause(failures)} millis`);
-        }
-      }),
+        return false;
+      }
+      // A key's first delivery for this target: is a run still pushing history?
+      const phase = yield* net.run.phase(target);
+      return yield* storage.exclusive(
+        Effect.gen(function* () {
+          if (yield* isDone(target)) return true;
+          if (phase === "complete" && !(yield* storage.get(backfillKey(target)))) {
+            yield* storage.put({ [doneKey(target)]: true });
+            return true;
+          }
+          yield* begin(target);
+          yield* buffer(target, deliveries, true);
+          yield* jobs.schedule(jobId(target), 0);
+          return false;
+        }),
+      );
+    }),
+
+    push: Effect.fn(function* (target: string, deliveries: ReadonlyArray<Delivery>) {
+      const applied = yield* storage.exclusive(
+        Effect.gen(function* () {
+          if (target !== host.target()) {
+            yield* stale(target);
+            // An older generation's run: superseded.
+            return false;
+          }
+          if (yield* isDone(target)) {
+            // Its history is in: these are newer (read from a source still on older
+            // code), and arrive as live deliveries would. The checkpoints drop repeats.
+            yield* host.apply(deliveries.map(({ history: _, ...live }) => live));
+            return true;
+          }
+          const backfill = yield* begin(target);
+          if (!backfill.pushed)
+            yield* storage.put({ [backfillKey(target)]: { ...backfill, pushed: true } });
+          yield* buffer(target, deliveries, true);
+          return false;
+        }),
+      );
+      if (applied && host.after) yield* host.after;
+    }),
+
+    start: Effect.fn(function* (target: string, ref: SourceRef, waitMillis = 0) {
+      const started = yield* storage.exclusive(
+        Effect.gen(function* () {
+          yield* trace("start", { key: host.key, target });
+          if (target !== host.target()) {
+            yield* stale(target);
+            // An older generation's run: superseded, nothing to wait for.
+            return "settled" as const;
+          }
+          if (yield* settled(target)) return "settled" as const;
+          yield* follow(target, ref);
+          return "pending" as const;
+        }),
+      );
+      if (started === "settled") return started;
+      // Worked on here when asked to wait; the job takes over only if it isn't done in time.
+      if (waitMillis <= 0) return yield* Effect.as(jobs.schedule(jobId(target), 0), started);
+      // Work on it here, rather than wait for an alarm to run the job: read its
+      // source's log a page at a time until it has its history, or time is up.
+      const until = (yield* Clock.currentTimeMillis) + waitMillis;
+      for (let failures = 0; ;) {
+        failures = (yield* merge(target)) ? failures + 1 : 0;
+        if (yield* settled(target)) return "settled" as const;
+        if ((yield* Clock.currentTimeMillis) >= until)
+          return yield* Effect.as(jobs.schedule(jobId(target), 0), "pending" as const);
+        yield* Effect.sleep(`${yield* pause(failures)} millis`);
+      }
+    }),
+
+    ready: Effect.fn(function* (target: string, waitMillis = 0) {
+      const told = yield* storage.exclusive(
+        Effect.gen(function* () {
+          yield* trace("told-ready", { key: host.key, target });
+          if (target !== host.target()) {
+            yield* stale(target);
+            return "settled" as const;
+          }
+          if (yield* isDone(target)) return "settled" as const;
+          const backfill = yield* begin(target);
+          if (!backfill.ready)
+            yield* storage.put({ [backfillKey(target)]: { ...backfill, ready: true } });
+          return "pending" as const;
+        }),
+      );
+      if (told === "settled") return told;
+      yield* jobs.schedule(jobId(target), 0);
+      if (waitMillis <= 0) return told;
+      // Apply it here, rather than wait for an alarm to run the job.
+      const until = (yield* Clock.currentTimeMillis) + waitMillis;
+      for (let failures = 0; ;) {
+        failures = (yield* merge(target)) ? failures + 1 : 0;
+        if (yield* isDone(target)) return "settled" as const;
+        if ((yield* Clock.currentTimeMillis) >= until) return "pending" as const;
+        yield* Effect.sleep(`${yield* pause(failures)} millis`);
+      }
+    }),
 
     /** The merge job for one target. */
     merge,
@@ -1535,6 +1827,15 @@ export const makeConsumer = (
 };
 
 export type Consumer = ReturnType<typeof makeConsumer>;
+
+/**
+ * Live deliveries from one source that start at its first row (seq 1): a key
+ * keyed by that source has nothing older to read.
+ */
+const fromTheStart = (deliveries: ReadonlyArray<Delivery>) =>
+  deliveries.length > 0 &&
+  deliveries[0]!.seq === 1 &&
+  deliveries.every((delivery) => delivery.source === deliveries[0]!.source);
 
 // ---------------------------------------------------------------- directory
 
@@ -1551,29 +1852,27 @@ export const makeNode = (
   const retry = makeRetry(storage, jobs, limits);
 
   /** Remember this node's path (jobs read it), written once. */
-  const keepPath = (path: string) =>
-    Effect.gen(function* () {
-      if ((yield* storage.get<string>("path")) !== path) yield* storage.put({ path });
-    });
+  const keepPath = Effect.fn(function* (path: string) {
+    if ((yield* storage.get<string>("path")) !== path) yield* storage.put({ path });
+  });
 
   /**
    * Link this node into its parent, and so on up to the root, before answering:
-   * an instance's first commit waits for it, so every instance with an event
-   * can be reached from the root. Only a node's first registration pays for it.
+   * an instance's listing waits for it, so every instance that is listed can be
+   * reached from the root. Only a node's first registration pays for it.
    */
-  const ensureLinked = (path: string) =>
-    Effect.gen(function* () {
-      if (path === "" || (yield* storage.get("linked"))) return;
-      // One link at a time: registrations arriving together all find the node
-      // unlinked, and would each call its parent, and so on up to a flooded root.
-      yield* linking.withPermits(1)(
-        Effect.gen(function* () {
-          if (yield* storage.get("linked")) return;
-          yield* net.node.child(parentOf(path), path);
-          yield* storage.exclusive(storage.put({ linked: true, path }));
-        }),
-      );
-    });
+  const ensureLinked = Effect.fn(function* (path: string) {
+    if (path === "" || (yield* storage.get("linked"))) return;
+    // One link at a time: registrations arriving together all find the node
+    // unlinked, and would each call its parent, and so on up to a flooded root.
+    yield* linking.withPermits(1)(
+      Effect.gen(function* () {
+        if (yield* storage.get("linked")) return;
+        yield* net.node.child(parentOf(path), path);
+        yield* storage.exclusive(storage.put({ linked: true, path }));
+      }),
+    );
+  });
   const linking = Semaphore.makeUnsafe(1);
 
   /**
@@ -1581,53 +1880,50 @@ export const makeNode = (
    * Each is listed at its child before it leaves here, so a reader that lists a
    * node's own instances before its children never misses one.
    */
-  const split = (path: string) =>
-    Effect.gen(function* () {
-      const rows = yield* storage.list<SourceRef>({ prefix: "i:", limit: limits.nodePage });
-      if (rows.length === 0) return;
-      yield* Effect.forEach(rows, ([, ref]) => net.node.register(childFor(path, ref), ref), {
-        concurrency: limits.concurrency,
-        discard: true,
-      });
-      yield* storage.exclusive(storage.delete(rows.map(([key]) => key)));
-      yield* jobs.schedule("split", 0);
+  const split = Effect.fn(function* (path: string) {
+    const rows = yield* storage.list<SourceRef>({ prefix: "i:", limit: limits.nodePage });
+    if (rows.length === 0) return;
+    yield* Effect.forEach(rows, ([, ref]) => net.node.register(childFor(path, ref), ref), {
+      concurrency: limits.concurrency,
+      discard: true,
     });
+    yield* storage.exclusive(storage.delete(rows.map(([key]) => key)));
+    yield* jobs.schedule("split", 0);
+  });
 
   return {
-    register: (path: string, ref: SourceRef) =>
-      Effect.gen(function* () {
-        const forward = yield* storage.exclusive(
-          Effect.gen(function* () {
-            // Split: its children list instances now.
-            if (yield* storage.get("split")) return childFor(path, ref);
-            const key = `i:${refKey(ref)}`;
-            if ((yield* storage.get(key)) !== undefined) return undefined;
-            const count = ((yield* storage.get<number>("count")) ?? 0) + 1;
-            yield* keepPath(path);
-            yield* storage.put({ [key]: ref, count });
-            // Full: split into 16 children by the next hex digit, a page at a time.
-            if (count > limits.leafSize && digitsOf(path).length < 8) {
-              yield* storage.put({ split: true });
-              yield* jobs.schedule("split", 0);
-            }
-            return undefined;
-          }),
-        );
-        yield* ensureLinked(path);
-        if (forward !== undefined) yield* net.node.register(forward, ref);
-      }),
+    register: Effect.fn(function* (path: string, ref: SourceRef) {
+      const forward = yield* storage.exclusive(
+        Effect.gen(function* () {
+          // Split: its children list instances now.
+          if (yield* storage.get("split")) return childFor(path, ref);
+          const key = `i:${refKey(ref)}`;
+          if ((yield* storage.get(key)) !== undefined) return undefined;
+          const count = ((yield* storage.get<number>("count")) ?? 0) + 1;
+          yield* keepPath(path);
+          yield* storage.put({ [key]: ref, count });
+          // Full: split into 16 children by the next hex digit, a page at a time.
+          if (count > limits.leafSize && digitsOf(path).length < 8) {
+            yield* storage.put({ split: true });
+            yield* jobs.schedule("split", 0);
+          }
+          return undefined;
+        }),
+      );
+      yield* ensureLinked(path);
+      if (forward !== undefined) yield* net.node.register(forward, ref);
+    }),
 
-    child: (path: string, child: string) =>
-      Effect.gen(function* () {
-        yield* storage.exclusive(
-          Effect.gen(function* () {
-            yield* keepPath(path);
-            if ((yield* storage.get(`c:${child}`)) === undefined)
-              yield* storage.put({ [`c:${child}`]: true });
-          }),
-        );
-        yield* ensureLinked(path);
-      }),
+    child: Effect.fn(function* (path: string, child: string) {
+      yield* storage.exclusive(
+        Effect.gen(function* () {
+          yield* keepPath(path);
+          if ((yield* storage.get(`c:${child}`)) === undefined)
+            yield* storage.put({ [`c:${child}`]: true });
+        }),
+      );
+      yield* ensureLinked(path);
+    }),
 
     list: (path: string, after: string | undefined) =>
       storage.exclusive(
@@ -1652,15 +1948,18 @@ export const makeNode = (
       ),
 
     /** Run a scheduled job by its id. */
-    run: (id: string) =>
-      Effect.gen(function* () {
+    run: Effect.fn(
+      function* (id: string) {
         const path = (yield* storage.get<string>("path")) ?? "";
         if (id === "split") yield* split(path);
         yield* retry.clear(id);
-      }).pipe(
-        // A remote failure tries again after a fixed wait, rather than failing the job.
-        Effect.catchCause(() => retry.later(id, RETRY_MS)),
-      ),
+      },
+      (effect, id) =>
+        effect.pipe(
+          // A remote failure tries again after a fixed wait, rather than failing the job.
+          Effect.catchCause(() => retry.later(id, RETRY_MS)),
+        ),
+    ),
   };
 };
 
@@ -1668,308 +1967,77 @@ export type Node = ReturnType<typeof makeNode>;
 
 // ---------------------------------------------------------------- relay
 
+/** How a backfill's relays list the directory and handle a source instance: see `FanOut`. */
+const backfillWork = (net: Network): FanOut.Work<RelayRun, SourceRef> => ({
+  label: "backfill",
+  list: (run, path, after) =>
+    Effect.map(net.node.list(path, after), (page) => {
+      // The root lists one subtree per source: only those the consumer reads.
+      const sources = path === "" ? run.plan.sources : undefined;
+      return {
+        entries: [
+          ...page.rows.map((ref) => ({ ref: withGeneration(ref, run.plan) })),
+          ...page.children
+            .filter((child) => sources === undefined || sources.includes(sourceOfPath(child) ?? ""))
+            .map((child) => ({ path: child })),
+        ],
+        ...(page.next === undefined ? {} : { next: page.next }),
+      };
+    }),
+  // Start the instance's key (a consumer keyed by its source), or call the
+  // instance's scanner: to push its history (`discover`), or to tell the keys it
+  // pushed to that all history is in (`ready`).
+  handle: (run, ref, wait) =>
+    run.plan.singleSource
+      ? Effect.map(
+          net.consumer.start(run.target, ref.id, ref, wait),
+          (started) => started === "settled",
+        )
+      : run.phase === "discover"
+        ? net.scanner.scan(run.target, ref, wait)
+        : net.scanner.ready(run.target, ref, wait),
+  describe: (ref) => `${ref.source}/${ref.id}`,
+  relay: (name, run, entries) => net.relay.run(name, run, entries),
+});
+
 /**
  * How many calls a relay makes at once: Cloudflare runs at most six outgoing
  * calls per invocation, so a wider relay would queue its own calls.
  */
-export const RELAY_FANOUT = 6;
-
-/** How long a key works on its history before it answers a relay that is waiting for it. */
-const RELAY_KEY_WAIT_MS = 10_000;
+export const RELAY_FANOUT = FanOut.RELAY_FANOUT;
 
 /**
- * How many subtrees a run's root lists the directory into, at least: small
- * steps for its window, a few hundred keys each at a million instances.
- */
-const FRONTIER_SIZE = 512;
-
-/** A relay's count of the calls the account's load refused. */
-interface Tally {
-  refused: number;
-  /** Source instances done. */
-  instances: number;
-  /** A call given up on, and why. */
-  failure?: string;
-}
-
-/** How long a call may take, beyond the work it was asked to wait for, before it counts as lost. */
-const CALL_TIMEOUT_MS = 20_000;
-
-/**
- * How long a relay waits before it calls again after a failure, doubling each
- * time up to {@link RELAY_RETRY_MAX_MS}: an object still on older code moves to
- * the deployed code only once it has been idle, so calls at a fixed short pace
- * would keep it there.
- */
-const RELAY_RETRY_MS = 250;
-const RELAY_RETRY_MAX_MS = 30_000;
-/** Calls the account's load refused before a relay gives an item back to the run's root. */
-const RELAY_REFUSALS = 3;
-
-/** Failed calls a relay makes again at once, before it waits. */
-const RELAY_RETRY_AT_ONCE = 2;
-
-/**
- * A relay: one node of the tree a pass of a run fans out over, each its own
- * object. Given more than {@link RELAY_FANOUT} items it splits them among as
- * many child relays; given one directory node, it lists it and works through
- * what it lists; given a few, it handles each source instance itself and
- * hands each directory node to a child relay. Every relay answers once
- * everything under it is done, so a pass is done when the first one answers,
- * after about log6 of the instances levels of calls.
- *
- * For each source instance, it starts the instance's key (a consumer keyed by
- * its source), or calls the instance's scanner: to push its history
- * (`discover`), or to tell the keys it pushed to that all history is in
- * (`ready`).
- *
- * It keeps no state: a relay that fails is called again, and work already
- * done answers at once. It reads the directory, which any code serves, and
+ * A relay of a backfill's run (see `FanOut.makeRelay`): it lists directory
+ * nodes and works through what they list. For each source instance, it starts
+ * the instance's key (a consumer keyed by its source), or calls the
+ * instance's scanner. It reads the directory, which any code serves, and
  * calls keys and scanners, which are new with the deploy: so a run never
  * waits for an existing object to run the deployed code.
  */
 export const makeRelay = (net: Network) => {
-  /**
-   * Keep at `effect` until it succeeds or `until` (epoch ms) has passed; `undefined`
-   * then, after logging why (`what` names the call).
-   */
-  const persist = <A>(
-    effect: Effect.Effect<A>,
-    until: number,
-    what: () => string,
-    /** How long one attempt may take before it counts as lost: a hung call would stall its subtree. */
-    attempt: () => Effect.Effect<number> = () => Effect.succeed(CALL_TIMEOUT_MS),
-    /** Counts the calls the account's load refused, for the run's root to pace itself by. */
-    tally?: Tally,
-  ): Effect.Effect<A | undefined> =>
-    Effect.gen(function* () {
-      // A pass with no time to retry (one try at everything) expects failures: it doesn't log them.
-      const quiet = until <= (yield* Clock.currentTimeMillis);
-      for (let tries = 0, refusals = 0; ; tries++) {
-        const limit = yield* attempt();
-        const result = yield* (
-          quiet ? effect : effect.pipe(Effect.timeout(`${limit} millis`))
-        ).pipe(
-          Effect.map((value) => ({ value })),
-          Effect.catchCause((cause) => Effect.succeed({ cause })),
-        );
-        if ("value" in result) return result.value;
-        // A call lost in transit: try again at once, a couple of times, then wait. A
-        // call the account's load refused: wait at once, longer each time.
-        const refused = overloaded(result.cause);
-        const failure = () => `${what()}: ${String(Cause.squash(result.cause)).slice(0, 300)}`;
-        if (refused && tally !== undefined) tally.refused += 1;
-        // Refused a few times: give it back to the run's root, which sends it again at a
-        // lower load, rather than hold the rest of its round until the pass's deadline.
-        if (refused && ++refusals >= RELAY_REFUSALS) {
-          if (tally !== undefined) tally.failure ??= failure();
-          return undefined;
-        }
-        if (!refused && tries < RELAY_RETRY_AT_ONCE) continue;
-        const wait = yield* backoff(
-          refused ? tries + 1 : tries - RELAY_RETRY_AT_ONCE + 1,
-          refused ? 1_000 : RELAY_RETRY_MS,
-          RELAY_RETRY_MAX_MS,
-        );
-        if ((yield* Clock.currentTimeMillis) + wait >= until) {
-          if (!quiet) yield* Effect.logInfo(`backfill relay-failed ${failure()}`);
-          if (tally !== undefined) tally.failure ??= failure();
-          return undefined;
-        }
-        yield* Effect.sleep(`${wait} millis`);
-      }
-    });
-
-  /** Every page a directory node lists: its instances' keys, and its children. */
-  const listed = (path: string, run: RelayRun, until: number, tally?: Tally) =>
-    Effect.gen(function* () {
-      const items: Array<RelayItem> = [];
-      let after: string | undefined;
-      while (true) {
-        const page = yield* persist(
-          net.node.list(path, after),
-          until,
-          () => `list ${path}`,
-          undefined,
-          tally,
-        );
-        if (page === undefined) return undefined;
-        for (const ref of page.rows) items.push({ ref: withGeneration(ref, run.plan) });
-        // The root lists one subtree per source: only those the consumer reads.
-        const sources = path === "" ? run.plan.sources : undefined;
-        for (const child of page.children)
-          if (sources === undefined || sources.includes(sourceOfPath(child) ?? ""))
-            items.push({ path: child });
-        if (page.next === undefined) return items;
-        after = page.next;
-      }
-    });
-
-  /** One source instance's part of a pass; keep at it until it is done, or time is up. */
-  const instance = (run: RelayRun, ref: SourceRef, until: number, tally: Tally) =>
-    Effect.gen(function* () {
-      const call = (wait: number): Effect.Effect<boolean> =>
-        run.plan.singleSource
-          ? Effect.map(
-              net.consumer.start(run.target, ref.id, ref, wait),
-              (started) => started === "settled",
-            )
-          : run.phase === "discover"
-            ? net.scanner.scan(run.target, ref, wait)
-            : net.scanner.ready(run.target, ref, wait);
-      const quiet = until <= (yield* Clock.currentTimeMillis);
-      while (true) {
-        const left = until - (yield* Clock.currentTimeMillis);
-        const wait = Math.max(0, Math.min(RELAY_KEY_WAIT_MS, left));
-        const done = yield* persist(
-          call(wait),
-          until,
-          () => `${run.phase} ${ref.source}/${ref.id}`,
-          () => Effect.succeed(wait + CALL_TIMEOUT_MS),
-          tally,
-        );
-        if (done === true) {
-          tally.instances += 1;
-          return true;
-        }
-        if ((yield* Clock.currentTimeMillis) >= until) {
-          if (done === false && !quiet)
-            yield* Effect.logInfo(
-              `backfill relay-pending ${run.target} ${run.phase} ${ref.source}/${ref.id}`,
-            );
-          return false;
-        }
-      }
-    });
-
-  const run = (
-    name: string,
-    relayRun: RelayRun,
-    items: ReadonlyArray<RelayItem>,
-  ): Effect.Effect<RelayResult> =>
-    Effect.gen(function* () {
-      const tally: Tally = { refused: 0, instances: 0 };
-      const done = yield* work(name, relayRun, items, tally);
-      return {
-        done,
-        refused: tally.refused,
-        instances: tally.instances,
-        ...(tally.failure === undefined ? {} : { failure: tally.failure }),
-      };
-    });
-
-  /** Work through `items`: whether each is done. */
-  const work = (
-    name: string,
-    relayRun: RelayRun,
-    items: ReadonlyArray<RelayItem>,
-    tally: Tally,
-  ): Effect.Effect<ReadonlyArray<boolean>> =>
-    Effect.gen(function* () {
-      const until = relayRun.deadline;
-      const child = (suffix: string, chunk: ReadonlyArray<RelayItem>) =>
-        Effect.map(
-          persist(
-            net.relay.run(`${name}${suffix}`, relayRun, chunk),
-            until,
-            () => `relay ${name}${suffix}`,
-            // A child answers by the pass's deadline: allow it that, and a little more.
-            () => Effect.map(Clock.currentTimeMillis, (now) => until - now + CALL_TIMEOUT_MS),
-            tally,
-          ),
-          (result): ReadonlyArray<boolean> => {
-            if (result === undefined) return chunk.map(() => false);
-            tally.refused += result.refused;
-            tally.instances += result.instances ?? 0;
-            tally.failure ??= result.failure;
-            return result.done;
-          },
-        );
-      if (items.length > RELAY_FANOUT) {
-        // Too many to call at once: split them among child relays.
-        const size = Math.ceil(items.length / RELAY_FANOUT);
-        const chunks = Array.from({ length: RELAY_FANOUT }, (_, i) =>
-          items.slice(i * size, (i + 1) * size),
-        ).filter((chunk) => chunk.length > 0);
-        const done = yield* Effect.forEach(chunks, (chunk, i) => child(`/${i}`, chunk), {
-          concurrency: RELAY_FANOUT,
-        });
-        return done.flat();
-      }
-      const only = items.length === 1 ? items[0]! : undefined;
-      if (only !== undefined && "path" in only) {
-        // One directory node: list it, and work through what it lists here.
-        const next = yield* listed(only.path, relayRun, until, tally);
-        if (next === undefined) return [false];
-        yield* trace("relay-listed", { name, path: only.path, items: next.length });
-        return [(yield* work(name, relayRun, next, tally)).every(Boolean)];
-      }
-      return yield* Effect.forEach(
-        items,
-        (item, i) =>
-          "path" in item
-            ? Effect.map(child(`.${i}`, [item]), (done) => done[0] === true)
-            : instance(relayRun, item.ref, until, tally),
-        { concurrency: RELAY_FANOUT },
-      );
-    });
-
-  /**
-   * The subtrees a run's root paces its passes over: the directory listed level
-   * by level until there are at least {@link FRONTIER_SIZE} of them (or nothing
-   * left to list), with any instances listed above them. Many small subtrees
-   * let the root steer its load finely.
-   */
-  const frontier = (run: RelayRun, until: number) =>
-    Effect.gen(function* () {
-      let level: ReadonlyArray<RelayItem> = [{ path: "" }];
-      while (level.length < FRONTIER_SIZE && level.some((item) => "path" in item)) {
-        const next: Array<RelayItem> = [];
-        const listings = yield* Effect.forEach(
-          level,
-          (item): Effect.Effect<ReadonlyArray<RelayItem> | undefined> =>
-            "path" in item ? listed(item.path, run, until) : Effect.succeed([item]),
-          { concurrency: RELAY_FANOUT },
-        );
-        for (const listing of listings) {
-          if (listing === undefined) return undefined;
-          next.push(...listing);
-        }
-        level = next;
-      }
-      return level;
-    });
-
-  return { run, frontier };
+  const relay = FanOut.makeRelay(backfillWork(net));
+  return {
+    run: relay.run,
+    /** The subtrees a run's root paces its passes over: see `FanOut.makeRelay`. */
+    frontier: (run: RelayRun, until: number) => relay.frontier(run, [{ path: "" }], until),
+  };
 };
 
 export type Relay = ReturnType<typeof makeRelay>;
 
 // ---------------------------------------------------------------- runs
 
-/** A run's progress, at its root. */
-interface RunState {
-  readonly plan: Plan;
-  readonly phase: "discover" | "ready" | "complete";
-  /** Passes in a row that weren't done: the next waits longer (see {@link RELAY_RETRY_MS}). */
-  readonly misses?: number;
-  /** How many subtrees it works through at once: see {@link makeRun}. */
-  readonly window?: number;
-}
-
-/** Subtrees a run's root starts with at once: it grows to all of them while the account takes the load. */
-const RUN_WINDOW = 16;
-
-/** Calls a run's root keeps out at once: one object runs at most six. */
-const RUN_CALLS = 6;
+/** A frontier entry's name in the root's marks of what is done (kept as it was before `FanOut`). */
+const entryKey = (entry: RelayItem) =>
+  "path" in entry ? `p:${entry.path}` : `i:${refKey(entry.ref)}`;
 
 /**
  * The root of a consumer's run: it drives passes of a relay tree from its own
- * jobs. A consumer keyed by its source needs one pass (each key reads its own
- * source). Any other needs two, with a barrier between: `discover` pushes every
- * source's history to its keys, and only once all of it is in does `ready`
- * tell the keys to apply it, in timestamp order. Each pass is repeated until
- * it is done.
+ * jobs (see `FanOut.makeRun`). A consumer keyed by its source needs one pass
+ * (each key reads its own source). Any other needs two, with a barrier
+ * between: `discover` pushes every source's history to its keys, and only
+ * once all of it is in does `ready` tell the keys to apply it, in timestamp
+ * order. Each pass is repeated until it is done.
  */
 export const makeRun = (
   storage: Storage,
@@ -1982,195 +2050,74 @@ export const makeRun = (
     readonly againMillis: number;
   },
 ) => {
-  const relay = makeRelay(net);
-  const stateKey = (target: string) => `run:${enc(target)}`;
-  const getState = (target: string) => storage.get<RunState>(stateKey(target));
-  const progressKey = (target: string) => `prog:${enc(target)}`;
-  const getProgress = (target: string) => storage.get<Progress>(progressKey(target));
+  /** `rw:<target>:<key>`: a key that asked before the barrier, to tell once the run is past it. */
+  const waitingPrefix = (target: string) => `rw:${enc(target)}:`;
 
-  /** A frontier item's mark that it is done in a phase: a pass that runs again skips it. */
-  const doneKey = (target: string, phase: string, item: RelayItem) =>
-    `rd:${enc(target)}:${phase}:${"path" in item ? `p:${item.path}` : `i:${refKey(item.ref)}`}`;
+  /** Tell the keys that asked before the barrier that the run is past it: `false` if one couldn't be told. */
+  const tellWaiting = Effect.fn(function* (target: string) {
+    const prefix = waitingPrefix(target);
+    let after: string | undefined;
+    let all = true;
+    while (true) {
+      const rows = yield* storage.list({
+        prefix,
+        ...(after === undefined ? {} : { startAfter: after }),
+        limit: 128,
+      });
+      if (rows.length === 0) return all;
+      const told = yield* Effect.forEach(
+        rows,
+        ([row]) =>
+          bounded(net.consumer.ready(target, decodeURIComponent(row.slice(prefix.length)), 0)).pipe(
+            Effect.as([row]),
+            Effect.catchCause(() => Effect.succeed([])),
+          ),
+        { concurrency: FanOut.RUN_CALLS },
+      );
+      yield* storage.delete(told.flat());
+      all = all && told.flat().length === rows.length;
+      after = rows[rows.length - 1]![0];
+    }
+  });
 
-  const drive = (target: string): Effect.Effect<void> =>
-    Effect.gen(function* () {
-      const state = yield* getState(target);
-      if (state === undefined || state.phase === "complete") return;
-      const started = yield* Clock.currentTimeMillis;
-      const deadline = started + options.waitMillis;
-      // One try at everything: every round runs in this pass, whatever the clock says.
-      const quiet = options.waitMillis <= 0;
-      const relayRun: RelayRun = {
+  const run = FanOut.makeRun<Plan, RelayRun, SourceRef>(
+    storage,
+    jobs,
+    FanOut.makeRelay(backfillWork(net)),
+    entryKey,
+    {
+      label: "backfill",
+      firstPhase: "discover",
+      nextPhase: (state) =>
+        state.plan.singleSource || state.phase === "ready" ? "complete" : "ready",
+      // Past the barrier: the keys that asked before it are told first.
+      past: tellWaiting,
+      pass: (target, state, deadline) => ({
         target,
         plan: state.plan,
-        phase: state.phase,
+        phase: state.phase as "discover" | "ready",
         deadline,
-      };
-      const items = yield* relay.frontier(relayRun, deadline);
-      const todo: Array<RelayItem> = [];
-      for (const item of items ?? [])
-        if ((yield* storage.get(doneKey(target, state.phase, item))) === undefined) todo.push(item);
-      // What a deploy reports while it waits: kept apart from the state, written as it moves.
-      const before = yield* getProgress(target);
-      let progress: Progress = {
-        target,
-        phase: state.phase,
-        subtrees: items?.length ?? before?.subtrees ?? 0,
-        done: (items?.length ?? 0) - todo.length,
-        instances: before?.phase === state.phase ? before.instances : 0,
-        passes: (before?.phase === state.phase ? before.passes : 0) + 1,
-        refused: before?.refused ?? 0,
-        startedAt: before?.startedAt ?? started,
-        updatedAt: started,
-        ...(before?.lastError === undefined ? {} : { lastError: before.lastError }),
-      };
-      yield* storage.put({ [progressKey(target)]: progress });
-      // Up to `window` subtrees out at once, in six calls (one object runs at most six at
-      // once), each handing the relay tree its share; a new call as each one answers, with
-      // what was given back sent again later. Like TCP's congestion window, `window` doubles
-      // while the account takes the load, then grows slowly, and halves (once per window)
-      // when Cloudflare refuses calls: a wide run stays under the account's limit rather
-      // than hit it all at once and wait it out.
-      let window = state.window ?? RUN_WINDOW;
-      let growing = state.window === undefined;
-      const queue = [...todo];
-      let active = 0;
-      let calls = 0;
-      let refused = 0;
-      let done = items !== undefined;
-      let cutAt = 0;
-      const finished = yield* Queue.unbounded<{
-        readonly batch: ReadonlyArray<RelayItem>;
-        readonly result: RelayResult;
-        readonly launched: number;
-      }>();
-      while (queue.length > 0 || active > 0) {
-        const open = quiet || (yield* Clock.currentTimeMillis) < deadline;
-        while (open && active < RUN_CALLS && queue.length > 0) {
-          const batch = queue.splice(0, Math.max(1, Math.round(window / RUN_CALLS)));
-          const launched = yield* Clock.currentTimeMillis;
-          const name = `${state.phase}-${state.misses ?? 0}/${calls++}`;
-          yield* Effect.forkChild(
-            relay
-              .run(name, relayRun, batch)
-              .pipe(Effect.flatMap((result) => Queue.offer(finished, { batch, result, launched }))),
-          );
-          active += 1;
-        }
-        if (active === 0) break;
-        const { batch, result, launched } = yield* Queue.take(finished);
-        active -= 1;
-        refused += result.refused;
-        const marks: Record<string, true> = {};
-        const back: Array<RelayItem> = [];
-        batch.forEach((item, i) => {
-          if (result.done[i] === true) marks[doneKey(target, state.phase, item)] = true;
-          else back.push(item);
-        });
-        progress = {
-          ...progress,
-          done: progress.done + Object.keys(marks).length,
-          instances: progress.instances + (result.instances ?? 0),
-          refused: progress.refused + result.refused,
-          updatedAt: yield* Clock.currentTimeMillis,
-          ...(result.failure === undefined ? {} : { lastError: result.failure }),
-        };
-        yield* storage.put({ ...marks, [progressKey(target)]: progress });
-        if (result.refused > 0) {
-          growing = false;
-          if (launched >= cutAt) {
-            window = Math.max(1, window / 2);
-            cutAt = yield* Clock.currentTimeMillis;
-          }
-        } else {
-          const step = batch.length;
-          window = Math.min(todo.length, growing ? window + step : window + (step * step) / window);
-        }
-        if (back.length === 0) continue;
-        // One try at everything: what wasn't done waits for the next pass.
-        if (quiet) {
-          done = false;
-          continue;
-        }
-        queue.push(...back);
-        // Nothing went through: wait a little before sending it again.
-        if (back.length === batch.length)
-          yield* Effect.sleep(`${yield* backoff(1, 1_000, 5_000)} millis`);
-      }
-      if (queue.length > 0) done = false;
-      window = Math.max(1, Math.round(window));
-      yield* Effect.logInfo(
-        `backfill run-pass ${target} ${state.phase} done=${done} subtrees=${todo.length} window=${window} refused=${refused} in ${(yield* Clock.currentTimeMillis) - started}ms`,
-      );
-      if (!done) {
-        const misses = (state.misses ?? 0) + 1;
-        yield* storage.put({ [stateKey(target)]: { ...state, misses, window } });
-        return yield* jobs.schedule(
-          `drive:${target}`,
-          Math.min(RELAY_RETRY_MAX_MS, options.againMillis * 2 ** (misses - 1)),
-        );
-      }
-      const phase =
-        state.plan.singleSource || state.phase === "ready" ? "complete" : ("ready" as const);
-      yield* storage.put({
-        [stateKey(target)]: { plan: state.plan, phase, window },
-        [progressKey(target)]: {
-          ...progress,
-          phase,
-          updatedAt: yield* Clock.currentTimeMillis,
-        } satisfies Progress,
-      });
-      if (phase !== "complete") yield* jobs.schedule(`drive:${target}`, 0);
-      else yield* clearPrefix(`rd:${enc(target)}:`);
-    });
-
-  const clearPrefix = (prefix: string) =>
-    Effect.gen(function* () {
-      while (true) {
-        const rows = yield* storage.list({ prefix, limit: 128 });
-        if (rows.length === 0) return;
-        yield* storage.delete(rows.map(([key]) => key));
-      }
-    });
-
+      }),
+      roots: () => [{ path: "" }],
+      samePlan,
+    },
+    options,
+  );
   return {
-    begin: (target: string, plan: Plan) =>
+    begin: (target: string, plan: Plan): Effect.Effect<Begin> => run.begin(target, plan),
+    phase: (target: string) => Effect.map(run.phase(target), (phase) => phase as Phase),
+    whenReady: (target: string, key: string) =>
       storage.exclusive(
         Effect.gen(function* () {
-          const state = yield* getState(target);
-          if (state !== undefined) {
-            // The first plan stands: a run reads one set of sources, start to finish.
-            if (!samePlan(state.plan, plan))
-              return { status: "changed", started: state.plan } satisfies Begin;
-            return { status: state.phase === "complete" ? "complete" : "started" } satisfies Begin;
-          }
-          yield* storage.put({
-            [stateKey(target)]: { plan, phase: "discover" } satisfies RunState,
-          });
-          yield* jobs.schedule(`drive:${target}`, 0);
-          return { status: "started" } satisfies Begin;
+          const phase = (yield* run.phase(target)) as Phase;
+          if (phase !== "ready" && phase !== "complete")
+            yield* storage.put({ [`${waitingPrefix(target)}${enc(key)}`]: true });
+          return phase;
         }),
       ),
-    phase: (target: string) =>
-      Effect.map(getState(target), (state): Phase => state?.phase ?? "unknown"),
-    /** How far the run has got; its phase is the run's own, so it never reads ahead of it. */
     progress: (target: string) =>
-      Effect.gen(function* () {
-        const phase: Phase = (yield* getState(target))?.phase ?? "unknown";
-        const progress = yield* getProgress(target);
-        return {
-          target,
-          subtrees: 0,
-          done: 0,
-          instances: 0,
-          passes: 0,
-          refused: 0,
-          ...progress,
-          phase,
-        } satisfies Progress;
-      }),
-    /** Run a scheduled job by its id. */
-    run: (id: string) => (id.startsWith("drive:") ? drive(id.slice("drive:".length)) : Effect.void),
+      Effect.map(run.progress(target), (progress) => progress as Progress),
+    run: run.run,
   };
 };
 
@@ -2183,23 +2130,22 @@ export type Run = ReturnType<typeof makeRun>;
  * live to caught-up consumers, and through the backfill to lagging ones. Call
  * inside the commit's exclusive section; returns what to send and the new cursors.
  */
-export const routeCommit = (
+export const routeCommit = Effect.fn(function* (
   source: Source,
   targets: ReadonlyArray<string>,
   routed: Routed | undefined,
   before: number,
   after: number,
   deliveries: ReadonlyArray<Delivery>,
-) =>
-  Effect.gen(function* () {
-    const live = routeLive(targets, routed, before, after, deliveries);
-    // A target behind here has its deliveries withheld: its reader reads them from the
-    // log. An instance with no cursors predates catch-up: everything is live.
-    if (routed !== undefined)
-      for (const target of targets)
-        if ((routed[target] ?? 0) !== before) yield* source.onCommit(target);
-    return { send: live.deliveries, routed: live.routed };
-  });
+) {
+  const live = routeLive(targets, routed, before, after, deliveries);
+  // A target behind here has its deliveries withheld: its reader reads them from the
+  // log. An instance with no cursors predates catch-up: everything is live.
+  if (routed !== undefined)
+    for (const target of targets)
+      if ((routed[target] ?? 0) !== before) yield* source.onCommit(target);
+  return { send: live.deliveries, routed: live.routed };
+});
 
 /** Route stored rows to one target only, as history: each row's seq and its deliveries. */
 export const routeRows = <Row>(
@@ -2226,5 +2172,5 @@ export const routeRows = <Row>(
 /** A consumer's kind and name from its target id: `view:Name#2` is the view `Name`. */
 export const consumerOf = (target: string) => {
   const [kind, rest] = target.split(/:(.*)/s) as [string, string];
-  return { kind: kind as "view" | "projection", name: rest.replace(/#\d+$/, "") };
+  return { kind: kind as "view" | "projection", name: rest.replace(/[#@]\d+$/, "") };
 };

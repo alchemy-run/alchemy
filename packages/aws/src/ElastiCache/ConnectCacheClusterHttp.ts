@@ -1,5 +1,5 @@
 import * as Output from "alchemy/Output";
-import { unpackEnvValue } from "alchemy/RuntimeContext";
+import { readEnvValue } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as AWSBindings from "../AWSBindings.ts";
@@ -33,8 +33,8 @@ export const ConnectCacheClusterHttp = Layer.effect(
         }
       }
       return Effect.gen(function* () {
-        const endpoints = unpackEnvValue<Array<{ address: string; port: number }>>(
-          process.env[`${prefix}_ENDPOINTS`],
+        const endpoints = yield* readEnvValue<Array<{ address: string; port: number }>>(
+          `${prefix}_ENDPOINTS`,
         );
         if (endpoints !== undefined) {
           if (!endpoints.length) {
@@ -44,7 +44,7 @@ export const ConnectCacheClusterHttp = Layer.effect(
           }
           return {
             endpoints,
-            tls: unpackEnvValue<boolean>(process.env[`${prefix}_TLS`]) ?? false,
+            tls: (yield* readEnvValue<boolean>(`${prefix}_TLS`)) ?? false,
           };
         }
         const clusterEndpoints = yield* yield* cluster.endpoints;

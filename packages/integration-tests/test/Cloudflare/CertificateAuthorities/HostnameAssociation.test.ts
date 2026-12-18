@@ -3,12 +3,12 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as certificateAuthorities from "@distilled.cloud/cloudflare/certificate-authorities";
-import * as mtls from "@distilled.cloud/cloudflare/mtls-certificates";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../../names.ts";
 import { CA_CERT_1, CA_CERT_2 } from "./fixtures/certs.ts";
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -34,7 +34,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getHostnames = (zoneId: string, mtlsCertificateId?: string) =>
-  certificateAuthorities.getHostnameAssociation({ zoneId, mtlsCertificateId }).pipe(
+  ssl.getCertificateAuthorityHostnameAssociation({ zoneId, mtlsCertificateId }).pipe(
     Effect.map((r) => [...(r.hostnames ?? [])].sort()),
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
@@ -47,13 +47,15 @@ const getHostnames = (zoneId: string, mtlsCertificateId?: string) =>
 // starts from the same cloud state regardless of what a previous (possibly
 // interrupted) run left behind.
 const clearAssociation = (zoneId: string, mtlsCertificateId?: string) =>
-  certificateAuthorities.putHostnameAssociation({ zoneId, mtlsCertificateId, hostnames: [] }).pipe(
-    Effect.retry({
-      while: (e) => e._tag === "Forbidden",
-      schedule: forbiddenRetrySchedule,
-      times: 6,
-    }),
-  );
+  ssl
+    .updateCertificateAuthorityHostnameAssociation({ zoneId, mtlsCertificateId, hostnames: [] })
+    .pipe(
+      Effect.retry({
+        while: (e) => e._tag === "Forbidden",
+        schedule: forbiddenRetrySchedule,
+        times: 6,
+      }),
+    );
 
 // PUT→GET on the association is eventually consistent at the edge — poll
 // with a typed, bounded retry until the observed set matches.
@@ -78,7 +80,7 @@ const waitForHostnames = (
   );
 
 const waitForCertDelete = (accountId: string, mtlsCertificateId: string) =>
-  mtls.getMtlsCertificate({ accountId, mtlsCertificateId }).pipe(
+  ssl.getMtlsCertificate({ accountId, mtlsCertificateId }).pipe(
     Effect.flatMap((cert) =>
       cert.id === mtlsCertificateId
         ? Effect.fail({ _tag: "CertificateNotDeleted" } as const)
@@ -119,27 +121,33 @@ describe.sequential(
           const created = yield* stack.deploy(
             Cloudflare.CertificateAuthorities.HostnameAssociation("ManagedCaHosts", {
               zoneId,
-              hostnames: [`mtls.${zoneName}`],
+              hostnames: [`${testName("mtls")}.${zoneName}`],
             }),
           );
 
           expect(created.zoneId).toEqual(zoneId);
           expect(created.mtlsCertificateId).toBeUndefined();
-          expect(created.hostnames).toEqual([`mtls.${zoneName}`]);
+          expect(created.hostnames).toEqual([`${testName("mtls")}.${zoneName}`]);
 
-          yield* waitForHostnames(zoneId, [`mtls.${zoneName}`]);
+          yield* waitForHostnames(zoneId, [`${testName("mtls")}.${zoneName}`]);
 
           // In-place update — hostnames are the mutable aspect of the singleton.
           const updated = yield* stack.deploy(
             Cloudflare.CertificateAuthorities.HostnameAssociation("ManagedCaHosts", {
               zoneId,
-              hostnames: [`mtls2.${zoneName}`, `mtls.${zoneName}`],
+              hostnames: [`${testName("mtls2")}.${zoneName}`, `${testName("mtls")}.${zoneName}`],
             }),
           );
 
-          expect([...updated.hostnames].sort()).toEqual([`mtls.${zoneName}`, `mtls2.${zoneName}`]);
+          expect([...updated.hostnames].sort()).toEqual([
+            `${testName("mtls")}.${zoneName}`,
+            `${testName("mtls2")}.${zoneName}`,
+          ]);
 
-          yield* waitForHostnames(zoneId, [`mtls.${zoneName}`, `mtls2.${zoneName}`]);
+          yield* waitForHostnames(zoneId, [
+            `${testName("mtls")}.${zoneName}`,
+            `${testName("mtls2")}.${zoneName}`,
+          ]);
 
           yield* stack.destroy();
 
@@ -171,7 +179,7 @@ describe.sequential(
                 {
                   zoneId,
                   mtlsCertificateId: cert.mtlsCertificateId,
-                  hostnames: [`mtls-ca.${zoneName}`],
+                  hostnames: [`${testName("mtls-ca")}.${zoneName}`],
                 },
               );
               return { cert, assoc };
@@ -180,9 +188,13 @@ describe.sequential(
 
           expect(cert.mtlsCertificateId).toBeDefined();
           expect(assoc.mtlsCertificateId).toEqual(cert.mtlsCertificateId);
-          expect(assoc.hostnames).toEqual([`mtls-ca.${zoneName}`]);
+          expect(assoc.hostnames).toEqual([`${testName("mtls-ca")}.${zoneName}`]);
 
-          yield* waitForHostnames(zoneId, [`mtls-ca.${zoneName}`], cert.mtlsCertificateId);
+          yield* waitForHostnames(
+            zoneId,
+            [`${testName("mtls-ca")}.${zoneName}`],
+            cert.mtlsCertificateId,
+          );
 
           // Destroy must clear the association before deleting the certificate —
           // Cloudflare refuses to delete a CA that hostnames still reference.
@@ -207,14 +219,14 @@ describe.sequential(
             Effect.gen(function* () {
               const assoc = yield* Cloudflare.CertificateAuthorities.HostnameAssociation(
                 "ReplaceHosts",
-                { zoneId, hostnames: [`mtls-replace.${zoneName}`] },
+                { zoneId, hostnames: [`${testName("mtls-replace")}.${zoneName}`] },
               );
               return { assoc };
             }),
           );
 
           expect(first.assoc.mtlsCertificateId).toBeUndefined();
-          yield* waitForHostnames(zoneId, [`mtls-replace.${zoneName}`]);
+          yield* waitForHostnames(zoneId, [`${testName("mtls-replace")}.${zoneName}`]);
 
           // mtlsCertificateId keys the association — switching from the Managed
           // CA to an uploaded CA is a replacement: the new keyed association is
@@ -231,7 +243,7 @@ describe.sequential(
                 {
                   zoneId,
                   mtlsCertificateId: cert.mtlsCertificateId,
-                  hostnames: [`mtls-replace.${zoneName}`],
+                  hostnames: [`${testName("mtls-replace")}.${zoneName}`],
                 },
               );
               return { cert, assoc };
@@ -242,7 +254,7 @@ describe.sequential(
 
           yield* waitForHostnames(
             zoneId,
-            [`mtls-replace.${zoneName}`],
+            [`${testName("mtls-replace")}.${zoneName}`],
             second.cert.mtlsCertificateId,
           );
           // The old Managed CA association was cleared by the replacement.

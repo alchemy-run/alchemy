@@ -1,5 +1,5 @@
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -269,7 +269,7 @@ export const LienProvider = () =>
       return { action: "replace" as const, deleteFirst: true };
     }),
 
-    read: Effect.fn(function* ({ olds, output }) {
+    read: Effect.fn(function* ({ olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const projectNumber = yield* projectNumberOf(env.project);
       const parent = projectParent(output?.parent ?? olds?.parent ?? `projects/${projectNumber}`);
@@ -285,7 +285,7 @@ export const LienProvider = () =>
       if (existing === undefined) return undefined;
       const attrs = toAttrs(existing, env.project);
       // No labels field: without prior state it may not be ours.
-      return output !== undefined ? attrs : Unowned(attrs);
+      return output !== undefined ? attrs : unownedUnlessPrevious(attrs, previous, "name");
     }),
 
     list: () =>
@@ -334,14 +334,7 @@ export const LienProvider = () =>
 
       if (current === undefined) {
         const created = yield* resourcemanager
-          .createLiens({
-            body: {
-              parent,
-              origin,
-              reason,
-              restrictions,
-            },
-          })
+          .createLiens({ parent, origin, reason, restrictions })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined && created.name !== undefined) {
           current = created;
