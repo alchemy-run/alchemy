@@ -6,7 +6,6 @@ import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
-import { reveal } from "alchemy/Util/Redaction";
 import {
   staticConfigFromAssets,
   type WebsiteAssetsProps,
@@ -18,7 +17,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { App } from "../App.ts";
 import { Bucket } from "../Bucket.ts";
 import { Certificate, type CertificateDnsRequirements } from "../Certificate.ts";
@@ -258,15 +257,6 @@ const DEFAULT_PORT = 3000;
 const resolveRef = <T>(ref: Ref<T>): Effect.Effect<T, never, Providers> =>
   Effect.isEffect(ref) ? ref : Effect.succeed(ref);
 
-const envRecord = (
-  env:
-    | Record<string, string | Redacted.Redacted<string> | Output.Output<string | undefined>>
-    | undefined,
-): Record<string, string | Output.Output<string | undefined>> | undefined => {
-  if (env === undefined) return undefined;
-  return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, reveal(value)]));
-};
-
 const runFrameworkSite = Effect.fn("Fly.Website.FrameworkSite")(function* (
   _id: string,
   props: FrameworkSiteProps,
@@ -283,7 +273,7 @@ const runFrameworkSite = Effect.fn("Fly.Website.FrameworkSite")(function* (
     target: config.target,
     runtime: config.runtime,
     root: props.rootDir,
-    env: envRecord(props.env),
+    env: props.env,
     options: config.options,
     memo: props.memo,
     dev: props.dev,
