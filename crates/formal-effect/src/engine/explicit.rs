@@ -1731,13 +1731,97 @@ fn stepping(model: &Model, state: &State, index: usize, choices: &[u32]) -> Step
 
 /// A model, as two numbers: two models are taken for the same when both agree. A search
 /// keeps these in place of the models it has reached, which is what lets it reach many.
+///
+/// The model is gone over once, and each word of it is mixed into both numbers, each its
+/// own way: going over it is most of what a number costs, and a second time for a second
+/// number was a third of a search's time.
 fn print_of(state: &State) -> u128 {
-    use std::hash::{Hash, Hasher};
-    let mut first = rustc_hash::FxHasher::default();
-    state.hash(&mut first);
-    let mut second = std::collections::hash_map::DefaultHasher::new();
-    state.hash(&mut second);
-    (u128::from(first.finish()) << 64) | u128::from(second.finish())
+    use std::hash::Hash;
+    let mut both = Twofold::default();
+    state.hash(&mut both);
+    both.print()
+}
+
+/// Two numbers made of the same words, each mixed its own way: by another odd number, and
+/// turned another distance. Each is stirred once more at the end, so that words that
+/// differ in a few bits give numbers that differ in about half of theirs.
+struct Twofold {
+    first: u64,
+    second: u64,
+}
+
+impl Default for Twofold {
+    fn default() -> Self {
+        Twofold {
+            first: 0x243f_6a88_85a3_08d3,
+            second: 0x1319_8a2e_0370_7344,
+        }
+    }
+}
+
+impl Twofold {
+    #[inline]
+    fn word(&mut self, word: u64) {
+        self.first = (self.first.rotate_left(5) ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.second = (self.second.rotate_left(23) ^ word).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
+    }
+
+    fn print(&self) -> u128 {
+        let stirred = |mut held: u64| {
+            held ^= held >> 33;
+            held = held.wrapping_mul(0xff51_afd7_ed55_8ccd);
+            held ^= held >> 33;
+            held = held.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+            held ^ (held >> 33)
+        };
+        (u128::from(stirred(self.first)) << 64) | u128::from(stirred(self.second))
+    }
+}
+
+impl std::hash::Hasher for Twofold {
+    fn finish(&self) -> u64 {
+        self.print() as u64
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            self.word(u64::from_le_bytes(chunk.try_into().unwrap_or([0; 8])));
+        }
+        let rest = chunks.remainder();
+        if !rest.is_empty() {
+            let mut last = [0u8; 8];
+            last[..rest.len()].copy_from_slice(rest);
+            self.word(u64::from_le_bytes(last));
+        }
+        // How long it was is a word too: `ab` then `c` is not `a` then `bc`.
+        self.word(bytes.len() as u64);
+    }
+
+    #[inline]
+    fn write_u8(&mut self, word: u8) {
+        self.word(u64::from(word));
+    }
+
+    #[inline]
+    fn write_u16(&mut self, word: u16) {
+        self.word(u64::from(word));
+    }
+
+    #[inline]
+    fn write_u32(&mut self, word: u32) {
+        self.word(u64::from(word));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, word: u64) {
+        self.word(word);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, word: usize) {
+        self.word(word as u64);
+    }
 }
 
 /// What one model leads to: the rules it breaks, and each model one step on.
