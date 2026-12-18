@@ -53,7 +53,7 @@ export type GatewaySecurityPoliciesRuleProps = {
    * Region of the parent policy. Inferred from
    * `gatewaySecurityPolicy` when that value is a full resource name.
    * Immutable — changing it replaces the rule.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
