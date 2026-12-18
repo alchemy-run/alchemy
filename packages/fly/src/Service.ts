@@ -2231,9 +2231,8 @@ export const ServiceProvider = () =>
           if (props.app !== undefined) {
             // Precreate is inert for a shared-App Service; defer ownership
             // verification until `app` and `name` resolve before reconcile.
-            return isResolved<Ref<App>>(props.app) && isResolved(props.name)
-              ? undefined
-              : Unresolved;
+            const app = props.app as Input<App>;
+            return isResolved(app) && isResolved(props.name) ? undefined : Unresolved;
           }
           if (!isResolved(props.name)) return Unresolved;
           const appName =
