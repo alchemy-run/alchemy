@@ -91,6 +91,7 @@ jobs:
       # that, but breaks the test runner
       # (https://github.com/oven-sh/bun/issues/32693).
       - name: Test
+        shell: bash
         run: ${{ runner.os == 'Windows' && 'pnpm ensure:built && pnpm -r --filter @alchemy.run/cloudflare-runtime --filter @alchemy.run/frontend-frameworks run test' || 'pnpm test:cloudflare-packages' }}
         env:
           # Limit concurrent package test runs on the smaller runners.
