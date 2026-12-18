@@ -1,5 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -17,13 +18,16 @@ const isFlyHost = (value: unknown): value is Resource<string, any, any, ServiceB
   ((value as { Type?: string }).Type === "Fly.Service" ||
     (value as { Type?: string }).Type === "Fly.Machine");
 
-const nonEmptyUrl = (
-  value: Redacted.Redacted<string>,
+const asRedactedUrl = (
+  value: unknown,
   name: string,
-): Effect.Effect<Redacted.Redacted<string>, PostgresUrlMissing> =>
-  Redacted.value(value).length > 0
-    ? Effect.succeed(value)
+): Effect.Effect<Redacted.Redacted<string>, PostgresUrlMissing> => {
+  const plain = reveal(value);
+  const url = typeof plain === "string" ? plain : "";
+  return url.length > 0
+    ? Effect.succeed(Redacted.make(url))
     : Effect.fail(new PostgresUrlMissing({ resourceName: name }));
+};
 
 /**
  * Implementation of {@link ConnectPostgres}. Provide it on the
@@ -65,8 +69,8 @@ export const ConnectPostgresHttp = Layer.effect(
       const direct = yield* postgres.connectionUri;
 
       return {
-        connectionString: pooled.pipe(Effect.flatMap((value) => nonEmptyUrl(value, name))),
-        directConnectionString: direct.pipe(Effect.flatMap((value) => nonEmptyUrl(value, name))),
+        connectionString: pooled.pipe(Effect.flatMap((value) => asRedactedUrl(value, name))),
+        directConnectionString: direct.pipe(Effect.flatMap((value) => asRedactedUrl(value, name))),
       } satisfies ConnectPostgresClient;
     }),
   ),

@@ -2,6 +2,7 @@ import * as Fly from "@alchemy.run/fly";
 import { expect, describe } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -446,6 +447,101 @@ describe.concurrent("Certificate", () => {
 
         const gone = yield* waitUntilAppGone(app.appName);
         expect(gone).toEqual("gone");
+      }).pipe(logLevel),
+    {
+      tags: [
+        "provider:fly",
+        "provider:fly:app",
+        "provider:fly:certificate",
+        "provider:fly:machine",
+        "live",
+      ],
+      timeout: 120_000,
+    },
+  );
+
+  test.provider(
+    "refuses to adopt a pre-existing certificate without adopt(true) and rotates custom PEM in place",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const app = yield* stack.deploy(
+          Effect.gen(function* () {
+            return yield* Fly.App("CertAdoptApp");
+          }),
+        );
+
+        // Pre-create a foreign custom certificate outside Alchemy state.
+        yield* machines.createAppCustomCertificate({
+          app_name: app.appName,
+          hostname: CUSTOM_HOSTNAME,
+          fullchain: CERT_1A,
+          private_key: Redacted.make(KEY_1A),
+        });
+
+        yield* Effect.gen(function* () {
+          const refused = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                const parent = yield* Fly.App("CertAdoptApp");
+                return yield* Fly.Certificate("Www", {
+                  app: parent,
+                  hostname: CUSTOM_HOSTNAME,
+                  kind: "custom",
+                  fullchain: CERT_1A,
+                  privateKey: Redacted.make(KEY_1A),
+                });
+              }),
+            )
+            .pipe(Effect.flip);
+          expect(refused._tag).toBe("OwnedBySomeoneElse");
+
+          const adopted = yield* stack.deploy(
+            Effect.gen(function* () {
+              const parent = yield* Fly.App("CertAdoptApp");
+              const cert = yield* Fly.Certificate("Www", {
+                app: parent,
+                hostname: CUSTOM_HOSTNAME,
+                kind: "custom",
+                fullchain: CERT_1A,
+                privateKey: Redacted.make(KEY_1A),
+              }).pipe(adopt(true));
+              return { parent, cert };
+            }),
+          );
+          expect(adopted.cert.hostname).toEqual(CUSTOM_HOSTNAME);
+          expect(adopted.cert.source).toEqual("custom");
+
+          const rotated = yield* stack.deploy(
+            Effect.gen(function* () {
+              const parent = yield* Fly.App("CertAdoptApp");
+              const cert = yield* Fly.Certificate("Www", {
+                app: parent,
+                hostname: CUSTOM_HOSTNAME,
+                kind: "custom",
+                fullchain: CERT_1B,
+                privateKey: Redacted.make(KEY_1B),
+              });
+              return { parent, cert };
+            }),
+          );
+          expect(rotated.cert.hostname).toEqual(CUSTOM_HOSTNAME);
+          expect(rotated.cert.source).toEqual("custom");
+
+          const live = yield* machines.getAppCertificate({
+            app_name: app.appName,
+            hostname: CUSTOM_HOSTNAME,
+          });
+          expect(live.certificates?.some((entry) => entry.source === "custom")).toBe(true);
+
+          yield* stack.destroy();
+        }).pipe(Effect.ensuring(deleteIfPresent(app.appName, CUSTOM_HOSTNAME).pipe(Effect.ignore)));
+
+        const certGone = yield* waitUntilCertGone(app.appName, CUSTOM_HOSTNAME);
+        expect(certGone).toEqual("gone");
+        const appGone = yield* waitUntilAppGone(app.appName);
+        expect(appGone).toEqual("gone");
       }).pipe(logLevel),
     {
       tags: [

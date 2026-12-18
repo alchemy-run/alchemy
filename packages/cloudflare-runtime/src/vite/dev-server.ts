@@ -12,6 +12,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Scope from "effect/Scope";
 import type * as vite from "vite";
 import { isFileLoadingAllowed, normalizePath } from "vite";
@@ -27,6 +28,42 @@ import { PlatformServices } from "../Platform.ts";
 import type { ExportTypes } from "../rolldown/export-types.ts";
 import { EXPORT_TYPES_MODULE_ID } from "../rolldown/export-types.ts";
 import { MODULE_REFERENCE_REGEX } from "../rolldown/plugins/index.ts";
+/**
+ * Serializes the result of a module runner invoke.
+ *
+ * When an invoke fails (a plugin throws while transforming a module), Vite
+ * copies the error's own properties onto the result. If one of them can't be
+ * serialized as JSON (a circular reference), serializing the whole result
+ * throws and the original error never reaches the Worker, so only the error's
+ * serializable properties are kept. Ported from `@cloudflare/vite-plugin`
+ * (cloudflare/workers-sdk#17541).
+ */
+const isJsonable = (value: unknown) => {
+  try {
+    JSON.stringify(value);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export function serializeInvokeResult(result: unknown): string {
+  try {
+    return JSON.stringify(result);
+  } catch (serializationError) {
+    if (!Predicate.hasProperty(result, "error")) throw serializationError;
+    const error = Predicate.isObjectKeyword(result.error) ? result.error : {};
+    // JSON drops functions, except `toJSON`, which it calls and which may be
+    // what threw, so skip them all, and drop properties that can't serialize.
+    const serializableError = Object.fromEntries(
+      Object.entries(error).filter(
+        ([, value]) => !Predicate.isFunction(value) && isJsonable(value),
+      ),
+    );
+    return JSON.stringify({ error: serializableError });
+  }
+}
+
 const ModuleRunnerWorker = {
   worker: () =>
     loadInternalWorker("#cloudflare-runtime-vite-worker/module-runner/module-runner.worker"),
@@ -310,7 +347,8 @@ const serve = Effect.fn(function* <B extends BindingHooks = BindingHooks>(
           const result = yield* Effect.promise(
             async () => await devEnvironment.hot.handleInvoke(json),
           );
-          return HttpServerResponse.jsonUnsafe(result);
+          const body = yield* Effect.sync(() => serializeInvokeResult(result));
+          return HttpServerResponse.text(body, { contentType: "application/json" });
         }),
       }),
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- `startServer` runs this with `Effect.runPromise` and provides only RuntimeServices, so user hooks' requirements are erased by `BindingHooks` (`BindingHook<any>`)

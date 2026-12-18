@@ -18,6 +18,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { recordsEqual } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -43,7 +44,7 @@ export type PostgresPlan = "basic" | "starter" | "launch" | "scale" | "performan
 
 export interface PostgresProps {
   /**
-   * Region the cluster lives in (`iad`, `ord`, `sjc`, …). Required.
+   * Region the cluster lives in (`iad`, `fra`, `sjc`, …). Required.
    * The cluster is regional; a {@link App} is global. Changing it
    * replaces the cluster.
    */
@@ -141,12 +142,18 @@ export type Postgres = Resource<
     /** Internal MPG cluster hash id, if the API returned one. */
     mpgdClusterId: string | undefined;
     /**
-     * Direct (non-PgBouncer) Postgres URI. Use this for migrations and
-     * session-scoped features. Pass to `Drizzle.Postgres` from a laptop
-     * Action; from a {@link Service} prefer {@link ConnectPostgres}.
+     * Redacted direct (non-PgBouncer) Postgres URI. Use this for
+     * migrations and session-scoped features. Pass to `Drizzle.Postgres`
+     * from a laptop Action; from a {@link Service} prefer
+     * {@link ConnectPostgres}. Empty until Fly returns the cluster's
+     * credentials, and on clusters found by `list`.
      */
     connectionUri: Redacted.Redacted<string>;
-    /** Pooled PgBouncer URI. Prefer {@link ConnectPostgres} from a Service. */
+    /**
+     * Redacted pooled PgBouncer URI. Prefer {@link ConnectPostgres} from a
+     * Service. Empty until Fly returns the cluster's credentials, and on
+     * clusters found by `list`.
+     */
     pooledConnectionUri: Redacted.Redacted<string>;
     migrationsDir: string | undefined;
     migrationsTable: string | undefined;
@@ -281,6 +288,32 @@ export interface PostgresLookup {
  * ) {}
  * ```
  *
+ * ### Connection URIs are Redacted
+ * `connectionUri` and `pooledConnectionUri` are `Redacted<string>`, so
+ * state encryption seals them and logs print `<redacted>`. Bound into a
+ * {@link Service} that owns its App (directly or through
+ * {@link ConnectPostgres}), they are stored as App secrets rather than
+ * plain Machine env vars. Anywhere a plain string is expected, unwrap
+ * them with `Redacted.value`.
+ *
+ * **Example:** Bind the URI into env
+ * ```typescript
+ * const db = yield* Fly.Postgres("Db", { region: "iad" });
+ * const worker = yield* Fly.Service("Worker", {
+ *   context: "./worker",
+ *   env: { DATABASE_URL: db.pooledConnectionUri }, // App secret; plain string in process.env
+ * });
+ * ```
+ *
+ * **Example:** Read the plain URI at deploy time
+ * ```typescript
+ * import * as Output from "alchemy/Output";
+ * import * as Redacted from "effect/Redacted";
+ *
+ * const db = yield* Fly.Postgres("Db", { region: "iad" });
+ * const url = db.connectionUri.pipe(Output.map(Redacted.value));
+ * ```
+ *
  * ### Migrations
  * Pass a directory, `{ dir, table? }`, or a `Drizzle.Schema` resource.
  * Alchemy applies pending files on deploy over the direct URI.
@@ -355,6 +388,18 @@ const backoff = Schedule.min([
 export const isLiveCluster = (cluster: ManagedCluster | undefined): cluster is ManagedCluster =>
   cluster !== undefined && (cluster.id ?? "").length > 0 && cluster.status !== "deleted";
 
+/** Redacts a URI the Fly API returned; an empty one counts as missing. */
+const redact = (uri: string | undefined): Redacted.Redacted<string> | undefined =>
+  uri !== undefined && uri.length > 0 ? Redacted.make(uri) : undefined;
+
+/**
+ * Re-seals a URI carried over from state. State written before the URIs
+ * were Redacted holds a plain string at runtime, so it is revealed first.
+ */
+const reseal = (
+  uri: Redacted.Redacted<string> | undefined,
+): Redacted.Redacted<string> | undefined => redact(uri === undefined ? undefined : reveal(uri));
+
 type AttrFallback = {
   name?: string;
   orgSlug?: string;
@@ -382,9 +427,12 @@ const toAttrs = (
   engine: cluster.engine,
   replicas: cluster.replicas,
   mpgdClusterId: cluster.mpgd_cluster_id,
-  connectionUri: directUri(cluster, credentials) ?? fallback?.connectionUri ?? Redacted.make(""),
+  connectionUri:
+    redact(directUri(cluster, credentials)) ?? reseal(fallback?.connectionUri) ?? Redacted.make(""),
   pooledConnectionUri:
-    credentialsUri(credentials) ?? fallback?.pooledConnectionUri ?? Redacted.make(""),
+    redact(credentialsUri(credentials)) ??
+    reseal(fallback?.pooledConnectionUri) ??
+    Redacted.make(""),
   migrationsDir: fallback?.migrationsDir,
   migrationsTable: fallback?.migrationsTable,
   migrationsHashes: fallback?.migrationsHashes ?? {},
@@ -456,7 +504,8 @@ const waitUntilReady = (clusterId: string) =>
 const waitForCredentials = (clusterId: string) =>
   getClusterResponse(clusterId).pipe(
     Effect.flatMap((res) => {
-      if (credentialsUri(res?.credentials) !== undefined) {
+      const uri = credentialsUri(res?.credentials);
+      if (uri !== undefined && uri.length > 0) {
         return Effect.succeed(res);
       }
       return Effect.fail(new PostgresCredentialsPending({ clusterId }));
@@ -488,30 +537,26 @@ const desiredDisk = (size: number | undefined) =>
 const pgMajor = (value: number | string | undefined) =>
   value === undefined ? undefined : String(value);
 
-export const credentialsUri = (
-  credentials: ClusterCredentials | undefined,
-): Redacted.Redacted<string> | undefined => {
-  const uri = credentials?.pgbouncer_uri;
-  return uri === undefined || Redacted.value(uri).length === 0 ? undefined : uri;
-};
+export const credentialsUri = (credentials: ClusterCredentials | undefined): string | undefined =>
+  reveal(credentials?.pgbouncer_uri);
 
 export const directUri = (
   _cluster: ManagedCluster | undefined,
   credentials: ClusterCredentials | undefined,
-): Redacted.Redacted<string> | undefined => {
+): string | undefined => {
   // Derive the direct host from the server-provided PgBouncer URI:
   // `pgbouncer.<hash>.flympg.net` → `direct.<hash>.flympg.net`. The `<hash>`
   // is the cluster's DNS hash, which is NOT any id the cluster API returns —
   // `mpgd_cluster_id` is the `fly-mpg-…` cluster id, and a host synthesized
   // from it does not resolve. Rewriting the observed pooled host is the only
   // reliable derivation.
-  const pooled = credentialsUri(credentials);
-  if (pooled === undefined) return undefined;
+  const pooled = reveal(credentials?.pgbouncer_uri);
+  if (pooled === undefined || pooled.length === 0) return undefined;
   try {
-    const url = new URL(Redacted.value(pooled));
+    const url = new URL(pooled);
     if (!url.hostname.startsWith("pgbouncer.")) return undefined;
     url.hostname = url.hostname.replace(/^pgbouncer\./, "direct.");
-    return Redacted.make(url.toString());
+    return url.toString();
   } catch {
     return undefined;
   }
@@ -520,12 +565,12 @@ export const directUri = (
 const secretVersion = (res: { version?: number; Version?: number } | undefined) =>
   res?.version ?? res?.Version;
 
-const putSecret = (appName: string, name: string, value: Redacted.Redacted<string>) =>
+const putSecret = (appName: string, name: string, value: string) =>
   machines
     .createSecret({
       app_name: appName,
       secret_name: name,
-      value,
+      value: Redacted.make(value),
     })
     .pipe(
       Effect.map(secretVersion),
@@ -533,7 +578,7 @@ const putSecret = (appName: string, name: string, value: Redacted.Redacted<strin
         machines
           .updateSecrets({
             app_name: appName,
-            values: { [name]: value },
+            values: { [name]: Redacted.make(value) },
           })
           .pipe(Effect.map(secretVersion)),
       ),
@@ -557,7 +602,7 @@ export const attachPostgresSecrets = Effect.fn(function* (
   const creds = yield* getClusterResponse(clusterId).pipe(
     Effect.flatMap((res) => {
       const uri = credentialsUri(res?.credentials);
-      if (uri !== undefined) {
+      if (uri !== undefined && uri.length > 0) {
         return Effect.succeed({
           uri,
           direct: directUri(res?.data, res?.credentials),
@@ -625,12 +670,15 @@ export const PostgresProvider = () =>
       if (nameChanged || regionChanged || orgChanged) {
         return { action: "replace" as const };
       }
-      if (yield* diffMigrations({ news, output })) {
+      // State written before the URIs were Redacted holds them as plain
+      // strings, password included. Re-observe so they are stored Redacted.
+      if (
+        !Redacted.isRedacted(output.connectionUri) ||
+        !Redacted.isRedacted(output.pooledConnectionUri)
+      ) {
         return { action: "update" as const };
       }
-      // State written before the connection URIs became `Redacted` holds
-      // them as plain strings; reconcile once to store them redacted.
-      if (!Redacted.isRedacted(output.connectionUri)) {
+      if (yield* diffMigrations({ news, output })) {
         return { action: "update" as const };
       }
       if (news.importFiles?.length) {
@@ -748,12 +796,13 @@ export const PostgresProvider = () =>
       const observed = yield* waitForCredentials(clusterId);
       const cluster = observed?.data ?? current;
       const credentials = observed?.credentials;
-      const connectionUri = directUri(cluster, credentials) ?? credentialsUri(credentials);
+      const migrationUri = directUri(cluster, credentials) ?? credentialsUri(credentials);
 
       const migrationsInput = migrationsInputOf(props);
-      if (migrationsInput && connectionUri === undefined) {
+      if (migrationsInput && (migrationUri === undefined || migrationUri.length === 0)) {
         return yield* new PostgresCredentialsMissing({ clusterId });
       }
+      const connectionUri = migrationUri !== undefined ? Redacted.make(migrationUri) : undefined;
       const migrations =
         migrationsInput && connectionUri !== undefined
           ? yield* runPgMigrations({
