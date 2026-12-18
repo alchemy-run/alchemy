@@ -8,7 +8,8 @@ import { denyNetwork } from "../internal/denyNetwork.ts";
 import { authorize, bedrockEndpoint } from "../internal/endpoints.ts";
 import { guardEvents } from "../internal/guardEvents.ts";
 import { authenticate, hostTool, mcpServers, onTurnComplete } from "../internal/runnerServices.ts";
-import { sessionState, validOperation } from "../internal/sessionState.ts";
+import { sessionObject, sessionState, validOperation } from "../internal/sessionState.ts";
+import { childSequence } from "../internal/splitLog.ts";
 import type { AgentSettings } from "./Agent.ts";
 
 type Env = App.Env &
@@ -146,6 +147,51 @@ export default {
     }
     if (!name || name.includes("\0")) return new Response(null, { status: 400 });
     if (state) {
+      const url = new URL(request.url);
+      if (readModel && url.searchParams.has("history")) {
+        const take = Number(url.searchParams.get("take") ?? 50);
+        const after = url.searchParams.has("after")
+          ? Number(url.searchParams.get("after"))
+          : undefined;
+        if (
+          !Number.isSafeInteger(take) ||
+          take < 0 ||
+          (after !== undefined && (!Number.isSafeInteger(after) || after < 0))
+        )
+          return new Response(null, { status: 400 });
+        const order = url.searchParams.get("order") === "desc" ? "desc" : "asc";
+        const stub = sessionObject(bindings.SESSIONS, principal.account, name);
+        let { head } = await stub.alchemyIndex();
+        url.pathname = path.slice(0, -"alchemy".length) + "events";
+        for (;;) {
+          url.search = "?after=" + head.cursor;
+          const stream: NonNullable<Env["stream"]> = {};
+          const response = await runner.fetch(
+            new Request(url, {
+              headers: {
+                authorization: request.headers.get("authorization")!,
+                accept: "application/json",
+              },
+              signal: request.signal,
+            }),
+            { ...bindings, stream },
+            ctx,
+          );
+          if (!response.ok) return response;
+          if (stream.principal?.account !== principal.account)
+            return new Response(null, { status: 403 });
+          const page: Contracts.LogPage = await response.json();
+          const more = page.has_more && page.next_cursor < childSequence;
+          const result = await stub.alchemyIndex({
+            head,
+            events: page.events,
+            history: more ? undefined : { order, take: Math.min(take, 500), after },
+          });
+          if (result.snapshot) return Response.json(result.snapshot);
+          if (result.head.cursor <= head.cursor) return new Response(null, { status: 502 });
+          head = result.head;
+        }
+      }
       const action = readModel ? { op: "model" } : await request.json().catch(() => undefined);
       if (!validOperation(action)) return new Response(null, { status: 400 });
       if (

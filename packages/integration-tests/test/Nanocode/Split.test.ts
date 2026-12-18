@@ -185,6 +185,8 @@ test(
     const { client } = yield* deployed;
     const result = yield* requestWorker(HttpClientRequest.get(client + "/state"));
     expect(yield* result.json).toEqual({
+      full: ["hello", "split-ok", "again", "split-ok"],
+      pages: [[1], [2, 3], [4]],
       count: 2,
       size: 200000,
       tags: ["AuthorizationError", "AuthorizationError", "ModelUnavailable"],

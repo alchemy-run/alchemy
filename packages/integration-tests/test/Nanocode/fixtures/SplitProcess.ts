@@ -83,8 +83,16 @@ export default class SplitProcess extends Worker<SplitProcess>()(
             concurrency: 2,
           }).pipe(authorized);
           yield* session.prompt("hello").pipe(authorized);
+          const first = yield* session.history({ take: 1 }).pipe(authorized);
+          yield* session.prompt("again").pipe(authorized);
+          const second = yield* session.history({ after: first.next, take: 2 }).pipe(authorized);
+          const last = yield* session.history({ order: "desc", take: 1 }).pipe(authorized);
           const status = yield* session.status.pipe(authorized);
           return yield* HttpServerResponse.json({
+            full: (yield* session.history().pipe(authorized)).items.map(({ item }) =>
+              "text" in item ? item.text : item.type,
+            ),
+            pages: [first, second, last].map((page) => page.items.map((entry) => entry.seq)),
             count: yield* count.pipe(authorized),
             size: status.usage?.size,
             tags: [denied, missing, model].map((error) => (error.cause as { _tag: string })._tag),
@@ -98,7 +106,7 @@ export default class SplitProcess extends Worker<SplitProcess>()(
             Effect.timeout("12 seconds"),
             Effect.forkChild,
           );
-          yield* Effect.sleep("350 millis");
+          yield* Effect.sleep("900 millis");
           const reply = yield* session
             .prompt("hold-for-interrupt", { requestId: "stop-me" })
             .pipe(Effect.result, Effect.forkChild);

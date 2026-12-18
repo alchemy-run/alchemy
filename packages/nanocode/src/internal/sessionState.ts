@@ -13,15 +13,19 @@ export type Operation =
 type Result = string | boolean | undefined;
 export type Execute = (operation: Operation) => Promise<Result>;
 
+export function sessionObject(namespace: App.Env["SESSIONS"], account: string, name: string) {
+  // Same object identity as App.sessionObject in nanocode-ts.
+  return namespace.get(
+    namespace.idFromName(JSON.stringify([account, name])),
+  ) as unknown as import("../Cloudflare/SessionObjects.ts").AgentSession;
+}
+
 export function sessionState(
   namespace: App.Env["SESSIONS"],
   account: string,
   name: string,
 ): Execute {
-  // Same object identity as App.sessionObject in nanocode-ts.
-  const stub = namespace.get(namespace.idFromName(JSON.stringify([account, name]))) as unknown as {
-    alchemyState: Execute;
-  };
+  const stub = sessionObject(namespace, account, name);
   return (operation) => stub.alchemyState(operation);
 }
 

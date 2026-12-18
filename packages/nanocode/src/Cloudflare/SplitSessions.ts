@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 import type { Contracts } from "nanocode-ts";
 import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "../Errors.ts";
 import { stateStore, type Operation } from "../internal/sessionState.ts";
+import type { Snapshot } from "../internal/splitIndex.ts";
 import { SplitLog, childSequence } from "../internal/splitLog.ts";
 import { serveSession } from "../internal/splitSocket.ts";
 import { contextWindow } from "../Models.ts";
@@ -314,15 +315,29 @@ export const SplitSessions = <Service, Name extends string, R>(
           }),
         );
 
-      const snapshot = (key: string) =>
+      const snapshot = (key: string, history: HistoryOptions = { take: 0 }) =>
         Effect.gen(function* () {
           const model =
             options.models && options.models.length > 1
               ? yield* state(key, { op: "model" })
               : undefined;
-          const log = new SplitLog(
-            contextWindow(options.provider, typeof model === "string" ? model : options.model),
+          const size = contextWindow(
+            options.provider,
+            typeof model === "string" ? model : options.model,
           );
+          if (options.models) {
+            const query = new URLSearchParams({
+              history: "1",
+              order: history.order ?? "asc",
+              take: String(history.take ?? 50),
+            });
+            if (history.after !== undefined) query.set("after", String(history.after));
+            const response = yield* request(key, "GET", "alchemy?" + query);
+            if (response.status !== 200) return yield* refused(response.status, response.text);
+            const { checkpoint, entries, next } = response.json as Snapshot;
+            return { log: new SplitLog(size, checkpoint), entries, next };
+          }
+          const log = new SplitLog(size);
           const entries: SessionEntry[] = [];
           yield* replay(key, log).pipe(
             Stream.runForEach((update) =>
@@ -331,7 +346,17 @@ export const SplitSessions = <Service, Name extends string, R>(
               }),
             ),
           );
-          return { log, entries };
+          const { order, after, take = 50 } = history;
+          const desc = order === "desc";
+          if (desc) entries.reverse();
+          const all = entries.filter(
+            ({ seq }) => after === undefined || (desc ? seq < after : seq > after),
+          );
+          return {
+            log,
+            entries: all.slice(0, take),
+            next: all.length > take ? all[take - 1]?.seq : undefined,
+          };
         });
 
       const promptTurn = (key: string, body: unknown) =>
@@ -496,19 +521,21 @@ export const SplitSessions = <Service, Name extends string, R>(
               update: (change) => read(value.update(change)),
             });
           },
-          history: ({ after, take = 50, order }: HistoryOptions = {}) =>
-            Effect.map(snapshot(key), ({ entries }) => {
-              const desc = order === "desc";
-              if (desc) entries.reverse();
-              const all = entries.filter(
-                ({ seq }) => after === undefined || (desc ? seq < after : seq > after),
-              );
-              const items = all.slice(0, take);
-              return { items, next: all.length > take ? items.at(-1)?.seq : undefined };
-            }),
+          history: (history) =>
+            Effect.map(snapshot(key, history ?? {}), ({ entries, next }) => ({
+              items: entries,
+              next,
+            })),
           events: ({ after = 0 } = {}) =>
             Stream.unwrap(
-              Effect.map(snapshot(key), ({ log, entries }) => {
+              Effect.gen(function* () {
+                let page = yield* snapshot(key, { after, take: 500 });
+                const entries = page.entries;
+                while (page.next !== undefined) {
+                  page = yield* snapshot(key, { after: page.next, take: 500 });
+                  entries.push(...page.entries);
+                }
+                const log = page.log;
                 const initial: SessionEvent[] = [log.status()];
                 for (const entry of entries)
                   if (entry.seq > after) initial.push({ type: "item", ...entry });

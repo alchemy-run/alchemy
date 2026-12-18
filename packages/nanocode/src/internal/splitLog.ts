@@ -11,8 +11,36 @@ import { modelCall } from "./telemetry.ts";
 // The pinned runner appends child logs in a separate sequence space.
 export const childSequence = 4_398_046_511_104;
 
+export type Checkpoint = ReturnType<SplitLog["checkpoint"]>;
+
 export class SplitLog {
-  constructor(private readonly contextWindow = 128_000) {}
+  constructor(
+    private readonly contextWindow = 128_000,
+    saved?: Checkpoint,
+  ) {
+    if (!saved) return;
+    this.cursor = saved.cursor;
+    this.ordinal = saved.ordinal;
+    this.active = saved.active;
+    this.live = saved.live;
+    this.outcome = saved.outcome;
+    if (saved.used !== undefined) this.usage = { used: saved.used, size: contextWindow };
+    for (const id of saved.steers) this.steers.add(id);
+    for (const message of saved.pending) this.pending.set(message.id, message);
+  }
+
+  checkpoint() {
+    return {
+      cursor: this.cursor,
+      ordinal: this.ordinal,
+      active: this.active,
+      live: this.live,
+      outcome: this.outcome,
+      used: this.usage?.used,
+      steers: [...this.steers],
+      pending: [...this.pending.values()],
+    };
+  }
   private outcome: Pick<SessionState, "stopReason" | "error"> = {};
   private usage?: SessionState["usage"];
   cursor = 0;
