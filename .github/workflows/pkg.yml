@@ -185,7 +185,7 @@ jobs:
           ${{ contains(github.event.pull_request.labels.*.name, 'force-ci') && '--all' || '' }}
           --rebuild-all-path 'scripts/package-build.ts'
           --group 'alchemy=./packages/alchemy'
-          --group '@alchemy.run[Collapsed]=./packages/{better-auth,git,drizzle,sqlite,acme,archil,boat,axiom,doppler,infisical,1password,proton-pass,turso,convex,e2b,daytona,modal,planetscale,neon,prisma,hetzner,digitalocean,railway,fly,github,stripe,polar,cloudflare,gcp,azure,aws,domain,formal-effect,formal-effect-linux-x64,formal-effect-linux-arm64,formal-effect-darwin-arm64,formal-effect-darwin-x64,formal-effect-win32-x64,ontology,kubernetes,docker,redis,sql,cloudflare-runtime,frontend-frameworks,node-utils,pkg,ai,pi,opencode,alchemy-test}'
+          --group '@alchemy.run[Collapsed]=./packages/{better-auth,git,drizzle,sqlite,acme,archil,boat,axiom,doppler,infisical,1password,proton-pass,turso,convex,e2b,daytona,modal,planetscale,neon,prisma,hetzner,digitalocean,railway,fly,github,discord,stripe,polar,cloudflare,gcp,azure,aws,domain,formal-effect,formal-effect-linux-x64,formal-effect-linux-arm64,formal-effect-darwin-arm64,formal-effect-darwin-x64,formal-effect-win32-x64,ontology,kubernetes,docker,redis,sql,cloudflare-runtime,frontend-frameworks,node-utils,pkg,ai,pi,opencode,alchemy-test}'
 
       # A formal-effect packed without its engine verifies nothing where it is installed.
       - name: The engine is in what was packed

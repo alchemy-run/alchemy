@@ -16,7 +16,7 @@
   "dependencies": {
     "@tanstack/react-router": "catalog:",
     "@tanstack/react-start": "catalog:",
-    "convex": "1.49.0",
+    "convex": "1.51.2",
     "react": "catalog:",
     "react-dom": "catalog:"
   },

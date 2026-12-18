@@ -86,7 +86,7 @@ export const RpcCaller = Effect.gen(function* () {
     }
     return Effect.gen(function* () {
       if (runtime === undefined) return undefined;
-      const value = yield* runtime.get<string | Redacted.Redacted<string>>(env);
+      const value = yield* runtime.get<Redacted.Redacted<string>>(env);
       return reveal(value);
     });
   });
