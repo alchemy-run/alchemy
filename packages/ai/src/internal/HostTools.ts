@@ -23,6 +23,7 @@ import type { DeclaredNamespace, DeclaredTool, JsonSchema } from "../Declaration
 import { HarnessError } from "../Harness.ts";
 import { isMcpServer, type AnyMcpServer, type McpServerService } from "../McpServer.ts";
 import type { Sandbox } from "../Sandbox.ts";
+import type { ThreadStateStore } from "../ThreadState.ts";
 import {
   callTool,
   isToolGroup,
@@ -46,7 +47,7 @@ export interface HostResult {
 }
 
 /** What a tool's handler runs with. */
-export type HostServices = Context.Context<Sandbox | ToolCall>;
+export type HostServices = Context.Context<Sandbox | ToolCall | ThreadStateStore>;
 
 /** A tool the model's loop asks this host to run: yours, or one of an MCP server's. */
 export interface HostTool {

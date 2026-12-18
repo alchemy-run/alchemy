@@ -22,7 +22,7 @@ const entitled = !!process.env.CLOUDFLARE_TEST_CLOUDFORCE_ONE;
 // Probe once per suite: either the account can list scan configs (entitled)
 // or the call fails with the typed `Unauthorized` tag.
 const probeEntitlement = (accountId: string) =>
-  cloudforceOne.listScanConfigs({ accountId }).pipe(
+  cloudforceOne.listScanConfig({ accountId }).pipe(
     Effect.as(true),
     Effect.catchTag("Unauthorized", () => Effect.succeed(false)),
   );
@@ -46,7 +46,7 @@ test.provider.skipIf(entitled)(
       }
 
       // The typed tag — not UnknownCloudflareError, not a status check.
-      const listError = yield* cloudforceOne.listScanConfigs({ accountId }).pipe(Effect.flip);
+      const listError = yield* cloudforceOne.listScanConfig({ accountId }).pipe(Effect.flip);
       expect(listError._tag).toEqual("Unauthorized");
       expect(listError.message).toContain("cfone.port_scan");
 
@@ -63,7 +63,7 @@ test.provider.skipIf(entitled)(
 // Poll the account list until the config id disappears — there is no
 // get-by-id endpoint, so "gone" means absent from the list.
 const expectGone = (accountId: string, configId: string) =>
-  cloudforceOne.listScanConfigs({ accountId }).pipe(
+  cloudforceOne.listScanConfig({ accountId }).pipe(
     Effect.flatMap((page) =>
       page.result.some((c) => c.id === configId)
         ? Effect.fail({ _tag: "ScanConfigNotDeleted" } as const)
@@ -98,7 +98,7 @@ test.provider.skipIf(!entitled)(
       expect(created.frequency).toEqual(0);
 
       // Out-of-band verification — the config shows up in the account list.
-      const listed = yield* cloudforceOne.listScanConfigs({ accountId });
+      const listed = yield* cloudforceOne.listScanConfig({ accountId });
       expect(listed.result.map((c) => c.id)).toContain(created.configId);
 
       // In-place update — change the port list; the config id is stable.

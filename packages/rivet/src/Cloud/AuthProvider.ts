@@ -15,8 +15,9 @@ import {
 } from "alchemy/Auth/Env";
 import { withProfileCredentialsLock } from "alchemy/Auth/Lock";
 import { refreshAndSave } from "alchemy/Auth/Refresh";
-import { storedValueText, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
+import { validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -268,8 +269,8 @@ export const RivetCloudAuth = AuthProviderLayer<RivetCloudAuthConfig, RivetCloud
           ).pipe(
             Effect.map((values): RivetCloudAuthConfig => ({
               method: "stored",
-              cluster: storedValueText(values.cluster) ?? "",
-              token: storedValueText(values.token) ?? "",
+              cluster: reveal(values.cluster) ?? "",
+              token: reveal(values.token) ?? "",
             })),
           )
         : Effect.fail(

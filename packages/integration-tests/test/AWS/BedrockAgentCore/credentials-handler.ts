@@ -64,7 +64,7 @@ export default AgentCoreCredentialsFunction.make(
                 `https://cognito-idp.${id.split("_")[0]}.amazonaws.com/${id}/.well-known/openid-configuration`,
             ),
           },
-          clientId: client.clientId,
+          clientId: Output.map(client.clientId, Redacted.value),
           clientSecret: client.clientSecret,
         },
       },

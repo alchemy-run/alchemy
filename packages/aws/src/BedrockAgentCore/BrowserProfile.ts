@@ -13,6 +13,7 @@ import {
   readAgentCoreTags,
   retryWhileConflict,
   syncAgentCoreTags,
+  redact,
 } from "./internal.ts";
 
 export interface BrowserProfileProps {
@@ -170,7 +171,11 @@ export const BrowserProfileProvider = () =>
           // 2. ENSURE — a name taken a moment ago is a race.
           if (profile === undefined) {
             const created = yield* control
-              .createBrowserProfile({ name, description: props.description, tags: desiredTags })
+              .createBrowserProfile({
+                name,
+                description: redact(props.description),
+                tags: desiredTags,
+              })
               .pipe(
                 retryWhileConflict,
                 Effect.catchTag("ConflictException", () => Effect.undefined),

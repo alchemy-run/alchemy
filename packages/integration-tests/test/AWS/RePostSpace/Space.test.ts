@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as repostspace from "@distilled.cloud/aws/repostspace";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -54,7 +55,7 @@ test.provider.skipIf(!process.env.AWS_TEST_REPOSTSPACE)(
             // deterministic, alchemy-branded constant.
             subdomain: "alchemy-e2e-repost-space",
             tier: "BASIC",
-            description,
+            description: Redacted.make(description),
             tags: { fixture: "repostspace-space" },
           });
           return { space };

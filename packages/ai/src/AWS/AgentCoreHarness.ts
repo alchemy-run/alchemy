@@ -34,6 +34,7 @@ import { throughModel } from "../internal/turn.ts";
 import type { AnyModel, ModelService } from "../Model.ts";
 import { granting, Sandbox, Sandboxes, sandboxOf } from "../Sandbox.ts";
 import type { QueuedMessage, SessionEntry, SessionItem } from "../Session.ts";
+import { ThreadStateStore, threadStateStoreOf } from "../ThreadState.ts";
 import { ToolCall, type ToolTagClass } from "../Tool.ts";
 import { containerOf, type RunCommand } from "./internal.ts";
 import { HarnessStorage } from "./Storage.ts";
@@ -206,6 +207,7 @@ const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
           readTextFile: (path) => own(box.readTextFile(path)),
           writeFile: (path, content) => own(box.writeFile(path, content)),
         }),
+        Context.add(ThreadStateStore, threadStateStoreOf(values, conversationId)),
       );
     };
 
@@ -292,12 +294,15 @@ const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
           runtimeSessionId: id,
           messages: [...messages],
           ...(model === undefined ? {} : { model: { bedrockModelConfig: { modelId: model } } }),
-          systemPrompt: [{ text: instructions }],
+          systemPrompt: [{ text: Redacted.make(instructions) }],
           tools: tools.definitions.map((tool) => ({
             type: "inline_function",
             name: tool.name,
             config: {
-              inlineFunction: { description: tool.description, inputSchema: tool.inputSchema },
+              inlineFunction: {
+                description: Redacted.make(tool.description),
+                inputSchema: tool.inputSchema,
+              },
             },
           })),
           // Named tools replace the harness's own set for this request.
@@ -380,7 +385,9 @@ const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
         const id = yield* sessionId;
         const modelId = models.get((model ?? session.model).modelName);
         yield* append([{ type: "user", text }]);
-        let messages: ReadonlyArray<Message> = [{ role: "user", content: [{ text }] }];
+        let messages: ReadonlyArray<Message> = [
+          { role: "user", content: [{ text: Redacted.make(text) }] },
+        ];
         let answer = "";
         // A turn stops for the host as often as the model calls its tools.
         for (let step = 0; step < 64; step++) {
@@ -428,7 +435,7 @@ const engine = (invoke: Invoke, command: RunCommand, options: EngineOptions) =>
               content: results.map(({ call, result }) => ({
                 toolResult: {
                   toolUseId: call.id,
-                  content: [{ text: result.text }],
+                  content: [{ text: Redacted.make(result.text) }],
                   status: result.isError ? "error" : "success",
                 },
               })),

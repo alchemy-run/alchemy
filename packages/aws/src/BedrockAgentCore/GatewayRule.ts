@@ -94,6 +94,7 @@ export interface GatewayRuleLookup {
  * ```typescript
  * import * as AWS from "@alchemy.run/aws";
  * import * as Output from "alchemy/Output";
+ * import * as Redacted from "effect/Redacted";
  *
  * const gateway = yield* AWS.BedrockAgentCore.Gateway("Api", {
  *   roleArn: role.roleArn,
@@ -104,7 +105,7 @@ export interface GatewayRuleLookup {
  *   gatewayIdentifier: gateway.gatewayId,
  *   priority: 10,
  *   conditions: [{ matchPaths: { anyOf: [Output.interpolate`/${stable.name}/*`] } }],
- *   actions: [{ routeToTarget: { staticRoute: { targetName: next.name } } }],
+ *   actions: [{ routeToTarget: { staticRoute: { targetName: Output.map(next.name, Redacted.make) } } }],
  * });
  * ```
  *

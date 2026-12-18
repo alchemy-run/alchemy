@@ -7,6 +7,7 @@ import * as Schedule from "effect/Schedule";
 import {
   AgentCoreProvisioningFailed,
   createAgentCoreName,
+  redact,
   retryWhileConflict,
   unredact,
 } from "./internal.ts";
@@ -116,7 +117,7 @@ export const RuntimeEndpointProvider = () =>
 
       const getOrUndefined = Effect.fn(function* (agentRuntimeId: string, endpointName: string) {
         return yield* control
-          .getAgentRuntimeEndpoint({ agentRuntimeId, endpointName })
+          .getAgentRuntimeEndpoint({ agentRuntimeId, endpointName: redact(endpointName) })
           .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
       });
 
@@ -187,7 +188,7 @@ export const RuntimeEndpointProvider = () =>
             yield* control
               .createAgentRuntimeEndpoint({
                 agentRuntimeId,
-                name,
+                name: redact(name),
                 agentRuntimeVersion: props.agentRuntimeVersion,
                 description: props.description,
               })
@@ -212,7 +213,7 @@ export const RuntimeEndpointProvider = () =>
             yield* control
               .updateAgentRuntimeEndpoint({
                 agentRuntimeId,
-                endpointName: name,
+                endpointName: redact(name),
                 agentRuntimeVersion: props.agentRuntimeVersion ?? version,
                 description: props.description,
               })
@@ -236,7 +237,7 @@ export const RuntimeEndpointProvider = () =>
           yield* control
             .deleteAgentRuntimeEndpoint({
               agentRuntimeId: output.agentRuntimeId,
-              endpointName: output.name,
+              endpointName: redact(output.name),
             })
             .pipe(
               retryWhileConflict,

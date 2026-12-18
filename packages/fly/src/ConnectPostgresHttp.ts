@@ -1,5 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -21,8 +22,7 @@ const asRedactedUrl = (
   value: unknown,
   name: string,
 ): Effect.Effect<Redacted.Redacted<string>, PostgresUrlMissing> => {
-  const plain =
-    typeof value === "string" ? value : Redacted.isRedacted(value) ? Redacted.value(value) : "";
+  const plain = typeof value === "string" ? value : (reveal(value) ?? "");
   const url = typeof plain === "string" ? plain : "";
   return url.length > 0
     ? Effect.succeed(Redacted.make(url))

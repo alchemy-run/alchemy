@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 import {
   AgentCoreProvisioningFailed,
   createAgentCoreName,
+  redact,
   retryWhileConflict,
   unredact,
 } from "./internal.ts";
@@ -258,7 +259,7 @@ export const PolicyProvider = () =>
               .createPolicy({
                 policyEngineId,
                 name,
-                description: props.description,
+                description: redact(props.description),
                 definition,
                 validationMode: props.validationMode,
                 enforcementMode,
@@ -297,7 +298,7 @@ export const PolicyProvider = () =>
               .updatePolicy({
                 policyEngineId,
                 policyId: policy.policyId,
-                description: { optionalValue: props.description },
+                description: { optionalValue: redact(props.description) },
                 definition,
                 validationMode: props.validationMode,
                 enforcementMode,

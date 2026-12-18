@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 import {
   AgentCoreProvisioningFailed,
   createAgentCoreName,
+  redact,
   retryWhileConflict,
   unredact,
 } from "./internal.ts";
@@ -239,7 +240,7 @@ export const RegistryRecordProvider = () =>
               .createRegistryRecord({
                 registryId,
                 name,
-                description: props.description,
+                description: redact(props.description),
                 descriptorType: props.descriptorType,
                 descriptors: props.descriptors,
                 recordVersion: props.recordVersion,
@@ -274,7 +275,7 @@ export const RegistryRecordProvider = () =>
               .updateRegistryRecord({
                 registryId,
                 recordId: record.recordId,
-                description: { optionalValue: props.description },
+                description: { optionalValue: redact(props.description) },
                 recordVersion: props.recordVersion,
               })
               .pipe(retryWhileConflict);

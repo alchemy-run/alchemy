@@ -144,7 +144,7 @@ const toAttrs = (
 });
 
 /** Re-encode an observed route as PUT input. */
-const routeInput = (route: network.Route_6): network.RouteInput_2 => {
+const routeInput = (route: network.Route): network.RouteInput => {
   const p = route.properties;
   return {
     id: route.id,

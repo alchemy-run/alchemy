@@ -9,6 +9,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import ProgramCallerLive, { ProgramCaller } from "./fixtures/runtime-caller.ts";
@@ -108,7 +109,7 @@ test.provider.skipIf(!!process.env.FAST)(
       // The runtime moved on; the endpoint still serves the version it names.
       const pinned = yield* control.getAgentRuntimeEndpoint({
         agentRuntimeId: first.runtime.agentRuntimeId,
-        endpointName: first.endpoint.name,
+        endpointName: Redacted.make(first.endpoint.name),
       });
       expect(pinned.liveVersion).toBe("1");
       expect(pinned.status).toBe("READY");

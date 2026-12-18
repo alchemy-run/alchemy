@@ -1,5 +1,6 @@
 import * as Hetzner from "@alchemy.run/hetzner";
 import * as Output from "alchemy/Output";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -145,7 +146,7 @@ const edgeEndpoint = (ipv4: string | undefined) =>
   `https://${(ipv4 ?? "").replaceAll(".", "-")}.sslip.io`;
 
 /** A storage value as a string for the engine's environment. */
-const plain = (value: unknown) => (Redacted.isRedacted(value) ? Redacted.value(value) : value);
+const plain = (value: unknown) => reveal(value);
 
 /**
  * A Rivet control plane on Hetzner Cloud, as a `Rivet.Cluster` Layer:

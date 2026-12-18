@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   desiredTags,
   ensureRegistered,
@@ -43,7 +44,7 @@ interface TaskStepCommon {
    */
   contextPath?: string;
   /** Token (Git PAT or blob SAS) for a private context; never read back. */
-  contextAccessToken?: string;
+  contextAccessToken?: Redacted.Redacted<string>;
 }
 
 export interface DockerTaskStep extends TaskStepCommon {
@@ -258,7 +259,10 @@ const toAttrs = (
 });
 
 /** The step as sent to ARM (`isSecret` values are never read back). */
-const stepInput = (step: TaskStep) => ({ ...step });
+const stepInput = (step: TaskStep) => ({
+  ...step,
+  contextAccessToken: step.contextAccessToken,
+});
 
 /** The comparable part of the step (secrets and tokens are not returned). */
 const comparableStep = (step: TaskStep) => {

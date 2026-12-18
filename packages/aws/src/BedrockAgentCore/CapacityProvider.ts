@@ -11,6 +11,7 @@ import {
   AgentCoreProvisioningFailed,
   createAgentCoreName,
   readAgentCoreTags,
+  redact,
   retryWhileConflict,
   retryWhileValidation,
   syncAgentCoreTags,
@@ -220,7 +221,7 @@ export const CapacityProviderProvider = () =>
             const created = yield* control
               .createCapacityProvider({
                 name,
-                description: props.description,
+                description: redact(props.description),
                 permissionsConfiguration: props.permissionsConfiguration,
                 computeConfiguration: props.computeConfiguration,
                 tags: desiredTags,
@@ -257,7 +258,7 @@ export const CapacityProviderProvider = () =>
             yield* control
               .updateCapacityProvider({
                 capacityProviderId: provider.capacityProviderId,
-                description: { optionalValue: props.description },
+                description: { optionalValue: redact(props.description) },
               })
               .pipe(retryWhileConflict);
             provider = (yield* waitForSettled(provider.capacityProviderId)) ?? provider;

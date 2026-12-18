@@ -11,6 +11,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as control from "@distilled.cloud/aws/bedrock-agentcore-control";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -61,7 +62,13 @@ test.provider(
             description: options.note,
             // A path is a target's name: every request for that target.
             conditions: [{ matchPaths: { anyOf: [Output.interpolate`/${target.name}/*`] } }],
-            actions: [{ routeToTarget: { staticRoute: { targetName: target.name } } }],
+            actions: [
+              {
+                routeToTarget: {
+                  staticRoute: { targetName: Output.map(target.name, Redacted.make) },
+                },
+              },
+            ],
           });
           // What one target may be sent in a period.
           const limit = yield* GatewayRateLimit("PerTarget", {

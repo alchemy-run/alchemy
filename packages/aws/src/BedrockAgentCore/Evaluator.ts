@@ -12,6 +12,7 @@ import {
   createAgentCoreName,
   holds,
   readAgentCoreTags,
+  redact,
   retryWhileConflict,
   syncAgentCoreTags,
   unredact,
@@ -100,13 +101,15 @@ export interface EvaluatorLookup {
  * **Example:** A model that judges whether a refund followed policy
  * ```typescript
  * import * as AWS from "@alchemy.run/aws";
+ * import * as Redacted from "effect/Redacted";
  *
  * const refunds = yield* AWS.BedrockAgentCore.Evaluator("RefundPolicy", {
  *   level: "TRACE",
  *   evaluatorConfig: {
  *     llmAsAJudge: {
- *       instructions:
+ *       instructions: Redacted.make(
  *         "Judge whether the assistant followed the refund policy. Context: {context}. Answer: {assistant_turn}.",
+ *       ),
  *       ratingScale: {
  *         numerical: [
  *           { value: 0, label: "Broke", definition: "Refunded what the policy forbids." },
@@ -216,7 +219,7 @@ export const EvaluatorProvider = () =>
             const created = yield* control
               .createEvaluator({
                 evaluatorName: name,
-                description: props.description,
+                description: redact(props.description),
                 evaluatorConfig: props.evaluatorConfig,
                 level: props.level,
                 kmsKeyArn: props.kmsKeyArn,
@@ -249,7 +252,7 @@ export const EvaluatorProvider = () =>
             yield* control
               .updateEvaluator({
                 evaluatorId: evaluator.evaluatorId,
-                description: props.description,
+                description: redact(props.description),
                 evaluatorConfig: props.evaluatorConfig,
                 level: props.level,
               })

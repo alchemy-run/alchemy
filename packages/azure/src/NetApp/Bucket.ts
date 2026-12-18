@@ -257,10 +257,7 @@ const toServer = (
     ? undefined
     : {
         fqdn: server.fqdn,
-        certificateObject:
-          withCertificate && server.certificateObject
-            ? Redacted.value(server.certificateObject)
-            : undefined,
+        certificateObject: withCertificate ? server.certificateObject : undefined,
         onCertificateConflictAction: withCertificate
           ? (server.onCertificateConflictAction ?? "Update")
           : undefined,

@@ -262,7 +262,10 @@ test.provider(
             roleArn: gatewayRole.roleArn,
             authorizerType: "CUSTOM_JWT",
             authorizerConfiguration: {
-              customJWTAuthorizer: { discoveryUrl, allowedClients: [client.clientId] },
+              customJWTAuthorizer: {
+                discoveryUrl,
+                allowedClients: [Output.map(client.clientId, Redacted.value)],
+              },
             },
           });
           const login = yield* OAuth2CredentialProvider("PortalLogin", {
@@ -270,7 +273,7 @@ test.provider(
             oauth2ProviderConfigInput: {
               customOauth2ProviderConfig: {
                 oauthDiscovery: { discoveryUrl },
-                clientId: client.clientId,
+                clientId: Output.map(client.clientId, Redacted.value),
                 clientSecret: client.clientSecret,
               },
             },

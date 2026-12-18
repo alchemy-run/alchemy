@@ -93,7 +93,9 @@ export default HarnessFunction.make(
 
         const response = yield* invoke({
           runtimeSessionId: url.searchParams.get("session")!,
-          messages: [{ role: "user", content: [{ text: url.searchParams.get("text")! }] }],
+          messages: [
+            { role: "user", content: [{ text: Redacted.make(url.searchParams.get("text")!) }] },
+          ],
         });
         const events = Array.from(yield* Stream.runCollect(response.stream));
         return yield* HttpServerResponse.json({

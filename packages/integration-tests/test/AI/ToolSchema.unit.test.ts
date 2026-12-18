@@ -67,6 +67,7 @@ describe("the schema a model is given for a tool", { tags: ["unit"] }, () => {
         Effect.provideService(ToolCall, { conversationId: "c", callId: "1" }),
         Effect.provideService(RuntimeContext, {} as never),
         Effect.provideService(AI.Sandbox, {} as never),
+        Effect.provideService(AI.ThreadStateStore, {} as never),
       );
       expect(result).toEqual({ text: '{"sum":5}', structured: { sum: 5 }, isError: false });
     }),

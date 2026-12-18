@@ -28,7 +28,9 @@ const refunds = yield* AWS.BedrockAgentCore.Evaluator("RefundPolicy", {
   level: "TRACE",
   evaluatorConfig: {
     llmAsAJudge: {
-      instructions: "Judge whether the assistant followed the refund policy. Context: {context}. Answer: {assistant_turn}.",
+      instructions: Redacted.make(
+        "Judge whether the assistant followed the refund policy. Context: {context}. Answer: {assistant_turn}.",
+      ),
       ratingScale: {
         numerical: [
           { value: 0, label: "Broke", definition: "Refunded what the policy forbids." },
@@ -40,6 +42,8 @@ const refunds = yield* AWS.BedrockAgentCore.Evaluator("RefundPolicy", {
   },
 });
 ```
+
+AgentCore treats the instructions as sensitive, so they're `Redacted`.
 
 ## Evaluate live sessions
 

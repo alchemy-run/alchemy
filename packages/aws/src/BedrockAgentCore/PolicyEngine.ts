@@ -11,6 +11,7 @@ import {
   AgentCoreProvisioningFailed,
   createAgentCoreName,
   readAgentCoreTags,
+  redact,
   retryWhileConflict,
   syncAgentCoreTags,
   unredact,
@@ -200,7 +201,7 @@ export const PolicyEngineProvider = () =>
             const created = yield* control
               .createPolicyEngine({
                 name,
-                description: props.description,
+                description: redact(props.description),
                 encryptionKeyArn: props.encryptionKeyArn,
                 tags: desiredTags,
               })
@@ -225,7 +226,7 @@ export const PolicyEngineProvider = () =>
             yield* control
               .updatePolicyEngine({
                 policyEngineId: engine.policyEngineId,
-                description: { optionalValue: props.description },
+                description: { optionalValue: redact(props.description) },
               })
               .pipe(retryWhileConflict);
             engine = (yield* waitForSettled(engine.policyEngineId)) ?? engine;

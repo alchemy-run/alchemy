@@ -7,8 +7,9 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
   AgentCoreProvisioningFailed,
-  holds,
   createGatewayName,
+  holds,
+  redact,
   retryWhileConflict,
   retryWhileValidation,
   unredact,
@@ -260,8 +261,8 @@ export const GatewayTargetProvider = () =>
             const created = yield* control
               .createGatewayTarget({
                 gatewayIdentifier: gatewayId,
-                name,
-                description: props.description,
+                name: redact(name),
+                description: redact(props.description),
                 targetConfiguration: props.targetConfiguration,
                 credentialProviderConfigurations: credentials(props),
               })
@@ -291,8 +292,8 @@ export const GatewayTargetProvider = () =>
               .updateGatewayTarget({
                 gatewayIdentifier: gatewayId,
                 targetId: target.targetId,
-                name,
-                description: props.description,
+                name: redact(name),
+                description: redact(props.description),
                 targetConfiguration: props.targetConfiguration,
                 credentialProviderConfigurations: credentials(props),
               })

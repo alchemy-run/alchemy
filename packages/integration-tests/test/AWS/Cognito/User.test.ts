@@ -10,11 +10,8 @@ const { test } = Test.make({ providers: AWS.providers() });
 
 const PASSWORD = "Alchemy-User-Passw0rd1";
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 const attributeValue = (attributes: cip.AttributeType[] | undefined, name: string) =>
-  plain(attributes?.find((attribute) => attribute.Name === name)?.Value);
+  attributes?.find((attribute) => attribute.Name === name)?.Value?.pipe(Redacted.value);
 
 test.provider(
   "create confirmed user, update attributes/enabled, rename (replace), delete",
@@ -31,8 +28,8 @@ test.provider(
           const user = yield* User("Admin", {
             userPoolId: pool.userPoolId,
             attributes: {
-              email: "admin@example.com",
-              email_verified: "true",
+              email: Redacted.make("admin@example.com"),
+              email_verified: Redacted.make("true"),
             },
             password: Redacted.make(PASSWORD),
           });
@@ -65,8 +62,8 @@ test.provider(
           const user = yield* User("Admin", {
             userPoolId: pool.userPoolId,
             attributes: {
-              email: "admin2@example.com",
-              email_verified: "true",
+              email: Redacted.make("admin2@example.com"),
+              email_verified: Redacted.make("true"),
             },
             password: Redacted.make(PASSWORD),
             enabled: false,
@@ -74,8 +71,8 @@ test.provider(
           return { pool, user };
         }),
       );
-      expect(updated.user.username).toBe(outputs.user.username);
-      expect(updated.user.sub).toBe(outputs.user.sub);
+      expect(Redacted.value(updated.user.username)).toBe(outputs.user.username);
+      expect(Redacted.value(updated.user.sub)).toBe(outputs.user.sub);
       const afterUpdate = yield* cip.adminGetUser({
         UserPoolId: outputs.pool.userPoolId,
         Username: outputs.user.username,
@@ -92,17 +89,17 @@ test.provider(
           });
           const user = yield* User("Admin", {
             userPoolId: pool.userPoolId,
-            username: "explicit-admin",
+            username: Redacted.make("explicit-admin"),
             attributes: {
-              email: "admin2@example.com",
-              email_verified: "true",
+              email: Redacted.make("admin2@example.com"),
+              email_verified: Redacted.make("true"),
             },
             password: Redacted.make(PASSWORD),
           });
           return { pool, user };
         }),
       );
-      expect(renamed.user.username).toBe("explicit-admin");
+      expect(Redacted.value(renamed.user.username)).toBe("explicit-admin");
       expect(renamed.user.sub).not.toBe(outputs.user.sub);
       const oldGone = yield* cip
         .adminGetUser({
@@ -119,7 +116,7 @@ test.provider(
       const gone = yield* cip
         .adminGetUser({
           UserPoolId: outputs.pool.userPoolId,
-          Username: "explicit-admin",
+          Username: Redacted.make("explicit-admin"),
         })
         .pipe(
           Effect.map(() => false),

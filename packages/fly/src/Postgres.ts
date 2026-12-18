@@ -18,13 +18,18 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { recordsEqual } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { resolveOrgSlug } from "./Environment.ts";
-import { createFlyAppName, matchesAlchemyPhysicalName, sanitizeFlyAppName } from "./Metadata.ts";
+import {
+  createFlyResourceName,
+  matchesAlchemyPhysicalName,
+  sanitizeFlyAppName,
+} from "./Metadata.ts";
 import { runImports, runPgMigrations } from "./PostgresMigrations.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -351,13 +356,6 @@ const backoff = Schedule.min([
 export const isLiveCluster = (cluster: ManagedCluster | undefined): cluster is ManagedCluster =>
   cluster !== undefined && (cluster.id ?? "").length > 0 && cluster.status !== "deleted";
 
-export const unwrapSensitive = (
-  value: string | Redacted.Redacted<string> | undefined,
-): string | undefined => {
-  if (value === undefined) return undefined;
-  return Redacted.isRedacted(value) ? Redacted.value(value) : value;
-};
-
 type AttrFallback = {
   name?: string;
   orgSlug?: string;
@@ -397,7 +395,7 @@ const resolveName = (id: string, name: string | undefined, existing?: string) =>
   Effect.gen(function* () {
     if (name !== undefined) return sanitizeFlyAppName(name);
     if (existing !== undefined) return existing;
-    return yield* createFlyAppName(id);
+    return yield* createFlyResourceName(id);
   });
 
 export const getLiveCluster = (clusterId: string) =>
@@ -492,7 +490,7 @@ const pgMajor = (value: number | string | undefined) =>
   value === undefined ? undefined : String(value);
 
 export const credentialsUri = (credentials: ClusterCredentials | undefined): string | undefined =>
-  unwrapSensitive(credentials?.pgbouncer_uri);
+  reveal(credentials?.pgbouncer_uri);
 
 export const directUri = (
   _cluster: ManagedCluster | undefined,
@@ -504,7 +502,7 @@ export const directUri = (
   // `mpgd_cluster_id` is the `fly-mpg-…` cluster id, and a host synthesized
   // from it does not resolve. Rewriting the observed pooled host is the only
   // reliable derivation.
-  const pooled = unwrapSensitive(credentials?.pgbouncer_uri);
+  const pooled = reveal(credentials?.pgbouncer_uri);
   if (pooled === undefined || pooled.length === 0) return undefined;
   try {
     const url = new URL(pooled);
@@ -524,7 +522,7 @@ const putSecret = (appName: string, name: string, value: string) =>
     .createSecret({
       app_name: appName,
       secret_name: name,
-      value,
+      value: Redacted.make(value),
     })
     .pipe(
       Effect.map(secretVersion),
@@ -532,7 +530,7 @@ const putSecret = (appName: string, name: string, value: string) =>
         machines
           .updateSecrets({
             app_name: appName,
-            values: { [name]: value },
+            values: { [name]: Redacted.make(value) },
           })
           .pipe(Effect.map(secretVersion)),
       ),

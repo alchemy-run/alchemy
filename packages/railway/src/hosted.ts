@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import {
-  matchesPackageRoot,
+  externalizeInstalled,
   normalizeInstallTargets,
   parsePackageRootFromSpecifier,
   resolvePackageInstallIdentity,
@@ -126,22 +126,6 @@ export interface HostedProgramProps {
    */
   extraFiles?: ReadonlyArray<ExtraFile>;
 }
-
-const matchesConfiguredExternal = (
-  external: rolldown.InputOptions["external"],
-  moduleId: string,
-  parentId: string | undefined,
-  isResolved: boolean,
-): boolean => {
-  if (external === undefined) return false;
-  if (typeof external === "function") {
-    return external(moduleId, parentId, isResolved) === true;
-  }
-  const matchers = Array.isArray(external) ? external : [external];
-  return matchers.some((matcher) =>
-    typeof matcher === "string" ? matcher === moduleId : matcher.test(moduleId),
-  );
-};
 
 export class ExtraFileMissing extends Data.TaggedError("Railway.ExtraFileMissing")<{
   source: string;
@@ -503,8 +487,7 @@ const createBundleProgram = (
     const cwd = yield* findCwdForBundle(realMain);
     const bootstrap = (options?.bootstrap ?? makeNodeBootstrap)(handler);
     const requested = yield* normalizeInstallTargets(props.build?.install);
-    const installRoots = new Set(Object.keys(requested));
-    const configuredExternal = props.build?.input?.external;
+    const installedExternal = externalizeInstalled(requested, props.build?.input?.external);
     const output = options?.output;
     const canvasExternals = options?.canvasExternals === true;
 
@@ -523,10 +506,7 @@ const createBundleProgram = (
             if (canvasExternals && isCanvasFunctionExternal(moduleId)) {
               return true;
             }
-            for (const root of installRoots) {
-              if (matchesPackageRoot(moduleId, root)) return true;
-            }
-            return matchesConfiguredExternal(configuredExternal, moduleId, parentId, isResolved);
+            return installedExternal(moduleId, parentId, isResolved);
           },
           resolve: {
             // Hosted images run on Node but must still match the `bun`

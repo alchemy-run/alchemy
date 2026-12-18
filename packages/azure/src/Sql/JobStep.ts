@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -28,7 +29,7 @@ export interface JobStepOutputSpec {
   /** Output schema. @default "dbo" */
   schemaName?: string;
   /** ARM ID of the job credential used to write the output. */
-  credential?: string;
+  credential?: Redacted.Redacted<string>;
 }
 
 /** Retry and timeout behaviour of a job step. */
@@ -67,7 +68,7 @@ export interface JobStepProps {
    * ARM ID of the job credential used to connect to targets. Omit when the
    * agent authenticates with a managed identity.
    */
-  credential?: string;
+  credential?: Redacted.Redacted<string>;
   /** Execution order within the job (1-based). Defaults to the next free slot. */
   stepId?: number;
   /** Where to write the script's result set. */
@@ -224,7 +225,15 @@ export const JobStepProvider = () =>
           sql.JobStepsCreateOrUpdate({
             ...jobPath(subscriptionId, scope),
             stepName: name,
-            properties: desired,
+            // The SDK marks the job credential's resource id sensitive.
+            properties: {
+              ...desired,
+              credential: desired.credential,
+              output:
+                desired.output === undefined
+                  ? undefined
+                  : { ...desired.output, credential: desired.output.credential },
+            },
           }),
         );
       }

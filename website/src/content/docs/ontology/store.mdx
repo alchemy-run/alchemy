@@ -3,7 +3,7 @@ title: Store
 description: A store keeps an ontology's facts and answers its expressions. State and take back facts, list a class's members, follow a property, and find what breaks the ontology's rules.
 ---
 
-A **store** keeps an ontology's facts and answers what its expressions ask of them. Every store has the same nine operations and gives the same answers; they differ in where the facts live.
+A **store** keeps an ontology's facts and answers what its expressions ask of them. Every store has the same twelve operations and gives the same answers; they differ in where the facts live.
 
 ```typescript title="src/audit.ts"
 const store = yield* BankOntology.Store;
@@ -36,6 +36,20 @@ yield* store.declare(SavingsAccount, accountId);
 yield* store.undeclare(SavingsAccount, accountId);
 ```
 
+## Make many writes at once
+
+`apply` takes a list of writes and leaves the store as if you had made them one after another. A SQL store sends each table's rows in one statement, inside one transaction, so a hundred facts cost about what one does. A lake appends them as one statement, and a graph sends one for each property and class written:
+
+```typescript title="src/audit.ts"
+yield* store.apply([
+  { _tag: "Assert", property: HeldBy, subject: accountId, value: customerId },
+  { _tag: "Assert", property: Balance, subject: accountId, value: 0 },
+  { _tag: "Declare", class: SavingsAccount, individual: accountId },
+]);
+```
+
+A [`Facts.Projection`](/ontology/facts) writes each batch of events this way.
+
 ## List a class's members
 
 `members` takes any class expression, named or written in place:
@@ -60,6 +74,12 @@ yield* store.members(Ontology.and(Account, Ontology.not(Overdrawn))); // the acc
 yield* store.has(Overdrawn, accountId); // true
 ```
 
+`hasEach` asks about several classes in one read, and answers in the order you gave them:
+
+```typescript title="src/audit.ts"
+const [overdrawn, savings] = yield* store.hasEach([Overdrawn, SavingsAccount], accountId);
+```
+
 ## Follow a property
 
 `values` goes from a subject to its values, and `subjects` from a value back to the subjects that have it:
@@ -70,6 +90,15 @@ yield* store.subjects(HeldBy, customerId); // every account the customer holds
 ```
 
 Both take a property expression, so `Ontology.inverse(HeldBy)` and a derived property work too.
+
+## Follow a property from many subjects
+
+`pairs` reads many subjects' values in one read. It gives a pair for each value a subject has, and none for a subject with no value:
+
+```typescript title="src/audit.ts"
+const balances = new Map(yield* store.pairs(Balance, accountIds));
+balances.get(accountId); // -20
+```
 
 ## Find what breaks the rules
 
@@ -88,4 +117,4 @@ Every operation can fail with `StoreError`: the database could not be reached, o
 
 ## Read for a caller
 
-A store's own reads see every fact. To read as whoever is calling, with the ontology's `readable` rules applied, use `Ontology.members`, `has`, `values` and `subjects`. See [Reading and access rules](/ontology/reading).
+A store's own reads see every fact. To read as whoever is calling, with the ontology's `readable` rules applied, use `Ontology.members`, `has`, `values`, `subjects` and `pairs`. See [Reading and access rules](/ontology/reading).

@@ -104,6 +104,7 @@ export const runConvexDeploy = Effect.fn(function* (input: {
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-convex-push-" });
       const envFile = path.join(dir, "deploy.env");
       yield* fs.writeFileString(envFile, envFileOf(input.target), { mode: 0o600 });
+      // oxlint-disable-next-line node/no-process-env -- withholding CONVEX_* means listing the whole environment, which Config can't do
       const parent = yield* Effect.sync(() => ({ ...process.env }));
       const child = yield* spawner.spawn(
         ChildProcess.make(cli, ["deploy", "--yes", "--env-file", envFile], {

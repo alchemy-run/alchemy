@@ -18,7 +18,9 @@ import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags, createTagsList, hasAlchemyTags, hasTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type * as rolldown from "rolldown";
@@ -36,7 +38,6 @@ import {
   retryWhileConflict,
   retryWhileValidation,
   syncAgentCoreTags,
-  unredact,
 } from "./internal.ts";
 
 /**
@@ -57,7 +58,7 @@ export interface RuntimeProps extends PlatformProps {
   /**
    * A description of the agent runtime.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The deployable artifact: `{ containerConfiguration: { containerUri } }`
    * for an ECR image, or `{ codeConfiguration: ... }` for a managed-runtime
@@ -883,8 +884,8 @@ await bootstrap(entrypoint);
           // 3. SYNC — converge mutable settings from OBSERVED state. Each
           // update publishes a new immutable runtime version.
           const drifted =
-            (unredact(runtime.description) ?? undefined) !==
-              (props.description ?? unredact(runtime.description)) ||
+            (props.description !== undefined &&
+              !sameValue(runtime.description, props.description)) ||
             runtime.roleArn !== roleArn ||
             JSON.stringify(runtime.agentRuntimeArtifact ?? null) !== JSON.stringify(artifact) ||
             JSON.stringify(runtime.networkConfiguration) !== JSON.stringify(networkConfiguration) ||

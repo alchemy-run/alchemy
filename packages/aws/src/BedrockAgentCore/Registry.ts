@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 import {
   AgentCoreProvisioningFailed,
   createAgentCoreName,
+  redact,
   retryWhileConflict,
   unredact,
 } from "./internal.ts";
@@ -204,7 +205,7 @@ export const RegistryProvider = () =>
             const created = yield* control
               .createRegistry({
                 name,
-                description: props.description,
+                description: redact(props.description),
                 authorizerType: props.authorizerType ?? "AWS_IAM",
                 authorizerConfiguration: props.authorizerConfiguration,
                 approvalConfiguration: { autoApproval },
@@ -233,7 +234,7 @@ export const RegistryProvider = () =>
             yield* control
               .updateRegistry({
                 registryId: registry.registryId,
-                description: { optionalValue: props.description },
+                description: { optionalValue: redact(props.description) },
                 approvalConfiguration: { optionalValue: { autoApproval } },
               })
               .pipe(retryWhileConflict);

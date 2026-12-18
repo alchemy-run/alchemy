@@ -23,6 +23,21 @@ export const unredact = (
 ): string | undefined =>
   value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
+/** Wrap a plain string as the `SensitiveString` AgentCore's requests take. */
+export function redact(value: string | Redacted.Redacted<string>): Redacted.Redacted<string>;
+export function redact(
+  value: string | Redacted.Redacted<string> | undefined,
+): Redacted.Redacted<string> | undefined;
+export function redact(
+  value: string | Redacted.Redacted<string> | undefined,
+): Redacted.Redacted<string> | undefined {
+  return value === undefined
+    ? undefined
+    : Redacted.isRedacted(value)
+      ? value
+      : Redacted.make(value);
+}
+
 /**
  * AgentCore Memory / Runtime / CodeInterpreter / Browser names must match
  * `[a-zA-Z][a-zA-Z0-9_]{0,47}` — underscores, no hyphens. Derive a

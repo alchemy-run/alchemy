@@ -132,7 +132,9 @@ export interface ConfigurationSet extends Resource<
      * tracking and VDM options, and the tags, as observed. Lets
      * `alchemy drift` detect out-of-band changes.
      */
-    configuration?: Record<string, unknown>;
+    configuration?: ReturnType<typeof observeConfigurationSetOptions> & {
+      tags?: Record<string, string>;
+    };
   },
   never,
   Providers,

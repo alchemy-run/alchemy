@@ -41,6 +41,7 @@ import {
   type SandboxHandle,
 } from "../Sandbox.ts";
 import type { SessionEntry, SessionItem, SessionStatus } from "../Session.ts";
+import { ThreadStateStore, threadStateStoreOf } from "../ThreadState.ts";
 import { ToolCall, type ToolTagClass } from "../Tool.ts";
 import { containerOf } from "./internal.ts";
 import { HarnessStorage } from "./Storage.ts";
@@ -370,6 +371,7 @@ const engine = (sessions: Bedrock.AgentSessionClient, options: EngineOptions) =>
       const answer = Effect.fn(function* (id: string, call: Event) {
         const services = Context.make(ToolCall, { conversationId: id, callId: call.id }).pipe(
           Context.add(Sandbox, sandboxFor(id, name)),
+          Context.add(ThreadStateStore, threadStateStoreOf(values, id)),
         );
         const result = yield* tools.call(str(call.name), call.input ?? {}, services);
         yield* sessions.send(id, [

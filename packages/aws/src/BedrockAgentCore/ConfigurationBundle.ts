@@ -12,6 +12,7 @@ import {
   createAgentCoreName,
   holds,
   readAgentCoreTags,
+  redact,
   retryWhileConflict,
   syncAgentCoreTags,
   unredact,
@@ -187,7 +188,7 @@ export const ConfigurationBundleProvider = () =>
             const created = yield* control
               .createConfigurationBundle({
                 bundleName: name,
-                description: props.description,
+                description: redact(props.description),
                 components: props.components,
                 commitMessage,
                 kmsKeyArn: props.kmsKeyArn,
@@ -224,7 +225,7 @@ export const ConfigurationBundleProvider = () =>
             yield* control
               .updateConfigurationBundle({
                 bundleId: bundle.bundleId,
-                description: props.description,
+                description: redact(props.description),
                 components: props.components,
                 parentVersionIds: [bundle.versionId],
                 commitMessage,

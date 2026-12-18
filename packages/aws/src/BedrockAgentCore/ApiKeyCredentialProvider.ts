@@ -14,6 +14,7 @@ import {
   readAgentCoreTags,
   retryWhileConflict,
   syncAgentCoreTags,
+  redact,
 } from "./internal.ts";
 
 export interface ApiKeyCredentialProviderProps {
@@ -209,7 +210,11 @@ export const ApiKeyCredentialProviderProvider = () =>
           let stored = found !== undefined && output?.apiKeyHash === hash;
           if (found === undefined) {
             const created = yield* control
-              .createApiKeyCredentialProvider({ name, apiKey: props.apiKey, tags: desiredTags })
+              .createApiKeyCredentialProvider({
+                name,
+                apiKey: redact(props.apiKey),
+                tags: desiredTags,
+              })
               .pipe(
                 retryWhileConflict,
                 Effect.catchTag("ConflictException", () => Effect.undefined),
@@ -227,7 +232,7 @@ export const ApiKeyCredentialProviderProvider = () =>
           // is not known to be the one stored is stored again.
           if (!stored) {
             yield* control
-              .updateApiKeyCredentialProvider({ name, apiKey: props.apiKey })
+              .updateApiKeyCredentialProvider({ name, apiKey: redact(props.apiKey) })
               .pipe(retryWhileConflict);
           }
           yield* syncAgentCoreTags(found.credentialProviderArn, desiredTags);

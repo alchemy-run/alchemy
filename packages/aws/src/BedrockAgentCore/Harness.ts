@@ -12,6 +12,7 @@ import {
   AgentCoreProvisioningFailed,
   holds,
   readAgentCoreTags,
+  redact,
   retryWhileConflict,
   retryWhileValidation,
   syncAgentCoreTags,
@@ -265,7 +266,8 @@ export const HarnessProvider = () =>
       const settings = (props: HarnessProps) => ({
         executionRoleArn: props.executionRoleArn,
         model: props.model,
-        systemPrompt: props.systemPrompt === undefined ? undefined : [{ text: props.systemPrompt }],
+        systemPrompt:
+          props.systemPrompt === undefined ? undefined : [{ text: redact(props.systemPrompt) }],
         tools: props.tools,
         skills: props.skills,
         allowedTools: props.allowedTools,

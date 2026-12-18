@@ -42,7 +42,9 @@ test.provider(
           level: "TRACE",
           evaluatorConfig: {
             llmAsAJudge: {
-              instructions: `Judge whether the assistant showed ${options.looksFor}. Context: {context}. Answer: {assistant_turn}.`,
+              instructions: Redacted.make(
+                `Judge whether the assistant showed ${options.looksFor}. Context: {context}. Answer: {assistant_turn}.`,
+              ),
               ratingScale: {
                 numerical: [
                   { value: 0, label: "No", definition: "It did not." },

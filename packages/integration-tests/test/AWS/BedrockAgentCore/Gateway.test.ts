@@ -6,6 +6,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as control from "@distilled.cloud/aws/bedrock-agentcore-control";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -60,7 +61,7 @@ const gatewayStack = (description: string) =>
       },
     });
     const gateway = yield* Gateway("McpGateway", {
-      description,
+      description: Redacted.make(description),
       roleArn: role.roleArn,
       authorizerType: "AWS_IAM",
       tags: { fixture: "agentcore-gateway" },
@@ -92,11 +93,7 @@ test.provider(
       expect(updated.gatewayId).toBe(gateway.gatewayId);
       const observedUpdated = yield* control.getGateway({ gatewayIdentifier: gateway.gatewayId });
       const description = observedUpdated.description;
-      expect(
-        description !== undefined && Redacted.isRedacted(description)
-          ? Redacted.value(description)
-          : description,
-      ).toBe("updated");
+      expect(reveal(description)).toBe("updated");
 
       yield* stack.destroy();
       yield* assertGatewayGone(gateway.gatewayId);
@@ -135,7 +132,7 @@ test.provider(
             definition: "bedrock-agentcore.amazonaws.com/gateway/account-provider-default:1",
           });
           const gateway = yield* Gateway("IdentityGateway", {
-            description,
+            description: Redacted.make(description),
             roleArn: role.roleArn,
             authorizerType: "AWS_IAM",
             workloadIdentityTemplateArn: template.workloadIdentityTemplateArn,

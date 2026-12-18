@@ -32,6 +32,7 @@ import { throughModel } from "../internal/turn.ts";
 import type { AnyModel, ModelService } from "../Model.ts";
 import { granting, Sandbox, SandboxError, Sandboxes, sandboxOf } from "../Sandbox.ts";
 import type { QueuedMessage, SessionEntry, SessionItem } from "../Session.ts";
+import { ThreadStateStore, threadStateStoreOf } from "../ThreadState.ts";
 import { ToolCall, type ToolTagClass } from "../Tool.ts";
 
 /** The name this harness's own tools are provided under. */
@@ -480,6 +481,7 @@ const engine = (options: EngineOptions, harness: HarnessOptions) =>
         if (!/^[0-9]+-[0-9]+$/.test(call.id)) return;
         const services = Context.make(ToolCall, { conversationId, callId: call.id }).pipe(
           Context.add(Sandbox, toolSandbox),
+          Context.add(ThreadStateStore, threadStateStoreOf(values, conversationId)),
         );
         const result = yield* tools.call(call.name, call.input, services);
         yield* run(

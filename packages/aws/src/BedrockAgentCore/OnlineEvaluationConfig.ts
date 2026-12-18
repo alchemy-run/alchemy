@@ -12,6 +12,7 @@ import {
   createAgentCoreName,
   holds,
   readAgentCoreTags,
+  redact,
   retryWhileConflict,
   retryWhileValidation,
   syncAgentCoreTags,
@@ -228,7 +229,7 @@ export const OnlineEvaluationConfigProvider = () =>
             const created = yield* control
               .createOnlineEvaluationConfig({
                 onlineEvaluationConfigName: name,
-                description: props.description,
+                description: redact(props.description),
                 rule: props.rule,
                 dataSourceConfig: props.dataSourceConfig,
                 evaluators: props.evaluators,
@@ -266,7 +267,7 @@ export const OnlineEvaluationConfigProvider = () =>
             yield* control
               .updateOnlineEvaluationConfig({
                 onlineEvaluationConfigId: config.onlineEvaluationConfigId,
-                description: props.description,
+                description: redact(props.description),
                 rule: props.rule,
                 dataSourceConfig: props.dataSourceConfig,
                 evaluators: props.evaluators ?? [],
