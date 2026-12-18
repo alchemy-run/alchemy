@@ -316,6 +316,42 @@ export const prepareRailwayLocalContext = Effect.fn(function* (source: RailwayLo
   }
   const dockerfilePath = selected.dockerfilePath!;
   const hash = yield* codeHash({ context: snapshot, dockerfilePath });
-  const tarball = yield* tarGzipDirectory(snapshot, { preserveMode: true });
-  return { codeHash: hash, dockerfilePath, tarball };
+  // The service id only exists once the service does, and the hash must not
+  // depend on it, so the Dockerfile is rewritten only in the uploaded copy.
+  const archive = Effect.fn(function* (serviceId: string) {
+    const dockerfile = path.join(snapshot, dockerfilePath);
+    const original = yield* fs.readFileString(dockerfile);
+    const prefixed = prefixCacheMounts(original, serviceId);
+    if (prefixed !== original) yield* fs.writeFileString(dockerfile, prefixed);
+    return yield* tarGzipDirectory(snapshot, { preserveMode: true });
+  });
+  return { codeHash: hash, dockerfilePath, archive };
 });
+
+/**
+ * Railway's builder rejects a BuildKit cache mount whose `id` does not start
+ * with `s/<service id>-`. Give every cache mount that prefix, so a Dockerfile
+ * that builds anywhere else builds on Railway too. A mount without an `id`
+ * is keyed by its target, as BuildKit keys it.
+ */
+const prefixCacheMounts = (dockerfile: string, serviceId: string) => {
+  const prefix = `s/${serviceId}-`;
+  return dockerfile.replace(/--mount=(\S+)/g, (flag, spec: string) => {
+    const fields = spec.split(",");
+    const value = (...keys: string[]) => {
+      const field = fields.find((field) => keys.some((key) => field.startsWith(`${key}=`)));
+      return field?.slice(field.indexOf("=") + 1);
+    };
+    if (value("type") !== "cache") return flag;
+    const id = fields.findIndex((field) => field.startsWith("id="));
+    if (id >= 0) {
+      const current = fields[id]!.slice("id=".length);
+      if (!current.startsWith(prefix)) fields[id] = `id=${prefix}${current}`;
+    } else {
+      const target = value("target", "dst", "destination");
+      if (target === undefined) return flag;
+      fields.push(`id=${prefix}${target}`);
+    }
+    return `--mount=${fields.join(",")}`;
+  });
+};

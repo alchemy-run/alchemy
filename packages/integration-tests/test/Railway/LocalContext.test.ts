@@ -70,9 +70,43 @@ layer(BunServices.layer)("Railway local context", (test) => {
         yield* fs.writeFileString(path.join(root, "cache", "sub", "data"), "ignored");
 
         const prepared = yield* prepareRailwayLocalContext({ context: root });
-        const tar = yield* Effect.sync(() => gunzipSync(prepared.tarball).toString("latin1"));
+        const tarball = yield* prepared.archive("svc");
+        const tar = yield* Effect.sync(() => gunzipSync(tarball).toString("latin1"));
         expect(tar).toContain("cache/\0");
         expect(tar).not.toContain("cache/sub");
+      }).pipe(Effect.scoped),
+    { tags: ["unit", "provider:railway", "local"] },
+  );
+
+  test.effect(
+    "gives the uploaded Dockerfile's cache mounts Railway's service prefix",
+    () =>
+      Effect.gen(function* () {
+        const { root, fs, path } = yield* makeWorkspace("**/node_modules\n");
+        yield* fs.writeFileString(
+          path.join(root, "Dockerfile"),
+          [
+            "FROM rust:1",
+            "RUN --mount=type=cache,target=/usr/local/cargo/registry \\",
+            "    --mount=type=cache,id=target,dst=/app/target \\",
+            "    --mount=type=cache,id=s/svc-kept,target=/kept \\",
+            "    --mount=type=secret,id=token \\",
+            "    cargo build --release",
+          ].join("\n"),
+        );
+        const hash = yield* hashRailwayLocalContext({ context: root });
+
+        const prepared = yield* prepareRailwayLocalContext({ context: root });
+        expect(prepared.codeHash).toBe(hash);
+        const tar = yield* prepared
+          .archive("svc")
+          .pipe(Effect.map((tarball) => gunzipSync(tarball).toString("latin1")));
+        expect(tar).toContain(
+          "--mount=type=cache,target=/usr/local/cargo/registry,id=s/svc-/usr/local/cargo/registry",
+        );
+        expect(tar).toContain("--mount=type=cache,id=s/svc-target,dst=/app/target");
+        expect(tar).toContain("--mount=type=cache,id=s/svc-kept,target=/kept");
+        expect(tar).toContain("--mount=type=secret,id=token ");
       }).pipe(Effect.scoped),
     { tags: ["unit", "provider:railway", "local"] },
   );
