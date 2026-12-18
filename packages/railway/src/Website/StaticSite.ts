@@ -6,6 +6,7 @@ import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
 import { reveal } from "alchemy/Util/Redaction";
 import { loadFrontendCore } from "alchemy/Website/FrontendCore";
+import { WEBSITE_HEALTH_PATH } from "alchemy/Website/Health";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
@@ -213,7 +214,7 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
       name: props.name,
       main: servePath,
       port: WEBSITE_PORT,
-      healthcheck: "/health",
+      healthcheck: WEBSITE_HEALTH_PATH,
       isExternal: true,
       env: envRecord(props.env),
       extraFiles: [{ source: clientAbs, dest: path.basename(clientAbs) }],

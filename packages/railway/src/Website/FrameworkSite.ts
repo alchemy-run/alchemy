@@ -12,6 +12,7 @@ import {
   type WebsiteAssetsProps,
   type WebsiteNotFoundHandling,
 } from "alchemy/Website/assets";
+import { WEBSITE_HEALTH_PATH } from "alchemy/Website/Health";
 import { packSiteExtraFiles } from "alchemy/Website/packExtraFiles";
 import { Server as FrameworkServer, type ServerDevProps } from "alchemy/Website/Server";
 import * as Data from "effect/Data";
@@ -348,7 +349,7 @@ const runFrameworkSite = Effect.fn("Railway.Website.FrameworkSite")(function* (
     name: props.name,
     main: main as unknown as string,
     port: WEBSITE_PORT,
-    healthcheck: "/health",
+    healthcheck: WEBSITE_HEALTH_PATH,
     isExternal: true,
     env: envRecord(props.env),
     extraFiles: extraFiles as unknown as ExtraFile[] | undefined,
