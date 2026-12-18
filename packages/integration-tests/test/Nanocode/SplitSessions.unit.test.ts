@@ -248,12 +248,11 @@ describe("AgentSessions", { tags: ["unit", "provider:nanocode"] }, () => {
     token: Redacted.make("test"),
   };
   const notes = Notes.toLayer({ description: "Notes" });
-  test.effect("requires the whole workspace group and one policy per model ID", () =>
+  test.effect("keeps a partial workspace private and requires one policy per model ID", () =>
     Effect.sync(() => {
       class Other extends AI.Model<Other>()("claude-haiku-5-5") {}
-      expect(() => AgentSessions("Notes", notes`Use ${AI.Read}.`, options, Layer.empty)).toThrow(
-        "AI.CodingTools",
-      );
+      const reader = AgentSessions("Notes", notes`Use ${AI.Read}.`, options, Layer.empty);
+      expect(reader.declaration?.nativeWorkspace).toBe(false);
       expect(() => AgentSessions("Notes", notes`Use ${Other}.`, options, Layer.empty)).toThrow(
         "Conflicting Nanocode model",
       );

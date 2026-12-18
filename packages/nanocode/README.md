@@ -81,7 +81,8 @@ that mentions `AI.Grep` and `AI.Read` gets just those sandbox handlers, even
 when the model sets a workspace root. The handlers run in the sandbox's
 working directory and need the corresponding shell utilities. Mention the
 full `AI.CodingTools` group to use the backend's native workspace tools.
-Split `AgentSessions` still requires the full group.
+Split [`AgentSessions`](SPLIT.md#deploy-a-declared-process) also supports
+individual sandbox tools and Effect model layers.
 
 Use `mcpHttp` for Effect MCP servers that deduplicate writes by session and call ID.
 Use `harness({ recover, onMetric, pricing })` to look up receipts and track

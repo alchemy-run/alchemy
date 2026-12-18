@@ -43,13 +43,20 @@ export class AgentSession extends Base {
     const actor = await this.storage.get<string>("alchemy:actor");
     return actor === undefined ? undefined : JSON.parse(actor);
   }
-  async alchemyWorkspace(sessionId: string) {
-    // The pinned SDK owns the lease. Its sandbox checks this epoch on SQL writes.
-    const session = this as unknown as {
+  #workspaceLease() {
+    return this as unknown as {
       leaseEpoch: number;
       deleted: boolean;
       describeRead(request: { scope: string }): { lease_fresh: boolean; session_id?: string };
     };
+  }
+  async alchemySessionId() {
+    const session = this.#workspaceLease();
+    return session.deleted ? undefined : session.describeRead({ scope: "owner" }).session_id;
+  }
+  async alchemyWorkspace(sessionId: string) {
+    // The pinned SDK owns the lease. Its sandbox checks this epoch on SQL writes.
+    const session = this.#workspaceLease();
     const meta = session.describeRead({ scope: "owner" });
     if (session.deleted || !meta.lease_fresh || meta.session_id !== sessionId)
       throw new Error("Inactive Nanocode workspace");

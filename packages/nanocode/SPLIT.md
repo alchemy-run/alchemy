@@ -277,8 +277,43 @@ export default AgentSessions("NotesAgent", NotesLive, {
 Import the default export as `notes` and yield `notes.agent` in the stack.
 On the API Worker provide `notes.sessions({ credential })`. Supply tool
 handlers and middleware checks in the last argument to `AgentSessions`.
-The full `AI.CodingTools` group enables the workspace. A partial group is
-rejected because the native workspace exposes all its tools together.
+The private Worker compiles the process and serves its tool schemas and
+instructions to the runner. Repeated Domain mentions yield one tool. Inline
+processes supply instructions through `follow_*`. Provide a process tag's
+client layer to start it or send it messages. With token authentication,
+`AI.Self` supplies `start_*` and `send_*` for the same process. Authority
+grants do not include a bearer for recursive calls, so `AI.Self` requires
+token authentication.
+
+The full `AI.CodingTools` group uses the native workspace. Mentioning only
+`AI.Read` and `AI.Grep` exposes those two handlers and keeps the workspace
+private, including when you configure a workspace root. To use an external
+sandbox, pass its `AI.Sandboxes` layer as `sandboxes` and omit `workspace`.
+A binding such as `GitHub.PushRepository` requires external sandboxes.
+Provide the binding and its gateway in the tool Worker's layers. The
+binding's public description goes into the instructions. Each command
+receives fresh environment variables from the grant. Deleting the session
+also removes its external sandbox.
+
+Choose `provider: "effect"` to run a logical model such as `Smart` through
+its `AI.Model` layer. Supply that layer for each model in the process.
+The private Worker adapts Nanocode's Claude Messages stream to Effect AI
+and applies the model's middleware with the session identity. The runner
+needs no provider key or gateway in this mode.
+
+```ts
+export default AgentSessions("ReviewAgent", ReviewLive, {
+  main: import.meta.url,
+  provider: "effect",
+  model: Smart,
+  sandboxes: SandboxLive,
+  token,
+}, SmartLive);
+```
+
+For external writes, pass `recover` to `AgentSessions`. Look up the
+original receipt using the account, session and call ID. The Worker
+checks a confirmed receipt against the tool's success schema.
 
 For a process declared with `as: [Owner]`, call
 `yield* process.start(key, { as: Owner.context(owner) })` from trusted API

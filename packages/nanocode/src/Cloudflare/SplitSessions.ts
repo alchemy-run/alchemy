@@ -29,7 +29,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Contracts } from "nanocode-ts";
 import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "../Errors.ts";
-import type { DeclaredProcess } from "../internal/declaredProcess.ts";
+import { Actor, type DeclaredProcess } from "../internal/declaredProcess.ts";
 import { stateStore, type Operation } from "../internal/sessionState.ts";
 import type { Snapshot } from "../internal/splitIndex.ts";
 import { SplitLog, childSequence } from "../internal/splitLog.ts";
@@ -190,6 +190,16 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         : Effect.succeed(token);
       const timeout = options.timeout ?? "5 minutes";
       const turn = {
+        ...(declaration && !declaration.codeMode
+          ? {
+              web_search: false,
+              ...(options.provider === "claude"
+                ? { claude_orchestration: "direct" as const }
+                : options.provider === "codex"
+                  ? { codex_orchestration: "direct" as const }
+                  : {}),
+            }
+          : {}),
         provider: options.provider,
         model: options.model,
         ...options.turn,
@@ -616,14 +626,40 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       };
 
       const service: ProcessService<As> = {
-        start: (key: string, given?: { model?: AnyModel; as?: Context.Context<never> }) =>
+        "~exists": declaration
+          ? (key) =>
+              Effect.gen(function* () {
+                if (!keys.length) {
+                  const response = yield* request(key, "GET", "alchemy?exists");
+                  if (response.status !== 200)
+                    return yield* refused(response.status, response.text);
+                  return response.json.exists === true;
+                }
+                const actor = yield* Actor;
+                if (!actor) return false;
+                const result = yield* request(key, "POST", "start", {
+                  check: true,
+                  actor,
+                  model: options.model,
+                });
+                if (result.status === 403) return false;
+                if (result.status !== 204) return yield* refused(result.status, result.text);
+                return true;
+              })
+          : undefined,
+        start: (
+          key: string,
+          given?: { model?: AnyModel; as?: Context.Context<never>; "~as"?: RequestContext.Json },
+        ) =>
           Effect.gen(function* () {
             if (!keys.length) return yield* Effect.asVoid(select(key, given?.model));
             const model = yield* validate(given?.model);
             const context = given?.as;
-            if (!context || keys.some((k) => !context.mapUnsafe.has(k)))
+            if (!given?.["~as"] && (!context || keys.some((k) => !context.mapUnsafe.has(k))))
               return yield* refused(403, "");
-            const captured = yield* RequestContext.capture.pipe(Effect.provideContext(context));
+            const captured =
+              given?.["~as"] ??
+              (yield* RequestContext.capture.pipe(Effect.provideContext(context!)));
             if (keys.some((k) => !Object.hasOwn(captured, k))) return yield* refused(403, "");
             const actor = Object.fromEntries(keys.map((k) => [k, captured[k]]));
             const response = yield* request(key, "POST", "start", { actor, model });

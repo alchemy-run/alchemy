@@ -1,32 +1,45 @@
 import { isCodeMode, type CodeModeGroup } from "@alchemy.run/ai/CodeMode";
 import { CodingTools } from "@alchemy.run/ai/CodingTools";
+import type { Harness } from "@alchemy.run/ai/Harness";
 import type { Checks } from "@alchemy.run/ai/Middleware";
-import { isModel, type AnyModel } from "@alchemy.run/ai/Model";
-import { Self, type Acts, type ProcessLayer, type Requires } from "@alchemy.run/ai/Process";
+import { isModel, type AnyModel, type ModelClass } from "@alchemy.run/ai/Model";
+import {
+  Self,
+  isProcess,
+  prepareRemote,
+  type Acts,
+  type DefaultModel,
+  type ProcessLayer,
+  type Requires,
+} from "@alchemy.run/ai/Process";
 import type { Sandboxes } from "@alchemy.run/ai/Sandbox";
 import { isTool, isToolGroup, isToolTag, type AnyTool, type ToolGroup } from "@alchemy.run/ai/Tool";
 import type { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import type { PlatformServices } from "alchemy/Platform";
 import { sanitizeKey } from "alchemy/RuntimeContext";
 import type { ConfigError } from "effect/Config";
-import type * as Layer from "effect/Layer";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import type { Contracts } from "nanocode-ts";
+import { Actor, type DeclaredProcess } from "../internal/declaredProcess.ts";
 import { Agent, type AgentProps } from "./Agent.ts";
-import { ToolWorker } from "./ToolWorker.ts";
+import { ToolWorker, type Recover } from "./ToolWorker.ts";
 
 type Deployment<T> = T extends unknown
   ? Omit<T, "model" | "models" | "provider" | "instructions" | "tools">
   : never;
 
-type Needed<T> = T extends AnyModel
-  ? Checks<T["middleware"]>
-  : T extends ToolGroup<infer Nested> | CodeModeGroup<infer Nested>
-    ? Needed<Nested[number]>
-    : T extends AnyTool
-      ? Exclude<Requires<T>, Sandboxes>
+type Needed<T, P> =
+  T extends ModelClass<infer Service, any, infer Ms>
+    ? P extends "effect"
+      ? Service
+      : Checks<Ms>
+    : T extends ToolGroup<infer Nested> | CodeModeGroup<infer Nested>
+      ? Needed<Nested[number], P>
       : T extends () => infer Ref
-        ? Needed<Ref>
-        : never;
+        ? Needed<Ref, P>
+        : Exclude<Requires<T>, Harness | DefaultModel | Sandboxes | Requires<typeof CodingTools>>;
 
 export type AgentSessions<Service, As = never> = ToolWorker & {
   readonly agent: ReturnType<typeof Agent<As>>;
@@ -35,10 +48,14 @@ export type AgentSessions<Service, As = never> = ToolWorker & {
   ) => Layer.Layer<Service, ConfigError, WorkerEnvironment | Worker>;
 };
 
+type Host = Worker | WorkerEnvironment | PlatformServices;
+
 /**
  * Deploy a process declaration on a native agent. Export the result as the
  * default of its own Worker module. Yield its `.agent` in the stack and
  * provide `.sessions()` to the Worker that uses the process.
+ * Choose `provider: "effect"` to run the supplied AI.Model layers in the
+ * private Worker. Supply `sandboxes` for a process that mentions a grant.
  */
 export function AgentSessions<
   Service,
@@ -46,69 +63,92 @@ export function AgentSessions<
   As,
   Refs extends readonly unknown[],
   M extends AnyModel,
+  P extends Contracts.ModelProvider | "effect",
 >(
   id: string,
   layer: ProcessLayer<Service, Name, As, Refs>,
   options: Deployment<AgentProps> & {
     main: string;
-    provider: Contracts.ModelProvider;
+    provider: P;
     model: M & ([Exclude<Acts<M>, As>] extends [never] ? unknown : never);
+    sandboxes?: Layer.Layer<Sandboxes, never, Host>;
+    recover?: Recover<unknown>;
   },
-  live: Layer.Layer<
-    Needed<Refs[number]> | Checks<M["middleware"]>,
-    never,
-    Worker | WorkerEnvironment | PlatformServices | Sandboxes
-  >,
+  live: Layer.Layer<Needed<Refs[number] | M, NoInfer<P>>, never, Host | Sandboxes>,
 ): AgentSessions<Service, As> {
-  const { main, model, ...props } = options;
+  const { main, model, provider, sandboxes, recover, ...props } = options;
+  const effectModels = provider === "effect";
+  if (effectModels && (props.egress || props.gateway))
+    throw new Error("Effect models supply their own egress");
   const models = new Map<string, AnyModel>([[model.modelName, model]]);
   const tools = new Set<AnyTool>();
   const coding = new Set<unknown>();
   let codeMode = false;
-  const mention = (ref: unknown): string => {
-    if (typeof ref === "string" || typeof ref === "number") return String(ref);
-    if (ref === Self) return layer.process.processName;
+  const self = layer.definition.refs.includes(Self);
+  const seen = new Set<unknown>();
+  const inspect = (ref: unknown) => {
+    if (seen.has(ref)) return;
+    seen.add(ref);
+    if (isProcess(ref) && "definition" in ref) ref.definition.refs.forEach(inspect);
     if (isModel(ref)) {
       if (models.has(ref.modelName) && models.get(ref.modelName) !== ref)
         throw new Error("Conflicting Nanocode model declarations for " + ref.modelName);
       models.set(ref.modelName, ref);
-      return "`" + ref.modelName + "`";
     }
     if (isCodeMode(ref)) codeMode = true;
-    if (isToolGroup(ref) || isCodeMode(ref)) return ref.tools.map(mention).join(", ");
-    if (isToolTag(ref) && CodingTools.tools.some((tag) => tag === ref)) {
-      coding.add(ref);
-      return "`" + ref.toolName + "`";
-    }
-    if (!isTool(ref))
-      throw new Error("Unsupported Nanocode process mention in " + layer.process.processName);
-    tools.add(ref);
-    return "`" + ref.toolName + "`";
+    if (isToolGroup(ref) || isCodeMode(ref)) ref.tools.forEach(inspect);
+    if (isToolTag(ref) && CodingTools.tools.some((tag) => tag === ref)) coding.add(ref);
+    if (isTool(ref)) tools.add(ref);
   };
-  const instructions = layer.render(mention);
-  if (coding.size && (coding.size !== CodingTools.tools.length || options.workspace === false))
-    throw new Error(
-      "Nanocode workspace access requires the full AI.CodingTools group and an enabled workspace",
+  layer.definition.refs.forEach(inspect);
+  if (self && props.authority) throw new Error("Self needs a token-backed Split process");
+  if (sandboxes && props.workspace) throw new Error("Choose one sandbox for the process");
+  if (coding.size && !sandboxes && props.workspace === false)
+    throw new Error("AI.CodingTools requires an enabled workspace or external sandboxes");
+  const nativeWorkspace =
+    !sandboxes && (coding.size === CodingTools.tools.length || (!coding.size && !!props.workspace));
+  const prepare = Effect.gen(function* () {
+    const client = self ? yield* layer.process : undefined;
+    return yield* prepareRemote(
+      layer,
+      model,
+      Effect.map(Actor, (as) => as ?? {}),
+      {
+        toolName: (tool) => {
+          if (isTool(tool) || isToolTag(tool)) return tool.toolName;
+          throw new Error("Unsupported Nanocode process tool");
+        },
+      },
+      client,
     );
-  const declaration = {
+  });
+  const declaration: DeclaredProcess = {
     name: layer.process.processName,
     actorKeys: layer.actorKeys,
     binding: sanitizeKey("NANOCODE_STATE_" + id),
     models: [...models.values()],
+    nativeWorkspace,
+    codeMode,
+    externalSandbox: !!sandboxes,
+    effectModels,
+    prepare: (context) => Effect.provideContext(prepare, context as Context.Context<unknown>),
   };
-  const worker = ToolWorker(id + "Tools", { main, tools: [...tools], declaration }, live);
-  const agent = Agent<As>(id, {
+  const sessions = (options?: Parameters<typeof agent.sessions>[1]) =>
+    agent.sessions(layer.process, options);
+  const clients = self ? Layer.suspend(() => sessions().pipe(Layer.orDie)) : Layer.empty;
+  const worker = ToolWorker(
+    id + "Tools",
+    { main, tools: [...tools], declaration, sandboxes, recover },
+    Layer.merge(live, clients),
+  );
+  const agent: ReturnType<typeof Agent<As>> = Agent<As>(id, {
     ...props,
+    provider: provider === "effect" ? "claude" : provider,
     model: model.modelName,
     models: [...models.keys()],
-    instructions,
-    workspace: props.workspace ?? coding.size > 0,
+    workspace: props.workspace ?? (!sandboxes && coding.size > 0),
     workerLoader: props.workerLoader ?? codeMode,
     tools: worker,
   });
-  return Object.assign(worker, {
-    agent,
-    sessions: (options?: Parameters<typeof agent.sessions>[1]) =>
-      agent.sessions(layer.process, options),
-  });
+  return Object.assign(worker, { agent, sessions });
 }

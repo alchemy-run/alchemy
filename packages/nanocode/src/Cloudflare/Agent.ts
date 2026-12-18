@@ -132,7 +132,8 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
     ]),
   ];
   const declaration = Effect.isEffect(props.tools) ? props.tools.declaration : undefined;
-  const guardModels = declaration?.models.some((model) => model.middleware.length > 0);
+  const guardModels =
+    declaration?.effectModels || declaration?.models.some((model) => model.middleware.length > 0);
   const deploy = Effect.gen(function* () {
     const {
       token,
@@ -195,7 +196,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       : undefined;
     if (tools && stateBinding) {
       const scriptName = (yield* Worker.ref(id + "Objects")).workerName;
-      const runner = guardModels ? yield* Worker.ref(id) : undefined;
+      const runner = guardModels && !declaration?.effectModels ? yield* Worker.ref(id) : undefined;
       yield* tools.worker.bind`${stateBinding}`({
         bindings: [
           ...(runner
@@ -230,10 +231,14 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       model,
       models,
       guardModels,
-      process: declaration && { name: declaration.name, actorKeys: declaration.actorKeys },
+      process: declaration && {
+        name: declaration.name,
+        actorKeys: declaration.actorKeys,
+        externalSandbox: declaration.externalSandbox,
+      },
       instructions,
       maxTokens,
-      workspace: workspace ? shell : undefined,
+      workspace: workspace && (!declaration || declaration.nativeWorkspace) ? shell : undefined,
       autoCompactWindowTokens,
       subagents,
       deleteSessions,
@@ -242,13 +247,16 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       recover: tools?.recover,
       mcp: servers.map(([name]) => name),
     };
-    const workersAI = models.some((name) => name.startsWith("@cf/") || name === "glm-5.3");
+    const workersAI =
+      !declaration?.effectModels &&
+      models.some((name) => name.startsWith("@cf/") || name === "glm-5.3");
     if (workersAI && (provider !== "codex" || egress.type !== "gateway"))
       throw new Error("Workers AI requires the codex provider and a gateway");
     if (egress.type === "gateway" && typeof egress.id === "string" && !egress.id.trim())
       throw new Error("Missing AI Gateway id");
-    const inference: WorkerBindingProps =
-      egress.type === "service"
+    const inference: WorkerBindingProps = declaration?.effectModels
+      ? {}
+      : egress.type === "service"
         ? { EGRESS: Effect.isEffect(egress.worker) ? yield* egress.worker : egress.worker }
         : egress.type === "gateway"
           ? {
