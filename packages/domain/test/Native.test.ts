@@ -1019,8 +1019,12 @@ it.effect(
   60_000,
 );
 
-// The `tla` engine writes a model out as TLA+ and hands it to `warpspec`. The checker is
-// not part of this repository: the tests that run it need `WARPSPEC` to say where it is.
+/** A TLA+ checker to hand models to: `warpspec`, or `everystate`, by its program. */
+const CHECKER = process.env.TLA_CHECKER ?? process.env.WARPSPEC;
+
+// The `tla` engine writes a model out as TLA+ and hands it to a checker. The checker is
+// not part of this repository: the tests that run it need `TLA_CHECKER` or `WARPSPEC` to
+// say where one is.
 
 it.effect(
   "the tla engine says what it leaves out, and reports nothing of a rule it did not check",
@@ -1054,7 +1058,7 @@ it.effect(
   60_000,
 );
 
-it.effect.skipIf(!process.env.WARPSPEC)(
+it.effect.skipIf(!CHECKER)(
   "the tla engine finds what the built-in search finds, by the same commands",
   () =>
     Effect.gen(function* () {
@@ -1064,7 +1068,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
           source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
           apis: [api],
           engine,
-          checker: process.env.WARPSPEC!,
+          checker: CHECKER!,
           proofs: false,
           depth: 3,
           scope: { ids: ["a"], numbers: [1, 2] },
@@ -1118,7 +1122,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
             source: new URL("./fixtures/Club.model.ts", import.meta.url),
             apis: [api],
             engine,
-            checker: process.env.WARPSPEC!,
+            checker: CHECKER!,
             proofs: false,
             depth: 3,
             scope: { ids: ["a", "b"] },
@@ -1138,7 +1142,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
         source: new URL("./fixtures/Club.model.ts", import.meta.url),
         apis: [CarelessApi],
         engine: "tla",
-        checker: process.env.WARPSPEC!,
+        checker: CHECKER!,
         proofs: false,
         depth: 3,
         scope: { ids: ["a", "b"] },
@@ -1162,7 +1166,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
             source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
             apis: [api],
             engine,
-            checker: process.env.WARPSPEC!,
+            checker: CHECKER!,
             proofs: false,
             rewrites: false,
             depth: 3,
@@ -1184,7 +1188,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
         source: new URL("./fixtures/Pantry.model.ts", import.meta.url),
         apis: [Pantries.SmudgedApi],
         engine: "tla",
-        checker: process.env.WARPSPEC!,
+        checker: CHECKER!,
         proofs: false,
         depth: 3,
         scope: { ids: ["a"], numbers: [1] },
@@ -1208,7 +1212,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
           source: new URL("./fixtures/Foyer.model.ts", import.meta.url),
           apis: [FoyerApi],
           engine,
-          checker: process.env.WARPSPEC!,
+          checker: CHECKER!,
           proofs: false,
           depth: 3,
           scope: { ids: ["a", "b"], fields: { hall: ["h"] } },
@@ -1249,7 +1253,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
             source: new URL("./fixtures/Remit.model.ts", import.meta.url),
             apis: [api],
             engine,
-            checker: process.env.WARPSPEC!,
+            checker: CHECKER!,
             proofs: false,
             depth: 3,
             scope: { ids: ["a"], numbers: [1], fields: { id: ["a"], hold: [true, false] } },
@@ -1273,7 +1277,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
             source: new URL("./fixtures/Pantry.model.ts", import.meta.url),
             apis: [api],
             engine,
-            checker: process.env.WARPSPEC!,
+            checker: CHECKER!,
             proofs: false,
             depth: 3,
             scope: { ids: ["a"], numbers: [1] },
@@ -1295,7 +1299,7 @@ it.effect.skipIf(!process.env.WARPSPEC)(
           source: new URL("./fixtures/Errands.model.ts", import.meta.url),
           apis: [api],
           engine: "tla",
-          checker: process.env.WARPSPEC!,
+          checker: CHECKER!,
           proofs: false,
           depth: 3,
           scope: { ids: ["a"], numbers: [1] },

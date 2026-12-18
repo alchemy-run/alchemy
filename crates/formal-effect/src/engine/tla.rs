@@ -768,6 +768,9 @@ fn term(text: &str) -> Option<String> {
             ("-", 1) => format!("(0 - {})", args[0]),
             ("to_real", 1) => args[0].clone(),
             ("is_int", 1) => "TRUE".to_string(),
+            // A choice between two values, which a proof puts together as one.
+            ("ite", 3) => format!("(IF {} THEN {} ELSE {})", args[0], args[1], args[2]),
+            ("=>", 2) => format!("({} => {})", args[0], args[1]),
             ("and", _) => format!("({})", args.join(" /\\ ")),
             ("or", _) => format!("({})", args.join(" \\/ ")),
             ("+" | "-" | "*", _) if args.len() >= 2 => format!("({})", args.join(&format!(" {head} "))),
@@ -889,11 +892,17 @@ fn run(checker: &str, dir: &std::path::Path, module: &str, rules: &[String]) -> 
     {
         return failed("the module could not be written".to_string());
     }
-    let output = match Process::new(checker)
-        .args(["check", "Model.tla", "--cpu", "--json"])
-        .current_dir(dir)
-        .output()
-    {
+    // Each checker is started its own way, and is known by its program's name. `everystate`
+    // takes TLC's options; anything else is taken to be `warpspec`.
+    let everystate = std::path::Path::new(checker)
+        .file_stem()
+        .is_some_and(|name| name.to_string_lossy().starts_with("everystate"));
+    let args: &[&str] = if everystate {
+        &["-json", "-deadlock", "-workers", "auto", "Model.tla"]
+    } else {
+        &["check", "Model.tla", "--cpu", "--json"]
+    };
+    let output = match Process::new(checker).args(args).current_dir(dir).output() {
         Ok(output) => output,
         Err(error) => return failed(format!("{checker} could not be started: {error}")),
     };
@@ -920,10 +929,19 @@ fn run(checker: &str, dir: &std::path::Path, module: &str, rules: &[String]) -> 
     let states = said["stats"]["distinct"]
         .as_u64()
         .or(said["stats"]["distinct_states"].as_u64())
+        .or(said["distinct"].as_u64())
         .unwrap_or(0) as usize;
-    match said["result"].as_str() {
+    // `warpspec` says `result`, and names what was broken under `violation`. `everystate`
+    // says `status`, and names it beside.
+    match said["result"].as_str().or(said["status"].as_str()) {
         Some("violation") => Checked {
             violated: said["violation"]["property"].as_str().map(str::to_string),
+            trace,
+            states,
+            error: None,
+        },
+        Some("invariant") => Checked {
+            violated: said["name"].as_str().map(str::to_string),
             trace,
             states,
             error: None,
@@ -937,10 +955,14 @@ fn run(checker: &str, dir: &std::path::Path, module: &str, rules: &[String]) -> 
         other => failed(format!(
             "{checker} said {}: {}",
             other.unwrap_or("nothing this reads"),
-            said["error"]
-                .as_str()
-                .or(said["error"]["message"].as_str())
-                .unwrap_or("")
+            if said["error"].is_null() {
+                &said["message"]
+            } else {
+                &said["error"]
+            }
+            .as_str()
+            .or(said["error"]["message"].as_str())
+            .unwrap_or("")
         )),
     }
 }

@@ -133,9 +133,10 @@ export interface Options {
   /**
    * For the `tla` engine: the program of the TLA+ model checker it hands the
    * model to. The engine writes the model out as a TLA+ module, each way
-   * through each command's handler as one action, and `warpspec` checks it
-   * on every core or on a GPU. It writes out a model of aggregates and the
-   * rules that say one thing of a state: every other rule stands `skipped`.
+   * through each command's handler as one action, and the checker checks
+   * it: `warpspec`, on every core or on a GPU, or `everystate`, which is
+   * known by its program's name and started with TLC's options. A rule it
+   * does not write out stands `skipped`.
    * @default "warpspec", on the path
    */
   readonly checker?: string;

@@ -3461,16 +3461,16 @@ impl Run<'_> {
                 ));
             }
             let count = self.taken("count", rest, "Int");
-            // What was picked out of a part is no more than the part.
+            // What was picked out of a part is no more than the part. Where nothing is taken
+            // of a part that is not known, the part's own count is not named either: it would
+            // be one more thing counted that nothing the rule says reads.
             let mut whole = rest.as_str();
             while let Some((base, picked)) = whole.rsplit_once("|filter:") {
-                if picked.contains('|') {
+                if picked.contains('|') || self.loose {
                     break;
                 }
                 let wider = self.taken("count", base, "Int");
-                if !self.loose {
-                    self.path.push(format!("(<= {count} {wider})"));
-                }
+                self.path.push(format!("(<= {count} {wider})"));
                 whole = base;
             }
             terms.push(count);
