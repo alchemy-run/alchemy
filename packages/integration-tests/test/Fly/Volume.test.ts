@@ -172,7 +172,7 @@ describe.concurrent("Volume", () => {
             const app = yield* Fly.App("ReplaceSite");
             return yield* Fly.Machine("ReplaceBox", {
               app,
-              region: "ewr",
+              region: "fra",
               image: "nginx:alpine",
               guest: { cpus: 1, memoryMb: 256 },
               mounts: [{ path: "/data", sizeGb: 1 }],
@@ -181,7 +181,7 @@ describe.concurrent("Volume", () => {
         );
 
         expect(replaced.machineId).not.toEqual(created.machineId);
-        expect(replaced.region).toEqual("ewr");
+        expect(replaced.region).toEqual("fra");
         expect(replaced.mounts[0]?.volumeId).not.toEqual(oldVolumeId);
         expect(replaced.mounts[0]?.sizeGb).toEqual(1);
 
@@ -190,7 +190,7 @@ describe.concurrent("Volume", () => {
           volume_id: replaced.mounts[0]!.volumeId,
         });
         expect(fetched.id).toEqual(replaced.mounts[0]?.volumeId);
-        expect(fetched.region).toEqual("ewr");
+        expect(fetched.region).toEqual("fra");
 
         const oldGone = yield* waitUntilVolumeGone(created.appName, oldVolumeId);
         expect(oldGone).toEqual("gone");

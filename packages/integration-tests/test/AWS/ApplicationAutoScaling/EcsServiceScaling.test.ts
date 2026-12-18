@@ -60,61 +60,104 @@ test.provider(
         reclaimTaskDefinitionFamily(clusterName).pipe(Effect.ignore),
       );
 
-      const deploy = (targetValue: number) =>
-        stack.deploy(
-          Effect.gen(function* () {
-            const cluster = yield* Cluster("AasEcsCluster", { clusterName });
-            // No vpcId/subnets: fall back to the default VPC's public
-            // subnets with assignPublicIp so the task can pull its image.
-            const service = yield* Service("AasEcsService", {
-              cluster,
-              task: { taskDefinitionArn, containerName: "app", port: 80 },
-              desiredCount: 1,
-            });
-            const target = yield* ScalableTarget("AasEcsTarget", {
-              serviceNamespace: "ecs",
-              resourceId: Output.interpolate`service/${clusterName}/${service.serviceName}`,
-              scalableDimension: "ecs:service:DesiredCount",
-              minCapacity: 1,
-              maxCapacity: 3,
-            });
-            const policy = yield* ScalingPolicy("AasEcsCpuPolicy", {
-              serviceNamespace: target.serviceNamespace,
-              resourceId: target.resourceId,
-              scalableDimension: target.scalableDimension,
-              targetTracking: {
-                TargetValue: targetValue,
-                PredefinedMetricSpecification: {
-                  PredefinedMetricType: "ECSServiceAverageCPUUtilization",
-                },
-                ScaleOutCooldown: 60,
-                ScaleInCooldown: 60,
+      const program = (targetValue: number, forecast: "predictiveScaling" | "stepScaling") =>
+        Effect.gen(function* () {
+          const cluster = yield* Cluster("AasEcsCluster", { clusterName });
+          // No vpcId/subnets: fall back to the default VPC's public
+          // subnets with assignPublicIp so the task can pull its image.
+          const service = yield* Service("AasEcsService", {
+            cluster,
+            task: { taskDefinitionArn, containerName: "app", port: 80 },
+            desiredCount: 1,
+          });
+          const target = yield* ScalableTarget("AasEcsTarget", {
+            serviceNamespace: "ecs",
+            resourceId: Output.interpolate`service/${clusterName}/${service.serviceName}`,
+            scalableDimension: "ecs:service:DesiredCount",
+            minCapacity: 1,
+            maxCapacity: 3,
+          });
+          const policy = yield* ScalingPolicy("AasEcsCpuPolicy", {
+            serviceNamespace: target.serviceNamespace,
+            resourceId: target.resourceId,
+            scalableDimension: target.scalableDimension,
+            targetTracking: {
+              TargetValue: targetValue,
+              PredefinedMetricSpecification: {
+                PredefinedMetricType: "ECSServiceAverageCPUUtilization",
               },
-            });
-            // ECS also supports StepScaling — cover that policy branch here
-            // (DynamoDB targets reject it, so the DynamoDB suites cannot).
-            const stepPolicy = yield* ScalingPolicy("AasEcsStepPolicy", {
-              serviceNamespace: target.serviceNamespace,
-              resourceId: target.resourceId,
-              scalableDimension: target.scalableDimension,
-              stepScaling: {
-                AdjustmentType: "ChangeInCapacity",
-                Cooldown: 60,
-                MetricAggregationType: "Average",
-                StepAdjustments: [{ MetricIntervalLowerBound: 0, ScalingAdjustment: 1 }],
-              },
-            });
-            return {
-              serviceName: service.serviceName.as<string>(),
-              resourceId: target.resourceId.as<string>(),
-              scalableTargetArn: target.scalableTargetArn.as<string>(),
-              policyName: policy.policyName.as<string>(),
-              policyArn: policy.policyArn.as<string>(),
-              stepPolicyName: stepPolicy.policyName.as<string>(),
-              stepPolicyType: stepPolicy.policyType.as<string>(),
-            };
-          }),
-        );
+              ScaleOutCooldown: 60,
+              ScaleInCooldown: 60,
+            },
+          });
+          // ECS also supports StepScaling — cover that policy branch here
+          // (DynamoDB targets reject it, so the DynamoDB suites cannot).
+          const stepPolicy = yield* ScalingPolicy("AasEcsStepPolicy", {
+            serviceNamespace: target.serviceNamespace,
+            resourceId: target.resourceId,
+            scalableDimension: target.scalableDimension,
+            stepScaling: {
+              AdjustmentType: "ChangeInCapacity",
+              Cooldown: 60,
+              MetricAggregationType: "Average",
+              StepAdjustments: [{ MetricIntervalLowerBound: 0, ScalingAdjustment: 1 }],
+            },
+          });
+          // ECS is the only namespace with PredictiveScaling. `ForecastOnly`
+          // never changes capacity, so it is safe beside the other policies.
+          // The last deploy turns this policy into a step scaling one.
+          const forecastPolicy = yield* ScalingPolicy("AasEcsPredictivePolicy", {
+            serviceNamespace: target.serviceNamespace,
+            resourceId: target.resourceId,
+            scalableDimension: target.scalableDimension,
+            ...(forecast === "predictiveScaling"
+              ? {
+                  predictiveScaling: {
+                    MetricSpecifications: [
+                      {
+                        TargetValue: targetValue,
+                        PredefinedMetricPairSpecification: {
+                          PredefinedMetricType: "ECSServiceCPUUtilization",
+                        },
+                      },
+                    ],
+                    Mode: "ForecastOnly",
+                  },
+                }
+              : {
+                  stepScaling: {
+                    AdjustmentType: "ChangeInCapacity",
+                    Cooldown: 60,
+                    MetricAggregationType: "Average",
+                    StepAdjustments: [{ MetricIntervalLowerBound: 0, ScalingAdjustment: 1 }],
+                  },
+                }),
+          });
+          return {
+            forecastPolicyName: forecastPolicy.policyName.as<string>(),
+            forecastPolicyArn: forecastPolicy.policyArn.as<string>(),
+            forecastPolicyType: forecastPolicy.policyType.as<string>(),
+            serviceName: service.serviceName.as<string>(),
+            resourceId: target.resourceId.as<string>(),
+            scalableTargetArn: target.scalableTargetArn.as<string>(),
+            policyName: policy.policyName.as<string>(),
+            policyArn: policy.policyArn.as<string>(),
+            stepPolicyName: stepPolicy.policyName.as<string>(),
+            stepPolicyType: stepPolicy.policyType.as<string>(),
+          };
+        });
+      const deploy = (
+        targetValue: number,
+        forecast: "predictiveScaling" | "stepScaling" = "predictiveScaling",
+      ) => stack.deploy(program(targetValue, forecast));
+      const describeForecastPolicy = (policyName: string, resourceId: string) =>
+        aas
+          .describeScalingPolicies({
+            ServiceNamespace: "ecs",
+            PolicyNames: [policyName],
+            ResourceId: resourceId,
+          })
+          .pipe(Effect.map((res) => res.ScalingPolicies?.[0]));
 
       const created = yield* deploy(50);
       expect(created.resourceId).toEqual(`service/${clusterName}/${created.serviceName}`);
@@ -154,9 +197,35 @@ test.provider(
         { MetricIntervalLowerBound: 0, ScalingAdjustment: 1 },
       ]);
 
+      // Out-of-band: the predictive scaling policy forecasts the CPU pair.
+      expect(created.forecastPolicyType).toBe("PredictiveScaling");
+      const observedForecast = yield* describeForecastPolicy(
+        created.forecastPolicyName,
+        created.resourceId,
+      );
+      expect(observedForecast?.PolicyType).toBe("PredictiveScaling");
+      expect(observedForecast?.PredictiveScalingPolicyConfiguration).toMatchObject({
+        MetricSpecifications: [
+          {
+            TargetValue: 50,
+            PredefinedMetricPairSpecification: { PredefinedMetricType: "ECSServiceCPUUtilization" },
+          },
+        ],
+        Mode: "ForecastOnly",
+      });
+
+      // An unchanged program plans nothing for it.
+      const unchanged = yield* stack.plan(program(50, "predictiveScaling"));
+      expect(unchanged.resources.AasEcsPredictivePolicy?.action).toBe("noop");
+
       // Update the policy target in place — same policy ARN.
       const updated = yield* deploy(30);
       expect(updated.policyArn).toEqual(created.policyArn);
+      expect(updated.forecastPolicyArn).toEqual(created.forecastPolicyArn);
+      expect(
+        (yield* describeForecastPolicy(created.forecastPolicyName, created.resourceId))
+          ?.PredictiveScalingPolicyConfiguration?.MetricSpecifications[0]?.TargetValue,
+      ).toBe(30);
       const policiesAfterUpdate = yield* aas.describeScalingPolicies({
         ServiceNamespace: "ecs",
         PolicyNames: [created.policyName],
@@ -166,6 +235,21 @@ test.provider(
         policiesAfterUpdate.ScalingPolicies?.[0]?.TargetTrackingScalingPolicyConfiguration
           ?.TargetValue,
       ).toBe(30);
+
+      // AWS refuses to change a predictive scaling policy into another type
+      // in place, so declaring `stepScaling` instead replaces the policy.
+      const switchPlan = yield* stack.plan(program(30, "stepScaling"));
+      expect(switchPlan.resources.AasEcsPredictivePolicy?.action).toBe("replace");
+      const switched = yield* deploy(30, "stepScaling");
+      expect(switched.forecastPolicyType).toBe("StepScaling");
+      expect(switched.forecastPolicyArn).not.toEqual(created.forecastPolicyArn);
+      expect(
+        (yield* describeForecastPolicy(switched.forecastPolicyName, created.resourceId))
+          ?.PolicyType,
+      ).toBe("StepScaling");
+      expect(
+        yield* describeForecastPolicy(created.forecastPolicyName, created.resourceId),
+      ).toBeUndefined();
 
       // Destroy in dependency order and verify deregistration out-of-band.
       yield* stack.destroy();

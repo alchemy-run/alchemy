@@ -5,6 +5,7 @@ import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
+import { reveal } from "alchemy/Util/Redaction";
 import {
   staticConfigFromAssets,
   type WebsiteAssetsProps,
@@ -183,6 +184,8 @@ export interface FrameworkSiteProps {
 
 /** Per-framework wiring for {@link makeFrameworkSite}. */
 export interface FrameworkSiteConfig {
+  /** The framework's default JS runtime for its dev server; `dev.runtime` overrides it. @default the engine's runtime */
+  runtime?: "node" | "bun";
   /** Display name used in error messages (e.g. `"SvelteKit"`). */
   name: string;
   /** Framework-integration module specifier. */
@@ -246,12 +249,7 @@ export const unwrapEnv = (
     | undefined,
 ): Record<string, string | Output.Output<string | undefined>> | undefined => {
   if (env === undefined) return undefined;
-  return Object.fromEntries(
-    Object.entries(env).map(([key, value]) => [
-      key,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
-  );
+  return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, reveal(value)]));
 };
 
 export const resolveWebsiteServer = Effect.fn(function* (props: {
@@ -329,6 +327,7 @@ const runFrameworkSite = Effect.fn("Hetzner.Website.FrameworkSite")(function* (
   const build = yield* FrameworkServer("Build", {
     framework: config.framework,
     target: config.target,
+    runtime: config.runtime,
     root: props.rootDir,
     env: unwrapEnv(props.env),
     options: config.options,

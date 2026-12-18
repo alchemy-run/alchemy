@@ -111,7 +111,7 @@ export const nodejsUnenvPlugin = createPlugin<"nodejs-unenv", UnenvApi>(
       },
       vite: {
         enforce: "pre",
-        async configEnvironment(name) {
+        async configEnvironment(name, config) {
           if (name === "client") return;
           const { esmExternalRequirePlugin } = await import("vite");
           return {
@@ -139,9 +139,14 @@ export const nodejsUnenvPlugin = createPlugin<"nodejs-unenv", UnenvApi>(
                   rolldownOptions: {
                     plugins: [
                       // In Vite 8, `require` calls are not automatically replaced when
-                      // the format is ESM and `platform` is `neutral`.
+                      // the format is ESM and `platform` is `neutral`. Excluded
+                      // packages stay external too, so a pre-bundled dependency
+                      // can `require()` one.
                       esmExternalRequirePlugin({
-                        external: [NODE_BUILTIN_MODULES_REGEXP],
+                        external: [
+                          NODE_BUILTIN_MODULES_REGEXP,
+                          ...(config.optimizeDeps?.exclude ?? []),
+                        ],
                         skipDuplicateCheck: true,
                       }),
                     ],

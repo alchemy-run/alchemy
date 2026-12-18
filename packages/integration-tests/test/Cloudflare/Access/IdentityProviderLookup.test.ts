@@ -2,9 +2,11 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as zeroTrustUnstable from "@distilled.cloud/cloudflare/unstable/zero_trust";
 import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { testName } from "../../names.ts";
 import { expectUrlContains } from "../Utils/Http.ts";
@@ -21,7 +23,7 @@ const zoneName = "alchemy-test-2.us";
 
 const oidcConfig = {
   clientId: "alchemy-test-client",
-  clientSecret: "alchemy-test-secret",
+  clientSecret: Redacted.make("alchemy-test-secret"),
   authUrl: "https://idp.alchemy-test.example/authorize",
   tokenUrl: "https://idp.alchemy-test.example/token",
   certsUrl: "https://idp.alchemy-test.example/keys",
@@ -81,7 +83,7 @@ test.provider(
       const out = yield* stack.deploy(program);
       expect(out.type).toBe("oidc");
 
-      const app = yield* zeroTrust.getAccessApplicationForAccount({
+      const app = yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: out.applicationId,
       });
@@ -100,7 +102,7 @@ test.provider(
 
       // Destroying the stack that looked it up leaves the identity provider.
       yield* stack.destroy();
-      const survivor = yield* zeroTrust.getIdentityProviderForAccount({
+      const survivor = yield* zeroTrust.getAccessIdentityProviderForAccount({
         accountId,
         identityProviderId,
       });

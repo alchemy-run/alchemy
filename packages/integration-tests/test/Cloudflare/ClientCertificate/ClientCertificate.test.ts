@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as clientCertificates from "@distilled.cloud/cloudflare/client-certificates";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
@@ -34,7 +34,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getCertificate = (zoneId: string, clientCertificateId: string) =>
-  clientCertificates.getClientCertificate({ zoneId, clientCertificateId }).pipe(
+  ssl.getClientCertificate({ zoneId, clientCertificateId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,

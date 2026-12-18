@@ -20,6 +20,12 @@ export class MountObject extends Cloudflare.DurableObject<MountObject>()(
             );
             return { status: response.status, body: yield* response.text };
           }),
+        exclusive: () =>
+          Effect.gen(function* () {
+            yield* container.start({ enableInternet: true });
+            const response = yield* fetch(HttpClientRequest.get("http://container/exclusive"));
+            return { status: response.status, body: yield* response.text };
+          }),
       };
     });
   }),

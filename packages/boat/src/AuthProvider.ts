@@ -15,11 +15,11 @@ import { getEnv, getEnvRedacted, mapPromptCancellation } from "alchemy/Auth/Env"
 import {
   collectFieldValues,
   storedSecret,
-  storedValueText,
   validateFieldValues,
   type StoredValues,
 } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -41,10 +41,13 @@ export const BOAT_AUTH_PROVIDER_NAME = "Boat";
  *
  * - `browser`: Boat's agent sign-in (https://boat.dev/auth.md). You sign in
  *   to boat.dev with GitHub, Google or an email code, type the code Alchemy
- *   shows, and Boat issues a key. The identity assertion that comes with it
- *   mints the next key when this one expires.
+ *   shows, and Boat issues a key that lasts an hour. The identity assertion
+ *   that comes with it mints the next key for 30 days. Boat never gives an
+ *   agent key `account.admin`, so it cannot create API keys, webhooks,
+ *   credential profiles or the AI proxy setting.
  * - `stored`: you paste a key created with `boat api-keys create` or on the
- *   dashboard.
+ *   dashboard. Deploys that bind hosts need an account key (not an
+ *   organization's) with `account.admin`.
  *
  * Either may pin `org`, the organization Alchemy works in, the way the
  * dashboard's organization select or `boat --org` do: every call bills it
@@ -118,7 +121,7 @@ const orgOf = (value: string | undefined) => {
 const storedConfig = (values: StoredValues): BoatAuthConfig => ({
   method: "stored",
   apiKey: Redacted.value(storedSecret(values.apiKey) ?? Redacted.make("")).trim(),
-  ...orgOf(storedValueText(values.org)),
+  ...orgOf(reveal(values.org)),
 });
 
 /** Sentinel choice: pin nothing and follow the account's active wallet. */

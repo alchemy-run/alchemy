@@ -123,8 +123,6 @@ export type Network = Resource<
     gatewayIPv4: string | undefined;
     /** Associated firewall policy URL, if any. */
     firewallPolicy: string | undefined;
-    /** Subnetwork self-links. */
-    subnetworks: ReadonlyArray<string> | undefined;
   },
   never,
   Providers,
@@ -280,7 +278,9 @@ const toAttrs = (network: compute.Network, project: string): Network["Attributes
     networkProfile: network.networkProfile,
     gatewayIPv4: network.gatewayIPv4,
     firewallPolicy: network.firewallPolicy,
-    subnetworks: network.subnetworks,
+    // `subnetworks` is left out on purpose: it changes whenever a subnetwork is
+    // added to or removed from the VPC, which would read as drift on an
+    // untouched network.
   };
 };
 
@@ -433,20 +433,15 @@ export const NetworkProvider = () =>
         if (news.networkProfile !== undefined) {
           body.networkProfile = news.networkProfile;
         }
-        yield* compute
-          .insertNetworks({
-            project: env.project,
-            body,
-          })
-          .pipe(
-            Effect.catchTag("Conflict", () => Effect.undefined),
-            Effect.flatMap((inserted) => waitInsertedNetwork(env.project, networkName, inserted)),
-            Effect.retry({
-              while: (error) => error._tag === "NotFound" || error._tag === "GCP.OperationFailed",
-              times: 6,
-              schedule: Schedule.spaced("5 seconds"),
-            }),
-          );
+        yield* compute.insertNetworks({ ...body, project: env.project }).pipe(
+          Effect.catchTag("Conflict", () => Effect.undefined),
+          Effect.flatMap((inserted) => waitInsertedNetwork(env.project, networkName, inserted)),
+          Effect.retry({
+            while: (error) => error._tag === "NotFound" || error._tag === "GCP.OperationFailed",
+            times: 6,
+            schedule: Schedule.spaced("5 seconds"),
+          }),
+        );
         current = yield* requireNetwork(env.project, networkName);
       }
 
@@ -457,9 +452,9 @@ export const NetworkProvider = () =>
       const applyPatch = (body: compute.Network) =>
         Effect.gen(function* () {
           const patched = yield* compute.patchNetworks({
+            ...body,
             project: env.project,
             network: networkName,
-            body,
           });
           yield* waitGlobalOperation(env.project, patched);
           return yield* requireNetwork(env.project, networkName);

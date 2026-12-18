@@ -1,0 +1,159 @@
+---
+title: Content Safety
+description: Screen user input and model output with Azure AI Content Safety — score text and images for harm, catch prompt injection, match blocklists — and set content filters on your Azure OpenAI deployments.
+---
+
+import Records from "../../../../components/diagrams/Records.astro";
+
+**Azure AI Content Safety** scores text and images for harmful content
+in four categories: hate, self-harm, sexual and violence. Each category
+gets a **severity**: 0 (safe), 2, 4 or 6, or every level from 0 to 7
+with `outputType: "EightSeverityLevels"`. You decide the threshold, so the
+same service can guard a children's app and a medical one. It also
+detects prompt injection and known protected text.
+
+<Records
+  title='analyzeTextSafety({ text: userMessage })'
+  columns={["category", "severity"]}
+  rows={[
+    ["Hate", "0"],
+    ["SelfHarm", "0"],
+    ["Sexual", "0"],
+    ["Violence", "4"],
+  ]}
+  query={{ label: "severity ≥ 4", rows: [3] }}
+  caption="Every call returns a severity per category. Your code picks the threshold: here a message scoring 4 for violence is flagged."
+/>
+
+## Create an account
+
+Content Safety runs on the same Azure AI services account as
+[Azure OpenAI](/azure/ai/openai):
+
+```typescript
+// src/ai.ts
+import * as Azure from "@alchemy.run/azure";
+
+export const Ai = Azure.CognitiveServices.Account("Ai");
+```
+
+## Screen text
+
+`AnalyzeTextSafety` assigns a custom role with only
+`ContentSafety/text:analyze/action`, on this account:
+
+```typescript title="src/api.ts"
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Ai } from "./ai.ts";
+
+export default class Api extends Azure.Functions.Function<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const account = yield* Ai;
+    const analyzeTextSafety = yield* Azure.CognitiveServices.AnalyzeTextSafety(account);
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const userMessage = yield* request.text;
+        const { categoriesAnalysis } = yield* analyzeTextSafety({ text: userMessage });
+        if (categoriesAnalysis.some((c) => (c.severity ?? 0) >= 4)) {
+          return HttpServerResponse.text("rejected", { status: 422 });
+        }
+        return HttpServerResponse.text("ok");
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Azure.CognitiveServices.AnalyzeTextSafetyHttp)),
+) {}
+```
+
+## Screen images
+
+```typescript
+// init
+const analyzeImageSafety = yield* Azure.CognitiveServices.AnalyzeImageSafety(account);
+
+// runtime
+const { categoriesAnalysis } = yield* analyzeImageSafety({
+  image: { content: Buffer.from(bytes).toString("base64") },
+});
+```
+
+Provide `Azure.CognitiveServices.AnalyzeImageSafetyHttp`. Pass
+`image: { blobUrl }` for an image already in Blob Storage.
+
+## Catch prompt injection
+
+`ShieldPrompt` checks a user's prompt, and documents you're about to put
+in front of a model, for attempts to override its instructions:
+
+```typescript
+// init
+const shieldPrompt = yield* Azure.CognitiveServices.ShieldPrompt(account);
+
+// runtime
+const result = yield* shieldPrompt({ userPrompt: input, documents: [retrieved] });
+if (result.userPromptAnalysis?.attackDetected) {
+  // refuse
+}
+```
+
+`DetectTextProtectedMaterial` checks a model's output for known protected
+text, like song lyrics.
+
+## Block your own terms
+
+A **blocklist** holds terms or regular expressions that a text analysis
+also matches:
+
+```typescript
+// init
+const createBlocklist = yield* Azure.CognitiveServices.CreateOrUpdateTextBlocklist(account);
+const addItems = yield* Azure.CognitiveServices.AddOrUpdateTextBlocklistItems(account);
+
+// runtime
+yield* createBlocklist({ blocklistName: "banned", description: "Banned terms" });
+yield* addItems({
+  blocklistName: "banned",
+  blocklistItems: [{ text: "forbidden" }, { text: "bad\\w+", isRegex: true }],
+});
+```
+
+Then pass `blocklistNames: ["banned"]` to `analyzeTextSafety`.
+
+## Filter Azure OpenAI deployments
+
+Azure OpenAI deployments run the same filters on every prompt and
+completion. A content-filter policy sets their thresholds, and a
+deployment names it:
+
+```typescript
+const account = yield* Ai;
+const policy = yield* Azure.CognitiveServices.RaiPolicy("Strict", {
+  account: account.accountName,
+  mode: "Blocking",
+  contentFilters: [
+    { name: "Hate", enabled: true, blocking: true, severityThreshold: "Low", source: "Prompt" },
+    { name: "Violence", enabled: true, blocking: true, severityThreshold: "Low", source: "Completion" },
+  ],
+});
+yield* Azure.CognitiveServices.Deployment("Chat", {
+  account: account.accountName,
+  name: "chat",
+  model: { format: "OpenAI", name: "gpt-4.1-mini", version: "2025-04-14" },
+  sku: { name: "GlobalStandard", capacity: 10 },
+  raiPolicyName: policy.raiPolicyName,
+});
+```
+
+A blocked prompt comes back as a content-filter error. See
+[Handle rejected prompts](/azure/ai/openai#handle-rejected-prompts).
+
+## Where next
+
+- [Azure OpenAI](/azure/ai/openai) — the deployments the filters guard.
+- [CognitiveServices reference](/providers/azure/cognitiveservices#raipolicy)
+  — every prop and binding.

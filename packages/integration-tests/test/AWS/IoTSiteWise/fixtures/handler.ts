@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -172,7 +173,9 @@ export default IoTSiteWiseTestFunction.make(
         if (request.method === "POST" && pathname === "/query") {
           const described = yield* describeAsset();
           const result = yield* executeQuery({
-            queryStatement: `SELECT asset_id, asset_name FROM asset WHERE asset_id = '${described.assetId}'`,
+            queryStatement: Redacted.make(
+              `SELECT asset_id, asset_name FROM asset WHERE asset_id = '${described.assetId}'`,
+            ),
           });
           return yield* HttpServerResponse.json({
             ok: true,
