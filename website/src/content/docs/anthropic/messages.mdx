@@ -124,6 +124,18 @@ const results = yield* batches.results(id).pipe(Stream.runCollect);
 yield* batches.delete(id);
 ```
 
+## Cancel or delete a batch
+
+Cancel a batch that is still running, and delete one that has ended:
+
+```typescript
+// src/Api.ts
+const batch = yield* batches.get(id);
+if (batch === undefined) return HttpServerResponse.text("not found", { status: 404 });
+if (batch.processing_status === "ended") yield* batches.delete(id);
+else yield* batches.cancel(id);
+```
+
 ## Read a model's limits
 
 ```typescript

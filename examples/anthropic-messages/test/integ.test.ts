@@ -73,7 +73,7 @@ test(
 );
 
 test(
-  "classifies a batch of tickets",
+  "starts a batch of tickets, reads its status, and cancels or collects it",
   Effect.gen(function* () {
     const { url } = yield* stack;
     const started = yield* post<{ batchId: string }>(
@@ -82,17 +82,46 @@ test(
     );
     expect(started.batchId).toStartWith("msgbatch_");
 
-    const ended = yield* get<{ status: string; kinds?: Record<string, string> }>(
+    // A batch is processed in the background: most end within minutes, and
+    // Anthropic allows up to a day. Wait a minute and a half for this one.
+    const read = yield* get<{ status: string; kinds?: Record<string, string> }>(
       `${url}/batches/${started.batchId}`,
     ).pipe(
       Effect.repeat({
         schedule: Schedule.spaced("5 seconds"),
         until: (body) => body.status === "ended",
-        times: 50,
+        times: 18,
       }),
     );
-    expect(ended.kinds?.["ticket-0"]).toContain("bug");
-    expect(ended.kinds?.["ticket-1"]).toContain("feature");
+    expect(["in_progress", "ended"]).toContain(read.status);
+
+    if (read.status === "ended") {
+      // Reading the answers deleted the batch.
+      expect(read.kinds?.["ticket-0"]).toContain("bug");
+      expect(read.kinds?.["ticket-1"]).toContain("feature");
+    } else {
+      // Still running: cancel it, so the test leaves nothing behind.
+      const res = yield* executeWhenReady(
+        HttpClientRequest.delete(`${url}/batches/${started.batchId}`),
+      );
+      expect(res.status).toBe(200);
+      expect(((yield* res.json) as { was: string }).was).toBe("in_progress");
+      // A cancelled batch ends within moments; delete it once it has.
+      const remove = Effect.gen(function* () {
+        const removed = yield* executeWhenReady(
+          HttpClientRequest.delete(`${url}/batches/${started.batchId}`),
+        );
+        return ((yield* removed.json) as { was: string }).was;
+      });
+      const was = yield* remove.pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("5 seconds"),
+          until: (status) => status === "ended",
+          times: 20,
+        }),
+      );
+      expect(was).toBe("ended");
+    }
   }),
-  { timeout: 300_000 },
+  { timeout: 240_000 },
 );

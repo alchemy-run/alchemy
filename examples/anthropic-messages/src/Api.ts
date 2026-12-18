@@ -31,6 +31,7 @@ const textOf = (content: ReadonlyArray<unknown>) =>
  * - `POST /count` counts the tokens the body would use, without sending it
  * - `POST /batches` classifies one ticket per line, at half price, later
  * - `GET /batches/:id` reads a batch's answers once it has ended
+ * - `DELETE /batches/:id` cancels a batch that is running, or deletes one that has ended
  * - `POST /summaries` uploads the body as a file and summarizes it
  * - `GET /model` reads the limits of the model the Worker uses
  */
@@ -86,6 +87,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
             })),
           );
           return yield* HttpServerResponse.json({ batchId: batch.id }, { status: 202 });
+        }
+
+        if (route === "batches" && request.method === "DELETE") {
+          const batch = yield* batches.get(id);
+          if (batch === undefined) return HttpServerResponse.text("not found", { status: 404 });
+          // A batch still running is cancelled; one that has ended is deleted.
+          if (batch.processing_status === "ended") yield* batches.delete(id);
+          else yield* batches.cancel(id);
+          return yield* HttpServerResponse.json({ was: batch.processing_status });
         }
 
         if (route === "batches") {
