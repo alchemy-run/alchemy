@@ -148,6 +148,7 @@ test.provider(
       expect(usage.hasLimits).toBe(true);
       expect((yield* getJson(`${host.url}/org`)).roles).toContain("admin");
       expect((yield* getJson(`${host.url}/audit`)).targets).toContain("sandbox");
+      expect((yield* getJson(`${host.url}/v0`)).sandboxesImported).toBeTypeOf("number");
       expect(target.sandboxId).toBeTypeOf("string");
 
       yield* stack.destroy();

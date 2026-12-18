@@ -106,6 +106,58 @@ test.provider.skipIf(!byocRegions)(
   { tags: ["provider:daytona", "live"], timeout: 120_000 },
 );
 
+test.provider.skipIf(!byocRegions)(
+  "a registration token in the last half of its lifetime is re-minted on the next deploy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const program = Effect.gen(function* () {
+        const region = yield* Daytona.Region("Private", { parentRegionId: PARENT });
+        return yield* Daytona.RegionRegistrationToken("RunnerReg", {
+          region,
+          maxUses: 1,
+          expiresIn: "300 seconds",
+        });
+      });
+      const first = yield* stack.deploy(program);
+      // Within the first half of its lifetime, a redeploy keeps the token.
+      expect((yield* stack.deploy(program)).tokenId).toBe(first.tokenId);
+      // Past half of it, the next deploy mints a fresh token and revokes the old one.
+      yield* Effect.sleep("155 seconds");
+      const renewed = yield* stack.deploy(program);
+      expect(renewed.tokenId).not.toBe(first.tokenId);
+      expect(yield* registrationTokens(renewed.orgId, renewed.regionId)).toEqual([renewed.tokenId]);
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:daytona", "live"], timeout: 300_000 },
+);
+
+test.provider.skipIf(!byocRegions)(
+  "changing a proxy token's rotation rotates it in place",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const program = (rotation: string) =>
+        Effect.gen(function* () {
+          const region = yield* Daytona.Region("Private", { parentRegionId: PARENT });
+          return yield* Daytona.RegionProxyToken("Proxy", {
+            region,
+            noExpiry: true,
+            rotation,
+          });
+        });
+      const first = yield* stack.deploy(program("one"));
+      const rotated = yield* stack.deploy(program("two"));
+      expect(rotated.tokenId).not.toBe(first.tokenId);
+      expect(Redacted.value(rotated.token)).not.toBe(Redacted.value(first.token));
+      expect(rotated.rotation).toBe("two");
+      // The successor replaces the old token (no overlap asked for).
+      expect(yield* proxyTokens(rotated.orgId, rotated.regionId)).toEqual([rotated.tokenId]);
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:daytona", "live"], timeout: 120_000 },
+);
+
 test.provider.skipIf(byocRegions)(
   "a plan without bring-your-own regions rejects a region with EntitlementRequired",
   (stack) =>

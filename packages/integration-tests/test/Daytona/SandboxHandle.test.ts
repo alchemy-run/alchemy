@@ -177,6 +177,21 @@ describe("Daytona sandbox handle", { tags: ["provider:daytona", "live"] }, () =>
   );
 
   test(
+    "a process exit action stops the sandbox when its process exits",
+    Effect.gen(function* () {
+      const { url } = yield* deployed;
+      expect(yield* runScenario(url, "exitAction")).toEqual({
+        armed: "armed",
+        action: "stop",
+        pidMatches: true,
+        status: "stopped",
+        fired: "fired",
+      });
+    }),
+    { timeout: 180_000, retry: 0 },
+  );
+
+  test(
     "stop/start, pause/resume and restart, observed through watchEvents",
     Effect.gen(function* () {
       const { url } = yield* deployed;

@@ -34,8 +34,8 @@ export interface RegionRegistrationTokenProps {
   maxUses?: number;
   /**
    * Token lifetime (300 s to 30 days, default 7 days). Changing replaces.
-   * A deploy within a day of expiry, or after the token has enrolled
-   * `maxUses` runners, mints a fresh token.
+   * A deploy in its last day (or the last half of a shorter lifetime), or
+   * after the token has enrolled `maxUses` runners, mints a fresh token.
    */
   expiresIn?: Duration.Input;
 }
@@ -93,7 +93,7 @@ export const RegionRegistrationToken = declarable<RegionRegistrationToken>()(
   Resource<RegionRegistrationToken>("Daytona.Regions.RegionRegistrationToken"),
 );
 
-/** How long before expiry a deploy mints a fresh token. */
+/** The longest a deploy waits before expiry to mint a fresh token. */
 const RENEW_BEFORE_EXPIRY_MS = 24 * 60 * 60 * 1000;
 
 const resolveRegionId = (ref: Ref<RegionTokenTargetRef>): string => {
@@ -157,10 +157,14 @@ export const RegionRegistrationTokenProvider = () =>
         // runners it may enroll can't enroll another: mint a fresh one, so
         // the next runner install (or autoscaled node) still joins.
         const now = yield* Clock.currentTimeMillis;
-        if (
-          Date.parse(output.expiresAt) - now < RENEW_BEFORE_EXPIRY_MS ||
-          output.uses >= output.maxUses
-        ) {
+        const expiresAt = Date.parse(output.expiresAt);
+        // Renew in the last day, or the last half of a shorter lifetime, so a
+        // one-day token isn't re-minted on every deploy.
+        const renewWithin = Math.min(
+          RENEW_BEFORE_EXPIRY_MS,
+          (expiresAt - Date.parse(output.createdAt)) / 2,
+        );
+        if (expiresAt - now < renewWithin || output.uses >= output.maxUses) {
           return { action: "replace" } as const;
         }
       }),

@@ -36,6 +36,7 @@ export default class BindingsHost extends Daytona.Sandbox<BindingsHost>()(
     const usage = yield* Daytona.ReadUsage();
     const org = yield* Daytona.ReadOrganization();
     const audit = yield* Daytona.ReadAuditLogs();
+    const v0 = yield* Daytona.MigrateV0();
     // A one-step Dockerfile, so the image has a build to list. The image is
     // deleted when the scenario ends, pass or fail.
     const imageScenario = Effect.gen(function* () {
@@ -145,6 +146,10 @@ export default class BindingsHost extends Daytona.Sandbox<BindingsHost>()(
           const roles = yield* org.listRoles({});
           return yield* HttpServerResponse.json({ roles: roles.roles.map((r) => r.id) });
         }
+        if (url.pathname === "/v0") {
+          const summary = yield* v0.getV0MigrationSummary();
+          return yield* HttpServerResponse.json({ sandboxesImported: summary.sandboxes_imported });
+        }
         if (url.pathname === "/audit") {
           const actions = yield* audit.listAuditActions({});
           return yield* HttpServerResponse.json({
@@ -167,6 +172,7 @@ export default class BindingsHost extends Daytona.Sandbox<BindingsHost>()(
         Daytona.ReadUsageHttp,
         Daytona.ReadOrganizationHttp,
         Daytona.ReadAuditLogsHttp,
+        Daytona.MigrateV0Http,
         // The host runs this suite's own code, so its keys may live in the sandbox.
         Gateway.Unprotected,
       ),

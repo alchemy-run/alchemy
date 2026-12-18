@@ -240,6 +240,23 @@ export default class HandleHost extends Daytona.Sandbox<HandleHost>()(
       }),
 
       // Labels, network policy, lifecycle policy and signing-key rotation on a runtime sandbox.
+      // Stop the sandbox when one process in it exits.
+      exitAction: Effect.gen(function* () {
+        const box = yield* scopedBox("handle-exit");
+        const proc = yield* box.start(["sleep", "5"]);
+        const { pid } = yield* box.processes.getProcess({ id: proc.processId });
+        const armed = yield* box.createSandboxProcessExitAction({ action: "stop", pid: pid ?? 0 });
+        const read = yield* box.getSandboxProcessExitAction();
+        const stopped = yield* waitStatus(box, "stopped");
+        const fired = yield* box.getSandboxProcessExitAction();
+        return {
+          armed: armed.status,
+          action: read.action,
+          pidMatches: read.pid === pid,
+          status: stopped.status,
+          fired: fired.status,
+        };
+      }),
       policies: Effect.gen(function* () {
         const box = yield* scopedBox("handle-policies");
 
