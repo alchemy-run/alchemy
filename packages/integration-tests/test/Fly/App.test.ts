@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../names.ts";
 import { flyApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
 import { expectGeneratedAppName, longAppName } from "./names.ts";
@@ -181,6 +182,15 @@ describe.concurrent("App", () => {
         const redeployed = yield* stack.deploy(app);
         expect(redeployed.appId).toEqual(created.appId);
 
+        // Switching between "personal" and the slug it resolves to keeps the App.
+        const bySlug = Fly.App("NetworkSite", { orgSlug: created.orgSlug, network });
+        const toSlug = yield* stack.plan(bySlug);
+        expect(toSlug.resources.NetworkSite?.action).not.toEqual("replace");
+        const pinned = yield* stack.deploy(bySlug);
+        expect(pinned.appId).toEqual(created.appId);
+        const toPersonal = yield* stack.plan(app);
+        expect(toPersonal.resources.NetworkSite?.action).not.toEqual("replace");
+
         yield* stack.destroy();
 
         const gone = yield* waitUntilGone(created.appName);
@@ -254,6 +264,53 @@ describe.concurrent("App", () => {
         yield* stack.destroy();
 
         const gone = yield* waitUntilGone(deployed.appName);
+        expect(gone).toEqual("gone");
+      }).pipe(logLevel),
+    {
+      tags: ["provider:fly", "provider:fly:app", "provider:fly:machine", "live"],
+      timeout: 120_000,
+    },
+  );
+
+  test.provider(
+    "pinning orgSlug to the observed slug keeps the App in place, and replacing an explicit-name App succeeds",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const name = testName("fly-app-orgpin");
+        const created = yield* stack.deploy(Fly.App("OrgPinSite", { name }));
+        expect(created.appName).toEqual(name);
+        expect(created.orgSlug).toEqual(expect.any(String));
+
+        // Pinning orgSlug to the observed slug after omitting it must not plan a replace.
+        const pinPlan = yield* stack.plan(
+          Fly.App("OrgPinSite", { name, orgSlug: created.orgSlug }),
+        );
+        expect(pinPlan.resources.OrgPinSite?.action).not.toEqual("replace");
+
+        const pinned = yield* stack.deploy(
+          Fly.App("OrgPinSite", { name, orgSlug: created.orgSlug }),
+        );
+        expect(pinned.appId).toEqual(created.appId);
+        expect(pinned.appName).toEqual(name);
+
+        // Replacing an explicit-name App in place (deleteFirst: true) recognizes the previous generation.
+        const network = testName("fly-app-orgpin-net");
+        const replacePlan = yield* stack.plan(
+          Fly.App("OrgPinSite", { name, orgSlug: created.orgSlug, network }),
+        );
+        expect(replacePlan.resources.OrgPinSite?.action).toEqual("replace");
+
+        const replaced = yield* stack.deploy(
+          Fly.App("OrgPinSite", { name, orgSlug: created.orgSlug, network }),
+        );
+        expect(replaced.appName).toEqual(name);
+        expect(replaced.network).toEqual(network);
+
+        yield* stack.destroy();
+
+        const gone = yield* waitUntilGone(name);
         expect(gone).toEqual("gone");
       }).pipe(logLevel),
     {

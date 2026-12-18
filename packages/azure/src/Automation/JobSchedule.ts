@@ -13,6 +13,7 @@ import {
 } from "../Arm.ts";
 import { deterministicGuid } from "../Authorization/Ownership.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { accountOwnedByStage, childNuke, sameName, sameRecord } from "./Common.ts";
@@ -146,7 +147,9 @@ export const JobScheduleProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news))
+        return replaceOnMove(news, output, ["resourceGroup"], { deleteFirst: true });
       if (
         !sameName(news.resourceGroup, output.resourceGroup) ||
         !sameName(news.automationAccount, output.automationAccount) ||
