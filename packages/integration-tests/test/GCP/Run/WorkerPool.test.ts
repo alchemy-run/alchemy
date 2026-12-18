@@ -38,9 +38,9 @@ test.provider(
             description: "test run worker pool",
             labels: { env: "test" },
             scaling: { manualInstanceCount: 0 },
-            // Shorthand for the main container's image (a tag other than
-            // the default's, so the shorthand is what applies).
-            image: `${WORKER_IMAGE}:latest`,
+            template: {
+              containers: [{ image: WORKER_IMAGE }],
+            },
           });
         }),
       );
@@ -57,7 +57,7 @@ test.provider(
       expect(created.location).toEqual("us-central1");
       expect(created.description).toEqual("test run worker pool");
       expect(created.labels).toMatchObject({ env: "test" });
-      expect(created.image).toEqual(`${WORKER_IMAGE}:latest`);
+      expect(created.image).toEqual(WORKER_IMAGE);
       expect(created.terminalConditionState).toEqual("CONDITION_SUCCEEDED");
 
       const fetched = yield* cloudrun.getProjectsLocationsWorkerPools({
@@ -66,7 +66,7 @@ test.provider(
       expect(fetched.name).toEqual(created.name);
       expect(fetched.labels?.env).toEqual("test");
       expect(fetched.description).toEqual("test run worker pool");
-      expect(fetched.template?.containers?.[0]?.image).toEqual(`${WORKER_IMAGE}:latest`);
+      expect(fetched.template?.containers?.[0]?.image).toEqual(WORKER_IMAGE);
       expect(fetched.scaling?.manualInstanceCount).toEqual(0);
 
       const updated = yield* stack.deploy(
@@ -102,6 +102,33 @@ test.provider(
       expect(refetched.labels?.role).toEqual("worker");
       expect(
         refetched.template?.containers?.[0]?.env?.some(
+          (env) => env.name === "ENV" && env.value === "prod",
+        ),
+      ).toEqual(true);
+
+      // `image` is shorthand for the main container's image; the
+      // container's other settings stay. A tag other than the default's, so
+      // the shorthand is what applies.
+      const shorthand = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.Run.WorkerPool("Workers", {
+            workerPoolId: created.workerPoolId,
+            location: "us-central1",
+            description: "prod run worker pool",
+            labels: { env: "prod", role: "worker" },
+            scaling: { manualInstanceCount: 0 },
+            image: `${WORKER_IMAGE}:latest`,
+            template: {
+              containers: [{ env: [{ name: "ENV", value: "prod" }] }],
+            },
+          });
+        }),
+      );
+      expect(shorthand.image).toEqual(`${WORKER_IMAGE}:latest`);
+      const observed = yield* cloudrun.getProjectsLocationsWorkerPools({ name: created.name });
+      expect(observed.template?.containers?.[0]?.image).toEqual(`${WORKER_IMAGE}:latest`);
+      expect(
+        observed.template?.containers?.[0]?.env?.some(
           (env) => env.name === "ENV" && env.value === "prod",
         ),
       ).toEqual(true);

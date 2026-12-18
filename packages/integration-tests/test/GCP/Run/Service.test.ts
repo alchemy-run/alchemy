@@ -98,12 +98,14 @@ test.provider(
             description: "prod run service",
             labels: { env: "prod", role: "api" },
             ingress: "INGRESS_TRAFFIC_INTERNAL_ONLY",
-            // `image` is shorthand for the main container's image (a tag
-            // other than the default's, so the shorthand is what applies).
-            image: `${HELLO_IMAGE}:latest`,
             template: {
               timeout: "60s",
-              containers: [{ env: [{ name: "ENV", value: "prod" }] }],
+              containers: [
+                {
+                  image: HELLO_IMAGE,
+                  env: [{ name: "ENV", value: "prod" }],
+                },
+              ],
             },
           });
         }),
@@ -123,9 +125,35 @@ test.provider(
       expect(refetched.labels?.role).toEqual("api");
       expect(refetched.ingress).toEqual("INGRESS_TRAFFIC_INTERNAL_ONLY");
       expect(refetched.template?.timeout).toEqual("60s");
-      expect(refetched.template?.containers?.[0]?.image).toEqual(`${HELLO_IMAGE}:latest`);
       expect(
         refetched.template?.containers?.[0]?.env?.some(
+          (env) => env.name === "ENV" && env.value === "prod",
+        ),
+      ).toEqual(true);
+
+      // `image` is shorthand for the main container's image; the
+      // container's other settings stay. A tag other than the default's, so
+      // the shorthand is what applies.
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.Run.Service("Api", {
+            serviceId: created.serviceId,
+            location: "us-central1",
+            description: "prod run service",
+            labels: { env: "prod", role: "api" },
+            ingress: "INGRESS_TRAFFIC_INTERNAL_ONLY",
+            image: `${HELLO_IMAGE}:latest`,
+            template: {
+              timeout: "60s",
+              containers: [{ env: [{ name: "ENV", value: "prod" }] }],
+            },
+          });
+        }),
+      );
+      const shorthand = yield* cloudrun.getProjectsLocationsServices({ name: created.name });
+      expect(shorthand.template?.containers?.[0]?.image).toEqual(`${HELLO_IMAGE}:latest`);
+      expect(
+        shorthand.template?.containers?.[0]?.env?.some(
           (env) => env.name === "ENV" && env.value === "prod",
         ),
       ).toEqual(true);
