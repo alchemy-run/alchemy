@@ -168,6 +168,7 @@ export function Plan(props: PlanProps): JSX.Element {
     ...(!collapsed && hasOutput
       ? [[keyGlyphs.leftRight, selectedView === "plan" ? "show output" : "show plan"] as const]
       : []),
+    ["/", "filter logs"],
     ["p", collapsed ? "show plan/output" : "hide widget"],
     ["Ctrl+C", "exit"],
   ];
