@@ -723,8 +723,8 @@ describe.concurrent("IpAssignment", () => {
 
         const provider = yield* Provider.findProvider(Fly.IpAssignment);
         const managedRows = yield* provider.list();
-        expect(managedRows.some((row) => row.ip === deployed.ip.ip)).toBe(true);
-        expect(managedRows.some((row) => row.ip === egressIp)).toBe(false);
+        expect(managedRows.find((row) => row.ip === deployed.ip.ip)?.type).toEqual("v6");
+        expect(managedRows.find((row) => row.ip === egressIp)?.type).toEqual("egress_v6");
 
         // Removing the IpAssignment must release only the ingress v6 and leave egress_v6 intact.
         yield* stack.deploy(Fly.App("IpEgressApp"));
@@ -739,6 +739,112 @@ describe.concurrent("IpAssignment", () => {
         yield* stack.destroy();
         const appGone = yield* waitUntilAppGone(app.appName);
         expect(appGone).toEqual("gone");
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? stack.destroy().pipe(Effect.ignore) : Effect.void,
+        ),
+        logLevel,
+      ),
+    { tags, timeout: 120_000 },
+  );
+
+  test.provider(
+    "egress_v6 allocates a static outbound address, replaces on region change, and releases it",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const program = (region: string) =>
+          Effect.gen(function* () {
+            const app = yield* Fly.App("IpEgressOwnedApp");
+            const egress = yield* Fly.IpAssignment("Egress", {
+              app,
+              type: "egress_v6",
+              region,
+            });
+            const publicV6 = yield* Fly.IpAssignment("PublicV6", { app, type: "v6" });
+            return { app, egress, publicV6 };
+          });
+
+        const created = yield* stack.deploy(program("iad"));
+        expect(created.egress.type).toEqual("egress_v6");
+        expect(created.egress.region).toEqual("iad");
+        expect(created.egress.ip).toContain(":");
+        expect(created.publicV6.type).toEqual("v6");
+        expect(created.publicV6.ip).not.toEqual(created.egress.ip);
+
+        const observed = yield* listedHas(created.app.appName, created.egress.ip);
+        expect(observed?.egress).toBe(true);
+        expect(observed?.region).toEqual("iad");
+        const observedPublic = yield* listedHas(created.app.appName, created.publicV6.ip);
+        expect(observedPublic?.egress).not.toBe(true);
+
+        const noop = yield* stack.plan(program("iad"));
+        expect(noop.resources.Egress?.action).toEqual("noop");
+        expect(noop.resources.PublicV6?.action).toEqual("noop");
+
+        const replaced = yield* stack.deploy(program("ord"));
+        expect(replaced.egress.type).toEqual("egress_v6");
+        expect(replaced.egress.region).toEqual("ord");
+        expect(replaced.egress.ip).not.toEqual(created.egress.ip);
+        expect(replaced.publicV6.ip).toEqual(created.publicV6.ip);
+        expect(yield* waitUntilIpGone(created.app.appName, created.egress.ip)).toEqual("gone");
+        const observedReplaced = yield* listedHas(created.app.appName, replaced.egress.ip);
+        expect(observedReplaced?.egress).toBe(true);
+        expect(observedReplaced?.region).toEqual("ord");
+
+        // Removing the egress assignment releases only the egress address.
+        yield* stack.deploy(
+          Effect.gen(function* () {
+            const app = yield* Fly.App("IpEgressOwnedApp");
+            const publicV6 = yield* Fly.IpAssignment("PublicV6", { app, type: "v6" });
+            return { app, publicV6 };
+          }),
+        );
+        expect(yield* waitUntilIpGone(created.app.appName, replaced.egress.ip)).toEqual("gone");
+        const publicKept = yield* listedHas(created.app.appName, created.publicV6.ip);
+        expect(publicKept?.ip).toEqual(created.publicV6.ip);
+
+        yield* stack.destroy();
+        expect(yield* waitUntilAppGone(created.app.appName)).toEqual("gone");
+      }).pipe(
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? stack.destroy().pipe(Effect.ignore) : Effect.void,
+        ),
+        logLevel,
+      ),
+    { tags, timeout: 120_000 },
+  );
+
+  test.provider(
+    "refuses adopting a foreign egress_v6 without adopt(true) and adopts it with adopt(true)",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const app = yield* stack.deploy(Fly.App("IpForeignEgressApp"));
+        const foreign = yield* machines.createAppIPAssignment({
+          app_name: app.appName,
+          type: "egress_v6",
+          region: "iad",
+        });
+        expect(foreign.ip).toEqual(expect.any(String));
+        const foreignIp = foreign.ip ?? "";
+
+        const program = Effect.gen(function* () {
+          const app = yield* Fly.App("IpForeignEgressApp");
+          return yield* Fly.IpAssignment("Egress", { app, type: "egress_v6", region: "iad" });
+        });
+        const refused = yield* stack.deploy(program).pipe(Effect.flip);
+        expect(refused).toBeInstanceOf(OwnedBySomeoneElse);
+        const stillThere = yield* listedHas(app.appName, foreignIp);
+        expect(stillThere?.ip).toEqual(foreignIp);
+
+        const adopted = yield* stack.deploy(program.pipe(adopt(true)));
+        expect(adopted.ip).toEqual(foreignIp);
+        expect(adopted.type).toEqual("egress_v6");
+
+        yield* stack.destroy();
+        expect(yield* waitUntilIpGone(app.appName, foreignIp)).toEqual("gone");
+        expect(yield* waitUntilAppGone(app.appName)).toEqual("gone");
       }).pipe(
         Effect.onExit((exit) =>
           Exit.isFailure(exit) ? stack.destroy().pipe(Effect.ignore) : Effect.void,
