@@ -37,6 +37,7 @@ import {
 import { managedIdentityHostBundle } from "../AzureBindings.ts";
 import { Registry } from "../ContainerRegistry/Registry.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { stackResourceGroup } from "../StackResourceGroup.ts";
 import {
@@ -986,7 +987,8 @@ export const JobProvider = () =>
 
         diff: Effect.fn(function* ({ news: desired, output }) {
           const news = stripExportEffects(desired);
-          if (!isResolved(news) || output === undefined) return undefined;
+          if (output === undefined) return undefined;
+          if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
           const props = news as JobProps;
           if (
             (props.resourceGroup !== undefined &&

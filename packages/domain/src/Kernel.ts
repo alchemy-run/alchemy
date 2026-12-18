@@ -1789,17 +1789,6 @@ const build = (
           .map(([stream, read]) => ({ ...read, stream })),
       };
     });
-    /** One value per name in `reads`: of its instance, or of each of its instances. */
-    const byName = (
-      streams: Record<string, string | ReadonlyArray<string>>,
-      of: (stream: string) => unknown,
-    ): Record<string, unknown> =>
-      Object.fromEntries(
-        Object.entries(streams).map(([key, stream]) => [
-          key,
-          typeof stream === "string" ? of(stream) : stream.map(of),
-        ]),
-      );
     return {
       name,
       reads: (json, context) =>
@@ -1845,7 +1834,7 @@ const build = (
             });
           }
           let decision = def.decide(
-            byName(streams, (stream) => seen.get(stream)),
+            Decision.byName(streams, (stream) => seen.get(stream)),
             decoded,
             { commandId: input.commandId, now },
           );
@@ -1968,7 +1957,7 @@ const build = (
                 def.reply && codecs.reply
                   ? codecs.reply.encode(
                       def.reply(
-                        byName(streams, (stream) => after.get(stream)),
+                        Decision.byName(streams, (stream) => after.get(stream)),
                         events,
                       ),
                     )
