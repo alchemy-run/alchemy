@@ -693,6 +693,8 @@ export const createSpriteHostedSupport = ({
     const cwd = yield* findCwdForBundle(realMain);
     const bootstrap = makeBunBootstrap(handler);
 
+    const configuredExternal = externalizeInstalled({}, props.build?.input?.external);
+
     const buildBundle = Effect.fn(function* (
       entry: string,
       plugins?: rolldown.RolldownPluginOption,
@@ -703,11 +705,10 @@ export const createSpriteHostedSupport = ({
           input: entry,
           cwd,
           platform: "node",
-          external: [
-            "bun",
-            "bun:*",
-            ...((props.build?.input?.external as string[] | undefined) ?? []),
-          ],
+          external: (moduleId, parentId, isResolved) => {
+            if (moduleId === "bun" || moduleId.startsWith("bun:")) return true;
+            return configuredExternal(moduleId, parentId, isResolved);
+          },
           resolve: {
             conditionNames: [...Bundle.NODE_CONDITION_NAMES],
             ...props.build?.input?.resolve,
@@ -738,10 +739,5 @@ export const createSpriteHostedSupport = ({
     return { files, hash: bundleOutput.hash };
   });
 
-  const hash = Effect.fn(function* (props: HostedProgramProps) {
-    const bundled = yield* bundleProgram(props);
-    return (yield* sha256Object({ bundleHash: bundled.hash })).slice(0, 16);
-  });
-
-  return { alchemyEnv, bundleProgram, hash };
+  return { alchemyEnv, bundleProgram };
 };

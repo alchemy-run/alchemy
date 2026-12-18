@@ -785,8 +785,9 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  * `API_KEY`, which stays in the App untouched. The Machine sees the
  * App's other secrets as they were at deploy; one set later with
  * `fly secrets set` reaches it on the next deploy. A Service in a shared
- * App (`app`) writes the values into the Machine env instead, because
- * Fly gives every App secret to every Machine in the App.
+ * App (`app`) uses the same scoped App secret storage and deletes its
+ * scoped secrets on destroy; sibling Machines or Services without
+ * `ignore_app_secrets: true` still inherit the shared App's vault.
  *
  * `Config.Redacted("API_KEY")` is `Redacted<string>`. Unwrap with
  * `Redacted.value` only where you need the raw string.
@@ -1303,6 +1304,61 @@ const syncBoundSecrets = Effect.fn(function* (
     others,
     version: versions.length > 0 ? Math.max(...versions) : previous.version,
   };
+});
+
+/**
+ * Remove this Service's scoped App secrets from a shared App on destroy.
+ * Keeps any scoped secret still referenced by another live generation of
+ * the same Service (e.g. a same-App replacement).
+ */
+const deleteBoundSecrets = Effect.fn(function* (
+  appName: string,
+  fqn: string,
+  instanceId: string,
+  previousSecrets: Record<string, BoundSecret> | undefined,
+) {
+  const prefix = yield* boundSecretPrefix(fqn);
+  const liveMachines = yield* machines
+    .listMachines({ app_name: appName })
+    .pipe(Effect.catchTag("NotFound", () => Effect.succeed([])));
+  const inUse = new Set<string>();
+  for (const machine of liveMachines) {
+    if (machine.state === "destroyed") continue;
+    const metadata = machine.config?.metadata;
+    if (
+      metadata?.[alchemyMetadataKeys.type] !== "Fly.Service" ||
+      metadata?.[alchemyMetadataKeys.fqn] !== fqn ||
+      metadata?.[alchemyMetadataKeys.instance] === instanceId
+    ) {
+      continue;
+    }
+    for (const process of machine.config?.processes ?? []) {
+      for (const secret of process.secrets ?? []) {
+        if (secret.name !== undefined && secret.name.startsWith(prefix)) {
+          inUse.add(secret.name);
+        }
+      }
+    }
+  }
+  const listed = yield* machines
+    .listSecrets({ app_name: appName, show_secrets: false })
+    .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+  const names = new Set<string>();
+  for (const secret of listed?.secrets ?? []) {
+    if (secret.name?.startsWith(prefix) && !inUse.has(secret.name)) names.add(secret.name);
+  }
+  for (const secret of Object.values(previousSecrets ?? {})) {
+    if (secret.name.startsWith(prefix) && !inUse.has(secret.name)) names.add(secret.name);
+  }
+  if (names.size === 0) return;
+  yield* Effect.forEach(
+    [...names],
+    (secret_name) =>
+      machines
+        .deleteSecret({ app_name: appName, secret_name })
+        .pipe(Effect.catchTag("NotFound", () => Effect.void)),
+    { concurrency: "unbounded" },
+  );
 });
 
 /**
@@ -2080,9 +2136,10 @@ export const ServiceProvider = () =>
             if (version !== undefined) secretVersions.push(version);
           }
           const env = desiredEnv(props, bound.env, hosted.alchemyEnv, port);
-          // Redacted values (every bound `Config`) become App secrets, but
-          // only in an App the Service owns: Fly gives every App secret to
-          // every Machine in the App. A plain `env` entry wins over a binding.
+          // Redacted values (every bound `Config` and any `Redacted` `env`
+          // entry) become App secrets under a prefix scoped to this Service,
+          // mapped back to their env var names via `processes[0].secrets` with
+          // `ignore_app_secrets: true`. A plain `env` entry wins over a binding.
           const redacted = Object.keys(env).filter((key) =>
             props.env?.[key] !== undefined
               ? Redacted.isRedacted(props.env[key])
@@ -2090,11 +2147,9 @@ export const ServiceProvider = () =>
           );
           // Move them out of the plain env record before anything else reads it.
           const desiredSecrets: Record<string, Redacted.Redacted<string>> = {};
-          if (ownsApp) {
-            for (const key of redacted) {
-              desiredSecrets[key] = Redacted.make(env[key]!);
-              delete env[key];
-            }
+          for (const key of redacted) {
+            desiredSecrets[key] = Redacted.make(env[key]!);
+            delete env[key];
           }
           const boundSecrets = yield* syncBoundSecrets(
             appName,
@@ -2283,7 +2338,11 @@ export const ServiceProvider = () =>
             volumeIds: volumeIdsOf(output),
             force,
           });
-          if (output.ownsApp === true) yield* deleteApp(appName);
+          if (output.ownsApp === true) {
+            yield* deleteApp(appName);
+          } else {
+            yield* deleteBoundSecrets(appName, fqn, instanceId, output.secrets);
+          }
         }),
       });
     }),

@@ -1189,4 +1189,84 @@ describe.concurrent("Service", () => {
       }).pipe(logLevel),
     { tags: ownedTags, timeout: 300_000 },
   );
+
+  test.provider(
+    "Redacted env values on a shared-App Service become scoped App secrets and clean up on removal",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const deployed = yield* stack.deploy(
+          Effect.gen(function* () {
+            const site = yield* Fly.App("SharedSecretSite", {
+              enableSubdomains: true,
+            });
+            const ip = yield* Fly.IpAssignment("SharedSecretIp", {
+              app: site,
+              type: "shared_v4",
+            });
+            const api = yield* Echo(
+              {
+                app: site,
+                env: {
+                  ECHO_BODY: Redacted.make("shared-app-secret-v1"),
+                  PLAIN_FLAG: "visible",
+                },
+              },
+              "SharedSecretApi",
+            );
+            return { site, ip, api };
+          }),
+        );
+
+        expect(deployed.api.ownsApp).toBe(false);
+        const scoped = deployed.api.secrets?.ECHO_BODY?.name;
+        expect(scoped).toMatch(/^ALCHEMY_[0-9A-F]{8}_ECHO_BODY$/);
+
+        const listed = yield* machines.listSecrets({
+          app_name: deployed.site.appName,
+          show_secrets: false,
+        });
+        expect((listed.secrets ?? []).map((secret) => secret.name)).toContain(scoped);
+
+        const liveMachine = yield* machines.getMachine({
+          app_name: deployed.site.appName,
+          machine_id: deployed.api.machineId,
+        });
+        expect(liveMachine.config?.env?.ECHO_BODY).toBeUndefined();
+        expect(liveMachine.config?.env?.PLAIN_FLAG).toEqual("visible");
+        expect(liveMachine.config?.processes?.[0]).toEqual(
+          expect.objectContaining({
+            ignore_app_secrets: true,
+            secrets: expect.arrayContaining([{ env_var: "ECHO_BODY", name: scoped }]),
+          }),
+        );
+        expect(yield* getText(deployed.api.url!)).toEqual("shared-app-secret-v1");
+
+        // Removing the Service from the shared App deletes its scoped App
+        // secret while leaving the shared App intact.
+        yield* stack.deploy(
+          Effect.gen(function* () {
+            const site = yield* Fly.App("SharedSecretSite", {
+              enableSubdomains: true,
+            });
+            const ip = yield* Fly.IpAssignment("SharedSecretIp", {
+              app: site,
+              type: "shared_v4",
+            });
+            return { site, ip };
+          }),
+        );
+
+        const afterRemove = yield* machines.listSecrets({
+          app_name: deployed.site.appName,
+          show_secrets: false,
+        });
+        expect((afterRemove.secrets ?? []).map((secret) => secret.name)).not.toContain(scoped);
+
+        yield* stack.destroy();
+        expect(yield* appGone(deployed.site.appName)).toBe(true);
+      }).pipe(logLevel),
+    { tags: ownedTags, timeout: 300_000 },
+  );
 });
