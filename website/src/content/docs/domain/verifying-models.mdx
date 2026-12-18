@@ -704,6 +704,29 @@ export const searched = Native.check(Bank, {
 }).pipe(Effect.map((report) => report.rules));
 ```
 
+## Send what the engine finds to the real model
+
+A sequence the engine reports is one it ran on its own reading of your code. `real` sends the same commands to the model in memory and calls the rule on what the instances then hold.
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+yield* Verify.model(Bank, {
+  apis: [CustomerApi, SupportApi],
+  // What the model's policies, sagas and the rest are built with.
+  real: { layer: BankHandlers },
+});
+```
+
+Each rule that is broken or reached then says how the code ended, under its commands.
+
+```text
+  ✗ Idle.NoErrandLeftAsked: broken by
+      AskErrand {"_tag":"AskErrand","amount":1,"from":"from-1","id":"errand-1"}
+        ↳ Idler
+      the real model does the same when it is sent this
+```
+
+Something the model says can happen that the code doesn't reach when sent the same fails the verification. A sequence with a step a run in memory isn't driven to, such as an event handled twice, isn't sent, and the rule says which step.
+
 ## Run what a search finds on the real model
 
 The engine reads your policies, sagas and views from their source. `Verify.replay` checks that reading against the code as it is deployed. It finds sequences of commands with a second search, written in TypeScript, and runs each on the real model in memory with the story runner your stories use. The test fails where the model does something else.

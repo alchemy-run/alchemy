@@ -22,6 +22,7 @@ import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import type * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -36,6 +37,7 @@ import * as Native from "./Native.ts";
 import * as Prove from "./Prove.ts";
 import * as Lock from "./Prove/internal/Lock.ts";
 import { Story } from "./Story.ts";
+import * as Confirm from "./Verify/internal/Confirm.ts";
 import * as Histories from "./Verify/internal/Histories.ts";
 import * as Recorded from "./Verify/internal/Recorded.ts";
 
@@ -897,7 +899,41 @@ export interface Options extends Omit<Native.Options, "source" | "apis"> {
    * calls, or a URL. See `AggregateOptions.lock`.
    */
   readonly lock?: URL | string;
+  /**
+   * Send the real model each sequence the engine reports, in memory, and
+   * call the rule on what its instances then hold. Each rule then says
+   * whether the code did the same. Something the model says can happen that
+   * the code does not reach when sent the same fails the verification. A
+   * rule the engine breaks that the code keeps is said under the rule: the
+   * engine takes what reacts to one event in every order, and a run in
+   * memory in the order it is declared. `layer` is what the model's policies, sagas and the
+   * rest are built with.
+   *
+   * **Example:** Holding what is found against the code
+   * ```typescript
+   * yield* Verify.model(Bank, { apis: [CustomerApi], real: { layer: BankHandlers } });
+   * ```
+   */
+  readonly real?: {
+    /** Built on the model's own aggregates, which the run provides. */
+    readonly layer?: Layer.Any;
+  };
 }
+
+/**
+ * How a sequence the engine reports ends when the real model is sent the
+ * same: the rule `Broken` or `Held`, what can happen `Reached` or
+ * `Unreached`, or `NotSent` where a step is one a run in memory is not
+ * driven to, such as time passing or a delivery made twice.
+ */
+export type Sent = Confirm.Sent;
+
+/**
+ * Send the real model a sequence the engine reports: see `Options.real`.
+ *
+ * @internal
+ */
+export const send = Confirm.send;
 
 /** One rule of the model, and how far it is known to hold. */
 export interface Rule {
@@ -915,6 +951,13 @@ export interface Rule {
   readonly trace: ReadonlyArray<string>;
   /** Why it is not proved, where it stands `checked`: see `Native.Rule.unproved`. */
   readonly unproved?: string;
+  /**
+   * With `Options.real`, how `trace` ended on the real model: `confirmed`
+   * where the code does what the engine says, `differs` where it does not,
+   * and `not sent` where the sequence has a step a run in memory is not
+   * driven to. `why` says which.
+   */
+  readonly real?: { readonly outcome: "confirmed" | "differs" | "not sent"; readonly why?: string };
 }
 
 export interface Report {
@@ -954,7 +997,7 @@ export const report = (
   // The call stack is read here, while the test that calls is still on it.
   const from = callers(new Error("caller").stack, OWN);
   return Effect.gen(function* () {
-    const { apis, require, lock, source: given, ...engine } = options;
+    const { apis, require, lock, real, source: given, ...engine } = options;
     const source = given ?? (yield* locate(model.modelName, "Model", from));
     const {
       rules: found,
@@ -970,13 +1013,46 @@ export const report = (
       source,
       apis,
     }).pipe(Effect.mapError((error) => new VerifyError({ message: error.reason })));
-    const rules = found.map((rule): Rule => ({
-      name: nativeName(model.modelName, rule),
-      kind: rule.kind,
-      standing: rule.standing,
-      trace: rule.trace ?? [],
-      ...(rule.unproved === undefined ? {} : { unproved: rule.unproved }),
-    }));
+    // The one request context a step is sent as, where the model reads one.
+    const contexts = (options.contexts ?? []).map((one) => (Array.isArray(one) ? one[0] : one));
+    const sent = Effect.fn(function* (rule: Native.Rule) {
+      if (real === undefined || (rule.standing !== "broken" && rule.standing !== "reached"))
+        return undefined;
+      const wanted = rule.standing === "broken" ? "Broken" : "Reached";
+      const run = (apart: boolean) =>
+        Confirm.send(model, rule, rule.trace ?? [], {
+          layer: real.layer,
+          context: contexts.length === 1 ? contexts[0] : undefined,
+          apart,
+        });
+      // A reaction is run whole, and then with each command it sends a turn of its own:
+      // the engine does either, by whether something can land between.
+      const whole = yield* run(false);
+      const ended = whole._tag === wanted || whole._tag === "NotSent" ? whole : yield* run(true);
+      return ended._tag === wanted
+        ? ({ outcome: "confirmed" } as const)
+        : ended._tag === "NotSent"
+          ? ({ outcome: "not sent", why: ended.why } as const)
+          : ({
+              outcome: "differs",
+              why:
+                rule.standing === "broken"
+                  ? "the real model keeps the rule when it is sent the same, in the one order a run in memory takes what reacts at once"
+                  : "the real model does not reach it when it is sent the same",
+            } as const);
+    });
+    const rules: Array<Rule> = [];
+    for (const rule of found) {
+      const ended = yield* sent(rule);
+      rules.push({
+        name: nativeName(model.modelName, rule),
+        kind: rule.kind,
+        standing: rule.standing,
+        trace: rule.trace ?? [],
+        ...(rule.unproved === undefined ? {} : { unproved: rule.unproved }),
+        ...(ended === undefined ? {} : { real: ended }),
+      });
+    }
     const unlocked =
       lock === undefined
         ? UNLOCKED
@@ -1011,6 +1087,15 @@ export const report = (
         ...(unread ?? []).map((what) => `not run: ${what}`),
         // A proof a search broke: the rule stands broken, and the proof was the engine's fault.
         ...(refuted ?? []),
+        // What the model says can happen has to happen in the code too. A rule the engine
+        // breaks fails the verification as it is, whatever the code does when sent the same.
+        ...rules.flatMap((rule) =>
+          rule.standing === "reached" && rule.real?.outcome === "differs"
+            ? [
+                `${rule.name}: the engine reaches it, and ${rule.real.why}: it is not shown to happen in the code`,
+              ]
+            : [],
+        ),
         ...required(rules, require),
         ...unlocked.reasons,
       ],
@@ -1153,6 +1238,14 @@ const renderModel = (report: Report): string => {
     out.push(`  ${mark} ${rule.name}: ${said}`);
     if (rule.standing === "broken" || rule.standing === "reached")
       out.push(...rule.trace.map((step) => `      ${step}`));
+    if (rule.real !== undefined)
+      out.push(
+        rule.real.outcome === "confirmed"
+          ? "      the real model does the same when it is sent this"
+          : rule.real.outcome === "differs"
+            ? `      ${rule.real.why}`
+            : `      not sent to the real model: ${rule.real.why}`,
+      );
     // A rule searched for and not broken says why no proof was had of it.
     if (rule.standing === "checked" && rule.unproved !== undefined)
       out.push(...rule.unproved.split("\n").map((line) => `      ${line}`));

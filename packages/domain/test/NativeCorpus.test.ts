@@ -188,9 +188,9 @@ it.effect(
               );
             const whole = yield* sent(false);
             const ended =
-              whole._tag === wanted || whole._tag === "NotReplayed" ? whole : yield* sent(true);
+              whole._tag === wanted || whole._tag === "NotSent" ? whole : yield* sent(true);
             replayed.push(
-              `${id} ${rule.name}: ${ended._tag === wanted ? "confirmed" : ended._tag === "NotReplayed" ? `not replayed, ${ended.why}` : `the engine says ${rule.standing} and the real model ${ended._tag} by ${(rule.trace ?? []).map((step) => step.trim()).join(" ; ")}`}`,
+              `${id} ${rule.name}: ${ended._tag === wanted ? "confirmed" : ended._tag === "NotSent" ? `not replayed, ${ended.why}` : `the engine says ${rule.standing} and the real model ${ended._tag} by ${(rule.trace ?? []).map((step) => step.trim()).join(" ; ")}`}`,
             );
           }
           const silent = report.rules
