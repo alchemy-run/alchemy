@@ -5,9 +5,16 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import {
+  type ActorProps,
+  asNewActor,
+  asOldActor,
+  asOldActorDeleting,
+  workspaceFor,
+} from "./internal/Actor.ts";
 import type { Providers } from "./Providers.ts";
 
-export interface UserGroupProps {
+export interface UserGroupProps extends ActorProps {
   /**
    * Display name. If omitted, a unique name is generated from the app, stage
    * and logical ID.
@@ -32,7 +39,10 @@ export interface UserGroupProps {
    * membership alone.
    */
   users?: string[];
-  /** Workspace to create the group in, for org-level (Enterprise Grid) tokens. */
+  /**
+   * Workspace to create the group in. Only an app installed to an Enterprise
+   * org needs one, and only when it is granted to more than one workspace.
+   */
   teamId?: string;
 }
 
@@ -125,7 +135,7 @@ export const UserGroupProvider = () =>
     stables: ["userGroupId", "teamId"],
 
     read: Effect.fn(function* ({ id, olds, output }) {
-      const groups = yield* listGroups(olds?.teamId);
+      const groups = yield* listGroups(yield* workspaceFor(olds?.teamId ?? output?.teamId));
       if (output?.userGroupId !== undefined) {
         const group = groups.find((g) => g.id === output.userGroupId);
         return group === undefined || (group.date_delete ?? 0) > 0 ? undefined : toAttrs(group);
@@ -138,15 +148,16 @@ export const UserGroupProvider = () =>
       return group === undefined || (group.date_delete ?? 0) > 0
         ? undefined
         : Unowned(toAttrs(group));
-    }),
+    }, asOldActor),
 
     reconcile: Effect.fn(function* ({ id, news, output }) {
       const name = yield* createGroupName(id, news.name ?? output?.name);
       const handle = news.handle ?? handleOf(name);
+      const teamId = yield* workspaceFor(news.teamId);
 
       // Observe — there is no get-by-id; the list (disabled included) is the
       // source of truth.
-      const groups = yield* listGroups(news.teamId);
+      const groups = yield* listGroups(teamId);
       let group =
         (output?.userGroupId !== undefined
           ? groups.find((g) => g.id === output.userGroupId)
@@ -159,11 +170,11 @@ export const UserGroupProvider = () =>
           handle,
           description: news.description,
           channels: news.channels,
-          team_id: news.teamId,
+          team_id: teamId,
         }).pipe(
           Effect.map((response) => response.usergroup),
           Effect.catchTag(["NameAlreadyExists", "HandleAlreadyExists"], () =>
-            listGroups(news.teamId).pipe(
+            listGroups(teamId).pipe(
               Effect.map((all) => all.find((g) => g.handle === handle || g.name === name)),
             ),
           ),
@@ -178,7 +189,7 @@ export const UserGroupProvider = () =>
       if ((group.date_delete ?? 0) > 0) {
         group = (yield* Usergroups.enableUsergroup({
           usergroup: group.id,
-          team_id: news.teamId,
+          team_id: teamId,
         })).usergroup;
       }
 
@@ -196,24 +207,25 @@ export const UserGroupProvider = () =>
           handle,
           description: news.description,
           channels,
-          team_id: news.teamId,
+          team_id: teamId,
         })).usergroup;
       }
       if (news.users !== undefined && !sameSet(group.users ?? [], news.users)) {
         group = (yield* Usergroups.updateUser({
           usergroup: group.id,
           users: news.users,
-          team_id: news.teamId,
+          team_id: teamId,
         })).usergroup;
       }
 
-      const fresh = (yield* listGroups(news.teamId)).find((g) => g.id === group.id);
+      const fresh = (yield* listGroups(teamId)).find((g) => g.id === group.id);
       return toAttrs(fresh ?? group);
-    }),
+    }, asNewActor),
 
     delete: Effect.fn(function* ({ output, olds }) {
-      const group = (yield* listGroups(olds?.teamId)).find((g) => g.id === output.userGroupId);
+      const teamId = yield* workspaceFor(olds?.teamId ?? output.teamId);
+      const group = (yield* listGroups(teamId)).find((g) => g.id === output.userGroupId);
       if (group === undefined || (group.date_delete ?? 0) > 0) return;
-      yield* Usergroups.disableUsergroup({ usergroup: output.userGroupId, team_id: olds?.teamId });
-    }),
+      yield* Usergroups.disableUsergroup({ usergroup: output.userGroupId, team_id: teamId });
+    }, asOldActorDeleting),
   });

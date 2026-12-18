@@ -1,6 +1,7 @@
 import { ConfigError } from "@distilled.cloud/core/errors";
 import * as Apps from "@distilled.cloud/slack/apps";
 import * as Auth from "@distilled.cloud/slack/auth";
+import * as Conversations from "@distilled.cloud/slack/conversations";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -8,6 +9,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import {
   Credentials,
   developer,
@@ -358,6 +360,9 @@ const syncInstall = Effect.fn(function* (
             Effect.succeed(tokenConfig(botToken, signedIn.apiBaseUrl)),
           ),
         );
+  if (botToken !== undefined) {
+    yield* awaitTokenAccepted(botToken, signedIn.apiBaseUrl);
+  }
   return {
     botToken,
     userToken: asRedacted(result.api_access_tokens?.user),
@@ -368,6 +373,35 @@ const syncInstall = Effect.fn(function* (
     installedScopes: desired,
   } satisfies Partial<AppAttributes>;
 });
+
+/**
+ * Wait until Slack accepts a token it just issued. For about a second after
+ * an install, `auth.test` and `auth.teams.list` accept the new bot token
+ * while the rest of the Web API still answers `invalid_auth` (seen live), so
+ * a resource created right after the app would fail. The probe is a read the
+ * token may lack the scope for: any answer other than `invalid_auth` means
+ * the token is known.
+ */
+const awaitTokenAccepted = (token: Redacted.Redacted<string>, apiBaseUrl: string) =>
+  Effect.gen(function* () {
+    // An org-wide token must name a workspace, or Slack rejects the call
+    // before it ever checks the token.
+    const team = yield* Auth.listTeams.items({ limit: 1 }).pipe(Stream.runHead);
+    yield* Conversations.listConversations({
+      limit: 1,
+      team_id: team._tag === "Some" ? team.value.id : undefined,
+    }).pipe(
+      Effect.retry({
+        while: (error) => error._tag === "Unauthorized",
+        schedule: Schedule.spaced(Duration.millis(300)),
+        times: 20,
+      }),
+      Effect.catchIf(
+        (error) => error._tag !== "Unauthorized",
+        () => Effect.void,
+      ),
+    );
+  }).pipe(Effect.provideService(Credentials, Effect.succeed(tokenConfig(token, apiBaseUrl))));
 
 const pickInstall = (output: AppAttributes) => ({
   botToken: output.botToken,

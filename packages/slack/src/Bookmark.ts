@@ -3,9 +3,10 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import { type ActorProps, asNewActor, asOldActor, asOldActorDeleting } from "./internal/Actor.ts";
 import type { Providers } from "./Providers.ts";
 
-export interface BookmarkProps {
+export interface BookmarkProps extends ActorProps {
   /** Channel ID the bookmark sits in. Changing it replaces the bookmark. */
   channelId: string;
   /** Text shown on the bookmark. */
@@ -87,7 +88,7 @@ export const BookmarkProvider = () =>
       if (output === undefined) return undefined;
       const bookmark = yield* find(output.channelId, output.bookmarkId);
       return bookmark === undefined ? undefined : toAttrs(bookmark);
-    }),
+    }, asOldActor),
 
     reconcile: Effect.fn(function* ({ news, output }) {
       // Observe — bookmark IDs are server-assigned; the cached one is the
@@ -125,12 +126,12 @@ export const BookmarkProvider = () =>
         return toAttrs(edited.bookmark);
       }
       return toAttrs(observed);
-    }),
+    }, asNewActor),
 
     delete: Effect.fn(function* ({ output }) {
       yield* Bookmarks.removeBookmark({
         channel_id: output.channelId,
         bookmark_id: output.bookmarkId,
       }).pipe(Effect.catchTag(["NotFound", "ChannelNotFound"], () => Effect.void));
-    }),
+    }, asOldActorDeleting),
   });

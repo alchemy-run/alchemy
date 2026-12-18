@@ -139,7 +139,7 @@ test.provider(
       expect(JSON.stringify(result)).toContain("/oauth_config/scopes/bot");
       yield* stack.destroy();
     }),
-  { tags, timeout: 60_000 },
+  { tags, timeout: 180_000 },
 );
 
 test.provider(

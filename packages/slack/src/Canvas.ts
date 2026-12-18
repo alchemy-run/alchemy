@@ -4,9 +4,10 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import { type ActorProps, asNewActor, asOldActor, asOldActorDeleting } from "./internal/Actor.ts";
 import type { Providers } from "./Providers.ts";
 
-export interface CanvasProps {
+export interface CanvasProps extends ActorProps {
   /** Title shown at the top of the canvas. */
   title?: string;
   /**
@@ -58,7 +59,7 @@ export type Canvas = Resource<"Slack.Canvas", CanvasProps, CanvasAttributes, nev
  */
 export const Canvas = Resource<Canvas>("Slack.Canvas");
 
-export interface ChannelCanvasProps {
+export interface ChannelCanvasProps extends ActorProps {
   /** The channel whose canvas this is. Changing it replaces the canvas. */
   channelId: string;
   /** Title shown at the top of the canvas. */
@@ -161,7 +162,7 @@ export const CanvasProvider = () =>
     read: Effect.fn(function* ({ output }) {
       if (output === undefined) return undefined;
       return (yield* exists(output.canvasId)) ? output : undefined;
-    }),
+    }, asOldActor),
     reconcile: Effect.fn(function* ({ news, olds, output }) {
       const present = output !== undefined && (yield* exists(output.canvasId));
       if (!present) {
@@ -179,10 +180,10 @@ export const CanvasProvider = () =>
       }
       yield* syncCanvas(output.canvasId, news, olds);
       return { ...output, title: news.title, markdown: news.markdown };
-    }),
+    }, asNewActor),
     delete: Effect.fn(function* ({ output }) {
       yield* deleteCanvas(output.canvasId);
-    }),
+    }, asOldActorDeleting),
   });
 
 export const ChannelCanvasProvider = () =>
@@ -192,7 +193,7 @@ export const ChannelCanvasProvider = () =>
     read: Effect.fn(function* ({ output }) {
       if (output === undefined) return undefined;
       return (yield* exists(output.canvasId)) ? output : undefined;
-    }),
+    }, asOldActor),
     reconcile: Effect.fn(function* ({ news, olds, output }) {
       const present = output !== undefined && (yield* exists(output.canvasId));
       if (!present) {
@@ -210,8 +211,8 @@ export const ChannelCanvasProvider = () =>
       }
       yield* syncCanvas(output.canvasId, news, olds);
       return { ...output, title: news.title, markdown: news.markdown };
-    }),
+    }, asNewActor),
     delete: Effect.fn(function* ({ output }) {
       yield* deleteCanvas(output.canvasId);
-    }),
+    }, asOldActorDeleting),
   });

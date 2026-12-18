@@ -5,9 +5,10 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import { type ActorProps, asNewActor, asOldActor, asOldActorDeleting } from "./internal/Actor.ts";
 import type { Providers } from "./Providers.ts";
 
-export interface ChannelMemberProps {
+export interface ChannelMemberProps extends ActorProps {
   /** Channel ID. Changing it replaces the membership. */
   channelId: string;
   /** Member user ID (`U…`/`W…`). Changing it replaces the membership. */
@@ -71,7 +72,7 @@ export const ChannelMemberProvider = () =>
     read: Effect.fn(function* ({ output }) {
       if (output === undefined) return undefined;
       return (yield* isMember(output.channelId, output.userId)) ? output : undefined;
-    }),
+    }, asOldActor),
     reconcile: Effect.fn(function* ({ news }) {
       if (!(yield* isMember(news.channelId, news.userId))) {
         yield* Conversations.inviteConversation({
@@ -80,7 +81,7 @@ export const ChannelMemberProvider = () =>
         }).pipe(Effect.catchTag("AlreadyInChannel", () => Effect.void));
       }
       return { channelId: news.channelId, userId: news.userId };
-    }),
+    }, asNewActor),
     delete: Effect.fn(function* ({ output }) {
       yield* Conversations.conversationsKick({
         channel: output.channelId,
@@ -88,5 +89,5 @@ export const ChannelMemberProvider = () =>
       }).pipe(
         Effect.catchTag(["NotInChannel", "ChannelNotFound", "UserNotFound"], () => Effect.void),
       );
-    }),
+    }, asOldActorDeleting),
   });
