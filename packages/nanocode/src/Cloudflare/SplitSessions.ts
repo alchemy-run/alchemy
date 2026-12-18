@@ -9,12 +9,11 @@ import type { SessionEntry, SessionEvent } from "@alchemy.run/ai/Session";
 import { threadStateOf } from "@alchemy.run/ai/ThreadState";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import { sanitizeKey } from "alchemy/RuntimeContext";
-import type * as Config from "effect/Config";
+import * as Config from "effect/Config";
 import { SecureRandom } from "effect/crypto";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Sse from "effect/encoding/Sse";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -22,6 +21,8 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Contracts } from "nanocode-ts";
 import { SplitLog, childSequence } from "../internal/splitLog.ts";
+import { serveSession } from "../internal/splitSocket.ts";
+import { contextWindow } from "../Models.ts";
 
 /** How each turn of a session runs on the Split runner. */
 export interface SplitSessionsOptions<R> {
@@ -45,6 +46,8 @@ export interface SplitSessionsOptions<R> {
    * secret in the client Worker's `env`.
    */
   readonly token?: Config.Config<Redacted.Redacted<string>>;
+  /** Single-account credential, bound at deploy by Agent.sessions. */
+  readonly bindToken?: Redacted.Redacted<string>;
   /** Native turn settings sent with every turn. */
   readonly turn?: {
     readonly claude_orchestration?: Contracts.ClaudeOrchestration;
@@ -83,8 +86,8 @@ const unsupported = (what: string) =>
  * Status reflects the native log. Messages waiting in the runner before admission
  * appear only after Nanocode logs them. Deletion requires `deleteSessions`.
  * `steer` delivers to a running turn, or starts one when none accepts steering.
- * Every other method fails with a
- * `HarnessError`, and `serve` answers `501`. The runner's own options
+ * `serve` bridges the session stream to an AI.SessionClient socket on the calling Worker.
+ * The runner's own options
  * define tools, egress and workspace. Use a process tag without an acting identity.
  *
  * Use `HarnessLive` with `DurableObjectSessions` for the complete harness.
@@ -122,16 +125,24 @@ export const SplitSessions = <Service, Name extends string, R>(
     process,
     Effect.gen(function* () {
       const binding = sanitizeKey(`${process.processName}NanocodeRunner`);
+      const secret = binding + "Token";
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const worker = yield* Worker;
         const runner = yield* options.runner;
         yield* worker.bind`${binding}`({
-          bindings: [{ type: "service", name: binding, service: runner.workerName }],
+          bindings: [
+            { type: "service", name: binding, service: runner.workerName },
+            ...(options.bindToken
+              ? [{ type: "secret_text" as const, name: secret, text: options.bindToken }]
+              : []),
+          ],
         });
       }
       const env = yield* WorkerEnvironment;
       const token =
-        globalThis.__ALCHEMY_RUNTIME__ && options.token ? yield* options.token : undefined;
+        globalThis.__ALCHEMY_RUNTIME__ && (options.token || options.bindToken)
+          ? yield* options.token ?? Config.Redacted(secret)
+          : undefined;
       const timeout = options.timeout ?? "5 minutes";
       const turn = {
         provider: options.provider,
@@ -249,7 +260,7 @@ export const SplitSessions = <Service, Name extends string, R>(
 
       const snapshot = (key: string) =>
         Effect.gen(function* () {
-          const log = new SplitLog();
+          const log = new SplitLog(contextWindow(options.provider, options.model));
           const entries: SessionEntry[] = [];
           yield* replay(key, log).pipe(
             Stream.runForEach((update) =>
@@ -444,9 +455,14 @@ export const SplitSessions = <Service, Name extends string, R>(
                   first = false;
                   return live;
                 });
+                // A turn admitted before the runner observes the subscription can
+                // finish without publishing to the live hub. Read only new log rows.
+                const catchUp = Stream.fromEffectRepeat(Effect.sleep("2 seconds")).pipe(
+                  Stream.flatMap(() => replay(key, log)),
+                );
                 return Stream.concat(
                   Stream.fromArray(initial),
-                  updates.pipe(
+                  Stream.merge(updates, catchUp).pipe(
                     Stream.filter((update) => update.type !== "item" || update.seq > after),
                     Stream.retry(
                       Schedule.recurs(4).pipe(
@@ -457,13 +473,7 @@ export const SplitSessions = <Service, Name extends string, R>(
                 );
               }),
             ),
-          serve: () =>
-            Effect.succeed(
-              HttpServerResponse.text(
-                `Nanocode SplitSessions does not serve AI session sockets. Connect to the runner's /sessions/${encodeURIComponent(process.processName + "/" + key)}/socket instead.`,
-                { status: 501 },
-              ),
-            ),
+          serve: (request, options) => serveSession(session(key), request, options),
         };
       };
 

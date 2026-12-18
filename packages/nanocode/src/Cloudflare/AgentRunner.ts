@@ -21,6 +21,7 @@ type Env = App.Env &
     API_KEY?: string;
     AI?: Parameters<typeof Gateway.create>[0];
     GATEWAY_TOKEN?: string;
+    GATEWAY_ID?: string;
     EGRESS?: App.PrivateBinding;
     TOOLS?: App.PrivateBinding;
     SANDBOX?: Service;
@@ -30,8 +31,8 @@ const children = typeof settings.subagents === "object" ? settings.subagents : u
 
 function egress(bindings: Env): App.PrivateBinding {
   if (bindings.EGRESS) return bindings.EGRESS;
-  if (settings.gateway && bindings.AI)
-    return Gateway.create(bindings.AI, { id: settings.gateway, token: bindings.GATEWAY_TOKEN });
+  if (bindings.GATEWAY_ID && bindings.AI)
+    return Gateway.create(bindings.AI, { id: bindings.GATEWAY_ID, token: bindings.GATEWAY_TOKEN });
   const wire = Contracts.wireProvider(settings.provider, settings.model);
   return Forward.create({
     async fetch(request) {
@@ -81,6 +82,8 @@ const runner: Runner = Split.create<Env>({
   onTurnComplete: (env as Env).TURN_EVENTS ? onTurnComplete : undefined,
   workspace: settings.workspace
     ? {
+        cwd: settings.workspace.cwd,
+        maxFileBytes: settings.workspace.maxFileBytes,
         sandbox: (bindings) => bindings.SANDBOX,
         blobs: (authority, bindings) => blobs(authority.account_id, bindings),
         externalThresholdBytes: (env as Env).BLOB_THRESHOLD
@@ -100,7 +103,10 @@ const runner: Runner = Split.create<Env>({
   limits({ provider, model }) {
     if (provider !== settings.provider || model !== settings.model)
       throw new Error("Model unavailable on this runner");
-    return { max_tokens: settings.maxTokens ?? (settings.region ? 8192 : undefined) };
+    return {
+      auto_compact_window_tokens: settings.autoCompactWindowTokens,
+      max_tokens: settings.maxTokens ?? (settings.region ? 8192 : undefined),
+    };
   },
 });
 

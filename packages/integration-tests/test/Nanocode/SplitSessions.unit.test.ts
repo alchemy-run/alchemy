@@ -77,6 +77,37 @@ const sse = (body: string) =>
   new Response(body, { headers: { "content-type": "text/event-stream" } });
 
 describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.effect("status reports the last call's usage, failures and cancellation", () => {
+    let terminal = logged(190, "run.failed", { error: "model offline" });
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      expect(yield* session.status).toMatchObject({
+        status: "idle",
+        stopReason: "error",
+        error: "model offline",
+        usage: { size: 1000000, used: 13 },
+      });
+      terminal = logged(190, "run.completed", { status: "cancelled", error: "stopped" });
+      const state = yield* session.status;
+      expect(state.stopReason).toBe("cancelled");
+      expect(state.error).toBeUndefined();
+    }).pipe(
+      Effect.provide(
+        client(async () =>
+          Response.json({
+            events: [
+              ...running,
+              logged(160, "model.call.completed", {
+                usage: { input_tokens: 10, output_tokens: 3 },
+              }),
+              terminal,
+            ],
+            has_more: false,
+          }),
+        ),
+      ),
+    );
+  });
   test.live("resumes from the native cursor and publishes each transcript item once", () => {
     const cursors: string[] = [];
     return Effect.gen(function* () {

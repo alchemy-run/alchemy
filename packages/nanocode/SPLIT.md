@@ -14,16 +14,19 @@ the cross-script `SESSIONS` namespace.
 ## Deploy a single-account agent
 
 ```ts
+import { Models } from "@alchemy.run/nanocode/Models";
 import { Agent } from "@alchemy.run/nanocode/Cloudflare";
 import * as Config from "effect/Config";
 
-const { runner, objects, sandbox } = yield* Agent("Agent", {
+const assistant = Agent("Agent", {
   token: yield* Config.Redacted("ACCESS_TOKEN"),
-  provider: "claude",
-  model: "claude-haiku-5-5",
+  model: Models.claude["claude-haiku-5-5"],
+  thinking: "low",
+  autoCompactWindowTokens: 200000,
   workspace: true,
   deleteSessions: true,
 });
+const { runner, objects, sandbox } = yield* assistant;
 ```
 
 The runner is private by default. Every bearer of the token can operate all
@@ -40,7 +43,9 @@ check the grant again before forwarding new events. Keep the authority
 available for the lifetime of those connections.
 
 The default route reads the provider key from Effect Config. Set `egress` to
-choose another route.
+choose another route. If the stack declares a Cloudflare AI Gateway, pass
+`gateway: myGateway` directly to `Agent` to bind its ID and account. Use
+`egress` for an external gateway or a custom route.
 
 - `{ type: "bedrock", region: "us-east-1" }` uses a Bedrock API key for Claude.
 - `{ type: "gateway", id: "my-gateway" }` binds Workers AI and uses the SDK's
@@ -50,7 +55,29 @@ choose another route.
   Worker that implements the SDK's private binding protocol.
 
 With `workspace: true`, a third private Worker runs the SDK shell and file
-workspace. Network access from the sandbox and Code Mode is disabled.
+workspace. Set `workspace.cwd`, `workspace.limits`, `workspace.maxFileBytes`
+and `workspace.pythonCpuMs` to configure the shell. The split sandbox accepts
+uploads through the file API. The SDK requires a local workspace for mounts
+and seeded files. Network access from the sandbox and Code Mode is disabled.
+
+To run Alchemy tools, export a private Worker from its own module.
+
+```ts
+import { ToolWorker } from "@alchemy.run/nanocode/Cloudflare/ToolWorker";
+
+export default ToolWorker(
+  "IssueTools",
+  { main: import.meta.url, tools: [SearchIssues] },
+  SearchIssuesLive,
+);
+```
+
+Import the default export and pass it as `tools` to `Agent`. Provide the
+tools' handlers and middleware in the layer. Call `yield* currentToolCall`
+in a handler or middleware to read the runner's authority, grant and call ID.
+Use the in-process harness for tools that require `AI.ThreadState` or
+`AI.Sandbox`. For a custom recovery endpoint, use the lower-level binding.
+
 `tools: { worker, definitions }` sends each tool call as JSON to `POST /call`
 on the supplied Worker. Return a JSON result and deduplicate writes using
 the session and call IDs. Set `tools.recover` to send uncertain calls to
@@ -71,7 +98,8 @@ the default deployment. Set `workerLoader: true` to isolate JavaScript cells
 in dynamic Workers.
 
 Set `subagents: { durable: true, concurrency: 2, budgets: true }` to enable
-native subagents on Claude or Codex.
+native subagents on Claude or Codex. Use `yield* Nanocode.subagents(client).agents`
+to list them and `yield* Nanocode.subagents(client).interrupt(id)` to interrupt one.
 The runner accepts only its configured provider and model.
 
 ## Declare the Workers
@@ -171,7 +199,12 @@ through the runner options.
 
 ## Use the same native session from an Alchemy process
 
-For a process that uses the runner's models and tools, provide `SplitSessions`
+When using `Agent`, provide `assistant.sessions(Notebook)` on the calling
+Worker. It binds the runner and single-account token and uses the agent's
+model, reasoning level and deletion policy. An authority-backed agent
+requires a caller credential in `{ token: Config.Redacted("CALLER_TOKEN") }`.
+
+For a custom runner, provide `SplitSessions`
 on the API Worker. Bind `ACCESS_TOKEN` in that Worker's `env` as a secret.
 The API Worker and the session Worker both run without WebAssembly.
 
@@ -203,8 +236,11 @@ Enable `deleteSessions` on both the adapter and the agent to support deletion.
 The process cursor counts transcript items. The native stream cursor counts
 log events. Keep them separate when reconnecting. Status shows only inputs
 already in the native log. The runner has no atomic queue-only cancellation,
-so `withdraw` is unavailable. Use the private process host below for `state`
-or Alchemy sockets. The native adapter answers `serve` with HTTP 501.
+so `withdraw` is unavailable. Use the private process host below for `state`.
+After authorizing the caller, return `yield* session.serve(request, {
+allow: ["send"], origins: ["https://example.com"] })` from the API Worker
+to connect `AI.SessionClient`. Omitting `allow` makes the socket read-only.
+An open socket keeps its calling Worker active.
 
 ## Connect a native client
 

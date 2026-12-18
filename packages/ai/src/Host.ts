@@ -35,6 +35,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import {
   declared,
+  performSessionRequest,
   HostedTypeId,
   type DeclaredProcess,
   type Hosted,
@@ -500,33 +501,6 @@ const socketsOf = (instance: Instance) =>
     // An instance that wakes with sockets open follows their sessions again.
     for (const { socket, kept } of yield* sockets) yield* follow(socket, kept);
 
-    /** Carry out what a front end asked, if its socket may. */
-    const perform = (kept: SessionSocket, request: SessionRequest) =>
-      Effect.gen(function* () {
-        if (!kept.allow.includes(request.type)) {
-          return `This socket may not ${request.type}.`;
-        }
-        const session = instance.session(kept.key);
-        const options =
-          "requestId" in request && request.requestId !== undefined
-            ? { requestId: request.requestId }
-            : undefined;
-        const done =
-          request.type === "send"
-            ? session.send(request.text, options)
-            : request.type === "steer"
-              ? session.steer(request.text, options)
-              : request.type === "withdraw"
-                ? session.withdraw(request.queued)
-                : session.interrupt;
-        return yield* done.pipe(
-          Effect.as(undefined),
-          Effect.catch((error) =>
-            Effect.succeed(error._tag === "NotStarted" ? "Not started" : error.message),
-          ),
-        );
-      });
-
     const fetch = Effect.gen(function* () {
       const request = yield* HttpServerRequest;
       const header = request.headers[ATTACHMENT_HEADER];
@@ -561,7 +535,10 @@ const socketsOf = (instance: Instance) =>
           if (kept === null || typeof message !== "string") return;
           const request = decodeRequest(message);
           if (Option.isNone(request)) return;
-          const error = yield* awake(kept.key, perform(kept, request.value));
+          const error = yield* awake(
+            kept.key,
+            performSessionRequest(instance.session(kept.key), kept.allow, request.value),
+          );
           yield* socket.send(
             frame({
               type: "reply",

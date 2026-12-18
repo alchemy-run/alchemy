@@ -1,3 +1,4 @@
+import * as SessionClient from "@alchemy.run/ai/SessionClient";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Split } from "@alchemy.run/nanocode/Cloudflare";
 import { expect } from "@alchemy.run/test";
@@ -8,8 +9,9 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Socket from "effect/socket/Socket";
+import * as Stream from "effect/Stream";
 import { requestWorker, waitUntilStable } from "../Cloudflare/Utils/WorkerRequest.ts";
-import SplitProcess, { token } from "./fixtures/SplitProcess.ts";
+import SplitProcess, { token, assistant } from "./fixtures/SplitProcess.ts";
 
 const providers = Cloudflare.providers();
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers });
@@ -22,6 +24,11 @@ const stack = Alchemy.Stack(
       env: { TOKEN: token },
       workersDev: true,
     });
+    yield* Cloudflare.Worker("Model", {
+      main: new URL("./fixtures/ModelWorker.ts", import.meta.url).href,
+      workersDev: false,
+    });
+    yield* assistant;
     const client = yield* SplitProcess;
     return { url: runner.url.as<string>(), client: client.url.as<string>() };
   }),
@@ -129,7 +136,7 @@ test(
     expect(yield* control.json).toMatchObject({
       state: { status: "working", queued: [] },
       outcome: "Failure",
-      item: { value: { type: "item", seq: 1, item: { text: "hold-for-interrupt" } } },
+      item: { type: "item", seq: 1, item: { text: "hold-for-interrupt" } },
     });
     const report = HttpClientRequest.bearerToken(
       HttpClientRequest.get(url + "/sessions/SplitNotes%2Fcontrol/turns/stop-me"),
@@ -146,4 +153,28 @@ test(
     expect(result).toMatchObject({ status: "cancelled" });
   }),
   { timeout: 40000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
+  "AI.SessionClient can send, follow and resume a split session with read-only permissions",
+  Effect.gen(function* () {
+    const { client } = yield* deployed;
+    const chat = yield* SessionClient.connect(new URL("/socket", client).href);
+    yield* chat.send("Socket", { requestId: "socket-first" });
+    const finished = yield* chat.events.pipe(
+      Stream.filter((e) => e.type === "status" && e.stopReason === "end_turn"),
+      Stream.runHead,
+    );
+    expect(finished).toMatchObject({ value: { status: "idle", usage: { size: 1000000 } } });
+    const reader = yield* SessionClient.connect(new URL("/watch", client).href, { tail: 1 });
+    const latest = yield* reader.events.pipe(
+      Stream.filter((e) => e.type === "item"),
+      Stream.runHead,
+    );
+    expect(latest).toMatchObject({ value: { seq: 2, item: { text: "split-ok" } } });
+    expect(yield* Effect.flip(reader.send("refused"))).toMatchObject({
+      _tag: "SessionRequestFailed",
+    });
+  }).pipe(Effect.scoped),
+  { timeout: 30000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );

@@ -1,16 +1,19 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareApiLive } from "@alchemy.run/cloudflare/Providers";
-import { Remote } from "@alchemy.run/nanocode";
+import { Remote, Models, subagents } from "@alchemy.run/nanocode";
 import { create, socket, type SocketFrame } from "@alchemy.run/nanocode/Client";
 import { Agent } from "@alchemy.run/nanocode/Cloudflare";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as r2 from "@distilled.cloud/cloudflare/r2";
+import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
 import { requestWorker, waitUntilStable } from "../Cloudflare/Utils/WorkerRequest.ts";
+import Tools from "./fixtures/AgentTools.ts";
+
 const token = Redacted.make(crypto.randomUUID());
 
 const providers = Cloudflare.providers();
@@ -32,29 +35,32 @@ const stack = Alchemy.Stack(
     const { runner } = yield* Agent("Assistant", {
       authority,
       mcp: { catalog: authority },
-      tools: {
-        worker: authority,
-        recover: true,
-        definitions: [
-          {
-            name: "confirm",
-            description: "Confirm a lookup",
-            parameters: { type: "object", properties: {} },
-            effect: "external",
-          },
-        ],
-      },
+      tools: Tools,
       turnEvents: authority,
-      provider: "claude",
-      model: "claude-haiku-5-5",
-      workspace: { bucket, externalThresholdBytes: 1 },
+      model: Models.claude["claude-haiku-5-5"],
+      autoCompactWindowTokens: 200000,
+      workspace: {
+        bucket,
+        externalThresholdBytes: 1,
+        limits: { maxCommands: 100 },
+        maxFileBytes: 65536,
+      },
       workerLoader: true,
       subagents: { durable: true, concurrency: 2, budgets: true },
       workersDev: true,
       deleteSessions: true,
       egress: { type: "service", worker },
     });
+    const gatewayAgent = yield* Agent("GatewayAgent", {
+      token,
+      provider: "codex",
+      model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      gateway: Cloudflare.AI.Gateway("Gateway"),
+    });
+    const gateway = yield* Cloudflare.AI.Gateway.ref("Gateway");
     return {
+      gatewayId: gateway.gatewayId,
+      gatewayRunner: gatewayAgent.runner.workerName,
       url: runner.url.as<string>(),
       accountId: bucket.accountId,
       bucketName: bucket.bucketName,
@@ -63,6 +69,26 @@ const stack = Alchemy.Stack(
 );
 const deployed = beforeAll(Effect.andThen(destroy(stack), deploy(stack)), { timeout: 120_000 });
 afterAll(destroy(stack));
+
+test(
+  "a gateway declaration supplies the runner's gateway ID and account",
+  Effect.gen(function* () {
+    const { gatewayId, gatewayRunner, accountId } = yield* deployed;
+    const { bindings } = yield* workers
+      .getLegacyScriptAndVersionSettings({ accountId, scriptName: gatewayRunner })
+      .pipe(Effect.provide(CloudflareApiLive()));
+    expect(bindings?.find((b) => b.name === "GATEWAY_ID")).toMatchObject({
+      type: "plain_text",
+      text: gatewayId,
+    });
+    expect(bindings?.find((b) => b.name === "WORKERS_AI_ACCOUNT_ID")).toMatchObject({
+      type: "plain_text",
+      text: accountId,
+    });
+    expect(bindings?.find((b) => b.name === "AI")).toMatchObject({ type: "ai" });
+  }),
+  { timeout: 30000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
 
 test(
   "native agent authenticates sockets and deletes only authorized sessions",
@@ -139,8 +165,8 @@ test(
       const file = await transport.files!.upload(new Blob(["attachment"]), "note.txt");
       expect(await (await transport.files!.read(file.path)).text()).toBe("attachment");
       expect(await transport.hands()).toEqual([]);
-      expect(Array.isArray(await transport.subagents!.agents())).toBe(true);
     });
+    expect(Array.isArray(yield* subagents(transport).agents)).toBe(true);
     const attach = (hand: { url: string; token: string }) =>
       Effect.callback<string | number>((resume) => {
         const client = new WebSocket(hand.url, Remote.wireProtocols(hand.token));

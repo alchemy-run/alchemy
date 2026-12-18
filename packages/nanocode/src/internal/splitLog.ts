@@ -6,11 +6,15 @@ import type {
 } from "@alchemy.run/ai/Session";
 import type { Contracts } from "nanocode-ts";
 import { agentEvent, itemOf, progress } from "./history.ts";
+import { modelCall } from "./telemetry.ts";
 
 // The pinned runner appends child logs in a separate sequence space.
 export const childSequence = 4_398_046_511_104;
 
 export class SplitLog {
+  constructor(private readonly contextWindow = 128_000) {}
+  private outcome: Pick<SessionState, "stopReason" | "error"> = {};
+  private usage?: SessionState["usage"];
   cursor = 0;
   active?: string;
   private ordinal = 0;
@@ -20,6 +24,8 @@ export class SplitLog {
 
   state(): SessionState {
     return {
+      ...this.outcome,
+      ...(this.usage ? { usage: this.usage } : {}),
       status: this.active || this.pending.size ? "working" : "idle",
       queued: [...this.pending.values()],
       ...(this.active ? { live: this.live } : {}),
@@ -27,8 +33,8 @@ export class SplitLog {
   }
 
   status(): SessionEvent {
-    const { status, queued } = this.state();
-    return { type: "status", status, queued };
+    const { live: _, ...state } = this.state();
+    return { type: "status", ...state };
   }
 
   draft(): SessionEvent {
@@ -52,15 +58,31 @@ export class SplitLog {
         updates.push(this.status());
       }
       if (id && agent?.type === "run.started") {
+        this.outcome = {};
         this.active = id;
         this.pending.delete(id);
         updates.push(this.status());
       }
+      const call = modelCall(event);
+      if (call && call.inputTokens + call.outputTokens > 0) {
+        this.usage = { used: call.inputTokens + call.outputTokens, size: this.contextWindow };
+      }
       const item = itemOf(event, this.steers);
       if (item) updates.push({ type: "item", item, seq: ++this.ordinal });
-      if (id && agent?.type === "run.completed") {
+      if (id && (agent?.type === "run.completed" || agent?.type === "run.failed")) {
         this.pending.delete(id);
         if (this.active === id) {
+          const status = agent.payload.status;
+          const detail = agent.payload.error ?? status ?? "failed";
+          this.outcome =
+            status === "cancelled"
+              ? { stopReason: "cancelled" }
+              : agent.type === "run.failed" || status === "failed" || agent.payload.error != null
+                ? {
+                    stopReason: "error",
+                    error: typeof detail === "string" ? detail : JSON.stringify(detail),
+                  }
+                : { stopReason: "end_turn" };
           this.active = undefined;
           this.live = { text: "", tools: [] };
           updates.push(this.draft());

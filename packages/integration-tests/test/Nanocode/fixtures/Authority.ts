@@ -43,12 +43,6 @@ export default {
             : { content: [{ type: "text", text: "found-record" }] };
       return Response.json({ jsonrpc: "2.0", id, result });
     }
-    if (path === "/call") {
-      const { name, grant } = (await request.json()) as { name: string; grant: string };
-      return Response.json(
-        name === "confirm" && grant === "writer" ? "confirmed-record" : "denied",
-      );
-    }
     const { token, grant } = (await request.json()) as { token?: string; grant?: string };
     if (new URL(request.url).pathname === "/active")
       return new Response(null, { status: grant === "revoked" ? 403 : 204 });
