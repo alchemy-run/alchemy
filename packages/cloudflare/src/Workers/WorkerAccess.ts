@@ -3,7 +3,6 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type { Application, ApplicationProps } from "../Access/Application.ts";
-import type { Providers } from "../Providers.ts";
 
 /**
  * Protect this Worker with Cloudflare Access (`access` prop). Two forms:
@@ -29,7 +28,7 @@ export type WorkerAccessConfig =
   | Application
   // The module-scope declaration (`const App = Access.Application(...)`),
   // yielded when the Worker is.
-  | Effect.Effect<Application, never, Providers>
+  | Effect.Effect<Application, never, any>
   | WorkerAccessApplication;
 
 /**

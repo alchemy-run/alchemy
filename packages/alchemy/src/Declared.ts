@@ -25,7 +25,7 @@ type Leaf =
  * provider package's own services, which the declaration needs.
  */
 export type Declared<T, Providers> = T extends Leaf
-  ? T
+  ? T | Effect.Effect<T, never, Providers>
   : T extends Output.Output<any>
     ? T
     : T extends ReadonlyArray<infer U>
