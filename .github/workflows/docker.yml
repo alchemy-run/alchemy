@@ -72,9 +72,9 @@ jobs:
           # pointing DOCKER_CONFIG at a scratch directory, which only works
           # for a plugin installed per user.
           mkdir -p ~/.docker/cli-plugins
-          for dir in /usr/libexec/docker/cli-plugins /usr/local/lib/docker/cli-plugins /usr/lib/docker/cli-plugins /usr/local/libexec/docker/cli-plugins; do
-            if [ -e "$dir/docker-buildx" ]; then sudo mv "$dir/docker-buildx" ~/.docker/cli-plugins/docker-buildx; fi
-          done
+          sudo mv /usr/libexec/docker/cli-plugins/docker-buildx ~/.docker/cli-plugins/docker-buildx
+          # The image's own older Buildx would otherwise still be found.
+          sudo rm -f /usr/local/lib/docker/cli-plugins/docker-buildx /usr/lib/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
           sudo chown -R "$USER" ~/.docker
           docker version
           docker buildx version
