@@ -3,8 +3,11 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as regions from "@distilled.cloud/daytona/v2/regions";
 import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import RegionRunnersHost, { RunnersRegion } from "./fixtures/region/host.ts";
 
 const { test } = Test.make({ providers: Daytona.providers() });
 const cp = Daytona.withControlPlaneAuth("Daytona.Region.test");
@@ -156,6 +159,31 @@ test.provider.skipIf(!byocRegions)(
       yield* stack.destroy();
     }),
   { tags: ["provider:daytona", "live"], timeout: 120_000 },
+);
+
+test.provider.skipIf(!byocRegions)(
+  "a deployed host lists a private region's runners through ManageRegionRunners",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { host, region } = yield* stack.deploy(
+        Effect.gen(function* () {
+          const region = yield* RunnersRegion;
+          const host = yield* RegionRunnersHost;
+          return { host, region };
+        }),
+      );
+      const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+      const body = (yield* client.get(`${host.url}/runners`).pipe(
+        Effect.flatMap((r) => r.json),
+        Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 15 }),
+      )) as { regionId: string; runners: string[] };
+      expect(body.regionId).toBe(region.regionId);
+      // A fresh private region has no runners enrolled yet.
+      expect(body.runners).toEqual([]);
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:daytona", "live"], timeout: 240_000 },
 );
 
 test.provider.skipIf(byocRegions)(
