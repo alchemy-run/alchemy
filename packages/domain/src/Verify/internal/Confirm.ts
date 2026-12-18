@@ -25,7 +25,10 @@ interface AModel {
   readonly modelName: string;
   readonly aggregates: ReadonlyArray<AnAggregate>;
   readonly commands: ReadonlyArray<ACommand>;
-  readonly views: ReadonlyArray<unknown>;
+  readonly views: ReadonlyArray<{
+    readonly viewName: string;
+    readonly definition: { readonly state?: Schema.Top };
+  }>;
   readonly invariants: Rules;
   readonly sometimes: Rules;
 }
@@ -42,9 +45,48 @@ const revived = (value: unknown): unknown => {
 };
 
 /**
- * What a model's rule is given, of a real run: every instance, by aggregate. A view's keys
- * and what a projection was given are the platform's to build, and a run here does not
- * hand them: a rule that reads one is told it read `missed`, and is not judged.
+ * Every key of a model's views that holds a state, by view, as the platform holds it now
+ * and read back through the view's schema. It is added to what a model's rule is given.
+ *
+ * A platform does not list a view's keys. They are found by building every view again
+ * from the events the instances hold, which reaches every key an event was ever sent to;
+ * what each holds is then read from the view itself, since a view built again takes its
+ * instances one after another and the platform took their events as they came.
+ */
+const viewed = Effect.fn(function* (
+  model: AModel,
+  probed: Parameters<Parameters<typeof probe>[0]>[0],
+  world: Record<string, Array<unknown>>,
+) {
+  if (model.views.length === 0) return;
+  // Of the instances that have recorded by now, not of those there when the run began.
+  const built = yield* Histories.rebuilt(model as never, {
+    ...probed,
+    instances: probed.committed(),
+  });
+  for (const view of model.views) {
+    world[view.viewName] = [];
+    const state = view.definition.state;
+    const store = probed.internals.views.get(view.viewName);
+    if (state === undefined || store === undefined) continue;
+    const read = Schema.decodeUnknownEffect(Schema.toCodecJson(state as never) as never) as (
+      held: unknown,
+    ) => Effect.Effect<unknown, unknown>;
+    for (const key of built.keys()) {
+      if (!key.startsWith(`${view.viewName}/`)) continue;
+      const id = key.slice(view.viewName.length + 1);
+      const held = (yield* store.read(id)).state;
+      if (held === null || held === undefined) continue;
+      const decoded = yield* Effect.exit(read(held));
+      if (decoded._tag === "Success") world[view.viewName]!.push({ id, state: decoded.value });
+    }
+  }
+});
+
+/**
+ * What a model's rule is given, of a real run: every instance, by aggregate, and every key
+ * of its views. What a projection was given is the platform's to keep, and a run here does
+ * not hand it: a rule that reads one is told it read `missed`, and is not judged.
  */
 const handed = (world: Record<string, Array<unknown>>) => {
   const seen: { missed: string | undefined } = { missed: undefined };
@@ -222,8 +264,9 @@ export const send = (
     return Effect.exit(
       story(
         loose,
-        probe(({ internals, control, committed }) =>
-          Effect.gen(function* () {
+        probe((probed) => {
+          const { internals, control, committed } = probed;
+          return Effect.gen(function* () {
             broke = false;
             reached = false;
             const look = (settled: boolean) =>
@@ -239,10 +282,11 @@ export const send = (
                     broke = true;
                 }
                 if (settled && whole) {
+                  yield* viewed(given, probed, world);
                   const { given: all, seen } = handed(world);
                   const held = whole(all as never);
                   if (seen.missed !== undefined) {
-                    failed = `the rule reads ${seen.missed}, a view or what a projection is given, which a real run does not hand it`;
+                    failed = `the rule reads ${seen.missed}, what a projection is given, which a real run does not hand it`;
                   } else if (rule.kind === "sometimes" ? held : !held) {
                     if (rule.kind === "sometimes") reached = true;
                     else broke = true;
@@ -291,8 +335,8 @@ export const send = (
               }
               yield* look(true);
             }
-          }).pipe(Effect.mapError(String)),
-        ),
+          }).pipe(Effect.mapError(String));
+        }),
       ) as Effect.Effect<void, Error, never>,
     ).pipe(
       Effect.map((exit): Sent => {
@@ -426,8 +470,9 @@ export const walks = (
       const exit = yield* Effect.exit(
         story(
           loose,
-          probe(({ internals, control, committed }) =>
-            Effect.gen(function* () {
+          probe((probed) => {
+            const { internals, control, committed } = probed;
+            return Effect.gen(function* () {
               told.length = 0;
               const call = (name: string, rule: (given: never) => boolean, on: unknown) => {
                 try {
@@ -462,7 +507,8 @@ export const walks = (
                   }
                   // What a model says holds where nothing is left to react.
                   if (!settled) return;
-                  // One that reads a view is not judged: a run does not hand it one.
+                  yield* viewed(given, probed, world);
+                  // One that reads what a projection is given is not judged: a run does not hand it.
                   const whole = (name: string, rule: (given: never) => boolean) => {
                     const { given: all, seen } = handed(world);
                     try {
@@ -539,8 +585,8 @@ export const walks = (
                 if (failures.length < 3)
                   failures.push(`a reaction died: ${String(defect).slice(0, 200)}`);
               }
-            }).pipe(Effect.mapError(String)),
-          ),
+            }).pipe(Effect.mapError(String));
+          }),
         ) as Effect.Effect<void, Error, never>,
       );
       if (

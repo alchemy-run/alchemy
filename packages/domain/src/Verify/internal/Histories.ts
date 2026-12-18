@@ -31,7 +31,7 @@ interface Seen {
  * hold now: what a view added or rebuilt at this point reads. The instances
  * are read one after another, in the order each first committed.
  */
-const rebuilt = Effect.fn(function* (model: Model.Any, probed: Probed) {
+export const rebuilt = Effect.fn(function* (model: Model.Any, probed: Probed) {
   const { kernel } = probed.internals;
   const none = () => Effect.void;
   const aggregates = new Map(

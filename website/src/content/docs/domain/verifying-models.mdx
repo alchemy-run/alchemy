@@ -752,7 +752,9 @@ Put each rewrite and compaction into the real model, 48 runs: 1 did not
       )
 ```
 
-`real: { layer, walks: { count, length, seed }, histories: { count, length, seed, budget } }` changes how many, how long and which. Something the model says can happen that the code doesn't reach when sent the same fails the verification. A sequence with a step a run in memory isn't driven to, such as an event handled twice, isn't sent, and the rule says which step. External systems answer what the engine tried of them. A rule of the model that reads a view isn't judged on a real run, since a run here doesn't hand it one; every other rule is.
+`real: { layer, walks: { count, length, seed }, histories: { count, length, seed, budget } }` changes how many, how long and which. Something the model says can happen that the code doesn't reach when sent the same fails the verification. A sequence with a step a run in memory isn't driven to, such as an event handled twice, isn't sent, and the rule says which step. External systems answer what the engine tried of them. A rule that reads a view is given each key as the platform holds it.
+
+A real run matters most where a policy or a saga reads a view. The engine runs it with the view up to date, and a platform gives a view each event a moment after it is recorded. The report lists that under **Assumed**, by the view and what reads it, and a real run is where a rule that rests on such a read breaks.
 
 ## Run what a search finds on the real model
 

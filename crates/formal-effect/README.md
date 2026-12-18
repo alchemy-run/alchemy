@@ -163,6 +163,7 @@ It says the method is sound. It does not read the engine: that the engine asks t
 - What is sealed under a `Domain.Vault` key: shredding a key is a step that changes nothing the model decides.
 - An instance keeps the events it recorded wherever the code can read them, and `reads.rs` says "everywhere" where it cannot tell: such a model never runs out of new states.
 - A rule that reads a view that folds another view, or a view or projection that sends one event to several keys, is reported as `checked`: it held in every model reached, in as many commands as it was asked to search.
+- A view that is behind. A policy or a saga that reads a view is run with the view holding every event recorded so far. A platform gives a view an event a moment after it is recorded, unless the command asked to wait, so what reacts to one event can read a view that has not had the next. A rule that rests on what was read is one a real run can break and no search here does: the report says, under what is taken for granted, each view a reaction reads and what reads it, and `real` in `Verify.model` runs the real model, where a view is as late as a platform lets it be.
 - Code outside the TypeScript and the parts of Effect it has a model for stops the run that reaches it and is reported as unread, never guessed at.
 
 ## What was weighed and left

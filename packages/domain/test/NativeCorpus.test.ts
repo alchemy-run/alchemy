@@ -34,6 +34,25 @@ const notConfirmed: ReadonlyArray<string> = [
   // award. The engine runs what reacts at the same time in every order, as a platform can;
   // the platform in memory runs them in the one order they are declared in.
   'Tally.Tally AnOpenRoundScoresTwo: the engine says broken and the real model Held by OpenRound {"_tag":"OpenRound","id":"round-1"} ; ↳ Bonus ; ↳ Award',
+  // The other side of `beyond`, below. The engine has both patrons counted before either
+  // is seen to, so both are turned away and no hall that had patrons seated one. The real
+  // model gives the view each event a moment after it is recorded: the first attendant
+  // reads a count that is behind, and seats.
+  'Foyer.Foyer AHallThatHadPatronsSeatedOne: the engine says broken and the real model Held by ComeIn {"_tag":"ComeIn","hall":"turnstile-1","id":"patron-1"} ; ComeIn {"_tag":"ComeIn","hall":"turnstile-1","id":"patron-2"} ; ↳ Attendant ; ↳ Attendant',
+  'Usher.Theatre AHallThatHadGuestsSeatedOne: the engine says broken and the real model Held by Arrive {"_tag":"Arrive","hall":"doors-1","id":"guest-1"} ; Arrive {"_tag":"Arrive","hall":"doors-1","id":"guest-2"} ; ↳ Usher ; ↳ Usher',
+];
+
+/**
+ * What a real run breaks that the engine says is checked, each for a reason that is known
+ * and that the engine itself says under what it takes for granted.
+ */
+const beyond: ReadonlyArray<RegExp> = [
+  // An attendant reads how many came to a hall and seats while it is one or none. The
+  // engine runs it with the view holding every event so far. A platform gives a view an
+  // event a moment after it is recorded, so the attendant can read a count that is behind
+  // and seat a second patron: the real model breaks the rule, and no search here does.
+  /^Foyer\.Foyer NoHallSeatsTwo: the engine says checked, and a real run breaks it by /,
+  /^Usher\.Theatre NoHallSeatsTwo: the engine says checked, and a real run breaks it by /,
 ];
 
 interface Judged {
@@ -229,10 +248,22 @@ it.effect(
           });
         }
       }
+      const wrong = out.flatMap((one) => one.wrong);
       expect(
-        out.flatMap((one) => one.wrong),
+        wrong.filter((one) => !beyond.some((known) => known.test(one))),
         "the engine says one thing and a real run another",
       ).toEqual([]);
+      // Each of those known is still so: one that is no longer so comes off the list.
+      for (const known of beyond)
+        expect(
+          wrong.some((one) => known.test(one)),
+          `${known}`,
+        ).toBe(true);
+      // And the engine says of each what it took for granted, by the view and who reads it.
+      for (const model of ["Foyer.Foyer", "Usher.Theatre"]) {
+        const granted = out.find((one) => one.model === model)?.stands?.["taken for granted"];
+        expect(`${granted}`, model).toMatch(/holds every event recorded when \w+ reads it/);
+      }
       expect(
         out.flatMap((one) => one.silent ?? []),
         "a rule is left checked and does not say why it is not proved",
@@ -252,9 +283,11 @@ it.effect(
       );
       const replayed = out.flatMap((one) => one.replayed);
       expect(
-        replayed.filter((one) => !one.endsWith(": confirmed") && !one.includes(": not replayed, ")),
+        replayed
+          .filter((one) => !one.endsWith(": confirmed") && !one.includes(": not replayed, "))
+          .sort(),
         "the engine reports a sequence the real model does not follow",
-      ).toEqual(notConfirmed);
+      ).toEqual([...notConfirmed].sort());
       expect(replayed.filter((one) => one.endsWith(": confirmed")).length).toBeGreaterThan(40);
       // Most of them are run for real, and their rules called.
       expect(out.filter((one) => !one.notRun).length).toBeGreaterThan(50);

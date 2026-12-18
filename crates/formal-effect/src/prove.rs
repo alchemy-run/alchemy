@@ -9669,6 +9669,40 @@ pub fn any_inexact() -> bool {
 /// The smallest stride every step of an aggregate was last shown to keep to, by their places.
 static GROWS: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
 
+/// Each view a policy or a saga reads, said as what is taken for granted of it.
+///
+/// A reaction that reads a view is run with the view holding every event recorded so far.
+/// A platform does not promise that: a view is given an event a moment after the instance
+/// records it, unless the command asked to wait, so what reacts to one event can read a
+/// view that has not had the next. A rule that leans on what the reaction read is then one
+/// the real model can break and no search here does.
+pub fn read_as_caught_up(model: &Model) -> Vec<String> {
+    let program = &model.program;
+    let names = &program.names;
+    let mut said = Vec::new();
+    for view in &model.views {
+        let mut readers: Vec<&str> = program
+            .module
+            .layers
+            .iter()
+            .filter(|(_, built)| mentions(built, view.name))
+            .map(|(reaction, _)| names.text(*reaction))
+            .collect();
+        readers.sort_unstable();
+        readers.dedup();
+        if readers.is_empty() {
+            continue;
+        }
+        said.push(format!(
+            "{} holds every event recorded when {} {} it: a platform gives a view an event a moment after it is recorded, so one read then may be behind, and a rule that rests on what was read is not held to that",
+            names.text(view.name),
+            readers.join(", "),
+            if readers.len() == 1 { "reads" } else { "read" },
+        ));
+    }
+    said
+}
+
 /// What the proofs had take for granted of whole numbers, where they lean on it: for each
 /// aggregate something is proved of, a writer not shown to keep its whole numbers ones
 /// JavaScript holds exactly, with a state and a command the solver gave.

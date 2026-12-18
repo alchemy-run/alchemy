@@ -367,6 +367,7 @@ fn main() {
         ));
     }
     report.refuted = refuted;
+    assumed.extend(prove::read_as_caught_up(&model));
     report.assumed = assumed;
     if request.proofs {
         report.questions = Some(model::Questions {
