@@ -1217,7 +1217,20 @@ describe.concurrent("Service", () => {
             );
             // A sibling with no secrets of its own must not see the scoped one.
             const sibling = yield* Echo(
-              { app: site, env: { PLAIN_FLAG: "sibling" } },
+              {
+                app: site,
+                env: { PLAIN_FLAG: "sibling" },
+                // The API already uses port 80 and the default binding port.
+                bindingPort: 7781,
+                services: [
+                  {
+                    protocol: "tcp",
+                    internalPort: 3000,
+                    autostop: "off",
+                    ports: [{ port: 8443, handlers: ["tls", "http"] }],
+                  },
+                ],
+              },
               "SiblingApi",
             );
             return { site, ip, api, sibling };

@@ -1501,10 +1501,14 @@ const sameProcesses = (
   const normalize = (processes: FlyMachineConfig["processes"]) =>
     (processes ?? []).map((process) => ({
       ...process,
-      secrets: process.secrets?.map((secret) => ({
-        env_var: secret.env_var,
-        name: secret.name || secret.env_var,
-      })),
+      // Fly drops an empty `secrets` list, as a shared-App Service with no
+      // secrets to list sends it.
+      secrets: process.secrets?.length
+        ? process.secrets.map((secret) => ({
+            env_var: secret.env_var,
+            name: secret.name || secret.env_var,
+          }))
+        : undefined,
     }));
   return deepEqual(normalize(observed), normalize(desired), { stripNullish: true });
 };
