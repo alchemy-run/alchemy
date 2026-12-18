@@ -22,7 +22,7 @@ const asRedactedUrl = (
   value: unknown,
   name: string,
 ): Effect.Effect<Redacted.Redacted<string>, PostgresUrlMissing> => {
-  const plain = typeof value === "string" ? value : (reveal(value) ?? "");
+  const plain = reveal(value);
   const url = typeof plain === "string" ? plain : "";
   return url.length > 0
     ? Effect.succeed(Redacted.make(url))

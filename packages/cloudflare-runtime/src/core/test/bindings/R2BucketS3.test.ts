@@ -366,6 +366,71 @@ layer(localRuntimeLayer)("R2 local S3 endpoint", (it) => {
     }),
   );
 
+  // Digests of CHECKSUM_BODY, base64 as S3 checksum headers carry them.
+  const CHECKSUM_BODY = "hello checksums";
+  const CHECKSUMS = {
+    "x-amz-checksum-crc32": "inmG5Q==",
+    "x-amz-checksum-crc32c": "SwAIFg==",
+    "x-amz-checksum-sha1": "C9jrs0G1l4hSHM5rLD8LLGUOIyk=",
+    "x-amz-checksum-sha256": "ys6wc0ez/b1tabNQLzu54ox4dlqAMlmuFz0FdqyGuoU=",
+  };
+
+  it.effect("validates x-amz-checksum-* headers against the body", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* startS3Worker;
+      const put = (headers: Record<string, string>, body = CHECKSUM_BODY) =>
+        s3(baseUrl, "/bucket/checksums.txt", { method: "PUT", body, headers });
+
+      for (const [header, value] of Object.entries(CHECKSUMS)) {
+        expect((yield* put({ [header]: value })).status, header).toBe(200);
+        const mismatch = yield* put({ [header]: value }, "tampered");
+        expect(mismatch.status, header).toBe(400);
+        expect(yield* text(mismatch), header).toContain("<Code>BadDigest</Code>");
+      }
+
+      yield* expectS3Error(yield* put({ "x-amz-checksum-crc32": "bad" }), 400, "InvalidDigest");
+      // An empty CRC header counts as absent
+      expect((yield* put({ "x-amz-checksum-crc32": "" })).status).toBe(200);
+      // One checksum per request
+      yield* expectS3Error(
+        yield* put({
+          "x-amz-checksum-crc32": CHECKSUMS["x-amz-checksum-crc32"],
+          "x-amz-checksum-sha256": CHECKSUMS["x-amz-checksum-sha256"],
+        }),
+        400,
+        "InvalidRequest",
+      );
+    }),
+  );
+
+  it.effect("verifies CRC checksums on UploadPart and rejects SHA ones", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* startS3Worker;
+      const create = yield* s3(baseUrl, "/bucket/checksum-parts.bin?uploads", { method: "POST" });
+      const uploadId = /<UploadId>(.+)<\/UploadId>/.exec(yield* text(create))![1]!;
+      const part = (headers: Record<string, string>, body = CHECKSUM_BODY) =>
+        s3(
+          baseUrl,
+          `/bucket/checksum-parts.bin?partNumber=1&uploadId=${encodeURIComponent(uploadId)}`,
+          { method: "PUT", body, headers },
+        );
+
+      expect(
+        (yield* part({ "x-amz-checksum-crc32c": CHECKSUMS["x-amz-checksum-crc32c"] })).status,
+      ).toBe(200);
+      yield* expectS3Error(
+        yield* part({ "x-amz-checksum-crc32c": CHECKSUMS["x-amz-checksum-crc32c"] }, "tampered"),
+        400,
+        "BadDigest",
+      );
+      yield* expectS3Error(
+        yield* part({ "x-amz-checksum-sha256": CHECKSUMS["x-amz-checksum-sha256"] }),
+        501,
+        "NotImplemented",
+      );
+    }),
+  );
+
   for (const acceptEncoding of [undefined, "", "identity", "gzip"]) {
     it.effect(`verifies signatures against the original Accept-Encoding: ${acceptEncoding}`, () =>
       Effect.gen(function* () {

@@ -64,10 +64,7 @@ export const Database = <E = never, R = never>(options: {
   /** The user to run queries as. Leave out, with `password`, for a server with no authentication. */
   readonly user?: string;
   /** The user's password. */
-  readonly password?:
-    | string
-    | Redacted.Redacted<string>
-    | Effect.Effect<string | Redacted.Redacted<string>, E, R>;
+  readonly password?: Redacted.Redacted<string> | Effect.Effect<Redacted.Redacted<string>, E, R>;
 }): Layer.Layer<PropertyGraph.Database, E, R> =>
   Layer.effect(
     PropertyGraph.Database,

@@ -484,9 +484,6 @@ const toExecResult = (data: archil.ExecDiskResult): ExecResult => ({
   timing: data.timing,
 });
 
-const unwrapToken = (value: string | Redacted.Redacted<string>) =>
-  typeof value === "string" ? Redacted.make(value) : value;
-
 /** Serverless exec + grep on a disk whose id resolves at run time. */
 export const makeExecDiskClient = (
   diskId: Effect.Effect<string, never, R>,
@@ -547,7 +544,7 @@ export const controlPlaneShare =
           key,
           expiresIn: expiresInSeconds,
         });
-        return unwrapToken(data.url);
+        return data.url;
       }),
     );
 
