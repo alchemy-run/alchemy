@@ -1,5 +1,6 @@
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
+import { toRedacted } from "alchemy/Util/Redaction";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -75,6 +76,3 @@ const liftValue = (
     : Output.isOutput(value)
       ? Output.map(value as Output.Output<string | Redacted.Redacted<string>>, toRedacted)
       : toRedacted(value as string | Redacted.Redacted<string>);
-
-const toRedacted = (value: string | Redacted.Redacted<string>): Redacted.Redacted<string> =>
-  Redacted.isRedacted(value) ? (value as Redacted.Redacted<string>) : Redacted.make(value);
