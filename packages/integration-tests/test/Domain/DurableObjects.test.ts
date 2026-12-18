@@ -1832,6 +1832,51 @@ describe("what a backfill reads and writes", { tags: ["unit"] }, () => {
   );
 
   it.live(
+    "a merge whose write fails part way takes nothing, and takes each row once when it runs again",
+    () => {
+      /** Fails the key's writes of its cursors while it merges, this many times. */
+      const failing = { armed: false, left: 3, failed: 0 };
+      const t = countingSim({
+        failPut: (key) => {
+          if (!failing.armed || failing.left === 0 || !key.startsWith("intake:")) return false;
+          failing.left -= 1;
+          failing.failed += 1;
+          return true;
+        },
+      });
+      const events = 300;
+      return Effect.gen(function* () {
+        yield* Effect.gen(function* () {
+          const counters = yield* Counter;
+          for (let i = 0; i < events; i++) yield* counters.send(new Count({ id: `s${i % 10}` }));
+        }).pipe(Effect.scoped, Effect.provide(t.before));
+        yield* t.sim.evict;
+        failing.armed = true;
+        yield* Effect.gen(function* () {
+          yield* (yield* Counter).send(new Count({ id: "z" }));
+          yield* eventually(() => t.rows().has("bf:done:projection%3AAllCounts"), "60 seconds");
+          yield* eventually(() => t.handled.length >= events + 1, "30 seconds");
+          yield* Effect.sleep("300 millis");
+        }).pipe(Effect.scoped, Effect.provide(t.layer()));
+        expect(failing.failed).toBe(3);
+        // Each event once, and each counter's in order.
+        expect(t.handled.length).toBe(events + 1);
+        expect(new Set(t.handled).size).toBe(events + 1);
+        for (let source = 0; source < 10; source++) {
+          const seqs = t.handled
+            .filter((row) => row.startsWith(`Counter/s${source}#`))
+            .map((row) => Number(row.split("#")[1]));
+          expect(seqs).toEqual(Array.from({ length: events / 10 }, (_, n) => n + 1));
+        }
+        // Nothing left of the merge: its buffer, its held rows and its feeds are gone.
+        expect([...t.rows().keys()].filter((row) => /^bf:[bhsfxp]:/.test(row))).toEqual([]);
+        expect(t.prefixed("intake:")).toEqual(t.prefixed("ckpt:"));
+      });
+    },
+    { timeout: 120_000 },
+  );
+
+  it.live(
     "a view key reads and writes each row of history it merges a few times, not once per step",
     () => {
       const disk: Disk = { objects: new Map() };
