@@ -8796,6 +8796,65 @@ fn example(question: &str, model: &str) -> (Vec<String>, Vec<String>) {
     (state, command)
 }
 
+/// What a search should try, from where the proofs failed. Each proof the solver did not
+/// agree to is asked for a state and a command that would break the rule. The state need
+/// not be one that is reached, and only a search says whether it is: so the numbers of the
+/// example are handed to it. For the command the proof was of: each number of its input,
+/// under the field it was in. And each number of the state, for any field of any command
+/// of the same aggregate that could have put it there.
+///
+/// Each is the command's class, the field where one is meant (any field, where none is),
+/// and the number.
+pub fn tried_by_proofs(model: &Model, solver: &str) -> Vec<(Sym, Option<String>, f64)> {
+    let all = WHY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let open: Vec<(Sym, &str)> = all
+        .iter()
+        .filter_map(|(_, reason)| match reason {
+            Reason::Open {
+                by: Some(by), text, ..
+            } => Some((*by, text.as_str())),
+            _ => None,
+        })
+        .collect();
+    let texts: Vec<&str> = open.iter().map(|(_, text)| *text).collect();
+    let number = |said: &str| {
+        said.rsplit_once(" = ")
+            .and_then(|(_, value)| value.parse::<f64>().ok())
+    };
+    let mut found: Vec<(Sym, Option<String>, f64)> = Vec::new();
+    let mut add = |one: (Sym, Option<String>, f64)| {
+        if !found.contains(&one) {
+            found.push(one);
+        }
+    };
+    for ((by, text), given) in open.iter().zip(examples(solver, &texts)) {
+        let Some(given) = given else { continue };
+        let (state, command) = example(text, &given);
+        for said in &command {
+            if let (Some((field, _)), Some(value)) = (said.split_once(" = "), number(said)) {
+                add((*by, Some(field.to_string()), value));
+            }
+        }
+        // The commands that record on what `by` records on.
+        let beside: Vec<Sym> = model
+            .aggregates
+            .iter()
+            .filter(|aggregate| aggregate.commands.iter().any(|command| command.class == *by))
+            .flat_map(|aggregate| aggregate.commands.iter().map(|command| command.class))
+            .collect();
+        for said in &state {
+            let Some(value) = number(said) else { continue };
+            for class in &beside {
+                add((*class, None, value));
+            }
+        }
+    }
+    found
+}
+
 /// Why each of the model's checks is not proved, where a reason was found: one for each
 /// of `model.checks`, in order. Said of a rule that is left `checked`. Where the solver
 /// did not say a rule is kept, it is asked for a state and a command that would break it:

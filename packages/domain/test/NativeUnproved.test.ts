@@ -11,6 +11,14 @@ import { Stride, Strides, StridesApi } from "./fixtures/Stride.model.ts";
 
 const source = new URL("./fixtures/Stride.model.ts", import.meta.url);
 
+interface Levels {
+  readonly evolve: Record<
+    string,
+    (state: { level: number }, event: { amount: number }) => { level: number }
+  >;
+  readonly invariants: Record<string, (state: { level: number }) => boolean>;
+}
+
 interface Definition {
   readonly evolve: Record<string, (state: { at: number }, event: unknown) => { at: number }>;
   readonly invariants: Record<string, (state: { at: number }) => boolean>;
@@ -258,4 +266,55 @@ it.effect(
       expect([empty?.standing, empty?.unproved]).toEqual(["proved", undefined]);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
+);
+
+it.effect(
+  "a search is given the numbers a failed proof names, and says whether they are reached",
+  () =>
+    Effect.gen(function* () {
+      const bar = yield* Effect.promise(() => import("./fixtures/Brim.model.ts"));
+      const options = {
+        source: new URL("./fixtures/Brim.model.ts", import.meta.url),
+        apis: [bar.BarApi],
+      };
+      // The pour that breaks the glass's rule is no number its code names, so a search
+      // alone never pours it: the rule is false, and stands checked.
+      const alone = yield* Native.check(bar.Bar, { ...options, proofs: false });
+      expect(Object.fromEntries(alone.rules.map((rule) => [rule.name, rule.standing]))).toEqual({
+        "Glass.ThreeGlassesAreNeverFiftySeven": "checked",
+        "Clock.NeverSeven": "checked",
+      });
+
+      // A proof fails on a pour the solver works out. The search is given that number,
+      // pours it, and breaks the rule for real.
+      const report = yield* Native.check(bar.Bar, options);
+      const rules = Object.fromEntries(report.rules.map((rule) => [rule.name, rule]));
+      const broken = rules["Glass.ThreeGlassesAreNeverFiftySeven"]!;
+      expect(broken.standing).toBe("broken");
+      expect(broken.trace).toEqual(['Pour {"_tag":"Pour","amount":19,"id":"glass-1"}']);
+      // What it sent is said with the rest of what it tried.
+      const tried = (
+        report.tried as {
+          commands: ReadonlyArray<{ name: string; fields: Record<string, ReadonlyArray<number>> }>;
+        }
+      ).commands.find((command) => command.name === "Pour")!;
+      expect(tried.fields.amount).toContain(19);
+      // The real code breaks it there too.
+      const real = (bar.Glass as unknown as { readonly definition: Levels }).definition;
+      expect(
+        real.invariants.ThreeGlassesAreNeverFiftySeven!(
+          real.evolve.Poured!({ level: 0 }, { amount: 19 }),
+        ),
+      ).toBe(false);
+
+      // The clock's rule fails a proof from a count that is never reached. No command takes
+      // a number to get there with, so the search finds nothing, and the rule says so.
+      expect(rules["Clock.NeverSeven"]!.standing).toBe("checked");
+      expect(rules["Clock.NeverSeven"]!.unproved!.split("\n")).toEqual([
+        "Tick is not shown to keep it",
+        'from a state with count = 5, by a command with id = ""',
+        "the rules proved allow that state: it need not be one that is reached",
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
 );

@@ -22,6 +22,11 @@
     "OneTicketPerSeat": "broken",
     "models reached": 61
   },
+  "Brim.Bar": {
+    "Glass.ThreeGlassesAreNeverFiftySeven": "broken",
+    "Clock.NeverSeven": "checked: Tick is not shown to keep it",
+    "models reached": 249
+  },
   "Chore.Chores": {
     "EveryChoreIsDropped": "checked: it does not hold of where an instance starts",
     "models reached": 88
@@ -126,7 +131,7 @@
     "Face.LabelSaysDial": "proved",
     "Face.LabelIsShort": "checked: the proof is not followed through the rule: line 36, `.length` is something only a search runs",
     "Face.LabelIsOnlyTheWord": "broken",
-    "models reached": 6498
+    "models reached": 12800
   },
   "Fleet.Fleet": {
     "AGarageHoldsItsVans": "checked: the proof is not followed through ParkVan: line 111, `.some(…)` is something only a search runs",
@@ -434,7 +439,7 @@
     "Notch.IsNeverPastTen": "proved",
     "Wheel.ARemainderIsNeverBelowZero": "broken",
     "Wheel.IsWithinTen": "proved",
-    "models reached": 71
+    "models reached": 73
   },
   "Numbers.Sums": {
     "ASumIsWorked": "reached",

@@ -136,6 +136,14 @@ fn main() {
         );
     }
     lap("proved");
+    let mut tried = tried;
+    // Where the request names the values to try, those are the ones tried: only values
+    // this made itself are added to.
+    if let (Some(solver), true) = (&solver_of, request.derive) {
+        let found = prove::tried_by_proofs(&model, solver);
+        try_what_proofs_found(&mut model, &mut tried, found);
+        lap("examples had");
+    }
     model.settled = proved.clone();
     let open: Vec<usize> = (0..proved.len()).filter(|at| !proved[*at]).collect();
     let mut report = match (model.open, &request.leads) {
@@ -333,5 +341,98 @@ fn solver_of_request(request: &model::Request) -> String {
     match request.fallback.split_first() {
         Some((program, args)) if !installed => joined(program, args),
         _ => "z3".to_string(),
+    }
+}
+
+/// The most numbers a proof's examples add to what a search tries for one field: each one
+/// more multiplies the commands a search sends.
+const MOST_ADDED: usize = 3;
+
+/// Give a search the numbers the proofs' examples named, each for the fields it could be
+/// sent in: ones whose schema lets it through, and that do not try it already. What the
+/// search then sends is said in `tried`, as the rest is.
+fn try_what_proofs_found(
+    model: &mut model::Model,
+    tried: &mut serde_json::Value,
+    found: Vec<(ir::Sym, Option<String>, f64)>,
+) {
+    let mut added: Vec<(String, String, f64)> = Vec::new();
+    let names = &model.program.names;
+    let commands = model
+        .aggregates
+        .iter_mut()
+        .flat_map(|aggregate| aggregate.commands.iter_mut())
+        .chain(model.decisions.iter_mut().map(|decision| &mut decision.command));
+    for command in commands {
+        if !command.caller {
+            continue;
+        }
+        let Some(model::Type::Struct { fields: types, .. }) = &command.input else {
+            continue;
+        };
+        for (name, values) in command.fields.iter_mut() {
+            let key = names.text(*name).to_string();
+            let Some(model::Type::Num {
+                int,
+                min,
+                max,
+                xmin,
+                xmax,
+                ..
+            }) = types.get(&key)
+            else {
+                continue;
+            };
+            let mut more = 0;
+            for (class, field, value) in &found {
+                if *class != command.class || field.as_ref().is_some_and(|field| *field != key) {
+                    continue;
+                }
+                let fits = (!*int || value.fract() == 0.0)
+                    && min.is_none_or(|bound| *value >= bound)
+                    && max.is_none_or(|bound| *value <= bound)
+                    && xmin.is_none_or(|bound| *value > bound)
+                    && xmax.is_none_or(|bound| *value < bound)
+                    && value.abs() <= 9_007_199_254_740_991.0;
+                let known = values
+                    .iter()
+                    .any(|one| matches!(one, ir::Value::Num(known) if known == value));
+                if !fits || known || more >= MOST_ADDED {
+                    continue;
+                }
+                more += 1;
+                values.push(ir::Value::Num(*value));
+                added.push((names.text(command.class).to_string(), key.clone(), *value));
+            }
+        }
+    }
+    if std::env::var_os("FORMAL_EFFECT_SCOPE").is_some() {
+        eprintln!("; tried because a proof's example named it: {added:?}");
+    }
+    let Some(list) = tried
+        .get_mut("commands")
+        .and_then(|commands| commands.as_array_mut())
+    else {
+        return;
+    };
+    for (command, field, value) in added {
+        let Some(fields) = list
+            .iter_mut()
+            .find(|one| one.get("name").and_then(|name| name.as_str()) == Some(command.as_str()))
+            .and_then(|one| one.get_mut("fields"))
+            .and_then(|fields| fields.get_mut(&field))
+            .and_then(|values| values.as_array_mut())
+        else {
+            continue;
+        };
+        if let Some(number) = serde_json::Number::from_f64(value) {
+            // A whole number is written as one: `100`, not `100.0`.
+            let written = if value.fract() == 0.0 && value.abs() < 9e15 {
+                serde_json::Value::from(value as i64)
+            } else {
+                serde_json::Value::Number(number)
+            };
+            fields.push(written);
+        }
     }
 }
