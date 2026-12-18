@@ -182,7 +182,10 @@ jobs:
           (echo '{}' | "engine/${{ matrix.platform }}/$PROGRAM" || true) | grep -q '"failed"'
           # And it leans on nothing of the machine it was built on.
           if [ "${{ matrix.zig || false }}" = true ]; then
-            ! ldd "engine/${{ matrix.platform }}/$PROGRAM" 2>&1 | grep -q '=>'
+            if ldd "engine/${{ matrix.platform }}/$PROGRAM" 2>&1 | grep -q '=>'; then
+              echo "::error::the engine for ${{ matrix.platform }} is linked to a library of this machine"
+              exit 1
+            fi
           fi
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
