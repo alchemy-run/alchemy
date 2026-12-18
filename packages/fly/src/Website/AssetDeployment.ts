@@ -3,17 +3,21 @@ import { Credentials, fromCredentials } from "@distilled.cloud/aws/Credentials";
 import * as AwsEndpoint from "@distilled.cloud/aws/Endpoint";
 import type { RegionName } from "@distilled.cloud/aws/Region";
 import * as s3 from "@distilled.cloud/aws/s3";
+import { deepEqual, isResolved } from "alchemy/Diff";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { initialCwd } from "alchemy/Util/Node";
 import { cacheControlOf, contentTypeOf } from "alchemy/Website/assets";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Bucket } from "../Bucket.ts";
@@ -68,6 +72,16 @@ export interface AssetDeployment extends Resource<
     version: string;
     fileCount: number;
     files: string[];
+    /**
+     * MD5 of each uploaded file's object in Tigris, keyed by its path in
+     * `files` (absent when the object is missing), as observed.
+     */
+    objectHashes?: Record<string, string>;
+    /**
+     * With `purge`, the keys under the prefix that are not part of the
+     * deployment, as observed.
+     */
+    strayKeys?: string[];
   },
   never,
   Providers
@@ -209,73 +223,204 @@ const deleteKeys = (
     ),
   );
 
+const prepareFiles = Effect.fn(function* (root: string, prefix: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const files = yield* walkFiles(root);
+  const prepared = yield* Effect.forEach(
+    files,
+    (relative) =>
+      Effect.gen(function* () {
+        const body = yield* fs.readFile(path.join(root, relative));
+        const key = prefix.length > 0 ? `${prefix}/${relative}` : relative;
+        const contentType = contentTypeOf(relative);
+        const cacheControl = cacheControlOf(relative);
+        return { relative, key, body, contentType, cacheControl };
+      }),
+    { concurrency: "unbounded" },
+  );
+  const { version, objectHashes } = yield* Effect.sync(() => {
+    const hash = createHash("sha256");
+    const hashes: Record<string, string> = {};
+    for (const file of prepared) {
+      hash.update(file.relative);
+      hash.update(file.body);
+      hash.update(file.contentType);
+      hash.update(file.cacheControl);
+      hashes[file.relative] = createHash("md5").update(file.body).digest("hex");
+    }
+    return { version: hash.digest("hex"), objectHashes: hashes };
+  });
+  return { files, prepared, version, objectHashes };
+});
+
 export const AssetDeploymentProvider = () =>
   Provider.effect(
     AssetDeployment,
     Effect.succeed({
       list: () => Effect.succeed([]),
-      read: Effect.fn(function* ({ output }) {
-        return output;
+      diff: Effect.fn(function* ({ olds, news, output }) {
+        if (output === undefined) return undefined;
+        const newsBucket = Predicate.hasProperty(news, "bucket") ? news.bucket : undefined;
+        const nextBucketName =
+          !Output.isExpr(newsBucket) && newsBucket !== null && typeof newsBucket === "object"
+            ? (asPlain(
+                Predicate.hasProperty(newsBucket, "bucketName") ? newsBucket.bucketName : undefined,
+              ) ?? asPlain(Predicate.hasProperty(newsBucket, "name") ? newsBucket.name : undefined))
+            : undefined;
+        if (nextBucketName !== undefined && nextBucketName !== output.bucketName) {
+          return { action: "replace" as const };
+        }
+        const newsPrefix = Predicate.hasProperty(news, "prefix") ? news.prefix : undefined;
+        const nextPrefix =
+          typeof newsPrefix === "string" || newsPrefix === undefined
+            ? normalizePrefix(newsPrefix)
+            : undefined;
+        if (nextPrefix !== undefined && nextPrefix !== output.prefix) {
+          return { action: "update" as const };
+        }
+        if (!isResolved(news)) return undefined;
+        if ((news.purge ?? true) !== (olds?.purge ?? true)) {
+          return { action: "update" as const };
+        }
+        const path = yield* Path.Path;
+        const root = path.isAbsolute(news.sourcePath)
+          ? news.sourcePath
+          : path.resolve(initialCwd, news.sourcePath);
+        const { files, version, objectHashes } = yield* prepareFiles(
+          root,
+          normalizePrefix(news.prefix),
+        );
+        if (
+          version !== output.version ||
+          !deepEqual(files, output.files) ||
+          (output.objectHashes !== undefined && !deepEqual(objectHashes, output.objectHashes)) ||
+          ((news.purge ?? true) && output.strayKeys !== undefined && output.strayKeys.length > 0)
+        ) {
+          return { action: "update" as const };
+        }
+        return { action: "noop" as const };
       }),
-      reconcile: Effect.fn(function* ({ news, session }) {
-        const fs = yield* FileSystem.FileSystem;
+      read: Effect.fn(function* ({ olds, output }) {
+        if (output === undefined) return undefined;
+        if (olds?.bucket === undefined) return output;
+        const scope = yield* scopeOf(olds.bucket).pipe(
+          Effect.catchTag("Fly.TigrisCredentialsMissing", () => Effect.undefined),
+        );
+        if (scope === undefined) return output;
+        const observed = yield* listObserved(scope, output.prefix).pipe(
+          Effect.catchTag("NoSuchBucket", () => Effect.undefined),
+        );
+        if (observed === undefined) return undefined;
+        const keyOf = (file: string) =>
+          output.prefix.length > 0 ? `${output.prefix}/${file}` : file;
+        const objectHashes: Record<string, string> = {};
+        for (const file of output.files) {
+          const etag = observed.get(keyOf(file))?.replace(/^"|"$/g, "");
+          if (etag !== undefined) objectHashes[file] = etag;
+        }
+        const desiredKeys = new Set(output.files.map(keyOf));
+        return {
+          ...output,
+          objectHashes,
+          strayKeys:
+            (olds.purge ?? true)
+              ? [...observed.keys()].filter((key) => !desiredKeys.has(key)).sort()
+              : undefined,
+        };
+      }),
+      reconcile: Effect.fn(function* ({ olds, news, output: previous, session }) {
         const path = yield* Path.Path;
         const scope = yield* scopeOf(news.bucket);
         const prefix = normalizePrefix(news.prefix);
         const root = path.isAbsolute(news.sourcePath)
           ? news.sourcePath
           : path.resolve(initialCwd, news.sourcePath);
-        const files = yield* walkFiles(root);
+        const { files, prepared, version, objectHashes } = yield* prepareFiles(root, prefix);
         const observed = yield* listObserved(scope, prefix);
-        const prepared = yield* Effect.forEach(
-          files,
-          (relative) =>
-            Effect.gen(function* () {
-              const body = yield* fs.readFile(path.join(root, relative));
-              const key = prefix.length > 0 ? `${prefix}/${relative}` : relative;
-              const contentType = contentTypeOf(relative);
-              const cacheControl = cacheControlOf(relative);
-              return { relative, key, body, contentType, cacheControl };
-            }),
-          { concurrency: "unbounded" },
-        );
-        const version = yield* Effect.sync(() => {
-          const hash = createHash("sha256");
-          for (const file of prepared) {
-            hash.update(file.relative);
-            hash.update(file.body);
-            hash.update(file.contentType);
-            hash.update(file.cacheControl);
-          }
-          return hash.digest("hex");
-        });
         const desired = new Set(prepared.map((file) => file.key));
-        yield* Effect.all(
-          prepared.flatMap((file) => {
-            const expected = createHash("md5").update(file.body).digest("hex");
-            const etag = observed.get(file.key)?.replace(/^"|"$/g, "");
-            if (etag === expected) return [];
-            return [
-              withTigris(
-                scope,
-                s3.putObject({
-                  Bucket: scope.bucketName,
-                  Key: file.key,
-                  Body: file.body,
-                  ContentType: file.contentType,
-                  CacheControl: file.cacheControl,
-                }),
-              ),
-            ];
-          }),
-          { concurrency: s3Concurrency },
+        const uploadedNewKeys: string[] = [];
+        yield* Effect.gen(function* () {
+          yield* Effect.all(
+            prepared.flatMap((file) => {
+              const expected = objectHashes[file.relative];
+              const etag = observed.get(file.key)?.replace(/^"|"$/g, "");
+              if (etag === expected) return [];
+              const isNewKey = !observed.has(file.key);
+              return [
+                Effect.sync(() => {
+                  if (isNewKey) uploadedNewKeys.push(file.key);
+                }).pipe(
+                  Effect.andThen(
+                    withTigris(
+                      scope,
+                      s3.putObject({
+                        Bucket: scope.bucketName,
+                        Key: file.key,
+                        Body: file.body,
+                        ContentType: file.contentType,
+                        CacheControl: file.cacheControl,
+                      }),
+                    ),
+                  ),
+                ),
+              ];
+            }),
+            { concurrency: s3Concurrency },
+          );
+
+          if (news.purge ?? true) {
+            const staleKeys = new Set([...observed.keys()].filter((key) => !desired.has(key)));
+            if (
+              previous !== undefined &&
+              previous.bucketName === scope.bucketName &&
+              previous.prefix !== prefix &&
+              (olds?.purge ?? true)
+            ) {
+              const previousObserved = yield* listObserved(scope, previous.prefix);
+              for (const key of previousObserved.keys()) {
+                if (!desired.has(key)) staleKeys.add(key);
+              }
+            }
+            if (staleKeys.size > 0) {
+              yield* deleteKeys(scope, [...staleKeys]);
+            }
+          }
+        }).pipe(
+          Effect.onExit((exit) =>
+            Exit.isFailure(exit) &&
+            previous === undefined &&
+            (news.purge ?? true) &&
+            uploadedNewKeys.length > 0
+              ? deleteKeys(scope, uploadedNewKeys).pipe(
+                  Effect.tapError((error) =>
+                    Effect.logWarning("Failed to roll back uploaded Tigris assets", error),
+                  ),
+                  Effect.ignore,
+                )
+              : Effect.void,
+          ),
         );
 
-        if (news.purge ?? true) {
-          yield* deleteKeys(
-            scope,
-            [...observed.keys()].filter((key) => !desired.has(key)),
+        if (
+          previous !== undefined &&
+          previous.bucketName !== scope.bucketName &&
+          olds?.bucket !== undefined &&
+          (olds.purge ?? true)
+        ) {
+          const previousScope = yield* scopeOf(olds.bucket).pipe(
+            Effect.catchTag("Fly.TigrisCredentialsMissing", () => Effect.undefined),
           );
+          if (previousScope !== undefined && previousScope.bucketName === previous.bucketName) {
+            const previousObserved = yield* listObserved(previousScope, previous.prefix).pipe(
+              Effect.catchTag("NoSuchBucket", () => Effect.undefined),
+            );
+            if (previousObserved !== undefined && previousObserved.size > 0) {
+              yield* deleteKeys(previousScope, [...previousObserved.keys()]).pipe(
+                Effect.catchTag("NoSuchBucket", () => Effect.void),
+              );
+            }
+          }
         }
 
         const output = {
@@ -284,6 +429,8 @@ export const AssetDeploymentProvider = () =>
           version,
           fileCount: files.length,
           files: prepared.map((file) => file.relative),
+          objectHashes,
+          strayKeys: (news.purge ?? true) ? [] : undefined,
         };
         yield* session.note(
           `Uploaded ${output.fileCount} file(s) to tigris://${output.bucketName}/${output.prefix}`,

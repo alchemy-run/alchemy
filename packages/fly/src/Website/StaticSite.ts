@@ -5,6 +5,7 @@ import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
+import { sha256 } from "alchemy/Util/sha256";
 import { loadFrontendCore } from "alchemy/Website/FrontendCore";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
@@ -15,6 +16,7 @@ import { IpAssignment } from "../IpAssignment.ts";
 import { Service, type ServiceProps } from "../Service.ts";
 import {
   type FrameworkSite,
+  FrameworkSiteError,
   publishWebsiteDomainDns,
   type Ref,
   type WebsiteAssetsProps,
@@ -24,6 +26,15 @@ import {
 } from "./FrameworkSite.ts";
 
 const DEFAULT_PORT = 3000;
+const STATIC_ASSETS_DEST = "dist";
+
+const sanitizeSiteId = (id: string) => {
+  const sanitized = id
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return sanitized.length > 0 ? sanitized : "site";
+};
 
 const resolveRef = <T>(ref: Ref<T>) => (Effect.isEffect(ref) ? ref : Effect.succeed(ref));
 
@@ -176,6 +187,7 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
       app: undefined,
       service: undefined,
       ip: undefined,
+      ipv6: undefined,
       certificate: undefined,
     });
 
@@ -197,8 +209,6 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
       env: props.build.env ?? props.env,
     }).pipe(Namespace.push(id));
 
-    const cwd = path.resolve(initialCwd, props.path ?? ".");
-    const outdir = path.resolve(cwd, props.build.output);
     const internal = staticConfigFromAssets(props.assets);
     const notFoundHandling =
       internal.errorPage !== undefined
@@ -206,48 +216,82 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
         : internal.spa === true
           ? ("spa" as const)
           : ("none" as const);
+    const htmlHandling = props.assets?.htmlHandling;
 
-    const { NODE_SERVE_ENTRY_FILE_NAME, relativeClientDirExpression, writeNodeServeEntry } =
-      yield* loadFrontendCore;
-    const servePath = path.join(path.dirname(outdir), NODE_SERVE_ENTRY_FILE_NAME);
-    const serveOutput = {
-      clientDirectory: outdir,
-      serverModules: [],
-      externalWorkspaces: new Set<string>(),
-    };
-    yield* writeNodeServeEntry({
-      output: serveOutput,
-      servePath,
-      serveModuleName: NODE_SERVE_ENTRY_FILE_NAME,
-      clientDirExpression: relativeClientDirExpression(servePath, outdir),
-      notFoundHandling,
-      printUrl: isLocal,
-      platform: "node",
-    });
+    const servePath = Output.mapEffect((builtOutdir: string) =>
+      Effect.gen(function* () {
+        const resolvedOutdir = path.resolve(initialCwd, builtOutdir);
+        const { NODE_SERVE_ENTRY_FILE_NAME, relativeClientDirExpression, writeNodeServeEntry } =
+          yield* loadFrontendCore;
+        const hash = (yield* sha256(
+          `${id}\0${resolvedOutdir}\0${isLocal ? "local" : "live"}`,
+        )).slice(0, 12);
+        const serveDir = path.join(
+          ctx.dotAlchemy,
+          "fly-static-site",
+          `${sanitizeSiteId(id)}-${hash}`,
+        );
+        const entryPath = path.join(serveDir, NODE_SERVE_ENTRY_FILE_NAME);
+        yield* writeNodeServeEntry({
+          output: {
+            clientDirectory: resolvedOutdir,
+            serverModules: [],
+            externalWorkspaces: new Set<string>(),
+          },
+          servePath: entryPath,
+          serveModuleName: NODE_SERVE_ENTRY_FILE_NAME,
+          clientDirExpression: isLocal
+            ? relativeClientDirExpression(entryPath, resolvedOutdir)
+            : `fileURLToPath(new URL(${JSON.stringify(`./${STATIC_ASSETS_DEST}/`)}, import.meta.url))`,
+          notFoundHandling,
+          htmlHandling,
+          printUrl: isLocal,
+          platform: "node",
+        });
+        return entryPath;
+      }).pipe(
+        Effect.catch((cause) =>
+          Effect.die(
+            new FrameworkSiteError({
+              framework: "static",
+              message: "Failed to write the StaticSite Node serve entry",
+              cause,
+            }),
+          ),
+        ),
+      ),
+    )(build.outdir as unknown as Output.Output<string>);
 
     if (isLocal) {
       const runtime = yield* Effect.sync(() => process.execPath);
       const dev = yield* Command.Dev("Dev", {
-        command: `${runtime} ${servePath}`,
-        cwd: path.dirname(servePath),
+        command: Output.map(
+          servePath,
+          (entryPath) => `${runtime} ${entryPath}`,
+        ) as unknown as string,
+        cwd: Output.map(build.outdir, (dir) => path.resolve(initialCwd, dir)) as unknown as string,
         env: {
           ...props.env,
           PORT: "0",
           HOST: "127.0.0.1",
           ALCHEMY_BUILD_HASH: build.hash.output as unknown as string,
+          ALCHEMY_SERVE_CONFIG: `${notFoundHandling}:${htmlHandling ?? "none"}`,
         },
       }).pipe(Namespace.push(id));
       return { ...empty(), url: Output.map(dev.url, (value) => value) };
     }
 
-    const main = servePath;
+    const ownsApp = props.app === undefined;
+    const app = ownsApp
+      ? yield* App("App").pipe(Namespace.push(id))
+      : yield* resolveRef(props.app!);
 
-    const app =
-      props.app !== undefined
-        ? yield* resolveRef(props.app)
-        : yield* App("App").pipe(Namespace.push(id));
-
-    const ip = yield* IpAssignment("Shared", { app, type: "shared_v4" }).pipe(Namespace.push(id));
+    const ip = ownsApp
+      ? yield* IpAssignment("Shared", { app, type: "shared_v4" }).pipe(Namespace.push(id))
+      : undefined;
+    const ipv6 = ownsApp
+      ? yield* IpAssignment("V6", { app, type: "v6" }).pipe(Namespace.push(id))
+      : undefined;
 
     // Serve the built tree from the Machine. Fly Tigris `statics` on
     // `urlPrefix: "/"` do not rewrite HTML routes and hang GET `/`.
@@ -258,7 +302,7 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
       shutdown: props.shutdown,
       checks: props.checks,
       services: props.services,
-      main,
+      main: servePath as unknown as string,
       port: DEFAULT_PORT,
       // Generated static-file server is a complete bun/node program.
       isExternal: true,
@@ -267,16 +311,27 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
         {
           // Keep the build dependency so planning cannot hash the previous artifact.
           source: Output.map(build.outdir, (dir) => path.resolve(initialCwd, dir)),
-          dest: path.basename(outdir),
+          dest: STATIC_ASSETS_DEST,
         },
       ],
     });
 
     const domainName = websiteDomainName(props.domain);
+    const certApp =
+      ip !== undefined && ipv6 !== undefined
+        ? (Output.map(
+            Output.all(
+              Output.of(app) as unknown as Output.Output<App["Attributes"]>,
+              ip.ip as unknown as Output.Output<string>,
+              ipv6.ip as unknown as Output.Output<string>,
+            ) as unknown as Output.Output<[App["Attributes"], string, string]>,
+            ([resolvedApp]) => resolvedApp,
+          ) as unknown as App)
+        : app;
     const certificate =
       domainName !== undefined
         ? yield* Certificate("Certificate", {
-            app,
+            app: certApp,
             hostname: domainName,
             kind: "acme",
           }).pipe(Namespace.push(id))
@@ -286,10 +341,11 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
         domain: props.domain,
         certificate,
         ip,
+        ipv6,
       }).pipe(Namespace.push(id));
     }
 
     const url = domainName !== undefined ? `https://${domainName}` : app.url;
 
-    return { url, app, service, ip, certificate };
+    return { url, app, service, ip, ipv6, certificate };
   }).pipe(Effect.orDie);
