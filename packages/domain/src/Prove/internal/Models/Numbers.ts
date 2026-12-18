@@ -308,8 +308,9 @@ export const make = (kit: Kit) => {
     dual(name, 2, ([self, that], site) =>
       callable(self) && callable(that)
         ? Effect.succeed(
-            native(name, (args, at) =>
-              Effect.gen(function* () {
+            native(
+              name,
+              Effect.fn(function* (args, at) {
                 const a = yield* kit.truthOf(self, args, at);
                 const b = yield* kit.truthOf(that, args, at);
                 return Compare.fromTruth(combine(a, b) as boolean | string);
@@ -452,8 +453,9 @@ export const make = (kit: Kit) => {
     "effect/Function:dual": ([arity, body], site) =>
       arity && body
         ? Effect.succeed(
-            native("dual", (args, at) =>
-              Effect.gen(function* () {
+            native(
+              "dual",
+              Effect.fn(function* (args, at) {
                 const first =
                   arity._tag === "Num"
                     ? args.length >= arity.value
@@ -545,8 +547,9 @@ export const make = (kit: Kit) => {
     "effect/Order:mapInput": dual("Order.mapInput", 2, ([by, f], site) =>
       isOrder(by) && callable(f)
         ? Effect.succeed(
-            kit.order("Order.mapInput", (a, b, at) =>
-              Effect.gen(function* () {
+            kit.order(
+              "Order.mapInput",
+              Effect.fn(function* (a, b, at) {
                 return yield* kit.lessThan(
                   by,
                   yield* host.call(f, [a], at),
@@ -562,8 +565,9 @@ export const make = (kit: Kit) => {
     "effect/Order:combine": dual("Order.combine", 2, ([first, second], site) =>
       isOrder(first) && isOrder(second)
         ? Effect.succeed(
-            kit.order("Order.combine", (a, b, at) =>
-              Effect.gen(function* () {
+            kit.order(
+              "Order.combine",
+              Effect.fn(function* (a, b, at) {
                 if (yield* kit.before(first, a, b, at)) return Value.bool(true);
                 if (yield* kit.before(first, b, a, at)) return Value.bool(false);
                 return yield* kit.lessThan(second, a, b, at);
