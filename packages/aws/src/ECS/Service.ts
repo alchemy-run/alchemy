@@ -929,7 +929,7 @@ export interface Service extends Resource<
      * declared deployment/placement/execute-command settings and the tags,
      * as observed. Lets `alchemy drift` detect out-of-band changes.
      */
-    configuration?: Record<string, unknown>;
+    configuration?: ReturnType<typeof observeServiceConfiguration>;
 
     /** Family of the synthesized task definition (image-owning form only). */
     taskFamily?: string;

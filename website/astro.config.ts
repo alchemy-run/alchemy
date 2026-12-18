@@ -2899,6 +2899,7 @@ export default defineConfig({
                 { label: "Tool", link: "/ai/tools" },
                 { label: "Delegation", link: "/ai/delegation" },
                 { label: "Coding tools", link: "/ai/coding-tools" },
+                { label: "Thread state", link: "/ai/thread-state" },
                 { label: "MCP server", link: "/ai/mcp-servers" },
                 { label: "Code mode", link: "/ai/code-mode" },
                 { label: "Harness", link: "/ai/harnesses" },
