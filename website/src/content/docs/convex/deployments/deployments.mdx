@@ -49,6 +49,8 @@ const prod = yield* Convex.Deployment("Prod", {
 
 A prod deployment deleted outside Alchemy fails your next deploy, rather than quietly coming back empty.
 
+A deployment that became prod outside Alchemy also fails `alchemy destroy` and a change of `region`. Deploy it as `type: "prod"` with `deletionProtection: false` first.
+
 ## Choose a region
 
 ```typescript

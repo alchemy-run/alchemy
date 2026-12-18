@@ -56,8 +56,9 @@ export type PreviewDeployKey = Resource<
 
 /**
  * A preview deploy key. Set it as `CONVEX_DEPLOY_KEY` and `convex deploy
- * --preview-create <name>` creates a preview, which suits a hosting provider's
- * build step.
+ * --preview-name <name>` creates a preview, or reuses the one of that name and
+ * its data, which suits a hosting provider's build step. `--preview-create
+ * <name>` deletes that preview first, so every push starts with no data.
  * @see https://docs.convex.dev/production/hosting/preview-deployments
  *
  * ### Rotation

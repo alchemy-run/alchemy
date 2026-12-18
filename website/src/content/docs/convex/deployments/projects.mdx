@@ -36,3 +36,5 @@ A project with a prod deployment refuses to delete until that deployment is gone
 A project with the same name and no Alchemy tag fails with `OwnedBySomeoneElse`. Deploy with `--adopt` to take it over:
 
 <PackageManagers run="alchemy deploy --adopt" />
+
+Convex allows several projects with one name. When more than one has the name and none carries this resource's tag, the deploy fails with `AmbiguousProjectName` and lists their IDs, with or without `--adopt`. Rename the others first.

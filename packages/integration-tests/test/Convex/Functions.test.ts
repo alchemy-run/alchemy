@@ -1,5 +1,6 @@
 import * as Convex from "@alchemy.run/convex";
 import { findConvexCli } from "@alchemy.run/convex/internal/cli";
+import { runConvexDeploy } from "@alchemy.run/convex/internal/push";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as deployments from "@distilled.cloud/convex/deployment";
@@ -287,6 +288,36 @@ test.provider(
       yield* fs.makeDirectory(rootDir, { recursive: true });
       yield* fs.writeFileString(path.join(bin, "convex"), "");
       expect(yield* findConvexCli(rootDir)).toBe(path.join(bin, "convex"));
+    }),
+  { tags: ["unit", "provider:convex", "local"] },
+);
+
+test.provider(
+  "a push that can't start fails with CodePushFailed, secrets redacted",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "convex-cli-" });
+      const bin = path.join(dir, "node_modules/.bin");
+      yield* fs.makeDirectory(bin, { recursive: true });
+      yield* fs.writeFileString(path.join(bin, "convex"), "");
+
+      // No process starts in a folder that doesn't exist, and its path holds a secret.
+      const secret = "a-value-that-must-not-appear";
+      const failed = yield* runConvexDeploy({
+        rootDir: path.join(dir, secret),
+        target: {
+          kind: "cloud",
+          url: "https://happy-otter-123.convex.cloud",
+          deployKey: Redacted.make("dev:happy-otter-123|not-a-real-key"),
+        },
+        secrets: [secret],
+      }).pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "CodePushFailed", exitCode: undefined });
+      expect(failed.message).toContain("[REDACTED]");
+      expect(failed.message).not.toContain(secret);
+      if (failed._tag === "CodePushFailed") expect(failed.outputTail).not.toContain(secret);
     }),
   { tags: ["unit", "provider:convex", "local"] },
 );
