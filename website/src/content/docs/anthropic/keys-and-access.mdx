@@ -1,0 +1,90 @@
+---
+title: Keys and access
+description: Choose the credential each Anthropic resource needs, and see what a Worker or Function is given when it binds one.
+---
+
+An organization on the Claude Platform holds workspaces. A workspace holds agents, environments, vaults, memory stores, skills and files, and has its own API keys, members, rate limits and usage.
+
+Three kinds of credential reach the API, and each reaches a different part of it.
+
+## The workspace API key
+
+An API key (`sk-ant-api…`) belongs to one workspace. It manages everything in that workspace and calls Claude:
+
+```typescript
+const agent = yield* Anthropic.Agent("Writer", { model: "claude-haiku-4-5" });
+const vault = yield* Anthropic.Vault("Team", {});
+const notes = yield* Anthropic.MemoryStore("Notes", {});
+```
+
+A key has no scopes: it can do anything in its workspace. The API cannot create a key, so you create it in the Console.
+
+## The Admin API key
+
+An Admin API key (`sk-ant-admin…`) manages the organization around the workspaces. An organization admin creates one in the Console under Settings, Admin keys:
+
+```typescript
+const staging = yield* Anthropic.Workspace("Staging", {});
+yield* Anthropic.WorkspaceMember("Alice", {
+  workspace: staging.workspaceId,
+  user: "user_01WCz1FkmYMm4gnmykNKUu3Q",
+  role: "workspace_developer",
+});
+yield* Anthropic.WorkspaceRateLimit("StagingHaiku", {
+  workspace: staging.workspaceId,
+  model: "claude-haiku-4-5",
+  limits: { requestsPerMinute: 100 },
+});
+```
+
+`Anthropic.Workspace`, `WorkspaceMember`, `WorkspaceRateLimit`, `Invite` and `ComplianceSettings` use it.
+
+:::caution
+The API cannot delete a workspace. Destroying an `Anthropic.Workspace` archives it: its API keys stop working at once, and it cannot be restored. Add `RemovalPolicy.retain()` to keep it.
+:::
+
+## The OAuth access token
+
+Service accounts, federation, telemetry destinations and MCP tunnels refuse every API key, an Admin API key included. They take an OAuth access token with the `org:admin` scope, from a browser sign-in with Anthropic's `ant` CLI:
+
+```sh
+ant auth login --profile admin --admin
+export ANTHROPIC_AUTH_TOKEN=$(ant auth print-credentials --profile admin --access-token)
+```
+
+The token is short-lived. Export a fresh one before a deploy that changes these resources:
+
+```typescript
+const deployer = yield* Anthropic.ServiceAccount("Deployer", {});
+const github = yield* Anthropic.FederationIssuer("GitHub", {
+  issuerUrl: "https://token.actions.githubusercontent.com",
+});
+yield* Anthropic.FederationRule("DeployFromMain", {
+  issuer: github.federationIssuerId,
+  serviceAccount: deployer.serviceAccountId,
+  match: {
+    audience: "https://api.anthropic.com",
+    claims: { repository: "acme/agents", ref: "refs/heads/main" },
+  },
+  oauthScope: "workspace:developer",
+  workspaces: [staging.workspaceId],
+});
+```
+
+A federation rule lets a workload exchange a token its own platform signs for a short-lived Claude API token, so nothing stores a long-lived key. Match one workload in every rule: a repository and a branch, never the issuer alone.
+
+## What a binding gives its host
+
+A binding such as `Anthropic.CreateSession` runs inside your Worker or Function, so that host needs a credential. It gets the stack's own API key, bound into it as a secret:
+
+```typescript
+const sessions = yield* Anthropic.CreateSession(Writer, Sandbox);
+```
+
+Because a key has no scopes and the API cannot create a narrower one, every binding on a host shares that one key, and the host can do anything in the key's workspace. Deploy with the key of the workspace the host should act in.
+
+`Anthropic.ReadOrganization`, `ReadUsage`, `UpdateApiKey` and `CreateWorkspace` bind the Admin API key instead.
+
+:::caution
+An Admin API key can change every workspace and member of the organization. Bind it only into a host you trust with that, and keep that host's routes behind your own authentication.
+:::

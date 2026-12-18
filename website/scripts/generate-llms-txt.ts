@@ -709,9 +709,15 @@ const SECTIONS: Section[] = [
   {
     heading: "Anthropic",
     intro:
-      "Claude Managed Agents as Stack resources: agents, environments, vaults and credentials, memory stores, skills and scheduled deployments, plus bindings that start sessions, read and write memory, and call the Messages API from any Worker or Function.",
+      "Claude Managed Agents as Stack resources: agents, environments, vaults and credentials, memory stores, skills and scheduled deployments, plus bindings that start sessions, read and write memory, and call the Messages API from any Worker or Function. Organization resources: workspaces, members, rate limits, service accounts and federation.",
     pages: {
-      slugs: ["anthropic/index", "anthropic/setup"],
+      slugs: [
+        "anthropic/index",
+        "anthropic/setup",
+        "anthropic/keys-and-access",
+        "anthropic/agents",
+        "anthropic/messages",
+      ],
     },
   },
   {

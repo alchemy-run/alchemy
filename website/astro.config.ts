@@ -1621,6 +1621,18 @@ export default defineConfig({
           items: [
             { label: "Overview", link: "/anthropic" },
             { label: "Setup", link: "/anthropic/setup" },
+            {
+              label: "Accounts & access",
+              items: [{ label: "Keys and access", link: "/anthropic/keys-and-access" }],
+            },
+            {
+              label: "Agents",
+              items: [{ label: "Agents and sessions", link: "/anthropic/agents" }],
+            },
+            {
+              label: "Claude API",
+              items: [{ label: "Messages, files and batches", link: "/anthropic/messages" }],
+            },
             providerResourcesEntry("Anthropic"),
           ],
         },

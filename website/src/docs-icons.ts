@@ -148,6 +148,8 @@ const GROUP_ICONS: Record<string, string | undefined> = {
   Resources: l("boxes"),
   Concepts: l("book-text"),
   Sandboxes: l("box"),
+  Agents: l("bot"),
+  "Claude API": l("message-square"),
   Events: l("bell"),
   Clusters: l("network"),
   Workloads: l("container"),

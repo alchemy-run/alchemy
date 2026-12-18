@@ -1,0 +1,136 @@
+---
+title: Messages, files and batches
+description: Call Claude directly from a Worker, count tokens before you send, upload files, and run requests in batches.
+---
+
+The Messages API takes one request and returns one response. There is no agent, container or session, and you pay for the tokens alone.
+
+The code on this page is the [`anthropic-messages`](https://github.com/alchemy-run/alchemy/tree/main/examples/anthropic-messages) example.
+
+## Bind the API to a Worker
+
+Each binding is a call to yield in the Worker's construction, and a layer to provide:
+
+```typescript
+// src/Api.ts
+const Bindings = Layer.mergeAll(
+  Anthropic.CreateMessageHttp,
+  Anthropic.CountMessageTokensHttp,
+  Anthropic.CreateMessageBatchHttp,
+  Anthropic.ReadWriteFilesHttp,
+  Anthropic.ReadModelsHttp,
+);
+```
+
+```typescript
+// src/Api.ts
+const createMessage = yield* Anthropic.CreateMessage();
+const countTokens = yield* Anthropic.CountMessageTokens();
+const batches = yield* Anthropic.CreateMessageBatch();
+const files = yield* Anthropic.ReadWriteFiles();
+const models = yield* Anthropic.ReadModels();
+```
+
+The Worker calls the API with the stack's API key. See [what a binding gives its host](/anthropic/keys-and-access#what-a-binding-gives-its-host).
+
+## Send a message
+
+The request and response are the API's own shapes:
+
+```typescript
+// src/Api.ts
+const message = yield* createMessage({
+  model: MODEL,
+  max_tokens: 16,
+  system: SYSTEM,
+  messages: [{ role: "user", content: yield* request.text }],
+});
+```
+
+For streaming, tools as Effect services, or a model you can swap for another provider's, use [Alchemy AI](/ai) instead.
+
+## Count tokens before sending
+
+Counting is free and sends nothing to a model:
+
+```typescript
+// src/Api.ts
+const { input_tokens } = yield* countTokens({
+  model: MODEL,
+  system: SYSTEM,
+  messages: [{ role: "user", content: yield* request.text }],
+});
+```
+
+## Upload a file and reference it
+
+Upload a file once and refer to it by id, instead of sending its bytes with every request:
+
+```typescript
+// src/Api.ts
+const file = yield* files.upload({
+  file: new File([yield* request.text], "document.txt", { type: "text/plain" }),
+  expiresInSeconds: 3600,
+});
+const message = yield* createMessage({
+  model: MODEL,
+  max_tokens: 64,
+  messages: [
+    {
+      role: "user",
+      content: [
+        { type: "document", source: { type: "file", file_id: file.id } },
+        { type: "text", text: "Summarize this document in one sentence." },
+      ],
+    },
+  ],
+});
+yield* files.delete(file.id);
+```
+
+Files belong to the workspace, not to a stack. Delete them yourself, or upload with `expiresInSeconds`.
+
+## Start a batch
+
+A batch runs up to 100,000 requests in the background at half the price. Give each request an id of your own:
+
+```typescript
+// src/Api.ts
+const batch = yield* batches.create(
+  tickets.map((ticket, index) => ({
+    custom_id: `ticket-${index}`,
+    params: {
+      model: MODEL,
+      max_tokens: 16,
+      system: SYSTEM,
+      messages: [{ role: "user", content: ticket }],
+    },
+  })),
+);
+```
+
+## Read a batch's results
+
+Results are readable once the batch's `processing_status` is `ended`. They come in no particular order, so match them by `custom_id`:
+
+```typescript
+// src/Api.ts
+const batch = yield* batches.get(id);
+if (batch === undefined) return HttpServerResponse.text("not found", { status: 404 });
+if (batch.processing_status !== "ended") {
+  return yield* HttpServerResponse.json({ status: batch.processing_status });
+}
+const results = yield* batches.results(id).pipe(Stream.runCollect);
+yield* batches.delete(id);
+```
+
+## Read a model's limits
+
+```typescript
+// src/Api.ts
+const model = yield* models.get(MODEL);
+return yield* HttpServerResponse.json({
+  id: model?.id,
+  maxInputTokens: model?.max_input_tokens,
+});
+```

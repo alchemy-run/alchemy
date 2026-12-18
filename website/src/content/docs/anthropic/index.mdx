@@ -1,107 +1,67 @@
 ---
 title: Anthropic
-description: Claude Managed Agents as resources — agents, environments, vaults, memory stores, skills and scheduled deployments, with bindings to start sessions from your own code.
+description: Run Claude as an agent on Anthropic's infrastructure, call Claude from your own code, and manage your organization's workspaces, all from one Stack.
 ---
 
-Claude Managed Agents runs Claude as an autonomous agent on Anthropic's infrastructure. You define an agent once, and each run of it is a session in its own container, with tools, credentials and memory you choose.
+import HubMap from "../../../components/HubMap.astro";
 
-Alchemy declares the parts that stay the same between runs, and gives your Workers and Functions a binding to start the runs.
+The Claude Platform is Anthropic's API for Claude. It answers one request at a time through the Messages API, and it runs Claude as an agent through Managed Agents: you define an agent once, and each run is a session in its own container, with the tools, credentials and memory you give it.
 
 ## A quick example
 
-An Agent is a model, a system prompt and tools. Every change stores a new version:
+An Agent is a model, a system prompt and tools. An Environment is the container its sessions run in:
 
 ```typescript
-const agent = yield* Anthropic.Agent("Coder", {
-  model: "claude-opus-5-5",
-  system: "You are a helpful coding assistant. Write clean, well-documented code.",
+const agent = yield* Anthropic.Agent("Writer", {
+  model: "claude-haiku-4-5",
+  system: "You write short, plain release notes. Answer with the notes alone.",
   tools: [{ type: "agent_toolset_20260401" }],
 });
-```
-
-An Environment is the container sessions run in: its packages, and what it may reach:
-
-```typescript
 const environment = yield* Anthropic.Environment("Sandbox", {
-  packages: { pip: ["pandas"] },
-  networking: { type: "limited", allowedHosts: ["api.github.com"], allowPackageManagers: true },
+  networking: { type: "limited", allowedHosts: [] },
 });
 ```
 
-A Vault holds the credentials a session uses. The agent's code never sees a secret; the platform attaches it to requests as they leave the container:
+A Worker starts a session of that agent for each request:
 
 ```typescript
-const vault = yield* Anthropic.Vault("Team", {});
-yield* Anthropic.VaultCredential("GitHub", {
-  vault: vault.vaultId,
-  auth: {
-    type: "environment_variable",
-    secretName: "GITHUB_TOKEN",
-    secretValue: Config.Redacted("GITHUB_TOKEN"),
-    networking: { type: "limited", allowedHosts: ["api.github.com"] },
-  },
-});
-```
-
-A MemoryStore is what an agent remembers from one session to the next, and a Skill is a folder of instructions it loads when a task calls for it:
-
-```typescript
-const store = yield* Anthropic.MemoryStore("Preferences", {
-  description: "Per-user preferences and project context.",
-});
-const reports = yield* Anthropic.Skill("Reports", { dir: "./skills/quarterly-report" });
-```
-
-A Deployment binds an agent to all of it and runs it on a schedule:
-
-```typescript
-yield* Anthropic.Deployment("DailyReport", {
-  agent: { id: agent.agentId, version: agent.version },
-  environment: environment.environmentId,
-  vaults: [vault.vaultId],
-  resources: [{ type: "memory_store", memoryStoreId: store.memoryStoreId }],
-  initialEvents: [
-    { type: "user.message", content: [{ type: "text", text: "Write the daily report." }] },
-  ],
-  schedule: { expression: "0 9 * * 1-5", timezone: "America/Los_Angeles" },
-});
-```
-
-## Starting sessions from your code
-
-`Anthropic.CreateSession` gives a Worker or Function a client for sessions of one agent in one environment:
-
-```typescript
-const sessions = yield* Anthropic.CreateSession(Coder, Sandbox);
+const sessions = yield* Anthropic.CreateSession(agent, environment);
 // in fetch:
 const session = yield* sessions.create({
   initial_events: [
-    { type: "user.message", content: [{ type: "text", text: "Fix the flaky test." }] },
+    { type: "user.message", content: [{ type: "text", text: "Write the release notes." }] },
   ],
 });
 ```
 
-`Anthropic.ReadMemoryStore`, `WriteMemoryStore` and `ReadWriteMemoryStore` read and write a store's documents by path, and `Anthropic.CreateMessage` calls the Messages API directly.
+The same Worker can call Claude directly, with no agent or session:
 
-The host calls the API with the stack's own API key, bound into it as a secret. Claude API keys have no scopes and the API cannot create one, so there is no narrower credential to hand a host.
+```typescript
+const createMessage = yield* Anthropic.CreateMessage();
+// in fetch:
+const message = yield* createMessage({
+  model: "claude-haiku-4-5",
+  max_tokens: 16,
+  system: "Answer with one word: bug, feature or question.",
+  messages: [{ role: "user", content: ticket }],
+});
+```
 
 ## Where to start
 
-Connect a workspace in [Setup](/anthropic/setup). Every resource and binding is in the generated [API reference](/providers).
+Connect a workspace in [Setup](/anthropic/setup), then read [Keys and access](/anthropic/keys-and-access) to see which key each resource needs.
+
+<HubMap />
 
 ## Out of scope
 
-Not yet built, because each needs an Admin API key that the test organization doesn't have:
+These exist in the API and are not resources or bindings:
 
-- Workspaces and workspace members
-- Service accounts, federation issuers and federation rules
-- RBAC groups and group members
-- External keys, compliance settings, spend limits and rate limits
-- Organization webhooks, telemetry destinations and Claude Tag targets
+- **API keys.** The API cannot create one or reveal one. Create keys in the Console; `Anthropic.UpdateApiKey` renames and deactivates them.
+- **Compliance review cases, and spend-limit increase requests.** Each is a request a person answers, not configuration.
+- **Google-managed data controls.** They apply only to Claude on Google Cloud.
+- **Organization members.** People join by accepting an `Anthropic.Invite`. Changing a member's organization role or removing them stays in the Console.
 
-Not yet built for other reasons:
+These are built and need access the test organization does not have, so their full lifecycle has not been run: service accounts, federation issuers and rules, RBAC groups, telemetry destinations and MCP tunnels (each needs an OAuth token, see [Keys and access](/anthropic/keys-and-access)), dreams (a research preview), and `wag` vault credentials (a private beta).
 
-- Tunnels and tunnel certificates: the API rejects a workspace API key for them with `authentication_error`.
-- Files, message batches, user profiles and dreams.
-
-Never managed as resources, because they are records of what happened, not configuration: sessions and their events, deployment runs, analytics and usage reports, and compliance review cases.
+Not built: external encryption keys, organization webhooks, spend limits, external storage, plugins, Claude Tag targets and Claude Code managed settings.
