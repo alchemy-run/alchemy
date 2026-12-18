@@ -22,11 +22,10 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { makeTestStack, TEST_SECRET } from "./fixtures/stack.ts";
+import { makeReach } from "./fixtures/reach.ts";
+import { makeTestStack, testProviders, TEST_SECRET } from "./fixtures/stack.ts";
 
-const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
-  providers: Cloudflare.providers(),
-});
+const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers: testProviders() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -98,6 +97,7 @@ const git = Effect.fn(function* (cwd: string, ...args: Array<string>) {
   const handle = yield* ChildProcess.make("git", args, {
     cwd,
     env: {
+      ...(yield* reach.env),
       GIT_TERMINAL_PROMPT: "0",
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: "/dev/null",
@@ -145,11 +145,8 @@ const retryGit = (cwd: string, ...args: Array<string>) =>
     }),
   );
 
-const authRemote = (url: string, token: string, owner: string, repo: string) =>
-  Effect.sync(() => {
-    const parsed = new URL(url);
-    return `${parsed.protocol}//x:${token}@${parsed.host}/${owner}/${repo}.git`;
-  });
+const authRemote = (_url: string, token: string, owner: string, repo: string) =>
+  reach.remote(token, owner, repo);
 
 const tempDir = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -220,6 +217,8 @@ const stack = beforeAll(
   ),
 );
 afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack));
+// Hoisted: the helpers above read it when a test runs.
+const reach = makeReach(stack);
 
 // ── steps 1 + 2: empty clone, first push, REST agreement ────────────────────
 

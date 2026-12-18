@@ -1,0 +1,61 @@
+---
+title: Ontology
+description: Say what the words of your business mean, once. Define classes and properties over your Domain model, and derive SQL tables and views, a lake, a property graph and a catalog's glossary from the definitions.
+---
+
+import HubMap from "../../../components/HubMap.astro";
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+`@alchemy.run/ontology` says what the words of your business mean. A class is a kind of thing: an Account, an Overdrawn account. A property relates things or gives them values: an account is held by a customer, and has a balance. Each is defined in terms of the others, and from those definitions come the stores that hold the facts: SQL tables and views, a lake of Iceberg tables, a property graph, and a catalog's glossary.
+
+A [Domain](/domain) model says how the business behaves. An ontology says what its facts mean, and the model's events state them.
+
+**New to ontologies?** Start with [What is an ontology?](/ontology/what-is-an-ontology).
+
+
+## A quick example
+
+A property goes from one kind of thing to another, or to a value, and names the events that set it:
+
+```typescript title="src/Balance.property.ts"
+export class Balance extends Ontology.Property("Balance", Account, Cents).pipe(
+  Ontology.functional,
+  Ontology.on(MoneyMoved, (event) => event.balanceAfter),
+) {}
+```
+
+A class is defined by an expression over properties:
+
+```typescript title="src/Overdrawn.class.ts"
+export class Overdrawn extends Ontology.Class("Overdrawn").pipe(
+  Ontology.equivalentTo(
+    Ontology.and(Account, Ontology.some(Balance, Cents.check(Schema.isLessThan(0)))),
+  ),
+) {}
+```
+
+And a read asks for the individuals of the class, wherever the facts are kept:
+
+```typescript title="src/overdrawn.ts"
+const accounts = yield* Ontology.members(Overdrawn, BankOntology);
+```
+
+In a SQL database the same class is a view, so anything that speaks SQL can ask too:
+
+```sql
+SELECT a.id, a.balance FROM account a JOIN overdrawn o ON o.id = a.id;
+```
+
+## Install
+
+<PackageManagers add="@alchemy.run/ontology effect" />
+
+## Where to start
+
+**Want to build?** Declare your first terms with [Property](/ontology/property) and [Class](/ontology/class), gather them into an [Ontology](/ontology/graph), and test them [in memory](/ontology/in-memory).
+
+**Looking for something specific?** Every section of these docs is listed below.
+
+## The docs
+
+<HubMap />

@@ -40,7 +40,7 @@ export interface ServerCertificateProps {
   /**
    * PEM-encoded private key. AWS never returns this after upload.
    */
-  privateKey: Redacted.Redacted<string> | string;
+  privateKey: Redacted.Redacted<string>;
   /**
    * Optional PEM-encoded certificate chain.
    */
@@ -215,10 +215,7 @@ export const ServerCertificateProvider = () =>
                 Path: news.path,
                 ServerCertificateName: name,
                 CertificateBody: news.certificateBody,
-                PrivateKey:
-                  typeof news.privateKey === "string"
-                    ? news.privateKey
-                    : Redacted.value(news.privateKey),
+                PrivateKey: news.privateKey,
                 CertificateChain: news.certificateChain,
                 Tags: createTagsList(desiredTags),
               })

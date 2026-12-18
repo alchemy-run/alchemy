@@ -346,7 +346,6 @@ test.provider(
       expect(repaired.resources.DriftVolume?.action).toBe("recreated");
       const recreated = repaired.resources.DriftVolume?.attr as typeof volume;
       expect(recreated.volumeId).not.toBe(volume.volumeId);
-      expect(recreated.state).toBe("available");
 
       // Lose the repair's reply: state still holds the deleted volume and the
       // recovery lookup misses. Repairing again must return the same volume

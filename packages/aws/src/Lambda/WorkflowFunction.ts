@@ -2,6 +2,8 @@ import type { Credentials } from "@distilled.cloud/aws/Credentials";
 import * as Lambda from "@distilled.cloud/aws/lambda";
 import type { InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
+import { readEnvString } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import {
   CurrentActivity,
   decodeExit,
@@ -28,7 +30,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { Activity, Workflow, WorkflowEngine } from "effect/workflow";
 import * as AWSBindings from "../AWSBindings.ts";
-import { DurableStep } from "./Durable.ts";
+import { DurableStep, type DurableOperations } from "./Durable.ts";
 import {
   DurableFunction,
   type DurableFunctionImpl,
@@ -301,13 +303,12 @@ const makeWorkflowRunner = <ROut, E, RIn>(
 > =>
   Effect.gen(function* () {
     const context = yield* Effect.context<LambdaServices>();
-    // Facts about the executing process, read raw: a Config read here would be
-    // bound into the function's env at plan time (reserved Lambda keys).
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- reads the executing Lambda's identity
-    const functionName = yield* Effect.sync(() => process.env.AWS_LAMBDA_FUNCTION_NAME);
+    // Facts about the executing process, read outside Config: a Config read
+    // here would be bound into the function's env at plan time (reserved
+    // Lambda keys).
+    const functionName = yield* readEnvString("AWS_LAMBDA_FUNCTION_NAME");
     // Child workflows start on the version this function is running.
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- reads the executing Lambda's identity
-    const version = yield* Effect.sync(() => process.env.AWS_LAMBDA_FUNCTION_VERSION ?? "$LATEST");
+    const version = (yield* readEnvString("AWS_LAMBDA_FUNCTION_VERSION")) ?? "$LATEST";
     const handlers = new Map<string, Registration>();
     const calls = makeCalls(
       (effect) => effect.pipe(Effect.provide(context)),
@@ -335,7 +336,9 @@ const makeWorkflowRunner = <ROut, E, RIn>(
         if (!registration) {
           return yield* Effect.die(new Error(`Workflow ${invocation.workflow} is not hosted here`));
         }
-        const durable = yield* DurableStep;
+        // Activities run concurrently, so each operation is identified by its
+        // name: the order they start in can differ on replay.
+        const durable = yield* (yield* DurableStep).byName;
         const runContext = yield* Effect.context<never>();
         const { workflow, execute } = registration;
         const payload = yield* Schema.decodeEffect(payloadCodec(workflow))(invocation.payload).pipe(
@@ -391,7 +394,7 @@ interface Registration {
 class CurrentRun extends Context.Service<
   CurrentRun,
   {
-    readonly durable: DurableStep["Service"];
+    readonly durable: DurableOperations;
     readonly context: Context.Context<never>;
     readonly clocks: Map<string, Duration.Duration>;
     readonly instance: WorkflowEngine.WorkflowInstance["Service"];
@@ -490,9 +493,6 @@ interface Calls {
   readonly fail: (callbackId: string, errorType: string) => Effect.Effect<void>;
 }
 
-const unwrap = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const makeCalls = (
   provide: <A, E>(effect: Effect.Effect<A, E, LambdaServices>) => Effect.Effect<A, E>,
   functionName: Effect.Effect<string>,
@@ -531,7 +531,8 @@ const makeCalls = (
         Lambda.getDurableExecution({ DurableExecutionArn: executionArn }).pipe(
           Effect.map((execution) => ({
             status: execution.Status,
-            result: unwrap(execution.Result),
+            // The workflow engine decodes the result's JSON itself.
+            result: reveal(execution.Result),
           })),
         ),
       ),
@@ -554,7 +555,7 @@ const makeCalls = (
       run(
         Lambda.sendDurableExecutionCallbackFailure({
           CallbackId: callbackId,
-          Error: { ErrorType: errorType, ErrorMessage: errorType },
+          Error: { ErrorType: Redacted.make(errorType), ErrorMessage: Redacted.make(errorType) },
         }).pipe(Effect.asVoid),
       ),
   };

@@ -1,6 +1,6 @@
 import * as cfAccounts from "@distilled.cloud/cloudflare/accounts";
 import * as CfCredentialsModule from "@distilled.cloud/cloudflare/Credentials";
-import * as cfMemberships from "@distilled.cloud/cloudflare/memberships";
+import * as user from "@distilled.cloud/cloudflare/user";
 import {
   AuthError,
   AuthProviderLayer,
@@ -12,14 +12,12 @@ import {
 } from "alchemy/Auth/AuthProvider";
 import { deviceOAuth } from "alchemy/Auth/BrowserOAuth";
 import { CredentialsStore, displayRedacted } from "alchemy/Auth/Credentials";
-import { getEnvRedacted, getEnvRequired, mapPromptCancellation } from "alchemy/Auth/Env";
+import { getEnv, getEnvRedacted, getEnvRequired, mapPromptCancellation } from "alchemy/Auth/Env";
 import { withProfileCredentialsLock } from "alchemy/Auth/Lock";
-import {
-  storedSecret,
-  storedValueText,
-  validateFieldValues,
-} from "alchemy/Auth/StoredAuthProvider";
+import { refreshAndSave } from "alchemy/Auth/Refresh";
+import { storedSecret, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -92,7 +90,7 @@ const withOAuthCredentials = <A, E, R>(
 const listVisibleAccounts = Effect.gen(function* () {
   // Both endpoints page at 20 by default; walk every page so users with more
   // accounts than that can pick any of them.
-  const membershipAccounts = yield* cfMemberships.listMemberships.items({ perPage: 50 }).pipe(
+  const membershipAccounts = yield* user.listMemberships.items({ perPage: 50 }).pipe(
     Stream.runCollect,
     Effect.map((memberships) =>
       Array.from(memberships).flatMap((membership) =>
@@ -132,6 +130,21 @@ const selectAccount = (accessToken: string) =>
     if (accounts.length === 1 && account !== undefined) {
       yield* Interaction.info(`Using Cloudflare account ${account.name}.`);
       return account.id;
+    }
+    // A terminal without input (an agent, CI) can't pick from a list, so it
+    // names the account in CLOUDFLARE_ACCOUNT_ID instead.
+    if (!(yield* Interaction.Interaction).terminal.input) {
+      const accountId = yield* getEnv("CLOUDFLARE_ACCOUNT_ID");
+      const named = accounts.find((a) => a.id === accountId);
+      if (named !== undefined) {
+        yield* Interaction.info(`Using Cloudflare account ${named.name}.`);
+        return named.id;
+      }
+      return yield* AuthError.make({
+        message:
+          `This Cloudflare login can see several accounts (${accounts.map((a) => `${a.name} ${a.id}`).join(", ")}). ` +
+          "Set CLOUDFLARE_ACCOUNT_ID to the one to use.",
+      });
     }
     return yield* Interaction.select({
       message: "Select a Cloudflare account",
@@ -183,6 +196,17 @@ const configureMethods: ReadonlyArray<ConfigureMethod> = [
 const promptOAuthScopes = (currentConfig?: CloudflareAuthConfig) =>
   Effect.gen(function* () {
     const interaction = yield* Interaction.Interaction;
+    // A terminal without input can't answer, but the browser login after this
+    // works headless: keep the scopes chosen before, or take every scope.
+    if (!interaction.terminal.input) {
+      const previous = customOAuthScopeDefaults(currentConfig);
+      const kept = previous.length > 0 && previous.length < ALL_SCOPE_IDS.length;
+      yield* Interaction.info({
+        message: "Cloudflare OAuth scopes",
+        detail: kept ? "the scopes chosen before" : "All Scopes",
+      });
+      return previous.length > 0 ? previous : [...ALL_SCOPE_IDS];
+    }
     const mode = yield* interaction.prompt
       .select({
         message: "Cloudflare OAuth scopes",
@@ -437,29 +461,28 @@ export const CloudflareAuth = AuthProviderLayer<
               const fresh =
                 creds.expires > now + 10_000
                   ? creds
-                  : yield* client.refresh(creds).pipe(
-                      Effect.mapError((e) =>
-                        NeedsReauth.make({
-                          provider: CLOUDFLARE_AUTH_PROVIDER_NAME,
-                          profile: profileName,
-                          message: `Cloudflare OAuth refresh failed. ${reauth}`,
-                          cause: e,
-                        }),
+                  : yield* refreshAndSave(
+                      client.refresh(creds).pipe(
+                        Effect.mapError((e) =>
+                          NeedsReauth.make({
+                            provider: CLOUDFLARE_AUTH_PROVIDER_NAME,
+                            profile: profileName,
+                            message: `Cloudflare OAuth refresh failed. ${reauth}`,
+                            cause: e,
+                          }),
+                        ),
                       ),
+                      (fresh) =>
+                        updateConfig?.({
+                          method: "oauth",
+                          accountId,
+                          clientId: fresh.clientId,
+                          access: Redacted.value(fresh.access),
+                          refresh: Redacted.value(fresh.refresh),
+                          expires: fresh.expires,
+                          scopes: fresh.scopes,
+                        }) ?? Effect.void,
                     );
-              if (fresh !== creds) {
-                yield* (
-                  updateConfig?.({
-                    method: "oauth",
-                    accountId,
-                    clientId: fresh.clientId,
-                    access: Redacted.value(fresh.access),
-                    refresh: Redacted.value(fresh.refresh),
-                    expires: fresh.expires,
-                    scopes: fresh.scopes,
-                  }) ?? Effect.void
-                );
-              }
               return {
                 type: "oauth" as const,
                 accessToken: fresh.access,
@@ -612,26 +635,27 @@ export const CloudflareAuth = AuthProviderLayer<
                           return yield* Interaction.info(
                             "Cloudflare: refreshing OAuth credentials...",
                           ).pipe(
-                            Effect.andThen(OAuthClient.refresh(currentCredentials)),
-                            Effect.flatMap((credentials) => {
-                              const config = {
-                                ...current,
-                                clientId: credentials.clientId,
-                                access: Redacted.value(credentials.access),
-                                refresh: Redacted.value(credentials.refresh),
-                                expires: credentials.expires,
-                                scopes: credentials.scopes,
-                              };
-                              // Saved here, under the lock, when the caller can
-                              // take it; otherwise handed back for the caller to save.
-                              const unsaved: Effect.Effect<typeof config | undefined, AuthError> =
-                                updateConfig === undefined
-                                  ? Effect.succeed(config)
-                                  : Effect.as(updateConfig(config), undefined);
-                              return unsaved.pipe(
-                                Effect.map((config) => ({ type: "refreshed" as const, config })),
-                              );
-                            }),
+                            Effect.andThen(
+                              refreshAndSave(
+                                OAuthClient.refresh(currentCredentials).pipe(
+                                  Effect.map((credentials) => ({
+                                    ...current,
+                                    clientId: credentials.clientId,
+                                    access: Redacted.value(credentials.access),
+                                    refresh: Redacted.value(credentials.refresh),
+                                    expires: credentials.expires,
+                                    scopes: credentials.scopes,
+                                  })),
+                                ),
+                                (config) => updateConfig?.(config) ?? Effect.void,
+                              ),
+                            ),
+                            // Saved above, under the lock, when the caller can take
+                            // it; otherwise handed back for the caller to save.
+                            Effect.map((config) => ({
+                              type: "refreshed" as const,
+                              config: updateConfig === undefined ? config : undefined,
+                            })),
                             Effect.tap(() =>
                               Interaction.success("Cloudflare: OAuth credentials refreshed."),
                             ),
@@ -657,9 +681,12 @@ export const CloudflareAuth = AuthProviderLayer<
         ),
         Match.exhaustive,
         // A blanket mapError must never swallow the NeedsReauth tag —
-        // the profile UI matches on it to render "needs re-login".
+        // the profile UI matches on it to render "needs re-login" — nor an
+        // AuthError, whose message is the reason the CLI prints.
         Effect.mapError((e) =>
-          Schema.is(NeedsReauth)(e) ? e : AuthError.make({ message: "login failed", cause: e }),
+          Schema.is(NeedsReauth)(e) || Schema.is(AuthError)(e)
+            ? e
+            : AuthError.make({ message: "login failed", cause: e }),
         ),
       );
 
@@ -733,10 +760,10 @@ export const CloudflareAuth = AuthProviderLayer<
       }
       return validateFieldValues(CLOUDFLARE_AUTH_PROVIDER_NAME, storedFields, input.values).pipe(
         Effect.flatMap((values) => {
-          const accountId = (storedValueText(values.accountId) ?? "").trim().toLowerCase();
+          const accountId = (reveal(values.accountId) ?? "").trim().toLowerCase();
           const apiToken = storedSecret(values.apiToken);
           const apiKey = storedSecret(values.apiKey);
-          const email = storedValueText(values.email);
+          const email = reveal(values.email);
           if (apiToken !== undefined && apiKey === undefined && email === undefined) {
             return persist({
               method: "stored",

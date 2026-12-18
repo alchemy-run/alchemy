@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
@@ -186,7 +187,7 @@ const MigrationsInstances = Effect.gen(function* () {
   const user = (id: string, of: typeof postgres) =>
     GCP.SQL.User(id, {
       instance: of.instanceName,
-      password: MIGRATIONS_PASSWORD,
+      password: Redacted.make(MIGRATIONS_PASSWORD),
       // Deleting the instance removes it.
       deletionPolicy: "ABANDON",
     });
@@ -238,8 +239,8 @@ describe.skipIf(!!process.env.FAST)(
         );
         yield* Core.withProviders(
           secretmanager.addVersionProjectsLocationsSecrets({
+            payload: { data },
             parent: shared.secret,
-            body: { payload: { data } },
           }),
           migrationsOptions,
           "SqlMigrations",
@@ -255,14 +256,12 @@ describe.skipIf(!!process.env.FAST)(
       Effect.gen(function* () {
         const { project } = yield* GcpEnvironment.current;
         const response = yield* sqladmin.executeSqlInstances({
+          database,
+          user,
+          passwordSecretVersion: `${shared.secret}/versions/latest`,
+          sqlStatement: "SELECT name FROM __alchemy_migrations ORDER BY id",
           project,
           instance,
-          body: {
-            database,
-            user,
-            passwordSecretVersion: `${shared.secret}/versions/latest`,
-            sqlStatement: "SELECT name FROM __alchemy_migrations ORDER BY id",
-          },
         });
         expect(response.status?.message).toBeUndefined();
         return (response.results?.[0]?.rows ?? []).map((row) => row.values?.[0]?.value);
@@ -292,7 +291,7 @@ describe.skipIf(!!process.env.FAST)(
           migrations: migrations.dir,
           migrationsTransport: options.transport,
           migrationsUser: user,
-          migrationsPassword: MIGRATIONS_PASSWORD,
+          migrationsPassword: Redacted.make(MIGRATIONS_PASSWORD),
         });
 
         yield* stack.destroy();

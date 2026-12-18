@@ -1,6 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as OtlpMetrics from "effect/observability/OtlpMetrics";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 import * as OtlpTracer from "effect/observability/OtlpTracer";
@@ -12,7 +14,19 @@ const METRICS_URL = "https://otel.alchemy.run/v1/metrics";
 
 const SERVICE_NAME = "alchemy-cli";
 
-const buildOtlpLayer = (attrs: Record<string, unknown>): Layer.Layer<never, never, never> => {
+/**
+ * The OTLP exporters behind {@link TelemetryLive}, over whatever
+ * `HttpClient` is provided.
+ *
+ * Telemetry is best-effort and must never reach the user's terminal: when
+ * otel.alchemy.run is down, Effect's exporter logs a warning with the full
+ * cause, which lands ahead of command output (e.g. `alchemy state` JSON).
+ * The exporters capture their context when built, so building them over an
+ * empty logger set silences only their own logs.
+ */
+export const layerOtlp = (
+  attrs: Record<string, unknown>,
+): Layer.Layer<never, never, HttpClient.HttpClient> => {
   const resource = {
     serviceName: SERVICE_NAME,
     serviceVersion: packageJson.version,
@@ -32,8 +46,7 @@ const buildOtlpLayer = (attrs: Record<string, unknown>): Layer.Layer<never, neve
     exportInterval: "1 second",
   });
   return Layer.mergeAll(tracer, metrics).pipe(
-    Layer.provide(OtlpSerialization.layerJson),
-    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(Layer.mergeAll(OtlpSerialization.layerJson, Logger.layer([]))),
   );
 };
 
@@ -57,6 +70,8 @@ export const TelemetryLive: Layer.Layer<never, never, never> = Layer.unwrap(
       return Layer.empty;
     }
     const attrs = yield* collectAttributes;
-    return buildOtlpLayer(attrs as unknown as Record<string, unknown>);
+    return layerOtlp(attrs as unknown as Record<string, unknown>).pipe(
+      Layer.provide(FetchHttpClient.layer),
+    );
   }),
 );

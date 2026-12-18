@@ -36,6 +36,32 @@ test.provider(
   { tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"] },
 );
 
+test.provider(
+  "a scheduled() returned on the shape registers its crons and is not an RPC method",
+  (scratch) =>
+    Effect.gen(function* () {
+      yield* scratch.destroy();
+      const { shapeWorkerName, shapeUrl } = yield* stack;
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const { schedules } = yield* workers.getScriptSchedule({
+        accountId,
+        scriptName: shapeWorkerName,
+      });
+      expect(schedules.map(({ cron }) => cron)).toEqual(["* * * * *"]);
+
+      const client = yield* HttpClient.HttpClient;
+      const rpc = yield* client.get(`${shapeUrl}/rpc`).pipe(
+        Effect.flatMap((res) =>
+          res.status === 200 ? res.json : Effect.fail(new Error(`Worker not ready: ${res.status}`)),
+        ),
+        Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 8 }),
+      );
+      expect(rpc).toEqual({ greeting: "hello cron", scheduled: "undefined" });
+      yield* scratch.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"] },
+);
+
 // New schedules can take up to 15 minutes to propagate. Retain the fixture
 // with NO_DESTROY=1 before opting into wall-clock delivery. The local suite
 // covers native scheduled dispatch without waiting for cloud propagation.

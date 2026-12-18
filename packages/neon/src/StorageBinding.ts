@@ -3,6 +3,7 @@ import * as Binding from "alchemy/Binding";
 import * as Output from "alchemy/Output";
 import { defaultProviderMode } from "alchemy/ProviderMode";
 import { CurrentRuntimeContext, type RuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -114,7 +115,7 @@ export const makeStorageBinding = (scope: "storage:read" | "storage:write") =>
                     message: `Missing storage binding variable ${key}`,
                   }),
                 )
-              : Effect.succeed(Redacted.isRedacted(value) ? Redacted.value(value) : value),
+              : Effect.succeed(reveal(value)),
           ),
         );
       const config = Effect.gen(function* () {

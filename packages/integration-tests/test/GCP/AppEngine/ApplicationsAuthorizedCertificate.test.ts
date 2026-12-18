@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as appengine from "@distilled.cloud/gcp/appengine_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { isServiceEnabled } from "../ServiceState.ts";
@@ -84,16 +85,14 @@ test.provider.skipIf(runLifecycle)(
 
       const error = yield* Effect.flip(
         appengine.createProjectsLocationsApplicationsAuthorizedCertificates({
+          displayName: "Alchemy Appengine Probe",
+          certificateRawData: {
+            publicCertificate: CERT_A,
+            privateKey: Redacted.make(KEY_A),
+          },
           projectsId: project,
           locationsId: location,
           applicationsId: project,
-          body: {
-            displayName: "Alchemy Appengine Probe",
-            certificateRawData: {
-              publicCertificate: CERT_A,
-              privateKey: KEY_A,
-            },
-          },
         }),
       );
       expect(error._tag).toEqual("ServiceDisabled");
@@ -115,7 +114,7 @@ test.provider.skipIf(!runLifecycle)(
           return yield* GCP.AppEngine.ApplicationsAuthorizedCertificate("FrontendTls", {
             displayName: "frontend",
             publicCertificate: CERT_A,
-            privateKey: KEY_A,
+            privateKey: Redacted.make(KEY_A),
           });
         }),
       );
@@ -140,7 +139,7 @@ test.provider.skipIf(!runLifecycle)(
             location: created.location,
             displayName: "frontend-prod",
             publicCertificate: CERT_B,
-            privateKey: KEY_B,
+            privateKey: Redacted.make(KEY_B),
           });
         }),
       );

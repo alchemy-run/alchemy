@@ -238,7 +238,7 @@ describe.skipIf(skipSlow)(
             content: Output.map(zone.nameServers, (nameServers) => nameServers[index]!),
           }),
         );
-        return { hostedZoneId: zone.id, nameServers: zone.nameServers };
+        return { hostedZoneId: zone.hostedZoneId, nameServers: zone.nameServers };
       }),
     );
 

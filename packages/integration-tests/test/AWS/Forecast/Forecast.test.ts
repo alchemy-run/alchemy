@@ -6,6 +6,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as forecast from "@distilled.cloud/aws/forecast";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -105,12 +106,12 @@ test.provider.skipIf(!process.env.AWS_TEST_FORECAST)(
                 { attributeName: "target_value", attributeType: "float" },
               ],
             },
-            tags: { Environment: "test" },
+            tags: { Environment: Redacted.make("test") },
           });
           const group = yield* DatasetGroup("Sales", {
             domain: "CUSTOM",
             datasetArns: [dataset.datasetArn],
-            tags: { Environment: "test" },
+            tags: { Environment: Redacted.make("test") },
           });
           return { dataset, group };
         }),
@@ -152,12 +153,12 @@ test.provider.skipIf(!process.env.AWS_TEST_FORECAST)(
                 { attributeName: "target_value", attributeType: "float" },
               ],
             },
-            tags: { Environment: "test" },
+            tags: { Environment: Redacted.make("test") },
           });
           const group = yield* DatasetGroup("Sales", {
             domain: "CUSTOM",
             datasetArns: [],
-            tags: { Environment: "test", Extra: "yes" },
+            tags: { Environment: Redacted.make("test"), Extra: Redacted.make("yes") },
           });
           return { dataset, group };
         }),
