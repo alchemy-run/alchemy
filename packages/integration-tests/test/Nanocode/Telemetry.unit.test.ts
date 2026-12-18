@@ -46,18 +46,20 @@ describe("Nanocode telemetry", { tags: ["provider:nanocode", "unit"] }, () => {
       ),
     );
   });
-});
 
-test.effect("Split completion usage goes to the same counters without inventing model calls", () =>
-  Effect.gen(function* () {
-    const before = yield* Metric.value(Telemetry.inputTokens);
-    const calls = yield* Metric.value(Telemetry.modelCalls);
-    yield* Telemetry.record({
-      type: "turn",
-      status: "completed",
-      usage: { inputTokens: 17, outputTokens: 4, cachedTokens: 3 },
-    });
-    expect((yield* Metric.value(Telemetry.inputTokens)).count - before.count).toBe(17);
-    expect(yield* Metric.value(Telemetry.modelCalls)).toEqual(calls);
-  }),
-);
+  test.effect(
+    "Split completion usage goes to the same counters without inventing model calls",
+    () =>
+      Effect.gen(function* () {
+        const before = yield* Metric.value(Telemetry.inputTokens);
+        const calls = yield* Metric.value(Telemetry.modelCalls);
+        yield* Telemetry.record({
+          type: "turn",
+          status: "completed",
+          usage: { inputTokens: 17, outputTokens: 4, cachedTokens: 3 },
+        });
+        expect((yield* Metric.value(Telemetry.inputTokens)).count - before.count).toBe(17);
+        expect(yield* Metric.value(Telemetry.modelCalls)).toEqual(calls);
+      }),
+  );
+});

@@ -98,33 +98,36 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 20000 },
   );
-});
 
-test.effect("deleting a sandbox blocks only another open of that session", () =>
-  Effect.gen(function* () {
-    const removing = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    const sandboxes = Layer.succeed(AI.Sandboxes, {
-      open: () => Effect.die("No sandbox tools"),
-      suspend: () => Effect.void,
-      remove: () => Effect.andThen(Deferred.succeed(removing, undefined), Deferred.await(release)),
-    });
-    const live = Layer.mergeAll(HarnessLive, RuntimeContext.phantom, cannedLive(Effect.void)).pipe(
-      Layer.provideMerge(Layer.merge(SqliteStorage(":memory:"), sandboxes)),
-    );
-    yield* Effect.gen(function* () {
-      const harness = yield* Harness({ models: [Canned] });
-      const previous = harness.session("old");
-      yield* previous.open();
-      const deleting = yield* previous.delete.pipe(Effect.forkChild);
-      yield* Deferred.await(removing);
-      const waiting = yield* previous.open().pipe(Effect.forkChild);
-      yield* harness
-        .session("new")
-        .open()
-        .pipe(Effect.timeout("2 seconds"), Effect.ensuring(Deferred.succeed(release, undefined)));
-      yield* Fiber.join(deleting);
-      yield* Fiber.join(waiting);
-    }).pipe(Effect.provide(live));
-  }).pipe(Effect.timeout("7 seconds")),
-);
+  test.effect("deleting a sandbox blocks only another open of that session", () =>
+    Effect.gen(function* () {
+      const removing = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const sandboxes = Layer.succeed(AI.Sandboxes, {
+        open: () => Effect.die("No sandbox tools"),
+        suspend: () => Effect.void,
+        remove: () =>
+          Effect.andThen(Deferred.succeed(removing, undefined), Deferred.await(release)),
+      });
+      const live = Layer.mergeAll(
+        HarnessLive,
+        RuntimeContext.phantom,
+        cannedLive(Effect.void),
+      ).pipe(Layer.provideMerge(Layer.merge(SqliteStorage(":memory:"), sandboxes)));
+      yield* Effect.gen(function* () {
+        const harness = yield* Harness({ models: [Canned] });
+        const previous = harness.session("old");
+        yield* previous.open();
+        const deleting = yield* previous.delete.pipe(Effect.forkChild);
+        yield* Deferred.await(removing);
+        const waiting = yield* previous.open().pipe(Effect.forkChild);
+        yield* harness
+          .session("new")
+          .open()
+          .pipe(Effect.timeout("2 seconds"), Effect.ensuring(Deferred.succeed(release, undefined)));
+        yield* Fiber.join(deleting);
+        yield* Fiber.join(waiting);
+      }).pipe(Effect.provide(live));
+    }).pipe(Effect.timeout("7 seconds")),
+  );
+});

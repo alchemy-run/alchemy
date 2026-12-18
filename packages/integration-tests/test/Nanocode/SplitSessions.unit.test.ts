@@ -275,30 +275,33 @@ describe("AgentSessions", { tags: ["unit", "provider:nanocode"] }, () => {
       expect(declared.definitions).toEqual([]);
     }),
   );
-});
 
-test.effect("prompt waits for the configured deadline when a queued turn needs more polls", () => {
-  let polls = 0;
-  return Effect.gen(function* () {
-    const notes = yield* Notes;
-    const pending = yield* notes
-      .get("slow")
-      .prompt("hello", { requestId: "queued" })
-      .pipe(Effect.forkChild);
-    yield* TestClock.adjust("45 seconds");
-    expect(yield* Fiber.join(pending)).toEqual({ text: "finished" });
-  }).pipe(
-    Effect.provide(
-      client(async (request) =>
-        request.method === "POST"
-          ? Response.json({ status: "queued" }, { status: 202 })
-          : Response.json(
-              ++polls < 11
-                ? { status: "running" }
-                : { status: "completed", ok: { message: "finished" } },
-            ),
-      ),
-    ),
-    Effect.provide(TestClock.layer()),
+  test.effect(
+    "prompt waits for the configured deadline when a queued turn needs more polls",
+    () => {
+      let polls = 0;
+      return Effect.gen(function* () {
+        const notes = yield* Notes;
+        const pending = yield* notes
+          .get("slow")
+          .prompt("hello", { requestId: "queued" })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("45 seconds");
+        expect(yield* Fiber.join(pending)).toEqual({ text: "finished" });
+      }).pipe(
+        Effect.provide(
+          client(async (request) =>
+            request.method === "POST"
+              ? Response.json({ status: "queued" }, { status: 202 })
+              : Response.json(
+                  ++polls < 11
+                    ? { status: "running" }
+                    : { status: "completed", ok: { message: "finished" } },
+                ),
+          ),
+        ),
+        Effect.provide(TestClock.layer()),
+      );
+    },
   );
 });

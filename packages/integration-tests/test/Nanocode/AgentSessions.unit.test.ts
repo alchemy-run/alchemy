@@ -159,6 +159,7 @@ test.effect(
       Effect.provide(RuntimeContext.phantom),
     );
   },
+  { tags: ["unit", "provider:nanocode"] },
 );
 
 test.effect(
@@ -240,90 +241,98 @@ test.effect(
       ]),
     );
   },
+  { tags: ["unit", "provider:nanocode"] },
 );
 
-test.effect("a declared tool failure rejects the native host call with its message", () =>
-  Effect.gen(function* () {
-    const reject = AI.Tool(
-      "reject",
-      {
-        description: "Reject this request.",
-        parameters: Schema.Struct({}),
-        success: Schema.String,
-        failure: Schema.String,
-      },
-      () => Effect.fail("permission denied"),
-    );
-    const service = yield* makeToolService([reject], {}, Layer.empty);
-    const response = yield* toolRequest(service)("call", {
-      name: "reject",
-      input: {},
-      authority: { account_id: "test", session_id: "id" },
-      context: { call_id: "first" },
-    });
-    expect(response.status).toBe(422);
-    expect(yield* Effect.promise(() => response.text())).toContain("permission denied");
-  }).pipe(Effect.provideService(WorkerEnvironment, {}), Effect.provide(RuntimeContext.phantom)),
-);
-
-test.effect("a tool can recover from rejected workspace operations and an expired lease", () => {
-  const probe = AI.Tool(
-    "probe",
-    {
-      description: "Report sandbox failures.",
-      parameters: Schema.Struct({}),
-      success: Schema.Array(Schema.String),
-    },
-    Effect.fn(function* () {
-      const sandbox = yield* AI.Sandbox;
-      const recover = <A>(operation: Effect.Effect<A, AI.SandboxError>) =>
-        operation.pipe(
-          Effect.as("unexpected success"),
-          Effect.catchTag("SandboxError", (error) =>
-            Effect.succeed(error.operation + " " + error.message),
-          ),
-        );
-      return yield* Effect.all([
-        recover(sandbox.readFile("missing")),
-        recover(sandbox.writeFile("file", "text")),
-        recover(sandbox.writeFile("file", new Uint8Array())),
-        recover(sandbox.exec("test")),
-      ]);
-    }),
-  );
-  const reject = async () => {
-    throw new Error("sandbox unavailable");
-  };
-  return Effect.gen(function* () {
-    const service = yield* makeToolService([probe], {}, Layer.empty);
-    const invoke = (session_id: string) =>
-      toolRequest(service)("call", {
-        name: "probe",
+test.effect(
+  "a declared tool failure rejects the native host call with its message",
+  () =>
+    Effect.gen(function* () {
+      const reject = AI.Tool(
+        "reject",
+        {
+          description: "Reject this request.",
+          parameters: Schema.Struct({}),
+          success: Schema.String,
+          failure: Schema.String,
+        },
+        () => Effect.fail("permission denied"),
+      );
+      const service = yield* makeToolService([reject], {}, Layer.empty);
+      const response = yield* toolRequest(service)("call", {
+        name: "reject",
         input: {},
-        context: { call_id: "call" },
-        stateBinding: "STATE",
-        authority: { account_id: "account", session_name: "test", session_id },
+        authority: { account_id: "test", session_id: "id" },
+        context: { call_id: "first" },
       });
-    const active = yield* invoke("active");
-    expect(active.status).toBe(200);
-    expect(yield* Effect.promise(() => active.json())).toEqual(
-      ["readFile", "writeFile", "writeFile", "exec"].map((op) => op + " sandbox unavailable"),
-    );
-    const expired = yield* invoke("expired");
-    expect(expired.status).toBe(200);
-    expect(yield* Effect.promise(() => expired.json())).toEqual(
-      Array(4).fill("open sandbox unavailable"),
-    );
-  }).pipe(
-    Effect.provideService(WorkerEnvironment, {
-      STATE: {
-        idFromName: (name: string) => name,
-        get: () => ({
-          alchemyWorkspace: async (id: string) => (id === "active" ? 1 : reject()),
-        }),
+      expect(response.status).toBe(422);
+      expect(yield* Effect.promise(() => response.text())).toContain("permission denied");
+    }).pipe(Effect.provideService(WorkerEnvironment, {}), Effect.provide(RuntimeContext.phantom)),
+  { tags: ["unit", "provider:nanocode"] },
+);
+
+test.effect(
+  "a tool can recover from rejected workspace operations and an expired lease",
+  () => {
+    const probe = AI.Tool(
+      "probe",
+      {
+        description: "Report sandbox failures.",
+        parameters: Schema.Struct({}),
+        success: Schema.Array(Schema.String),
       },
-      STATE_SANDBOX: { readBytes: reject, write: reject, writeBytes: reject, run: reject },
-    }),
-    Effect.provide(RuntimeContext.phantom),
-  );
-});
+      Effect.fn(function* () {
+        const sandbox = yield* AI.Sandbox;
+        const recover = <A>(operation: Effect.Effect<A, AI.SandboxError>) =>
+          operation.pipe(
+            Effect.as("unexpected success"),
+            Effect.catchTag("SandboxError", (error) =>
+              Effect.succeed(error.operation + " " + error.message),
+            ),
+          );
+        return yield* Effect.all([
+          recover(sandbox.readFile("missing")),
+          recover(sandbox.writeFile("file", "text")),
+          recover(sandbox.writeFile("file", new Uint8Array())),
+          recover(sandbox.exec("test")),
+        ]);
+      }),
+    );
+    const reject = async () => {
+      throw new Error("sandbox unavailable");
+    };
+    return Effect.gen(function* () {
+      const service = yield* makeToolService([probe], {}, Layer.empty);
+      const invoke = (session_id: string) =>
+        toolRequest(service)("call", {
+          name: "probe",
+          input: {},
+          context: { call_id: "call" },
+          stateBinding: "STATE",
+          authority: { account_id: "account", session_name: "test", session_id },
+        });
+      const active = yield* invoke("active");
+      expect(active.status).toBe(200);
+      expect(yield* Effect.promise(() => active.json())).toEqual(
+        ["readFile", "writeFile", "writeFile", "exec"].map((op) => op + " sandbox unavailable"),
+      );
+      const expired = yield* invoke("expired");
+      expect(expired.status).toBe(200);
+      expect(yield* Effect.promise(() => expired.json())).toEqual(
+        Array(4).fill("open sandbox unavailable"),
+      );
+    }).pipe(
+      Effect.provideService(WorkerEnvironment, {
+        STATE: {
+          idFromName: (name: string) => name,
+          get: () => ({
+            alchemyWorkspace: async (id: string) => (id === "active" ? 1 : reject()),
+          }),
+        },
+        STATE_SANDBOX: { readBytes: reject, write: reject, writeBytes: reject, run: reject },
+      }),
+      Effect.provide(RuntimeContext.phantom),
+    );
+  },
+  { tags: ["unit", "provider:nanocode"] },
+);

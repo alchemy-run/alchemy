@@ -75,5 +75,5 @@ test.live(
         server.stop(true);
       }
     }),
-  { timeout: 5000 },
+  { timeout: 5000, tags: ["unit", "provider:nanocode"] },
 );
