@@ -87,14 +87,19 @@ test.provider(
           description: "second",
           public: true,
           tags: ["b", "c"],
-          metadata: { model: "large", params: { temperature: 0.5 } },
+          // A null inside an array is data, not a removed key.
+          metadata: { model: "large", params: { temperature: 0.5 }, runs: [{ score: null }] },
           baseExperimentId: baseline,
           datasetId: second,
         })),
       );
       expect(updated.experimentId).toBe(experiment.experimentId);
       expect(updated.name).toBe(name);
-      expect(updated.metadata).toEqual({ model: "large", params: { temperature: 0.5 } });
+      expect(updated.metadata).toEqual({
+        model: "large",
+        params: { temperature: 0.5 },
+        runs: [{ score: null }],
+      });
       yield* eventually(getExperiment(experiment.experimentId), (observed) => {
         expect(observed.name).toBe(name);
         expect(observed.description).toBe("second");
@@ -104,6 +109,7 @@ test.provider(
         expect(observed.metadata).toEqual({
           model: "large",
           params: { temperature: 0.5, top_p: null },
+          runs: [{ score: null }],
         });
         expect(observed.base_exp_id).toBe(baseline.experimentId);
         expect(observed.dataset_id).toBe(second.datasetId);

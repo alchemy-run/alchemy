@@ -3,7 +3,7 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { isPlainObject, stripNullFields } from "alchemy/Util/data";
+import { isPlainObject } from "alchemy/Util/data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -254,10 +254,21 @@ const metadataPatch = (
   return Object.keys(patch).length > 0 ? patch : undefined;
 };
 
+/**
+ * Metadata or repo info without the keys a merge patch has nulled. Unlike
+ * `stripNullFields`, arrays are left whole: a `null` inside one is the
+ * user's data, not a removed key.
+ */
+const withoutNulls = (value: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(value)
+      .filter(([, child]) => child !== null)
+      .map(([key, child]) => [key, isPlainObject(child) ? withoutNulls(child) : child]),
+  );
+
 const toAttributes = (experiment: braintrust.Experiment): ExperimentAttributes => {
-  // A merge patch leaves a removed key stored as `null`.
-  const metadata = stripNullFields<Record<string, unknown>>(experiment.metadata ?? {});
-  const repoInfo = stripNullFields<Record<string, unknown>>({ ...experiment.repo_info });
+  const metadata = withoutNulls(experiment.metadata ?? {});
+  const repoInfo = withoutNulls({ ...experiment.repo_info });
   return {
     experimentId: experiment.id,
     projectId: experiment.project_id,
