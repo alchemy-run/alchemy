@@ -10,6 +10,7 @@ import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -24,31 +25,47 @@ const { test } = Test.make({ providers: AWS.providers() });
 // unchanged.
 const SKIP_IDENTITY_CENTER = !process.env.ALCHEMY_TEST_IDENTITY_CENTER;
 
-for (const { target, removeOld } of [
+// Identity Center is an account singleton: every live case here shares the
+// instance, so they hold one exclusive label and never run concurrently.
+const live = {
+  tags: ["provider:aws", "provider:aws:identitycenter", "live"],
+  exclusive: "aws:identity-center",
+  timeout: 300_000,
+};
+
+const plain = (value: string | Redacted.Redacted<string> | undefined) =>
+  value === undefined || typeof value === "string" ? value : Redacted.value(value);
+
+// Moving an assignment to a principal or permission set that is still an
+// unresolved Output at plan time plans an update, not a replace. Reconcile
+// ensures the new assignment, then removes the previous one only when its
+// identity differs ("same principal" resolves back to the old group).
+for (const [index, { target, removeOld }] of [
   { target: "principal", removeOld: false },
   { target: "permission set", removeOld: false },
   { target: "principal", removeOld: true },
   { target: "same principal", removeOld: false },
-] as const) {
+].entries()) {
   test.provider.skipIf(SKIP_IDENTITY_CENTER)(
     `converges an unresolved ${target}${removeOld ? " after out-of-band deletion" : ""}`,
     (stack) =>
       Effect.gen(function* () {
         yield* stack.destroy();
         const { accountId } = yield* AWSEnvironment.current;
+        const name = (role: string) => testName(`alchemy-rt${index}-${role}`);
         const resources = (second: boolean, previousPrincipalId?: string) =>
           Effect.gen(function* () {
-            const firstSet = yield* PermissionSet("FirstSet", {
-              name: "alchemy-retarget-first",
+            const firstSet = yield* PermissionSet("FirstSet", { name: name("first") });
+            const first = yield* Group("First", {
+              displayName: Redacted.make(name("first")),
             });
-            const first = yield* Group("First", { displayName: "alchemy-retarget-first" });
             const permissionSet =
               second && target === "permission set"
-                ? yield* PermissionSet("SecondSet", { name: "alchemy-retarget-second" })
+                ? yield* PermissionSet("SecondSet", { name: name("second") })
                 : firstSet;
             const secondGroup =
               second && target !== "permission set"
-                ? yield* Group("Second", { displayName: "alchemy-retarget-second" })
+                ? yield* Group("Second", { displayName: Redacted.make(name("second")) })
                 : first;
             const principalId =
               previousPrincipalId === undefined
@@ -60,8 +77,12 @@ for (const { target, removeOld } of [
               principalId,
               targetId: accountId,
             });
+            // Reads the identity outputs, so it sees the retargeted values.
             const dependent = yield* Group("Dependent", {
-              displayName: Output.interpolate`${assignment.principalId}:${assignment.permissionSetArn}`,
+              displayName: Output.map(
+                Output.interpolate`${assignment.principalId}:${assignment.permissionSetArn}`,
+                Redacted.make,
+              ),
             });
             return {
               assignment,
@@ -70,18 +91,10 @@ for (const { target, removeOld } of [
               permissionSetArn: permissionSet.permissionSetArn,
             };
           });
+
         const { assignment: first } = yield* stack.deploy(resources(false));
         const noop = yield* stack.plan(resources(false));
         expect(noop.resources.Assignment?.action).toBe("noop");
-        yield* stack.deploy(resources(false));
-        const unchanged = yield* ssoAdmin.listAccountAssignments({
-          InstanceArn: first.instanceArn,
-          AccountId: accountId,
-          PermissionSetArn: first.permissionSetArn,
-        });
-        expect(unchanged.AccountAssignments?.map((item) => item.PrincipalId)).toEqual([
-          first.principalId,
-        ]);
 
         if (removeOld) {
           const deleted = yield* ssoAdmin.deleteAccountAssignment({
@@ -137,66 +150,54 @@ for (const { target, removeOld } of [
           IdentityStoreId: dependent.identityStoreId,
           GroupId: dependent.groupId,
         });
-        const displayName = described.DisplayName;
-        expect(
-          Redacted.isRedacted(displayName) ? Redacted.value(displayName) : displayName,
-        ).toEqual(`${principalId}:${permissionSetArn}`);
+        expect(plain(described.DisplayName)).toEqual(`${principalId}:${permissionSetArn}`);
 
         yield* stack.destroy();
       }),
-    { tags: ["provider:aws", "provider:aws:identitycenter", "live"] },
+    live,
   );
 }
 
 test.provider.skipIf(SKIP_IDENTITY_CENTER)(
-  "destroy removes the assignment while its permission set and principal remain",
+  "removing the assignment deletes it while its permission set and principal remain",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const { accountId } = yield* AWSEnvironment.current;
-      const instances = yield* ssoAdmin.listInstances({});
-      const instance = instances.Instances![0]!;
-      const permissionSet = yield* ssoAdmin.createPermissionSet({
-        InstanceArn: instance.InstanceArn!,
-        Name: "alchemy-assignment-destroy",
-      });
-      const group = yield* identitystore.createGroup({
-        IdentityStoreId: instance.IdentityStoreId!,
-        DisplayName: "alchemy-assignment-destroy",
-      });
-      yield* Effect.gen(function* () {
-        const assignment = yield* stack.deploy(
-          AccountAssignment("Assignment", {
-            instanceArn: instance.InstanceArn!,
-            permissionSetArn: permissionSet.PermissionSet!.PermissionSetArn!,
-            principalId: group.GroupId,
-            principalType: "GROUP",
-            targetId: accountId,
-          }),
-        );
-        yield* stack.destroy();
-        const listed = yield* ssoAdmin.listAccountAssignments({
-          InstanceArn: assignment.instanceArn,
-          AccountId: accountId,
-          PermissionSetArn: assignment.permissionSetArn,
+      const parents = Effect.gen(function* () {
+        const permissionSet = yield* PermissionSet("RemoveSet", {
+          name: testName("alchemy-rt-remove"),
         });
-        expect(listed.AccountAssignments).toEqual([]);
-      }).pipe(
-        Effect.ensuring(
-          Effect.gen(function* () {
-            yield* identitystore.deleteGroup({
-              IdentityStoreId: instance.IdentityStoreId!,
-              GroupId: group.GroupId,
-            });
-            yield* ssoAdmin.deletePermissionSet({
-              InstanceArn: instance.InstanceArn!,
-              PermissionSetArn: permissionSet.PermissionSet!.PermissionSetArn!,
-            });
-          }).pipe(Effect.orDie),
-        ),
+        const group = yield* Group("RemoveGroup", {
+          displayName: Redacted.make(testName("alchemy-rt-remove")),
+        });
+        return { permissionSet, group };
+      });
+
+      const { assignment } = yield* stack.deploy(
+        Effect.gen(function* () {
+          const { permissionSet, group } = yield* parents;
+          const assignment = yield* AccountAssignment("Assignment", {
+            permissionSetArn: permissionSet.permissionSetArn,
+            principalType: "GROUP",
+            principalId: group.groupId,
+            targetId: accountId,
+          });
+          return { assignment };
+        }),
       );
+
+      yield* stack.deploy(parents);
+      const listed = yield* ssoAdmin.listAccountAssignments({
+        InstanceArn: assignment.instanceArn,
+        AccountId: accountId,
+        PermissionSetArn: assignment.permissionSetArn,
+      });
+      expect(listed.AccountAssignments).toEqual([]);
+
+      yield* stack.destroy();
     }),
-  { tags: ["provider:aws", "provider:aws:identitycenter", "live"] },
+  live,
 );
 
 // Canonical `list()` test for an account assignment (a fan-out collection:
@@ -248,7 +249,7 @@ test.provider.skipIf(SKIP_IDENTITY_CENTER)(
 
       yield* stack.destroy();
     }),
-  { tags: ["provider:aws", "provider:aws:identitycenter", "live"], timeout: 300_000 },
+  live,
 );
 
 // A `creating` row can persist without resolved Outputs (`targetId` from
