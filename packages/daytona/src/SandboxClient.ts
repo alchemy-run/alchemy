@@ -424,7 +424,7 @@ export const makeSandboxMethods = (
     );
   // Sockets dial with the runtime's global WebSocket (Workers, Node 22+, Bun, Deno).
   const socket = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    toolbox(Effect.provide(effect, Socket.layerWebSocketConstructorGlobal));
+    effect.pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal), toolbox);
   const stream = <A, E, R>(body: Stream.Stream<A, E, R>) =>
     Effect.context<Credentials | HttpClient.HttpClient | Socket.WebSocketConstructor>().pipe(
       Effect.map((context) => Stream.provideContext(body, context)),

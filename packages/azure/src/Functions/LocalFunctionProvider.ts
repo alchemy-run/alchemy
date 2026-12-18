@@ -143,26 +143,27 @@ export const LocalFunctionProvider = () =>
               );
             yield* mirror("stdout");
             yield* mirror("stderr");
-            yield* Effect.raceFirst(
-              Deferred.await(ready).pipe(
-                Effect.timeoutOrElse({
-                  duration: "60 seconds",
-                  orElse: () =>
-                    Effect.fail(
-                      new LocalFunctionFailed({
-                        fqn,
-                        message: "the process did not start serving in 60 s",
-                      }),
-                    ),
-                }),
-              ),
-              child.exitCode.pipe(
-                Effect.flatMap((exitCode) =>
+            yield* ready.pipe(
+              Deferred.await,
+              Effect.timeoutOrElse({
+                duration: "60 seconds",
+                orElse: () =>
                   Effect.fail(
                     new LocalFunctionFailed({
                       fqn,
-                      message: `the process exited with code ${exitCode}`,
+                      message: "the process did not start serving in 60 s",
                     }),
+                  ),
+              }),
+              Effect.raceFirst(
+                child.exitCode.pipe(
+                  Effect.flatMap((exitCode) =>
+                    Effect.fail(
+                      new LocalFunctionFailed({
+                        fqn,
+                        message: `the process exited with code ${exitCode}`,
+                      }),
+                    ),
                   ),
                 ),
               ),

@@ -81,7 +81,7 @@ export {
 
 /** Whether the storage refused a commit or a read, as another runner's instance had committed. */
 const isFenced = <E>(cause: Cause.Cause<E>) =>
-  Predicate.isTagged(Cause.squash(cause), "Cluster.ObjectFenced");
+  cause.pipe(Cause.squash, Predicate.isTagged("Cluster.ObjectFenced"));
 
 /** How long an instance whose jobs another runner's instance cut short waits before it looks again. */
 const FENCED_RETRY_MILLIS = 1_000;
@@ -191,10 +191,9 @@ const remote =
           get: (_, method) =>
             method === LIVE_METHOD
               ? (attachment: string, socket?: string) =>
-                  Stream.unwrap(
-                    Effect.map(namespace.getByName(objectName(cls, key)), (client) =>
-                      client.Live({ attachment, socket }),
-                    ),
+                  namespace.getByName(objectName(cls, key)).pipe(
+                    Effect.map((client) => client.Live({ attachment, socket })),
+                    Stream.unwrap,
                   )
               : method === TELL_METHOD
                 ? (socket: string, text: string) =>
@@ -271,35 +270,40 @@ export const connectObject = (namespace: Namespace, key: string, attachment: str
     const accepted = yield* Deferred.make<void>();
     // What the client sends is told to the object, which answers in its
     // frames. The client closed: stop pushing.
-    const closed = Effect.scoped(
-      Effect.flatMap(socket.reader, ({ pull }) =>
-        Effect.forever(
-          Effect.flatMap(
-            Effect.tap(pull, () => Deferred.await(accepted)),
-            (messages) =>
-              Effect.forEach(
-                messages,
-                // A text frame arrives as bytes on some runtimes.
-                (message) =>
-                  Effect.ignoreCause(
-                    stub[TELL_METHOD](
-                      name,
-                      typeof message === "string" ? message : new TextDecoder().decode(message),
-                    ),
+    const closed = socket.reader.pipe(
+      Effect.flatMap(({ pull }) =>
+        pull.pipe(
+          Effect.tap(() => Deferred.await(accepted)),
+          Effect.flatMap((messages) =>
+            Effect.forEach(
+              messages,
+              // A text frame arrives as bytes on some runtimes.
+              (message) =>
+                Effect.ignoreCause(
+                  stub[TELL_METHOD](
+                    name,
+                    typeof message === "string" ? message : new TextDecoder().decode(message),
                   ),
-                { discard: true },
-              ),
+                ),
+              { discard: true },
+            ),
           ),
+          Effect.forever,
         ),
       ),
-    ).pipe(Effect.ignore);
+      Effect.scoped,
+      Effect.ignore,
+    );
     yield* Effect.raceFirst(
       frames.pipe(
         Stream.runForEach((frame) =>
-          Effect.andThen(
-            Deferred.succeed(accepted, undefined),
-            writer.write(
-              frame._tag === "Frame" ? frame.text : new Socket.CloseEvent(frame.code, frame.reason),
+          Deferred.succeed(accepted, undefined).pipe(
+            Effect.andThen(
+              writer.write(
+                frame._tag === "Frame"
+                  ? frame.text
+                  : new Socket.CloseEvent(frame.code, frame.reason),
+              ),
             ),
           ),
         ),
@@ -439,14 +443,17 @@ export const layerObjectHost = <PoolReq>(
       // joined. Storage commits one statement at a time, so it never holds
       // a connection the cluster's own work waits for.
       const runnerSql = yield* Deferred.make<Option.Option<SqlClient>>();
-      const sql = Effect.flatMap(Deferred.await(runnerSql), (shared) =>
-        Option.isSome(shared)
-          ? Effect.succeed(shared.value)
-          : Effect.die(
-              new HasNoPool({
-                message: `${name} runs on a pool with no database and no storage of its own for its instances.`,
-              }),
-            ),
+      const sql = runnerSql.pipe(
+        Deferred.await,
+        Effect.flatMap((shared) =>
+          Option.isSome(shared)
+            ? Effect.succeed(shared.value)
+            : Effect.die(
+                new HasNoPool({
+                  message: `${name} runs on a pool with no database and no storage of its own for its instances.`,
+                }),
+              ),
+        ),
       );
       const provide = (host: ObjectHost["Service"], runner: ClusterObjects["Service"]["runner"]) =>
         Context.make(ObjectHost, { ...host, name, connect: connectObject }).pipe(
@@ -609,7 +616,7 @@ export const layerObjectHost = <PoolReq>(
           storage,
           exclusive: (effect) => gate.exclusive(effect),
           // Background work stays part of the call that started it.
-          waitUntil: (effect) => Effect.asVoid(Effect.forkIn(effect, instanceScope)),
+          waitUntil: (effect) => effect.pipe(Effect.forkIn(instanceScope), Effect.asVoid),
           sockets: {
             accept: () =>
               Effect.gen(function* () {
@@ -675,7 +682,7 @@ export const layerObjectHost = <PoolReq>(
               // What another runner's instance left to run is this one's now.
               Effect.tapCause((cause) =>
                 isFenced(cause) && Option.isNone(native)
-                  ? Effect.forkIn(Effect.ignoreCause(arm), instanceScope)
+                  ? arm.pipe(Effect.ignoreCause, Effect.forkIn(instanceScope))
                   : Effect.void,
               ),
             ),

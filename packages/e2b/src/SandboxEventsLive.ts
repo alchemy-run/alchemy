@@ -42,16 +42,11 @@ export const SandboxEventsLive = Layer.effect(
         (yield* Namespace.push(host.LogicalId, Random(`E2BEventsSecret${path}`))).text;
 
       if (!globalThis.__ALCHEMY_RUNTIME__) {
-        yield* Namespace.push(
-          host.LogicalId,
-          Effect.asVoid(
-            createWebhook(`E2BEvents${path}`, {
-              url: Output.interpolate`${host.url}${path}`,
-              events: [...(props.events ?? ALL_SANDBOX_EVENTS)],
-              signatureSecret: secret,
-            }),
-          ),
-        );
+        yield* createWebhook(`E2BEvents${path}`, {
+          url: Output.interpolate`${host.url}${path}`,
+          events: [...(props.events ?? ALL_SANDBOX_EVENTS)],
+          signatureSecret: secret,
+        }).pipe(Effect.asVoid, Namespace.push(host.LogicalId));
       }
 
       // Registers the secret on the host at deploy, reads it back at runtime.

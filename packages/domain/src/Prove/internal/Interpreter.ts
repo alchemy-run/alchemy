@@ -1469,9 +1469,9 @@ export const make = (given: Loader, run: Run): Interpreter => {
         _tag: "Native",
         name: "super",
         call: (given, at) =>
-          Effect.as(
-            Effect.andThen(initialise(parent, self, given, at), fieldsOf(cls, read, self)),
-            Value.undef,
+          initialise(parent, self, given, at).pipe(
+            Effect.andThen(fieldsOf(cls, read, self)),
+            Effect.as(Value.undef),
           ),
       });
     yield* invoke(

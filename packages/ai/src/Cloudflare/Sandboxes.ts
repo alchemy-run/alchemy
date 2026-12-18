@@ -239,9 +239,9 @@ const sandboxObject = (
               // The first piece crosses at once, so the caller isn't held until the command prints.
               return Stream.concat(
                 Stream.make<[WireOutput]>({ fd: "stdout", data: "", id }),
-                Stream.merge(
-                  Stream.map(process.stdout ?? Stream.empty, piece("stdout")),
-                  Stream.map(process.stderr ?? Stream.empty, piece("stderr")),
+                (process.stdout ?? Stream.empty).pipe(
+                  Stream.map(piece("stdout")),
+                  Stream.merge(Stream.map(process.stderr ?? Stream.empty, piece("stderr"))),
                 ),
               );
             }),

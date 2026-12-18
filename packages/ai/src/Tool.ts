@@ -595,17 +595,14 @@ const toolTag = (name: string) => {
     static readonly [ToolTagTypeId] = true;
     static readonly toolName = name;
     static make(spec: ToolSpec, impl: Effect.Effect<AnyHandler, never, unknown> | AnyHandler) {
-      return Layer.effect(
-        this as never,
-        framed(
-          "Tool",
-          name,
-        )(
-          Effect.map(implOf(name, impl), (handler): ToolTagService => ({
+      return Layer.effect(this as never)(
+        implOf(name, impl).pipe(
+          Effect.map((handler): ToolTagService => ({
             kind: "tool",
             spec,
             handler,
           })),
+          framed("Tool", name),
         ),
       );
     }

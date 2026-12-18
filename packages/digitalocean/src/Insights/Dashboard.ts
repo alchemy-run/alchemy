@@ -87,7 +87,7 @@ export const DashboardProvider = () =>
     read: Effect.fn(function* ({ output }) {
       if (output === undefined) return undefined;
       const observed = yield* observe(output.dashboardId);
-      return Option.getOrUndefined(Option.map(observed, toAttrs));
+      return observed.pipe(Option.map(toAttrs), Option.getOrUndefined);
     }),
     reconcile: Effect.fn(function* ({ news, output }) {
       const spec = JSON.stringify(news.definition);

@@ -108,9 +108,9 @@ const instanceOf =
         // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- `services` holds what the Layer requires
         const context = yield* Layer.buildWithMemoMap(layer, Layer.makeMemoMapUnsafe(), scope).pipe(
           Effect.provideContext(
-            Context.merge(
-              Context.add(services, InstanceSetup, { add: (effect) => void setup.push(effect) }),
-              Context.omit(InstanceSetup)(ambient),
+            services.pipe(
+              Context.add(InstanceSetup, { add: (effect) => void setup.push(effect) }),
+              Context.merge(Context.omit(InstanceSetup)(ambient)),
             ),
           ),
           Effect.orDie,
@@ -166,7 +166,7 @@ export const make = <A, E, R, R2>(
       // provide are hosted; a call to another one finds no instances.
       let clients = Context.empty() as Context.Context<never>;
       for (const process of declared.values()) {
-        if (Option.isSome(Context.getOption(given, process))) continue;
+        if (given.pipe(Context.getOption(process), Option.isSome)) continue;
         clients = Context.add(
           clients,
           process,
@@ -197,7 +197,7 @@ export const make = <A, E, R, R2>(
       local = built;
       let provided = Context.empty() as Context.Context<never>;
       for (const process of declared.values()) {
-        if (Option.isNone(Context.getOption(built, process))) continue;
+        if (built.pipe(Context.getOption(process), Option.isNone)) continue;
         const hosted = yield* declare(
           process.processName,
           instanceOf(process, layer, services, () => local!),
@@ -379,9 +379,8 @@ const socketsOf = (instance: Instance) =>
         const running = followers.get(id);
         if (running === undefined) return Effect.void;
         followers.delete(id);
-        return Effect.andThen(
-          Deferred.succeed(running.stop, undefined),
-          Deferred.await(running.ended),
+        return Deferred.succeed(running.stop, undefined).pipe(
+          Effect.andThen(Deferred.await(running.ended)),
         );
       });
 
@@ -440,7 +439,8 @@ const socketsOf = (instance: Instance) =>
           /** Ends once the session is idle, was sent nothing for a while, and is asked nothing. */
           const quiet: Effect.Effect<void> = Effect.suspend(() => {
             const mark = sent;
-            return Effect.andThen(Deferred.await(rested), Effect.sleep(REST)).pipe(
+            return Deferred.await(rested).pipe(
+              Effect.andThen(Effect.sleep(REST)),
               Effect.flatMap(() =>
                 idle && sent === mark && !acting.has(kept.key) ? Effect.void : quiet,
               ),
@@ -454,9 +454,8 @@ const socketsOf = (instance: Instance) =>
               Effect.ensuring(
                 Effect.suspend(() => {
                   if (followers.get(kept.id) === self) followers.delete(kept.id);
-                  return Effect.andThen(
-                    Deferred.succeed(self.ended, undefined),
-                    Deferred.succeed(started, undefined),
+                  return Deferred.succeed(self.ended, undefined).pipe(
+                    Effect.andThen(Deferred.succeed(started, undefined)),
                   );
                 }),
               ),
@@ -477,15 +476,15 @@ const socketsOf = (instance: Instance) =>
       Effect.acquireUseRelease(
         Effect.sync(() => void acting.set(key, (acting.get(key) ?? 0) + 1)),
         () =>
-          Effect.andThen(
-            Effect.flatMap(sockets, (all) =>
+          sockets.pipe(
+            Effect.flatMap((all) =>
               Effect.forEach(
                 all.filter(({ kept }) => kept.key === key && !followers.has(kept.id)),
                 ({ socket, kept }) => follow(socket, kept),
                 { discard: true },
               ),
             ),
-            effect,
+            Effect.andThen(effect),
           ),
         () =>
           Effect.sync(() => {

@@ -335,11 +335,11 @@ export const Bind: Effect.Effect<BindHost> = Effect.gen(function* () {
         }
         yield* runtime.set(
           WEB_IDENTITY_ROLE_ENV,
-          Output.fromEffect(
+          AWSEnvironment.current.pipe(
             Effect.map(
-              AWSEnvironment.current,
               ({ accountId, partition }) => `arn:${partition}:iam::${accountId}:role/${roleName}`,
             ),
+            Output.fromEffect,
           ) as Output.Output<string>,
         );
         yield* runtime.set(
@@ -395,11 +395,11 @@ export const Bind: Effect.Effect<BindHost> = Effect.gen(function* () {
         }
         yield* runtime.set(
           WEB_IDENTITY_ROLE_ENV,
-          Output.fromEffect(
+          AWSEnvironment.current.pipe(
             Effect.map(
-              AWSEnvironment.current,
               ({ accountId, partition }) => `arn:${partition}:iam::${accountId}:role/${roleName}`,
             ),
+            Output.fromEffect,
           ) as Output.Output<string>,
         );
         yield* runtime.set(
@@ -459,11 +459,11 @@ export const Bind: Effect.Effect<BindHost> = Effect.gen(function* () {
         }
         yield* runtime.set(
           WEB_IDENTITY_ROLE_ENV,
-          Output.fromEffect(
+          AWSEnvironment.current.pipe(
             Effect.map(
-              AWSEnvironment.current,
               ({ accountId, partition }) => `arn:${partition}:iam::${accountId}:role/${roleName}`,
             ),
+            Output.fromEffect,
           ) as Output.Output<string>,
         );
         yield* runtime.set(
@@ -480,11 +480,11 @@ export const Bind: Effect.Effect<BindHost> = Effect.gen(function* () {
       // derived from the host, so the user's policy names its ARN without an
       // edge back to the Role (whose trust policy reads the user's ARN).
       const roleName = yield* federatedRoleName(host);
-      const roleArn = Output.fromEffect(
+      const roleArn = AWSEnvironment.current.pipe(
         Effect.map(
-          AWSEnvironment.current,
           ({ accountId, partition }) => `arn:${partition}:iam::${accountId}:role/${roleName}`,
         ),
+        Output.fromEffect,
       ) as Output.Output<string>;
       const user = yield* IamUser(`${id}User`, {
         inlinePolicies: {

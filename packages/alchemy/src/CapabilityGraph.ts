@@ -508,8 +508,11 @@ export const framed =
           if (options?.hosted === false) graph.unhosted(frame);
           // What the term's build gives is the term: a lookup that receives it
           // (a tool's handler, through the Layer around it) reaches this frame.
-          return Effect.tap(Effect.provideService(effect, CurrentFrame, frame), (made) =>
-            Effect.sync(() => graph.provides(frame, new Map([[`${kind}:${name}`, made]]))),
+          return effect.pipe(
+            Effect.provideService(CurrentFrame, frame),
+            Effect.tap((made) =>
+              Effect.sync(() => graph.provides(frame, new Map([[`${kind}:${name}`, made]]))),
+            ),
           );
         });
 
@@ -610,9 +613,9 @@ export const observeLayerBuilds = (
     real.getOrElseMemoize(layer, scope, (_, layerScope) =>
       Effect.flatMap(CurrentFrame, (parent) => {
         const frame = graph.frame("Layer", undefined, parent);
-        return Effect.map(
-          Effect.provideService(build(self, layerScope), CurrentFrame, frame),
-          (out) => {
+        return build(self, layerScope).pipe(
+          Effect.provideService(CurrentFrame, frame),
+          Effect.map((out) => {
             const services = out.mapUnsafe;
             graph.provides(frame, services);
             const first = services.keys().next();
@@ -627,21 +630,20 @@ export const observeLayerBuilds = (
                 new Map(made.mapUnsafe).set(
                   key,
                   Layer.fromBuild((memoMap, scope) =>
-                    Effect.tap(
-                      Effect.provideService(
-                        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a Layer of any services: the map is generic over what it builds
-                        Layer.buildWithMemoMap(value, memoMap, scope),
-                        CurrentFrame,
-                        frame,
+                    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a Layer of any services: the map is generic over what it builds
+                    value.pipe(
+                      Layer.buildWithMemoMap(memoMap, scope),
+                      Effect.provideService(CurrentFrame, frame),
+                      Effect.tap((built) =>
+                        Effect.sync(() => graph.provides(frame, built.mapUnsafe)),
                       ),
-                      (built) => Effect.sync(() => graph.provides(frame, built.mapUnsafe)),
                     ),
                   ),
                 ),
               );
             }
             return made;
-          },
+          }),
         );
       }),
     );

@@ -174,7 +174,7 @@ export const makeWorkerRuntimeContext = (
           };
         listeners.push(
           Effect.isEffect(handler)
-            ? Effect.map(Effect.provide(handler, services), withServices)
+            ? handler.pipe(Effect.provide(services), Effect.map(withServices))
             : Effect.succeed(withServices(handler)),
         );
       })) as any as FunctionContext["listen"],

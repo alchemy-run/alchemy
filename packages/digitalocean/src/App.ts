@@ -523,20 +523,21 @@ export const AppProvider = () =>
         read: Effect.fn(function* ({ id, olds, output }) {
           if (output !== undefined) {
             const observed = yield* observe(output.appId);
-            return Option.getOrUndefined(
-              Option.map(observed, (app) => ({
+            return observed.pipe(
+              Option.map((app) => ({
                 ...output,
                 name: app.spec.name,
                 url: app.live_url ?? output.url,
               })),
+              Option.getOrUndefined,
             );
           }
           // A generated name is this resource's; a chosen one proves nothing.
           if (olds.name !== undefined) return undefined;
           const generatedName = yield* physicalName(id);
           const named = yield* observeByName(generatedName);
-          return Option.getOrUndefined(
-            Option.map(named, (app) => ({
+          return named.pipe(
+            Option.map((app) => ({
               appId: app.id,
               urn: `do:app:${app.id}`,
               name: app.spec.name,
@@ -545,6 +546,7 @@ export const AppProvider = () =>
               imageUri: "",
               code: { hash: "" },
             })),
+            Option.getOrUndefined,
           );
         }),
         diff: Effect.fn(function* ({ id, news: desired, output }) {

@@ -296,12 +296,13 @@ export const makeSandboxAgentClient = (stub: SandboxAgentRpc): SandboxAgentClien
     ping: stub["sandbox.ping"]().pipe(call, Effect.asVoid),
     exec: (command, options) => call(stub["sandbox.exec"](command, wireExecOptions(options))),
     start: (command, options) =>
-      Effect.map(call(stub["sandbox.start"](command, wireExecOptions(options))), ({ id }) =>
-        attach(id),
+      stub["sandbox.start"](command, wireExecOptions(options)).pipe(
+        call,
+        Effect.map(({ id }) => attach(id)),
       ),
     attach,
     files: {
-      read: (path) => Effect.map(call(stub["sandbox.files.read"](path)), fromBase64),
+      read: (path) => stub["sandbox.files.read"](path).pipe(call, Effect.map(fromBase64)),
       readText: (path) => call(stub["sandbox.files.readText"](path)),
       write: (path, data) => call(stub["sandbox.files.write"](path, toBase64(toBytes(data)))),
       list: (path) => call(stub["sandbox.files.list"](path)),
@@ -311,18 +312,21 @@ export const makeSandboxAgentClient = (stub: SandboxAgentRpc): SandboxAgentClien
     },
     pty: {
       open: (options) =>
-        Effect.map(call(stub["sandbox.pty.open"](options)), ({ id }) => ({
-          id,
-          output: stub["sandbox.pty.output"](id).pipe(
-            call,
-            Stream.unwrap,
-            Stream.mapError(reviveSandboxError),
-          ),
-          write: (data: string | Uint8Array) =>
-            call(stub["sandbox.pty.write"](id, toBase64(toBytes(data)))),
-          resize: (size: { readonly cols: number; readonly rows: number }) =>
-            call(stub["sandbox.pty.resize"](id, size.cols, size.rows)),
-        })),
+        stub["sandbox.pty.open"](options).pipe(
+          call,
+          Effect.map(({ id }) => ({
+            id,
+            output: stub["sandbox.pty.output"](id).pipe(
+              call,
+              Stream.unwrap,
+              Stream.mapError(reviveSandboxError),
+            ),
+            write: (data: string | Uint8Array) =>
+              call(stub["sandbox.pty.write"](id, toBase64(toBytes(data)))),
+            resize: (size: { readonly cols: number; readonly rows: number }) =>
+              call(stub["sandbox.pty.resize"](id, size.cols, size.rows)),
+          })),
+        ),
     },
   };
 };

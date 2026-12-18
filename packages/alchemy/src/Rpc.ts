@@ -537,9 +537,9 @@ const withoutStream = (encode: (take: (stream: unknown) => boolean) => string) =
 
 /** `head` (one line of JSON) and then `stream`'s chunks, as NDJSON. */
 const encodeStreamMember = (head: string, stream: unknown): Stream.Stream<Uint8Array, never, any> =>
-  Stream.concat(
-    Stream.encodeText(Stream.succeed(`${head}\n`)),
-    encodeRpcResponseStream(stream as Stream.Stream<unknown, unknown, unknown>),
+  Stream.succeed(`${head}\n`).pipe(
+    Stream.encodeText,
+    Stream.concat(encodeRpcResponseStream(stream as Stream.Stream<unknown, unknown, unknown>)),
   );
 
 /**
@@ -601,8 +601,11 @@ export const decodeRpcRequest = <E>(request: {
 }): Effect.Effect<Array<unknown>, E | RpcDecodeError> =>
   request.headers[RPC_STREAM_MEMBER_HEADER] === undefined
     ? Effect.flatMap(request.text, (text) => decodeRpcArgs(text, decodeRpcJson))
-    : Effect.flatMap(decodeStreamMember(request.stream), ([head, stream]) =>
-        decodeRpcArgs(head, (text) => decodeRpcJson(text, stream)),
+    : request.stream.pipe(
+        decodeStreamMember,
+        Effect.flatMap(([head, stream]) =>
+          decodeRpcArgs(head, (text) => decodeRpcJson(text, stream)),
+        ),
       );
 
 const JSON_RESPONSE = { contentType: "application/json" } as const;
@@ -688,8 +691,9 @@ export const decodeRpcResponse = <E>(response: {
   if (response.headers[RPC_STREAM_MEMBER_HEADER] === undefined) {
     return Effect.flatMap(response.text, (text) => decode(text));
   }
-  return Effect.flatMap(decodeStreamMember(response.stream), ([head, stream]) =>
-    decode(head, stream),
+  return response.stream.pipe(
+    decodeStreamMember,
+    Effect.flatMap(([head, stream]) => decode(head, stream)),
   );
 };
 
@@ -1036,8 +1040,9 @@ const StreamTypeId = "~effect/Stream";
 export const asEffectOrStream = (
   call: Effect.Effect<unknown, unknown>,
 ): Effect.Effect<unknown, unknown> => {
-  const streamForm = Stream.unwrap(
-    Effect.map(call, (value) => (Stream.isStream(value) ? value : Stream.succeed(value))),
+  const streamForm = call.pipe(
+    Effect.map((value) => (Stream.isStream(value) ? value : Stream.succeed(value))),
+    Stream.unwrap,
   );
   return Object.assign(call, {
     [StreamTypeId]: (streamForm as any)[StreamTypeId],

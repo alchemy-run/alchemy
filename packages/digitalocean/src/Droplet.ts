@@ -382,7 +382,10 @@ const isDueForReplacement = Effect.fn(function* (
   const createdAt = DateTime.make(observed.createdAt);
   if (replaceAfter === undefined || Option.isNone(createdAt)) return false;
   const now = yield* DateTime.now;
-  return DateTime.isLessThanOrEqualTo(DateTime.addDuration(createdAt.value, replaceAfter), now);
+  return createdAt.value.pipe(
+    DateTime.addDuration(replaceAfter),
+    DateTime.isLessThanOrEqualTo(now),
+  );
 });
 
 const needsReplacement = Effect.fn(function* (

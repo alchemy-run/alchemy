@@ -1149,8 +1149,9 @@ export const targetOf = (
 ): string | undefined => {
   const route = routeOf(aggregate, command);
   if (!Effect.isEffect(route)) return route;
-  const exit = runInstantly(
-    Effect.provideContext(route, (context ?? Context.empty()) as Context.Context<unknown>),
+  const exit = route.pipe(
+    Effect.provideContext((context ?? Context.empty()) as Context.Context<unknown>),
+    runInstantly,
   );
   return exit !== undefined && Exit.isSuccess(exit) ? exit.value : undefined;
 };

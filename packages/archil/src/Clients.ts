@@ -558,14 +558,13 @@ export const makeReadDiskClient = (
   share: ShareStrategy,
 ): ReadDiskClient => {
   const body = (key: string, range?: string) =>
-    Stream.unwrap(
-      Effect.map(
-        Effect.flatMap(ref, (r) => S3.getObject({ Bucket: bucketOf(r), Key: key, Range: range })),
-        (object) => object.Body ?? Stream.empty,
-      ),
+    ref.pipe(
+      Effect.flatMap((r) => S3.getObject({ Bucket: bucketOf(r), Key: key, Range: range })),
+      Effect.map((object) => object.Body ?? Stream.empty),
+      Stream.unwrap,
     );
   const get = (key: string, options?: { readonly range?: string }) =>
-    run(Effect.map(Stream.runCollect(body(key, options?.range)), concatBytes));
+    run(body(key, options?.range).pipe(Stream.runCollect, Effect.map(concatBytes)));
   return {
     get,
     getText: (key) => Effect.map(get(key), (bytes) => new TextDecoder().decode(bytes)),
@@ -584,15 +583,15 @@ export const makeReadDiskClient = (
       ),
     list: (prefix, options) =>
       run.stream(
-        Stream.unwrap(
-          Effect.map(ref, (r) =>
+        ref.pipe(
+          Effect.map((r) =>
             S3.listObjectsV2.pages({
               Bucket: bucketOf(r),
               Prefix: prefix,
               Delimiter: options?.recursive ? undefined : "/",
             }),
           ),
-        ).pipe(
+          Stream.unwrap,
           Stream.flatMap((page) =>
             Stream.fromIterable(
               (page.Contents ?? []).map((object): ObjectSummary => ({
@@ -1112,8 +1111,8 @@ export const makeSandboxOps = (
     revokePortToken: (tokenId) => call((id) => revokePortToken(id, tokenId)),
     listPortTokens: () =>
       authorize.stream(
-        Stream.unwrap(
-          Effect.map(sid, (id) =>
+        sid.pipe(
+          Effect.map((id) =>
             Stream.paginate(undefined as string | undefined, (cursor) =>
               archil
                 .listSandboxPortTokens({ sid: id, cursor })
@@ -1125,6 +1124,7 @@ export const makeSandboxOps = (
                 ),
             ),
           ),
+          Stream.unwrap,
         ),
       ),
     setEgress: (egress) =>

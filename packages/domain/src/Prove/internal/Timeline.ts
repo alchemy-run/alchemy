@@ -66,10 +66,13 @@ export const Current = Context.Reference<Timeline | undefined>("alchemy/Domain/P
 
 /** The timeline of the handler being read, for code that is only read inside one. */
 export const current = (site: Site, what: string): Eval<Timeline> =>
-  Effect.flatMap(Effect.service(Current), (timeline) =>
-    timeline
-      ? Effect.succeed(timeline)
-      : Effect.fail(Value.notTranslated(site, `${what} outside a handler`)),
+  Current.pipe(
+    Effect.service,
+    Effect.flatMap((timeline) =>
+      timeline
+        ? Effect.succeed(timeline)
+        : Effect.fail(Value.notTranslated(site, `${what} outside a handler`)),
+    ),
   );
 
 /** A defect, as a real one while the library runs the effect it is in. */
@@ -210,20 +213,23 @@ export const waiting = <A, E, R>(
  * fibers run in does not depend on how long it took.
  */
 export const outside = <A, E>(self: Effect.Effect<A, E>): Effect.Effect<A, E> =>
-  Effect.flatMap(Effect.service(Current), (timeline) => {
-    if (!timeline) return self;
-    return Effect.suspend(() => {
-      timeline.instant.busy++;
-      return Effect.ensuring(
-        self,
-        Effect.sync(() => {
-          timeline.instant.busy--;
-          // The fiber goes on by itself from here: what it comes to wait for has to be seen.
-          timeline.instant.kick();
-        }),
-      );
-    });
-  });
+  Current.pipe(
+    Effect.service,
+    Effect.flatMap((timeline) => {
+      if (!timeline) return self;
+      return Effect.suspend(() => {
+        timeline.instant.busy++;
+        return Effect.ensuring(
+          self,
+          Effect.sync(() => {
+            timeline.instant.busy--;
+            // The fiber goes on by itself from here: what it comes to wait for has to be seen.
+            timeline.instant.kick();
+          }),
+        );
+      });
+    }),
+  );
 
 /**
  * The random numbers of a handler that gave no seed. No two runs draw the

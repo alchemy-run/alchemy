@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
  * here, while the tool is built: a plan then lists it as what the tool reaches.
  */
 const inSandbox = <Handler>(handler: Handler) =>
-  Effect.as(Effect.serviceOption(Sandboxes), handler);
+  Sandboxes.pipe(Effect.serviceOption, Effect.as(handler));
 
 /** The most of a command's output or a file the model is given. */
 const MAX_CHARS = 30_000;

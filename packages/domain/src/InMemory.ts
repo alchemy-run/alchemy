@@ -239,27 +239,30 @@ export const make = (
     kind: keyof Run,
     register: (end: () => void) => void = () => {},
   ): Effect.Effect<() => void> =>
-    Effect.map(Effect.service(CurrentRun), (current) => {
-      // A wait outside any run of this platform counts on its own.
-      const run = current && runs.has(current) ? current : { waits: 0, polls: 0 };
-      const recount = (change: () => void) => {
-        const waited = run.waits + run.polls > 0;
-        const polled = run.polls > 0;
-        change();
-        waitingRuns += Number(run.waits + run.polls > 0) - Number(waited);
-        pollingRuns += Number(run.polls > 0) - Number(polled);
-        notify();
-      };
-      let open = true;
-      const end = () => {
-        if (!open) return;
-        open = false;
-        recount(() => run[kind]--);
-      };
-      register(end);
-      recount(() => run[kind]++);
-      return end;
-    });
+    CurrentRun.pipe(
+      Effect.service,
+      Effect.map((current) => {
+        // A wait outside any run of this platform counts on its own.
+        const run = current && runs.has(current) ? current : { waits: 0, polls: 0 };
+        const recount = (change: () => void) => {
+          const waited = run.waits + run.polls > 0;
+          const polled = run.polls > 0;
+          change();
+          waitingRuns += Number(run.waits + run.polls > 0) - Number(waited);
+          pollingRuns += Number(run.polls > 0) - Number(polled);
+          notify();
+        };
+        let open = true;
+        const end = () => {
+          if (!open) return;
+          open = false;
+          recount(() => run[kind]--);
+        };
+        register(end);
+        recount(() => run[kind]++);
+        return end;
+      }),
+    );
   /** Count the current run as waiting (or polling) while `effect` runs. */
   const hold =
     (kind: keyof Run) =>
@@ -274,8 +277,8 @@ export const make = (
    */
   const poll = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
     Effect.clockWith((clock) =>
-      hold("polls")(
-        Effect.provideService(effect, Clock.Clock, {
+      effect.pipe(
+        Effect.provideService(Clock.Clock, {
           currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
           currentTimeMillis: clock.currentTimeMillis,
           currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
@@ -285,6 +288,7 @@ export const make = (
           sleep: (duration) =>
             Effect.suspend(() => Effect.raceFirst(clock.sleep(duration), Deferred.await(changed))),
         }),
+        hold("polls"),
       ),
     );
   /**
@@ -1596,7 +1600,10 @@ export const make = (
                     all.filter((entry) => entry.seq > after).slice(0, limit),
                   ),
                 version: Effect.flatMap(get(key), (current) =>
-                  Effect.map(SubscriptionRef.get(current.snapshot), (snapshot) => snapshot.seq),
+                  current.snapshot.pipe(
+                    SubscriptionRef.get,
+                    Effect.map((snapshot) => snapshot.seq),
+                  ),
                 ),
                 routed: Effect.map(get(key), (current) => current.routed),
                 markLive: Effect.fn(function* (target) {

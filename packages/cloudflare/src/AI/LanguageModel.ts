@@ -436,7 +436,10 @@ const finishMetadata = (
 export const finishNeurons = (part: {
   readonly metadata: Response.FinishPartMetadata;
 }): number | undefined =>
-  Option.getOrUndefined(Option.map(decodeNeurons(part.metadata), (m) => m.cloudflare.neurons));
+  decodeNeurons(part.metadata).pipe(
+    Option.map((m) => m.cloudflare.neurons),
+    Option.getOrUndefined,
+  );
 
 const decodeNeurons = Schema.decodeUnknownOption(
   Schema.Struct({ cloudflare: Schema.Struct({ neurons: Schema.Number }) }),
