@@ -9,7 +9,13 @@ import {
   ClaudeCodeGroupSettings,
   ClaudeCodeGroupSettingsProvider,
 } from "./ClaudeCodeGroupSettings.ts";
+import { ClaudeCodeSettings, ClaudeCodeSettingsProvider } from "./ClaudeCodeSettings.ts";
+import { ClaudeTagBundle, ClaudeTagBundleProvider } from "./ClaudeTagBundle.ts";
 import { ClaudeTagSlackChannel, ClaudeTagSlackChannelProvider } from "./ClaudeTagSlackChannel.ts";
+import {
+  ClaudeTagSlackWorkspace,
+  ClaudeTagSlackWorkspaceProvider,
+} from "./ClaudeTagSlackWorkspace.ts";
 import { ComplianceSettings, ComplianceSettingsProvider } from "./ComplianceSettings.ts";
 import * as Credentials from "./Credentials.ts";
 import { Deployment, DeploymentProvider } from "./Deployment.ts";
@@ -23,6 +29,7 @@ import { IpAllowlist, IpAllowlistProvider } from "./IpAllowlist.ts";
 import { Memory, MemoryProvider } from "./Memory.ts";
 import { MemoryStore, MemoryStoreProvider } from "./MemoryStore.ts";
 import { Plugin, PluginProvider } from "./Plugin.ts";
+import { PluginMarketplace, PluginMarketplaceProvider } from "./PluginMarketplace.ts";
 import { RbacGroup, RbacGroupProvider } from "./RbacGroup.ts";
 import { ServiceAccount, ServiceAccountProvider } from "./ServiceAccount.ts";
 import {
@@ -70,6 +77,10 @@ export const providers = () =>
       Memory,
       MemoryStore,
       Skill,
+      ClaudeCodeSettings,
+      ClaudeTagBundle,
+      ClaudeTagSlackWorkspace,
+      PluginMarketplace,
       ClaudeTagSlackChannel,
       Plugin,
       ClaudeCodeGroupSettings,
@@ -104,6 +115,10 @@ export const providers = () =>
         MemoryProvider(),
         MemoryStoreProvider(),
         SkillProvider(),
+        ClaudeCodeSettingsProvider(),
+        ClaudeTagBundleProvider(),
+        ClaudeTagSlackWorkspaceProvider(),
+        PluginMarketplaceProvider(),
         ClaudeTagSlackChannelProvider(),
         PluginProvider(),
         ClaudeCodeGroupSettingsProvider(),

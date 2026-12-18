@@ -137,3 +137,132 @@ test.provider.skipIf(tagged === "")(
     }),
   { tags, timeout: 120_000 },
 );
+
+// The four below configure things made in the Console (a marketplace, a
+// connected Slack workspace, a bundle) or the organization's one Claude
+// Code configuration. Each runs when its id is given and the key has the
+// scope.
+const marketplace = process.env.ANTHROPIC_TEST_PLUGIN_MARKETPLACE ?? "";
+const bundle = process.env.ANTHROPIC_TEST_CLAUDE_TAG_BUNDLE ?? "";
+
+test.provider.skipIf(marketplace === "")(
+  "set a plugin marketplace's default installation, and put the old one back",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const read = organizations
+        .getPluginMarketplace({ marketplace_id: marketplace, anthropicBeta: pluginsBeta })
+        .pipe(Anthropic.asAdmin);
+      const before = (yield* read).default_installation_preference;
+      const other = before === "available" ? "not_available" : "available";
+
+      const set = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* Anthropic.PluginMarketplace("Internal", {
+            marketplace,
+            defaultInstallation: other,
+          });
+        }),
+      );
+      expect(set.defaultInstallation).toBe(other);
+      expect((yield* read).default_installation_preference).toBe(other);
+
+      yield* stack.destroy();
+      expect((yield* read).default_installation_preference).toBe(before);
+    }),
+  { tags, timeout: 120_000 },
+);
+
+test.provider.skipIf(tagged === "")(
+  "set a Slack workspace's Claude Tag settings, and put the old ones back",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const [slackWorkspace = ""] = tagged.split("/");
+      const read = organizations
+        .listSlackWorkspaces({ slack_workspace_id: slackWorkspace, anthropicBeta: claudeTagBeta })
+        .pipe(
+          Effect.map((listed) => listed.data[0]?.settings.instructions ?? null),
+          Anthropic.asAdmin,
+        );
+      const before = yield* read;
+
+      const set = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* Anthropic.ClaudeTagSlackWorkspace("Acme", {
+            slackWorkspace,
+            instructions: "Set by the Alchemy test suite.",
+          });
+        }),
+      );
+      expect(set.slackWorkspace).toBe(slackWorkspace);
+      expect(yield* read).toBe("Set by the Alchemy test suite.");
+
+      yield* stack.destroy();
+      expect(yield* read).toBe(before);
+    }),
+  { tags, timeout: 120_000 },
+);
+
+test.provider.skipIf(bundle === "" || tagged === "")(
+  "apply a Claude Tag bundle to a channel, then remove the target",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const [, slackChannel = ""] = tagged.split("/");
+      const targets = organizations
+        .listBundleTargets({ bundle_id: bundle, anthropicBeta: claudeTagBeta })
+        .pipe(
+          Effect.map((listed) =>
+            listed.data.flatMap((target) =>
+              "slack_channel_id" in target ? [target.slack_channel_id] : [],
+            ),
+          ),
+          Anthropic.asAdmin,
+        );
+
+      const applied = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* Anthropic.ClaudeTagBundle("Runbooks", {
+            bundle,
+            slackChannels: [slackChannel],
+          });
+        }),
+      );
+      expect(applied.slackChannels).toEqual([slackChannel]);
+      expect(yield* targets).toContain(slackChannel);
+
+      yield* stack.destroy();
+      expect(yield* targets).not.toContain(slackChannel);
+    }),
+  { tags, timeout: 120_000 },
+);
+
+test.provider.skipIf(!process.env.ANTHROPIC_TEST_MANAGED_SETTINGS)(
+  "declare the organization's Claude Code settings mode as it is, and leave it on destroy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const anthropicBeta = ["ce-claude-code-managed-settings-2026-10-06"];
+      const read = organizations.getClaudeCodeManagedSettingsConfiguration({ anthropicBeta }).pipe(
+        Effect.map((configuration) => configuration.mode.type),
+        Anthropic.asAdmin,
+      );
+      const before = yield* read;
+
+      // The mode the organization already has: converged, never flipped.
+      const settings = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* Anthropic.ClaudeCodeSettings("ClaudeCode", {
+            mode: before === "organization" ? "organization" : "rbac_groups",
+          });
+        }),
+      );
+      expect(settings.mode).toBe(before);
+      expect(settings.before.mode).toBe(before);
+
+      yield* stack.destroy();
+      expect(yield* read).toBe(before);
+    }),
+  { tags, timeout: 120_000, exclusive: "anthropic:claude-code-settings" },
+);

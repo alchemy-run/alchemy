@@ -35,18 +35,12 @@ const INTERNAL: ReadonlyArray<readonly [pattern: RegExp, reason: string]> = [
     "claude.ai product analytics; needs the read:analytics scope",
   ],
   [
-    /^(getPluginMarketplace|listPluginMarketplaces|updatePluginMarketplace|validatePluginMarketplaceArchive|validatePluginMarketplaceRepository|listPlugins|listPluginVersions|getPluginVersion|getPluginVersionContent|listPluginShares|listPluginInstallationSettings|removePluginInstallationSetting)$/,
-    "plugin marketplace administration beyond publishing a plugin: not built",
+    /^(listPluginMarketplaces|validatePluginMarketplaceArchive|validatePluginMarketplaceRepository|listPlugins|listPluginVersions|getPluginVersion|getPluginVersionContent|listPluginShares|listPluginInstallationSettings|removePluginInstallationSetting)$/,
+    "plugin marketplace reads, validation and per-target installation settings: not built",
   ],
-  [
-    /(Bundle|SlackWorkspace)/,
-    "Claude Tag bundles and workspace-wide settings: not built; one channel's settings are ClaudeTagSlackChannel",
-  ],
+  [/^(listBundles|getSlackWorkspace)$/, "found by id, or by its Slack id through the list"],
+  [/^getBundleTarget$/, "a bundle's targets are read through their list"],
   [/^getSlackChannel$/, "a channel's settings are found by its Slack ids"],
-  [
-    /^(getClaudeCodeManagedSettingsConfiguration|updateClaudeCodeManagedSettingsConfiguration|getClaudeCodeRbacGroupDefaultManagedSettings|updateClaudeCodeRbacGroupDefaultManagedSettings)$/,
-    "organization-wide Claude Code settings mode and group order: not built",
-  ],
   [/^(listRbacRoles|getRbacRole|listRbacRolePermissions)$/, "read-only role catalogue: not built"],
   [
     /^(listTelemetryDestinationWorkspaces|addTelemetryDestinationWorkspace|removeTelemetryDestinationWorkspace|testTelemetryDestination)$/,
