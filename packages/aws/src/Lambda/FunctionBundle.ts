@@ -80,6 +80,10 @@ export interface FunctionBundleOptions {
 export const makeFunctionBundler = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const virtualEntryPlugin = yield* Bundle.virtualEntryPlugin;
+  // The last `install` this bundler ran. A dev watcher owns one bundler and
+  // rebuilds on every code edit, which doesn't change what npm installs, so
+  // keep one install and reuse it while its inputs match (#3566).
+  let lastInstall: { key: string; files: ReadonlyArray<ZipFile> } | undefined;
 
   // Recursively list every file under `root` as sorted POSIX-relative
   // paths (prebuilt-directory packaging).
@@ -255,13 +259,24 @@ export default await bootstrap(entrypoint);
         : bundleOutput.hash;
 
       const buildArchive = Effect.gen(function* () {
-        const installedPackageFiles = hasInstalledPackages
-          ? yield* installResolvedPackages({
-              resolved,
-              overrides: installIdentity.overrides,
-              architecture: plan.architecture,
-            })
-          : [];
+        let installedPackageFiles: ReadonlyArray<ZipFile> = [];
+        if (hasInstalledPackages) {
+          const key = yield* sha256Object({
+            resolved,
+            overrides: installIdentity.overrides,
+            lockfile: installIdentity.lockfile,
+            architecture: plan.architecture,
+          });
+          installedPackageFiles =
+            lastInstall?.key === key
+              ? lastInstall.files
+              : yield* installResolvedPackages({
+                  resolved,
+                  overrides: installIdentity.overrides,
+                  architecture: plan.architecture,
+                });
+          lastInstall = { key, files: installedPackageFiles };
+        }
         const archiveFiles = [...extraFiles, ...installedPackageFiles];
         const archive = yield* zipCode(code, archiveFiles.length > 0 ? archiveFiles : undefined);
         // The S3 asset key is content-addressed, so the archive hash must be a

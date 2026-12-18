@@ -10,7 +10,6 @@ import { createPhysicalName } from "alchemy/PhysicalName";
  * adapter has no managed registry of its own (EKS pushes to ECR instead).
  */
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import type { RegistryState, WorkloadImageSource } from "../ClusterAdapter.ts";
 import type { ContainerRegistry } from "../Connection.ts";
 
@@ -21,9 +20,7 @@ const credentialsOf = (registry: ContainerRegistry): RegistryCredentials | undef
         // Docker keys credentials by host; `server` may carry a namespace.
         server: registry.server.split("/")[0]!,
         username: registry.username,
-        password: Redacted.isRedacted(registry.password)
-          ? registry.password
-          : Redacted.make(registry.password),
+        password: registry.password,
       }
     : undefined;
 

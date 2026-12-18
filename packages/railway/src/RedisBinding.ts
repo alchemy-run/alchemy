@@ -46,9 +46,7 @@ const _resolveName = (redis: Redis) =>
     return redis.LogicalId;
   });
 
-const redisUrlFromEnv = Config.Redacted(REDIS_URL_ENV).pipe(
-  Effect.map((value) => Redacted.value(value)),
-);
+const redisUrlFromEnv = Config.Redacted(REDIS_URL_ENV);
 
 export const makeRedisBinding = <Client>(options: { makeClient: (url: Url) => Client }) =>
   Effect.succeed(

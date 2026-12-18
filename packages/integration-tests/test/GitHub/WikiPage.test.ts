@@ -383,7 +383,7 @@ describe("WikiPage Git fixtures", (it) => {
           yield* provider.delete({ ...context, olds: renamed, output: replacement });
         }).pipe(
           Effect.provide(WikiPageProvider()),
-          Effect.provide(fromToken(token)),
+          Effect.provide(fromToken(Redacted.make(token))),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, localTransport),
         );
       }).pipe(Effect.scoped),
@@ -643,7 +643,9 @@ describe("WikiPage Git fixtures", (it) => {
           wikiRepository({ ...props, baseUrl: "http://wiki.example.com" }),
         );
         expect(Result.isFailure(insecure)).toBe(true);
-      }).pipe(Effect.provide(fromToken(token, { baseUrl: "enterprise.example.com" }))),
+      }).pipe(
+        Effect.provide(fromToken(Redacted.make(token), { baseUrl: "enterprise.example.com" })),
+      ),
     { tags: ["unit", "provider:github", "provider:github:wikipage", "local"] },
   );
 
@@ -673,7 +675,7 @@ describe("WikiPage Git fixtures", (it) => {
         expect(yield* diff({ ...props, format: "asciidoc" })).toBeUndefined();
         expect(yield* diff({ ...props, title: "Getting-Started" })).toBeUndefined();
         expect(yield* diff({ ...props, baseUrl: "https://api.github.com" })).toBeUndefined();
-      }).pipe(Effect.provide(WikiPageProvider()), Effect.provide(fromToken(token))),
+      }).pipe(Effect.provide(WikiPageProvider()), Effect.provide(fromToken(Redacted.make(token)))),
     { tags: ["unit", "provider:github", "provider:github:wikipage", "local"] },
   );
 });

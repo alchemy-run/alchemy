@@ -21,7 +21,7 @@ export interface ConnectionInfo {
   port: number;
   database?: string;
   username?: string;
-  password?: string;
+  password?: Redacted.Redacted<string>;
   ssl: boolean;
   /**
    * RFC-3986 connection URL — feeds `Drizzle.Postgres` / a Hyperdrive

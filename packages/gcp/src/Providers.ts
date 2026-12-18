@@ -1986,6 +1986,7 @@ import {
   BucketsDatasetsLinkProvider,
 } from "./Observability/BucketsDatasetsLink.ts";
 import { TraceScope, TraceScopeProvider } from "./Observability/TraceScope.ts";
+import { withTransientOperationRetry } from "./Operation.ts";
 import {
   AutonomousDatabase,
   AutonomousDatabaseProvider,
@@ -3612,10 +3613,20 @@ const makeProviders = () =>
           ProjectMetadataItem,
         ]) as unknown as Effect.Effect<{ providers: Record<string, any> }, never, never>).providers,
       );
+      // An operation Google ends with a transient code (INTERNAL, UNAVAILABLE,
+      // …) re-runs the whole reconcile/delete, a bounded number of times.
+      const providers: Record<string, any> = Object.fromEntries(
+        Object.entries(merged).map(([type, provider]) => [
+          type,
+          Provider.isProviderService(provider)
+            ? withTransientOperationRetry(type, provider)
+            : provider,
+        ]),
+      );
       return {
         kind: "ProviderCollection" as const,
-        get: (service: string) => merged[service],
-        providers: merged,
+        get: (service: string) => providers[service],
+        providers,
       };
     }),
   ).pipe(
