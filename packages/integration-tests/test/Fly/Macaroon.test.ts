@@ -68,3 +68,19 @@ it.effect(
     }),
   { tags },
 );
+
+it.effect(
+  "leaves a token alone when a macaroon is truncated or a caveat can't be encoded",
+  () =>
+    Effect.gen(function* () {
+      expect(yield* narrowed(token(BASE.slice(0, 40)), oneApp)).toEqual(Option.none());
+      expect(yield* narrowed(token(`${BASE},fm2_not*base64`), oneApp)).toEqual(Option.none());
+      expect(
+        yield* narrowed(token(BASE), [{ type: "Apps", apps: new Map([[-1, ACTION_ALL]]) }]),
+      ).toEqual(Option.none());
+      expect(
+        yield* narrowed(token(BASE), [{ type: "ValidityWindow", notBefore: 1.5, notAfter: 2 }]),
+      ).toEqual(Option.none());
+    }),
+  { tags },
+);

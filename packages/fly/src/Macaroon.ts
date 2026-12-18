@@ -1,4 +1,3 @@
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { Base64 } from "effect/encoding";
 import * as Option from "effect/Option";
@@ -41,10 +40,18 @@ export type Caveat =
 
 const u32 = (n: number) => [n >>> 24, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
 
+const isUint = (n: number) => Number.isSafeInteger(n) && n >= 0;
+
+/** Whether every number in `caveat` is one msgpack can carry as a uint. */
+const encodable = (caveat: Caveat) =>
+  caveat.type === "Apps"
+    ? [...caveat.apps].every(([id, actions]) => isUint(id) && isUint(actions))
+    : isUint(caveat.notBefore) && isUint(caveat.notAfter);
+
 // superfly/macaroon encodes with vmihailenco/msgpack's compact ints, so every
-// non-negative integer takes its smallest unsigned form.
+// non-negative integer takes its smallest unsigned form. Callers check
+// `encodable` first.
 const uint = (n: number): number[] => {
-  if (!Number.isSafeInteger(n) || n < 0) throw new RangeError(`not a msgpack uint: ${n}`);
   if (n < 0x80) return [n];
   if (n <= 0xff) return [0xcc, n];
   if (n <= 0xffff) return [0xcd, n >> 8, n & 0xff];
@@ -78,17 +85,12 @@ const caveatEntry = (caveat: Caveat): number[] => {
   }
 };
 
-/** Thrown while parsing; `decodeToken` turns it into `None`. */
-class MalformedMacaroon extends Data.TaggedError("Fly.MalformedMacaroon")<{
-  readonly message: string;
-}> {}
-
-/** The msgpack array header at `at`. */
+/** The msgpack array header at `at`, or `undefined` when there is none. */
 const arrayAt = (b: Uint8Array, at: number) => {
   const tag = b[at] ?? 0;
   if ((tag & 0xf0) === 0x90) return { length: tag & 0x0f, start: at + 1 };
   if (tag === 0xdc) return { length: ((b[at + 1] ?? 0) << 8) | (b[at + 2] ?? 0), start: at + 3 };
-  throw new MalformedMacaroon({ message: "expected an array" });
+  return undefined;
 };
 
 /** The msgpack bin or str at `at`: where its bytes start and end. */
@@ -96,30 +98,28 @@ const bytesAt = (b: Uint8Array, at: number) => {
   const tag = b[at] ?? 0;
   if ((tag & 0xe0) === 0xa0) return { start: at + 1, end: at + 1 + (tag & 0x1f) };
   if (tag === 0xc4 || tag === 0xd9) return { start: at + 2, end: at + 2 + (b[at + 1] ?? 0) };
-  throw new MalformedMacaroon({ message: "expected bytes" });
+  return undefined;
 };
 
 /**
  * The parts of one macaroon, `[nonce, location, caveats, tail]`, that
  * attenuation reads or rewrites. The caveats are copied as they are, so only
  * their count is read. The tail is always a 32-byte HMAC, so it ends the
- * macaroon.
+ * macaroon. `undefined` when `b` is not a macaroon.
  */
 const parseMacaroon = (b: Uint8Array) => {
   const top = arrayAt(b, 0);
+  if (top?.length !== 4) return undefined;
   const nonce = arrayAt(b, top.start);
+  if (nonce?.length !== 3) return undefined;
   const kid = bytesAt(b, nonce.start);
-  const rnd = bytesAt(b, kid.end);
-  const proof = b[rnd.end];
-  if (top.length !== 4 || nonce.length !== 3 || (proof !== 0xc2 && proof !== 0xc3)) {
-    throw new MalformedMacaroon({ message: "expected [nonce, location, caveats, tail]" });
-  }
+  const rnd = kid && bytesAt(b, kid.end);
+  if (!rnd || (b[rnd.end] !== 0xc2 && b[rnd.end] !== 0xc3)) return undefined;
   const location = bytesAt(b, rnd.end + 1);
-  const caveats = arrayAt(b, location.end);
+  const caveats = location && arrayAt(b, location.end);
   const tailAt = b.length - 34;
-  if (tailAt < caveats.start || b[tailAt] !== 0xc4 || b[tailAt + 1] !== 32) {
-    throw new MalformedMacaroon({ message: "expected a 32-byte tail" });
-  }
+  if (!location || !caveats || tailAt < caveats.start) return undefined;
+  if (b[tailAt] !== 0xc4 || b[tailAt + 1] !== 32) return undefined;
   return {
     location: new TextDecoder().decode(b.subarray(location.start, location.end)),
     head: b.subarray(0, location.end),
@@ -142,10 +142,9 @@ const hmac = (key: Uint8Array, data: Uint8Array) =>
     return new Uint8Array(await crypto.subtle.sign("HMAC", k, new Uint8Array(data)));
   });
 
-const attenuateMacaroon = Effect.fn(function* (
-  macaroon: ReturnType<typeof parseMacaroon>,
-  caveats: readonly Caveat[],
-) {
+type Macaroon = NonNullable<ReturnType<typeof parseMacaroon>>;
+
+const attenuateMacaroon = Effect.fn(function* (macaroon: Macaroon, caveats: readonly Caveat[]) {
   const entries = caveats.map(caveatEntry);
   let tail = macaroon.tail;
   for (const entry of entries) {
@@ -162,38 +161,39 @@ const attenuateMacaroon = Effect.fn(function* (
   ]);
 });
 
-/** The token's macaroons; `None` when any part is not one (a legacy token). */
-const decodeToken = Option.liftThrowable((header: string) => {
+/** One part of a token header: its macaroon, `[]` for an OAuth token, or `undefined`. */
+const decodePart = (part: string): Macaroon[] | undefined => {
+  const [label, encoded] = part.split("_", 2) as [string, string | undefined];
+  // OAuth tokens ride along in some headers and carry no macaroon.
+  if (label === "fo1") return [];
+  if (encoded === undefined || !["fm1r", "fm1a", "fm2"].includes(label)) return undefined;
+  const bytes = Base64.decode(encoded);
+  const macaroon = Result.isSuccess(bytes) ? parseMacaroon(bytes.success) : undefined;
+  return macaroon && [macaroon];
+};
+
+/** The token's macaroons; `undefined` when any part is not one (a legacy token). */
+const decodeToken = (header: string): Macaroon[] | undefined => {
   const parts = header
     .trim()
     .replace(/^(?:(?:FlyV1|Bearer)\s+)+/i, "")
-    .split(",");
-  return parts.flatMap((part) => {
-    const [label, encoded] = part.split("_", 2) as [string, string | undefined];
-    // OAuth tokens ride along in some headers and carry no macaroon.
-    if (label === "fo1") return [];
-    if (encoded === undefined || !["fm1r", "fm1a", "fm2"].includes(label)) {
-      throw new MalformedMacaroon({ message: "not a Fly macaroon token" });
-    }
-    const bytes = Result.getOrThrowWith(
-      Base64.decode(encoded),
-      () => new MalformedMacaroon({ message: "bad base64" }),
-    );
-    return [parseMacaroon(bytes)];
-  });
-});
+    .split(",")
+    .map(decodePart);
+  return parts.every((p) => p !== undefined) ? parts.flat() : undefined;
+};
 
 /**
  * Append `caveats` to every permission macaroon in a Fly token, offline.
  * `None` when the token is not a Fly macaroon token (a legacy token), which
- * can only be used as it is.
+ * can only be used as it is, or when a caveat holds a number that is not a
+ * non-negative integer.
  */
 export const attenuate = Effect.fn(function* (
   token: Redacted.Redacted<string>,
   caveats: readonly Caveat[],
 ) {
-  const macaroons = token.pipe(Redacted.value, decodeToken, Option.getOrUndefined);
-  if (!macaroons?.some((m) => m.location === PERMISSION_LOCATION)) {
+  const macaroons = decodeToken(Redacted.value(token));
+  if (!caveats.every(encodable) || !macaroons?.some((m) => m.location === PERMISSION_LOCATION)) {
     return Option.none<Redacted.Redacted<string>>();
   }
   // flyctl puts the permission macaroons first and their discharges after.
