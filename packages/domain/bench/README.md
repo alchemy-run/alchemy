@@ -127,6 +127,45 @@ It has no views, projections, decisions, schedules or external systems yet.
 
 The three are the bank's. Two say each transfer ends: the search of one transfer does not run out with commands landing between its saga's steps. The third says no transfer loses money, and a deeper search will not close it. It holds only once a saga has finished, so no single command keeps it: a debit takes money that the credit has yet to pay in. And it is a sum over every account, so one instance does not stand for all.
 
+## Against the verifier on `main`
+
+```sh
+node --experimental-transform-types bench/versus.mts              # against origin/main
+node --experimental-transform-types bench/versus.mts <commit> 1 8 # a commit, and some seeds
+```
+
+`bench/versus.mts` asks both verifiers the one line a test writes, `Verify.report(Model, { apis })`, of the same files: the 69 files of `test/fixtures`, and the 40 models `corpus/gen.ts` writes from a seed. The other commit's `packages/domain` is written out in a temporary directory, so nothing is checked out. Each file is verified in a process of its own with no answers kept, and what the other commit found is kept in `bench/versus/` so it is measured once. `bench/versus.json` is the last run: `main` at `72024a20b3`, on an M-series laptop busy with other work.
+
+| 40 generated models, 535 rules | `main` | here | here, `exact: true` |
+| --- | --- | --- | --- |
+| Proved | 0 | 180 | 311 |
+| Broken, with the commands that break it | 139 | 218 | 190 |
+| Checked | 396 | 137 | 34 |
+| False by a real run, and not found | 52 | 3 | 3 |
+| Time to verify a model, median | 26.0 s | 4.9 s | 1.6 s |
+| Time to verify a model, longest | 49.0 s | 29.4 s | 28.5 s |
+
+| 69 fixture files | `main` | here | here, `exact: true` |
+| --- | --- | --- | --- |
+| Proved | 34 | 88 | 149 |
+| Broken | 69 | 127 | 112 |
+| Checked | 153 | 200 | 154 |
+| Files not verified in two minutes | 10 | 0 | 0 |
+| Time to verify a file, median | 23.0 s | 0.6 s | 0.6 s |
+
+The times are the clock's. The engine here searches on every core, so its processor time is higher: 41.8 s for a generated model at the median. The verifier on `main` runs on one.
+
+`exact: true` takes whole numbers as exact, as `main` does. Without it a rule of a number a command can take past `Number.MAX_SAFE_INTEGER` is not proved: 28 of the generated rules it leaves are broken instead, by commands that overflow for real.
+
+**Two rules `main` proves are false.** `Lever.NeverBelowNothing` is broken by `Trip` then `Pull`, and `Coffer.NeverOverdrawn` in the `Burgled` model by a rewrite that drops a deposit. The real code breaks both.
+
+**What `main` settles and this does not**, with whole numbers taken as exact:
+
+- Ten fixture rules its search breaks are left checked here: `Patrons.WhoAskedIsForgotten`, `Foyer.NoPatronIsLeftQueued`, `Gates.NoGateFires`, `Spring.IsWound`, `Draft.HasFewMarks`, `Stub.IsStampedByNobody`, `Spout.CrateFilledNoMoreThanPurseDrawn`, `Tag.NeverLong`, `Theatre.NoGuestIsLeftWaiting` and `Wary.APlacedOrderIsHeld`.
+- Six it proves are left checked: `Till.NeverNegative` twice, where a decision reads two instances of one aggregate; `Face.LabelIsShort`, a rule of how long a text is; and three of `Coffer` beside a rewrite, where `main` also proves the false one above.
+- Two it breaks need an external system declared in another file, which this benchmark does not pass: `NativeCorpus.test.ts` passes it, and they are broken there.
+- Five are a decision's rules, named after the decision here and after its command there.
+
 ## What keeps a merge honest
 
 Running a sequence no further because an earlier one left the same model is only sound when "the same" holds everything a later command can read. `test/Merge.test.ts` searches fifteen models with merging on and off and requires the same findings, and has a model for each thing left out of the comparison until the code reads it:

@@ -1,6 +1,6 @@
 {
   "commit": "72024a20b3",
-  "head": "11c581a545",
+  "head": "9261ec0452",
   "seeds": [1, 40],
   "tally": {
     "theirs": {
@@ -21,30 +21,28 @@
     },
     "ours": {
       "fixtures": {
-        "checked": 215,
-        "proved": 86,
-        "broken": 112,
+        "checked": 200,
+        "proved": 88,
+        "broken": 127,
         "reached": 7,
         "unreached": 1,
-        "skipped": 3,
-        "models not verified": 1
+        "skipped": 3
       },
       "generated": {
         "proved": 180,
-        "checked": 165,
-        "broken": 190,
+        "checked": 137,
+        "broken": 218,
         "false, and not found": 3
       }
     },
     "exact": {
       "fixtures": {
-        "proved": 147,
+        "proved": 149,
         "broken": 112,
         "checked": 154,
         "reached": 7,
         "unreached": 1,
-        "skipped": 3,
-        "models not verified": 1
+        "skipped": 3
       },
       "generated": {
         "proved": 311,
@@ -82,48 +80,48 @@
     "ours": {
       "fixtures": {
         "files": 69,
-        "median": 1.2200000000000002,
-        "longest": 358.12,
-        "total": 2821.1700000000005,
+        "median": 0.97,
+        "longest": 335.97999999999996,
+        "total": 1761.97,
         "wall": {
-          "median": 0.91,
-          "longest": 34.83,
-          "total": 391.8799999999998
+          "median": 0.59,
+          "longest": 30.04,
+          "total": 228.87000000000006
         }
       },
       "generated": {
         "files": 40,
-        "median": 59.02,
-        "longest": 292.33,
-        "total": 2762.27,
+        "median": 41.84,
+        "longest": 292.63,
+        "total": 2073.23,
         "wall": {
-          "median": 8.13,
-          "longest": 32.75,
-          "total": 366.5099999999999
+          "median": 4.94,
+          "longest": 29.38,
+          "total": 255.11000000000004
         }
       }
     },
     "exact": {
       "fixtures": {
         "files": 69,
-        "median": 1.11,
-        "longest": 255.47,
-        "total": 1498.7499999999998,
+        "median": 0.99,
+        "longest": 334.9,
+        "total": 1663.1000000000004,
         "wall": {
-          "median": 0.71,
-          "longest": 33.5,
-          "total": 247.60000000000005
+          "median": 0.59,
+          "longest": 29.93,
+          "total": 211.03000000000006
         }
       },
       "generated": {
         "files": 40,
-        "median": 2.33,
-        "longest": 245.92000000000002,
-        "total": 1365.7800000000002,
+        "median": 2.34,
+        "longest": 281.14,
+        "total": 1467.9,
         "wall": {
-          "median": 1.65,
-          "longest": 29.14,
-          "total": 198.53
+          "median": 1.58,
+          "longest": 28.5,
+          "total": 188.06
         }
       }
     }
@@ -145,8 +143,6 @@
     "Idle.model.ts Springs WindBoth.BothAreWoundFurther: proved there, not reported here",
     "Language.model.ts Drafts Draft.HasFewMarks: broken there, checked here",
     "Language.model.ts Stubs Stub.IsStampedByNobody: broken there, checked here",
-    "LazyClub.model.ts LazyClub LazyClub.AMemberIsInTheirSeat: proved there, not reported here",
-    "LazyClub.model.ts LazyClub LazyClub.ATakenSeatHasItsMember: proved there, not reported here",
     "Scale.model.ts Scale Load.TheWholeWeightGoesOn: proved there, not reported here",
     "Scale.model.ts Scale Load.TheRightPanIsLeftAlone: broken there, not reported here",
     "Spout.model.ts Spout Spout.CrateFilledNoMoreThanPurseDrawn: broken there, checked here",
@@ -162,8 +158,6 @@
   "unverified": [
     "theirs: Board.model.ts: over 120s",
     "theirs: Errand.model.ts: over 120s",
-    "ours: LazyClub.model.ts LazyClub: Member is declared with something that is no object",
-    "exact: LazyClub.model.ts LazyClub: Member is declared with something that is no object",
     "theirs: Meter.model.ts: over 120s",
     "theirs: Numbers.model.ts: over 120s",
     "theirs: Pantry.model.ts: over 120s",
