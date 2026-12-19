@@ -31,6 +31,11 @@ export type ProxyCompletionsClient = (
  *
  * `stream: true` isn't supported; responses are parsed as JSON.
  *
+ * Braintrust's hosted gateway no longer routes OpenAI's completions-only
+ * models (`gpt-3.5-turbo-instruct`, `davinci-002`), so for OpenAI use
+ * `Braintrust.ProxyChatCompletions`. This binding is for a provider whose
+ * completions models your gateway still routes.
+ *
  * ### Calling a completions model
  * **Example:** ProxyCompletions from a Worker
  * ```typescript
@@ -40,18 +45,20 @@ export type ProxyCompletionsClient = (
  *   "Api",
  *   { main: import.meta.url },
  *   Effect.gen(function* () {
- *     const openai = yield* Braintrust.AiSecret("OpenAI", {
- *       type: "openai",
+ *     const together = yield* Braintrust.AiSecret("Together", {
+ *       type: "together",
  *       // No `yield*`, so the key stays in Braintrust, not the Worker.
- *       secret: Config.Redacted("OPENAI_API_KEY"),
+ *       secret: Config.Redacted("TOGETHER_API_KEY"),
  *     });
- *     const complete = yield* Braintrust.ProxyCompletions(openai);
+ *     const complete = yield* Braintrust.ProxyCompletions(together);
  *
  *     return {
  *       fetch: Effect.gen(function* () {
  *         const request = yield* HttpServerRequest;
  *         const question = yield* request.text;
- *         const completion = yield* complete({ model: "gpt-3.5-turbo-instruct", prompt: question });
+ *         // A completions model your Braintrust gateway routes.
+ *         const model = yield* Config.String("COMPLETIONS_MODEL");
+ *         const completion = yield* complete({ model, prompt: question });
  *         return yield* HttpServerResponse.json(completion);
  *       }).pipe(Effect.orDie),
  *     };
