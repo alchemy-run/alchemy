@@ -393,8 +393,11 @@ describe(
                 ),
               );
 
-            // Without the signed headers the signature does not match.
-            expect((yield* put(SIGNED_PUT_TEXT, {})).status).toBe(403);
+            // Without the signed headers Cloud Storage refuses the request:
+            // it names the signed header the client did not send.
+            const unsigned = yield* put(SIGNED_PUT_TEXT, {});
+            expect(unsigned.status).toBe(400);
+            expect(yield* unsigned.text).toContain("MalformedSecurityHeader");
             // No credentials: the signature alone authorizes the upload.
             // The signer's bucket grant may still be propagating.
             const uploaded = yield* put(SIGNED_PUT_TEXT, upload.headers).pipe(
