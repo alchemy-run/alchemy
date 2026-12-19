@@ -236,7 +236,7 @@ test.provider(
       yield* stack.destroy();
       yield* expectExperimentGone(unlinked.experimentId);
     }),
-  { tags, timeout: 180_000 },
+  { tags },
 );
 
 test.provider(

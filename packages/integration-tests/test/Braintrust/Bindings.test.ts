@@ -393,10 +393,9 @@ describe("Braintrust bindings", { tags }, () => {
         }),
       );
     }),
-    { timeout: 600_000 },
   );
 
-  afterAll(sharedStack.destroy(), { timeout: 600_000 });
+  afterAll(sharedStack.destroy());
 
   describe("BraintrustBindings", () => {
     test.provider(
@@ -1054,7 +1053,7 @@ describe("Braintrust bindings", { tags }, () => {
         expect(summary.projectUrl).toContain("/p/");
         expect(summary.experimentUrl).toContain("/experiments/");
       }),
-      { tags, timeout: 180_000, exclusive: true },
+      { tags, exclusive: true },
     );
   });
 
@@ -1295,7 +1294,7 @@ describe("Host lifecycle", { tags }, () => {
         expect(leftover.tokens.length).toBe(0);
         yield* stack.destroy();
       }),
-    { tags, timeout: 300_000 },
+    { tags },
   );
 });
 
@@ -1372,7 +1371,7 @@ describe("Partial failure", { tags }, () => {
         });
         yield* stack.destroy();
       }),
-    { tags, timeout: 300_000 },
+    { tags },
   );
 });
 
@@ -1448,6 +1447,6 @@ describe("Looked-up objects", { tags }, () => {
         expect(grants).toEqual(datasets.map((dataset) => `dataset:${dataset.id}:read`).sort());
         yield* stack.destroy();
       }),
-    { tags, timeout: 300_000 },
+    { tags },
   );
 });

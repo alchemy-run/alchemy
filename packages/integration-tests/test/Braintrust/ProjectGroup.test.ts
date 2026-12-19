@@ -148,7 +148,7 @@ test.provider(
       yield* expectProjectGroupGone(first.a, ownersA);
       yield* expectProjectGroupGone(first.b, ownersB);
     }),
-  { tags, timeout: 180_000 },
+  { tags },
 );
 
 test.provider(

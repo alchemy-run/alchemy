@@ -148,5 +148,5 @@ test.provider(
       yield* stack.destroy();
       yield* expectNotMember(fresh);
     }),
-  { tags, exclusive: "braintrust:org-members", timeout: 180_000 },
+  { tags, exclusive: "braintrust:org-members" },
 );

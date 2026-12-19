@@ -109,7 +109,7 @@ test.provider(
       yield* stack.destroy();
       yield* expectTokenGone(moved.serviceTokenId);
     }),
-  { tags, timeout: 240_000 },
+  { tags },
 );
 
 test.provider(
