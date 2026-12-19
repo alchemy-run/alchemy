@@ -24,7 +24,7 @@ const typeCases = (bucket: Cloudflare.R2.Bucket) =>
     // @ts-expect-error R2 has no Object Lock.
     yield* presignPut({ Key: "a.png", ObjectLockLegalHoldStatus: "ON" });
     // @ts-expect-error R2 has no KMS encryption.
-    yield* presignPut({ Key: "a.png", SSEKMSKeyId: "key" });
+    yield* presignPut({ Key: "a.png", ServerSideEncryption: "aws:kms" });
     // @ts-expect-error R2 stores STANDARD and STANDARD_IA only.
     yield* presignPut({ Key: "a.png", StorageClass: "GLACIER" });
 
