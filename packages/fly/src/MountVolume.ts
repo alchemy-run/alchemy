@@ -41,7 +41,8 @@ export interface DiskSpec {
    */
   snapshotId?: string;
   /**
-   * Fork from an existing volume. Create-only.
+   * Fork from an existing volume in the same region or another region.
+   * Create-only; Fly creates the fork at the source volume's size.
    */
   sourceVolumeId?: string;
   /**
@@ -245,7 +246,8 @@ export interface BoundTarget {
  * :::
  *
  * ### Fork a volume
- * `sourceVolumeId` forks from an existing Volume.
+ * `sourceVolumeId` forks from an existing Volume in the same region or
+ * across regions. Fly creates the fork at the source Volume's size.
  *
  * **Example:** sourceVolumeId
  * ```typescript
