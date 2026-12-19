@@ -1,0 +1,2047 @@
+//! Runs lowered code on values.
+//!
+//! Plain code is run as JavaScript would run it. An effect is a value until
+//! it is yielded: then it is run, and what it does to the model is asked of
+//! a `Host`, which is the engine. A host may stop a run where it sends a
+//! command, and start it again later from what the commands before gave:
+//! that is how something else gets to happen between two commands a policy
+//! or a saga sends.
+
+use crate::ir::*;
+use crate::lower::{Kind, Module};
+use rustc_hash::FxHashMap;
+use std::sync::Arc;
+
+/// Why a run did not give a value.
+pub enum Stop {
+    /// A command was refused, or an effect failed: with what.
+    Reject(Value),
+    /// The host stopped it before a command, to go on later.
+    Suspend,
+    /// A saga waits for something to be given it under this name.
+    Wait(Arc<str>),
+    /// An external system is called for the first time: the host picks among this many answers.
+    Choose(usize),
+    /// Code the engine does not run.
+    Unread(Unread),
+}
+
+pub type Res<T> = Result<T, Stop>;
+
+/// How a run of statements ended.
+enum Flow {
+    Next,
+    Break,
+    Continue,
+    Return(Value),
+}
+
+/// The most turns a loop is run for: past it, the loop is said not to have been run.
+const TURNS: u32 = 1_000_000;
+
+/// The most turns of a loop while the values to try are being made: see where it is asked.
+const WEIGHED: u32 = 256;
+
+/// What running an effect asks of an engine.
+pub trait Host {
+    /// Send a command to an aggregate: what it replied, or the rejection.
+    fn send(&mut self, aggregate: Sym, command: &Value) -> Res<Value>;
+    /// Start a saga under a key, if none has started under it.
+    fn start(&mut self, saga: Sym, key: &Value, input: &Value) -> Res<Value>;
+    /// Send a command to an aggregate some time from now.
+    fn schedule(&mut self, _aggregate: Sym, _command: &Value) -> Res<Value> {
+        unread(0, "a command scheduled where nothing can be")
+    }
+    /// Call an operation of an external system: one of the answers its schema allows.
+    fn answer(&mut self, _system: Sym, _operation: Sym) -> Res<Value> {
+        unread(0, "an external system called where nothing can be")
+    }
+    /// Give a saga's run what it waits for under a name.
+    fn signal(&mut self, _saga: Sym, _key: &Value, _name: &Arc<str>, _value: &Value) -> Res<Value> {
+        unread(0, "a saga signalled where nothing can be")
+    }
+    /// What the run was given under a name: it waits where nothing was.
+    fn awaited(&mut self, _name: &Arc<str>) -> Res<Value> {
+        unread(0, "a wait outside a saga")
+    }
+    /// Run something when the saga ends, given how it ended.
+    fn finalizer(&mut self, _run: Value) {}
+    /// What a view holds under a key: nothing where it holds none.
+    fn read(&mut self, _view: Sym, _key: &Value) -> Res<Option<Value>> {
+        unread(0, "a view read where nothing can be")
+    }
+    /// The state of one instance: where it starts, for one that has recorded nothing.
+    fn get(&mut self, _aggregate: Sym, _key: &Value) -> Res<Value> {
+        unread(0, "an instance read where nothing can be")
+    }
+    /// Run a rewrite on what one instance recorded.
+    fn rewrite(&mut self, _aggregate: Sym, _id: &Value, _rewrite: &Value) -> Res<Value> {
+        unread(0, "a rewrite run where nothing can be")
+    }
+    /// A step of a saga begins.
+    fn enter(&mut self, _step: &Arc<str>) {}
+    /// A step of a saga ended, well or not: a host can stop the saga here, to go on later.
+    fn leave(&mut self, _step: &Arc<str>, _well: bool) -> Res<()> {
+        Ok(())
+    }
+    /// A request context the code reads: who is calling. `None` where nothing gave one.
+    fn context(&mut self, _context: Sym) -> Option<Value> {
+        None
+    }
+    /// Give a request context from here on, or take it back: what it was before.
+    fn provide(&mut self, _context: Sym, _value: Option<Value>) -> Option<Value> {
+        None
+    }
+}
+
+/// A model's code, ready to run: every engine that runs states shares one.
+pub struct Program {
+    pub names: Names,
+    pub module: Module,
+    globals: FxHashMap<Sym, Value>,
+    pub tag: Sym,
+    pub id: Sym,
+    length: Sym,
+    pipe: Sym,
+    /// The class of what the engine itself hands a handler: the time, the instance's id.
+    /// A field of it the engine does not give is not `undefined`: it is not run.
+    pub given: Sym,
+    /// What of the library the table says is run: a module and one of its members, and the
+    /// modules run whole.
+    library: rustc_hash::FxHashSet<(Sym, Sym)>,
+    modules: rustc_hash::FxHashSet<Sym>,
+}
+
+/// The class of what the engine itself hands a handler, for code that has no program at hand.
+static GIVEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+pub fn given() -> Sym {
+    Sym(GIVEN.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn unread<T>(line: u32, what: impl Into<String>) -> Res<T> {
+    Err(Stop::Unread(Unread {
+        line,
+        what: what.into(),
+    }))
+}
+
+fn lib(lib: Lib) -> Value {
+    Value::Lib(Arc::new(lib))
+}
+
+/// What a text is asked that the engine answers.
+const TEXT: [&str; 8] = [
+    "startsWith",
+    "endsWith",
+    "includes",
+    "trim",
+    "trimStart",
+    "trimEnd",
+    "toLowerCase",
+    "toUpperCase",
+];
+
+/// What JavaScript trims from the ends of a text: its white space and its line ends.
+fn blank(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
+    )
+}
+
+impl Program {
+    pub fn new(mut names: Names, module: Module) -> Program {
+        let mut globals = FxHashMap::default();
+        for name in [
+            "Effect",
+            "Schema",
+            "Domain",
+            "Activity",
+            "Layer",
+            "Option",
+            "Duration",
+            "Optic",
+            "DateTime",
+            "DurableDeferred",
+            "Workflow",
+            "Exit",
+            "Cause",
+            "Math",
+            "Object",
+            "Result",
+            "Array",
+            "Stream",
+            "DurableClock",
+        ] {
+            let sym = names.of(name);
+            globals.insert(sym, lib(Lib::Module(sym)));
+        }
+        for sym in module.classes.keys() {
+            globals.insert(*sym, lib(Lib::Class(*sym)));
+        }
+        let tag = names.of("_tag");
+        let id = names.of("id");
+        let length = names.of("length");
+        let pipe = names.of("pipe");
+        let given = names.of("#given");
+        let mut library = rustc_hash::FxHashSet::default();
+        let mut modules = rustc_hash::FxHashSet::default();
+        for row in crate::support::ROWS {
+            if row.kind != "library" || !row.runs {
+                continue;
+            }
+            match row.name.split_once('.') {
+                Some((module, "*")) => {
+                    modules.insert(names.of(module));
+                }
+                Some((module, member)) => {
+                    library.insert((names.of(module), names.of(member)));
+                }
+                None => {}
+            }
+        }
+        GIVEN.store(given.0, std::sync::atomic::Ordering::Relaxed);
+        let mut program = Program {
+            names,
+            module,
+            globals,
+            tag,
+            id,
+            length,
+            pipe,
+            given,
+            library,
+            modules,
+        };
+        // The module's own functions see each other, whatever order they are written in.
+        let consts: Vec<(Sym, Value)> = program
+            .module
+            .consts
+            .iter()
+            .filter_map(|(name, expr)| match expr {
+                Expr::Function(function) => Some((
+                    *name,
+                    Value::Fn(Arc::new(Closure {
+                        function: function.clone(),
+                        env: Env::default(),
+                    })),
+                )),
+                Expr::Lit(value) => Some((*name, value.clone())),
+                _ => None,
+            })
+            .collect();
+        program.globals.extend(consts);
+        // Any other value of the module is what its expression gives, where the engine runs
+        // it: a limit, a list of names. One it does not run is left out, and code that
+        // reads it is stopped there. Twice over, so that one may read another written after it.
+        for _ in 0..2 {
+            let made: Vec<(Sym, Value)> = program
+                .module
+                .consts
+                .iter()
+                .filter(|(name, expr)| {
+                    !matches!(expr, Expr::Function(_) | Expr::Lit(_)) && !program.globals.contains_key(name)
+                })
+                .filter_map(|(name, expr)| {
+                    program
+                        .eval(expr, &Env::default(), &mut None)
+                        .ok()
+                        .map(|value| (*name, value))
+                })
+                .collect();
+            program.globals.extend(made);
+        }
+        program
+    }
+
+    /// Code the engine did not run, with the file and the line it is at.
+    pub fn place(&self, unread: &Unread) -> String {
+        match self.module.files.get((unread.line / crate::lower::FILE) as usize) {
+            Some(file) if unread.line > 0 => {
+                format!("{file}:{}: {}", unread.line % crate::lower::FILE, unread.what)
+            }
+            _ => unread.what.clone(),
+        }
+    }
+
+    /// What a name the library or the model gives stands for.
+    pub fn global(&self, name: Sym) -> Option<&Value> {
+        self.globals.get(&name)
+    }
+
+    pub fn kind(&self, class: Sym) -> Kind {
+        self.module
+            .classes
+            .get(&class)
+            .map(|declared| declared.kind)
+            .unwrap_or(Kind::Other)
+    }
+
+    pub fn tag_of(&self, value: &Value) -> Option<Arc<str>> {
+        match value {
+            Value::Obj(obj) => match obj.get(self.tag) {
+                Some(Value::Str(tag)) => Some(tag.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The name of a key the code computes: a text, or a number as it is written.
+    fn key_of(&self, key: &Value, line: u32) -> Res<Sym> {
+        match key {
+            Value::Str(text) => Ok(self.names.met(text)),
+            Value::Num(number) => Ok(self.names.met(&written(*number))),
+            _ => unread(line, "a computed key that is no text and no number"),
+        }
+    }
+
+    fn bind(&self, pattern: &Pattern, value: Value, env: Env) -> Res<Env> {
+        match pattern {
+            Pattern::Name(name) => Ok(env.with(*name, value)),
+            Pattern::Ignore => Ok(env),
+            // What is not there takes what it is given in its place: `null` is there.
+            Pattern::Default(inner, given) => {
+                let value = match value {
+                    Value::Undef => self.eval(given, &env, &mut None)?,
+                    value => value,
+                };
+                self.bind(inner, value, env)
+            }
+            Pattern::Array(patterns, rest) => {
+                let items: &[Value] = match &value {
+                    Value::Arr(items) => items,
+                    // JavaScript throws where there is nothing to take apart.
+                    _ => return unread(0, "a list taken apart that is no list, which throws"),
+                };
+                let mut env = env;
+                for (at, inner) in patterns.iter().enumerate() {
+                    env = self.bind(inner, items.get(at).cloned().unwrap_or(Value::Undef), env)?;
+                }
+                if let Some(rest) = rest {
+                    let left = items.get(patterns.len()..).unwrap_or(&[]).to_vec();
+                    env = self.bind(rest, Value::Arr(Arc::new(left)), env)?;
+                }
+                Ok(env)
+            }
+            Pattern::Object(fields, rest) => {
+                let mut env = env;
+                let mut taken: Vec<Sym> = Vec::with_capacity(fields.len());
+                for (key, inner) in fields {
+                    let key = match key {
+                        Key::Named(key) => *key,
+                        Key::Computed(expr) => {
+                            let made = self.eval(expr, &env, &mut None)?;
+                            self.key_of(&made, 0)?
+                        }
+                    };
+                    taken.push(key);
+                    let field = match &value {
+                        Value::Obj(obj) if obj.class == Some(self.given) && obj.get(key).is_none() => {
+                            return self.ungiven(key);
+                        }
+                        Value::Obj(obj) => obj.get(key).cloned().unwrap_or(Value::Undef),
+                        // JavaScript throws where there is nothing to take apart.
+                        Value::Undef | Value::Null => {
+                            return unread(0, "null or undefined taken apart, which throws");
+                        }
+                        _ => Value::Undef,
+                    };
+                    env = self.bind(inner, field, env)?;
+                }
+                if let Some(rest) = rest {
+                    let left = match &value {
+                        Value::Obj(obj) => Value::Obj(Arc::new(Obj {
+                            class: None,
+                            fields: obj
+                                .fields
+                                .iter()
+                                .filter(|(key, _)| !taken.contains(key))
+                                .cloned()
+                                .collect(),
+                        })),
+                        _ => Value::Undef,
+                    };
+                    env = self.bind(rest, left, env)?;
+                }
+                Ok(env)
+            }
+        }
+    }
+
+    /// Call a function with arguments. A generator gives the effect of running it.
+    pub fn call(
+        &self,
+        callee: &Value,
+        args: Vec<Value>,
+        line: u32,
+        host: &mut Option<&mut dyn Host>,
+    ) -> Res<Value> {
+        match callee {
+            Value::Fn(closure) if closure.function.generator => Ok(lib(Lib::Effect(Effect::Gen {
+                closure: closure.clone(),
+                args,
+            }))),
+            Value::Fn(closure) => self.run(closure, args, host),
+            Value::Lib(inner) => self.call_lib(inner, args, line, host),
+            _ => unread(line, "a call of something that is no function"),
+        }
+    }
+
+    fn run(&self, closure: &Closure, args: Vec<Value>, host: &mut Option<&mut dyn Host>) -> Res<Value> {
+        let mut env = closure.env.clone();
+        let mut args = args.into_iter();
+        for pattern in &closure.function.params {
+            env = self.bind(pattern, args.next().unwrap_or(Value::Undef), env)?;
+        }
+        if let Some(rest) = &closure.function.rest {
+            env = self.bind(rest, Value::Arr(Arc::new(args.collect())), env)?;
+        }
+        match &closure.function.body {
+            Body::Expr(expr) => self.eval(expr, &env, host),
+            Body::Block(statements) => Ok(self.exec(statements, &mut env, host)?.unwrap_or(Value::Undef)),
+        }
+    }
+
+    fn exec(
+        &self,
+        statements: &[Stmt],
+        env: &mut Env,
+        host: &mut Option<&mut dyn Host>,
+    ) -> Res<Option<Value>> {
+        match self.flow(statements, env, host)? {
+            Flow::Return(value) => Ok(Some(value)),
+            Flow::Next | Flow::Break | Flow::Continue => Ok(None),
+        }
+    }
+
+    fn flow(&self, statements: &[Stmt], env: &mut Env, host: &mut Option<&mut dyn Host>) -> Res<Flow> {
+        for statement in statements {
+            match statement {
+                Stmt::Let(pattern, expr) => {
+                    let value = self.eval(expr, env, host)?;
+                    *env = self.bind(pattern, value, env.clone())?;
+                }
+                Stmt::Expr(expr) => {
+                    self.eval(expr, env, host)?;
+                }
+                Stmt::Return(expr) => {
+                    return Ok(Flow::Return(match expr {
+                        Some(expr) => self.eval(expr, env, host)?,
+                        None => Value::Undef,
+                    }));
+                }
+                Stmt::Break => return Ok(Flow::Break),
+                Stmt::Continue => return Ok(Flow::Continue),
+                // A name is given another value where it was declared: a block that ends
+                // keeps what it gave the names outside it.
+                Stmt::Assign(name, expr) => {
+                    let value = self.eval(expr, env, host)?;
+                    match env.assign(*name, value) {
+                        Some(next) => *env = next,
+                        None => {
+                            return unread(
+                                0,
+                                format!(
+                                    "{} given another value, which no function here declares",
+                                    self.names.text(*name)
+                                ),
+                            );
+                        }
+                    }
+                }
+                Stmt::Loop(test, body, step, first) => {
+                    let depth = env.depth();
+                    let mut first = *first;
+                    let mut turns = 0u32;
+                    loop {
+                        if !first && !self.eval(test, env, host)?.truthy() {
+                            break;
+                        }
+                        first = false;
+                        let mut inner = env.clone();
+                        let flow = self.flow(body, &mut inner, host);
+                        *env = inner.cut(depth);
+                        match flow? {
+                            Flow::Next | Flow::Continue => {}
+                            Flow::Break => break,
+                            returned => return Ok(returned),
+                        }
+                        let mut inner = env.clone();
+                        let flow = self.flow(step, &mut inner, host);
+                        *env = inner.cut(depth);
+                        flow?;
+                        turns += 1;
+                        // A field that stands for itself while the values to try are being
+                        // made is a number past any a handler sets: a loop that ends on one
+                        // would go round to the last turn, every time. What it is held
+                        // against is noted on its first turn.
+                        if crate::scope::weighing() && turns > WEIGHED {
+                            return unread(0, "a loop that ends on a field, while its values are made");
+                        }
+                        if turns > TURNS {
+                            return unread(0, "a loop that goes on past a million turns");
+                        }
+                    }
+                }
+                Stmt::Each(pattern, list, body) => {
+                    let Value::Arr(items) = self.eval(list, env, host)? else {
+                        return unread(0, "a loop over something that is no list");
+                    };
+                    let depth = env.depth();
+                    for item in items.iter() {
+                        let mut inner = self.bind(pattern, item.clone(), env.clone())?;
+                        let flow = self.flow(body, &mut inner, host);
+                        *env = inner.cut(depth);
+                        match flow? {
+                            Flow::Next | Flow::Continue => {}
+                            Flow::Break => break,
+                            returned => return Ok(returned),
+                        }
+                    }
+                }
+                Stmt::If(test, then, otherwise) => {
+                    let branch = if self.eval(test, env, host)?.truthy() {
+                        then
+                    } else {
+                        otherwise
+                    };
+                    let depth = env.depth();
+                    let mut inner = env.clone();
+                    let flow = self.flow(branch, &mut inner, host);
+                    *env = inner.cut(depth);
+                    match flow? {
+                        Flow::Next => {}
+                        other => return Ok(other),
+                    }
+                }
+                Stmt::Switch(on, cases) => {
+                    let on = self.eval(on, env, host)?;
+                    // The first case that matches, or `default`: it runs on through the ones
+                    // after it until a `break` or a `return`.
+                    let mut from = None;
+                    for (at, (test, _)) in cases.iter().enumerate() {
+                        if let Some(test) = test {
+                            let test = self.eval(test, env, host)?;
+                            let Some(same) = test.same(&on) else {
+                                return unread(
+                                    0,
+                                    "a case that is something made: whether it is the one switched on is not followed",
+                                );
+                            };
+                            if same {
+                                from = Some(at);
+                                break;
+                            }
+                        }
+                    }
+                    let from = from.or_else(|| cases.iter().position(|(test, _)| test.is_none()));
+                    if let Some(from) = from {
+                        let depth = env.depth();
+                        let mut inner = env.clone();
+                        for (_, body) in &cases[from..] {
+                            let flow = self.flow(body, &mut inner, host);
+                            *env = inner.cut(depth);
+                            match flow? {
+                                Flow::Next => {}
+                                Flow::Break => break,
+                                returned => return Ok(returned),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Flow::Next)
+    }
+
+    fn op_of(&self, value: &Value, line: u32) -> Res<Arc<Lib>> {
+        if let Value::Lib(inner) = value {
+            match &**inner {
+                Lib::Op(_) => return Ok(inner.clone()),
+                Lib::Member(_, member) => match self.names.text(*member) {
+                    "asVoid" => return Ok(Arc::new(Lib::Op(Op::AsVoid))),
+                    "result" => return Ok(Arc::new(Lib::Op(Op::Result))),
+                    "orDie" => return Ok(Arc::new(Lib::Op(Op::Same))),
+                    "ignore" => return Ok(Arc::new(Lib::Op(Op::Ignore))),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        unread(line, "a step of pipe the engine has no model for")
+    }
+
+    fn call_lib(
+        &self,
+        callee: &Arc<Lib>,
+        mut args: Vec<Value>,
+        line: u32,
+        host: &mut Option<&mut dyn Host>,
+    ) -> Res<Value> {
+        let first = |args: &mut Vec<Value>| {
+            if args.is_empty() {
+                Value::Undef
+            } else {
+                args.remove(0)
+            }
+        };
+        // A function of an effect and something more, called with the effect first.
+        if let (Lib::Member(module, member), Some(Value::Lib(base))) = (&**callee, args.first()) {
+            let dual = matches!(
+                self.names.text(*member),
+                "map"
+                    | "flatMap"
+                    | "andThen"
+                    | "tap"
+                    | "as"
+                    | "asVoid"
+                    | "catchTag"
+                    | "catch"
+                    | "catchAll"
+                    | "orElse"
+                    | "result"
+                    | "filterOrFail"
+                    | "orElseSucceed"
+                    | "orDie"
+                    | "ignore"
+            );
+            let effect = matches!(&**base, Lib::Effect(_))
+                || matches!(&**base, Lib::Member(of, void)
+                    if self.names.text(*of) == "Effect" && self.names.text(*void) == "void");
+            // Called with the effect first there is something more with it, but for the ones
+            // that take nothing more: `Effect.andThen(effect)` alone is a step of a pipe that
+            // goes on to that effect.
+            let alone = matches!(self.names.text(*member), "asVoid" | "result" | "orDie" | "ignore");
+            if dual && effect && (alone || args.len() >= 2) && self.names.text(*module) == "Effect" {
+                let base = args.remove(0);
+                let op = match self.names.text(*member) {
+                    "asVoid" | "result" | "orDie" | "ignore" => {
+                        self.op_of(&Value::Lib(callee.clone()), line)?
+                    }
+                    _ => {
+                        let made = self.call_lib(callee, args, line, host)?;
+                        self.op_of(&made, line)?
+                    }
+                };
+                return Ok(lib(Lib::Effect(Effect::Piped { base, ops: vec![op] })));
+            }
+        }
+        match &**callee {
+            Lib::Member(module, member) => {
+                // Nothing of the library is run that the table does not name.
+                let named = self.library.contains(&(*module, *member)) || self.modules.contains(module);
+                let module = self.names.text(*module);
+                let member = self.names.text(*member);
+                if !named {
+                    return unread(
+                        line,
+                        format!("{module}.{member}, which the engine has no model for"),
+                    );
+                }
+                match (module, member) {
+                    ("Effect", "all") => Ok(lib(Lib::Effect(Effect::All(first(&mut args))))),
+                    ("Effect", "forEach") => match first(&mut args) {
+                        Value::Arr(items) => Ok(lib(Lib::Effect(Effect::Each(items, first(&mut args))))),
+                        _ => unread(line, "Effect.forEach of something that is no list"),
+                    },
+                    ("Effect", "sync") => Ok(lib(Lib::Effect(Effect::Sync(first(&mut args))))),
+                    // A wait ends some time later, and what else happens meanwhile is searched
+                    // as it is between any two things a reaction does.
+                    ("Effect" | "DurableClock", "sleep") => {
+                        Ok(lib(Lib::Effect(Effect::Succeed(Value::Undef))))
+                    }
+                    ("Effect", "tap") => Ok(lib(Lib::Op(Op::Tap(first(&mut args))))),
+                    ("Effect", "filterOrFail") => {
+                        let keep = first(&mut args);
+                        Ok(lib(Lib::Op(Op::FilterOrFail(keep, first(&mut args)))))
+                    }
+                    ("Effect", "orElseSucceed") => Ok(lib(Lib::Op(Op::OrElseSucceed(first(&mut args))))),
+                    ("Result", "isSuccess" | "isFailure") => {
+                        Ok(Value::Bool(self.tag_of(&first(&mut args)).is_some_and(|tag| {
+                            (&*tag == "Success") == (member == "isSuccess")
+                        })))
+                    }
+                    ("Result", "succeed") => Ok(self.tagged("Success", "success", first(&mut args))),
+                    ("Result", "fail") => Ok(self.tagged("Failure", "failure", first(&mut args))),
+                    ("Option", "some") => Ok(self.some(first(&mut args))),
+                    ("Option", "none") => Ok(self.tagged("None", "value", Value::Undef)),
+                    // Each takes for nothing only what its name says: `fromNullOr(undefined)`
+                    // is something.
+                    ("Option", "fromNullishOr" | "fromNullOr" | "fromUndefinedOr") => {
+                        let value = first(&mut args);
+                        let nothing = matches!(
+                            (&value, member),
+                            (Value::Null, "fromNullishOr" | "fromNullOr")
+                                | (Value::Undef, "fromNullishOr" | "fromUndefinedOr")
+                        );
+                        Ok(if nothing {
+                            self.tagged("None", "value", Value::Undef)
+                        } else {
+                            self.some(value)
+                        })
+                    }
+                    ("Option", "isSome" | "isNone") => Ok(Value::Bool(
+                        self.tag_of(&first(&mut args))
+                            .is_some_and(|tag| (&*tag == "Some") == (member == "isSome")),
+                    )),
+                    ("Option", "getOrUndefined" | "getOrNull" | "getOrElse") => {
+                        let held = match first(&mut args) {
+                            Value::Obj(option) => {
+                                self.names.find("value").and_then(|key| option.get(key).cloned())
+                            }
+                            _ => None,
+                        };
+                        match (held, member) {
+                            (Some(value), _) if !matches!(value, Value::Undef) => Ok(value),
+                            (_, "getOrNull") => Ok(Value::Null),
+                            (_, "getOrElse") => self.call(&first(&mut args), Vec::new(), line, host),
+                            _ => Ok(Value::Undef),
+                        }
+                    }
+                    ("Array", "fromOption") => Ok(Value::Arr(Arc::new(match first(&mut args) {
+                        Value::Obj(option) => self
+                            .names
+                            .find("value")
+                            .and_then(|key| option.get(key).cloned())
+                            .filter(|value| !matches!(value, Value::Undef))
+                            .into_iter()
+                            .collect(),
+                        _ => Vec::new(),
+                    }))),
+                    ("Array", "isArray") => Ok(Value::Bool(matches!(first(&mut args), Value::Arr(_)))),
+                    ("Array", "of" | "make") => Ok(Value::Arr(Arc::new(args))),
+                    ("Array", "empty") => Ok(Value::Arr(Arc::new(Vec::new()))),
+                    ("Array", "head" | "last") => Ok(match first(&mut args) {
+                        Value::Arr(items) => {
+                            match if member == "head" {
+                                items.first()
+                            } else {
+                                items.last()
+                            } {
+                                Some(value) => self.tagged("Some", "value", value.clone()),
+                                None => self.tagged("None", "value", Value::Undef),
+                            }
+                        }
+                        _ => self.tagged("None", "value", Value::Undef),
+                    }),
+                    // A function of a list, called with the list first, is the list's own.
+                    // What a list is asked, with the list first: the ones the library
+                    // takes the same way a list does.
+                    ("Array", "map" | "filter" | "flatMap" | "some" | "every")
+                        if matches!(args.first(), Some(Value::Arr(_))) =>
+                    {
+                        let list = args.remove(0);
+                        self.method(&list, self.names.met(member), args, line, host)
+                    }
+                    // `Array.reduce(list, from, f)`: what it starts from comes before the function.
+                    ("Array", "reduce") if matches!(args.first(), Some(Value::Arr(_))) && args.len() == 3 => {
+                        let list = args.remove(0);
+                        args.swap(0, 1);
+                        self.method(&list, self.names.met(member), args, line, host)
+                    }
+                    ("Stream", "make") => Ok(lib(Lib::Stream(Arc::new(args)))),
+                    ("Stream", "fromIterable") => match first(&mut args) {
+                        Value::Arr(items) => Ok(lib(Lib::Stream(items))),
+                        _ => unread(line, "a stream of something that is no list"),
+                    },
+                    ("Stream", "filter" | "map") => {
+                        Ok(lib(Lib::StreamOp(member == "filter", first(&mut args))))
+                    }
+                    // Both give what the generator function gives when called: the effect of its body.
+                    ("Effect", "gen") => self.call(&first(&mut args), Vec::new(), line, host),
+                    ("Effect", "fn" | "fnUntraced") => Ok(first(&mut args)),
+                    ("Effect", "succeed") => Ok(lib(Lib::Effect(Effect::Succeed(first(&mut args))))),
+                    ("DurableDeferred", "make") => match first(&mut args) {
+                        Value::Str(name) => Ok(lib(Lib::Deferred(name))),
+                        _ => unread(line, "a deferred made with no name"),
+                    },
+                    ("DurableDeferred", "await") => match first(&mut args) {
+                        Value::Lib(inner) => match &*inner {
+                            Lib::Deferred(name) => Ok(lib(Lib::Effect(Effect::Await(name.clone())))),
+                            _ => unread(line, "a wait for something that is no deferred"),
+                        },
+                        _ => unread(line, "a wait for something that is no deferred"),
+                    },
+                    ("Workflow", "addFinalizer") => Ok(lib(Lib::Effect(Effect::Finalizer(first(&mut args))))),
+                    ("Math", "max" | "min") => {
+                        let mut numbers = Vec::with_capacity(args.len());
+                        for arg in &args {
+                            match arg {
+                                Value::Num(number) => numbers.push(*number),
+                                _ => {
+                                    return unread(
+                                        line,
+                                        "Math.max or Math.min of something that is no number",
+                                    );
+                                }
+                            }
+                        }
+                        let largest = member == "max";
+                        let mut best = if largest { f64::NEG_INFINITY } else { f64::INFINITY };
+                        for next in numbers {
+                            // What is no number makes the answer no number, and of the two
+                            // zeroes the negative one is the lesser.
+                            if next.is_nan() || best.is_nan() {
+                                best = f64::NAN;
+                            } else if (largest && next > best)
+                                || (!largest && next < best)
+                                || (next == 0.0 && best == 0.0 && next.is_sign_negative() != largest)
+                            {
+                                best = next;
+                            }
+                        }
+                        Ok(Value::Num(best))
+                    }
+                    ("Math", "abs" | "floor" | "ceil" | "round" | "trunc") => match first(&mut args) {
+                        Value::Num(number) => Ok(Value::Num(match member {
+                            "abs" => number.abs(),
+                            "floor" => number.floor(),
+                            "ceil" => number.ceil(),
+                            "trunc" => number.trunc(),
+                            // JavaScript rounds a half up, towards positive infinity. Adding
+                            // the half first would round twice: what is left over the whole
+                            // number below is exact, and is what is held against a half.
+                            _ if !number.is_finite() => number,
+                            _ => {
+                                let below = number.floor();
+                                let rounded = if number - below >= 0.5 { below + 1.0 } else { below };
+                                if rounded == 0.0 && number < 0.0 {
+                                    -0.0
+                                } else {
+                                    rounded
+                                }
+                            }
+                        })),
+                        _ => unread(line, "Math of something that is no number"),
+                    },
+                    ("Object", "keys" | "values" | "entries") => match first(&mut args) {
+                        // What the engine hands a handler is not all a real platform gives.
+                        Value::Obj(obj) if obj.class == Some(self.given) => unread(
+                            line,
+                            "the fields of what a handler is given, which the engine does not give all of",
+                        ),
+                        Value::Obj(obj) => Ok(Value::Arr(Arc::new(
+                            self.listed(&obj)
+                                .into_iter()
+                                .map(|(key, value)| {
+                                    let key = Value::str(self.names.text(*key));
+                                    match member {
+                                        "keys" => key,
+                                        "values" => value.clone(),
+                                        _ => Value::Arr(Arc::new(vec![key, value.clone()])),
+                                    }
+                                })
+                                .collect(),
+                        ))),
+                        _ => unread(
+                            line,
+                            "Object.keys, values or entries of something that is no object",
+                        ),
+                    },
+                    ("Exit", "isSuccess") => Ok(Value::Bool(
+                        self.tag_of(&first(&mut args))
+                            .is_some_and(|tag| &*tag == "Success"),
+                    )),
+                    ("Exit", "isFailure") => Ok(Value::Bool(
+                        self.tag_of(&first(&mut args))
+                            .is_some_and(|tag| &*tag == "Failure"),
+                    )),
+                    // What only a trace or a log sees changes nothing a rule reads.
+                    (
+                        "Effect",
+                        "annotateCurrentSpan" | "log" | "logInfo" | "logDebug" | "logWarning" | "logError",
+                    ) => Ok(lib(Lib::Effect(Effect::Succeed(Value::Undef)))),
+                    ("Effect", "provideService") => match first(&mut args) {
+                        Value::Lib(inner) => match &*inner {
+                            Lib::Class(context) => Ok(lib(Lib::Op(Op::Provide(*context, first(&mut args))))),
+                            _ => unread(line, "a service given that is no request context of the model"),
+                        },
+                        _ => unread(line, "a service given that is no request context of the model"),
+                    },
+                    ("Optic", "id") => Ok(lib(Lib::Optic(Vec::new()))),
+                    ("Optic", "replace") => {
+                        let whole = first(&mut args);
+                        let path = match first(&mut args) {
+                            Value::Lib(inner) => match &*inner {
+                                Lib::Optic(path) => path.clone(),
+                                _ => return unread(line, "Optic.replace through something that is no optic"),
+                            },
+                            _ => return unread(line, "Optic.replace through something that is no optic"),
+                        };
+                        let with = first(&mut args);
+                        self.focus(&path, &whole, &mut |_| Ok(with.clone()))
+                    }
+                    // A time is the milliseconds it is at: a day is the day those fall on.
+                    ("DateTime", "formatIsoDate" | "formatIsoDateUtc") => match first(&mut args) {
+                        Value::Num(millis) => Ok(Value::Str(Arc::from(day_of(millis)))),
+                        _ => unread(line, "the day of something that is no time"),
+                    },
+                    ("DateTime", "toEpochMillis") => Ok(first(&mut args)),
+                    ("Effect", "fail") => Ok(lib(Lib::Effect(Effect::Fail(first(&mut args))))),
+                    ("Effect", "map") => Ok(lib(Lib::Op(Op::Map(first(&mut args))))),
+                    ("Effect", "flatMap" | "andThen") => Ok(lib(Lib::Op(Op::FlatMap(first(&mut args))))),
+                    ("Effect", "as") => Ok(lib(Lib::Op(Op::As(first(&mut args))))),
+                    ("Effect", "catchTag") => {
+                        let tags = match first(&mut args) {
+                            Value::Str(tag) => vec![tag],
+                            Value::Arr(tags) => tags
+                                .iter()
+                                .filter_map(|tag| {
+                                    if let Value::Str(tag) = tag {
+                                        Some(tag.clone())
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .collect(),
+                            _ => return unread(line, "catchTag of something that is no tag"),
+                        };
+                        let tags = tags.iter().filter_map(|tag| self.names.find(tag)).collect();
+                        Ok(lib(Lib::Op(Op::CatchTag(tags, first(&mut args)))))
+                    }
+                    ("Effect", "catch" | "catchAll" | "orElse") => {
+                        Ok(lib(Lib::Op(Op::CatchAll(first(&mut args)))))
+                    }
+                    // An activity is its `execute`: what it sends lands as any command does.
+                    ("Activity", "make") => match first(&mut args) {
+                        Value::Obj(obj) => match self.names.find("execute").and_then(|key| obj.get(key)) {
+                            Some(execute) => match self.names.find("name").and_then(|key| obj.get(key)) {
+                                Some(Value::Str(name)) => {
+                                    Ok(lib(Lib::Effect(Effect::Activity(name.clone(), execute.clone()))))
+                                }
+                                _ => Ok(execute.clone()),
+                            },
+                            None => unread(line, "an activity with no execute"),
+                        },
+                        _ => unread(line, "an activity made of something that is no object"),
+                    },
+                    // What a schema is made of is never run by a handler: it stays a schema,
+                    // whatever is called on it.
+                    ("Schema", _) => Ok(Value::Lib(callee.clone())),
+                    // A relation is what it is declared with: what it is over, and when it holds.
+                    ("Domain", "Relation") => Ok(first(&mut args)),
+                    ("Domain" | "Layer", _) => Ok(Value::Undef),
+                    _ => unread(
+                        line,
+                        format!("{module}.{member}, which the engine has no model for"),
+                    ),
+                }
+            }
+            Lib::Send(aggregate) => Ok(lib(Lib::Effect(Effect::Send {
+                aggregate: *aggregate,
+                command: first(&mut args),
+            }))),
+            Lib::Start(saga) => {
+                // A run is keyed by what it is started for: an id, or the instance that has one.
+                let target = first(&mut args);
+                let key = match &target {
+                    Value::Obj(obj) => obj.get(self.id).cloned().unwrap_or(Value::Undef),
+                    other => other.clone(),
+                };
+                Ok(lib(Lib::Effect(Effect::Start {
+                    saga: *saga,
+                    key,
+                    input: first(&mut args),
+                })))
+            }
+            Lib::Method(receiver, name) => self.method(receiver, *name, args, line, host),
+            // `slot.record(event)` in a decision: the event, with the instance it is recorded on.
+            Lib::Slot(slot) => Ok(Value::Arr(Arc::new(vec![
+                Value::Num(*slot as f64),
+                first(&mut args),
+            ]))),
+            Lib::Modify(path, change) => {
+                let whole = first(&mut args);
+                self.focus(path, &whole, &mut |part| {
+                    self.call(change, vec![part], line, &mut None)
+                })
+            }
+            _ => unread(
+                line,
+                "a call of something of the library the engine has no model for",
+            ),
+        }
+    }
+
+    fn method(
+        &self,
+        receiver: &Value,
+        name: Sym,
+        mut args: Vec<Value>,
+        line: u32,
+        host: &mut Option<&mut dyn Host>,
+    ) -> Res<Value> {
+        let name = self.names.text(name);
+        if let Value::Lib(inner) = receiver {
+            match &**inner {
+                // A schema made into another is a schema: `make` gives the value it was given,
+                // which a brand or a check leaves as it is.
+                Lib::Member(module, _) if self.names.text(*module) == "Schema" => {
+                    return Ok(match name {
+                        "make" | "makeUnsafe" => args.first().cloned().unwrap_or(Value::Undef),
+                        _ => receiver.clone(),
+                    });
+                }
+                // An operation of an external system: what it answers is not the model's to say.
+                Lib::System(system) => {
+                    let operation = self.names.find(name).unwrap_or(*system);
+                    return Ok(lib(Lib::Effect(Effect::Call {
+                        system: *system,
+                        operation,
+                    })));
+                }
+                Lib::Reads(view) if name == "get" => {
+                    let key = args.first().cloned().unwrap_or(Value::Undef);
+                    return Ok(lib(Lib::Effect(Effect::Read(*view, key))));
+                }
+                Lib::Client(aggregate) if name == "get" => {
+                    let key = args.first().cloned().unwrap_or(Value::Undef);
+                    return Ok(lib(Lib::Effect(Effect::Get(*aggregate, key))));
+                }
+                // `client.rewrite(id, new Rewrite(input))`: run on what the instance recorded.
+                Lib::Client(aggregate) if name == "rewrite" => {
+                    let mut args = args.into_iter();
+                    return Ok(lib(Lib::Effect(Effect::Rewrite {
+                        aggregate: *aggregate,
+                        id: args.next().unwrap_or(Value::Undef),
+                        rewrite: args.next().unwrap_or(Value::Undef),
+                    })));
+                }
+                // `client.rewritten(run)` waits for what is built from the events: here it is
+                // built again as the rewrite is run.
+                Lib::Client(_) if name == "rewritten" => {
+                    return Ok(lib(Lib::Effect(Effect::Succeed(Value::Undef))));
+                }
+                // A key shredded: nothing the model decides turns on what was sealed under it.
+                Lib::Vault if name == "shred" => {
+                    return Ok(lib(Lib::Effect(Effect::Succeed(Value::Undef))));
+                }
+                Lib::Client(aggregate) if name == "schedule" => {
+                    let command = args.first().cloned().unwrap_or(Value::Undef);
+                    return Ok(lib(Lib::Effect(Effect::Schedule {
+                        aggregate: *aggregate,
+                        command,
+                    })));
+                }
+                Lib::Runs(saga) if name == "get" => {
+                    let key = match args.first() {
+                        Some(Value::Obj(obj)) => obj.get(self.id).cloned().unwrap_or(Value::Undef),
+                        Some(other) => other.clone(),
+                        None => Value::Undef,
+                    };
+                    return Ok(lib(Lib::Handle(*saga, key)));
+                }
+                Lib::Handle(saga, key) if name == "signal" => {
+                    let deferred = match args.first() {
+                        Some(Value::Lib(inner)) => match &**inner {
+                            Lib::Deferred(deferred) => Some(deferred.clone()),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let Some(deferred) = deferred else {
+                        return unread(line, "a signal of something that is no deferred");
+                    };
+                    return Ok(lib(Lib::Effect(Effect::Signal {
+                        saga: *saga,
+                        key: key.clone(),
+                        name: deferred,
+                        value: args.get(1).cloned().unwrap_or(Value::Undef),
+                    })));
+                }
+                Lib::Class(class) if name == "withCompensation" => {
+                    let _ = class;
+                    return Ok(lib(Lib::Op(Op::Compensate(
+                        args.first().cloned().unwrap_or(Value::Undef),
+                    ))));
+                }
+                // `Account.ref(id)`: one instance, addressed.
+                Lib::Class(class) if name == "ref" => {
+                    let mut fields = vec![
+                        (self.names.met("aggregate"), Value::str(self.names.text(*class))),
+                        (self.id, args.first().cloned().unwrap_or(Value::Undef)),
+                    ];
+                    fields.sort_by_key(|(name, _)| *name);
+                    return Ok(Value::Obj(Arc::new(Obj { class: None, fields })));
+                }
+                // `Event.make(fields)` is `new Event(fields)`.
+                Lib::Class(class) if name == "make" => {
+                    return Ok(self.make(*class, args.first()));
+                }
+                Lib::Optic(path) => {
+                    let mut path = path.clone();
+                    return match (name, args.first()) {
+                        ("tag", Some(Value::Str(tag))) => {
+                            path.push(Focus::Tag(tag.clone()));
+                            Ok(lib(Lib::Optic(path)))
+                        }
+                        ("key", Some(Value::Str(key))) => match self.names.find(key) {
+                            Some(key) => {
+                                path.push(Focus::Key(key));
+                                Ok(lib(Lib::Optic(path)))
+                            }
+                            None => unread(
+                                line,
+                                format!("an optic into {key}, which nothing in the model names"),
+                            ),
+                        },
+                        ("modify", Some(change)) => Ok(lib(Lib::Modify(path, change.clone()))),
+                        _ => unread(
+                            line,
+                            format!("an optic's .{name}, which the engine has no model for"),
+                        ),
+                    };
+                }
+                _ => {}
+            }
+        }
+        // A stream is the values it gives: each step takes them, and running it is an effect.
+        if let (Value::Lib(inner), "pipe") = (receiver, name)
+            && let Lib::Stream(items) = &**inner
+        {
+            let mut items = items.as_ref().clone();
+            for (at, arg) in args.iter().enumerate() {
+                let Value::Lib(step) = arg else {
+                    return unread(line, "a step of a stream the engine has no model for");
+                };
+                match &**step {
+                    Lib::StreamOp(filter, function) => {
+                        let mut out = Vec::with_capacity(items.len());
+                        for item in items {
+                            let made = self.call(function, vec![item.clone()], line, host)?;
+                            if !*filter {
+                                out.push(made);
+                            } else if made.truthy() {
+                                out.push(item);
+                            }
+                        }
+                        items = out;
+                    }
+                    Lib::Member(_, run) => {
+                        let ran = match self.names.text(*run) {
+                            "runHead" => lib(Lib::Effect(Effect::Succeed(match items.first() {
+                                Some(value) => self.some(value.clone()),
+                                None => self.tagged("None", "value", Value::Undef),
+                            }))),
+                            "runCollect" => lib(Lib::Effect(Effect::Succeed(Value::Arr(Arc::new(items))))),
+                            "runDrain" => lib(Lib::Effect(Effect::Succeed(Value::Undef))),
+                            _ => {
+                                return unread(line, "a way to run a stream the engine has no model for");
+                            }
+                        };
+                        // Run, a stream is an effect: the steps after it are steps of that.
+                        let after = args[at + 1..].to_vec();
+                        return if after.is_empty() {
+                            Ok(ran)
+                        } else {
+                            self.method(&ran, self.pipe, after, line, host)
+                        };
+                    }
+                    _ => return unread(line, "a step of a stream the engine has no model for"),
+                }
+            }
+            return Ok(lib(Lib::Stream(Arc::new(items))));
+        }
+        if name == "pipe" {
+            let mut ops = Vec::with_capacity(args.len());
+            for arg in &args {
+                ops.push(self.op_of(arg, line)?);
+            }
+            return Ok(lib(Lib::Effect(Effect::Piped {
+                base: receiver.clone(),
+                ops,
+            })));
+        }
+        if let Value::Str(text) = receiver {
+            // What it is asked about is a text: JavaScript makes one of anything else.
+            let asked = |args: &[Value]| match args {
+                [Value::Str(other)] => Ok(other.clone()),
+                _ => unread(
+                    line,
+                    format!(".{name} of a text, given something that is not one text"),
+                ),
+            };
+            let nothing = |args: &[Value]| match args {
+                [] => Ok(()),
+                _ => unread(line, format!(".{name} of a text, given something")),
+            };
+            return Ok(match name {
+                "startsWith" => Value::Bool(text.starts_with(&*asked(&args)?)),
+                "endsWith" => Value::Bool(text.ends_with(&*asked(&args)?)),
+                "includes" => Value::Bool(text.contains(&*asked(&args)?)),
+                "trim" => {
+                    nothing(&args)?;
+                    Value::str(text.trim_matches(blank))
+                }
+                "trimStart" => {
+                    nothing(&args)?;
+                    Value::str(text.trim_start_matches(blank))
+                }
+                "trimEnd" => {
+                    nothing(&args)?;
+                    Value::str(text.trim_end_matches(blank))
+                }
+                "toLowerCase" => {
+                    nothing(&args)?;
+                    Value::str(&text.to_lowercase())
+                }
+                "toUpperCase" => {
+                    nothing(&args)?;
+                    Value::str(&text.to_uppercase())
+                }
+                _ => {
+                    return unread(
+                        line,
+                        format!(".{name} of a text, which the engine has no model for"),
+                    );
+                }
+            });
+        }
+        let Value::Arr(items) = receiver else {
+            return unread(line, format!(".{name} of something that is no list"));
+        };
+        let given = !args.is_empty();
+        let function = if args.is_empty() {
+            Value::Undef
+        } else {
+            args.remove(0)
+        };
+        // A function a list is given is handed each item and its place.
+        let apply = |at: usize, item: &Value, host: &mut Option<&mut dyn Host>| {
+            self.call(&function, vec![item.clone(), Value::Num(at as f64)], line, host)
+        };
+        match name {
+            "map" => {
+                let mut out = Vec::with_capacity(items.len());
+                for (at, item) in items.iter().enumerate() {
+                    out.push(apply(at, item, host)?);
+                }
+                Ok(Value::Arr(Arc::new(out)))
+            }
+            "filter" => {
+                let mut out = Vec::new();
+                for (at, item) in items.iter().enumerate() {
+                    if apply(at, item, host)?.truthy() {
+                        out.push(item.clone());
+                    }
+                }
+                Ok(Value::Arr(Arc::new(out)))
+            }
+            "flatMap" => {
+                let mut out = Vec::new();
+                for (at, item) in items.iter().enumerate() {
+                    match apply(at, item, host)? {
+                        Value::Arr(inner) => out.extend(inner.iter().cloned()),
+                        other => out.push(other),
+                    }
+                }
+                Ok(Value::Arr(Arc::new(out)))
+            }
+            "every" => {
+                for (at, item) in items.iter().enumerate() {
+                    if !apply(at, item, host)?.truthy() {
+                        return Ok(Value::Bool(false));
+                    }
+                }
+                Ok(Value::Bool(true))
+            }
+            "some" => {
+                for (at, item) in items.iter().enumerate() {
+                    if apply(at, item, host)?.truthy() {
+                        return Ok(Value::Bool(true));
+                    }
+                }
+                Ok(Value::Bool(false))
+            }
+            "find" => {
+                for (at, item) in items.iter().enumerate() {
+                    if apply(at, item, host)?.truthy() {
+                        return Ok(item.clone());
+                    }
+                }
+                Ok(Value::Undef)
+            }
+            "reduce" => {
+                // With nothing to start from, the first item is where it starts.
+                let (mut total, from) = if args.is_empty() {
+                    match items.first() {
+                        Some(first) => (first.clone(), 1),
+                        None => return unread(line, ".reduce of an empty list with nothing to start from"),
+                    }
+                } else {
+                    (args.remove(0), 0)
+                };
+                for (at, item) in items.iter().enumerate().skip(from) {
+                    total = self.call(
+                        &function,
+                        vec![total, item.clone(), Value::Num(at as f64)],
+                        line,
+                        host,
+                    )?;
+                }
+                Ok(total)
+            }
+            // A list holds what is the same as one of its items, and there what is no number
+            // is itself.
+            "includes" => {
+                for item in items.iter() {
+                    let found = match (item, &function) {
+                        (Value::Num(a), Value::Num(b)) => a == b || (a.is_nan() && b.is_nan()),
+                        (a, b) => match a.same(b) {
+                            Some(same) => same,
+                            None => {
+                                return unread(
+                                    line,
+                                    ".includes of something made: whether it is one of the items is not followed",
+                                );
+                            }
+                        },
+                    };
+                    if found {
+                        return Ok(Value::Bool(true));
+                    }
+                }
+                Ok(Value::Bool(false))
+            }
+            "concat" => {
+                let mut out = items.as_ref().clone();
+                for other in std::iter::once(function).take(usize::from(given)).chain(args) {
+                    match other {
+                        Value::Arr(inner) => out.extend(inner.iter().cloned()),
+                        other => out.push(other),
+                    }
+                }
+                Ok(Value::Arr(Arc::new(out)))
+            }
+            _ => unread(line, format!(".{name}, which the engine has no model for")),
+        }
+    }
+
+    /// An instance of a class of the model: its fields, and the tag it was declared with.
+    /// `{ _tag, [key]: value }`: how the library writes an option and a result.
+    /// A field of what a handler is given that the engine does not give: on a real platform
+    /// it is there, so reading it as `undefined` would be another answer.
+    fn ungiven<T>(&self, key: Sym) -> Res<T> {
+        unread(
+            0,
+            format!(
+                ".{} of what a handler is given, which the engine does not give one",
+                self.names.text(key)
+            ),
+        )
+    }
+
+    /// `Option.some(value)`: it holds its value even where that is not there.
+    fn some(&self, value: Value) -> Value {
+        let mut fields = vec![(self.tag, Value::str("Some")), (self.names.met("value"), value)];
+        fields.sort_by_key(|(name, _)| *name);
+        Value::Obj(Arc::new(Obj { class: None, fields }))
+    }
+
+    fn tagged(&self, tag: &str, key: &str, value: Value) -> Value {
+        let mut fields = vec![(self.tag, Value::str(tag))];
+        if !matches!(value, Value::Undef) {
+            fields.push((self.names.met(key), value));
+        }
+        fields.sort_by_key(|(name, _)| *name);
+        Value::Obj(Arc::new(Obj { class: None, fields }))
+    }
+
+    pub(crate) fn make(&self, class: Sym, given: Option<&Value>) -> Value {
+        let fields: Vec<(Sym, Value)> = match given {
+            Some(Value::Obj(obj)) => obj.fields.clone(),
+            _ => Vec::new(),
+        };
+        Value::Obj(Arc::new(Obj {
+            class: Some(class),
+            fields: self.instance(class, fields),
+        }))
+    }
+
+    /// The fields of an instance of a class, in the order an instance holds them: its tag,
+    /// then its fields as the class declares them, whatever order they were given in.
+    pub(crate) fn instance(&self, class: Sym, mut given: Vec<(Sym, Value)>) -> Vec<(Sym, Value)> {
+        let declared = self.module.classes.get(&class);
+        let tag = declared.map(|declared| declared.tag).unwrap_or(class);
+        given.retain(|(name, _)| *name != self.tag);
+        let mut fields = Vec::with_capacity(given.len() + 1);
+        fields.push((self.tag, Value::str(self.names.text(tag))));
+        if let Some(order) = declared.and_then(|declared| declared.order.as_ref()) {
+            for name in order {
+                if let Some(at) = given.iter().position(|(held, _)| held == name) {
+                    fields.push(given.remove(at));
+                }
+            }
+        }
+        fields.append(&mut given);
+        fields
+    }
+
+    /// An object's fields in the order JavaScript lists them: the ones named by a whole
+    /// number first, from the least, then the rest as they were written.
+    fn listed<'o>(&self, obj: &'o Obj) -> Vec<&'o (Sym, Value)> {
+        let place = |name: Sym| {
+            let text = self.names.text(name);
+            let whole = !text.is_empty()
+                && text.len() <= 10
+                && text.bytes().all(|byte| byte.is_ascii_digit())
+                && (text == "0" || !text.starts_with('0'));
+            whole
+                .then(|| text.parse::<u64>().ok())
+                .flatten()
+                .filter(|at| *at < 4_294_967_295)
+        };
+        let mut numbered: Vec<(u64, &(Sym, Value))> = obj
+            .fields
+            .iter()
+            .filter_map(|field| place(field.0).map(|at| (at, field)))
+            .collect();
+        numbered.sort_by_key(|(at, _)| *at);
+        numbered
+            .into_iter()
+            .map(|(_, field)| field)
+            .chain(obj.fields.iter().filter(|field| place(field.0).is_none()))
+            .collect()
+    }
+
+    /// Change the part of a value an optic leads to. A value the optic does not lead into is left as it is.
+    fn focus(
+        &self,
+        path: &[Focus],
+        whole: &Value,
+        change: &mut dyn FnMut(Value) -> Res<Value>,
+    ) -> Res<Value> {
+        let Some((step, rest)) = path.split_first() else {
+            return change(whole.clone());
+        };
+        let Value::Obj(obj) = whole else {
+            return Ok(whole.clone());
+        };
+        match step {
+            Focus::Tag(tag) => match obj.get(self.tag) {
+                Some(Value::Str(own)) if own == tag => self.focus(rest, whole, change),
+                _ => Ok(whole.clone()),
+            },
+            Focus::Key(key) => {
+                let Some(part) = obj.get(*key) else {
+                    return Ok(whole.clone());
+                };
+                let changed = self.focus(rest, part, change)?;
+                let fields = obj
+                    .fields
+                    .iter()
+                    .map(|(name, value)| {
+                        (
+                            *name,
+                            if name == key {
+                                changed.clone()
+                            } else {
+                                value.clone()
+                            },
+                        )
+                    })
+                    .collect();
+                Ok(Value::Obj(Arc::new(Obj {
+                    class: obj.class,
+                    fields,
+                })))
+            }
+        }
+    }
+
+    /// Run an effect: what it gives, with what it does to the model asked of the host.
+    pub fn perform(&self, value: &Value, line: u32, host: &mut Option<&mut dyn Host>) -> Res<Value> {
+        // `yield* rejection`: a rejection is the failure it names.
+        if let Value::Obj(obj) = value
+            && obj.class.is_some_and(|class| self.kind(class) == Kind::Rejection)
+        {
+            return Err(Stop::Reject(value.clone()));
+        }
+        let Value::Lib(inner) = value else {
+            return unread(line, "yield* of something that is no effect");
+        };
+        match &**inner {
+            // `yield* Aggregate` and `yield* Saga` give the way to reach it.
+            Lib::Class(class) => match self.kind(*class) {
+                Kind::Aggregate => Ok(lib(Lib::Client(*class))),
+                Kind::Saga => Ok(lib(Lib::Runs(*class))),
+                Kind::External => Ok(lib(Lib::System(*class))),
+                Kind::View => Ok(lib(Lib::Reads(*class))),
+                Kind::Context => match host.as_mut().and_then(|host| host.context(*class)) {
+                    Some(value) => Ok(value),
+                    None => unread(
+                        line,
+                        format!("{}, which nothing gave where it is read", self.names.text(*class)),
+                    ),
+                },
+                _ => unread(
+                    line,
+                    format!(
+                        "yield* {}, which is no aggregate or saga",
+                        self.names.text(*class)
+                    ),
+                ),
+            },
+            Lib::Member(module, member)
+                if self.names.text(*module) == "Effect" && self.names.text(*member) == "void" =>
+            {
+                Ok(Value::Undef)
+            }
+            Lib::Effect(effect) => match effect {
+                Effect::Succeed(value) => Ok(value.clone()),
+                Effect::Fail(value) => Err(Stop::Reject(value.clone())),
+                Effect::Send { aggregate, command } => match host {
+                    Some(host) => host.send(*aggregate, command),
+                    None => unread(line, "a command sent where nothing can be"),
+                },
+                Effect::Start { saga, key, input } => match host {
+                    Some(host) => host.start(*saga, key, input),
+                    None => unread(line, "a saga started where nothing can be"),
+                },
+                Effect::Schedule { aggregate, command } => match host {
+                    Some(host) => host.schedule(*aggregate, command),
+                    None => unread(line, "a command scheduled where nothing can be"),
+                },
+                Effect::Call { system, operation } => match host {
+                    Some(host) => host.answer(*system, *operation),
+                    None => unread(line, "an external system called where nothing can be"),
+                },
+                Effect::Signal {
+                    saga,
+                    key,
+                    name,
+                    value,
+                } => match host {
+                    Some(host) => host.signal(*saga, key, name, value),
+                    None => unread(line, "a saga signalled where nothing can be"),
+                },
+                Effect::Await(name) => match host {
+                    Some(host) => host.awaited(name),
+                    None => unread(line, "a wait outside a saga"),
+                },
+                Effect::Activity(name, execute) => {
+                    if let Some(host) = host.as_mut() {
+                        host.enter(name);
+                    }
+                    let made = self.perform(execute, line, host);
+                    match host.as_mut() {
+                        Some(host) => host.leave(name, made.is_ok()).and(made),
+                        None => made,
+                    }
+                }
+                Effect::Get(aggregate, key) => match host {
+                    Some(host) => host.get(*aggregate, key),
+                    None => unread(line, "an instance read where nothing can be"),
+                },
+                Effect::Rewrite {
+                    aggregate,
+                    id,
+                    rewrite,
+                } => match host {
+                    Some(host) => host.rewrite(*aggregate, id, rewrite),
+                    None => unread(line, "a rewrite run where nothing can be"),
+                },
+                Effect::Read(view, key) => match host {
+                    Some(host) => Ok(match host.read(*view, key)? {
+                        Some(held) => self.tagged("Some", "value", held),
+                        None => self.tagged("None", "value", Value::Undef),
+                    }),
+                    None => unread(line, "a view read where nothing can be"),
+                },
+                Effect::All(of) => match of {
+                    Value::Arr(effects) => {
+                        let mut out = Vec::with_capacity(effects.len());
+                        for effect in effects.iter() {
+                            out.push(self.perform(effect, line, host)?);
+                        }
+                        Ok(Value::Arr(Arc::new(out)))
+                    }
+                    Value::Obj(effects) => {
+                        let mut fields = Vec::with_capacity(effects.fields.len());
+                        for (key, effect) in &effects.fields {
+                            fields.push((*key, self.perform(effect, line, host)?));
+                        }
+                        Ok(Value::Obj(Arc::new(Obj { class: None, fields })))
+                    }
+                    _ => unread(
+                        line,
+                        "Effect.all of something that is no list and no record of effects",
+                    ),
+                },
+                Effect::Each(items, function) => {
+                    let mut out = Vec::with_capacity(items.len());
+                    for (at, item) in items.iter().enumerate() {
+                        let made =
+                            self.call(function, vec![item.clone(), Value::Num(at as f64)], line, host)?;
+                        out.push(self.perform(&made, line, host)?);
+                    }
+                    Ok(Value::Arr(Arc::new(out)))
+                }
+                Effect::Sync(function) => self.call(function, Vec::new(), line, host),
+                Effect::Finalizer(run) => {
+                    if let Some(host) = host {
+                        host.finalizer(run.clone());
+                    }
+                    Ok(Value::Undef)
+                }
+                Effect::Gen { closure, args } => self.run(closure, args.clone(), host),
+                Effect::Piped { base, ops } => {
+                    // What the steps give the effect is given before it runs, and taken back after.
+                    let mut given: Vec<(Sym, Option<Value>)> = Vec::new();
+                    for op in ops {
+                        if let (Lib::Op(Op::Provide(context, value)), Some(host)) = (&**op, host.as_mut()) {
+                            given.push((*context, host.provide(*context, Some(value.clone()))));
+                        }
+                    }
+                    let mut result = self.perform(base, line, host);
+                    if let Some(host) = host.as_mut() {
+                        for (context, before) in given.into_iter().rev() {
+                            host.provide(context, before);
+                        }
+                    }
+                    for op in ops {
+                        let Lib::Op(op) = &**op else { continue };
+                        result = match (op, result) {
+                            // Being stopped, or code not run, is no outcome a step can handle.
+                            (
+                                _,
+                                Err(
+                                    stop
+                                    @ (Stop::Suspend | Stop::Wait(_) | Stop::Choose(_) | Stop::Unread(_)),
+                                ),
+                            ) => return Err(stop),
+                            (Op::Provide(..), result) => result,
+                            (Op::Map(function), Ok(value)) => self.call(function, vec![value], line, host),
+                            (Op::FlatMap(function), Ok(value)) => match function {
+                                Value::Fn(_) => {
+                                    let made = self.call(function, vec![value], line, host)?;
+                                    self.perform(&made, line, host)
+                                }
+                                effect => self.perform(effect, line, host),
+                            },
+                            (Op::AsVoid, Ok(_)) => Ok(Value::Undef),
+                            (Op::Same, result) => result,
+                            // The step succeeded: if the saga fails later, this undoes it.
+                            (Op::Compensate(undo), Ok(value)) => {
+                                if let Some(host) = host.as_mut() {
+                                    host.finalizer(lib(Lib::Op(Op::Compensate(Value::Arr(Arc::new(vec![
+                                        undo.clone(),
+                                        value.clone(),
+                                    ]))))));
+                                }
+                                Ok(value)
+                            }
+                            (Op::Result, Ok(value)) => Ok(self.tagged("Success", "success", value)),
+                            (Op::Result, Err(Stop::Reject(error))) => {
+                                Ok(self.tagged("Failure", "failure", error))
+                            }
+                            (Op::Tap(function), Ok(value)) => {
+                                let made = match function {
+                                    Value::Fn(_) => self.call(function, vec![value.clone()], line, host)?,
+                                    effect => effect.clone(),
+                                };
+                                match &made {
+                                    Value::Lib(_) => self.perform(&made, line, host).map(|_| value),
+                                    _ => Ok(value),
+                                }
+                            }
+                            (Op::FilterOrFail(keep, or_fail), Ok(value)) => {
+                                if self.call(keep, vec![value.clone()], line, host)?.truthy() {
+                                    Ok(value)
+                                } else {
+                                    Err(Stop::Reject(self.call(or_fail, vec![value], line, host)?))
+                                }
+                            }
+                            (Op::OrElseSucceed(function), Err(Stop::Reject(_))) => {
+                                self.call(function, Vec::new(), line, host)
+                            }
+                            (Op::As(value), Ok(_)) => Ok(value.clone()),
+                            (Op::Ignore, _) => Ok(Value::Undef),
+                            (Op::CatchTag(tags, handler), Err(Stop::Reject(rejection))) => {
+                                let tag = self.tag_of(&rejection).and_then(|tag| self.names.find(&tag));
+                                if tag.is_some_and(|tag| tags.contains(&tag)) {
+                                    let made = self.call(handler, vec![rejection], line, host)?;
+                                    self.perform(&made, line, host)
+                                } else {
+                                    Err(Stop::Reject(rejection))
+                                }
+                            }
+                            (Op::CatchAll(handler), Err(Stop::Reject(rejection))) => {
+                                let made = self.call(handler, vec![rejection], line, host)?;
+                                self.perform(&made, line, host)
+                            }
+                            (_, other) => other,
+                        };
+                    }
+                    result
+                }
+            },
+            Lib::Member(module, member)
+                if self.names.text(*module) == "Domain" && self.names.text(*member) == "Vault" =>
+            {
+                Ok(lib(Lib::Vault))
+            }
+            Lib::Member(module, member) => unread(
+                line,
+                format!(
+                    "yield* {}.{}, which the engine has no model for",
+                    self.names.text(*module),
+                    self.names.text(*member)
+                ),
+            ),
+            // `Effect.flatMap(client.rewritten)`: the wait for what is built from the events,
+            // handed over uncalled. Here it is built again as the rewrite is run.
+            Lib::Method(Value::Lib(of), name)
+                if matches!(&**of, Lib::Client(_)) && self.names.text(*name) == "rewritten" =>
+            {
+                Ok(Value::Undef)
+            }
+            _ => unread(line, "yield* of something of the library that is no effect"),
+        }
+    }
+
+    pub fn eval(&self, expr: &Expr, env: &Env, host: &mut Option<&mut dyn Host>) -> Res<Value> {
+        match expr {
+            Expr::Lit(value) => Ok(value.clone()),
+            Expr::Var(name, line) => match env.get(*name).or_else(|| self.globals.get(name)) {
+                Some(value) => Ok(value.clone()),
+                None => unread(
+                    *line,
+                    format!(
+                        "{}, which is not declared in the model's file",
+                        self.names.text(*name)
+                    ),
+                ),
+            },
+            Expr::Array(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    match item {
+                        Item::One(expr) => out.push(self.eval(expr, env, host)?),
+                        Item::Spread(expr) => {
+                            if let Value::Arr(inner) = self.eval(expr, env, host)? {
+                                out.extend(inner.iter().cloned());
+                            }
+                        }
+                    }
+                }
+                Ok(Value::Arr(Arc::new(out)))
+            }
+            Expr::Object(fields) => {
+                let mut out: Vec<(Sym, Value)> = Vec::with_capacity(fields.len());
+                let set = |out: &mut Vec<(Sym, Value)>, key: Sym, value: Value| match out
+                    .iter_mut()
+                    .find(|(name, _)| *name == key)
+                {
+                    Some(slot) => slot.1 = value,
+                    None => out.push((key, value)),
+                };
+                for field in fields {
+                    match field {
+                        Field::One(key, expr) => {
+                            let value = self.eval(expr, env, host)?;
+                            set(&mut out, *key, value);
+                        }
+                        Field::Computed(key, expr) => {
+                            let key = self.eval(key, env, host)?;
+                            let key = self.key_of(&key, 0)?;
+                            let value = self.eval(expr, env, host)?;
+                            set(&mut out, key, value);
+                        }
+                        Field::Spread(expr) => {
+                            if let Value::Obj(obj) = self.eval(expr, env, host)? {
+                                for (key, value) in &obj.fields {
+                                    set(&mut out, *key, value.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                // An object holds its fields in the order they were written, as JavaScript does.
+                Ok(Value::Obj(Arc::new(Obj {
+                    class: None,
+                    fields: out,
+                })))
+            }
+            Expr::Member(object, key) => {
+                let object = self.eval(object, env, host)?;
+                Ok(match &object {
+                    Value::Obj(obj) => match obj.get(*key) {
+                        Some(held) => held.clone(),
+                        None if obj.class == Some(self.given) => return self.ungiven(*key),
+                        None => Value::Undef,
+                    },
+                    Value::Arr(items) if *key == self.length => Value::Num(items.len() as f64),
+                    Value::Str(text) if *key == self.length => Value::Num(text.encode_utf16().count() as f64),
+                    Value::Arr(_) => lib(Lib::Method(object.clone(), *key)),
+                    // What a text is asked: the rest of what JavaScript has is not there.
+                    Value::Str(_) if TEXT.contains(&self.names.text(*key)) => {
+                        lib(Lib::Method(object.clone(), *key))
+                    }
+                    Value::Lib(inner) => match &**inner {
+                        Lib::Module(module) => lib(Lib::Member(*module, *key)),
+                        Lib::Client(aggregate) if self.names.text(*key) == "send" => {
+                            lib(Lib::Send(*aggregate))
+                        }
+                        Lib::Runs(saga) if self.names.text(*key) == "start" => lib(Lib::Start(*saga)),
+                        Lib::Effect(_) | Lib::Member(..) | Lib::Stream(_) if *key == self.pipe => {
+                            lib(Lib::Method(object.clone(), *key))
+                        }
+                        Lib::Member(module, _) if self.names.text(*module) == "Schema" => {
+                            lib(Lib::Method(object.clone(), *key))
+                        }
+                        Lib::Class(_) | Lib::Optic(_) | Lib::System(_) | Lib::Handle(..) => {
+                            lib(Lib::Method(object.clone(), *key))
+                        }
+                        Lib::Client(_) | Lib::Runs(_) | Lib::Reads(_) | Lib::Vault => {
+                            lib(Lib::Method(object.clone(), *key))
+                        }
+                        _ => Value::Undef,
+                    },
+                    // JavaScript throws here, and the command that did it records nothing.
+                    Value::Undef | Value::Null => {
+                        return unread(
+                            0,
+                            format!(
+                                ".{} read of {}, which throws: write ?. where it may not be there",
+                                self.names.text(*key),
+                                if matches!(object, Value::Null) {
+                                    "null"
+                                } else {
+                                    "undefined"
+                                },
+                            ),
+                        );
+                    }
+                    _ => Value::Undef,
+                })
+            }
+            Expr::Index(object, index) => {
+                let object = self.eval(object, env, host)?;
+                let index = self.eval(index, env, host)?;
+                // A place is a whole number from zero up: anything else names nothing there.
+                let place = |at: f64, most: usize| {
+                    (at >= 0.0 && at.fract() == 0.0 && at < most as f64).then_some(at as usize)
+                };
+                match (&object, &index) {
+                    (Value::Arr(items), Value::Num(at)) => Ok(place(*at, items.len())
+                        .and_then(|at| items.get(at).cloned())
+                        .unwrap_or(Value::Undef)),
+                    // A text is read by its halves of sixteen bits: one that is half a letter is
+                    // no text the engine holds.
+                    (Value::Str(text), Value::Num(at)) => {
+                        let halves: Vec<u16> = text.encode_utf16().collect();
+                        match place(*at, halves.len()) {
+                            None => Ok(Value::Undef),
+                            Some(at) => match String::from_utf16(&halves[at..=at]) {
+                                Ok(letter) => Ok(Value::str(&letter)),
+                                Err(_) => unread(0, "half a letter read out of a text"),
+                            },
+                        }
+                    }
+                    (Value::Obj(obj), Value::Str(key)) => Ok(self
+                        .names
+                        .find(key)
+                        .and_then(|key| obj.get(key).cloned())
+                        .unwrap_or(Value::Undef)),
+                    (Value::Obj(obj), Value::Num(key)) => Ok(self
+                        .names
+                        .find(&written(*key))
+                        .and_then(|key| obj.get(key).cloned())
+                        .unwrap_or(Value::Undef)),
+                    (Value::Undef | Value::Null, _) => unread(
+                        0,
+                        "a place read of null or undefined, which throws: write ?.[ where it may not be there",
+                    ),
+                    _ => unread(0, "a place read with something that is no number and no name"),
+                }
+            }
+            Expr::Call(callee, args, line) => {
+                let named = callee;
+                let callee = self.eval(callee, env, host)?;
+                // What is called is not there to call: it is said by its name, so whoever
+                // reads the report knows which method or function the engine has no way to run.
+                if !matches!(callee, Value::Fn(_) | Value::Lib(_)) {
+                    return unread(
+                        *line,
+                        match &**named {
+                            Expr::Member(_, name) => {
+                                format!("`.{}(…)`, which the engine does not run", self.names.text(*name))
+                            }
+                            Expr::Var(name, _) => {
+                                format!("`{}(…)`, which the engine does not run", self.names.text(*name))
+                            }
+                            _ => "a call of something that is no function".to_string(),
+                        },
+                    );
+                }
+                let mut values = Vec::with_capacity(args.len());
+                for arg in args {
+                    match arg {
+                        // `f(...list)`: each item is an argument.
+                        Expr::Spread(list) => match self.eval(list, env, host)? {
+                            Value::Arr(items) => values.extend(items.iter().cloned()),
+                            _ => return unread(*line, "arguments spread out of something that is no list"),
+                        },
+                        arg => values.push(self.eval(arg, env, host)?),
+                    }
+                }
+                self.call(&callee, values, *line, host)
+            }
+            // Only what the model declares is made here: `new Date()` is not.
+            Expr::New(class, _) if !self.module.classes.contains_key(class) => unread(
+                0,
+                format!(
+                    "new {}, which the model does not declare",
+                    self.names.text(*class)
+                ),
+            ),
+            Expr::New(class, args) => {
+                let given = match args.first() {
+                    Some(arg) => Some(self.eval(arg, env, host)?),
+                    None => None,
+                };
+                Ok(self.make(*class, given.as_ref()))
+            }
+            Expr::Function(function) => Ok(Value::Fn(Arc::new(Closure {
+                function: function.clone(),
+                env: env.clone(),
+            }))),
+            Expr::Cond(test, then, otherwise) => {
+                if self.eval(test, env, host)?.truthy() {
+                    self.eval(then, env, host)
+                } else {
+                    self.eval(otherwise, env, host)
+                }
+            }
+            Expr::And(left, right) => {
+                let left = self.eval(left, env, host)?;
+                if left.truthy() {
+                    self.eval(right, env, host)
+                } else {
+                    Ok(left)
+                }
+            }
+            Expr::Or(left, right) => {
+                let left = self.eval(left, env, host)?;
+                if left.truthy() {
+                    Ok(left)
+                } else {
+                    self.eval(right, env, host)
+                }
+            }
+            Expr::Coalesce(left, right) => match self.eval(left, env, host)? {
+                Value::Undef | Value::Null => self.eval(right, env, host),
+                value => Ok(value),
+            },
+            Expr::Not(inner) => Ok(Value::Bool(!self.eval(inner, env, host)?.truthy())),
+            Expr::Neg(inner) => match self.eval(inner, env, host)?.number() {
+                Some(value) => Ok(Value::Num(-value)),
+                None => unread(0, "a text or something made, turned into a number"),
+            },
+            Expr::Binary(operator, left, right) => {
+                let left = self.eval(left, env, host)?;
+                let right = self.eval(right, env, host)?;
+                match binary(*operator, &left, &right) {
+                    Some(value) => Ok(value),
+                    None => unread(
+                        0,
+                        "an operator between two things made, or one that turns a text into a number",
+                    ),
+                }
+            }
+            Expr::Yield(inner) => {
+                let effect = self.eval(inner, env, host)?;
+                self.perform(&effect, 0, host)
+            }
+            Expr::Unread(line, what) => unread(*line, what.to_string()),
+            Expr::Spread(_) => unread(0, "... where nothing is spread into"),
+            Expr::Template(texts, values) => {
+                let mut out = String::new();
+                for (at, text) in texts.iter().enumerate() {
+                    out.push_str(text);
+                    if let Some(value) = values.get(at) {
+                        match self.eval(value, env, host)?.text() {
+                            Some(text) => out.push_str(&text),
+                            None => {
+                                return unread(
+                                    0,
+                                    "a template that writes out something that is no text or number",
+                                );
+                            }
+                        }
+                    }
+                }
+                Ok(Value::Str(Arc::from(out)))
+            }
+        }
+    }
+}
+
+/// What an operator makes of two values, as JavaScript does. `None` where it is not followed:
+/// whether two things made are one and the same, and a text turned into a number.
+pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Option<Value> {
+    use std::cmp::Ordering;
+    match operator {
+        Binary::Eq | Binary::Ne => {
+            crate::scope::compared(left, right);
+            let same = left.same(right)?;
+            Some(Value::Bool(same == (operator == Binary::Eq)))
+        }
+        // `+` joins where either side is a text, and adds where neither is.
+        Binary::Add if matches!(left, Value::Str(_)) || matches!(right, Value::Str(_)) => Some(Value::Str(
+            Arc::from(format!("{}{}", left.text()?, right.text()?)),
+        )),
+        Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge => {
+            let order = match (left, right) {
+                (Value::Str(a), Value::Str(b)) => Some(before(a, b)),
+                (Value::Str(_), _) | (_, Value::Str(_)) => return None,
+                (a, b) => {
+                    let (a, b) = (a.number()?, b.number()?);
+                    if crate::scope::weighing() {
+                        // `<` and `>=` turn just below the number a field is held against.
+                        crate::scope::weighed(a, b, Some(matches!(operator, Binary::Gt | Binary::Le)));
+                    }
+                    // What is no number is neither before nor after anything.
+                    a.partial_cmp(&b)
+                }
+            };
+            Some(Value::Bool(match (operator, order) {
+                (_, None) => false,
+                (Binary::Lt, Some(order)) => order == Ordering::Less,
+                (Binary::Le, Some(order)) => order != Ordering::Greater,
+                (Binary::Gt, Some(order)) => order == Ordering::Greater,
+                (_, Some(order)) => order != Ordering::Less,
+            }))
+        }
+        Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem => {
+            let (a, b) = (left.number()?, right.number()?);
+            Some(Value::Num(match operator {
+                Binary::Add => a + b,
+                Binary::Sub => a - b,
+                Binary::Mul => a * b,
+                Binary::Div => a / b,
+                _ => a % b,
+            }))
+        }
+    }
+}
+
+/// The day a time falls on, as `2026-01-31`: the time is in milliseconds since 1970.
+fn day_of(millis: f64) -> String {
+    let days = (millis / 86_400_000.0).floor() as i64;
+    // Days to a date, by the calendar every year since 1970 follows.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}

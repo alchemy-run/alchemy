@@ -90,14 +90,14 @@
     "access": "public"
   },
   "scripts": {
+    "bench": "node --experimental-transform-types --disable-warning=ExperimentalWarning bench/run.ts",
+    "bench:corpus": "node --experimental-transform-types --disable-warning=ExperimentalWarning bench/corpus/run.ts",
     "build": "pnpm -r --filter \"{.}...\" run build:package",
     "build:package": "node scripts/build.ts",
-    "test": "vitest run",
-    "test:coverage": "MISUSE=1 vitest run --coverage"
+    "test": "vitest run"
   },
   "dependencies": {
-    "oxc-parser": "catalog:",
-    "z3-solver": "catalog:"
+    "@alchemy.run/symbolic": "workspace:*"
   },
   "devDependencies": {
     "@alchemy.run/aws": "workspace:*",
@@ -113,7 +113,6 @@
     "@effect/vitest": "catalog:",
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
-    "@vitest/coverage-v8": "5.0.4",
     "alchemy": "workspace:*",
     "effect": "catalog:",
     "foldkit": "catalog:",
@@ -128,6 +127,7 @@
     "@alchemy.run/rivet": "workspace:*",
     "@alchemy.run/workerd": "workspace:*",
     "@distilled.cloud/cloudflare": "workspace:*",
+    "@effect/platform-node": "catalog:",
     "@effect/sql-pg": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
@@ -153,6 +153,9 @@
       "optional": true
     },
     "@distilled.cloud/cloudflare": {
+      "optional": true
+    },
+    "@effect/platform-node": {
       "optional": true
     },
     "@effect/sql-pg": {

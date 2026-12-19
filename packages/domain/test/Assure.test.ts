@@ -115,7 +115,7 @@ it.effect(
   "what a model says can happen is reached, by a sequence that runs on the real model",
   () =>
     Effect.gen(function* () {
-      const report = yield* Verify.model(Kiosk, {
+      const report = yield* Verify.replay(Kiosk, {
         apis: [KioskApi],
         story: Story.make(Kiosk),
         walks: { count: 0 },
@@ -145,7 +145,7 @@ it.effect(
   "a model that keeps its rules by doing nothing fails on what it says can happen",
   () =>
     Effect.gen(function* () {
-      const error = yield* failure(Verify.model(Shut, { apis: [ShutApi], walks: { count: 20 } }));
+      const error = yield* failure(Verify.replay(Shut, { apis: [ShutApi], walks: { count: 20 } }));
       expect(error._tag).toBe("NotVerified");
       if (error._tag !== "NotVerified") return;
       expect(error.report.rules.find((rule) => rule.kind === "sometimes")).toMatchObject({
@@ -326,7 +326,7 @@ it.effect(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const lock = yield* lockIn("verify.lock.json");
-      yield* Verify.model(Kiosk, { apis: [KioskApi], walks: { count: 0 }, lock });
+      yield* Verify.replay(Kiosk, { apis: [KioskApi], walks: { count: 0 }, lock });
       const written = JSON.parse(yield* fs.readFileString(lock)) as {
         readonly rules: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
       };
@@ -343,7 +343,7 @@ it.effect(
         (yield* fs.readFileString(lock)).replace("sold > 0", "sold > 1"),
       );
       const error = yield* failure(
-        Verify.model(Kiosk, { apis: [KioskApi], walks: { count: 0 }, lock }),
+        Verify.replay(Kiosk, { apis: [KioskApi], walks: { count: 0 }, lock }),
       );
       expect(error.message).toContain(
         "✗ Kiosk.SomethingIsSold changed from the rule locked in verify.lock.json: only an invariant of an aggregate is compared with the one it was",
