@@ -2,21 +2,34 @@ import type * as braintrust from "@distilled.cloud/braintrust/braintrust";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
+import type * as Stream from "effect/Stream";
 import type { Project } from "./Project.ts";
 
 /**
  * Braintrust's `createEval` request, without `project_id`, and without
- * `stream`: responses are parsed as JSON.
+ * `stream`: call `.stream` to stream.
  */
 export interface LaunchEvalRequest extends Omit<
   braintrust.CreateEvalRequest,
   "project_id" | "stream"
 > {}
 
-/** Run an eval in the bound project and return the new experiment's summary. */
-export type LaunchEvalClient = (
-  request: LaunchEvalRequest,
-) => Effect.Effect<braintrust.CreateEvalResponse, braintrust.CreateEvalError, RuntimeContext>;
+/**
+ * Run an eval in the bound project and return the new experiment's summary,
+ * or call `.stream` to receive its progress events as they arrive.
+ */
+export interface LaunchEvalClient {
+  (
+    request: LaunchEvalRequest,
+  ): Effect.Effect<braintrust.CreateEvalResponse, braintrust.CreateEvalError, RuntimeContext>;
+  /**
+   * Each event as `{ event, data }`, ending with `summary`, whose data is the
+   * experiment's summary. An `error` event fails the stream.
+   */
+  readonly stream: (
+    request: LaunchEvalRequest,
+  ) => Stream.Stream<braintrust.CreateEvalStreamEvent, braintrust.CreateEvalError, RuntimeContext>;
+}
 
 /**
  * Run an eval in a Braintrust project: Braintrust runs the task over the
@@ -36,7 +49,9 @@ export type LaunchEvalClient = (
  * Braintrust makes the host the Owner of each experiment it launches. The
  * host keeps that after the binding is removed, until the host is destroyed.
  *
- * `stream: true` isn't supported; responses are parsed as JSON.
+ * `launch(request)` returns the summary once the eval finishes.
+ * `launch.stream(request)` streams its progress instead, one
+ * `{ event, data }` per Server-Sent Event, ending with `summary`.
  *
  * ### Running an eval
  * **Example:** LaunchEval from a Worker
