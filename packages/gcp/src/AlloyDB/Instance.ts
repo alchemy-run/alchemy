@@ -882,7 +882,7 @@ export const InstanceProvider = () =>
           // ("an internal error has occurred") after a long provisioning wait;
           // the failed instance is removed, so the create is retried.
           Effect.retry({
-            while: (error) => error._tag === "OperationFailed" && error.code === 13,
+            while: (error) => error._tag === "GCP.OperationFailed" && error.code === 13,
             times: 2,
             schedule: Schedule.spaced("30 seconds"),
           }),

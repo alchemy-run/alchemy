@@ -1079,7 +1079,7 @@ export const InstanceProvider = () =>
         Effect.retry({
           while: (error) =>
             error._tag === "Conflict" ||
-            (error._tag === "OperationFailed" && error.reason === "RESOURCE_NOT_READY"),
+            (error._tag === "GCP.OperationFailed" && error.reason === "RESOURCE_NOT_READY"),
           times: 8,
           schedule: Schedule.spaced("3 seconds"),
         }),

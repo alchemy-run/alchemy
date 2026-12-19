@@ -397,7 +397,7 @@ export const EnrollmentProvider = () =>
           }
         }),
       ).pipe(
-        Effect.catchTag("OperationFailed", (error) =>
+        Effect.catchTag("GCP.OperationFailed", (error) =>
           getByName(output.name).pipe(
             Effect.flatMap((current) => (current === undefined ? Effect.void : Effect.fail(error))),
           ),

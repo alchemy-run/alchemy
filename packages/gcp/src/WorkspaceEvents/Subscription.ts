@@ -353,7 +353,7 @@ export const SubscriptionProvider = () =>
         if (created !== undefined) {
           // ALREADY_EXISTS (6): a concurrent create won the race.
           const settled = yield* waitForOperation(created).pipe(
-            Effect.catchTag("OperationFailed", (error) =>
+            Effect.catchTag("GCP.OperationFailed", (error) =>
               error.code === 6 ? Effect.succeed(created) : Effect.fail(error),
             ),
           );
@@ -419,7 +419,7 @@ export const SubscriptionProvider = () =>
         if (operation !== undefined) {
           // NOT_FOUND (5): already gone.
           yield* waitForOperation(operation).pipe(
-            Effect.catchTag("OperationFailed", (error) =>
+            Effect.catchTag("GCP.OperationFailed", (error) =>
               error.code === 5 ? Effect.void : Effect.fail(error),
             ),
           );

@@ -503,7 +503,7 @@ export const WorkloadProvider = () =>
           // ALREADY_EXISTS (code 6) is a create race: find the winner below.
           const settled = yield* waitForOperation(created).pipe(
             Effect.catchIf(
-              (error) => error._tag === "OperationFailed" && error.code === 6,
+              (error) => error._tag === "GCP.OperationFailed" && error.code === 6,
               () => Effect.succeed(created),
             ),
           );

@@ -1,6 +1,8 @@
+import * as AI from "@alchemy.run/ai";
 import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { api, desk } from "./desk.ts";
 
 export class WorkspaceBase extends Cloudflare.Container<WorkspaceBase>()("WorkspaceBase", {
@@ -12,7 +14,7 @@ export class WorkspaceBase extends Cloudflare.Container<WorkspaceBase>()("Worksp
 const SandboxLive = AICloudflare.Sandboxes(WorkspaceBase, {
   snapshot: false,
   workspace: "/workspace",
-});
+}).pipe(Layer.provide(AI.EphemeralWorkspaces));
 
 export class WorkspaceDesk extends Cloudflare.DurableObject<WorkspaceDesk>()(
   "WorkspaceDesk",

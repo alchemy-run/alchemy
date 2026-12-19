@@ -48,7 +48,7 @@ export const waitForOperation = (
   ).pipe(
     Effect.catchIf(
       (error) =>
-        error._tag === "OperationFailed" && options.notFoundOk === true && error.code === 5,
+        error._tag === "GCP.OperationFailed" && options.notFoundOk === true && error.code === 5,
       () => Effect.void,
     ),
     Effect.asVoid,

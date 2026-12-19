@@ -48,7 +48,7 @@ export const waitForOperation = (
     }).pipe(
       Effect.as(true),
       Effect.catchTags({
-        OperationFailed: (error) =>
+        "GCP.OperationFailed": (error) =>
           error.code === 6 || (options?.notFoundOk === true && error.code === 5)
             ? Effect.succeed(false)
             : Effect.fail(error),
@@ -122,7 +122,7 @@ export const settlePendingCreates = (options: {
       (operation) =>
         waitForOperation(operation, { notFoundOk: true }).pipe(
           // A failed create produced nothing to recover.
-          Effect.catchTag("OperationFailed", () => Effect.void),
+          Effect.catchTag("GCP.OperationFailed", () => Effect.void),
           Effect.asVoid,
         ),
       { concurrency: 4, discard: true },

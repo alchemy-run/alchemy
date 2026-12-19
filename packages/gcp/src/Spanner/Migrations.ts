@@ -70,7 +70,7 @@ const makeSpannerExecutor = Effect.fn(function* (options: {
     }).pipe(
       Effect.asVoid,
       Effect.mapError((cause) =>
-        cause._tag === "OperationFailed"
+        cause._tag === "GCP.OperationFailed"
           ? new MigrationError({
               message: `Spanner DDL on ${database} failed: ${cause.message}`,
               cause,

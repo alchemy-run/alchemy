@@ -18,6 +18,13 @@ export const reveal = <A>(value: A | Redacted.Redacted<A>): A =>
   Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /**
+ * The inverse of {@link reveal}: `value` as a {@link Redacted}, wrapped if it
+ * is plain and returned as is if it is already redacted.
+ */
+export const toRedacted = <A>(value: A | Redacted.Redacted<A>): Redacted.Redacted<A> =>
+  Redacted.isRedacted(value) ? (value as Redacted.Redacted<A>) : Redacted.make(value);
+
+/**
  * {@link reveal} applied all the way down: every {@link Redacted} in `value`,
  * including one nested inside another or inside arrays and plain objects, is
  * replaced by its plain value. Other objects are returned as they are.

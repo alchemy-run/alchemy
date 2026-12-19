@@ -33,7 +33,7 @@ export const waitForSqlOperation = (
       interval: "10 seconds",
     }).pipe(
       Effect.catchTags({
-        OperationFailed: (error) => {
+        "GCP.OperationFailed": (error) => {
           const code = (error.reason ?? "").toUpperCase();
           return code.includes("ALREADY_EXISTS") ||
             (options.notFoundOk === true && code.includes("NOT_FOUND"))

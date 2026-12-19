@@ -811,7 +811,7 @@ export const ConnectionProfileProvider = () =>
             // Datastream intermittently fails the create operation with
             // INTERNAL ("an internal error has occurred") under load.
             Effect.retry({
-              while: (error) => error._tag === "OperationFailed" && error.code === 13,
+              while: (error) => error._tag === "GCP.OperationFailed" && error.code === 13,
               times: 4,
               schedule: Schedule.exponential("5 seconds"),
             }),

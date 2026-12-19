@@ -198,7 +198,7 @@ export const waitForOperation = (operation: tpu.Operation, options?: { notFoundO
   ).pipe(
     Effect.catchIf(
       (error) =>
-        error._tag === "OperationFailed" &&
+        error._tag === "GCP.OperationFailed" &&
         (error.code === 6 || (options?.notFoundOk === true && error.code === 5)),
       () => Effect.void,
     ),

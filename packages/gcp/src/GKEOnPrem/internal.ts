@@ -330,7 +330,7 @@ export const waitForOperation = (
     ).pipe(
       Effect.map(() => latest),
       // google.rpc.Code ALREADY_EXISTS = 6, NOT_FOUND = 5.
-      Effect.catchTag("OperationFailed", (error) =>
+      Effect.catchTag("GCP.OperationFailed", (error) =>
         error.code === 6 || (options?.notFoundOk === true && error.code === 5)
           ? Effect.succeed(latest)
           : Effect.fail(error),

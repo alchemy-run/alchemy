@@ -363,7 +363,7 @@ export const ImageImportProvider = () =>
         if (created !== undefined) {
           // ALREADY_EXISTS (6): a concurrent create won the race.
           yield* waitForOperation(created).pipe(
-            Effect.catchTag("OperationFailed", (error) =>
+            Effect.catchTag("GCP.OperationFailed", (error) =>
               error.code === 6 ? Effect.void : Effect.fail(error),
             ),
           );
@@ -390,7 +390,7 @@ export const ImageImportProvider = () =>
       if (operation !== undefined) {
         // NOT_FOUND (5): already gone.
         yield* waitForOperation(operation).pipe(
-          Effect.catchTag("OperationFailed", (error) =>
+          Effect.catchTag("GCP.OperationFailed", (error) =>
             error.code === 5 ? Effect.void : Effect.fail(error),
           ),
         );

@@ -48,9 +48,15 @@ export interface ReplicationGroupProps {
   snapshotRetentionLimit?: number;
   snapshotWindow?: string;
   autoMinorVersionUpgrade?: boolean;
-  /** Enables TLS for client connections. @default true */
-  transitEncryptionEnabled?: boolean;
-  transitEncryptionMode?: elasticache.TransitEncryptionMode;
+  /**
+   * TLS for client connections. `true` turns it on in ElastiCache's default
+   * mode, `false` turns it off, and `{ enabled, mode }` picks the mode:
+   * whether clients may still connect without TLS (`"preferred"`) or must
+   * use it (`"required"`). An existing group without TLS turns it on in
+   * `"preferred"` mode; set `"required"` once clients use TLS.
+   * @default true
+   */
+  transitEncryption?: boolean | TransitEncryption;
   atRestEncryptionEnabled?: boolean;
   kmsKeyId?: string;
   networkType?: elasticache.NetworkType;
@@ -63,6 +69,22 @@ export interface ReplicationGroupProps {
   /** Optional final snapshot created before destroy. */
   finalSnapshotName?: string;
   tags?: Record<string, string>;
+}
+
+/** In-transit encryption settings for a {@link ReplicationGroup}. */
+export interface TransitEncryption {
+  /**
+   * Whether clients connect over TLS.
+   * @default true
+   */
+  enabled?: boolean;
+  /**
+   * `"preferred"` accepts both TLS and plaintext connections; `"required"`
+   * accepts only TLS. Requires `enabled` to be `true`.
+   * @default ElastiCache's default for a new group; `"preferred"` when
+   * turning TLS on for an existing one
+   */
+  mode?: elasticache.TransitEncryptionMode;
 }
 
 export interface ReplicationGroup extends Resource<
@@ -137,8 +159,12 @@ export const validateReplicationGroupProps = (
   if (props.multiAzEnabled === true && props.automaticFailoverEnabled !== true) {
     return invalid("multiAzEnabled requires automaticFailoverEnabled to be true");
   }
-  if (props.transitEncryptionMode !== undefined && props.transitEncryptionEnabled === false) {
-    return invalid("transitEncryptionMode requires transitEncryptionEnabled");
+  if (
+    typeof props.transitEncryption === "object" &&
+    props.transitEncryption.enabled === false &&
+    props.transitEncryption.mode !== undefined
+  ) {
+    return invalid("transitEncryption.mode requires transitEncryption.enabled");
   }
   return undefined;
 };
@@ -157,7 +183,28 @@ export const validateReplicationGroupProps = (
  *   replicasPerNodeGroup: 1,
  *   automaticFailoverEnabled: true,
  *   multiAzEnabled: true,
- *   transitEncryptionEnabled: true,
+ * });
+ * ```
+ *
+ * ### Encrypting Connections
+ * TLS is on by default. An existing group without TLS moves to it in two
+ * deploys: `"preferred"` first, so clients can switch over, then `"required"`.
+ *
+ * **Example:** Enable TLS on an existing group
+ * ```typescript
+ * const cache = yield* ReplicationGroup("Cache", {
+ *   description: "application cache",
+ *   engine: "valkey",
+ *   transitEncryption: { mode: "preferred" },
+ * });
+ * ```
+ *
+ * **Example:** Plaintext connections only
+ * ```typescript
+ * const cache = yield* ReplicationGroup("Cache", {
+ *   description: "application cache",
+ *   engine: "valkey",
+ *   transitEncryption: false,
  * });
  * ```
  *
@@ -327,6 +374,12 @@ export const ReplicationGroupProvider = () =>
             ...(yield* createInternalTags(id)),
             ...props.tags,
           };
+          const transitEncryption: TransitEncryption =
+            typeof props.transitEncryption === "object"
+              ? props.transitEncryption
+              : { enabled: props.transitEncryption };
+          const transitEncryptionEnabled = transitEncryption.enabled !== false;
+          const transitEncryptionMode = transitEncryption.mode;
           let group = yield* readGroup(name);
           if (!group) {
             yield* elasticache
@@ -348,8 +401,8 @@ export const ReplicationGroupProvider = () =>
                 SnapshotRetentionLimit: props.snapshotRetentionLimit,
                 SnapshotWindow: props.snapshotWindow,
                 AutoMinorVersionUpgrade: props.autoMinorVersionUpgrade,
-                TransitEncryptionEnabled: props.transitEncryptionEnabled ?? true,
-                TransitEncryptionMode: props.transitEncryptionMode,
+                TransitEncryptionEnabled: transitEncryptionEnabled,
+                TransitEncryptionMode: transitEncryptionMode,
                 AtRestEncryptionEnabled: props.atRestEncryptionEnabled,
                 KmsKeyId: props.kmsKeyId,
                 NetworkType: props.networkType,
@@ -390,7 +443,19 @@ export const ReplicationGroupProvider = () =>
           set("SnapshotWindow", props.snapshotWindow, group.SnapshotWindow);
           set("CacheParameterGroupName", props.parameterGroupName, undefined);
           set("IpDiscovery", props.ipDiscovery, group.IpDiscovery);
-          set("TransitEncryptionMode", props.transitEncryptionMode, group.TransitEncryptionMode);
+          set(
+            "TransitEncryptionMode",
+            // TLS can only be turned on for an existing group in preferred mode.
+            transitEncryptionMode ??
+              (transitEncryptionEnabled && !group.TransitEncryptionEnabled
+                ? "preferred"
+                : undefined),
+            group.TransitEncryptionMode,
+          );
+          // ModifyReplicationGroup rejects a mode change without the enable flag.
+          if (transitEncryptionEnabled && update.TransitEncryptionMode !== undefined) {
+            update.TransitEncryptionEnabled = true;
+          }
           // ElastiCache reports VPC security groups and engine version on a
           // member cluster, not on the replication-group response.
           const member = group.MemberClusters?.[0]

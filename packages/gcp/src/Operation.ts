@@ -1,6 +1,3 @@
-import * as Operation from "@distilled.cloud/gcp/Operation";
-import type { LongRunningOperation, OperationFailed } from "@distilled.cloud/gcp/Operation";
-import { isTransient } from "alchemy/DeployRetry";
 import type { ProviderService } from "alchemy/Provider";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -15,7 +12,29 @@ import * as Schedule from "effect/Schedule";
  * NOT exported from `index.ts`.
  */
 
-export { type LongRunningOperation, OperationFailed } from "@distilled.cloud/gcp/Operation";
+/** The subset of a long-running operation the waiter reads. */
+export interface LongRunningOperation {
+  name?: string;
+  done?: boolean;
+  /** Compute operations report `status: "DONE"` instead of `done`. */
+  status?: string;
+  error?: {
+    code?: number;
+    message?: string;
+    /** Compute operations list their errors here. */
+    errors?: ReadonlyArray<{ code?: string; message?: string }>;
+  };
+}
+
+/** The operation finished with an error. */
+export class OperationFailed extends Data.TaggedError("GCP.OperationFailed")<{
+  operation: string;
+  /** Numeric RPC code (google.rpc.Code), when reported. */
+  code: number | undefined;
+  /** Compute error code (e.g. `RESOURCE_NOT_FOUND`), when reported. */
+  reason: string | undefined;
+  message: string;
+}> {}
 
 /** The operation did not finish within the service's time budget. */
 export class OperationTimedOut extends Data.TaggedError("GCP.OperationTimedOut")<{
@@ -26,6 +45,24 @@ export class OperationTimedOut extends Data.TaggedError("GCP.OperationTimedOut")
 class OperationPending extends Data.TaggedError("GCP.OperationPending")<{
   operation: string;
 }> {}
+
+const isDone = (operation: LongRunningOperation) =>
+  operation.done === true || operation.status === "DONE";
+
+const failureOf = (operation: LongRunningOperation) => {
+  const error = operation.error;
+  if (error === undefined) return undefined;
+  const first = error.errors?.[0];
+  if (error.code === undefined && first === undefined && !error.message) {
+    return undefined;
+  }
+  return new OperationFailed({
+    operation: operation.name ?? "",
+    code: error.code,
+    reason: first?.code,
+    message: first?.message ?? error.message ?? "operation failed",
+  });
+};
 
 export interface WaitOptions {
   /**
@@ -53,14 +90,14 @@ export const waitForOperation = <E extends { readonly _tag: string }, R>(
   const interval = Duration.fromInputUnsafe(options.interval ?? "5 seconds");
   const name = operation.name ?? "";
   const settle = (current: LongRunningOperation) => {
-    const failed = Operation.failure(current);
+    const failed = failureOf(current);
     return failed ? Effect.fail(failed) : Effect.succeed(current);
   };
-  if (Operation.isDone(operation) || name.length === 0) return settle(operation);
+  if (isDone(operation) || name.length === 0) return settle(operation);
   const times = Math.max(1, Math.ceil(Duration.toMillis(budget) / Duration.toMillis(interval)));
   return get(name).pipe(
     Effect.flatMap((current) =>
-      Operation.isDone(current)
+      isDone(current)
         ? Effect.succeed(current)
         : Effect.fail(new OperationPending({ operation: name })),
     ),
@@ -82,14 +119,22 @@ export const waitForOperation = <E extends { readonly _tag: string }, R>(
 };
 
 /**
- * Whether `error` is an {@link OperationFailed} distilled marks transient: its
- * code maps to a retryable HTTP status (`INTERNAL` → 500, `UNAVAILABLE` → 503,
- * …). Other transient errors were already retried by distilled on the call
- * that raised them, so only a failed operation re-runs the whole lifecycle.
+ * `google.rpc.Code`s an operation can end with when Google failed on its own
+ * side, so the same request may succeed when sent again: `DEADLINE_EXCEEDED`
+ * (4), `RESOURCE_EXHAUSTED` (8), `ABORTED` (10), `INTERNAL` (13) and
+ * `UNAVAILABLE` (14). Client errors (`INVALID_ARGUMENT`, `PERMISSION_DENIED`,
+ * `FAILED_PRECONDITION`, …) are never in this list.
  */
+export const TRANSIENT_OPERATION_CODES: ReadonlySet<number> = new Set([4, 8, 10, 13, 14]);
+
+/** Whether `error` is an {@link OperationFailed} with a transient code. */
 export const isTransientOperationFailure = (error: {
   readonly _tag: string;
-}): error is OperationFailed => error._tag === "OperationFailed" && isTransient(error);
+}): error is OperationFailed =>
+  error._tag === "GCP.OperationFailed" &&
+  "code" in error &&
+  typeof error.code === "number" &&
+  TRANSIENT_OPERATION_CODES.has(error.code);
 
 /** Retries after the first attempt when an operation fails transiently. */
 const TRANSIENT_RETRIES = 3;
@@ -97,7 +142,7 @@ const TRANSIENT_SPACING = "20 seconds";
 
 /**
  * Re-run `effect` (a whole `reconcile` or `delete`) when a long-running
- * operation inside it fails transiently (see {@link isTransientOperationFailure}). Bounded to
+ * operation inside it fails with a transient code. Bounded to
  * {@link TRANSIENT_RETRIES} retries, 20s apart, each one logged. Re-running is
  * safe because reconcile and delete observe the resource before writing.
  */
@@ -109,7 +154,7 @@ export const retryTransientOperation = <A, E extends { readonly _tag: string }, 
     Effect.tapError((error) =>
       isTransientOperationFailure(error)
         ? Effect.logWarning(
-            `${label}: operation ${error.operation} failed with code ${error.code ?? error.status} (${error.message}); retrying`,
+            `${label}: operation ${error.operation} failed with transient code ${error.code} (${error.message}); retrying`,
           )
         : Effect.void,
     ),

@@ -222,7 +222,7 @@ export const waitForOperation = (
     Effect.map(() => latest),
     Effect.catchIf(
       (error) =>
-        error._tag === "OperationFailed" &&
+        error._tag === "GCP.OperationFailed" &&
         ((options?.notFoundOk === true && error.code === 5) ||
           (options?.alreadyExistsOk === true && error.code === 6)),
       () => Effect.succeed(latest),

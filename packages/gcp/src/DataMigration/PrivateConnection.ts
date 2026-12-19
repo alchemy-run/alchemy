@@ -387,7 +387,7 @@ export const PrivateConnectionProvider = () =>
         // Tearing down the VPC peering occasionally ends with a server-side
         // DEADLINE_EXCEEDED ("Operation timed out."); a fresh delete succeeds.
         Effect.retry({
-          while: (error) => error._tag === "OperationFailed" && error.code === 4,
+          while: (error) => error._tag === "GCP.OperationFailed" && error.code === 4,
           times: 5,
           schedule: Schedule.spaced("10 seconds"),
         }),

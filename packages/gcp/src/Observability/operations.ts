@@ -25,7 +25,7 @@ export const waitForOperation = (
     // is success for a delete.
     Effect.catchIf(
       (error) =>
-        error._tag === "OperationFailed" &&
+        error._tag === "GCP.OperationFailed" &&
         ((options?.alreadyExistsOk !== false && error.code === 6) ||
           (options?.notFoundOk === true && error.code === 5)),
       () => Effect.void,

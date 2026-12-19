@@ -45,7 +45,7 @@ test.provider(
 );
 
 test.provider.skipIf(!runLifecycle)(
-  "create against a missing network fails with OperationFailed",
+  "create against a missing network fails with GCP.OperationFailed",
   (stack) =>
     Effect.gen(function* () {
       const { project } = yield* GcpEnvironment.current;
@@ -65,7 +65,7 @@ test.provider.skipIf(!runLifecycle)(
       );
       // The cluster is accepted and provisioned before the network is
       // validated, so the create operation fails late (~50 minutes).
-      expect(error._tag).toEqual("OperationFailed");
+      expect(error._tag).toEqual("GCP.OperationFailed");
 
       yield* stack.destroy();
     }).pipe(logLevel),

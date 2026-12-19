@@ -466,7 +466,7 @@ export const WasmPluginsVersionProvider = () =>
           while: (error) =>
             error._tag === "Conflict" ||
             // FAILED_PRECONDITION: still referenced by a route/extension.
-            (error._tag === "OperationFailed" && error.code === 9),
+            (error._tag === "GCP.OperationFailed" && error.code === 9),
           times: 8,
           schedule: Schedule.spaced("2 seconds"),
         }),

@@ -6,6 +6,7 @@
  */
 import type { ListOptions, ObjectStorage } from "alchemy/Workers/ObjectHost";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 
 /**
  * What a row's fields are when it is read, in the order the row has them: a
@@ -18,9 +19,6 @@ export interface RowBase {
 
 /** Marks a row stored without its base: rows without it are read as they are. */
 const PACKED = "~";
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The fields of an object JSON writes: those whose value is neither undefined nor a function. */
 const jsonKeys = (value: Record<string, unknown>) =>
@@ -69,7 +67,7 @@ const leaveOut = (row: Record<string, unknown>, base: RowBase): Record<string, u
   for (const [field, value] of Object.entries(row)) {
     const known = base[field];
     if (known === undefined) kept[field] = value;
-    else if (isRecord(known) && isRecord(value)) {
+    else if (Predicate.isObject(known) && Predicate.isObject(value)) {
       const inner = leaveOut(value, known);
       if (Object.keys(inner).length > 0) kept[field] = inner;
     } else if (!sameJson(known, value)) kept[field] = value;
@@ -83,8 +81,8 @@ const putBack = (kept: Record<string, unknown>, base: RowBase): Record<string, u
     const value = kept[field];
     if (known === undefined) {
       if (value !== undefined) row[field] = value;
-    } else if (isRecord(known)) {
-      row[field] = isRecord(value)
+    } else if (Predicate.isObject(known)) {
+      row[field] = Predicate.isObject(value)
         ? putBack(value, known)
         : value === undefined
           ? putBack({}, known)
@@ -101,7 +99,7 @@ const putBack = (kept: Record<string, unknown>, base: RowBase): Record<string, u
  * would add) is stored whole.
  */
 export const packRow = <A>(row: A, base: (row: Record<string, unknown>) => RowBase): unknown => {
-  if (!isRecord(row)) return row;
+  if (!Predicate.isObject(row)) return row;
   const packed = { [PACKED]: 1, ...leaveOut(row, base(row)) };
   return sameJson(unpackRow(packed, base), row) ? packed : row;
 };
@@ -111,7 +109,7 @@ export const unpackRow = <A>(
   stored: unknown,
   base: (row: Record<string, unknown>) => RowBase,
 ): A => {
-  if (!isRecord(stored) || stored[PACKED] !== 1) return stored as A;
+  if (!Predicate.isObject(stored) || stored[PACKED] !== 1) return stored as A;
   const { [PACKED]: _, ...kept } = stored;
   return putBack(kept, base(kept)) as A;
 };
@@ -122,7 +120,8 @@ const idOf = (stream: unknown) =>
     ? stream.slice(stream.indexOf("/") + 1)
     : undefined;
 
-const field = (row: unknown, name: string): unknown => (isRecord(row) ? row[name] : undefined);
+const field = (row: unknown, name: string): unknown =>
+  Predicate.isObject(row) ? row[name] : undefined;
 
 /**
  * An event's envelope at `seq` in its stream: its id is in the stream's

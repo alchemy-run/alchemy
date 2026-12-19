@@ -281,7 +281,7 @@ export const waitForOperation = (operation: LongRunningOperation) =>
     },
   ).pipe(
     Effect.catchIf(
-      (error) => error._tag === "OperationFailed" && error.code === 6,
+      (error) => error._tag === "GCP.OperationFailed" && error.code === 6,
       () => Effect.succeed(operation),
     ),
   );
@@ -294,7 +294,7 @@ export const waitForDeleteOperation = (operation: LongRunningOperation) =>
   waitForOperation(operation).pipe(
     Effect.catchIf(
       (error) =>
-        error._tag === "NotFound" || (error._tag === "OperationFailed" && error.code === 5),
+        error._tag === "NotFound" || (error._tag === "GCP.OperationFailed" && error.code === 5),
       () => Effect.succeed(operation),
     ),
   );

@@ -223,7 +223,7 @@ export const waitForOperation = (
     // ALREADY_EXISTS (6) / NOT_FOUND (5) when the caller tolerates them.
     Effect.catchIf(
       (error) =>
-        error._tag === "OperationFailed" &&
+        error._tag === "GCP.OperationFailed" &&
         ((options?.alreadyExistsOk === true && error.code === 6) ||
           (options?.notFoundOk === true && error.code === 5)),
       () => Effect.void,

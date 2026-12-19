@@ -464,7 +464,7 @@ const waitForOperation = (operation: memcache.Operation, options?: { notFoundOk?
     Effect.catchIf(
       (error) =>
         options?.notFoundOk === true &&
-        (error._tag === "NotFound" || (error._tag === "OperationFailed" && error.code === 5)),
+        (error._tag === "NotFound" || (error._tag === "GCP.OperationFailed" && error.code === 5)),
       () => Effect.succeed(operation),
     ),
   );

@@ -60,7 +60,7 @@ const imageDataset = {
 };
 
 test.provider(
-  "creating a version of a dataset without data items fails with OperationFailed",
+  "creating a version of a dataset without data items fails with GCP.OperationFailed",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -77,7 +77,7 @@ test.provider(
           }),
         ),
       );
-      expect(error._tag).toEqual("OperationFailed");
+      expect(error._tag).toEqual("GCP.OperationFailed");
 
       yield* stack.destroy();
     }).pipe(logLevel),

@@ -158,7 +158,7 @@ export const waitForOperation = (
   }).pipe(
     Effect.catchIf(
       (error) =>
-        (error._tag === "OperationFailed" &&
+        (error._tag === "GCP.OperationFailed" &&
           ((options?.allowAlreadyExists === true && error.code === 6) ||
             (options?.notFoundOk === true && error.code === 5))) ||
         (options?.notFoundOk === true && error._tag === "NotFound"),

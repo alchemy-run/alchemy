@@ -8,6 +8,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import { Sandboxes as SandboxesService } from "../Sandbox.ts";
+import { mountWorkspaces, openWorkspace, removeWorkspace } from "../Workspaces.ts";
+
+const USE = { platform: "AIDaytona.Sandboxes" };
 
 /** Options of {@link Sandboxes}. */
 export interface SandboxesOptions {
@@ -48,7 +51,10 @@ export const Sandboxes = <E, R>(
   Layer.effect(
     SandboxesService,
     Effect.gen(function* () {
-      const sandboxes = yield* Daytona.CreateSandbox(yield* base);
+      const snapshot = yield* base;
+      // What a sandbox starts from is what its workspaces mount on.
+      const workspaces = yield* mountWorkspaces(snapshot);
+      const sandboxes = yield* Daytona.CreateSandbox(snapshot);
 
       return {
         open: (key) =>
@@ -71,6 +77,7 @@ export const Sandboxes = <E, R>(
               schedule: Schedule.spaced("1 second"),
               times: 60,
             }),
+            Effect.flatMap((sandbox) => openWorkspace(workspaces, key, sandbox, USE)),
           ),
         suspend: Effect.fn(function* (key) {
           const existing = yield* sandboxes.get(key);
@@ -78,7 +85,14 @@ export const Sandboxes = <E, R>(
           const { state } = yield* existing.getSandbox();
           if (state === "started") yield* existing.stopSandbox();
         }),
-        remove: (key) => sandboxes.delete(key),
+        remove: Effect.fn(function* (key) {
+          const existing = workspaces.lasting ? yield* sandboxes.get(key) : undefined;
+          if (existing !== undefined) {
+            yield* existing.startSandbox();
+            yield* removeWorkspace(workspaces, key, Effect.succeed(existing));
+          }
+          yield* sandboxes.delete(key);
+        }),
       };
     }),
   ).pipe(Layer.provide(Daytona.CreateSandboxHttp));
