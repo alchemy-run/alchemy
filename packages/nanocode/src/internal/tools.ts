@@ -7,7 +7,7 @@ import type { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
 import { isTool, isToolTag, ToolCall, type ToolTagService, callTool } from "@alchemy.run/ai/Tool";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { bytesToBase64 } from "alchemy/Util/base64";
-import { McpClient } from "effect/ai";
+import { McpClient, type McpSchema } from "effect/ai";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,7 +20,26 @@ import { workspaceHost } from "./workspace.ts";
 
 type Content =
   | { type: "input_text"; text: string }
-  | { type: "input_image"; image_url: string; detail: "auto" };
+  | { type: "input_image"; image_url: string; detail: "auto" }
+  | { type: "input_file"; file_data: string; filename: string };
+
+type Block = McpSchema.CallToolResult["content"][number];
+const dataUrl = (type: string, data: Uint8Array) =>
+  "data:" + type + ";base64," + bytesToBase64(data);
+const contentOf = (block: Block): Content => {
+  if (block.type === "image")
+    return { type: "input_image", image_url: dataUrl(block.mimeType, block.data), detail: "auto" };
+  if (block.type === "resource" && "blob" in block.resource) {
+    const { uri, mimeType, blob } = block.resource;
+    if (mimeType === "application/pdf")
+      return {
+        type: "input_file",
+        file_data: dataUrl(mimeType, blob),
+        filename: uri.slice(uri.lastIndexOf("/") + 1) || "document.pdf",
+      };
+  }
+  return { type: "input_text", text: block.type === "text" ? block.text : JSON.stringify(block) };
+};
 
 interface ToolOutput {
   text: string;
@@ -59,18 +78,7 @@ const resolve = Effect.fn(function* (
               tool: t,
               arguments: input as Record<string, unknown>,
             });
-            const content = result.content.map((block): Content =>
-              block.type === "image"
-                ? {
-                    type: "input_image",
-                    image_url: "data:" + block.mimeType + ";base64," + bytesToBase64(block.data),
-                    detail: "auto",
-                  }
-                : {
-                    type: "input_text",
-                    text: block.type === "text" ? block.text : JSON.stringify(block),
-                  },
-            );
+            const content = result.content.map(contentOf);
             const structured = result.structuredContent;
             const text =
               content

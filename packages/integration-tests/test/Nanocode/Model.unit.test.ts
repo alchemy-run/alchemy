@@ -1,5 +1,6 @@
 import { copyFileSync } from "node:fs";
 import * as AI from "@alchemy.run/ai";
+import type { ModelOptions } from "@alchemy.run/ai/Model";
 import { HarnessLive, Storage } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { test, expect, describe } from "@alchemy.run/test";
@@ -13,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { localArt } from "./fixtures/LocalArt.ts";
+import { reportBase64 } from "./fixtures/Pdf.ts";
 import {
   CodeViewerLive,
   Viewer,
@@ -20,6 +22,7 @@ import {
   Vision,
   artClient,
   draw,
+  usage,
   vision,
   pixel,
 } from "./fixtures/Vision.ts";
@@ -30,6 +33,7 @@ const layer = (
   code = false,
   connected?: () => void,
   storage = SqliteStorage(":memory:"),
+  options?: ModelOptions,
 ) => {
   const http = localArt(called, connected);
   const viewer = code ? CodeViewerLive : ViewerLive;
@@ -37,7 +41,7 @@ const layer = (
     Layer.provideMerge(
       Layer.mergeAll(HarnessLive, AI.DefaultModel(Vision), RuntimeContext.phantom, artClient(http)),
     ),
-    Layer.provideMerge(Layer.mergeAll(vision(streamText), storage)),
+    Layer.provideMerge(Layer.mergeAll(vision(streamText, options), storage)),
   );
 };
 
@@ -80,6 +84,58 @@ describe("Nanocode model", { tags: ["unit", "provider:nanocode"] }, () => {
     },
     { timeout: 10000 },
   );
+  for (const pdfs of [true, false])
+    test.effect(
+      pdfs
+        ? "an MCP tool's PDF reaches a model with pdfs as a file"
+        : "a model without pdfs reads a notice in place of an MCP tool's PDF",
+      () => {
+        const rounds: Prompt.Prompt[] = [];
+        const live = layer(
+          (options) => {
+            rounds.push(options.prompt);
+            return rounds.length === 1
+              ? Stream.make<Array<Response.StreamPartEncoded>>(
+                  { type: "tool-call", name: "art_report", id: "toolu_report", params: {} },
+                  { type: "finish", reason: "tool-calls", usage },
+                )
+              : Stream.make<Array<Response.StreamPartEncoded>>(
+                  { type: "text-start", id: "reply" },
+                  { type: "text-delta", id: "reply", delta: "Read it." },
+                  { type: "text-end", id: "reply" },
+                  { type: "finish", reason: "stop", usage },
+                );
+          },
+          () => {},
+          false,
+          undefined,
+          SqliteStorage(":memory:"),
+          { images: true, pdfs },
+        );
+        return Effect.gen(function* () {
+          yield* (yield* Viewer).get("report").prompt("Read the report.");
+          expect(rounds).toHaveLength(2);
+          const sent = rounds[1]!.content.flatMap((message) =>
+            message.role === "user" ? message.content : [],
+          );
+          if (pdfs)
+            expect(sent).toContainEqual(
+              expect.objectContaining({
+                type: "file",
+                mediaType: "application/pdf",
+                data: reportBase64,
+              }),
+            );
+          else {
+            expect(sent).toContainEqual(
+              expect.objectContaining({ text: "[PDF omitted. This model does not accept PDFs.]" }),
+            );
+            expect(sent.some((part) => part.type === "file")).toBe(false);
+          }
+        }).pipe(Effect.provide(live));
+      },
+      { timeout: 10000 },
+    );
   test.effect(
     "Code Mode attaches a selected MCP image and isolates identical call IDs by session",
     () => {
