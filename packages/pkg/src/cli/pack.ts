@@ -585,11 +585,17 @@ export interface PackOptions {
  */
 export const tarballFile = (name: string) => `${name.replace(/^@/, "").replace("/", "+")}.tgz`;
 
+/** What {@link select} needs of {@link PackOptions}. */
+export type SelectOptions = Pick<
+  PackOptions,
+  "cwd" | "groups" | "since" | "all" | "rebuildAllPaths"
+>;
+
 /**
- * Pack every discovered package into `out` with a manifest describing each
- * tarball. Nothing here talks to the registry.
+ * The packages {@link pack} packs with these options, and what each depends
+ * on among them, in the order the groups list them. Nothing is built or written.
  */
-export const pack = Effect.fn("pack")(function* (options: PackOptions) {
+export const select = Effect.fn("select")(function* (options: SelectOptions) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
@@ -663,6 +669,18 @@ export const pack = Effect.fn("pack")(function* (options: PackOptions) {
       `Selected ${packages.length} package(s) changed since ${since}, including dependents and dependencies.`,
     );
   }
+  return { head, packages, byName, dependencies };
+});
+
+/**
+ * Pack every discovered package into `out` with a manifest describing each
+ * tarball. Nothing here talks to the registry.
+ */
+export const pack = Effect.fn("pack")(function* (options: PackOptions) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
+  const { head, packages, byName, dependencies } = yield* select(options);
   const levels = yield* dependencyLevels(dependencies);
 
   // The output directory is replaced wholesale, so it has to be a proper
