@@ -47,6 +47,7 @@ import type * as rolldown from "rolldown";
 import { Assets } from "../Assets.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyDocument, PolicyStatement } from "../IAM/Policy.ts";
+import { fitRoleBindingPolicy, syncRoleBindingPolicy } from "../internal/RoleBindingPolicy.ts";
 import { syncLogGroupRetention, type LogRetentionConfig } from "../Logs/LogRetention.ts";
 import { managedPolicyArn, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
@@ -71,11 +72,7 @@ import {
   RESPONSE_STREAM_ENV,
   streamifyHandler,
 } from "./HttpServer.ts";
-import {
-  functionLogGroupGuard,
-  functionPolicyStatements,
-  renderFunctionPolicy,
-} from "./internal/FunctionPolicy.ts";
+import { functionLogGroupGuard, functionPolicyStatements } from "./internal/FunctionPolicy.ts";
 import {
   HandlerContext,
   InvocationDeadlineState,
@@ -986,8 +983,6 @@ export class FunctionAliasPublishFailed extends Data.TaggedError("FunctionAliasP
   message: string;
 }> {}
 
-export { LambdaRolePolicyTooLarge } from "./internal/FunctionPolicy.ts";
-
 /**
  * Two sources (the `eventInvokeConfig` prop and a binding, or two bindings)
  * set the same async invocation field to different values. Lambda keeps one
@@ -1124,10 +1119,12 @@ export const normalizeFunctionUrl = (
  * private ECR repository and Lambda pull policy.
  *
  * Every binding's IAM statements land in one inline policy on the execution
- * role. Statements are compacted first (duplicates collapse, and grants of
- * the same actions merge their resources) without granting any extra
- * action/resource pair. If the policy still exceeds IAM's 10,240-byte quota,
- * the deploy fails with `LambdaRolePolicyTooLarge` before the role changes.
+ * role, which IAM caps at 10,240 bytes. Statements that fit are written as
+ * the bindings gave them. Past that they are compacted only as far as it
+ * takes (duplicates dropped, grants of the same actions merged, grants a
+ * wildcard already covers removed), never granting anything a binding didn't
+ * ask for. If nothing fits, the deploy fails with `RolePolicyTooLarge` before
+ * the role changes.
  *
  * Zip-packaged functions can be defined in two ways:
  *
@@ -1869,11 +1866,10 @@ export const FunctionProvider = () =>
         });
 
       /**
-       * The function's env and its execution role's binding policy, compacted
-       * and checked against the role's inline-policy budget (shared with the
-       * log-group guard). Reconcile renders it before any IAM write, so an
-       * oversized grant set fails the deploy instead of leaving a
-       * half-updated role.
+       * The function's env and its execution role's binding policy, checked
+       * against the role's inline-policy quota. Reconcile renders it before
+       * any IAM write, so grants that can't fit fail the deploy instead of
+       * leaving a half-updated role.
        */
       const renderBindings = Effect.fn(function* ({
         roleName,
@@ -1901,9 +1897,9 @@ export const FunctionProvider = () =>
           ...userEnv,
         };
         const { accountId, region } = yield* AWSEnvironment.current;
-        const { document } = yield* renderFunctionPolicy(
+        const policy = {
           roleName,
-          functionPolicyStatements(
+          statements: functionPolicyStatements(
             activeBindings,
             destinations,
             // A secret env value lives in the function's SSM parameter, which
@@ -1921,17 +1917,17 @@ export const FunctionProvider = () =>
                 ]
               : [],
           ),
-          functionLogGroupGuard(region, accountId, functionName),
-        );
-        return { activeBindings, env, document };
+          // The log-group guard is on the same role, and shares its quota.
+          otherPolicies: [functionLogGroupGuard(region, accountId, functionName)],
+        };
+        yield* fitRoleBindingPolicy(policy);
+        return { activeBindings, env, policy };
       });
 
       const attachBindings = Effect.fn(function* ({
-        roleName,
         policyName,
-        rendered: { activeBindings, env, document },
+        rendered: { activeBindings, env, policy },
       }: {
-        roleName: string;
         policyName: string;
         rendered: Effect.Success<ReturnType<typeof renderBindings>>;
       }) {
@@ -1959,20 +1955,7 @@ export const FunctionProvider = () =>
           ).values(),
         ];
 
-        if (document !== undefined) {
-          yield* iam.putRolePolicy({
-            RoleName: roleName,
-            PolicyName: policyName,
-            PolicyDocument: document,
-          });
-        } else {
-          yield* iam
-            .deleteRolePolicy({
-              RoleName: roleName,
-              PolicyName: policyName,
-            })
-            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
-        }
+        yield* syncRoleBindingPolicy({ ...policy, policyName });
 
         return { env, vpc, fileSystemConfigs };
       });
@@ -3787,7 +3770,7 @@ export const FunctionProvider = () =>
               env,
               vpc: bindingVpc,
               fileSystemConfigs: bindingFileSystemConfigs,
-            } = yield* attachBindings({ roleName, policyName, rendered });
+            } = yield* attachBindings({ policyName, rendered });
 
             // Both VPC paths (the `vpc` prop and binding-channel requests)
             // converge on one Lambda VPC config: set-union of subnets and

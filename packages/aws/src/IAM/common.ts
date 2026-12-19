@@ -1,8 +1,7 @@
 import type * as iam from "@distilled.cloud/aws/iam";
 import { toWireDays, toWireSeconds } from "alchemy/Util/Duration";
-import { normalizeNulls, stableStringify, stableValue } from "alchemy/Util/stable";
 import type { Partition } from "../Partition.ts";
-import type { PolicyDocument, PolicyStatement } from "./Policy.ts";
+import type { PolicyDocument } from "./Policy.ts";
 
 /**
  * Convert an optional `Duration.Input` prop to whole wire seconds.
@@ -75,76 +74,3 @@ export const oldestNondefaultPolicyVersion = (versions: iam.PolicyVersion[] | un
   [...(versions ?? [])]
     .filter((version) => !version.IsDefaultVersion && version.VersionId)
     .sort((a, b) => (a.CreateDate?.getTime() ?? 0) - (b.CreateDate?.getTime() ?? 0))[0];
-
-const sortedSet = (value: string | readonly string[]) =>
-  [...new Set(typeof value === "string" ? [value] : value)].sort();
-
-/**
- * Compact policy statements without granting any action/resource pair the
- * input didn't: exact duplicates collapse, statements that differ only in
- * `Resource` union their resources, then statements that differ only in
- * `Action` union their actions. Statements with `NotAction`/`NotResource`, or
- * without both `Action` and `Resource`, are kept as they are; principals and
- * conditions must match to merge. A merged statement keeps the first `Sid`
- * (Sids grant nothing). The output is in a canonical order, so equal grant
- * sets render byte-identical documents.
- */
-export const compactPolicyStatements = (
-  statements: readonly PolicyStatement[],
-): PolicyStatement[] => {
-  const normalized = statements
-    .map((statement) => ({
-      ...statement,
-      ...(statement.Sid === undefined ? {} : { Sid: statement.Sid.replace(/[^A-Za-z0-9]+/gi, "") }),
-      ...(statement.Action === undefined ? {} : { Action: sortedSet(statement.Action) }),
-      ...(statement.Resource === undefined ? {} : { Resource: sortedSet(statement.Resource) }),
-    }))
-    .sort((a, b) =>
-      stableStringify(a) < stableStringify(b)
-        ? -1
-        : stableStringify(a) > stableStringify(b)
-          ? 1
-          : 0,
-    );
-  const unique = [
-    ...new Map(normalized.map((statement) => [stableStringify(statement), statement])).values(),
-  ];
-  const merge = (input: PolicyStatement[], field: "Action" | "Resource") => {
-    const groups = new Map<string, PolicyStatement>();
-    for (const statement of input) {
-      if (
-        !statement.Action ||
-        !statement.Resource ||
-        statement.NotAction ||
-        statement.NotResource
-      ) {
-        groups.set(`opaque:${stableStringify(statement)}`, statement);
-        continue;
-      }
-      const identity = Object.fromEntries(
-        Object.entries(statement).filter(([k]) => k !== field && k !== "Sid"),
-      );
-      const groupKey = `merge:${stableStringify(identity)}`;
-      const previous = groups.get(groupKey);
-      groups.set(
-        groupKey,
-        previous
-          ? {
-              ...previous,
-              [field]: sortedSet([...sortedSet(previous[field]!), ...sortedSet(statement[field]!)]),
-            }
-          : statement,
-      );
-    }
-    return [...groups.values()];
-  };
-  return merge(merge(unique, "Resource"), "Action")
-    .map((s) => stableValue(normalizeNulls(s)) as PolicyStatement)
-    .sort((a, b) =>
-      stableStringify(a) < stableStringify(b)
-        ? -1
-        : stableStringify(a) > stableStringify(b)
-          ? 1
-          : 0,
-    );
-};

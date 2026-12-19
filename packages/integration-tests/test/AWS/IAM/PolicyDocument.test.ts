@@ -1,14 +1,18 @@
 import type { IamAction } from "@alchemy.run/aws/IAM/actions.generated";
 import {
   compactPolicyStatements,
+  fitPolicyStatements,
   normalizePolicyDocument,
+  policyGrantsPreserved,
   policyDocumentsEqual,
   stringifyPolicyDocument,
   type PolicyDocument,
   type PolicyStatement,
   type ServiceControlPolicyDocument,
 } from "@alchemy.run/aws/IAM/Policy";
+import { fitRoleBindingPolicy } from "@alchemy.run/aws/internal/RoleBindingPolicy";
 import { describe, expect, it } from "@alchemy.run/test";
+import * as Effect from "effect/Effect";
 
 const document: PolicyDocument = {
   Version: "2012-10-17",
@@ -212,6 +216,8 @@ describe(
   },
 );
 
+const tags = { tags: ["unit", "provider:aws", "provider:aws:iam", "local"] };
+
 const grant = (
   Action: string[],
   Resource: string[],
@@ -222,110 +228,669 @@ const list = (value: string | readonly string[] | undefined): string[] =>
   value === undefined ? [] : typeof value === "string" ? [value] : [...value];
 
 /**
- * Every granted `[effect, action, resource, condition]` tuple, order-insensitive.
- * Compaction may regroup tuples; it may not invent one.
+ * Every `[effect, condition, action, resource]` a policy writes down,
+ * order-insensitive. Compaction may regroup these; it may never invent one.
  */
-const permissionPairs = (statements: readonly PolicyStatement[]) =>
+const writtenGrants = (statements: readonly PolicyStatement[]) =>
   [
     ...new Set(
       statements.flatMap((statement) =>
         list(statement.Action).flatMap((action) =>
           list(statement.Resource).map((resource) =>
-            JSON.stringify([statement.Effect, action, resource, statement.Condition ?? null]),
+            JSON.stringify([statement.Effect, statement.Condition ?? null, action, resource]),
           ),
         ),
       ),
     ),
   ].sort();
 
-describe(
-  "compactPolicyStatements",
-  { tags: ["unit", "provider:aws", "provider:aws:iam", "local"] },
-  () => {
-    it("removes exact duplicates and normalizes action and resource sets", () => {
-      const statement = grant(["s3:GetObject", "s3:ListBucket"], ["bucket", "object"]);
-      expect(
-        compactPolicyStatements([
-          statement,
-          statement,
-          grant(["s3:ListBucket", "s3:GetObject", "s3:GetObject"], ["object", "bucket"]),
-        ]),
-      ).toEqual([grant(["s3:GetObject", "s3:ListBucket"], ["bucket", "object"])]);
-    });
+const sizeOf = (statements: readonly PolicyStatement[]) =>
+  JSON.stringify({ Version: "2012-10-17", Statement: statements }).length;
 
-    it("unions resources for equal actions, then actions for equal resources", () => {
-      expect(
-        compactPolicyStatements([
-          grant(["read"], ["a"]),
-          grant(["read"], ["b"]),
-          grant(["write"], ["b", "a"]),
-        ]),
-      ).toEqual([grant(["read", "write"], ["a", "b"])]);
-    });
+const statementsOf = (document: string | undefined): PolicyStatement[] =>
+  document === undefined ? [] : (JSON.parse(document) as PolicyDocument).Statement;
 
-    it("preserves every pair without widening into a Cartesian product", () => {
-      const original = [
+describe("compactPolicyStatements", tags, () => {
+  it("removes exact duplicates and normalizes action and resource lists", () => {
+    const statement = grant(["s3:GetObject", "s3:ListBucket"], ["bucket", "object"]);
+    expect(
+      compactPolicyStatements([
+        statement,
+        statement,
+        grant(["s3:ListBucket", "s3:GetObject", "s3:GetObject"], ["object", "bucket"]),
+      ]),
+    ).toEqual([grant(["s3:GetObject", "s3:ListBucket"], ["bucket", "object"])]);
+  });
+
+  it("unites resources under equal actions, then actions under equal resources", () => {
+    expect(
+      compactPolicyStatements([
         grant(["read"], ["a"]),
-        grant(["write"], ["b"]),
-        grant(["read"], ["c"]),
-        grant(["delete"], ["c"]),
-      ];
-      const compacted = compactPolicyStatements(original);
-      expect(permissionPairs(compacted)).toEqual(permissionPairs(original));
-      // The merged statement must not claim read on b/c or write on a/c.
-      expect(permissionPairs(compacted)).not.toContain(
-        JSON.stringify(["Allow", "read", "b", null]),
-      );
-    });
+        grant(["read"], ["b"]),
+        grant(["write"], ["b", "a"]),
+      ]),
+    ).toEqual([grant(["read", "write"], ["a", "b"])]);
+  });
 
-    it("preserves every pair over every non-empty three-by-three grant matrix", () => {
-      for (let mask = 1; mask < 512; mask++) {
-        const original: PolicyStatement[] = [];
-        for (let cell = 0; cell < 9; cell++) {
-          if (mask & (1 << cell)) {
-            original.push(grant([`action-${Math.floor(cell / 3)}`], [`resource-${cell % 3}`]));
-          }
+  it("keeps merging until nothing merges: one pass would leave two statements", () => {
+    expect(
+      compactPolicyStatements([
+        grant(["get"], ["b1"]),
+        grant(["put"], ["b1"]),
+        grant(["get", "put"], ["b2"]),
+      ]),
+    ).toEqual([grant(["get", "put"], ["b1", "b2"])]);
+  });
+
+  it("never widens grants into a Cartesian product", () => {
+    const original = [
+      grant(["read"], ["a"]),
+      grant(["write"], ["b"]),
+      grant(["read"], ["c"]),
+      grant(["delete"], ["c"]),
+    ];
+    const compacted = compactPolicyStatements(original);
+    expect(writtenGrants(compacted)).toEqual(writtenGrants(original));
+    expect(writtenGrants(compacted)).not.toContain(JSON.stringify(["Allow", null, "read", "b"]));
+  });
+
+  it("preserves every grant over every non-empty three-by-three matrix, at every level", () => {
+    for (let mask = 1; mask < 512; mask++) {
+      const original: PolicyStatement[] = [];
+      for (let cell = 0; cell < 9; cell++) {
+        if (mask & (1 << cell)) {
+          original.push(grant([`svc:action-${Math.floor(cell / 3)}`], [`resource-${cell % 3}`]));
         }
-        expect(permissionPairs(compactPolicyStatements(original))).toEqual(
-          permissionPairs(original),
+      }
+      for (const level of ["merged", "unlabeled", "pruned"] as const) {
+        expect(writtenGrants(compactPolicyStatements(original, level))).toEqual(
+          writtenGrants(original),
         );
       }
-    });
+    }
+  });
 
-    it("never merges across principals, conditions, or negative selectors", () => {
-      const original: PolicyStatement[] = [
-        grant(["read"], ["a"], { Principal: "one" }),
-        grant(["read"], ["b"], { Principal: "two" }),
-        grant(["read"], ["a"], { Condition: { StringEquals: { "aws:PrincipalOrgID": "one" } } }),
-        grant(["read"], ["a"], { Condition: { StringEquals: { "aws:PrincipalOrgID": "two" } } }),
-        grant(["read"], ["a"], { Effect: "Deny" }),
-        grant(["read"], ["a"], { NotAction: ["delete"] }),
-        grant(["read"], ["a"], { NotResource: ["hidden"] }),
-        { Effect: "Allow", Action: ["read"] },
-        { Effect: "Allow", Resource: ["a"] },
-      ];
-      const compacted = compactPolicyStatements(original);
+  it("never merges across effects, conditions or principals", () => {
+    const original: PolicyStatement[] = [
+      grant(["read"], ["a"]),
+      grant(["read"], ["b"], { Effect: "Deny" }),
+      grant(["read"], ["c"], { Condition: { StringEquals: { "aws:PrincipalOrgID": "one" } } }),
+      grant(["read"], ["d"], { Condition: { StringEquals: { "aws:PrincipalOrgID": "two" } } }),
+      grant(["read"], ["e"], { Principal: "one" }),
+      grant(["read"], ["f"], { Principal: "two" }),
+    ];
+    for (const level of ["merged", "unlabeled", "pruned"] as const) {
+      const compacted = compactPolicyStatements(original, level);
       expect(compacted).toHaveLength(original.length);
-      expect(permissionPairs(compacted)).toEqual(permissionPairs(original));
+      expect(writtenGrants(compacted)).toEqual(writtenGrants(original));
+    }
+  });
+
+  it("treats conditions that differ only in key order as the same", () => {
+    expect(
+      compactPolicyStatements([
+        grant(["read"], ["a"], { Condition: { StringEquals: { x: "1", y: "2" } } }),
+        grant(["read"], ["b"], { Condition: { StringEquals: { y: "2", x: "1" } } }),
+      ]),
+    ).toHaveLength(1);
+  });
+
+  it("leaves statements that grant by exclusion exactly as they are", () => {
+    const exclusions: PolicyStatement[] = [
+      { Effect: "Allow", NotAction: ["iam:*"], Resource: ["*"] },
+      { Effect: "Allow", NotAction: ["sts:*"], Resource: ["*"] },
+      { Effect: "Deny", Action: ["s3:*"], NotResource: ["arn:aws:s3:::keep/*"] },
+      { Effect: "Deny", Action: ["s3:*"], NotResource: ["arn:aws:s3:::also/*"] },
+      { Effect: "Allow", Action: ["s3:GetObject"], Resource: ["*"], NotPrincipal: "one" },
+      { Effect: "Allow", Action: ["s3:PutObject"], Resource: ["*"], NotPrincipal: "one" },
+    ];
+    for (const level of ["merged", "unlabeled", "pruned"] as const) {
+      const compacted = compactPolicyStatements(exclusions, level);
+      expect(compacted).toHaveLength(exclusions.length);
+      for (const statement of exclusions) expect(compacted).toContainEqual(statement);
+    }
+  });
+
+  it("keeps one Sid on a merged statement and never repeats a Sid", () => {
+    const merged = compactPolicyStatements([
+      grant(["read"], ["a"], { Sid: "Second-Sid" }),
+      grant(["read"], ["b"], { Sid: "FirstSid" }),
+    ]);
+    expect(merged).toEqual([grant(["read"], ["a", "b"], { Sid: "FirstSid" })]);
+
+    // The same Sid on two statements that can't merge: IAM would reject it.
+    const clashing = compactPolicyStatements([
+      grant(["read"], ["a"], { Sid: "Same" }),
+      grant(["write"], ["b"], { Sid: "Same" }),
+    ]);
+    expect(clashing.map((statement) => statement.Sid)).toEqual([undefined, undefined]);
+  });
+
+  it("renders the same document whatever order statements and keys arrive in", () => {
+    const statements = [
+      grant(["write"], ["b"], { Sid: "B", Condition: { StringEquals: { z: "z", a: "a" } } }),
+      grant(["read"], ["a"]),
+      grant(["write"], ["a"], { Sid: "A", Condition: { StringEquals: { a: "a", z: "z" } } }),
+    ];
+    const before = JSON.stringify(statements);
+    for (const level of ["merged", "unlabeled", "pruned"] as const) {
+      expect(JSON.stringify(compactPolicyStatements(statements, level))).toBe(
+        JSON.stringify(compactPolicyStatements([...statements].reverse(), level)),
+      );
+    }
+    expect(JSON.stringify(statements)).toBe(before);
+  });
+
+  describe("unlabeled", () => {
+    it("drops Sids", () => {
+      expect(
+        compactPolicyStatements([grant(["read"], ["a"], { Sid: "Label" })], "unlabeled"),
+      ).toEqual([grant(["read"], ["a"])]);
     });
 
-    it("orders canonically regardless of registration or object-key order", () => {
-      const statements = [
-        grant(["write"], ["b"], {
-          Sid: "Second-Sid",
-          Condition: { StringEquals: { z: "z", a: "a" } },
-        }),
-        grant(["read"], ["a"]),
-        grant(["write"], ["a"], {
-          Sid: "FirstSid",
-          Condition: { StringEquals: { a: "a", z: "z" } },
-        }),
-      ];
-      const before = JSON.stringify(statements);
-      expect(JSON.stringify(compactPolicyStatements(statements))).toBe(
-        JSON.stringify(compactPolicyStatements([...statements].reverse())),
+    it("regroups grants that merging alone leaves apart", () => {
+      // Each bucket has a read-write binding, and a read binding that also
+      // covers its archive. Merging keeps each bucket listed under both
+      // action sets; regrouped by resource, each bucket is listed once.
+      const original = Array.from({ length: 8 }, (_, i) => [
+        grant(["s3:DeleteObject", "s3:GetObject", "s3:PutObject"], [`bucket-${i}/*`]),
+        grant(["s3:GetObject"], [`archive-${i}/*`, `bucket-${i}/*`]),
+      ]).flat();
+      const merged = compactPolicyStatements(original, "merged");
+      const unlabeled = compactPolicyStatements(original, "unlabeled");
+      expect(merged.map((statement) => statement.Resource!.length)).toEqual([8, 16]);
+      expect(sizeOf(unlabeled)).toBeLessThan(sizeOf(merged));
+      expect(unlabeled).toEqual([
+        grant(
+          ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"],
+          Array.from({ length: 8 }, (_, i) => `bucket-${i}/*`),
+        ),
+        grant(
+          ["s3:GetObject"],
+          Array.from({ length: 8 }, (_, i) => `archive-${i}/*`),
+        ),
+      ]);
+      expect(writtenGrants(unlabeled).every((each) => writtenGrants(original).includes(each))).toBe(
+        true,
       );
-      expect(JSON.stringify(statements)).toBe(before);
     });
-  },
-);
+
+    it("keeps the bindings' own grouping when regrouping would be larger", () => {
+      const original = [grant(["a1", "a2"], ["r1", "r2"]), grant(["a2", "a3"], ["r2", "r3"])];
+      expect(compactPolicyStatements(original, "unlabeled")).toEqual(original);
+    });
+  });
+
+  describe("pruned", () => {
+    const pruned = (statements: PolicyStatement[]) => compactPolicyStatements(statements, "pruned");
+
+    it("removes resources a bare wildcard covers", () => {
+      expect(
+        pruned([
+          grant(["sqs:SendMessage"], ["*"]),
+          grant(["sqs:SendMessage"], ["arn:aws:sqs:us-east-1:1:q1"]),
+          grant(["sqs:SendMessage"], ["arn:aws:sqs:us-east-1:1:q2"]),
+        ]),
+      ).toEqual([grant(["sqs:SendMessage"], ["*"])]);
+    });
+
+    it("removes resources a prefix wildcard covers", () => {
+      expect(
+        pruned([
+          grant(["s3:GetObject"], ["arn:aws:s3:::bucket/*", "arn:aws:s3:::bucket/logs/*"]),
+          grant(["s3:GetObject"], ["arn:aws:s3:::bucket/logs/2026/app.log"]),
+        ]),
+      ).toEqual([grant(["s3:GetObject"], ["arn:aws:s3:::bucket/*"])]);
+    });
+
+    it("removes actions a service wildcard covers, whatever their case", () => {
+      expect(
+        pruned([grant(["s3:*", "s3:GetObject", "S3:PutObject", "sqs:SendMessage"], ["bucket"])]),
+      ).toEqual([grant(["s3:*", "sqs:SendMessage"], ["bucket"])]);
+      expect(pruned([grant(["s3:Get*", "s3:GetObject", "s3:PutObject"], ["bucket"])])).toEqual([
+        grant(["s3:Get*", "s3:PutObject"], ["bucket"]),
+      ]);
+    });
+
+    it("keeps one of two action names that differ only in case", () => {
+      const [statement, ...rest] = pruned([grant(["s3:GetObject", "s3:getobject"], ["bucket"])]);
+      expect(rest).toEqual([]);
+      expect(statement!.Action).toHaveLength(1);
+      expect(statement!.Action![0]!.toLowerCase()).toBe("s3:getobject");
+    });
+
+    it("keeps one of two wildcards that cover each other", () => {
+      const result = pruned([grant(["read"], ["arn:aws:s3:::a*", "arn:aws:s3:::a**"])]);
+      expect(result).toHaveLength(1);
+      expect(result[0]!.Resource).toHaveLength(1);
+    });
+
+    it("removes a whole statement another one covers", () => {
+      expect(
+        pruned([
+          grant(["s3:GetObject"], ["arn:aws:s3:::bucket/reports/*"]),
+          grant(["s3:*"], ["arn:aws:s3:::bucket/*"]),
+        ]),
+      ).toEqual([grant(["s3:*"], ["arn:aws:s3:::bucket/*"])]);
+    });
+
+    it("removes one resource of a statement when another covers it for every action", () => {
+      expect(
+        pruned([
+          grant(["s3:GetObject"], ["arn:aws:s3:::one/a", "arn:aws:s3:::two/a"]),
+          grant(["s3:*"], ["arn:aws:s3:::one/*"]),
+        ]),
+      ).toEqual([
+        grant(["s3:*"], ["arn:aws:s3:::one/*"]),
+        grant(["s3:GetObject"], ["arn:aws:s3:::two/a"]),
+      ]);
+    });
+
+    it("removes only the part of a statement another one covers", () => {
+      expect(
+        pruned([
+          grant(["s3:GetObject", "s3:PutObject"], ["arn:aws:s3:::bucket/a"]),
+          grant(["s3:GetObject"], ["*"]),
+        ]),
+      ).toEqual([
+        grant(["s3:GetObject"], ["*"]),
+        grant(["s3:PutObject"], ["arn:aws:s3:::bucket/a"]),
+      ]);
+    });
+
+    const untouched = (name: string, statements: PolicyStatement[]) =>
+      it(`keeps ${name}`, () => {
+        expect(writtenGrants(pruned(statements))).toEqual(writtenGrants(statements));
+      });
+
+    untouched("a grant whose wildcard sits under another condition", [
+      grant(["s3:GetObject"], ["arn:aws:s3:::bucket/a"]),
+      grant(["s3:GetObject"], ["*"], { Condition: { Bool: { "aws:SecureTransport": "true" } } }),
+    ]);
+    untouched("a grant a wildcard covers for another action only", [
+      grant(["s3:PutObject"], ["arn:aws:s3:::bucket/a"]),
+      grant(["s3:GetObject"], ["*"]),
+    ]);
+    untouched("a statement a wildcard covers for neither all its actions nor all its resources", [
+      grant(["s3:GetObject", "sqs:SendMessage"], ["arn:aws:s3:::one/a", "arn:aws:s3:::two/a"]),
+      grant(["s3:Put*"], ["arn:aws:s3:::one/*"]),
+    ]);
+    untouched("resources that differ in case: ARNs are case-sensitive", [
+      grant(["s3:GetObject"], ["arn:aws:s3:::Bucket/*", "arn:aws:s3:::bucket/key"]),
+    ]);
+    untouched("a resource in another ARN segment than the wildcard", [
+      grant(["sqs:SendMessage"], ["arn:aws:sqs:us-east-1:*", "arn:aws:sqs:us-east-1:1:queue"]),
+    ]);
+    untouched("a resource with a policy variable, and anything beside one", [
+      grant(
+        ["s3:GetObject"],
+        [
+          "arn:aws:s3:::bucket/${aws:username}/*",
+          "arn:aws:s3:::bucket/${aws:username}/file",
+          "arn:aws:s3:::bucket/${*}",
+          "arn:aws:s3:::bucket/star",
+        ],
+      ),
+    ]);
+    untouched("a broader pattern beside a narrower one-character wildcard", [
+      grant(["s3:GetObject"], ["arn:aws:s3:::bucket/a?", "arn:aws:s3:::bucket/a*b"]),
+    ]);
+    untouched("an action from another service than the wildcard", [
+      grant(["s3:*", "sqs:SendMessage", "s3express:CreateSession"], ["*"]),
+    ]);
+
+    it("never prunes a Deny: losing part of one would widen access", () => {
+      const denies = [
+        grant(["s3:*"], ["*"], { Effect: "Deny" }),
+        grant(["s3:DeleteObject"], ["arn:aws:s3:::bucket/a"], { Effect: "Deny" }),
+      ];
+      expect(writtenGrants(pruned(denies))).toEqual(writtenGrants(denies));
+    });
+  });
+
+  it("handles thousands of statements quickly", () => {
+    const statements = Array.from({ length: 5000 }, (_, i) =>
+      grant([`sqs:Action${i % 7}`], [`arn:aws:sqs:us-east-1:123456789012:queue-${i}`], {
+        Sid: `Queue${i}`,
+        Condition: { StringEquals: { tenant: String(i % 3) } },
+      }),
+    );
+    const started = performance.now();
+    for (const level of ["merged", "unlabeled", "pruned"] as const) {
+      expect(writtenGrants(compactPolicyStatements(statements, level))).toEqual(
+        writtenGrants(statements),
+      );
+    }
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+});
+
+describe("policyGrantsPreserved", tags, () => {
+  const original = [grant(["read", "write"], ["a"]), grant(["read"], ["b"])];
+
+  it("accepts the same grants regrouped", () => {
+    expect(
+      policyGrantsPreserved(original, [grant(["read"], ["a", "b"]), grant(["write"], ["a"])]),
+    ).toBe(true);
+  });
+
+  it("rejects a grant that was never written", () => {
+    expect(policyGrantsPreserved(original, [grant(["read", "write"], ["a", "b"])])).toBe(false);
+    expect(policyGrantsPreserved(original, [...original, grant(["read"], ["c"])])).toBe(false);
+  });
+
+  it("rejects a grant moved to another effect or condition", () => {
+    expect(
+      policyGrantsPreserved(original, [
+        grant(["read", "write"], ["a"]),
+        grant(["read"], ["b"], { Effect: "Deny" }),
+      ]),
+    ).toBe(false);
+    expect(
+      policyGrantsPreserved(
+        [grant(["read"], ["a"], { Condition: { Bool: { secure: "true" } } })],
+        [grant(["read"], ["a"])],
+      ),
+    ).toBe(false);
+  });
+
+  it("rejects a lost grant, unless a wildcard still covers it", () => {
+    expect(policyGrantsPreserved(original, [grant(["read", "write"], ["a"])])).toBe(false);
+    const wild = [grant(["s3:GetObject"], ["*"]), grant(["s3:GetObject"], ["arn:aws:s3:::b/k"])];
+    const kept = [grant(["s3:GetObject"], ["*"])];
+    expect(policyGrantsPreserved(wild, kept)).toBe(false);
+    expect(policyGrantsPreserved(wild, kept, { wildcards: true })).toBe(true);
+    expect(
+      policyGrantsPreserved(wild, [grant(["s3:GetObject"], ["arn:aws:s3:::b/k"])], {
+        wildcards: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("never accepts a Deny that lost a grant, covered or not", () => {
+    const denies = [
+      grant(["s3:*"], ["*"], { Effect: "Deny" }),
+      grant(["s3:GetObject"], ["arn:aws:s3:::b/k"], { Effect: "Deny" }),
+    ];
+    expect(
+      policyGrantsPreserved(denies, [grant(["s3:*"], ["*"], { Effect: "Deny" })], {
+        wildcards: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("rejects a changed, added or dropped statement that grants by exclusion", () => {
+    const exclusion: PolicyStatement = { Effect: "Allow", NotAction: ["iam:*"], Resource: ["*"] };
+    expect(policyGrantsPreserved([exclusion], [exclusion])).toBe(true);
+    expect(policyGrantsPreserved([exclusion], [])).toBe(false);
+    expect(policyGrantsPreserved([], [exclusion])).toBe(false);
+    expect(policyGrantsPreserved([exclusion], [{ ...exclusion, NotAction: ["iam:Get*"] }])).toBe(
+      false,
+    );
+  });
+});
+
+/**
+ * An independent model of how IAM matches a request: which
+ * `(action, resource)` requests each policy allows and denies, over a small
+ * universe of concrete requests. Compaction must leave it unchanged.
+ */
+const requestModel = () => {
+  let seed = 20261218;
+  const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const pick = <T>(values: readonly T[]) => values[Math.floor(random() * values.length)]!;
+  const word = (alphabet: string, min: number, max: number) =>
+    Array.from({ length: min + Math.floor(random() * (max - min + 1)) }, () =>
+      pick([...alphabet]),
+    ).join("");
+  const words = (alphabet: string, max: number) => {
+    let all = [""];
+    let frontier = [""];
+    for (let length = 0; length < max; length++) {
+      frontier = frontier.flatMap((prefix) => [...alphabet].map((letter) => prefix + letter));
+      all = all.concat(frontier);
+    }
+    return all;
+  };
+  const actions = ["s", "t"].flatMap((service) =>
+    words("ab", 3)
+      .filter((name) => name !== "")
+      .map((name) => `${service}:${name}`),
+  );
+  const resources = ["r", "q"]
+    .flatMap((region) => words("ab/", 3).map((path) => `arn:p:s:${region}:1:${path}`))
+    .concat(["arn:p:s:r:1:a:b", "arn:p:s:r:1:a:", "other", "arn:p:s:r:1:A", "arn:p:s:r:1:aB"]);
+
+  /** IAM's glob. `spanning`: whether a wildcard may match across a `:`. */
+  const glob = (pattern: string, flags: string, spanning: boolean) =>
+    new RegExp(
+      `^${pattern
+        .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+        .replace(/\*/g, spanning ? ".*" : "[^:]*")
+        .replace(/\?/g, spanning ? "." : "[^:]")}$`,
+      flags,
+    );
+
+  const evaluate = (statements: readonly PolicyStatement[], spanning: boolean) => {
+    const decisions = new Map<string, Set<string>>();
+    for (const statement of statements) {
+      const context = JSON.stringify([
+        statement.Effect,
+        statement.Condition ?? null,
+        statement.Principal ?? null,
+      ]);
+      const requests = decisions.get(context) ?? new Set<string>();
+      decisions.set(context, requests);
+      const matchers = (patterns: string[], flags: string, span: boolean) =>
+        patterns.map((pattern) => (pattern === "*" ? /^.*$/ : glob(pattern, flags, span)));
+      const actionMatchers = matchers(list(statement.Action), "i", true);
+      const excluded = matchers(list(statement.NotAction), "i", true);
+      const resourceMatchers = matchers(list(statement.Resource), "", spanning);
+      for (const action of actions) {
+        const matches = statement.NotAction
+          ? !excluded.some((matcher) => matcher.test(action))
+          : actionMatchers.some((matcher) => matcher.test(action));
+        if (!matches) continue;
+        for (const resource of resources) {
+          if (resourceMatchers.some((matcher) => matcher.test(resource))) {
+            requests.add(`${action} ${resource}`);
+          }
+        }
+      }
+    }
+    return JSON.stringify(
+      [...decisions]
+        .filter(([, requests]) => requests.size > 0)
+        .map(([context, requests]) => [context, [...requests].sort()])
+        .sort(),
+    );
+  };
+
+  const actionPattern = () =>
+    random() < 0.04
+      ? "*"
+      : `${pick(["s", "s", "t"])}:${random() < 0.1 ? word("AB", 1, 2) : word("ab*?", 1, 3)}`;
+  const resourcePattern = () =>
+    random() < 0.04
+      ? "*"
+      : random() < 0.05
+        ? "other"
+        : `arn:p:s:${pick(["r", "r", "q", "*", "?"])}:1:${
+            random() < 0.12 ? word("AB", 1, 2) : word("ab/*?", 0, 3)
+          }${random() < 0.08 ? `:${word("ab*", 0, 1)}` : ""}`;
+  const statement = (): PolicyStatement => ({
+    ...(random() < 0.3 ? { Sid: pick(["One", "Two", "Three", "a-b"]) } : {}),
+    Effect: random() < 0.15 ? "Deny" : "Allow",
+    ...(random() < 0.07
+      ? { NotAction: [actionPattern()] }
+      : { Action: Array.from({ length: 1 + Math.floor(random() * 3) }, actionPattern) }),
+    Resource:
+      random() < 0.2
+        ? resourcePattern()
+        : Array.from({ length: 1 + Math.floor(random() * 3) }, resourcePattern),
+    ...(random() < 0.2 ? { Condition: { StringEquals: { k: pick(["x", "y"]) } } } : {}),
+  });
+  return {
+    evaluate,
+    policy: () => Array.from({ length: 1 + Math.floor(random() * 7) }, statement),
+  };
+};
+
+describe("compaction against a model of IAM request matching", tags, () => {
+  it("allows and denies exactly the same requests at every level, over random policies", () => {
+    const model = requestModel();
+    let prunedSomething = 0;
+    let mergedSomething = 0;
+    for (let round = 0; round < 1500; round++) {
+      const input = model.policy();
+      const expected = [model.evaluate(input, true), model.evaluate(input, false)];
+      const written = new Set(writtenGrants(input));
+      const outputs = {
+        merged: compactPolicyStatements(input, "merged"),
+        unlabeled: compactPolicyStatements(input, "unlabeled"),
+        pruned: compactPolicyStatements(input, "pruned"),
+        // Budgets no document meets, and one only a compacted one does.
+        smallest: statementsOf(fitPolicyStatements(input, 0).document),
+        fitted: statementsOf(fitPolicyStatements(input, Math.floor(sizeOf(input) * 0.75)).document),
+      };
+      for (const [level, output] of Object.entries(outputs)) {
+        const context = `${level}: ${JSON.stringify(input)} → ${JSON.stringify(output)}`;
+        // Whether or not a wildcard may span the `:` of an ARN.
+        expect(model.evaluate(output, true), context).toBe(expected[0]);
+        expect(model.evaluate(output, false), context).toBe(expected[1]);
+        // No grant is written that the input didn't write.
+        for (const each of writtenGrants(output)) expect(written.has(each), context).toBe(true);
+        const sids = output.flatMap((statement) => statement.Sid ?? []);
+        expect(new Set(sids).size, context).toBe(sids.length);
+      }
+      for (const level of ["merged", "unlabeled", "pruned"] as const) {
+        const output = outputs[level];
+        expect(compactPolicyStatements(output, level)).toEqual(output);
+        expect(compactPolicyStatements([...input].reverse(), level)).toEqual(output);
+        expect(policyGrantsPreserved(input, output, { wildcards: level === "pruned" })).toBe(true);
+      }
+      // A Deny is never pruned.
+      const denied = (statements: readonly PolicyStatement[]) =>
+        writtenGrants(statements.filter((statement) => statement.Effect === "Deny"));
+      expect(denied(outputs.pruned)).toEqual(denied(input));
+      expect(sizeOf(outputs.unlabeled)).toBeLessThanOrEqual(sizeOf(outputs.merged));
+      if (sizeOf(outputs.pruned) < sizeOf(outputs.unlabeled)) prunedSomething++;
+      if (sizeOf(outputs.merged) < sizeOf(input)) mergedSomething++;
+    }
+    // The policies must exercise what is under test.
+    expect(mergedSomething).toBeGreaterThan(300);
+    expect(prunedSomething).toBeGreaterThan(600);
+  });
+});
+
+describe("fitPolicyStatements", tags, () => {
+  const queues = (count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      grant(["sqs:SendMessage"], [`arn:aws:sqs:us-east-1:123456789012:orders-${i}`], {
+        Sid: `Send To Queue ${i}`,
+      }),
+    );
+
+  it("leaves statements that fit exactly as written, in order, with their Sids", () => {
+    const statements = [
+      grant(["write"], ["b"], { Sid: "Write-B" }),
+      grant(["read"], ["a"], { Sid: "Read A" }),
+      grant(["read"], ["b"]),
+    ];
+    const fitted = fitPolicyStatements(statements, 10_240);
+    expect(fitted).toMatchObject({ fits: true, level: "as-written" });
+    expect(statementsOf(fitted.document)).toEqual([
+      grant(["write"], ["b"], { Sid: "WriteB" }),
+      grant(["read"], ["a"], { Sid: "ReadA" }),
+      grant(["read"], ["b"]),
+    ]);
+  });
+
+  it("drops a Sid two statements share: IAM rejects a repeated one", () => {
+    const fitted = fitPolicyStatements(
+      [
+        grant(["read"], ["a"], { Sid: "Same" }),
+        grant(["write"], ["b"], { Sid: "Same" }),
+        grant(["list"], ["c"], { Sid: "Other" }),
+      ],
+      10_240,
+    );
+    expect(fitted.level).toBe("as-written");
+    expect(statementsOf(fitted.document).map((statement) => statement.Sid)).toEqual([
+      undefined,
+      undefined,
+      "Other",
+    ]);
+  });
+
+  it("returns no document for no statements", () => {
+    expect(fitPolicyStatements([], 10_240)).toEqual({
+      fits: true,
+      level: "as-written",
+      document: undefined,
+      sizeBytes: 0,
+    });
+  });
+
+  it("compacts only as far as the budget requires, one level at a time", () => {
+    const statements = [
+      ...queues(6),
+      grant(["sqs:ReceiveMessage"], ["arn:aws:sqs:us-east-1:123456789012:orders-0"]),
+      grant(["sqs:SendMessage"], ["arn:aws:sqs:us-east-1:123456789012:orders-*"]),
+    ];
+    const sizes = new Map<string, number>();
+    let budget = 10_240;
+    for (const level of ["as-written", "merged", "unlabeled", "pruned", "scalar"]) {
+      const fitted = fitPolicyStatements(statements, budget);
+      expect(fitted).toMatchObject({ fits: true, level });
+      expect(fitted.sizeBytes).toBe(new TextEncoder().encode(fitted.document!).byteLength);
+      sizes.set(level, fitted.sizeBytes);
+      budget = fitted.sizeBytes - 1;
+    }
+    expect([...sizes.values()]).toEqual([...sizes.values()].sort((a, b) => b - a));
+    // Past the last level nothing fits: the smallest document comes back.
+    expect(fitPolicyStatements(statements, budget)).toMatchObject({
+      fits: false,
+      level: "scalar",
+      sizeBytes: sizes.get("scalar"),
+    });
+  });
+
+  it("writes one-item lists as strings only at the last level", () => {
+    const statements = [grant(["read"], ["a"]), grant(["write"], ["b"])];
+    const scalar = fitPolicyStatements(statements, 0);
+    expect(scalar.level).toBe("scalar");
+    expect(JSON.parse(scalar.document!).Statement).toEqual([
+      { Effect: "Allow", Action: "read", Resource: "a" },
+      { Effect: "Allow", Action: "write", Resource: "b" },
+    ]);
+    expect(normalizePolicyDocument(scalar.document!)).toBe(
+      normalizePolicyDocument({ Version: "2012-10-17", Statement: statements }),
+    );
+  });
+
+  it("counts size in UTF-8 bytes", () => {
+    const fitted = fitPolicyStatements([grant(["read"], ["arn:aws:s3:::büçket"])], 10_240);
+    expect(fitted.sizeBytes).toBe(fitted.document!.length + 2);
+  });
+
+  it.effect("fits a role's bindings beside its other inline policies, or names the size", () =>
+    Effect.gen(function* () {
+      const statements = queues(200);
+      const alone = yield* fitRoleBindingPolicy({ roleName: "role", statements });
+      expect(alone.level).not.toBe("as-written");
+      // The same statements can't fit once another policy takes most of the quota.
+      const other = "x".repeat(9_000);
+      const failure = yield* fitRoleBindingPolicy({
+        roleName: "role",
+        statements,
+        otherPolicies: [other],
+      }).pipe(Effect.flip);
+      expect(failure).toMatchObject({ _tag: "RolePolicyTooLarge", roleName: "role" });
+      expect(failure.limitBytes).toBe(10_240);
+      // The smallest the bindings could be made, plus the other policy.
+      expect(failure.sizeBytes).toBe(fitPolicyStatements(statements, 0).sizeBytes + other.length);
+      expect(failure.message).toContain(String(failure.sizeBytes));
+    }),
+  );
+});

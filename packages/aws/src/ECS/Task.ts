@@ -40,6 +40,7 @@ import {
 } from "../ECR/ImageSource.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
+import { syncRoleBindingPolicy } from "../internal/RoleBindingPolicy.ts";
 import { syncLogGroupRetention, type LogRetentionConfig } from "../Logs/LogRetention.ts";
 import { managedPolicyArn, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
@@ -856,11 +857,7 @@ export const attachTaskBindings = Effect.fn(function* ({
     .reduce((acc, value) => ({ ...acc, ...value }), {});
 
   const policyStatements = activeBindings.flatMap(
-    (binding) =>
-      binding?.data?.policyStatements?.map((statement) => ({
-        ...statement,
-        Sid: statement.Sid?.replace(/[^A-Za-z0-9]+/gi, ""),
-      })) ?? [],
+    (binding) => binding?.data?.policyStatements ?? [],
   );
 
   // Volumes/mount points requested through the binding channel (e.g.
@@ -881,23 +878,11 @@ export const attachTaskBindings = Effect.fn(function* ({
     ).values(),
   ];
 
-  if (policyStatements.length > 0) {
-    yield* iam.putRolePolicy({
-      RoleName: roleName,
-      PolicyName: policyName,
-      PolicyDocument: JSON.stringify({
-        Version: "2012-10-17",
-        Statement: policyStatements,
-      }),
-    });
-  } else {
-    yield* iam
-      .deleteRolePolicy({
-        RoleName: roleName,
-        PolicyName: policyName,
-      })
-      .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
-  }
+  yield* syncRoleBindingPolicy({
+    roleName,
+    policyName: policyName,
+    statements: policyStatements,
+  });
 
   return { env, volumes, mountPoints };
 });

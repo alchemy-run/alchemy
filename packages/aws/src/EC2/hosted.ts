@@ -27,6 +27,7 @@ import { Assets } from "../Assets.ts";
 import { roleHostBundle } from "../AWSBindings.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
+import { syncRoleBindingPolicy } from "../internal/RoleBindingPolicy.ts";
 
 export class EC2HostedInvalidProps extends Data.TaggedError("EC2HostedInvalidProps")<{
   readonly message: string;
@@ -745,16 +746,11 @@ systemctl enable --now ${unitName}.service
       .reduce((acc, value) => ({ ...acc, ...value }), {});
 
     const policyStatements = activeBindings.flatMap(
-      (binding) =>
-        binding?.data?.policyStatements?.map((statement) => ({
-          ...statement,
-          Sid: statement.Sid?.replace(/[^A-Za-z0-9]+/gi, ""),
-        })) ?? [],
+      (binding) => binding?.data?.policyStatements ?? [],
     );
 
     const { partition } = yield* AWSEnvironment.current;
     policyStatements.push({
-      Sid: undefined,
       Effect: "Allow",
       Action: ["s3:GetObject"],
       Resource: [`arn:${partition}:s3:::${yield* Assets.BucketName}/${assetPrefix}/*`],
@@ -766,7 +762,6 @@ systemctl enable --now ${unitName}.service
     ];
     if (ssmArns.length > 0) {
       policyStatements.push({
-        Sid: undefined,
         Effect: "Allow",
         Action: ["ssm:GetParameter"],
         Resource: ssmArns,
@@ -774,21 +769,13 @@ systemctl enable --now ${unitName}.service
     }
     if (secretArns.length > 0) {
       policyStatements.push({
-        Sid: undefined,
         Effect: "Allow",
         Action: ["secretsmanager:GetSecretValue"],
         Resource: secretArns,
       });
     }
 
-    yield* iam.putRolePolicy({
-      RoleName: roleName,
-      PolicyName: policyName,
-      PolicyDocument: JSON.stringify({
-        Version: "2012-10-17",
-        Statement: policyStatements,
-      }),
-    });
+    yield* syncRoleBindingPolicy({ roleName, policyName, statements: policyStatements });
 
     return env;
   });
