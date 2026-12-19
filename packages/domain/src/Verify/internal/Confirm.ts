@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Script from "../../Explore/internal/Script.ts";
+import { timesOf } from "../../Native.ts";
 import { loose, probe, Story } from "../../Story.ts";
 import * as Histories from "./Histories.ts";
 
@@ -109,14 +110,32 @@ export type Sent =
   /** The sequence has a step a real run is not driven to: time passing, a delivery twice. */
   | { readonly _tag: "NotSent"; readonly why: string };
 
-/** One step of a trace: a command a caller sends, or one thing that reacts. */
+/** Each length of time a trace says passes, in milliseconds. */
+const UNIT = {
+  day: 86_400_000,
+  hour: 3_600_000,
+  minute: 60_000,
+  second: 1_000,
+  millisecond: 1,
+} as const;
+
+/** One step of a trace: a command a caller sends, time passing, or one thing that reacts. */
 const stepOf = (
   line: string,
 ):
   | { readonly command: string; readonly input: unknown; readonly as?: unknown }
+  | { readonly passes: number }
   | "reaction"
   | undefined => {
   const text = line.trim();
+  // Time passes, by as much as the engine says: later commands are stamped with it.
+  const passed = /^⏲ (a|\d+(?:\.\d+)?) (day|hour|minute|second|millisecond)s? pass(?:es)?$/.exec(
+    text,
+  );
+  if (passed) {
+    const count = passed[1] === "a" ? 1 : Number(passed[1]);
+    return { passes: count * UNIT[passed[2] as keyof typeof UNIT] };
+  }
   // One thing that reacts, by its name alone: one handled again, or run late, is a way
   // delivery goes wrong that a real run is not driven to.
   if (/^↳ [A-Za-z_]\w*$/.test(text)) return "reaction";
@@ -218,6 +237,11 @@ export const send = (
      * everything that reacts.
      */
     readonly through?: boolean;
+    /**
+     * The times the engine was given, in milliseconds after its clock starts: a sequence
+     * starts at the first. The engine's own times where left out.
+     */
+    readonly times?: ReadonlyArray<number>;
   },
 ): Effect.Effect<Sent> =>
   Effect.suspend(() => {
@@ -296,6 +320,9 @@ export const send = (
                 }
               });
             let at = 0;
+            // The engine starts a sequence at the first of its times, which need not be where
+            // a story's clock starts.
+            probed.advance((options.times?.length ? options.times : timesOf({}))[0]!);
             for (const step of steps) {
               if (step === "reaction") {
                 if (options.through) {
@@ -304,6 +331,8 @@ export const send = (
                     if ((yield* control.idle) && !(yield* control.step)) break;
                   }
                 } else yield* control.step;
+              } else if (step && "passes" in step) {
+                probed.advance(step.passes);
               } else if (step) {
                 const found = given.commands.find((command) => command.name === step.command);
                 if (!found) {

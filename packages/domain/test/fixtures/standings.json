@@ -1,4 +1,20 @@
 {
+  "Abacus.Abaci": {
+    "Abacus.ACountIsNeverNegative": "proved",
+    "Abacus.ACountNeverFalls": "proved",
+    "models reached": 1,
+    "taken for granted": [
+      "no instance of Abacus records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "AbacusSlipping.AbacusSlipping": {
+    "Abacus.ACountIsNeverNegative": "proved",
+    "Abacus.ACountNeverFalls": "proved",
+    "models reached": 1,
+    "taken for granted": [
+      "no instance of Abacus records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
   "Basket.Baskets": {
     "Basket.CountIsNotBelowNothing": "checked: Add is not shown to keep it",
     "Basket.EveryItemIsAbove": "proved",
@@ -50,6 +66,10 @@
   "Club.Park": {
     "AMemberIsOnTheirBench": "broken",
     "models reached": 19
+  },
+  "Counted.Tallies": {
+    "Tally.ATallyIsNeverNegative": "proved",
+    "models reached": 1
   },
   "Courier.Courier": {
     "VatNeverOverdrawn": "checked: OpenVat is not shown to keep it",
@@ -171,7 +191,18 @@
   "Gate.Gates": {
     "NoGateFires": "checked: the proof is not followed through Arm: line 34, `LATE` is something only a search runs",
     "models reached": 4,
-    "not run": ["Gate.model.ts:34: LATE, which is not declared in the model's file"]
+    "not run": [
+      "Gate.model.ts:34: LATE, which the engine did not make: Gate.model.ts:23: DateTime.makeUnsafe, which the engine has no model for"
+    ]
+  },
+  "Guestbook.LaterVisits": {
+    "SignedTheDayItOpened": "reached",
+    "SignedTheNextDay": "reached",
+    "models reached": 14
+  },
+  "Guestbook.Visits": {
+    "SignedTheDayItOpened": "reached",
+    "models reached": 14
   },
   "Hold.Wallets": {
     "Wallet.NeverOverdrawn": "proved",
@@ -794,5 +825,19 @@
     "ThePursesHoldWhatWasPutIn": "broken",
     "Purse.NeverNegative": "checked: Fund is not shown to keep it",
     "models reached": 167
+  },
+  "Spool.Renaming": {
+    "Renamed.NeverUnwound": "broken",
+    "models reached": 6,
+    "taken for granted": [
+      "no instance of Renamed records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Spool.Spacing": {
+    "Spaced.OneTurn": "broken",
+    "models reached": 6,
+    "taken for granted": [
+      "no instance of Spaced records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
   }
 }

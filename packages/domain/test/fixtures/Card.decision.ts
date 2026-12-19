@@ -28,6 +28,52 @@ export class WritingCard extends Domain.Decision(WriteCard, {
   decide: ({ card }, cmd) => [card.record(CardWritten.make({ by: cmd.by }))],
 }) {}
 
+/** Writes a card again under the author it has, and leaves a card nobody wrote alone. It is right. */
+export class RewritingCard extends Domain.Decision(WriteCard, {
+  reads: { card: Card },
+  keyOf: (cmd) => ({ card: `${cmd.boardId}/${cmd.cardId}` }),
+  decide: ({ card }) =>
+    card.state.by === "" ? [] : [card.record(CardWritten.make({ by: card.state.by }))],
+}) {}
+
+/** Reads two cards by ids it builds from the command, and writes over the second. */
+export class WritingSecondCard extends Domain.Decision(WriteCard, {
+  reads: { spare: Card, card: Card },
+  keyOf: (cmd) => ({
+    spare: `spare/${cmd.boardId}/${cmd.cardId}`,
+    card: `${cmd.boardId}/${cmd.cardId}`,
+  }),
+  decide: ({ card }, cmd) => [card.record(CardWritten.make({ by: cmd.by }))],
+}) {}
+
+/** Cards written by a decision that keeps their author. */
+export class Rewrites extends Domain.Model("Rewrites", {
+  aggregates: [Card],
+  decisions: [RewritingCard],
+}) {}
+
+export class RewritesApi extends Domain.Api("RewritesApi", {
+  model: Rewrites,
+  commands: ["WriteCard"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
+
+/** Cards written by a decision that reads two of them. */
+export class Spares extends Domain.Model("Spares", {
+  aggregates: [Card],
+  decisions: [WritingSecondCard],
+}) {}
+
+export class SparesApi extends Domain.Api("SparesApi", {
+  model: Spares,
+  commands: ["WriteCard"],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
+
 const Small = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10 }));
 
 export class Counted extends Domain.Event("Counted", { after: Small }) {}

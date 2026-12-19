@@ -49,7 +49,7 @@ enum S {
     Effect(Arc<Function>, Scope, Vec<S>),
     /// `optic.modify(change)`, where `change` was written where it is used: called with a
     /// value, it changes the part the optic leads to.
-    Modify(Vec<Focus>, Box<S>),
+    Modify(Vec<Step>, Box<S>),
     /// A list only part of which is known: the model's instances, or what one recorded.
     List(Arc<SList>),
     /// Something a reaction does, not yet done, and a step given to `pipe`.
@@ -1196,6 +1196,55 @@ impl<'m> Run<'m> {
                             let given = args.into_iter().next().ok_or_else(gave_up)?;
                             self.member(&given, self.program.names.met("execute"))
                         }
+                        // `Option.some(value)`, of a value that is a name for one.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Option"
+                                && self.program.names.text(*member) == "some" =>
+                        {
+                            let value = args.into_iter().next().ok_or_else(gave_up)?;
+                            Ok(S::Obj(Arc::new(SObj {
+                                class: None,
+                                fields: vec![
+                                    (self.program.tag, S::Val(Value::str("Some"))),
+                                    (self.program.names.met("value"), value),
+                                ],
+                            })))
+                        }
+                        // `Option.isSome(option)` and `Option.isNone(option)`: by its tag.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Option"
+                                && matches!(self.program.names.text(*member), "isSome" | "isNone") =>
+                        {
+                            let tag = match self.program.names.text(*member) {
+                                "isSome" => "Some",
+                                _ => "None",
+                            };
+                            let given = args.into_iter().next().ok_or_else(gave_up)?;
+                            self.tagged(&given, &[Arc::from(tag)])
+                        }
+                        // `Option.getOrElse(option, orElse)`: what it holds, or what the other gives.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Option"
+                                && self.program.names.text(*member) == "getOrElse"
+                                && args.len() == 2 =>
+                        {
+                            let mut args = args.into_iter();
+                            let (Some(given), Some(other)) = (args.next(), args.next()) else {
+                                return Err(gave_up());
+                            };
+                            if !matches!(given, S::Obj(_) | S::Val(Value::Obj(_))) {
+                                return Err(gave_up());
+                            }
+                            match self.member(&given, self.program.tag)? {
+                                S::Val(Value::Str(tag)) if &*tag == "Some" => {
+                                    self.member(&given, self.program.names.met("value"))
+                                }
+                                S::Val(Value::Str(tag)) if &*tag == "None" => {
+                                    self.call(&other, Vec::new(), line)
+                                }
+                                _ => Err(gave_up()),
+                            }
+                        }
                         // `Option.getOrUndefined(read)`: what was read, where anything was.
                         Lib::Member(module, member)
                             if self.program.names.text(*module) == "Option"
@@ -1342,7 +1391,9 @@ impl<'m> Run<'m> {
                                 _ => SOp::CatchAll(first),
                             })))
                         }
-                        Lib::Method(Value::Lib(of), name) if self.program.names.text(*name) == "make" => {
+                        Lib::Method(Value::Lib(of), name)
+                            if self.program.names.text(*name) == "make" && matches!(&**of, Lib::Class(_)) =>
+                        {
                             match &**of {
                                 Lib::Class(class) => self.construct(*class, args.into_iter().next()),
                                 _ => Err(gave_up()),
@@ -1394,7 +1445,7 @@ impl<'m> Run<'m> {
                             }
                         }
                         // `optic.modify(change)(whole)`: the part the optic leads to, changed.
-                        Lib::Modify(path, change) => {
+                        Lib::Modify(path, change, false) => {
                             let whole = args.into_iter().next().unwrap_or(S::Val(Value::Undef));
                             let change = S::Val(change.clone());
                             self.focus(path, &whole, &mut |run, part| run.call(&change, vec![part], line))
@@ -1418,6 +1469,86 @@ impl<'m> Run<'m> {
                             S::Val(Value::Num(*slot as f64)),
                             args.into_iter().next().unwrap_or(S::Val(Value::Undef)),
                         ]))),
+                        // `union.match(value, cases)` and `union.matchOrElse(value, cases, other)`.
+                        Lib::Method(Value::Lib(of), name)
+                            if matches!(&**of, Lib::Schema(described) if !described.cases.is_empty())
+                                && matches!(
+                                    (self.program.names.text(*name), args.len()),
+                                    ("match", 2) | ("matchOrElse", 3)
+                                ) =>
+                        {
+                            let mut args = args.into_iter();
+                            let (Some(value), Some(cases)) = (args.next(), args.next()) else {
+                                return Err(gave_up());
+                            };
+                            self.matched(value, &cases, args.next(), line)
+                        }
+                        // `union.match(cases)(value)`, with the cases known whole.
+                        Lib::Match(cases, other) => {
+                            let value = args.into_iter().next().ok_or_else(gave_up)?;
+                            self.matched(value, &S::Val(cases.clone()), other.clone().map(S::Val), line)
+                        }
+                        // `schema.make(fields)`: the fields its schema declares, in that order,
+                        // with the tag the schema gives.
+                        Lib::Method(Value::Lib(of), name)
+                            if matches!(&**of, Lib::Schema(_))
+                                && matches!(self.program.names.text(*name), "make" | "makeUnsafe") =>
+                        {
+                            let Lib::Schema(described) = &**of else {
+                                return Err(gave_up());
+                            };
+                            let (Type::Struct { fields, .. }, Some(S::Obj(given))) =
+                                (&described.ty, args.into_iter().next())
+                            else {
+                                return Err(gave_up());
+                            };
+                            let mut made = Vec::with_capacity(fields.len());
+                            for name in fields.keys() {
+                                let key = self.program.names.met(name);
+                                match (given.get(key), &described.tag) {
+                                    (Some(held), _) => made.push((key, held.clone())),
+                                    (None, Some(tag)) if key == self.program.tag => {
+                                        made.push((key, S::Val(Value::Str(tag.clone()))));
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            Ok(S::Obj(Arc::new(SObj {
+                                class: None,
+                                fields: made,
+                            })))
+                        }
+                        // `union.guards.Case(value)`: whether the value is what the case says.
+                        Lib::Is(described) => {
+                            let value = args.into_iter().next().ok_or_else(gave_up)?;
+                            // Asked exactly: a whole number is held to its bounds here, however
+                            // loosely a state is held to its schema.
+                            let lax = std::mem::replace(&mut self.lax, false);
+                            let fits = self.fits(&value, &described.ty);
+                            self.lax = lax;
+                            Ok(match fits? {
+                                None => S::Val(Value::Bool(false)),
+                                Some(goals) if goals.is_empty() => S::Val(Value::Bool(true)),
+                                Some(goals) => S::Bool(format!("(and {})", goals.join(" "))),
+                            })
+                        }
+                        // `union.isAnyOf(tags)(value)` and `Predicate.isTagged(tag)(value)`.
+                        Lib::Tagged(tags, _) => {
+                            let value = args.into_iter().next().ok_or_else(gave_up)?;
+                            self.tagged(&value, tags)
+                        }
+                        // `Predicate.isTagged(value, tag)`.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Predicate"
+                                && self.program.names.text(*member) == "isTagged" =>
+                        {
+                            match args.as_slice() {
+                                [value, S::Val(Value::Str(tag))] => {
+                                    self.tagged(value, std::slice::from_ref(tag))
+                                }
+                                _ => Err(gave_up()),
+                            }
+                        }
                         _ => Err(gave_up()),
                     },
                     _ => Err(gave_up()),
@@ -1425,6 +1556,44 @@ impl<'m> Run<'m> {
             }
             _ => Err(gave_up()),
         }
+    }
+
+    /// Whether something made carries one of these tags.
+    fn tagged(&self, value: &S, tags: &[Arc<str>]) -> P<S> {
+        if !matches!(value, S::Obj(_) | S::Val(Value::Obj(_))) {
+            return Err(gave_up());
+        }
+        Ok(match self.member(value, self.program.tag)? {
+            S::Val(Value::Str(held)) => S::Val(Value::Bool(tags.contains(&held))),
+            S::Str(term) => match tags {
+                [] => S::Val(Value::Bool(false)),
+                tags => S::Bool(format!(
+                    "(or false {})",
+                    tags.iter()
+                        .map(|tag| format!("(= {term} {})", text(tag)))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )),
+            },
+            S::Val(_) => S::Val(Value::Bool(false)),
+            _ => return Err(gave_up()),
+        })
+    }
+
+    /// The case of a tagged union a value's tag names, called with the value: the other
+    /// where no case is written for it.
+    fn matched(&mut self, value: S, cases: &S, other: Option<S>, line: u32) -> P<S> {
+        if !matches!(value, S::Obj(_) | S::Val(Value::Obj(_))) {
+            return Err(gave_up());
+        }
+        let S::Val(Value::Str(tag)) = self.member(&value, self.program.tag)? else {
+            return Err(gave_up());
+        };
+        let case = match self.member(cases, self.program.names.met(&tag))? {
+            S::Val(Value::Undef | Value::Null) => other.ok_or_else(gave_up)?,
+            case => case,
+        };
+        self.call(&case, vec![value], line)
     }
 
     /// Run an effect: what `yield*` gives. A rejection yielded, or an effect that fails,
@@ -8112,10 +8281,30 @@ fn shape<'a>(program: &Program, ty: &'a Type, state: &S) -> Option<&'a indexmap:
     }
 }
 
+/// One step into a value a proof follows: its variant by tag, or a field.
+enum Focus {
+    Tag(Arc<str>),
+    Key(Sym),
+}
+
 impl Run<'_> {
     /// Change the part of a value an optic leads to. A value the optic does not lead into is
     /// left as it is: one of another kind, or without the field.
-    fn focus(&mut self, path: &[Focus], whole: &S, change: &mut dyn FnMut(&mut Self, S) -> P<S>) -> P<S> {
+    fn focus(&mut self, path: &[Step], whole: &S, change: &mut dyn FnMut(&mut Self, S) -> P<S>) -> P<S> {
+        // The fields on the way in and the kinds by tag are followed: any other step of an
+        // optic is only run.
+        let mut flat = Vec::with_capacity(path.len());
+        for step in path {
+            match step {
+                Step::Path(keys) => flat.extend(keys.iter().map(|key| Focus::Key(*key))),
+                Step::Tag(tag) => flat.push(Focus::Tag(tag.clone())),
+                _ => return Err(gave_up()),
+            }
+        }
+        self.focused(&flat, whole, change)
+    }
+
+    fn focused(&mut self, path: &[Focus], whole: &S, change: &mut dyn FnMut(&mut Self, S) -> P<S>) -> P<S> {
         let Some((step, rest)) = path.split_first() else {
             return change(self, whole.clone());
         };
@@ -8124,7 +8313,7 @@ impl Run<'_> {
         };
         match step {
             Focus::Tag(tag) => match self.member(whole, self.program.tag)? {
-                S::Val(Value::Str(own)) if own == *tag => self.focus(rest, whole, change),
+                S::Val(Value::Str(own)) if own == *tag => self.focused(rest, whole, change),
                 S::Val(_) => Ok(whole.clone()),
                 // Which kind it is, is the solver's to say: that is not followed.
                 _ => Err(gave_up()),
@@ -8133,12 +8322,16 @@ impl Run<'_> {
                 let Some((_, part)) = fields.iter().find(|(name, _)| name == key) else {
                     return Ok(whole.clone());
                 };
-                let changed = self.focus(rest, part, change)?;
                 let class = match whole {
                     S::Obj(obj) => obj.class,
                     S::Val(Value::Obj(obj)) => obj.class,
                     _ => None,
                 };
+                // A write into an instance of a class throws when it runs.
+                if class.is_some() {
+                    return Err(gave_up());
+                }
+                let changed = self.focused(rest, part, change)?;
                 Ok(S::Obj(Arc::new(SObj {
                     class,
                     fields: fields
