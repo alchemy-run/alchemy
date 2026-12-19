@@ -208,6 +208,27 @@ pub enum Lib {
     Slot(u32),
     /// What `DurableDeferred.make(name)` gives: something a saga waits for, by name.
     Deferred(Arc<str>),
+    /// A schema the code declares, as far as it is read.
+    Schema(Arc<Described>),
+    /// A tagged union's `guards.Case`: whether a value is what the case's schema says.
+    Is(Arc<Described>),
+    /// Whether a value carries one of these tags: `union.isAnyOf(tags)` and
+    /// `Predicate.isTagged(tag)`. The first reads the tag of whatever it is given, and so
+    /// throws on nothing: the second says no.
+    Tagged(Vec<Arc<str>>, bool),
+    /// `union.match(cases)` and `union.matchOrElse(cases, orElse)`: called with a value,
+    /// the case its tag names, or the other.
+    Match(Value, Option<Value>),
+}
+
+/// What the code says a schema is. A part that is not read is `Type::Any`: whether a value
+/// is one is then not said.
+pub struct Described {
+    pub ty: crate::model::Type,
+    /// The tag its `make` adds: `Schema.TaggedStruct(tag, fields)`.
+    pub tag: Option<Arc<str>>,
+    /// The cases of a `Schema.TaggedUnion`, each by its tag, in the order they are written.
+    pub cases: Vec<(Arc<str>, Arc<Described>)>,
 }
 
 pub enum Effect {

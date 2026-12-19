@@ -1196,6 +1196,55 @@ impl<'m> Run<'m> {
                             let given = args.into_iter().next().ok_or_else(gave_up)?;
                             self.member(&given, self.program.names.met("execute"))
                         }
+                        // `Option.some(value)`, of a value that is a name for one.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Option"
+                                && self.program.names.text(*member) == "some" =>
+                        {
+                            let value = args.into_iter().next().ok_or_else(gave_up)?;
+                            Ok(S::Obj(Arc::new(SObj {
+                                class: None,
+                                fields: vec![
+                                    (self.program.tag, S::Val(Value::str("Some"))),
+                                    (self.program.names.met("value"), value),
+                                ],
+                            })))
+                        }
+                        // `Option.isSome(option)` and `Option.isNone(option)`: by its tag.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Option"
+                                && matches!(self.program.names.text(*member), "isSome" | "isNone") =>
+                        {
+                            let tag = match self.program.names.text(*member) {
+                                "isSome" => "Some",
+                                _ => "None",
+                            };
+                            let given = args.into_iter().next().ok_or_else(gave_up)?;
+                            self.tagged(&given, &[Arc::from(tag)])
+                        }
+                        // `Option.getOrElse(option, orElse)`: what it holds, or what the other gives.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Option"
+                                && self.program.names.text(*member) == "getOrElse"
+                                && args.len() == 2 =>
+                        {
+                            let mut args = args.into_iter();
+                            let (Some(given), Some(other)) = (args.next(), args.next()) else {
+                                return Err(gave_up());
+                            };
+                            if !matches!(given, S::Obj(_) | S::Val(Value::Obj(_))) {
+                                return Err(gave_up());
+                            }
+                            match self.member(&given, self.program.tag)? {
+                                S::Val(Value::Str(tag)) if &*tag == "Some" => {
+                                    self.member(&given, self.program.names.met("value"))
+                                }
+                                S::Val(Value::Str(tag)) if &*tag == "None" => {
+                                    self.call(&other, Vec::new(), line)
+                                }
+                                _ => Err(gave_up()),
+                            }
+                        }
                         // `Option.getOrUndefined(read)`: what was read, where anything was.
                         Lib::Member(module, member)
                             if self.program.names.text(*module) == "Option"
@@ -1342,7 +1391,9 @@ impl<'m> Run<'m> {
                                 _ => SOp::CatchAll(first),
                             })))
                         }
-                        Lib::Method(Value::Lib(of), name) if self.program.names.text(*name) == "make" => {
+                        Lib::Method(Value::Lib(of), name)
+                            if self.program.names.text(*name) == "make" && matches!(&**of, Lib::Class(_)) =>
+                        {
                             match &**of {
                                 Lib::Class(class) => self.construct(*class, args.into_iter().next()),
                                 _ => Err(gave_up()),
@@ -1418,6 +1469,86 @@ impl<'m> Run<'m> {
                             S::Val(Value::Num(*slot as f64)),
                             args.into_iter().next().unwrap_or(S::Val(Value::Undef)),
                         ]))),
+                        // `union.match(value, cases)` and `union.matchOrElse(value, cases, other)`.
+                        Lib::Method(Value::Lib(of), name)
+                            if matches!(&**of, Lib::Schema(described) if !described.cases.is_empty())
+                                && matches!(
+                                    (self.program.names.text(*name), args.len()),
+                                    ("match", 2) | ("matchOrElse", 3)
+                                ) =>
+                        {
+                            let mut args = args.into_iter();
+                            let (Some(value), Some(cases)) = (args.next(), args.next()) else {
+                                return Err(gave_up());
+                            };
+                            self.matched(value, &cases, args.next(), line)
+                        }
+                        // `union.match(cases)(value)`, with the cases known whole.
+                        Lib::Match(cases, other) => {
+                            let value = args.into_iter().next().ok_or_else(gave_up)?;
+                            self.matched(value, &S::Val(cases.clone()), other.clone().map(S::Val), line)
+                        }
+                        // `schema.make(fields)`: the fields its schema declares, in that order,
+                        // with the tag the schema gives.
+                        Lib::Method(Value::Lib(of), name)
+                            if matches!(&**of, Lib::Schema(_))
+                                && matches!(self.program.names.text(*name), "make" | "makeUnsafe") =>
+                        {
+                            let Lib::Schema(described) = &**of else {
+                                return Err(gave_up());
+                            };
+                            let (Type::Struct { fields, .. }, Some(S::Obj(given))) =
+                                (&described.ty, args.into_iter().next())
+                            else {
+                                return Err(gave_up());
+                            };
+                            let mut made = Vec::with_capacity(fields.len());
+                            for name in fields.keys() {
+                                let key = self.program.names.met(name);
+                                match (given.get(key), &described.tag) {
+                                    (Some(held), _) => made.push((key, held.clone())),
+                                    (None, Some(tag)) if key == self.program.tag => {
+                                        made.push((key, S::Val(Value::Str(tag.clone()))));
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            Ok(S::Obj(Arc::new(SObj {
+                                class: None,
+                                fields: made,
+                            })))
+                        }
+                        // `union.guards.Case(value)`: whether the value is what the case says.
+                        Lib::Is(described) => {
+                            let value = args.into_iter().next().ok_or_else(gave_up)?;
+                            // Asked exactly: a whole number is held to its bounds here, however
+                            // loosely a state is held to its schema.
+                            let lax = std::mem::replace(&mut self.lax, false);
+                            let fits = self.fits(&value, &described.ty);
+                            self.lax = lax;
+                            Ok(match fits? {
+                                None => S::Val(Value::Bool(false)),
+                                Some(goals) if goals.is_empty() => S::Val(Value::Bool(true)),
+                                Some(goals) => S::Bool(format!("(and {})", goals.join(" "))),
+                            })
+                        }
+                        // `union.isAnyOf(tags)(value)` and `Predicate.isTagged(tag)(value)`.
+                        Lib::Tagged(tags, _) => {
+                            let value = args.into_iter().next().ok_or_else(gave_up)?;
+                            self.tagged(&value, tags)
+                        }
+                        // `Predicate.isTagged(value, tag)`.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Predicate"
+                                && self.program.names.text(*member) == "isTagged" =>
+                        {
+                            match args.as_slice() {
+                                [value, S::Val(Value::Str(tag))] => {
+                                    self.tagged(value, std::slice::from_ref(tag))
+                                }
+                                _ => Err(gave_up()),
+                            }
+                        }
                         _ => Err(gave_up()),
                     },
                     _ => Err(gave_up()),
@@ -1425,6 +1556,44 @@ impl<'m> Run<'m> {
             }
             _ => Err(gave_up()),
         }
+    }
+
+    /// Whether something made carries one of these tags.
+    fn tagged(&self, value: &S, tags: &[Arc<str>]) -> P<S> {
+        if !matches!(value, S::Obj(_) | S::Val(Value::Obj(_))) {
+            return Err(gave_up());
+        }
+        Ok(match self.member(value, self.program.tag)? {
+            S::Val(Value::Str(held)) => S::Val(Value::Bool(tags.contains(&held))),
+            S::Str(term) => match tags {
+                [] => S::Val(Value::Bool(false)),
+                tags => S::Bool(format!(
+                    "(or false {})",
+                    tags.iter()
+                        .map(|tag| format!("(= {term} {})", text(tag)))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )),
+            },
+            S::Val(_) => S::Val(Value::Bool(false)),
+            _ => return Err(gave_up()),
+        })
+    }
+
+    /// The case of a tagged union a value's tag names, called with the value: the other
+    /// where no case is written for it.
+    fn matched(&mut self, value: S, cases: &S, other: Option<S>, line: u32) -> P<S> {
+        if !matches!(value, S::Obj(_) | S::Val(Value::Obj(_))) {
+            return Err(gave_up());
+        }
+        let S::Val(Value::Str(tag)) = self.member(&value, self.program.tag)? else {
+            return Err(gave_up());
+        };
+        let case = match self.member(cases, self.program.names.met(&tag))? {
+            S::Val(Value::Undef | Value::Null) => other.ok_or_else(gave_up)?,
+            case => case,
+        };
+        self.call(&case, vec![value], line)
     }
 
     /// Run an effect: what `yield*` gives. A rejection yielded, or an effect that fails,
