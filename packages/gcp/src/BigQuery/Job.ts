@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -308,21 +309,7 @@ const toJobBody = (
   },
 });
 
-const stable = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(stable);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, nested]) => nested !== undefined)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, nested]) => [key, stable(nested)]),
-    );
-  }
-  return value;
-};
-
-const jsonEqual = (left: unknown, right: unknown) =>
-  JSON.stringify(stable(left ?? null)) === JSON.stringify(stable(right ?? null));
+const jsonEqual = (left: unknown, right: unknown) => stableJson(left) === stableJson(right);
 
 const pickDefined = (news: Record<string, unknown>, observed: Record<string, unknown>) => {
   const next: Record<string, unknown> = {};

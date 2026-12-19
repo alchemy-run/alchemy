@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
@@ -18,7 +19,6 @@ import {
   defaultWorkflowJobs,
   defaultWorkflowPlacement,
   emptyOnMissing,
-  fingerprint,
   hasAlchemyLabelMap,
   locationParent,
   normalizeLocation,
@@ -241,10 +241,10 @@ const listLocation = (project: string, location: string) =>
   );
 
 const templateChanged = (current: dataproc.WorkflowTemplate, desired: dataproc.WorkflowTemplate) =>
-  fingerprint(current.jobs) !== fingerprint(desired.jobs) ||
-  fingerprint(current.placement) !== fingerprint(desired.placement) ||
+  stablePrunedJson(current.jobs) !== stablePrunedJson(desired.jobs) ||
+  stablePrunedJson(current.placement) !== stablePrunedJson(desired.placement) ||
   (current.dagTimeout ?? "") !== (desired.dagTimeout ?? "") ||
-  fingerprint(current.parameters) !== fingerprint(desired.parameters) ||
+  stablePrunedJson(current.parameters) !== stablePrunedJson(desired.parameters) ||
   (current.encryptionConfig?.kmsKey ?? "") !== (desired.encryptionConfig?.kmsKey ?? "");
 
 export const WorkflowTemplateProvider = () =>

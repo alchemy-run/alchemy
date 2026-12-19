@@ -43,7 +43,7 @@ import {
 import type { SessionEntry, SessionItem, SessionStatus } from "../Session.ts";
 import { ThreadStateStore, threadStateStoreOf } from "../ThreadState.ts";
 import { ToolCall, type ToolTagClass } from "../Tool.ts";
-import { runtimeSessionSandbox } from "./Sandboxes.ts";
+import { runtimeSessionSandbox } from "./internal/RuntimeSession.ts";
 import { HarnessStorage } from "./Storage.ts";
 
 /** The name this harness's own tools are provided under. */

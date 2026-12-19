@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import { Board, BoardApi } from "./fixtures/Board.model.ts";
 import { Booking, BookingApi } from "./fixtures/Booking.model.ts";
 import { Booth, BoothApi } from "./fixtures/Booth.model.ts";
+import { Rewrites, RewritesApi, Spares, SparesApi } from "./fixtures/Card.decision.ts";
 import {
   Careless,
   CarelessApi,
@@ -826,6 +827,53 @@ it.effect(
         scope,
       });
       expect(standings(one)["Card.ACardKeepsItsAuthor"]).toBe("checked");
+    }),
+  60_000,
+);
+
+// https://github.com/alchemy-run/alchemy/issues/3858: an id `keyOf` builds from two fields of
+// the command. The engine has to read the card the real `keyOf` names, not one id for all.
+
+const cards = new URL("./fixtures/Card.decision.ts", import.meta.url);
+
+it.effect(
+  "a decision that keys a card by two fields of the command is proved where it keeps the rule",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Rewrites, {
+        exact: true,
+        source: cards,
+        apis: [RewritesApi],
+        depth: 2,
+        scope,
+      });
+      expect(report.unread ?? []).toEqual([]);
+      expect(standings(report)).toEqual({ "Card.ACardKeepsItsAuthor": "proved" });
+    }),
+  60_000,
+);
+
+it.effect(
+  "a decision that reads two cards by ids it builds breaks the rule on the one it writes",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Spares, {
+        exact: true,
+        source: cards,
+        apis: [SparesApi],
+        depth: 2,
+        scope,
+      });
+      expect(report.unread ?? []).toEqual([]);
+      const rule = report.rules.find((one) => one.name === "Card.ACardKeepsItsAuthor")!;
+      expect(rule.standing).toBe("broken");
+      // Both commands name the same board and card, so both land on the one card the real
+      // `keyOf` builds: written by one author, then written over by another.
+      const sent = rule.trace!.map((step) => JSON.parse(step.slice(step.indexOf("{"))));
+      expect(sent).toEqual([
+        { _tag: "WriteCard", boardId: "a", cardId: "a", by: "a" },
+        { _tag: "WriteCard", boardId: "a", cardId: "a", by: "b" },
+      ]);
     }),
   60_000,
 );

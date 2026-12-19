@@ -192,9 +192,15 @@ pub enum Lib {
     /// A method of a value, not yet called: `list.map`.
     Method(Value, Sym),
     /// An optic: the way into a part of a value.
-    Optic(Vec<Focus>),
-    /// `optic.modify(change)`: called with a value, it changes the part.
-    Modify(Vec<Focus>, Value),
+    Optic(Vec<Step>),
+    /// `optic.modify(change)`: called with a value, it changes the part. With `true`,
+    /// `optic.modifyAll(change)`: it changes each thing in the part.
+    Modify(Vec<Step>, Value, bool),
+    /// An issue of `effect/SchemaIssue` the code made: why an optic leads nowhere.
+    Issue,
+    /// A function of a module written without the value it works on: `Optic.get(optic)`.
+    /// Called with the value, it is the function called with the value first.
+    Partial(Sym, Sym, Vec<Value>),
     /// What `yield* System` gives: each of its operations is called on it.
     System(Sym),
     /// `runs.get(target)`: one run of a saga, which can be signalled.
@@ -208,6 +214,27 @@ pub enum Lib {
     Slot(u32),
     /// What `DurableDeferred.make(name)` gives: something a saga waits for, by name.
     Deferred(Arc<str>),
+    /// A schema the code declares, as far as it is read.
+    Schema(Arc<Described>),
+    /// A tagged union's `guards.Case`: whether a value is what the case's schema says.
+    Is(Arc<Described>),
+    /// Whether a value carries one of these tags: `union.isAnyOf(tags)` and
+    /// `Predicate.isTagged(tag)`. The first reads the tag of whatever it is given, and so
+    /// throws on nothing: the second says no.
+    Tagged(Vec<Arc<str>>, bool),
+    /// `union.match(cases)` and `union.matchOrElse(cases, orElse)`: called with a value,
+    /// the case its tag names, or the other.
+    Match(Value, Option<Value>),
+}
+
+/// What the code says a schema is. A part that is not read is `Type::Any`: whether a value
+/// is one is then not said.
+pub struct Described {
+    pub ty: crate::model::Type,
+    /// The tag its `make` adds: `Schema.TaggedStruct(tag, fields)`.
+    pub tag: Option<Arc<str>>,
+    /// The cases of a `Schema.TaggedUnion`, each by its tag, in the order they are written.
+    pub cases: Vec<(Arc<str>, Arc<Described>)>,
 }
 
 pub enum Effect {
@@ -274,17 +301,56 @@ pub enum Effect {
     },
 }
 
-/// One step into a value: its variant by tag, or a field.
+/// What an optic can do: an Iso reads and writes without fail and needs nothing of what was
+/// there, a Lens reads without fail, a Prism writes with nothing of what was there, and an
+/// Optional does neither.
+#[derive(Clone, Copy, PartialEq)]
+pub enum OpticKind {
+    Iso,
+    Lens,
+    Prism,
+    Optional,
+}
+
+/// One step of an optic, as `effect/Optic` composes them.
 #[derive(Clone)]
-pub enum Focus {
+pub enum Step {
+    /// `.key(a).key(b)`: the fields on the way in, one after another.
+    Path(Vec<Sym>),
+    /// `.optionalKey(key)`: a field that may not be there, taken away when given nothing.
+    OptionalKey(Sym),
+    /// `.at(key)`: a field, where the value has it.
+    At(Sym),
+    /// `.tag(tag)`: the value, where it carries the tag.
     Tag(Arc<str>),
-    Key(Sym),
+    /// `.pick(keys)` and `.omit(keys)`: a plain record of some of the fields.
+    Pick(Vec<Sym>),
+    Omit(Vec<Sym>),
+    /// `.check(...checks)`, `.refine(guard)` and `Optic.fromChecks`: the value, where every
+    /// check passes. A check is a function, or a check of `Schema` the engine reads.
+    Checks(Vec<Value>),
+    /// `Optic.some()`, `Optic.none()`, `Optic.success()` and `Optic.failure()`.
+    Some,
+    None,
+    Success,
+    Failure,
+    /// `Optic.entries()`: a record as its pairs.
+    Entries,
+    /// `Optic.makeIso`, `makeLens`, `makePrism` and `makeOptional`: the two functions given.
+    Made(OpticKind, Value, Value),
+    /// `outer.forEach(inner)`: each thing in the list `outer` leads to, where `inner` leads
+    /// into it.
+    Each(Arc<Vec<Step>>, Arc<Vec<Step>>),
+    /// `Schema.toIso(Class)`: an instance as its fields.
+    Class(Sym),
 }
 
 pub enum Op {
     /// A request context given to the effect: `Effect.provideService(CurrentActor, actor)`.
     Provide(Sym, Value),
     Map(Value),
+    /// `Effect.mapError(f)`: what the effect failed with, made into something else.
+    MapError(Value),
     FlatMap(Value),
     AsVoid,
     /// `Saga.withCompensation(undo)`: what undoes the step if the saga fails after it.

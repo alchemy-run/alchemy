@@ -87,6 +87,22 @@ const placeGiven = (a) => { const l = [a]; l[0] = 2; return l[0]; };
 let outer = 1;
 const outerGiven = () => { outer = 2; return outer; };
 const spreading = (a, b, c) => a + b * 10 + (c ?? 0) * 100;
+class Bare extends Schema.Class<Bare>("Bare")({ a: Schema.Number }) {}
+class Chip extends Schema.TaggedClass<Chip>()("Chip", { worth: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)), color: Schema.String }) {}
+const at = Optic.id();
+const worth = at.key("chip").compose(Schema.toIso(Chip)).key("worth");
+const big = at.key("list").forEach((n) => n.check(Schema.isGreaterThan(1)));
+const firstOf = Optic.makeOptional(
+  (list) => (list.length > 0 ? Result.succeed(list[0]) : Result.fail(new SchemaIssue.MissingKey(undefined))),
+  (item, list) => (list.length > 0 ? Result.succeed([item, ...list.slice(1)]) : Result.fail(new SchemaIssue.MissingKey(undefined))),
+);
+const even = Optic.makePrism((n) => (n % 2 === 0 ? Result.succeed(n) : Result.fail(new SchemaIssue.MissingKey(undefined))), (n) => n);
+const boxed = Optic.makeIso((box) => box.v, (v) => ({ v }));
+const head = Optic.makeLens((list) => list[0] ?? 0, (item, list) => (list.length > 0 ? [item, ...list.slice(1)] : list));
+const rec = (o) => Object.entries(o).reduce((out, [key, held], at) => out + (at > 0 ? "," : "") + key + ":" + held, "");
+const Shape = Schema.TaggedUnion({ Dot: {}, Box: { side: Schema.Int.check(Schema.isGreaterThan(0)) } });
+const Named = Schema.TaggedUnion({ Tag: { name: Schema.String.check(Schema.isMinLength(2)) } });
+const Pin = Schema.TaggedStruct("Pin", { at: Schema.Number, note: Schema.optional(Schema.String) });
 `;
 
 export const cases: ReadonlyArray<Case> = [
@@ -499,6 +515,119 @@ export const cases: ReadonlyArray<Case> = [
   {
     rows: ["library:Result.succeed", "library:Result.isSuccess"],
     js: "Result.isSuccess(Result.succeed(s.one)) && !Result.isSuccess(Result.fail(s.one))",
+  },
+  {
+    rows: ["library:Array.contains"],
+    js: "Array.contains(s.list, 3) && !Array.contains(s.list, 9) && Array.contains([{ a: [1], b: 2 }], { b: 2, a: [1] }) && Array.contains([0 / 0], 0 / 0) && Array.contains([0], -0) && !Array.contains([s.pair], { a: 2 })",
+  },
+  {
+    rows: ["library:Array.append"],
+    js: "Array.append(s.list, 4).length === 4 && Array.append(s.list, 4)[3] === 4 && s.list.length === 3",
+  },
+  {
+    rows: ["library:Array.takeRight"],
+    js: "`${Array.takeRight(s.list, 2)}` === '1,2' && Array.takeRight(s.list, 9).length === 3 && Array.takeRight(s.list, -1).length === 0 && `${Array.takeRight(s.list, 1.9)}` === '2' && Array.takeRight(s.list, 0 / 0).length === 0",
+  },
+  {
+    // Under a name of the file's own, the module is the same one.
+    rows: ["library:Array.dedupe"],
+    js: "`${Array.dedupe([1, 1, 2, 1])}` === '1,2' && Arr.dedupe([{ a: 1, b: 2 }, { b: 2, a: 1 }]).length === 1 && Arr.dedupe(s.none).length === 0 && Arr.dedupe([0 / 0, 0 / 0]).length === 1 && Arr.dedupe([0, -0]).length === 1",
+  },
+  {
+    rows: ["library:Predicate.isTagged"],
+    js: "Predicate.isTagged({ _tag: 'a' }, 'a') && !Predicate.isTagged('a')({ _tag: 'b' }) && Predicate.isTagged('a')({ _tag: 'a' }) && !Predicate.isTagged(s.nothing, 'a') && !Predicate.isTagged('a')(s.one)",
+  },
+  // Optics: each line is what the real library gives.
+  {
+    rows: ["library:Optic.id", "library:Optic.get", "library:Optic.replace"],
+    js: "at.key('pair').key('a').get(s) === 2 && Optic.get(s, at.key('one')) === 1 && Optic.get(at.key('one'))(s) === 1 && rec(at.key('pair').key('a').replace(9, s).pair) === 'b:1,a:9' && rec(Optic.replace(s.pair, at.key('z'), 5)) === 'b:1,a:2,z:5' && rec(Optic.replace(at.key('a'), 7)(s.pair)) === 'b:1,a:7' && s.pair.a === 2",
+  },
+  {
+    rows: ["library:Optic.modify"],
+    js: "at.key('one').modify(inc)(s).one === 2 && Optic.modify(s, at.key('pair').key('b'), inc).pair.b === 2 && Optic.modify(at.key('one'), inc)(s).one === 2 && `${at.key(1).modify(inc)(s.list)}` === '3,2,2'",
+  },
+  {
+    // A kind by its tag: a write to another kind changes nothing.
+    rows: ["library:Optic.getResult", "library:Optic.replaceResult"],
+    js: "Result.isSuccess(at.tag('A').getResult({ _tag: 'A' })) && Result.isFailure(Optic.getResult({ _tag: 'B' }, at.tag('A'))) && rec(at.tag('A').key('n').replace(2, { _tag: 'B' })) === '_tag:B' && rec(at.tag('A').key('n').modify(inc)({ _tag: 'A', n: 1 })) === '_tag:A,n:2' && rec(at.tag('A').replace({ _tag: 'A', n: 2 }, { _tag: 'B' })) === '_tag:A,n:2' && Result.isSuccess(at.key('x').replaceResult(1, {})) && Result.isFailure(Optic.replaceResult({}, at.at('x'), 1))",
+  },
+  {
+    rows: ["library:Optic.id"],
+    js: "rec(at.optionalKey('a').replace(undefined, s.pair)) === 'b:1' && rec(at.optionalKey('a').replace(5, s.pair)) === 'b:1,a:5' && `${at.optionalKey(0).replace(undefined, s.list)}` === '1,2' && at.optionalKey('z').get(s.pair) === undefined && Result.isFailure(at.at('z').getResult(s.pair)) && rec(at.at('z').replace(1, s.pair)) === rec(s.pair) && rec(at.at('a').replace(1, s.pair)) === 'b:1,a:1'",
+  },
+  {
+    rows: ["library:Optic.id"],
+    js: "rec(at.pick(['a']).get(s.pair)) === 'a:2' && rec(at.pick(['a']).replace({ a: 9 }, s.pair)) === 'b:1,a:9' && rec(at.omit(['a']).get(s.pair)) === 'b:1' && rec(at.omit(['a']).replace({ b: 9 }, s.pair)) === 'a:2,b:9' && rec(at.key('pair').pick(['b']).modify((part) => ({ b: part.b + 1 }))(s).pair) === 'a:2,b:2'",
+  },
+  {
+    rows: ["library:Optic.fromChecks"],
+    js: "Result.isFailure(Optic.fromChecks(Schema.isGreaterThan(0)).getResult(s.zero)) && Result.isSuccess(Optic.fromChecks(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(1)).getResult(s.one)) && at.check(Schema.isGreaterThan(0)).replace(s.less, 3) === -1 && Result.isFailure(at.refine((n) => n > 0).getResult(s.less)) && at.key('one').check(Schema.isGreaterThan(5)).modify(inc)(s).one === 1 && at.key('two').check(Schema.isGreaterThan(1)).modify(inc)(s).two === 3",
+  },
+  {
+    rows: ["library:Optic.some", "library:Optic.none", "library:Optic.set"],
+    js: "Option.isSome(Optic.set(s.one, Optic.some())) && Option.isNone(Optic.none().set(undefined)) && Result.isFailure(Optic.some().getResult(Option.none())) && Result.getOrElse(Optic.some().getResult(Option.some(s.two)), () => 0) === 2 && Result.isSuccess(Optic.none().getResult(Option.none())) && Option.getOrNull(Optic.some().modify(inc)(Option.some(s.one))) === 2 && Option.isNone(Optic.some().modify(inc)(Option.none())) && Optic.set(Optic.some())(s.one)._tag === 'Some'",
+  },
+  {
+    rows: ["library:Optic.success", "library:Optic.failure"],
+    js: "Result.isSuccess(Optic.success().set(s.one)) && Result.isFailure(Optic.failure().set(s.one)) && Result.getOrElse(Optic.success().getResult(Result.succeed(s.two)), () => 0) === 2 && Result.isFailure(Optic.success().getResult(Result.fail(s.one))) && Result.getOrElse(Optic.failure().getResult(Result.fail(s.two)), () => 0) === 2 && Result.isSuccess(Optic.success().replaceResult(s.one, Result.fail(s.two)))",
+  },
+  {
+    rows: ["library:Optic.entries"],
+    js: "`${Optic.entries().get(s.pair)}` === 'b,1,a,2' && rec(Optic.entries().set([['a', 1], ['b', 2], ['a', 3]])) === 'a:3,b:2' && rec(Optic.entries().modify((pairs) => pairs.filter(([, held]) => held > 1))(s.pair)) === 'a:2'",
+  },
+  {
+    rows: ["library:Optic.makeIso", "library:Optic.makeLens"],
+    js: "boxed.get({ v: s.one }) === 1 && boxed.set(s.two).v === 2 && at.key('box').compose(boxed).modify(inc)({ box: { v: 1 } }).box.v === 2 && head.get(s.list) === 3 && head.get(s.none) === 0 && `${head.replace(9, s.list)}` === '9,1,2' && `${at.key('list').compose(head).modify(inc)(s).list}` === '4,1,2' && head.replace(9, s.none).length === 0",
+  },
+  {
+    rows: ["library:Optic.makePrism", "library:Optic.makeOptional"],
+    js: "Result.isSuccess(even.getResult(s.two)) && Result.isFailure(even.getResult(s.one)) && even.set(s.one) === 1 && even.modify(inc)(s.two) === 3 && even.modify(inc)(s.one) === 1 && Result.getOrElse(firstOf.getResult(s.list), () => 0) === 3 && Result.isFailure(firstOf.getResult(s.none)) && `${firstOf.replace(9, s.list)}` === '9,1,2' && firstOf.replace(9, s.none).length === 0 && Result.isFailure(firstOf.replaceResult(9, s.none)) && `${at.key('list').compose(firstOf).modify(inc)(s).list}` === '4,1,2'",
+  },
+  {
+    // Each thing in a list the inner optic leads into: the rest are left as they are.
+    rows: ["library:Optic.getAll", "library:Optic.modifyAll"],
+    js: "`${Optic.getAll(s, big)}` === '3,2' && `${Optic.getAll(big)(s)}` === '3,2' && `${big.modifyAll((n) => n * 10)(s).list}` === '30,1,20' && `${Optic.modifyAll(s, big, inc).list}` === '4,1,3' && `${big.replace([7, 8], s).list}` === '7,1,8' && `${big.replace([7], s).list}` === '3,1,2' && Optic.getAll({ list: [] }, big).length === 0 && `${Optic.getAll(s, at.key('list').forEach((n) => n))}` === '3,1,2' && Optic.getAll({ _tag: 'B' }, at.tag('A').key('list').forEach((n) => n)).length === 0",
+  },
+  {
+    // An instance of a class is read and written through its fields, and made anew.
+    rows: ["library:Schema.*"],
+    js: "worth.get({ chip: new Chip({ worth: 1, color: 'red' }) }) === 1 && worth.modify(inc)({ chip: new Chip({ worth: 1, color: 'red' }) }).chip.worth === 2 && worth.replace(5, { chip: Chip.make({ worth: 1, color: 'red' }) }).chip._tag === 'Chip' && `${Object.keys(Schema.toIso(Chip).get(new Chip({ color: 'red', worth: 1 })))}` === '_tag,worth,color' && Schema.toIso(Bare).set({ a: 2 }).a === 2 && `${Object.keys(new Bare({ a: 1 }))}` === 'a' && at.key('chip').key('worth').get({ chip: new Chip({ worth: 3, color: 'red' }) }) === 3 && Schema.toIso(Schema.Struct({ a: Schema.Number })).get(s.pair).a === 2",
+  },
+  {
+    rows: ["method:slice"],
+    js: "`${s.list.slice(1)}` === '1,2' && `${s.list.slice(0, 2)}` === '3,1' && `${s.list.slice(-1)}` === '2' && s.list.slice(5).length === 0 && `${s.list.slice()}` === '3,1,2' && `${s.list.slice(1, -1)}` === '1' && s.list.slice(2, 1).length === 0",
+  },
+  {
+    rows: ["library:Result.match", "library:Result.getOrElse"],
+    js: "Result.match(Result.succeed(s.one), { onFailure: () => 0, onSuccess: (n) => n + 1 }) === 2 && Result.match(Result.fail(s.two), { onFailure: (n) => n + 1, onSuccess: () => 0 }) === 3 && Result.getOrElse(Result.succeed(s.one), () => 5) === 1 && Result.getOrElse(Result.fail(s.two), (n) => n + 5) === 7",
+  },
+  // A tagged union: its cases, what asks whether a value is one, and what picks by the tag.
+  {
+    rows: ["library:Schema.*"],
+    js: "Shape.match(Shape.cases.Box.make({ side: s.two }), { Dot: () => 0, Box: (box) => box.side }) === 2 && Shape.match({ Dot: () => 5, Box: () => 6 })(Shape.cases.Dot.make({})) === 5",
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Shape.matchOrElse(Shape.cases.Dot.make({}), { Box: () => 'box' }, (other) => other._tag) === 'Dot' && Shape.matchOrElse({ Box: () => 'box' }, () => 'other')({ _tag: 'Box', side: 1 }) === 'box'",
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Shape.guards.Box({ _tag: 'Box', side: s.one }) && !Shape.guards.Box({ _tag: 'Box', side: s.zero }) && !Shape.guards.Box({ _tag: 'Box', side: s.half }) && !Shape.guards.Box({ _tag: 'Box' }) && !Shape.guards.Box({ _tag: 'Dot' }) && !Shape.guards.Dot(s.nothing) && Shape.guards.Dot({ _tag: 'Dot', more: 1 })",
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Shape.isAnyOf(['Dot'])(Shape.cases.Dot.make({})) && !Shape.isAnyOf(['Dot'])({ _tag: 'Box', side: 1 }) && Shape.isAnyOf(['Dot', 'Box'])({ _tag: 'Box', side: 1 })",
+  },
+  // A guard over a check the engine does not read is not run: a text held to a length.
+  {
+    rows: ["library:Schema.*"],
+    js: "!Named.guards.Tag({ _tag: 'Tag', name: 'a' })",
+    refused: true,
+  },
+  {
+    // `make` gives the tag, keeps the order the schema declares, and drops what it does not.
+    rows: ["library:Schema.*"],
+    js: "Pin.make({ at: s.one })._tag === 'Pin' && `${Object.keys(Pin.make({ note: 'n', at: s.one, more: 1 }))}` === '_tag,at,note' && `${Object.keys(Shape.cases.Dot.make({}))}` === '_tag'",
   },
   {
     rows: ["library:Result.fail", "library:Result.isFailure"],

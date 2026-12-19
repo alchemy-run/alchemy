@@ -497,6 +497,8 @@ const typeOf = (ast: unknown): Type => {
         }>;
         readonly elements?: ReadonlyArray<unknown>;
         readonly rest?: ReadonlyArray<unknown>;
+        readonly typeParameters?: ReadonlyArray<unknown>;
+        readonly annotations?: { readonly representation?: { readonly id?: string } };
       }
     | undefined;
   switch (node?._tag) {
@@ -577,6 +579,23 @@ const typeOf = (ast: unknown): Type => {
             ? typeOf(node.rest[0])
             : { t: "any" },
       };
+    // An Option is nothing, or something of what it is declared with.
+    case "Declaration":
+      if (
+        node.annotations?.representation?.id === "effect/schema/Option" &&
+        node.typeParameters?.length === 1
+      )
+        return {
+          t: "union",
+          of: [
+            { t: "struct", fields: { _tag: { t: "lit", value: "None" } } },
+            {
+              t: "struct",
+              fields: { _tag: { t: "lit", value: "Some" }, value: typeOf(node.typeParameters[0]) },
+            },
+          ],
+        };
+      return { t: "any" };
     default:
       return { t: "any" };
   }
@@ -709,18 +728,29 @@ const shapesOf = (fields: Readonly<Record<string, unknown>>): Readonly<Record<st
       .map(([key, schema]) => [key, shapeOf((schema as { readonly ast?: unknown }).ast)]),
   );
 
-/** What an operation can answer, as a shape: a schema's, or a record of one for each field. */
+/**
+ * A schema an operation answers with, as the engine is given it: a class's own type says
+ * nothing of what it holds, so a class is its fields, as a struct.
+ */
+const answerSchema = (schema: unknown): unknown => {
+  const fields = (schema as { readonly fields?: Schema.Struct.Fields }).fields;
+  return fields === undefined ? schema : Schema.Struct(fields);
+};
+
+/** What an operation can answer, as a shape: a schema's, a list's, or a record of one for each field. */
 const answerShape = (shape: unknown): Shape | undefined =>
   shape === undefined
     ? undefined
-    : (shape as { readonly ast?: unknown }).ast !== undefined
-      ? shapeOf((shape as { readonly ast?: unknown }).ast)
-      : {
-          k: "struct",
-          fields: Object.entries(shapesOf(shape as Readonly<Record<string, unknown>>)).map(
-            ([name, type]) => ({ name, type }),
-          ),
-        };
+    : Array.isArray(shape)
+      ? { k: "union", of: shape.map((one) => answerShape(one)!) }
+      : (shape as { readonly ast?: unknown }).ast !== undefined
+        ? shapeOf((answerSchema(shape) as { readonly ast?: unknown }).ast)
+        : {
+            k: "struct",
+            fields: Object.entries(shapesOf(shape as Readonly<Record<string, unknown>>)).map(
+              ([name, type]) => ({ name, type }),
+            ),
+          };
 
 /** What keys a view or a projection: an aggregate, or a schema of values. */
 interface Keyed {
@@ -791,10 +821,12 @@ const valuesOf = (schema: unknown, scope: Required<Scope>): ReadonlyArray<Sample
   );
 };
 
-/** What an operation can answer: a schema, or a record of one for each field. */
+/** What an operation can answer: a schema, a list of them, or a record of one for each field. */
 const answersOf = (shape: unknown, scope: Required<Scope>): ReadonlyArray<Sample> => {
   if (shape === undefined) return [];
-  if ((shape as { readonly ast?: unknown }).ast !== undefined) return valuesOf(shape, scope);
+  if (Array.isArray(shape)) return shape.flatMap((one) => answersOf(one, scope));
+  if ((shape as { readonly ast?: unknown }).ast !== undefined)
+    return valuesOf(answerSchema(shape), scope);
   let made: ReadonlyArray<{ readonly [key: string]: Sample }> = [{}];
   for (const [key, schema] of Object.entries(shape as Readonly<Record<string, unknown>>)) {
     const values = valuesOf(schema, scope);
@@ -894,6 +926,15 @@ export const fallback = (): { readonly fallback?: Array<string> } => {
     ],
   };
 };
+
+/**
+ * The times a command can be handled at, in milliseconds after the engine's
+ * clock starts (where a `Story`'s does), in order.
+ */
+export const timesOf = (options: Pick<Options, "times" | "scope">): ReadonlyArray<number> =>
+  (options.times ?? options.scope?.times ?? ["0 millis", "1 day"]).map((time) =>
+    Duration.toMillis(Duration.fromInputUnsafe(time)),
+  );
 
 /** What the engine is started with: see `crates/symbolic/src/model.rs`. */
 export const request = (model: Model.Any, options: Options, kept?: string) => {

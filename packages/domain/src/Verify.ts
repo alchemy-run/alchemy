@@ -1292,6 +1292,7 @@ export const report = (
           answer,
           apart,
           through,
+          times: Native.timesOf(options),
         });
       // A sequence does not say what an external system answered: each answer the engine
       // tried is given in turn, as many as the system with the most has.

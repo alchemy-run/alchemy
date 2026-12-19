@@ -2,6 +2,7 @@
 // NOT exported from the service index.ts.
 import * as controltower from "@distilled.cloud/aws/controltower";
 import { createInternalTags, diffTags } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 
 /**
@@ -49,31 +50,10 @@ export const syncControlTowerTags = Effect.fn(function* (
   }
 });
 
-const sortKeysDeep = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
-    return value.map(sortKeysDeep);
-  }
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([l], [r]) => l.localeCompare(r))
-        .map(([k, v]) => [k, sortKeysDeep(v)]),
-    );
-  }
-  return value;
-};
-
-/**
- * Key-order-insensitive JSON serialization, used to diff manifest and
- * parameter documents that round-trip through the Control Tower API (which
- * may reorder object keys).
- */
-export const canonicalJson = (value: unknown): string => JSON.stringify(sortKeysDeep(value)) ?? "";
-
 /**
  * Canonical comparison form for `{ key, value }` parameter lists: sorted by
  * key, order-insensitive values.
  */
 export const canonicalParameters = (
   parameters: readonly { key: string; value: any }[] | undefined,
-): string => canonicalJson([...(parameters ?? [])].sort((l, r) => l.key.localeCompare(r.key)));
+): string => stableJson([...(parameters ?? [])].sort((l, r) => l.key.localeCompare(r.key)));
