@@ -10,7 +10,7 @@ import type * as Effect from "effect/Effect";
  * ```typescript
  * export const Api = Bunny.Scripting.EdgeScript("Api", {
  *   main: "./src/api.ts",
- *   env: { GREETING: "hello", API_KEY: Config.redacted("API_KEY") },
+ *   env: { GREETING: "hello", API_KEY: Config.Redacted("API_KEY") },
  * });
  * export type ApiEnv = Bunny.Scripting.InferEnv<typeof Api>;
  * // { readonly GREETING: string; readonly API_KEY: string }

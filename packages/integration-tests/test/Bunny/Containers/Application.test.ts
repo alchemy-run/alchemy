@@ -5,8 +5,13 @@ import * as containers from "@distilled.cloud/bunny/containers";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { asyncApp } from "./fixtures/async-app.ts";
+import { dockerfileApp } from "./fixtures/dockerfile-app.ts";
+import { EffectAppV1, EffectAppV2 } from "./fixtures/effect-app.ts";
+import { Images } from "./fixtures/images.ts";
 
 const { test } = Test.make({ providers: Bunny.providers() });
 
@@ -401,6 +406,215 @@ test.provider.skipIf(!process.env.BUNNY_TEST_SLOW)(
       expect(fetched.autoScaling).toEqual({ min: 1, max: 2 });
       const body = yield* served(`${created.url}/?v=2`, "Name: alchemy-two");
       expect(body).toContain("Name: alchemy-two");
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(created.applicationId)).toEqual("gone");
+    }),
+  { tags, timeout: 300_000 },
+);
+
+// --- Images Alchemy builds: a bundled program (Effect and async) and a Dockerfile ---
+
+/** The actions a plan holds, by logical id. */
+const actions = (plan: { resources: Record<string, { action: string }> }) =>
+  Object.fromEntries(Object.entries(plan.resources).map(([id, node]) => [id, node.action]));
+
+const effectApp = (App: typeof EffectAppV1 | typeof EffectAppV2) =>
+  Effect.gen(function* () {
+    const registry = yield* Images;
+    const app = yield* App;
+    return {
+      applicationId: app.applicationId,
+      url: app.url,
+      status: app.status,
+      codeHash: app.codeHash,
+      registryId: registry.registryId,
+    };
+  });
+
+test.provider(
+  "bundle an Effect program, push it, and serve its fetch handler",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const created = yield* stack.deploy(effectApp(EffectAppV1));
+      expect(created.status).toEqual("active");
+      expect(created.codeHash).toMatch(/^[0-9a-f]{16}$/);
+
+      // The handler runs in the container: it reads the declared variable
+      // and the secret bound through the runtime context, still redacted.
+      const body = yield* served(`${created.url}/`, '"version":"one"');
+      expect(JSON.parse(body)).toEqual({
+        runtime: "effect",
+        version: "one",
+        greeting: "hello",
+        boundIsRedacted: true,
+        bound: "bound-one",
+      });
+
+      // The image is the one pushed under its content hash, pulled through
+      // the registry, and a program gets a CDN endpoint on its port.
+      const fetched = yield* containers.getApplication({ appId: created.applicationId });
+      const app = container(fetched, "app");
+      expect(app?.imageName).toEqual("effect-app");
+      expect(app?.imageTag).toEqual(created.codeHash);
+      expect(app?.imageRegistryId).toEqual(`${created.registryId}`);
+      const env = Object.fromEntries(
+        (app?.environmentVariables ?? []).map((entry) => [entry.name, entry.value]),
+      );
+      expect(env.GREETING).toEqual("hello");
+      expect(env.PORT).toEqual("8080");
+      expect(env.ALCHEMY_STAGE).toEqual(stack.stage);
+      expect(Object.keys(env)).toContain("Fixture_Secret");
+      expect(app?.endpoints.map((endpoint) => endpoint.displayName)).toEqual(["web"]);
+      expect(app?.endpoints[0]?.portMappings[0]?.containerPort).toEqual(8080);
+
+      // The same program plans nothing; changed code and environment plan
+      // an update of the application alone.
+      const same = yield* stack.plan(effectApp(EffectAppV1));
+      expect(actions(same)).toEqual({ Images: "noop", EffectApp: "noop" });
+      const changed = yield* stack.plan(effectApp(EffectAppV2));
+      expect(actions(changed)).toEqual({ Images: "noop", EffectApp: "update" });
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(created.applicationId)).toEqual("gone");
+      const registries = yield* containers.listContainerRegistries({});
+      expect((registries.items ?? []).map((item) => item.id)).not.toContain(created.registryId);
+    }),
+  { tags, timeout: 120_000 },
+);
+
+test.provider(
+  "bundle an async program and serve it with its environment",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const created = yield* stack.deploy(asyncApp("hello"));
+      expect(created.status).toEqual("active");
+      expect(created.codeHash).toMatch(/^[0-9a-f]{16}$/);
+
+      const body = yield* served(`${created.url}/`, '"runtime":"async"');
+      expect(JSON.parse(body)).toEqual({
+        runtime: "async",
+        greeting: "hello",
+        apiKey: "async-secret",
+      });
+
+      const same = yield* stack.plan(asyncApp("hello"));
+      expect(actions(same)).toEqual({ Images: "noop", AsyncApp: "noop" });
+      const changed = yield* stack.plan(asyncApp("goodbye"));
+      expect(actions(changed)).toEqual({ Images: "noop", AsyncApp: "update" });
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(created.applicationId)).toEqual("gone");
+    }),
+  { tags, timeout: 120_000 },
+);
+
+test.provider(
+  "build a Dockerfile, push it, and serve it",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const created = yield* stack.deploy(dockerfileApp("one"));
+      expect(created.status).toEqual("active");
+      expect(created.codeHash).toMatch(/^[0-9a-f]{16}$/);
+
+      // The image holds the context's file and the build argument.
+      const index = yield* served(`${created.url}/index.html`, "alchemy-dockerfile-context");
+      expect(index.trim()).toEqual("alchemy-dockerfile-context");
+      const message = yield* served(`${created.url}/message.txt`, "dockerfile-");
+      expect(message.trim()).toEqual("dockerfile-one");
+
+      // No program was bundled, so nothing is added to the environment.
+      const fetched = yield* containers.getApplication({ appId: created.applicationId });
+      expect(container(fetched, "app")?.imageTag).toEqual(created.codeHash);
+      expect(container(fetched, "app")?.environmentVariables).toEqual([]);
+
+      const same = yield* stack.plan(dockerfileApp("one"));
+      expect(actions(same)).toEqual({ Images: "noop", DockerfileApp: "noop" });
+      const changed = yield* stack.plan(dockerfileApp("two"));
+      expect(actions(changed)).toEqual({ Images: "noop", DockerfileApp: "update" });
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(created.applicationId)).toEqual("gone");
+    }),
+  { tags, timeout: 120_000 },
+);
+
+test.provider(
+  "a built image without a push target fails with a typed error",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const error = yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            return yield* Bunny.Containers.Application("Unpushed", {
+              context: "./does-not-matter",
+            });
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(`${error}`).toContain("ApplicationPushTargetRequired");
+
+      yield* stack.destroy();
+    }),
+  { tags, timeout: 60_000 },
+);
+
+// Why a built image needs `push`: bunny.net's own registry answers the
+// account API key with 401, also with the user name its CLI sends. When this
+// fails, the registry accepts the key and can become the default target.
+test.provider(
+  "bunny.net's own registry does not accept the account API key",
+  () =>
+    Effect.gen(function* () {
+      const client = yield* HttpClient.HttpClient;
+      const resolve = yield* Bunny.Credentials;
+      const credentials = yield* resolve;
+      const response = yield* client.execute(
+        HttpClientRequest.get("https://registry.bunny.net/v2/").pipe(
+          HttpClientRequest.basicAuth("token", credentials.apiKey),
+        ),
+      );
+      expect(response.status).toEqual(401);
+    }),
+  { tags, timeout: 30_000 },
+);
+
+// A new build of a running application rolls out in about 90 seconds, past
+// the per-test budget. Run with BUNNY_TEST_SLOW=1; one run costs well under
+// a cent.
+test.provider.skipIf(!process.env.BUNNY_TEST_SLOW)(
+  "roll out changed code and environment of an Effect program",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const created = yield* stack.deploy(effectApp(EffectAppV1));
+      yield* served(`${created.url}/?v=1`, '"version":"one"');
+
+      const updated = yield* stack.deploy(effectApp(EffectAppV2));
+      expect(updated.applicationId).toEqual(created.applicationId);
+      expect(updated.url).toEqual(created.url);
+      expect(updated.status).toEqual("active");
+      expect(updated.codeHash).not.toEqual(created.codeHash);
+
+      const body = yield* served(`${created.url}/?v=2`, '"version":"two"');
+      expect(JSON.parse(body)).toEqual({
+        runtime: "effect",
+        version: "two",
+        greeting: "goodbye",
+        boundIsRedacted: true,
+        bound: "bound-two",
+      });
+      const fetched = yield* containers.getApplication({ appId: created.applicationId });
+      expect(container(fetched, "app")?.imageTag).toEqual(updated.codeHash);
 
       yield* stack.destroy();
       expect(yield* waitUntilGone(created.applicationId)).toEqual("gone");

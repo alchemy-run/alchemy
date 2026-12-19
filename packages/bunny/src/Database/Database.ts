@@ -163,6 +163,72 @@ export type Database = Resource<
  * });
  * ```
  *
+ * ### Connecting from a runtime
+ * `Bunny.Database.Connect` gives a Worker, Function or Edge Script the
+ * database's libSQL URL and a token of its own, bound as a secret. The token
+ * is minted once and kept across deploys. Pass the connection to
+ * `SQL.LibSQL`, `Drizzle.LibSQL` or `@libsql/client`.
+ *
+ * **Example:** Query from a Cloudflare Worker
+ * ```typescript
+ * import * as Bunny from "@alchemy.run/bunny";
+ * import * as Cloudflare from "@alchemy.run/cloudflare";
+ * import * as SQL from "@alchemy.run/sql/SQLite";
+ * import * as Effect from "effect/Effect";
+ * import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ *
+ * export const Db = Bunny.Database.Database("Db", { migrations: "./migrations" });
+ *
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const db = yield* Db;
+ *     const conn = yield* Bunny.Database.Connect(db);
+ *     const sql = yield* SQL.LibSQL(conn);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const users = yield* sql`SELECT id, name FROM users`;
+ *         return yield* HttpServerResponse.json(users);
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Bunny.Database.ConnectHttp)),
+ * ) {}
+ * ```
+ *
+ * **Example:** Drizzle over a read-only connection
+ * ```typescript
+ * import * as Bunny from "@alchemy.run/bunny";
+ * import * as Cloudflare from "@alchemy.run/cloudflare";
+ * import * as Drizzle from "@alchemy.run/drizzle/LibSQL";
+ * import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+ * import * as Effect from "effect/Effect";
+ * import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ *
+ * const users = sqliteTable("users", {
+ *   id: integer("id").primaryKey(),
+ *   name: text("name").notNull(),
+ * });
+ *
+ * export const Db = Bunny.Database.Database("Db", { migrations: "./migrations" });
+ *
+ * export default class Reports extends Cloudflare.Worker<Reports>()(
+ *   "Reports",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const db = yield* Db;
+ *     const conn = yield* Bunny.Database.Connect(db, { authorization: "read-only" });
+ *     const drizzle = yield* Drizzle.LibSQL(conn);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const rows = yield* drizzle.select().from(users);
+ *         return yield* HttpServerResponse.json(rows);
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Bunny.Database.ConnectHttp)),
+ * ) {}
+ * ```
+ *
  * ### Looking up an existing database
  * `Database.lookup` references a database Alchemy doesn't manage. It is read
  * during plan and deploy, never created, updated or deleted.

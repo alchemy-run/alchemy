@@ -11071,6 +11071,9 @@ importers:
 
   packages/bunny:
     dependencies:
+      '@alchemy.run/docker':
+        specifier: workspace:*
+        version: link:../docker
       '@alchemy.run/sql':
         specifier: workspace:*
         version: link:../sql
@@ -11081,6 +11084,9 @@ importers:
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/core
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
       '@types/bun':
         specifier: 'catalog:'
         version: 1.4.3
@@ -46943,7 +46949,6 @@ snapshots:
 
   '@radix-ui/react-use-effect-event@0.0.5(@types/react@19.3.0)(react@19.3.1)':
     dependencies:
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.0)(react@19.3.1)
       react: 19.3.1
     optionalDependencies:
       '@types/react': 19.3.0

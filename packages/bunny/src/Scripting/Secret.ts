@@ -78,7 +78,7 @@ export type Secret = Resource<
  * const apiKey = yield* Bunny.Scripting.Secret("ApiKey", {
  *   scriptId: 12345,
  *   name: "API_KEY",
- *   value: Config.redacted("API_KEY"),
+ *   value: Config.Redacted("API_KEY"),
  * });
  * ```
  *

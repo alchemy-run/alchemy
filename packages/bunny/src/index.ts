@@ -1,4 +1,5 @@
 export * from "./AuthProvider.ts";
+export * as BunnyBindings from "./BunnyBindings.ts";
 export * from "./Credentials.ts";
 export * from "./Providers.ts";
 export * as CDN from "./CDN/index.ts";
@@ -9,4 +10,7 @@ export * as Storage from "./Storage/index.ts";
 export * as Stream from "./Stream/index.ts";
 export * as Account from "./Account/index.ts";
 export * as LoadBalancing from "./LoadBalancing/index.ts";
+export * as Logging from "./Logging/index.ts";
 export * as Containers from "./Containers/index.ts";
+export * as Shield from "./Shield/index.ts";
+export * as Website from "./Website/index.ts";

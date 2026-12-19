@@ -1,8 +1,14 @@
+import { DockerLive } from "@alchemy.run/docker/Docker";
 import { Retry as BunnyRetry } from "@distilled.cloud/bunny/Retry";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
 import { ProfileStoreLive } from "alchemy/Auth/Profile";
+import * as Command from "alchemy/Command";
 import * as DeployRetry from "alchemy/DeployRetry";
 import * as Provider from "alchemy/Provider";
+import {
+  Server as WebsiteServer,
+  ServerProvider as WebsiteServerProvider,
+} from "alchemy/Website/Server";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import { ApiKey, ApiKeyProvider } from "./Account/ApiKey.ts";
@@ -24,7 +30,13 @@ import {
 } from "./Containers/Registry.ts";
 import * as Credentials from "./Credentials.ts";
 import { Database, DatabaseProvider } from "./Database/Database.ts";
+import { DatabaseToken, DatabaseTokenProvider } from "./Database/DatabaseToken.ts";
+import { AdapterLive as DnsAdapterLive } from "./DNS/Adapter.ts";
 import { Record as DnsRecord, RecordProvider as DnsRecordProvider } from "./DNS/Record.ts";
+import {
+  RecordList as DnsRecordList,
+  RecordListProvider as DnsRecordListProvider,
+} from "./DNS/RecordList.ts";
 import { Zone as DnsZone, ZoneProvider as DnsZoneProvider } from "./DNS/Zone.ts";
 import { LoadBalancer, LoadBalancerProvider } from "./LoadBalancing/LoadBalancer.ts";
 import {
@@ -44,9 +56,23 @@ import {
   Variable as ScriptVariable,
   VariableProvider as ScriptVariableProvider,
 } from "./Scripting/Variable.ts";
+import {
+  AccessList as ShieldAccessList,
+  AccessListProvider as ShieldAccessListProvider,
+} from "./Shield/AccessList.ts";
+import {
+  RateLimit as ShieldRateLimit,
+  RateLimitProvider as ShieldRateLimitProvider,
+} from "./Shield/RateLimit.ts";
+import {
+  WafRule as ShieldWafRule,
+  WafRuleProvider as ShieldWafRuleProvider,
+} from "./Shield/WafRule.ts";
+import { Zone as ShieldZone, ZoneProvider as ShieldZoneProvider } from "./Shield/Zone.ts";
 import { StorageZone, StorageZoneProvider } from "./Storage/StorageZone.ts";
 import { Collection, CollectionProvider } from "./Stream/Collection.ts";
 import { VideoLibrary, VideoLibraryProvider } from "./Stream/VideoLibrary.ts";
+import { AssetDeployment, AssetDeploymentProvider } from "./Website/AssetDeployment.ts";
 
 export class Providers extends Provider.ProviderCollection<Providers>()("Bunny") {}
 
@@ -88,19 +114,27 @@ export const providers = () =>
       CdnHostname,
       PullZone,
       DnsRecord,
+      DnsRecordList,
       DnsZone,
       Database,
+      DatabaseToken,
       EdgeScript,
       ScriptSecret,
       ScriptVariable,
+      ShieldAccessList,
+      ShieldRateLimit,
+      ShieldWafRule,
+      ShieldZone,
       StorageZone,
       Collection,
       VideoLibrary,
+      AssetDeployment,
+      WebsiteServer,
     ]),
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
-        ContainerApplicationProvider(),
+        ContainerApplicationProvider().pipe(Layer.provide(DockerLive)),
         LogForwardingProvider(),
         ContainerRegistryProvider(),
         ApiKeyProvider(),
@@ -111,16 +145,28 @@ export const providers = () =>
         CdnHostnameProvider(),
         PullZoneProvider(),
         DnsRecordProvider(),
+        DnsRecordListProvider(),
         DnsZoneProvider(),
         DatabaseProvider(),
+        DatabaseTokenProvider(),
         EdgeScriptProvider(),
         ScriptSecretProvider(),
         ScriptVariableProvider(),
+        ShieldAccessListProvider(),
+        ShieldRateLimitProvider(),
+        ShieldWafRuleProvider(),
+        ShieldZoneProvider(),
         StorageZoneProvider(),
         CollectionProvider(),
         VideoLibraryProvider(),
+        AssetDeploymentProvider(),
+        WebsiteServerProvider(),
       ),
     ),
+    // `domain.dns: Bunny.DNS.Adapter()` on any platform's custom domain.
+    Layer.provideMerge(DnsAdapterLive),
+    // `Bunny.Website.*`: the build command and the dev server.
+    Layer.provideMerge(Command.providers()),
     Layer.provideMerge(Layer.succeed(BunnyRetry, DeployRetry.policy)),
     Layer.provideMerge(Credentials.providedOrDefault()),
     Layer.provideMerge(FetchHttpClient.layer),

@@ -79,6 +79,12 @@ export interface PullZoneProps {
    */
   originHostHeader?: string;
   /**
+   * Id of a middleware `Bunny.Scripting.EdgeScript` that runs on every
+   * request through the zone, between the client, the cache and the origin.
+   * Leaving it out detaches the zone's middleware script.
+   */
+  middlewareScriptId?: number;
+  /**
    * Forward the requested hostname to the origin as the `Host` header.
    * @default false
    */
@@ -504,6 +510,55 @@ export type PullZone = Resource<
  * });
  * ```
  *
+ * ### Middleware scripts
+ * A middleware Edge Script changes requests and responses on their way
+ * through the zone.
+ *
+ * **Example:** Running a middleware script on a zone
+ * ```typescript
+ * const headers = yield* Bunny.Scripting.EdgeScript("Headers", {
+ *   scriptType: "middleware",
+ *   main: "./src/headers.ts",
+ * });
+ *
+ * const zone = yield* Bunny.CDN.PullZone("Site", {
+ *   originUrl: "https://example.com",
+ *   middlewareScriptId: headers.scriptId,
+ * });
+ * ```
+ *
+ * ### Runtime operations
+ * A Worker, Function or Edge Script acts on a zone through a binding, with
+ * a scoped API key limited to that zone: `PurgeCache`, `PurgeUrl` and the
+ * `Get*Statistics` bindings here, `Bunny.Logging.ReadLogs` and
+ * `Bunny.Logging.ReadOriginErrors` for its logs.
+ *
+ * **Example:** Purging a changed page from a Cloudflare Worker
+ * ```typescript
+ * export const Site = Bunny.CDN.PullZone("Site", { originUrl: "https://example.com" });
+ *
+ * export default class Publisher extends Cloudflare.Worker<Publisher>()(
+ *   "Publisher",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const site = yield* Site;
+ *     const purgeUrl = yield* Bunny.CDN.PurgeUrl(site);
+ *     const purgeCache = yield* Bunny.CDN.PurgeCache(site);
+ *     const hostname = yield* site.hostname;
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const host = yield* hostname;
+ *         // one page
+ *         yield* purgeUrl({ url: `https://${host}/pricing` });
+ *         // or everything the zone has cached
+ *         yield* purgeCache();
+ *         return HttpServerResponse.text("purged");
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Layer.mergeAll(Bunny.CDN.PurgeUrlHttp, Bunny.CDN.PurgeCacheHttp))),
+ * ) {}
+ * ```
+ *
  * ### Looking up an existing pull zone
  * `PullZone.lookup` references a zone Alchemy doesn't manage. It is read
  * during plan and deploy, never created, updated or deleted.
@@ -564,6 +619,8 @@ const desiredSettings = (news: PullZoneProps): Settings => {
   const forwarding = news.logForwarding;
   return {
     OriginHostHeader: news.originHostHeader ?? "",
+    // bunny.net detaches the script on `0`; `null` leaves it attached.
+    MiddlewareScriptId: news.middlewareScriptId ?? 0,
     AddHostHeader: news.addHostHeader ?? false,
     VerifyOriginSSL: news.verifyOriginSsl ?? false,
     FollowRedirects: news.followRedirects ?? false,
@@ -639,6 +696,8 @@ const desiredSettings = (news: PullZoneProps): Settings => {
 /** The same settings as the zone has them now. */
 const observedSettings = (zone: core.PullZoneModel): Settings => ({
   OriginHostHeader: zone.OriginHostHeader ?? "",
+  // Read back as `null` when the zone has no middleware script.
+  MiddlewareScriptId: zone.MiddlewareScriptId ?? 0,
   AddHostHeader: zone.AddHostHeader,
   VerifyOriginSSL: zone.VerifyOriginSSL,
   FollowRedirects: zone.FollowRedirects,

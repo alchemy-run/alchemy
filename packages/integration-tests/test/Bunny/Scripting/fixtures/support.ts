@@ -39,6 +39,25 @@ export const getJsonUntil = <A>(url: string, accept: (body: A) => boolean) =>
     return body;
   }).pipe(Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 10 }));
 
+/**
+ * GET `url` until its response carries `header` with `value`: a new pull
+ * zone, and a script attached to one, take a few seconds to reach the edge.
+ */
+export const getHeaderUntil = (url: string, header: string, value: string) =>
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client.get(url);
+    const found = response.headers[header];
+    if (found !== value) {
+      return yield* new NotServedYet({
+        url,
+        status: response.status,
+        body: `${header}: ${found ?? "(not set)"}`,
+      });
+    }
+    return found;
+  }).pipe(Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 10 }));
+
 export const sha256Hex = (text: string) =>
   Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).pipe(
     Effect.map((bytes) =>

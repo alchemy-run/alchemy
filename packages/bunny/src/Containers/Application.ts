@@ -1,9 +1,23 @@
+import {
+  imageSourceKind,
+  makeContainerImageSource,
+  validateImageSource,
+  type BundledImageSource,
+  type DockerfileImageSource,
+  type ImageSourceLike,
+} from "@alchemy.run/docker/ImageSource";
 import * as containers from "@distilled.cloud/bunny/containers";
 import { Unowned } from "alchemy/AdoptPolicy";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
+import type { InputProps, PropsInput } from "alchemy/Input";
 import { createPhysicalName } from "alchemy/PhysicalName";
+import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
-import { Resource } from "alchemy/Resource";
+import type { Resource, ResourceBinding } from "alchemy/Resource";
+import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
+import { envStrings } from "alchemy/RuntimeContext";
+import { Stack } from "alchemy/Stack";
 import { subsetDiffers } from "alchemy/Util/equal";
 import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
@@ -13,6 +27,9 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { looksAlchemyNamed } from "../internal/Ownership.ts";
 import type { Providers } from "../Providers.ts";
+import type { Registry } from "./Registry.ts";
+
+export type { InferEnv } from "./InferEnv.ts";
 
 /** bunny.net answered an application call without the application it should return. */
 export class ApplicationUnexpectedResponse extends Data.TaggedError(
@@ -32,6 +49,35 @@ export class ApplicationImageNotFound extends Data.TaggedError("ApplicationImage
 }> {
   override get message() {
     return `bunny.net found no image "${this.image}" (${this.registries.join(", ") || "no registry searched"}). Magic Containers needs a tag that exists and a linux/amd64 image.`;
+  }
+}
+
+/**
+ * The application has no image to run. Set exactly one source: `image` (a
+ * registry reference), `context` / `dockerfile` (your own Dockerfile), or
+ * `main` (a program Alchemy bundles).
+ */
+export class ApplicationSourceMissing extends Data.TaggedError("ApplicationSourceMissing")<{
+  readonly id: string;
+}> {
+  override get message() {
+    return `Bunny.Containers.Application "${this.id}" has no image source: set 'image', 'context' or 'main'.`;
+  }
+}
+
+/**
+ * An image Alchemy builds (`main`, `context` or `dockerfile`) needs a
+ * registry to be pushed to, and bunny.net's own registry does not accept an
+ * account API key. Set `push.repository` to a repository bunny.net can pull,
+ * for example `ghcr.io/<owner>/<name>`.
+ */
+export class ApplicationPushTargetRequired extends Data.TaggedError(
+  "ApplicationPushTargetRequired",
+)<{
+  readonly id: string;
+}> {
+  override get message() {
+    return `Bunny.Containers.Application "${this.id}" builds its image, so it needs 'push.repository': the registry repository the image is pushed to and bunny.net pulls it from.`;
   }
 }
 
@@ -157,25 +203,8 @@ export interface ApplicationAnycastEndpoint {
 /** How a container is reached from the internet. */
 export type ApplicationEndpoint = ApplicationCdnEndpoint | ApplicationAnycastEndpoint;
 
-/** One container of an application. */
-export interface ApplicationContainer {
-  /**
-   * Image the container runs: `[registry/]namespace/name[:tag][@digest]`,
-   * e.g. `traefik/whoami:v1.10`, `ghcr.io/acme/api:1.4.2` or
-   * `nginx:1.27@sha256:…`. Without a tag, `latest` is used. The image must
-   * be built for linux/amd64.
-   *
-   * bunny.net resolves the tag to a digest when the reference is first
-   * deployed and keeps running that digest until the reference changes, so
-   * pin a digest, or change the tag, to roll out a new build.
-   */
-  image: string;
-  /**
-   * Id of the registry the image is pulled through: the `registryId` of a
-   * `Bunny.Containers.Registry` for a private image.
-   * @default public Docker Hub and GitHub Container Registry
-   */
-  registry?: number;
+/** How a container runs, whatever its image comes from. */
+export interface ApplicationContainerSettings {
   /**
    * `always` pulls the image every time an instance starts; `ifNotPresent`
    * reuses the copy a node already has.
@@ -198,13 +227,6 @@ export interface ApplicationContainer {
    * @default the image's working directory
    */
   workingDirectory?: string;
-  /**
-   * Environment variables of the container. A `Redacted` value is kept
-   * secret in Alchemy's state and plan; bunny.net stores every value as
-   * plain text.
-   * @default {}
-   */
-  env?: Record<string, string | Redacted.Redacted<string>>;
   /**
    * Health checks: `startup` holds traffic until the container is up,
    * `readiness` takes an instance out of rotation while it fails, and
@@ -230,6 +252,70 @@ export interface ApplicationContainer {
   volumeMounts?: Record<string, string>;
 }
 
+/** A container that runs beside the main one, from a registry image. */
+export interface ApplicationContainer extends ApplicationContainerSettings {
+  /**
+   * Image the container runs: `[registry/]namespace/name[:tag][@digest]`,
+   * e.g. `traefik/whoami:v1.10`, `ghcr.io/acme/api:1.4.2` or
+   * `nginx:1.27@sha256:…`. Without a tag, `latest` is used. The image must
+   * be built for linux/amd64.
+   *
+   * bunny.net resolves the tag to a digest when the reference is first
+   * deployed and keeps running that digest until the reference changes, so
+   * pin a digest, or change the tag, to roll out a new build.
+   */
+  image: string;
+  /**
+   * Registry the image is pulled through: a `Bunny.Containers.Registry`, or
+   * its `registryId`. Needed for a private image, and for any image on a
+   * host other than Docker Hub and GitHub Container Registry.
+   * @default public Docker Hub and GitHub Container Registry
+   */
+  registry?: number | ApplicationRegistry;
+  /**
+   * Environment variables of the container. A `Redacted` value is kept
+   * secret in Alchemy's state and plan; bunny.net stores every value as
+   * plain text.
+   * @default {}
+   */
+  env?: Record<string, string | Redacted.Redacted<string>>;
+}
+
+/** A registry bunny.net pulls an image through: a `Bunny.Containers.Registry`. */
+export interface ApplicationRegistry {
+  /** Id of the registry. */
+  readonly registryId: number;
+}
+
+/**
+ * Where an image Alchemy builds is pushed, and where bunny.net pulls it
+ * from.
+ */
+export interface ApplicationPushTarget {
+  /**
+   * Repository the image is pushed to, with its registry host and without a
+   * tag: `ghcr.io/acme/api`, `docker.io/acme/api`,
+   * `registry.example.com/team/api`. Each build is pushed under a tag made
+   * of its content hash. A host other than Docker Hub needs a namespace
+   * between the host and the name.
+   *
+   * bunny.net must be able to pull it: a public repository on Docker Hub or
+   * GitHub Container Registry needs nothing more; for any other, pass a
+   * `Bunny.Containers.Registry` as `registry`.
+   */
+  repository: string;
+  /**
+   * User the image is pushed as.
+   * @default the deploying machine's own `docker login`
+   */
+  username?: string;
+  /**
+   * Password or access token of `username`.
+   * @default the deploying machine's own `docker login`
+   */
+  password?: Redacted.Redacted<string>;
+}
+
 /** A persistent volume of an application. */
 export interface ApplicationVolume {
   /**
@@ -239,7 +325,42 @@ export interface ApplicationVolume {
   size: number;
 }
 
-export interface ApplicationProps extends ApplicationContainer {
+export interface ApplicationPropsBase<Env extends Record<string, any> = Record<string, any>>
+  extends ApplicationContainerSettings, PlatformProps {
+  /**
+   * Environment variables of the main container. Values may be literals,
+   * `Config` values and other resources' outputs; anything that isn't a
+   * string is stored as JSON. A `Redacted` value is kept secret in Alchemy's
+   * state and plan; bunny.net stores every value as plain text. Entries
+   * override the ones bindings add.
+   *
+   * `Bunny.Containers.InferEnv` types an async program's environment from
+   * these keys.
+   * @default {}
+   */
+  env?: Env;
+  /**
+   * Registry the main container's image is pulled through: a
+   * `Bunny.Containers.Registry` (the resource, or the Effect that declares
+   * it), or its `registryId`. Needed for a private image, and for any image
+   * on a host other than Docker Hub and GitHub Container Registry.
+   * @default public Docker Hub and GitHub Container Registry
+   */
+  registry?: number | ApplicationRegistry | Effect.Effect<Registry, never, Providers>;
+  /**
+   * Port a bundled program (`main`) listens on. It is written to `PORT`,
+   * which the Effect form's HTTP server binds, and it is the port of the
+   * CDN endpoint a program gets when `endpoints` is not set.
+   * @default 8080
+   */
+  port?: number;
+  /**
+   * Where the image is pushed when Alchemy builds it (`main`, `context` or
+   * `dockerfile`). Required for those sources; unused for a registry
+   * `image`. The pushed images stay in the repository when the application
+   * is destroyed.
+   */
+  push?: ApplicationPushTarget;
   /**
    * Name of the application: letters, digits, hyphens and spaces. If
    * omitted, a unique name is generated.
@@ -302,6 +423,48 @@ export interface ApplicationProps extends ApplicationContainer {
   deploy?: boolean;
 }
 
+/** Run a pre-built registry image as it is. */
+export interface ImageApplicationProps<
+  Env extends Record<string, any> = Record<string, any>,
+> extends ApplicationPropsBase<Env> {
+  /**
+   * Image the main container runs:
+   * `[registry/]namespace/name[:tag][@digest]`, e.g. `traefik/whoami:v1.10`,
+   * `ghcr.io/acme/api:1.4.2` or `nginx:1.27@sha256:…`. Without a tag,
+   * `latest` is used. The image must be built for linux/amd64.
+   *
+   * bunny.net resolves the tag to a digest when the reference is first
+   * deployed and keeps running that digest until the reference changes, so
+   * pin a digest, or change the tag, to roll out a new build.
+   */
+  image: string;
+}
+
+/**
+ * Build your own Dockerfile (`context`, `dockerfile`) for linux/amd64 with
+ * the local Docker CLI, push it to `push.repository`, and run it.
+ */
+export interface DockerfileApplicationProps<Env extends Record<string, any> = Record<string, any>>
+  extends ApplicationPropsBase<Env>, DockerfileImageSource {}
+
+/**
+ * Bundle a program (`main`) into an image, on the Node.js base image or the
+ * base `image` you name, push it to `push.repository`, and run it.
+ */
+export interface BundledApplicationProps<Env extends Record<string, any> = Record<string, any>>
+  extends ApplicationPropsBase<Env>, BundledImageSource {}
+
+/**
+ * Application props. The main container's image comes from exactly one of
+ * three sources, flat on the props: `image` (a registry reference),
+ * `context` / `dockerfile` (your own Dockerfile), or `main` (a bundled
+ * program, optionally on a base `image`).
+ */
+export type ApplicationProps<Env extends Record<string, any> = Record<string, any>> =
+  | ImageApplicationProps<Env>
+  | DockerfileApplicationProps<Env>
+  | BundledApplicationProps<Env>;
+
 /** An endpoint of a deployed application. */
 export interface ApplicationEndpointAttributes {
   /** Id of the endpoint. */
@@ -347,6 +510,19 @@ export interface ApplicationAttributes {
   volumes: Record<string, number>;
   /** Regions the application always runs in. */
   regions: string[];
+  /**
+   * Content hash of the image Alchemy built for the main container, which is
+   * also its tag in `push.repository`. `undefined` for a registry `image`.
+   */
+  codeHash: string | undefined;
+}
+
+/**
+ * What a binding attaches to an application: environment variables of the
+ * main container, merged under the application's own `env`.
+ */
+export interface ApplicationBinding {
+  env?: Record<string, unknown>;
 }
 
 /**
@@ -358,20 +534,52 @@ export interface ApplicationLookup {
   name: string;
 }
 
-export type Application = Resource<
+export type Application<Env extends Record<string, any> = Record<string, any>> = Resource<
   "Bunny.Containers.Application",
-  ApplicationProps,
+  ApplicationProps<Env>,
   ApplicationAttributes,
-  never,
+  ApplicationBinding,
   Providers,
   ApplicationLookup
 >;
+
+/** Services an Effect application's Construction can use. */
+export type ApplicationServices = ServerHost;
+
+/** What an Effect application returns: a `fetch` handler and/or a `run` program. */
+export type ApplicationShape = Main<ApplicationServices>;
+
+/**
+ * The runtime context of an Effect application. Bound values are
+ * environment variables of the container: `set` declares one at deploy and
+ * `get` reads it in the running process, with a bound secret still
+ * `Redacted`.
+ *
+ * bunny.net issues no workload identity token to a container, so there is no
+ * `oidcToken`: a binding to another cloud gets a key in the environment.
+ */
+export type ApplicationRuntimeContext = HostRuntimeContext;
 
 /**
  * A bunny.net Magic Containers application: one or more containers that run
  * together in the regions you choose, scale with CPU usage, and are reached
  * through CDN or Anycast endpoints. CPU and memory are billed for what the
  * containers use, per second.
+ *
+ * The main container's image comes from one of three sources:
+ *
+ * - `image`: a registry image, run as it is.
+ * - `context` / `dockerfile`: your own Dockerfile, built with the local
+ *   Docker CLI.
+ * - `main`: a program Alchemy bundles into an image. Called as a plain
+ *   function, `main` is a complete server (the async form). Declared as a
+ *   class with an Effect implementation, its `fetch` handler is served by an
+ *   HTTP server Alchemy starts (the Effect form).
+ *
+ * Alchemy creates and owns the application with its containers, endpoints
+ * and volumes. It builds an image for linux/amd64 and pushes it to the
+ * repository you name in `push`, but owns neither that repository nor the
+ * images in it: they stay when the application is destroyed.
  *
  * A deploy returns once the application reports `active`. Changing a
  * container (its image, environment, command, probes or mounts) starts a
@@ -381,9 +589,29 @@ export type Application = Resource<
  * bunny.net has no tags or labels. Alchemy recognises an application as its
  * own by the generated name; one found under a `name` you chose, with no
  * prior state, is treated as someone else's until you deploy with `--adopt`.
+ *
+ * :::caution
+ * Magic Containers runs linux/amd64 images only. Alchemy builds for that
+ * platform, which on an ARM machine means emulation; an `image` you name
+ * must have an amd64 variant.
+ * :::
+ *
+ * :::caution
+ * An image Alchemy builds needs `push.repository`. bunny.net's own registry
+ * (`registry.bunny.net`) does not accept an account API key, so the image
+ * goes to a registry you choose, and bunny.net pulls it from there: a public
+ * repository on Docker Hub or GitHub Container Registry as it is, any other
+ * through a `Bunny.Containers.Registry` passed as `registry`.
+ * :::
+ *
+ * :::caution
+ * bunny.net stores every environment variable as plain text, also the ones
+ * you pass as `Redacted`. They are kept secret in Alchemy's state and plan
+ * only.
+ * :::
  * @see https://docs.bunny.net/docs/magic-containers-overview
  *
- * ### Running a container
+ * ### Running a registry image
  * **Example:** A public image behind a CDN endpoint
  * ```typescript
  * const api = yield* Bunny.Containers.Application("Api", {
@@ -393,29 +621,12 @@ export type Application = Resource<
  * // api.url is https://mc-….bunny.run
  * ```
  *
- * **Example:** Environment variables, a command and a health check
- * ```typescript
- * const api = yield* Bunny.Containers.Application("Api", {
- *   image: "ghcr.io/acme/api:1.4.2",
- *   command: ["/app/server"],
- *   args: ["--port", "8080"],
- *   env: {
- *     LOG_LEVEL: "info",
- *     DATABASE_URL: yield* Config.redacted("DATABASE_URL"),
- *   },
- *   probes: {
- *     readiness: { type: "http", port: 8080, path: "/health" },
- *   },
- *   endpoints: { web: { port: 8080 } },
- * });
- * ```
- *
  * **Example:** A private image through a registry
  * ```typescript
  * const ghcr = yield* Bunny.Containers.Registry("Ghcr", {
  *   type: "gitHub",
  *   userName: "acme",
- *   password: yield* Config.redacted("GHCR_TOKEN"),
+ *   password: yield* Config.Redacted("GHCR_TOKEN"),
  * });
  *
  * const api = yield* Bunny.Containers.Application("Api", {
@@ -425,7 +636,138 @@ export type Application = Resource<
  * });
  * ```
  *
- * ### Regions and scaling
+ * ### Building a Dockerfile
+ * `context` is the build context, relative to where the deploy runs, and
+ * `dockerfile` the Dockerfile's path (`<context>/Dockerfile` by default).
+ * The image runs with its own `CMD`; nothing is added to its environment.
+ * Editing a file of the context plans an update.
+ *
+ * **Example:** Build, push with credentials, and run
+ * ```typescript
+ * const web = yield* Bunny.Containers.Application("Web", {
+ *   context: "./web",
+ *   push: {
+ *     repository: "ghcr.io/acme/web",
+ *     username: "acme",
+ *     password: yield* Config.Redacted("GHCR_TOKEN"),
+ *   },
+ *   endpoints: { web: { port: 8080 } },
+ * });
+ * ```
+ *
+ * **Example:** Build arguments
+ * ```typescript
+ * const web = yield* Bunny.Containers.Application("Web", {
+ *   context: "./web",
+ *   build: { args: { MESSAGE: "hello" } },
+ *   push: { repository: "ghcr.io/acme/web" },
+ *   endpoints: { web: { port: 8080 } },
+ * });
+ * ```
+ *
+ * ### Async program
+ * Called as a plain function, `main` points at an ordinary server file.
+ * Alchemy bundles it as it is, with no Effect runtime, and runs it on
+ * Node.js. The server listens on `PORT` and reads `env` from `process.env`;
+ * `Bunny.Containers.InferEnv` types those keys. Without `endpoints`, the
+ * program gets a CDN endpoint named `web` on its port.
+ *
+ * **Example:** A Node server with a typed environment
+ * ```typescript
+ * // alchemy.run.ts
+ * export const Api = Bunny.Containers.Application("Api", {
+ *   main: "./src/server.ts",
+ *   env: { GREETING: "hello", API_KEY: Config.Redacted("API_KEY") },
+ *   push: { repository: "ghcr.io/acme/api" },
+ * });
+ * export type ApiEnv = Bunny.Containers.InferEnv<typeof Api>;
+ * ```
+ *
+ * ```typescript
+ * // src/server.ts
+ * import { createServer } from "node:http";
+ * import type { ApiEnv } from "../alchemy.run.ts";
+ *
+ * const env = process.env as Partial<ApiEnv>;
+ *
+ * createServer((_request, response) => {
+ *   response.end(env.GREETING);
+ * }).listen(Number(process.env.PORT ?? 8080), "0.0.0.0");
+ * ```
+ *
+ * ### Effect program
+ * Declared as a class, the file is both the bundle entry
+ * (`main: import.meta.url`) and the program. Its outer Effect runs once when
+ * the container starts, and at deploy to collect what the program binds;
+ * the `fetch` handler it returns runs per request, served on `PORT`. When
+ * bunny.net stops the container, in-flight requests finish and the
+ * program's scope closes.
+ *
+ * **Example:** An HTTP handler
+ * ```typescript
+ * // src/Api.ts
+ * export default class Api extends Bunny.Containers.Application<Api>()(
+ *   "Api",
+ *   { main: import.meta.url, push: { repository: "ghcr.io/acme/api" } },
+ *   Effect.gen(function* () {
+ *     // init: runs once per container
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime: runs per request
+ *         return yield* HttpServerResponse.json({ ok: true });
+ *       }),
+ *     };
+ *   }),
+ * ) {}
+ * ```
+ *
+ * **Example:** Pull through a registry and read the environment
+ * ```typescript
+ * // src/Api.ts
+ * const Images = Bunny.Containers.Registry("Images", {
+ *   type: "oci",
+ *   hostName: "registry.example.com",
+ *   userName: "deploy",
+ *   password: Config.Redacted("REGISTRY_PASSWORD"),
+ * });
+ *
+ * export default class Api extends Bunny.Containers.Application<Api>()(
+ *   "Api",
+ *   {
+ *     main: import.meta.url,
+ *     registry: Images,
+ *     push: { repository: "registry.example.com/team/api" },
+ *     env: { GREETING: "hello" },
+ *   },
+ *   Effect.gen(function* () {
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const greeting = yield* Config.String("GREETING");
+ *         return yield* HttpServerResponse.json({ greeting });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }),
+ * ) {}
+ * ```
+ *
+ * ### Configuration
+ * **Example:** Environment variables, a command and a health check
+ * ```typescript
+ * const api = yield* Bunny.Containers.Application("Api", {
+ *   image: "ghcr.io/acme/api:1.4.2",
+ *   command: ["/app/server"],
+ *   args: ["--port", "8080"],
+ *   env: {
+ *     LOG_LEVEL: "info",
+ *     DATABASE_URL: yield* Config.Redacted("DATABASE_URL"),
+ *   },
+ *   probes: {
+ *     readiness: { type: "http", port: 8080, path: "/health" },
+ *   },
+ *   endpoints: { web: { port: 8080 } },
+ * });
+ * ```
+ *
  * **Example:** Two regions, up to five instances in each
  * ```typescript
  * const api = yield* Bunny.Containers.Application("Api", {
@@ -444,6 +786,15 @@ export type Application = Resource<
  *   regions: ["DE"],
  *   additionalRegions: ["NY", "SG"],
  *   maxRegions: 2,
+ * });
+ * ```
+ *
+ * **Example:** Stop an application and keep its configuration
+ * ```typescript
+ * const api = yield* Bunny.Containers.Application("Api", {
+ *   image: "traefik/whoami:v1.10",
+ *   endpoints: { web: { port: 80 } },
+ *   deploy: false,
  * });
  * ```
  *
@@ -474,7 +825,7 @@ export type Application = Resource<
  * ```typescript
  * const db = yield* Bunny.Containers.Application("Db", {
  *   image: "postgres:17",
- *   env: { POSTGRES_PASSWORD: yield* Config.redacted("POSTGRES_PASSWORD") },
+ *   env: { POSTGRES_PASSWORD: yield* Config.Redacted("POSTGRES_PASSWORD") },
  *   volumes: { data: { size: 10 } },
  *   volumeMounts: { data: "/var/lib/postgresql/data" },
  * });
@@ -493,14 +844,31 @@ export type Application = Resource<
  * });
  * ```
  *
- * ### Stopping an application
- * **Example:** Keep the configuration without running instances
+ * ### Packaging
+ * A bundled program (`main`) is built with rolldown into one file and put on
+ * a Node.js base image (`runtime` picks Node.js or Bun and its version;
+ * `image` beside `main` replaces the base). `build` takes bundler options
+ * for `main`, and Docker build arguments, secrets and the layer cache for a
+ * Dockerfile. Each build is pushed as `<push.repository>:<content hash>`,
+ * and the hash is the application's `codeHash`: an unchanged program plans
+ * nothing, a changed one plans an update. Without `push.username` and
+ * `push.password`, the push uses the deploying machine's own `docker login`.
+ *
+ * **Example:** Push with the machine's Docker login, pull through a registry
  * ```typescript
- * const api = yield* Bunny.Containers.Application("Api", {
- *   image: "traefik/whoami:v1.10",
- *   endpoints: { web: { port: 80 } },
- *   deploy: false,
+ * const images = yield* Bunny.Containers.Registry("Images", {
+ *   type: "oci",
+ *   hostName: "registry.example.com",
+ *   userName: "deploy",
+ *   password: yield* Config.Redacted("REGISTRY_PASSWORD"),
  * });
+ *
+ * const api = yield* Bunny.Containers.Application("Api", {
+ *   main: "./src/server.ts",
+ *   registry: images.registryId,
+ *   push: { repository: "registry.example.com/team/api" },
+ * });
+ * // api.codeHash is the tag the image was pushed under
  * ```
  *
  * ### Looking up an existing application
@@ -512,12 +880,94 @@ export type Application = Resource<
  * @resource
  * @product Magic Containers
  */
-export const Application = Resource<Application>("Bunny.Containers.Application");
+export const Application: {
+  /**
+   * Async form: captures the `env` literal so {@link InferEnv} can type the
+   * program's environment.
+   */
+  <const Env extends Record<string, any>, PropsReq = never>(
+    id: string,
+    props:
+      | InputProps<ApplicationProps<Env>>
+      | Effect.Effect<InputProps<ApplicationProps<Env>>, never, PropsReq>,
+  ): Effect.Effect<Application<Env>, never, Providers | PropsReq>;
+} & Platform<Application, ApplicationServices, ApplicationShape, ApplicationRuntimeContext> & {
+    /**
+     * Reference an application this stack doesn't manage by its name.
+     * Resolves during plan/deploy and fails when no such application exists.
+     */
+    lookup(props: PropsInput<ApplicationLookup>): Application;
+  } = Platform("Bunny.Containers.Application", {
+  createRuntimeContext: createHostRuntimeContext("Bunny.Containers.Application"),
+  // `{ registry: Registry(...) }` at module scope is an Effect. Yield it so
+  // the registry is declared and `news.registry` is its attributes.
+  transformProps: (_id, props) =>
+    Effect.gen(function* () {
+      if (globalThis.__ALCHEMY_RUNTIME__ || !Effect.isEffect(props.registry)) return props;
+      const registry = yield* props.registry as Effect.Effect<Registry, never, Providers>;
+      return { ...props, registry };
+    }),
+});
 
 /** Name of the container the top-level props describe. */
 const MAIN_CONTAINER = "app";
 
 const DEFAULT_REGION = "DE";
+
+/** Port a bundled program listens on when `port` is not set. */
+const DEFAULT_PORT = 8080;
+
+/** Magic Containers runs linux/amd64 images only. */
+const PLATFORM = "linux/amd64";
+
+/** The generated entry for an Effect `main`: the bootstrap plus the user's module. */
+const effectBootstrap =
+  (handler: string) =>
+  (importPath: string): string =>
+    `
+import { bootstrap } from "@alchemy.run/bunny/Containers/Bootstrap";
+import { ${handler} as entrypoint } from ${JSON.stringify(importPath)};
+
+await bootstrap(entrypoint);
+`;
+
+/**
+ * How the image source of `props` is bundled, built and hashed. An async
+ * `main` (`isExternal`) is bundled as it is, without the bootstrap.
+ */
+const imageOptions = (id: string, props: ApplicationProps) => {
+  const source = props as ImageSourceLike;
+  return {
+    id,
+    source,
+    platform: PLATFORM,
+    port: props.port ?? DEFAULT_PORT,
+    isExternal: props.isExternal,
+    bootstrap: effectBootstrap(source.handler ?? "default"),
+  };
+};
+
+/** Whether Alchemy builds the image of `props`, rather than running a registry image. */
+const isBuilt = (props: ApplicationProps) => {
+  const kind = imageSourceKind(props as ImageSourceLike);
+  return kind === "main" || kind === "context";
+};
+
+/** The id of the registry a container pulls through, once the prop is resolved. */
+const registryIdOf = (registry: ApplicationPropsBase["registry"]): number | undefined =>
+  typeof registry === "number"
+    ? registry
+    : registry === undefined || Effect.isEffect(registry)
+      ? undefined
+      : registry.registryId;
+
+/** Environment that bindings attach, later bindings over earlier ones. */
+const bindingEnv = (
+  bindings: ReadonlyArray<ResourceBinding<ApplicationBinding> & { action?: string }>,
+) =>
+  bindings
+    .filter((binding) => binding.action !== "delete")
+    .reduce<Record<string, unknown>>((env, binding) => ({ ...env, ...binding.data?.env }), {});
 
 const STATUSES = ["unknown", "active", "progressing", "inactive", "failing", "suspended"] as const;
 
@@ -548,8 +998,11 @@ const droppedVolumes = (
 ) => current.filter((name) => desired?.[name] === undefined);
 
 /** Every container of the application, the main one included, by name. */
-const containersOf = (props: ApplicationProps): Record<string, ApplicationContainer> => ({
-  [MAIN_CONTAINER]: props,
+const containersOf = (
+  main: ApplicationContainer,
+  props: ApplicationPropsBase,
+): Record<string, ApplicationContainer> => ({
+  [MAIN_CONTAINER]: main,
   ...props.containers,
 });
 
@@ -738,8 +1191,13 @@ export const ApplicationProvider = () =>
       const deploy = yield* containers.deployApplication;
       const undeploy = yield* containers.undeployApplication;
       const findImage = yield* containers.findContainerImage;
+      const stack = yield* Stack;
+      const images = yield* makeContainerImageSource;
 
-      const toAttrs = (app: containers.Application): ApplicationAttributes => {
+      const toAttrs = (
+        app: containers.Application,
+        codeHash: string | undefined,
+      ): ApplicationAttributes => {
         const endpoints = app.containerTemplates.flatMap((template) =>
           template.endpoints.map(
             (endpoint) =>
@@ -775,6 +1233,7 @@ export const ApplicationProvider = () =>
           ),
           volumes: Object.fromEntries(app.volumes.map((volume) => [volume.name, volume.size])),
           regions: regionIds(app.regionSettings.requiredRegionIds),
+          codeHash,
         };
       };
 
@@ -801,9 +1260,10 @@ export const ApplicationProvider = () =>
 
       const resolveImage = Effect.fn(function* (spec: ApplicationContainer) {
         const { reference, pinned } = splitImage(spec.image);
+        const registryId = registryIdOf(spec.registry);
         const found = yield* findImage({
           image: reference,
-          registryIds: spec.registry === undefined ? ["dockerhub", "github"] : [`${spec.registry}`],
+          registryIds: registryId === undefined ? ["dockerhub", "github"] : [`${registryId}`],
         });
         const image = found.items?.[0];
         if (!image) {
@@ -822,6 +1282,40 @@ export const ApplicationProvider = () =>
           digest: image.imageDigest,
           pinned,
         } satisfies ResolvedImage;
+      });
+
+      /**
+       * Bundle or build the image of `props` for linux/amd64 and push it to
+       * `push.repository` under its content hash.
+       */
+      const publish = Effect.fn(function* (
+        id: string,
+        props: ApplicationProps,
+        session: { note: (message: string) => Effect.Effect<void> },
+      ) {
+        const push = props.push;
+        if (push === undefined) return yield* new ApplicationPushTargetRequired({ id });
+        const repository = push.repository.replace(/\/+$/, "");
+        return yield* images.resolve(
+          { ...imageOptions(id, props), session },
+          {
+            repositoryUri: Effect.succeed(repository),
+            // A registry has no cheap existence probe every host answers;
+            // this runs only when the image changed, and the local build
+            // cache makes an unchanged rebuild fast.
+            hasTag: () => Effect.succeed(false),
+            credentials: Effect.succeed(
+              push.username !== undefined && push.password !== undefined
+                ? {
+                    // Docker keys credentials by host.
+                    server: repository.split("/")[0]!,
+                    username: push.username,
+                    password: push.password,
+                  }
+                : undefined,
+            ),
+          },
+        );
       });
 
       /**
@@ -856,12 +1350,15 @@ export const ApplicationProvider = () =>
               item.id === undefined ? Effect.undefined : getOrUndefined(item.id),
             ),
             Stream.filter((app) => app !== undefined),
-            Stream.map(toAttrs),
+            Stream.map((app) => toAttrs(app, undefined)),
             Stream.runCollect,
             Effect.map((apps) => [...apps]),
           ),
 
-        diff: Effect.fn(function* ({ id, news, output }) {
+        diff: Effect.fn(function* ({ id, news: desired, output }) {
+          // An Effect program's handlers never resolve at plan time; the
+          // code hash below stands for them.
+          const news = stripExportEffects(desired);
           if (!isResolved(news) || !output) return undefined;
           const name = yield* applicationName(id, news.name);
           if (name !== output.name) return { action: "replace" } as const;
@@ -875,6 +1372,12 @@ export const ApplicationProvider = () =>
               })),
             } as const;
           }
+          // A built image changes with its program or build context, which
+          // no prop shows.
+          if (isBuilt(news)) {
+            const hash = yield* images.hash(imageOptions(id, news));
+            if (hash !== output.codeHash) return { action: "update" } as const;
+          }
           return undefined;
         }),
 
@@ -885,15 +1388,58 @@ export const ApplicationProvider = () =>
           // bunny.net has no tags: an application found under an explicit,
           // user-chosen name without prior state may belong to someone else.
           const ours = output !== undefined || olds?.name === undefined;
-          return ours ? toAttrs(app) : Unowned(toAttrs(app));
+          const attrs = toAttrs(app, output?.codeHash);
+          return ours ? attrs : Unowned(attrs);
         }),
 
-        reconcile: Effect.fn(function* ({ id, news, output }) {
+        reconcile: Effect.fn(function* ({ id, news, output, bindings, session }) {
           const name = output?.name ?? (yield* applicationName(id, news.name));
           const wanted = news.deploy === false ? "inactive" : "active";
 
-          const specs = sortedEntries(containersOf(news));
-          const images = yield* Effect.forEach(specs, ([, spec]) => resolveImage(spec));
+          // The main container's image: a registry reference as it is, or
+          // one built here and pushed for bunny.net to pull.
+          const source = news as ImageSourceLike;
+          const kind = imageSourceKind(source);
+          yield* validateImageSource(id, source);
+          const built = isBuilt(news) ? yield* publish(id, news, session) : undefined;
+          const image = built?.imageUri ?? source.image;
+          if (image === undefined) return yield* new ApplicationSourceMissing({ id });
+
+          // A bundled program reads its stack and port from the environment
+          // and is reachable by default; any other image runs as declared.
+          const port = news.port ?? DEFAULT_PORT;
+          const main: ApplicationContainer = {
+            ...news,
+            image,
+            registry: registryIdOf(news.registry),
+            endpoints: news.endpoints ?? (kind === "main" ? { web: { port } } : undefined),
+            env: envStrings({
+              ...bindingEnv(bindings),
+              ...(kind === "main"
+                ? {
+                    ALCHEMY_STACK_NAME: stack.name,
+                    ALCHEMY_STAGE: stack.stage,
+                    ALCHEMY_PHASE: "runtime",
+                    PORT: String(port),
+                  }
+                : {}),
+              ...news.env,
+            }),
+          };
+
+          const specs = sortedEntries(containersOf(main, news));
+          const resolved = yield* Effect.forEach(specs, ([container, spec]) =>
+            container === MAIN_CONTAINER && built !== undefined
+              ? // A tag pushed a moment ago is not always listed yet.
+                resolveImage(spec).pipe(
+                  Effect.retry({
+                    while: (error) => error._tag === "ApplicationImageNotFound",
+                    schedule: Schedule.spaced("3 seconds"),
+                    times: 5,
+                  }),
+                )
+              : resolveImage(spec),
+          );
 
           /** The desired state, with the ids and digests `app` already has. */
           const desiredFor = (app: containers.Application | undefined) => {
@@ -911,7 +1457,7 @@ export const ApplicationProvider = () =>
                 containerRequest(
                   container,
                   spec,
-                  images[index]!,
+                  resolved[index]!,
                   app?.containerTemplates.find((template) => template.name === container),
                 ),
               ),
@@ -1004,7 +1550,8 @@ export const ApplicationProvider = () =>
             );
           }
 
-          return toAttrs(yield* awaitStatus(appId, wanted));
+          const settled = yield* awaitStatus(appId, wanted);
+          return toAttrs(settled, built?.codeHash);
         }),
 
         // Deleting the application deletes its containers, endpoints, pull
@@ -1017,7 +1564,7 @@ export const ApplicationProvider = () =>
 
         lookup: Effect.fn(function* ({ name }) {
           const app = yield* observe(undefined, name);
-          return app ? toAttrs(app) : undefined;
+          return app ? toAttrs(app, undefined) : undefined;
         }),
       };
     }),

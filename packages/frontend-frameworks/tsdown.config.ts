@@ -31,6 +31,7 @@ export default defineConfig([
       "astro/aws": "src/astro/aws.ts",
       "astro/node": "src/astro/node.ts",
       "astro/azure": "src/astro/azure.ts",
+      "astro/bunny": "src/astro/bunny.ts",
       "astro/cloudflare": "src/astro/cloudflare.ts",
       "astro/entrypoints/aws-server": "src/astro/entrypoints/aws-server.ts",
       "astro/entrypoints/node-server": "src/astro/entrypoints/node-server.ts",

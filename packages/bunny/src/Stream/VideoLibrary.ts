@@ -371,6 +371,44 @@ export type VideoLibrary = Resource<
  * const videos = Bunny.Stream.VideoLibrary.lookup({ name: "marketing" });
  * ```
  *
+ * ### Reading videos at runtime
+ * Bind the library on a Worker, a Function or an Edge Script to work with
+ * its videos there. A read binding gives the host the library's read-only
+ * API key, a write binding its API key; neither is an account key.
+ *
+ * **Example:** List the library's videos
+ * ```typescript
+ * // init
+ * const videos = yield* Bunny.Stream.ReadLibrary(Videos);
+ * // runtime
+ * const all = yield* Stream.runCollect(videos.listVideos({ orderBy: "date" }));
+ * const video = yield* videos.getVideo(all[0].guid);
+ * const play = yield* videos.getVideoPlayData(video.guid);
+ * // provide Bunny.Stream.ReadLibraryHttp on the host
+ * ```
+ *
+ * ### Uploading videos at runtime
+ * **Example:** Create a video, upload its file and rename it
+ * ```typescript
+ * // init
+ * const videos = yield* Bunny.Stream.ReadWriteLibrary(Videos);
+ * // runtime
+ * const created = yield* videos.createVideo({ title: "Launch trailer" });
+ * yield* videos.uploadVideo(created.guid, file);
+ * yield* videos.updateVideo(created.guid, { title: "Launch trailer (final)" });
+ * const video = yield* videos.getVideo(created.guid);
+ * // provide Bunny.Stream.ReadWriteLibraryHttp on the host
+ * ```
+ *
+ * **Example:** Bind one operation
+ * ```typescript
+ * // init: this client can only delete videos
+ * const deleteVideo = yield* Bunny.Stream.DeleteVideo(Videos);
+ * // runtime
+ * yield* deleteVideo(videoId);
+ * // provide Bunny.Stream.DeleteVideoHttp on the host
+ * ```
+ *
  * @resource
  * @product Stream
  */

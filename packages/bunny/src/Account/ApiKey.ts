@@ -132,11 +132,23 @@ export interface ApiKeyAttributes {
   key: Redacted.Redacted<string>;
 }
 
+/**
+ * What a binding adds to a key: the permissions a host needs for one bound
+ * resource, and the resources they are limited to. The key holds the union
+ * of its props and every binding.
+ */
+export interface ApiKeyBinding {
+  /** Permissions the binding needs, e.g. `PullZone.Purge`. */
+  permissions?: ApiKeyPermission[];
+  /** Resources the permissions apply to, by resource type. */
+  resources?: Partial<Record<ApiKeyResourceType, Array<string | number>>>;
+}
+
 export type ApiKey = Resource<
   "Bunny.Account.ApiKey",
   ApiKeyProps,
   ApiKeyAttributes,
-  never,
+  ApiKeyBinding,
   Providers
 >;
 
@@ -234,16 +246,47 @@ const fingerprint = (config: ApiKeyConfig) =>
     config.globalAllow,
   ]);
 
-const desiredOf = (name: string, props: ApiKeyProps): ApiKeyConfig => {
-  const permissions = (props.permissions ?? []).map((permission) => permission.toLowerCase());
+/** The grants of the props and of every binding, as one list. */
+const grantsOf = (
+  props: ApiKeyProps,
+  bindings: ReadonlyArray<{ readonly data: ApiKeyBinding }>,
+): ApiKeyBinding[] => [
+  { permissions: props.permissions, resources: props.resources },
+  ...bindings.map((binding) => binding.data),
+];
+
+/** Every granted permission once, in the case it was written in. */
+const permissionsOf = (grants: ReadonlyArray<ApiKeyBinding>) => [
+  ...new Map(
+    grants
+      .flatMap((grant) => grant.permissions ?? [])
+      .map((permission) => [permission.toLowerCase(), permission] as const),
+  ).values(),
+];
+
+const desiredOf = (
+  name: string,
+  props: ApiKeyProps,
+  bindings: ReadonlyArray<{ readonly data: ApiKeyBinding }> = [],
+): ApiKeyConfig => {
+  const grants = grantsOf(props, bindings);
+  const permissions = permissionsOf(grants).map((permission) => permission.toLowerCase());
+  // The ids each grant names, per type; `*` anywhere covers the type.
+  const named: Record<string, Set<string>> = {};
+  for (const grant of grants) {
+    for (const [type, ids] of Object.entries(grant.resources ?? {})) {
+      const set = (named[type.toLowerCase()] ??= new Set());
+      for (const id of ids ?? []) set.add(String(id));
+    }
+  }
   const resources: Record<string, string[]> = {};
   // A permission does nothing without an entry for its resource type.
   for (const permission of permissions) {
     const [type = ""] = permission.split(".");
     resources[type] = ["*"];
   }
-  for (const [type, ids] of Object.entries(props.resources ?? {})) {
-    resources[type.toLowerCase()] = (ids ?? []).map(String);
+  for (const [type, ids] of Object.entries(named)) {
+    resources[type] = ids.has("*") ? ["*"] : [...ids];
   }
   return {
     name,
@@ -317,12 +360,15 @@ export const ApiKeyProvider = () =>
         // is a prop still unresolved at plan time (a resource id in
         // `resources` whose resource is being replaced). An explicit name is
         // unique, so the old key goes first.
-        diff: Effect.fn(function* ({ id, news, output }) {
+        // A binding adds grants, so a changed binding replaces the key too.
+        diff: Effect.fn(function* ({ id, news, newBindings, output }) {
           if (!output) return undefined;
           const deleteFirst = "name" in news && news.name !== undefined;
-          if (!isResolved(news)) return { action: "replace", deleteFirst } as const;
+          if (!isResolved(news) || !isResolved(newBindings)) {
+            return { action: "replace", deleteFirst } as const;
+          }
           const name = yield* keyName(id, news.name);
-          if (fingerprint(desiredOf(name, news)) !== fingerprint(output)) {
+          if (fingerprint(desiredOf(name, news, newBindings)) !== fingerprint(output)) {
             return { action: "replace", deleteFirst } as const;
           }
           return undefined;
@@ -345,9 +391,9 @@ export const ApiKeyProvider = () =>
           return ours ? attrs : Unowned(attrs);
         }),
 
-        reconcile: Effect.fn(function* ({ id, news, output }) {
+        reconcile: Effect.fn(function* ({ id, news, output, bindings }) {
           const name = yield* keyName(id, news.name);
-          const desired = desiredOf(name, news);
+          const desired = desiredOf(name, news, bindings);
 
           // Observe: the key state points at, else one holding the name.
           const byId = output ? yield* getById(output.apiKeyId) : undefined;
@@ -369,7 +415,7 @@ export const ApiKeyProvider = () =>
           const created = yield* create({
             Name: name,
             Description: desired.description,
-            Permissions: news.permissions ?? [],
+            Permissions: permissionsOf(grantsOf(news, bindings)),
             Resources: desired.resources,
             ValidIps: desired.validIps,
             Expiry: desired.expiry,

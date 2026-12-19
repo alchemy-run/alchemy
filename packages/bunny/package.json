@@ -29,15 +29,20 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./Containers/Bootstrap": "./src/Containers/Bootstrap.ts",
+    "./Scripting/Bootstrap": "./src/Scripting/Bootstrap.ts",
     "./Account": "./src/Account/index.ts",
     "./CDN": "./src/CDN/index.ts",
     "./Containers": "./src/Containers/index.ts",
     "./Database": "./src/Database/index.ts",
     "./DNS": "./src/DNS/index.ts",
     "./LoadBalancing": "./src/LoadBalancing/index.ts",
+    "./Logging": "./src/Logging/index.ts",
     "./Scripting": "./src/Scripting/index.ts",
+    "./Shield": "./src/Shield/index.ts",
     "./Storage": "./src/Storage/index.ts",
     "./Stream": "./src/Stream/index.ts",
+    "./Website": "./src/Website/index.ts",
     "./*": "./src/*.ts",
     "./package.json": "./package.json"
   },
@@ -48,6 +53,16 @@
         "bun": "./src/index.ts",
         "worker": "./src/index.ts",
         "default": "./lib/index.js"
+      },
+      "./Containers/Bootstrap": {
+        "types": "./src/Containers/Bootstrap.ts",
+        "bun": "./src/Containers/Bootstrap.ts",
+        "default": "./src/Containers/Bootstrap.ts"
+      },
+      "./Scripting/Bootstrap": {
+        "types": "./src/Scripting/Bootstrap.ts",
+        "bun": "./src/Scripting/Bootstrap.ts",
+        "default": "./src/Scripting/Bootstrap.ts"
       },
       "./Account": {
         "types": "./lib/Account/index.d.ts",
@@ -85,11 +100,23 @@
         "worker": "./src/LoadBalancing/index.ts",
         "default": "./lib/LoadBalancing/index.js"
       },
+      "./Logging": {
+        "types": "./lib/Logging/index.d.ts",
+        "bun": "./src/Logging/index.ts",
+        "worker": "./src/Logging/index.ts",
+        "default": "./lib/Logging/index.js"
+      },
       "./Scripting": {
         "types": "./lib/Scripting/index.d.ts",
         "bun": "./src/Scripting/index.ts",
         "worker": "./src/Scripting/index.ts",
         "default": "./lib/Scripting/index.js"
+      },
+      "./Shield": {
+        "types": "./lib/Shield/index.d.ts",
+        "bun": "./src/Shield/index.ts",
+        "worker": "./src/Shield/index.ts",
+        "default": "./lib/Shield/index.js"
       },
       "./Storage": {
         "types": "./lib/Storage/index.d.ts",
@@ -102,6 +129,12 @@
         "bun": "./src/Stream/index.ts",
         "worker": "./src/Stream/index.ts",
         "default": "./lib/Stream/index.js"
+      },
+      "./Website": {
+        "types": "./lib/Website/index.d.ts",
+        "bun": "./src/Website/index.ts",
+        "worker": "./src/Website/index.ts",
+        "default": "./lib/Website/index.js"
       },
       "./internal/*": null,
       "./*/internal": null,
@@ -119,19 +152,27 @@
     "build:package": "node scripts/build.ts"
   },
   "dependencies": {
+    "@alchemy.run/docker": "workspace:*",
     "@alchemy.run/sql": "workspace:*",
     "@distilled.cloud/bunny": "workspace:*",
     "@distilled.cloud/core": "workspace:*"
   },
   "devDependencies": {
+    "@effect/platform-node": "catalog:",
     "@types/bun": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
     "typescript": "catalog:"
   },
   "peerDependencies": {
+    "@effect/platform-node": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "@effect/platform-node": {
+      "optional": true
+    }
   },
   "alchemy": {
     "contributes": [

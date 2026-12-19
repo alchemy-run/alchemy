@@ -78,12 +78,29 @@ if (typeof fetchHandler === "function") {
 }
 `;
 
-// EXTENSION POINT (Effect form): the `Platform`-based class form adds a
-// second entry here, e.g. `bundleEffectScript`, with a bootstrap that builds
-// the program's layers once and serves its `fetch` through `Bunny.v1.serve`.
-// It reuses `buildSingleFile` below; nothing else in this module changes.
+/**
+ * The entry of an Effect-form script: a shim that imports only this
+ * package's `Scripting/Bootstrap` and the user's `main`. The bootstrap registers the
+ * handler with `Bunny.v1.serve` and builds the program on the first request.
+ * The stack's name and stage are constants in the bundle rather than two of
+ * the script's 128 variables.
+ */
+const effectEntry =
+  (stack: { readonly name: string; readonly stage: string }) => (importPath: string) =>
+    `
+import { bootstrap } from "@alchemy.run/bunny/Scripting/Bootstrap";
+import entrypoint from ${JSON.stringify(importPath)};
 
-const buildSingleFile = Effect.fn(function* (main: string, entry: (importPath: string) => string) {
+bootstrap(entrypoint, ${JSON.stringify({ name: stack.name, stage: stack.stage })});
+`;
+
+const buildSingleFile = Effect.fn(function* (
+  main: string,
+  entry: (importPath: string) => string,
+  // An async script ships as written; an Effect one is tree-shaken with
+  // Effect's pure annotations.
+  pure: boolean,
+) {
   const virtualEntryPlugin = yield* Bundle.virtualEntryPlugin;
   const realMain = yield* resolveMainPath(main);
   const cwd = yield* findCwdForBundle(realMain);
@@ -103,8 +120,7 @@ const buildSingleFile = Effect.fn(function* (main: string, entry: (importPath: s
       entryFileNames: "index.mjs",
       codeSplitting: false,
     },
-    // An async script ships as written: no Effect pure-annotation pass.
-    { pure: false },
+    pure ? undefined : { pure: false },
   );
   if (output.files.length !== 1) {
     return yield* new ScriptBundleNotSingleFile({ files: output.files.map((file) => file.path) });
@@ -124,4 +140,24 @@ const buildSingleFile = Effect.fn(function* (main: string, entry: (importPath: s
  * Bundle an async (non-Effect) handler file into the single ESM file an
  * Edge Script runs. The file is bundled as written, with no Effect runtime.
  */
-export const bundleAsyncScript = (main: string) => buildSingleFile(main, asyncEntry);
+export const bundleAsyncScript = (main: string) => buildSingleFile(main, asyncEntry, false);
+
+/**
+ * Bundle an Effect-form script (`main: import.meta.url`) into the single ESM
+ * file an Edge Script runs: the program, the Effect runtime and the
+ * bootstrap that serves its `fetch`. `Bundle.build` folds
+ * `globalThis.__ALCHEMY_RUNTIME__` to `true` and `__ALCHEMY_GATEWAY__` to
+ * `false`, so deploy-only code is dropped. There is no host-identity define:
+ * bunny.net issues a script no identity token to exchange.
+ */
+export const bundleEffectScript = (
+  main: string,
+  stack: { readonly name: string; readonly stage: string },
+) => buildSingleFile(main, effectEntry(stack), true);
+
+/** Bundle a script in the form its props declare. */
+export const bundleScript = (
+  props: { readonly main: string; readonly isExternal?: boolean | undefined },
+  stack: { readonly name: string; readonly stage: string },
+) =>
+  props.isExternal === true ? bundleAsyncScript(props.main) : bundleEffectScript(props.main, stack);

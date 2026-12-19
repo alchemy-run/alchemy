@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type { Providers } from "../Providers.ts";
+import { DEFAULT_SOA_EMAIL, toZoneAttrs } from "./internal.ts";
 
 /** bunny.net answered a DNS zone without the members every zone has. */
 export class DnsZoneUnexpectedResponse extends Data.TaggedError("DnsZoneUnexpectedResponse")<{
@@ -220,7 +221,6 @@ export const Zone = Resource<Zone>("Bunny.DNS.Zone");
 // `CustomNameserversEnabled` off leaves the custom values in place, so
 // reconcile writes these back.
 const DEFAULT_NAMESERVERS: [string, string] = ["kiki.bunny.net", "coco.bunny.net"];
-const DEFAULT_SOA_EMAIL = "hostmaster@bunny.net";
 
 const dsOf = (ds: core.DnsSecDsRecordModel): ZoneDsRecord | undefined =>
   ds.Enabled && ds.DsRecord
@@ -248,26 +248,13 @@ export const ZoneProvider = () =>
       const disableDnsSec = yield* core.disableDnsZoneDnsSec;
 
       const toAttrs = Effect.fn(function* (zone: core.DnsZoneModel, ds: ZoneDsRecord | undefined) {
-        if (zone.Id === undefined || !zone.Domain || !zone.Nameserver1 || !zone.Nameserver2) {
+        const { Id, Domain, Nameserver1, Nameserver2 } = zone;
+        if (Id === undefined || !Domain || !Nameserver1 || !Nameserver2) {
           return yield* new DnsZoneUnexpectedResponse({
-            message: `bunny.net DNS zone "${zone.Domain ?? zone.Id}" is missing its id, domain or nameservers`,
+            message: `bunny.net DNS zone "${Domain ?? Id}" is missing its id, domain or nameservers`,
           });
         }
-        const dnssec = zone.DnsSecEnabled ?? false;
-        return {
-          zoneId: zone.Id,
-          domain: zone.Domain.toLowerCase(),
-          nameservers: [zone.Nameserver1, zone.Nameserver2],
-          customNameservers: zone.CustomNameserversEnabled ?? false,
-          soaEmail: zone.SoaEmail ?? DEFAULT_SOA_EMAIL,
-          nameserversDetected: zone.NameserversDetected ?? false,
-          logging: zone.LoggingEnabled ?? false,
-          logAnonymization: zone.LoggingIPAnonymizationEnabled ?? true,
-          logAnonymizationType: zone.LogAnonymizationType === 1 ? "drop" : "one-digit",
-          certificateKeyType: zone.CertificateKeyType === 1 ? "rsa" : "ecdsa",
-          dnssec,
-          ds: dnssec ? ds : undefined,
-        } satisfies ZoneAttributes;
+        return toZoneAttrs({ ...zone, Id, Domain, Nameserver1, Nameserver2 }, ds);
       });
 
       // Lite view: a zone's settings without its records.
