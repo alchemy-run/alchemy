@@ -8,8 +8,20 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { RailwayEnvironment } from "./Environment.ts";
+import {
+  environmentCreate,
+  environmentDelete,
+  findEnvironmentByName,
+  getEnvironmentById,
+} from "./EnvironmentQueries.ts";
+import { sourceRowOf, type ProjectFork } from "./Fork.ts";
 import { waitUntilDeleted } from "./GraphQL.ts";
-import { createRailwayName, matchesAlchemyPhysicalName, sanitizeRailwayName } from "./Metadata.ts";
+import {
+  createRailwayEnvironmentName,
+  createRailwayName,
+  matchesAlchemyPhysicalName,
+  sanitizeRailwayName,
+} from "./Metadata.ts";
 import type { Providers } from "./Providers.ts";
 import { waitOutCreateRateLimit } from "./transient.ts";
 
@@ -46,6 +58,20 @@ export interface ProjectProps {
    * is `production`). Create-only; ignored on update.
    */
   defaultEnvironmentName?: string;
+  /**
+   * Fork another stage of this stack instead of creating a project. The
+   * Project finds the project `stage` deployed and copies its environment
+   * into a new one for this stage, with its services, volumes, variables
+   * and configuration. Every resource on this Project binds to its copy and
+   * changes it in this environment only. Destroying this stage deletes the
+   * forked environment and leaves `stage` untouched.
+   *
+   * Deploy `stage` first. Changing `fork` replaces the Project.
+   */
+  fork?: {
+    /** The stage to fork, e.g. `"prod"`. */
+    stage: string;
+  };
 }
 
 export type Project = Resource<
@@ -58,10 +84,15 @@ export type Project = Resource<
     name: string;
     /** Workspace the project lives in. */
     workspaceId: string;
-    /** Primary / base environment id created with the project. */
+    /**
+     * The environment this stage deploys into: the primary environment
+     * created with the project, or the forked environment when `fork` is set.
+     */
     environmentId: string;
     /** Dashboard URL (`https://railway.com/project/{projectId}`). */
     url: string;
+    /** The stage and environment this Project forked, when `fork` is set. */
+    fork?: ProjectFork;
   },
   never,
   Providers,
@@ -168,6 +199,33 @@ export interface ProjectLookup {
  * const db = yield* Railway.Postgres("Db", { project });
  * ```
  *
+ * ### Fork another stage
+ * `fork` turns a stage into a copy of another: the Project copies the
+ * `prod` stage's environment, live databases and volumes included, into an
+ * environment of its own. The rest of the stack is unchanged. Each service,
+ * database and variable binds to its copy and deploys only there, so an
+ * agent can change and test the copy while `prod` keeps serving.
+ *
+ * **Example:** Every stage but prod forks prod
+ * ```typescript
+ * import * as Alchemy from "alchemy";
+ *
+ * const stage = yield* Alchemy.Stage;
+ * const app = yield* Railway.Project("App", {
+ *   fork: stage === "prod" ? undefined : { stage: "prod" },
+ * });
+ * const db = yield* Railway.Postgres("Db", { project: app });
+ * const api = yield* Railway.Service("Api", {
+ *   project: app,
+ *   main: "./src/api.ts",
+ * });
+ * ```
+ *
+ * `alchemy deploy --stage agent-1` creates the fork and deploys the
+ * stack's code to its copy of `Api`. `alchemy destroy --stage agent-1`
+ * deletes the forked environment. A resource `prod` doesn't have is created
+ * in the fork only.
+ *
  * @resource
  * @product Project
  */
@@ -175,6 +233,18 @@ export const Project = Resource<Project>("Railway.Project");
 
 export class ProjectNotCreated extends Data.TaggedError("Railway.ProjectNotCreated")<{
   resourceName: string;
+}> {}
+
+export class ProjectForkSourceNotFound extends Data.TaggedError(
+  "Railway.ProjectForkSourceNotFound",
+)<{
+  stage: string;
+  message: string;
+}> {}
+
+export class ProjectForkNotCreated extends Data.TaggedError("Railway.ProjectForkNotCreated")<{
+  stage: string;
+  projectId: string;
 }> {}
 
 /** Workspace id from a get-by-id or list-node Project payload. */
@@ -359,6 +429,86 @@ const readProjectAttributes = Effect.fn(function* ({
   return matchesAlchemyPhysicalName(found.name) ? attrs : Unowned(attrs);
 });
 
+/**
+ * The project the source stage deployed, read from that stage's state for
+ * this same Project and confirmed live.
+ */
+const forkSource = Effect.fn(function* (stage: string) {
+  const row = yield* sourceRowOf(stage);
+  const attrs = row?.attr as Partial<Project["Attributes"]> | undefined;
+  const project =
+    attrs?.projectId !== undefined && attrs.projectId.length > 0
+      ? yield* getById(attrs.projectId)
+      : undefined;
+  if (attrs === undefined || attrs.environmentId === undefined || project === undefined) {
+    return yield* new ProjectForkSourceNotFound({
+      stage,
+      message: `Railway.Project can't fork stage '${stage}': it has no deployed project. Deploy stage '${stage}' first.`,
+    });
+  }
+  return { project, environmentId: attrs.environmentId };
+});
+
+const forkAttrs = (
+  project: CloudProject,
+  environmentId: string,
+  fork: ProjectFork,
+): Project["Attributes"] => ({
+  ...toAttrs(project),
+  environmentId,
+  url: `https://railway.com/project/${project.id}?environmentId=${environmentId}`,
+  fork,
+});
+
+/** The forked environment this stage owns, by its recorded id or its name. */
+const observeFork = Effect.fn(function* (
+  id: string,
+  projectId: string,
+  output: Partial<Project["Attributes"]> | undefined,
+) {
+  const recorded =
+    output?.fork !== undefined && output.environmentId !== undefined
+      ? yield* getEnvironmentById(output.environmentId, projectId)
+      : undefined;
+  return (
+    recorded ?? (yield* findEnvironmentByName(projectId, yield* createRailwayEnvironmentName(id)))
+  );
+});
+
+/**
+ * A forked Project: observe the source stage's project, ensure this stage's
+ * copy of its environment, and touch nothing project-wide, which the source
+ * stage owns.
+ */
+const reconcileFork = Effect.fn(function* ({
+  id,
+  stage,
+  output,
+}: {
+  id: string;
+  stage: string;
+  output: Project["Attributes"] | undefined;
+}) {
+  const source = yield* forkSource(stage);
+  const projectId = source.project.id;
+  let environment = yield* observeFork(id, projectId, output);
+  if (environment === undefined) {
+    const name = yield* createRailwayEnvironmentName(id);
+    environment =
+      (yield* waitOutCreateRateLimit(
+        environmentCreate({ name, projectId, sourceEnvironmentId: source.environmentId }),
+      ).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined))) ??
+      (yield* findEnvironmentByName(projectId, name));
+  }
+  if (environment === undefined) {
+    return yield* new ProjectForkNotCreated({ stage, projectId });
+  }
+  return forkAttrs(source.project, environment.id, {
+    stage,
+    sourceEnvironmentId: source.environmentId,
+  });
+});
+
 export const ProjectProvider = () =>
   Provider.succeed(Project, {
     stables: ["projectId", "workspaceId", "environmentId"],
@@ -368,7 +518,7 @@ export const ProjectProvider = () =>
       if (output === undefined) return undefined;
       const workspaceChanged =
         news.workspaceId !== undefined && news.workspaceId !== output.workspaceId;
-      if (workspaceChanged) {
+      if (workspaceChanged || news.fork?.stage !== output.fork?.stage) {
         return { action: "replace" as const };
       }
       return undefined;
@@ -383,12 +533,28 @@ export const ProjectProvider = () =>
         Effect.catchTag("RailwayForbidden", () => Effect.undefined),
       ),
 
-    read: readProjectAttributes,
+    read: Effect.fn(function* ({ id, olds, output }) {
+      const stage = olds?.fork?.stage ?? output?.fork?.stage;
+      if (stage === undefined) return yield* readProjectAttributes({ id, olds, output });
+      const projectId = output?.projectId ?? (yield* forkSource(stage)).project.id;
+      const project = yield* getById(projectId);
+      const environment =
+        project !== undefined ? yield* observeFork(id, projectId, output) : undefined;
+      if (project === undefined || environment === undefined) return undefined;
+      const fork = output?.fork ?? {
+        stage,
+        sourceEnvironmentId: (yield* forkSource(stage)).environmentId,
+      };
+      return forkAttrs(project, environment.id, fork);
+    }),
 
     list: listOwnedProjects,
 
     reconcile: Effect.fn(function* ({ id, news, output }) {
       const props = news ?? {};
+      if (props.fork !== undefined) {
+        return yield* reconcileFork({ id, stage: props.fork.stage, output });
+      }
       const name = yield* resolveName(id, props.name, output?.name);
       const workspaceId = props.workspaceId ?? output?.workspaceId ?? (yield* currentWorkspaceId());
 
@@ -433,6 +599,20 @@ export const ProjectProvider = () =>
     delete: Effect.fn(function* ({ output }) {
       const projectId = output.projectId;
       if (projectId.length === 0) return;
+      if (output.fork !== undefined) {
+        // The project belongs to the stage this one forked: delete only the
+        // forked environment, with every copy in it.
+        const environmentId = output.environmentId;
+        yield* environmentDelete(environmentId).pipe(
+          Effect.catchTag("RailwayNotFound", () => Effect.void),
+        );
+        yield* waitUntilDeleted(
+          "Environment",
+          environmentId,
+          getEnvironmentById(environmentId, projectId).pipe(Effect.map((env) => env === undefined)),
+        );
+        return;
+      }
       yield* projectDelete(projectId).pipe(Effect.catchTag("RailwayNotFound", () => Effect.void));
       yield* waitUntilDeleted(
         "Project",

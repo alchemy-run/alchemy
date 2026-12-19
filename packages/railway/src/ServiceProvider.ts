@@ -26,7 +26,12 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
-import { environmentPatchCommit, waitUntilDeleted, projectServices } from "./GraphQL.ts";
+import {
+  environmentPatchCommit,
+  guardForkServiceRename,
+  projectServices,
+  waitUntilDeleted,
+} from "./GraphQL.ts";
 import {
   collectBindingState,
   createRailwayHostedSupport,
@@ -195,11 +200,11 @@ const isGoneService = (service: CloudService | undefined) =>
 const isGoneInstance = (instance: ServiceInstanceResponse | undefined) =>
   instance === undefined || instance.deletedAt != null;
 
-const resolveName = (id: string, name: string | undefined, existing?: string) =>
+const resolveName = (id: string, name: string | undefined, existing?: string, project?: unknown) =>
   Effect.gen(function* () {
     if (name !== undefined) return name;
     if (existing !== undefined) return existing;
-    return yield* createRailwayName(id);
+    return yield* createRailwayName(id, project);
   });
 
 const readService = Query.fn((id: string) => serviceFields(Railway.service({ id })));
@@ -1036,7 +1041,7 @@ export const ServiceProvider = () =>
             (olds !== undefined
               ? (environmentIdOf(olds.environment) ?? environmentIdOf(olds.project))
               : undefined);
-          const name = yield* resolveName(id, olds?.name, output?.name);
+          const name = yield* resolveName(id, olds?.name, output?.name, olds?.project);
           const byId =
             output?.serviceId !== undefined && output.serviceId.length > 0
               ? yield* getById(output.serviceId)
@@ -1179,6 +1184,8 @@ export const ServiceProvider = () =>
           const name = yield* resolveName(
             id,
             typeof news.name === "string" ? news.name : undefined,
+            undefined,
+            news.project,
           );
           const port = typeof news.port === "number" ? news.port : DEFAULT_PORT;
           return {
@@ -1231,7 +1238,7 @@ export const ServiceProvider = () =>
                 "Service requires a Railway environment (pass environment or a Project with environmentId)",
             });
           }
-          const name = yield* resolveName(id, props.name, output?.name);
+          const name = yield* resolveName(id, props.name, output?.name, props.project);
           const source = yield* resolveRailwayServiceSource(props);
           // Image update policy belongs to `source.image`. `main`, `context`
           // and `repo` services have no image source to update, so fail
@@ -1373,6 +1380,13 @@ export const ServiceProvider = () =>
           }
 
           if (current.name !== name) {
+            yield* guardForkServiceRename({
+              project: props.project,
+              environmentId,
+              serviceId: current.id,
+              from: current.name,
+              to: name,
+            });
             current = yield* serviceUpdate(current.id, name);
           }
 

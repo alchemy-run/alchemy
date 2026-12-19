@@ -26,8 +26,9 @@ import * as Schedule from "effect/Schedule";
 import type * as Types from "effect/Types";
 import {
   environmentServiceInstances,
-  waitUntilDeleted,
+  guardForkServiceRename,
   projectServices as fetchProjectServices,
+  waitUntilDeleted,
 } from "./GraphQL.ts";
 import {
   collectBindingState,
@@ -608,11 +609,11 @@ const isGoneService = (service: CloudService | undefined) =>
 const isGoneInstance = (instance: ServiceInstanceResponse | undefined) =>
   instance === undefined || instance.deletedAt != null;
 
-const resolveName = (id: string, name: string | undefined, existing?: string) =>
+const resolveName = (id: string, name: string | undefined, existing?: string, project?: unknown) =>
   Effect.gen(function* () {
     if (name !== undefined) return name;
     if (existing !== undefined) return existing;
-    return yield* createRailwayName(id);
+    return yield* createRailwayName(id, project);
   });
 
 const wantsHttp = (props: FunctionProps) =>
@@ -821,7 +822,9 @@ const serviceInstanceDeploy = Query.fn((environmentId: string, serviceId: string
   Railway.serviceInstanceDeployV2({ environmentId, serviceId }),
 );
 
-const serviceDelete = Query.fn((id: string) => Railway.serviceDelete({ id }));
+const serviceDelete = Query.fn((id: string, environmentId: string | undefined) =>
+  Railway.serviceDelete({ id, environmentId }),
+);
 
 const hostedProgramProps = (
   props: FunctionProps,
@@ -1013,7 +1016,7 @@ export const FunctionProvider = () =>
             (olds !== undefined
               ? (environmentIdOf(olds.environment) ?? environmentIdOf(olds.project))
               : undefined);
-          const name = yield* resolveName(id, olds?.name, output?.name);
+          const name = yield* resolveName(id, olds?.name, output?.name, olds?.project);
           const byId =
             output?.serviceId !== undefined && output.serviceId.length > 0
               ? yield* getById(output.serviceId)
@@ -1120,6 +1123,8 @@ export const FunctionProvider = () =>
           const name = yield* resolveName(
             id,
             typeof news.name === "string" ? news.name : undefined,
+            undefined,
+            news.project,
           );
           const port = typeof news.port === "number" ? news.port : DEFAULT_PORT;
           return {
@@ -1164,7 +1169,7 @@ export const FunctionProvider = () =>
                 "Function requires a Railway environment (pass environment or a Project with environmentId)",
             });
           }
-          const name = yield* resolveName(id, props.name, output?.name);
+          const name = yield* resolveName(id, props.name, output?.name, props.project);
           const bound = collectBindingState(bindings ?? []);
           yield* assertHostDisk({ name, mounts: bound.mounts });
           const program = hostedProgramProps(
@@ -1219,6 +1224,13 @@ export const FunctionProvider = () =>
           }
 
           if (current.name !== name) {
+            yield* guardForkServiceRename({
+              project: props.project,
+              environmentId,
+              serviceId: current.id,
+              from: current.name,
+              to: name,
+            });
             current = yield* serviceUpdate(current.id, name);
           }
 
@@ -1342,13 +1354,21 @@ export const FunctionProvider = () =>
         delete: Effect.fn(function* ({ output }) {
           const serviceId = output.serviceId;
           if (serviceId.length === 0) return;
-          yield* serviceDelete(serviceId).pipe(
+          // Delete only this environment's instance: a forked environment
+          // shares the service with the one it copied, and Railway drops the
+          // service with its last instance.
+          const environmentId = output.environmentId.length > 0 ? output.environmentId : undefined;
+          yield* serviceDelete(serviceId, environmentId).pipe(
             Effect.catchTag("RailwayNotFound", () => Effect.void),
           );
           yield* waitUntilDeleted(
             "Service",
             serviceId,
-            getById(serviceId).pipe(Effect.map((service) => service === undefined)),
+            environmentId !== undefined
+              ? getInstance(environmentId, serviceId).pipe(
+                  Effect.map((instance) => instance === undefined),
+                )
+              : getById(serviceId).pipe(Effect.map((service) => service === undefined)),
           );
         }),
 

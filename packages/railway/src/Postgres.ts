@@ -28,6 +28,7 @@ import {
   addServiceInstance,
   environmentServiceInstances,
   environmentVolumes,
+  guardForkServiceRename,
   projectServices,
   sharedWithOtherEnvironments,
   waitUntilDeleted,
@@ -532,11 +533,11 @@ const deployReady = (status: string | undefined) => status === "SUCCESS";
 const deployFailed = (status: string | undefined) =>
   status === "FAILED" || status === "CRASHED" || status === "REMOVED";
 
-const resolveName = (id: string, name: string | undefined, existing?: string) =>
+const resolveName = (id: string, name: string | undefined, existing?: string, project?: unknown) =>
   Effect.gen(function* () {
     if (name !== undefined) return name;
     if (existing !== undefined) return existing;
-    return yield* createRailwayName(id);
+    return yield* createRailwayName(id, project);
   });
 
 const encodePart = (value: string) => encodeURIComponent(value);
@@ -946,7 +947,7 @@ const readPostgresAttributes = Effect.fn(function* ({
     (olds !== undefined
       ? (environmentIdOf(olds.environment) ?? environmentIdOf(olds.project))
       : undefined);
-  const name = yield* resolveName(id, olds?.name, output?.name);
+  const name = yield* resolveName(id, olds?.name, output?.name, olds?.project);
   const byId =
     output?.serviceId !== undefined && output.serviceId.length > 0
       ? yield* getById(output.serviceId)
@@ -1127,13 +1128,13 @@ export const PostgresProvider = () =>
             "Postgres requires a Railway environment (pass environment or a Project with environmentId)",
         });
       }
-      const name = yield* resolveName(id, props.name, output?.name);
+      const name = yield* resolveName(id, props.name, output?.name, props.project);
       if (props.imageUpdates !== undefined) {
         yield* validateImageUpdates(props.imageUpdates);
       }
       const createImage = props.image ?? DEFAULT_POSTGRES_IMAGE;
       const wantPublic = props.public !== false;
-      const volumeName = yield* createRailwayName(`${id}-pgdata`);
+      const volumeName = yield* createRailwayName(`${id}-pgdata`, props.project);
 
       let current: CloudService | undefined =
         output?.serviceId !== undefined && output.serviceId.length > 0
@@ -1171,6 +1172,13 @@ export const PostgresProvider = () =>
       }
 
       if (current.name !== name) {
+        yield* guardForkServiceRename({
+          project: props.project,
+          environmentId,
+          serviceId: current.id,
+          from: current.name,
+          to: name,
+        });
         current = yield* serviceUpdateName(current.id, name);
       }
 
