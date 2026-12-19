@@ -46,28 +46,26 @@ test.provider.skipIf(!!process.env.FAST)(
         .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
       if (existing === undefined) {
         yield* compute.insertInstances({
+          name: instanceName,
+          machineType: `zones/${zone}/machineTypes/e2-micro`,
+          disks: [
+            {
+              boot: true,
+              autoDelete: true,
+              initializeParams: {
+                sourceImage: "projects/debian-cloud/global/images/family/debian-12",
+              },
+            },
+          ],
+          networkInterfaces: [{ network: "global/networks/default" }],
+          serviceAccounts: [{ email: "default", scopes: [CLOUD_PLATFORM] }],
+          shieldedInstanceConfig: {
+            enableSecureBoot: false,
+            enableVtpm: true,
+            enableIntegrityMonitoring: true,
+          },
           project,
           zone,
-          body: {
-            name: instanceName,
-            machineType: `zones/${zone}/machineTypes/e2-micro`,
-            disks: [
-              {
-                boot: true,
-                autoDelete: true,
-                initializeParams: {
-                  sourceImage: "projects/debian-cloud/global/images/family/debian-12",
-                },
-              },
-            ],
-            networkInterfaces: [{ network: "global/networks/default" }],
-            serviceAccounts: [{ email: "default", scopes: [CLOUD_PLATFORM] }],
-            shieldedInstanceConfig: {
-              enableSecureBoot: false,
-              enableVtpm: true,
-              enableIntegrityMonitoring: true,
-            },
-          },
         });
       }
       const foreign = yield* compute.getInstances({ project, zone, instance: instanceName }).pipe(
@@ -113,6 +111,60 @@ test.provider.skipIf(!!process.env.FAST)(
       expect(yield* waitUntilGone(project, zone, instanceName)).toEqual("gone");
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 300_000 },
+);
+
+test.provider.skipIf(!!process.env.FAST)(
+  "a VM given an account created in the same deploy is replaced onto it",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const vm = (serviceAccount?: string) =>
+        GCP.Compute.Instance("Vm", {
+          zone: "us-central1-a",
+          machineType: "e2-micro",
+          associatePublicIp: false,
+          ...(serviceAccount === undefined
+            ? {}
+            : { serviceAccount, oauthScopes: [CLOUD_PLATFORM] }),
+        });
+
+      // Declared without an account, the VM runs with none.
+      const before = yield* stack.deploy(vm());
+      expect(before.serviceAccount).toBeUndefined();
+
+      // The account's email is unknown until it is created, so the plan
+      // can't compare it; an update can't switch a running VM's account.
+      const withAccount = Effect.gen(function* () {
+        const account = yield* GCP.IAM.ServiceAccount("VmAccount", { displayName: "vm" });
+        const instance = yield* vm(account.email as unknown as string);
+        return { instance, email: account.email };
+      });
+      expect((yield* stack.plan(withAccount)).resources.Vm).toMatchObject({
+        action: "replace",
+        deleteFirst: true,
+      });
+      const after = yield* stack.deploy(withAccount);
+      expect(after.instance.instanceId).not.toEqual(before.instanceId);
+      const fetched = yield* compute.getInstances({
+        project: after.instance.project,
+        zone: after.instance.zone,
+        instance: after.instance.instanceName,
+      });
+      expect(fetched.serviceAccounts?.[0]?.email).toEqual(after.email);
+
+      // Redeploying it unchanged keeps it.
+      expect((yield* stack.plan(withAccount)).resources.Vm.action).toBe("noop");
+
+      yield* stack.destroy();
+      expect(
+        yield* waitUntilGone(
+          after.instance.project,
+          after.instance.zone,
+          after.instance.instanceName,
+        ),
+      ).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 600_000 },
 );
 
 test.provider.skipIf(!!process.env.FAST)(
@@ -192,7 +244,7 @@ test.provider.skipIf(!!process.env.FAST)(
           return yield* GCP.Compute.Instance("Vm", {
             instanceName: created.instanceName,
             zone: "us-central1-a",
-            machineType: "e2-micro",
+            machineType: "e2-small",
             labels: { env: "prod", role: "web" },
             tags: ["alchemy-prod"],
             metadata: { role: "prod" },
@@ -215,6 +267,7 @@ test.provider.skipIf(!!process.env.FAST)(
 
       expect(updated.instanceName).toEqual(created.instanceName);
       expect(updated.instanceId).toEqual(created.instanceId);
+      expect(updated.machineType).toEqual("e2-small");
       expect(updated.labels).toMatchObject({ env: "prod", role: "web" });
       expect(updated.tags).toEqual(["alchemy-prod"]);
       expect(updated.metadata).toMatchObject({ role: "prod" });
@@ -227,6 +280,8 @@ test.provider.skipIf(!!process.env.FAST)(
         instance: created.instanceName,
       });
       expect(refetched.id).toEqual(created.instanceId);
+      expect(refetched.machineType).toMatch(/\/machineTypes\/e2-small$/);
+      expect(refetched.status).toEqual("RUNNING");
       expect(refetched.scheduling?.automaticRestart).toEqual(false);
       expect(refetched.description).toEqual("alchemy instance update");
 
@@ -294,5 +349,5 @@ test.provider.skipIf(!!process.env.FAST)(
       const gone = yield* waitUntilGone(created.project, created.zone, created.instanceName);
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
-  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 240_000 },
+  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 480_000 },
 );

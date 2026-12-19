@@ -35,7 +35,7 @@ export type AuthorizedViewSetProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the set.
    * `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -255,11 +255,7 @@ export const AuthorizedViewSetProvider = () =>
 
       if (current === undefined) {
         const created = yield* cci
-          .createProjectsLocationsAuthorizedViewSets({
-            parent,
-            authorizedViewSetId,
-            body: { displayName },
-          })
+          .createProjectsLocationsAuthorizedViewSets({ displayName, parent, authorizedViewSetId })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
       }
@@ -271,9 +267,9 @@ export const AuthorizedViewSetProvider = () =>
       const currentName = current.name ?? name;
       if ((current.displayName ?? "") !== displayName) {
         current = yield* cci.patchProjectsLocationsAuthorizedViewSets({
+          displayName,
           name: currentName,
           updateMask: "display_name",
-          body: { name: currentName, displayName },
         });
       }
 

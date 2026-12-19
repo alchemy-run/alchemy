@@ -5,7 +5,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type { Agent } from "./Agent.ts";
 import { AgentApiKey } from "./AgentApiKey.ts";
@@ -60,7 +60,7 @@ export const InvokeAgentHttp = Layer.effect(
       const key =
         runtime === undefined
           ? undefined
-          : yield* runtime.get<string | Redacted.Redacted<string>>(envKey(agent, "key"));
+          : yield* runtime.get<Redacted.Redacted<string>>(envKey(agent, "key"));
 
       const chat = Effect.fn(`DigitalOcean.GenAI.InvokeAgent(${agent.LogicalId})`)(function* (
         request: InvokeAgentRequest,
@@ -74,7 +74,7 @@ export const InvokeAgentHttp = Layer.effect(
         const response = yield* HttpClientRequest.post(
           `${endpoint.replace(/\/$/, "")}/api/v1/chat/completions`,
         ).pipe(
-          HttpClientRequest.bearerToken(typeof key === "string" ? key : Redacted.value(key)),
+          HttpClientRequest.bearerToken(key),
           HttpClientRequest.bodyJsonUnsafe({
             messages: request.messages,
             temperature: request.temperature,

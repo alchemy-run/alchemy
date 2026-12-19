@@ -2,6 +2,7 @@ import * as Archil from "@alchemy.run/archil";
 import { expect } from "@alchemy.run/test";
 import * as Core from "@alchemy.run/test/Core";
 import * as Output from "alchemy/Output";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
@@ -19,9 +20,7 @@ const sameInstant = (a: unknown, b: unknown) =>
 
 // Redacted values compare by what they hold.
 const plain = (value: unknown): unknown =>
-  JSON.parse(
-    JSON.stringify(value, (_, v: unknown) => (Redacted.isRedacted(v) ? Redacted.value(v) : v)),
-  );
+  JSON.parse(JSON.stringify(value, (_, v: unknown) => reveal(v)));
 
 /**
  * Look a just-deployed resource up from a second stack that only plans,

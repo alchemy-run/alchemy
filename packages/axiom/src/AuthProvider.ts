@@ -4,9 +4,9 @@ import { getEnv, getEnvRedacted } from "alchemy/Auth/Env";
 import {
   makeStoredAuthProvider,
   storedSecret,
-  storedValueText,
   type StoredAuthConfig,
 } from "alchemy/Auth/StoredAuthProvider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -85,13 +85,13 @@ const axiomAuth = makeStoredAuthProvider<AxiomResolvedCredentials>({
   ],
   toResolved: (values, source) => {
     const apiToken = storedSecret(values.token) ?? Redacted.make("");
-    const apiBaseUrl = storedValueText(values.apiBaseUrl) ?? DEFAULT_API_BASE_URL;
+    const apiBaseUrl = reveal(values.apiBaseUrl) ?? DEFAULT_API_BASE_URL;
     return values.orgId !== undefined
       ? {
           type: "pat",
           apiToken,
           apiBaseUrl,
-          orgId: storedValueText(values.orgId) ?? "",
+          orgId: reveal(values.orgId) ?? "",
           source: { type: source },
         }
       : {

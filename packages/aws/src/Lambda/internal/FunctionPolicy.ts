@@ -1,6 +1,7 @@
 import type { ResourceBinding } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type { PolicyStatement } from "../../IAM/Policy.ts";
+import { partitionOf } from "../../Partition.ts";
 import { LambdaRolePolicyTooLarge } from "../FunctionPolicy.ts";
 
 export const LambdaRolePolicyMaxBytes = 10_240;
@@ -99,15 +100,22 @@ const destinationStatements = (arn: string): PolicyStatement[] => {
   }
 };
 
+/**
+ * Every grant the execution role's inline policy holds: the active bindings'
+ * statements, any extra Alchemy-owned statements, and the destination grants.
+ * @internal
+ */
 export const functionPolicyStatements = (
   bindings: readonly (ResourceBinding<{ policyStatements?: PolicyStatement[] }> & {
     action?: string;
   })[],
   destinations: readonly string[],
+  extra: readonly PolicyStatement[] = [],
 ): PolicyStatement[] => [
   ...bindings
     .filter((binding) => binding.action !== "delete")
     .flatMap((binding) => binding.data?.policyStatements ?? []),
+  ...extra,
   ...destinations.flatMap(destinationStatements),
 ];
 
@@ -118,7 +126,7 @@ export const functionLogGroupGuard = (region: string, accountId: string, functio
       {
         Effect: "Deny",
         Action: "logs:CreateLogGroup",
-        Resource: `arn:aws:logs:${region}:${accountId}:log-group:/aws/lambda/${functionName}:*`,
+        Resource: `arn:${partitionOf(region)}:logs:${region}:${accountId}:log-group:/aws/lambda/${functionName}:*`,
       },
     ],
   });

@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -47,7 +48,7 @@ export type GoldengateOggData = {
   /**
    * Console password in plain text. Create-only; omitted from attributes.
    */
-  adminPassword?: string;
+  adminPassword?: Redacted.Redacted<string>;
   /**
    * Secret Manager version holding the console password
    * (`projects/{project}/secrets/{secret}/versions/{version}`).
@@ -90,7 +91,7 @@ export type GoldengateDeploymentProps = {
   /**
    * Region (`us-central1`, `us-east4`, …). Immutable — changing it
    * replaces the deployment.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -525,9 +526,9 @@ export const GoldengateDeploymentProvider = () =>
       if (current === undefined) {
         const created = yield* oracle
           .createProjectsLocationsGoldengateDeployments({
+            ...toCreateBody(news, desiredLabels, displayName, odbNetwork, odbSubnet),
             parent: parentOf(env.project, location),
             goldengateDeploymentId,
-            body: toCreateBody(news, desiredLabels, displayName, odbNetwork, odbSubnet),
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

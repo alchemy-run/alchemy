@@ -44,6 +44,7 @@ export default RedshiftBindingsTestFunction.make(
     const describeEvents = yield* Redshift.DescribeEvents();
     const deleteClusterSnapshot = yield* Redshift.DeleteClusterSnapshot();
     const copyClusterSnapshot = yield* Redshift.CopyClusterSnapshot();
+    const modifyAccountAttributes = yield* Redshift.ModifyAccountAttributes();
 
     const bound = {
       describeClusters,
@@ -51,6 +52,7 @@ export default RedshiftBindingsTestFunction.make(
       describeEvents,
       deleteClusterSnapshot,
       copyClusterSnapshot,
+      modifyAccountAttributes,
     };
 
     return {
@@ -85,6 +87,24 @@ export default RedshiftBindingsTestFunction.make(
           });
           return yield* HttpServerResponse.json({
             count: (result.Snapshots ?? []).length,
+          });
+        }
+
+        // ModifyAccountAttributes sets the identity federation mode the test
+        // read out-of-band (no change to the account), then sends a request
+        // without an identity configuration for the typed ValidationError.
+        if (request.method === "GET" && pathname === "/account-attributes") {
+          const mode = url.searchParams.get("mode") ?? "DEFAULT";
+          const result = yield* modifyAccountAttributes({
+            IdentityConfiguration: { IdentityFederation: { Mode: mode } },
+          });
+          const empty = yield* modifyAccountAttributes({}).pipe(
+            Effect.map(() => "accepted" as const),
+            Effect.catchTag("ValidationError", (e) => Effect.succeed(e._tag)),
+          );
+          return yield* HttpServerResponse.json({
+            mode: result.IdentityConfiguration?.IdentityFederation?.Mode,
+            empty,
           });
         }
 
@@ -135,6 +155,7 @@ export default RedshiftBindingsTestFunction.make(
         Redshift.DescribeClustersHttp,
         Redshift.DescribeClusterSnapshotsHttp,
         Redshift.DescribeEventsHttp,
+        Redshift.ModifyAccountAttributesHttp,
         Redshift.DeleteClusterSnapshotHttp,
         Redshift.CopyClusterSnapshotHttp,
       ),

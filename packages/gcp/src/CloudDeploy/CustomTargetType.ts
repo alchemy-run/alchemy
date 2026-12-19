@@ -121,7 +121,7 @@ export type CustomTargetTypeProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the type. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -282,9 +282,7 @@ const toCustomActions = (
         includeSkaffoldModules: value.includeSkaffoldModules,
       };
 
-const toContainerTask = (
-  value: clouddeploy.ContainerTask | undefined,
-): ContainerTask | undefined =>
+const toContainerTask = (value: clouddeploy.ContainerTask | undefined): ContainerTask | undefined =>
   value === undefined
     ? undefined
     : {
@@ -297,9 +295,7 @@ const toContainerTask = (
 const toTask = (value: clouddeploy.Task | undefined): Task | undefined =>
   value === undefined ? undefined : { container: toContainerTask(value.container) };
 
-const toTasks = (
-  value: clouddeploy.CustomTargetTasks | undefined,
-): CustomTargetTasks | undefined =>
+const toTasks = (value: clouddeploy.CustomTargetTasks | undefined): CustomTargetTasks | undefined =>
   value === undefined
     ? undefined
     : {
@@ -414,15 +410,13 @@ export const CustomTargetTypeProvider = () =>
       if (current === undefined) {
         const created = yield* clouddeploy
           .createProjectsLocationsCustomTargetTypes({
+            description: news.description,
+            customActions: news.customActions,
+            tasks: news.tasks,
+            annotations: desiredAnnotations,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             customTargetTypeId,
-            body: {
-              description: news.description,
-              customActions: news.customActions,
-              tasks: news.tasks,
-              annotations: desiredAnnotations,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -449,16 +443,14 @@ export const CustomTargetTypeProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* clouddeploy.patchProjectsLocationsCustomTargetTypes({
+          etag: current.etag,
+          description: news.description,
+          customActions: news.customActions,
+          tasks: news.tasks,
+          annotations: desiredAnnotations,
+          labels: desiredLabels,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            etag: current.etag,
-            description: news.description,
-            customActions: news.customActions,
-            tasks: news.tasks,
-            annotations: desiredAnnotations,
-            labels: desiredLabels,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

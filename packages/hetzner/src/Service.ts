@@ -1,13 +1,13 @@
 import { Docker } from "@alchemy.run/docker/Docker";
 import { buildImageArchive, hashImageArchive } from "@alchemy.run/docker/ImageArchive";
-import * as Hetzner from "@distilled.cloud/hetzner";
+import * as Servers from "@distilled.cloud/hetzner/servers";
 import * as Bundle from "alchemy/Bundle/Bundle";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
-import type { ServerHost } from "alchemy/Runtime/Process";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -63,6 +63,14 @@ export interface ServiceProps extends PlatformProps {
    */
   port?: number;
   /**
+   * Path the deploy probes with `GET` on `port` until it answers 2xx, when
+   * `port` is set. Website resources point it at the serve entry's
+   * `/__alchemy/health`, so an app's own `/health` stays the app's.
+   *
+   * @default "/health"
+   */
+  healthPath?: string;
+  /**
    * Named export to load from `main`.
    *
    * @default "default"
@@ -70,7 +78,11 @@ export interface ServiceProps extends PlatformProps {
   handler?: string;
   /**
    * Additional environment variables for the hosted process. Merged after
-   * binding-injected `env`.
+   * binding-injected `env`. systemd loads them, so keys must be shell-style
+   * names (`[A-Za-z_][A-Za-z0-9_]*`); another fails the deploy. The values
+   * are copied over SSH into a file only root on the Server can read, never
+   * into the Server's user data, which every process on it can read from
+   * the metadata service.
    */
   env?: Record<string, any>;
   /**
@@ -211,14 +223,9 @@ const ipv4Of = (value: unknown): string | undefined => {
   return typeof rec.ipv4 === "string" ? rec.ipv4 : undefined;
 };
 
-const unwrapKey = (value: Redacted.Redacted<string> | string | undefined): string | undefined => {
-  if (value === undefined) return undefined;
-  return typeof value === "string" ? value : Redacted.value(value);
-};
-
-const privateKeyOf = (value: unknown): string | undefined => {
+const privateKeyOf = (value: unknown): Redacted.Redacted<string> | undefined => {
   if (value === null || typeof value !== "object") return undefined;
-  return unwrapKey((value as { privateKey?: Redacted.Redacted<string> | string }).privateKey);
+  return (value as { privateKey?: Redacted.Redacted<string> }).privateKey;
 };
 
 const createUnitName = (id: string, existing?: string) =>
@@ -270,7 +277,8 @@ export const ServiceProvider = () =>
         // parent-keyed resources (Provider.list).
         nuke: { dependsOn: ["Hetzner.Server"] },
         list: () => Effect.succeed([]),
-        diff: Effect.fn(function* ({ id, news, output }) {
+        diff: Effect.fn(function* ({ id, news: desired, output }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return undefined;
           const nextServer = serverIdOf(news.server);
           if (output !== undefined && nextServer !== undefined && output.serverId !== nextServer) {
@@ -295,7 +303,7 @@ export const ServiceProvider = () =>
           const serverId =
             output.serverId ?? (olds !== undefined ? serverIdOf(olds.server) : undefined);
           if (serverId === undefined) return undefined;
-          const live = yield* Hetzner.servers.getServer({ id: serverId }).pipe(
+          const live = yield* Servers.getServer({ id: serverId }).pipe(
             Effect.map(({ server }) => server),
             Effect.catchTag("NotFound", () => Effect.undefined),
           );
@@ -381,6 +389,7 @@ export const ServiceProvider = () =>
                   archive,
                   env,
                   entryRel,
+                  healthPath: news.healthPath,
                 });
               }
             }),

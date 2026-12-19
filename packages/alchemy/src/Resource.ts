@@ -18,7 +18,7 @@ import {
 } from "./ProviderMode.ts";
 import { ref as makeRef } from "./Ref.ts";
 import { RemovalPolicy } from "./RemovalPolicy.ts";
-import { RenamePolicy } from "./Rename.ts";
+import { omitRenamePolicy, RenamePolicy } from "./Rename.ts";
 import { Self } from "./Self.ts";
 import { StackContext } from "./StackContext.ts";
 
@@ -390,7 +390,7 @@ const lookupLogicalId = (type: string, props: unknown): string => {
 const lookup = <R extends ResourceLike>(type: string, props: PropsInput<R["Lookup"]>): R =>
   new Output.LookupExpr(
     type,
-    props,
+    Output.liftRedacted(props),
     lookupLogicalId(type, props),
     Effect.fn(function* (resolved: R["Lookup"]) {
       // The looked-up resource lives in the real cloud, so even an
@@ -525,7 +525,7 @@ export function Resource<R extends ResourceLike>(
               const [sid, data] = args as [sid: string, data: R["Binding"]];
               (stack.bindings[fqn] ??= []).push({
                 sid,
-                data,
+                data: Output.liftRedacted(data),
               });
               return undefined;
             })
@@ -621,6 +621,10 @@ export function Resource<R extends ResourceLike>(
             Effect.provide(
               Layer.mergeAll(Layer.succeed(Self, Resource), Layer.succeed(Self(type), Resource)),
             ),
+            // `renamedFrom` names THIS resource's former ids. Resources the
+            // props declare (an API token a binding mints) must not inherit
+            // them, or they claim the same former FQN (#2219).
+            omitRenamePolicy,
           )
         : // A plain resource declared without props (every prop optional)
           // reaches its provider as `{}`. Only a platform tag keeps
@@ -630,6 +634,7 @@ export function Resource<R extends ResourceLike>(
           props === undefined && !options?.requiresImplementation
           ? ({} as Props)
           : props;
+      Resource.Props = Output.liftRedacted(Resource.Props);
       return Resource;
     });
 

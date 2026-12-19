@@ -174,7 +174,7 @@ export const ZoneTransferTsigProvider = () =>
     reconcile: Effect.fn(function* ({ id, news, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const name = yield* createTsigName(id, news.name);
-      const secret = Redacted.value(news.secret);
+      const secret = news.secret;
 
       // Observe — the id cached on `output` is a hint, not a guarantee.
       const observed = output?.tsigId
@@ -196,7 +196,11 @@ export const ZoneTransferTsigProvider = () =>
       // Sync — PUT with the full body; skip the call on no delta. The
       // observed secret comes back from the GET, so the comparison is
       // exact (not a guess from `olds`).
-      if (observed.name === name && observed.algo === news.algo && observed.secret === secret) {
+      if (
+        observed.name === name &&
+        observed.algo === news.algo &&
+        Redacted.value(observed.secret) === Redacted.value(secret)
+      ) {
         return toAttributes(observed, output?.accountId ?? accountId);
       }
       const updated = yield* dns.updateZoneTransferTsig({

@@ -1,8 +1,10 @@
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Stream from "effect/Stream";
 import type * as Sandbox from "./Sandbox.ts";
+import { base64ToBytes } from "./Util/base64.ts";
 
 /**
  * The client half of the sandbox agent: the wire protocol a runtime speaks to
@@ -149,23 +151,6 @@ export const reviveSandboxError = (error: unknown): SandboxError => {
 // Wire protocol
 // ---------------------------------------------------------------------------
 
-/** Encodes bytes for a JSON argument or result. */
-export const toBase64 = (bytes: Uint8Array): string => {
-  const encode = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
-  if (typeof encode === "function") return encode.call(bytes);
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-};
-
-/** Decodes bytes from a JSON argument or result. */
-export const fromBase64 = (b64: string): Uint8Array => {
-  const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-  return out;
-};
-
 const encoder = new TextEncoder();
 
 const toBytes = (data: string | Uint8Array): Uint8Array =>
@@ -268,7 +253,7 @@ const wireExecOptions = (options: Sandbox.ExecOptions | undefined): WireExecOpti
     options?.timeout === undefined
       ? undefined
       : Duration.toMillis(Duration.fromInputUnsafe(options.timeout)),
-  stdin: options?.stdin === undefined ? undefined : toBase64(toBytes(options.stdin)),
+  stdin: options?.stdin === undefined ? undefined : Base64.encode(toBytes(options.stdin)),
 });
 
 /**
@@ -285,9 +270,9 @@ export const makeSandboxAgentClient = (stub: SandboxAgentRpc): SandboxAgentClien
       call,
       Stream.unwrap,
       Stream.mapError(reviveSandboxError),
-      Stream.map((chunk) => ({ fd: chunk.fd, data: fromBase64(chunk.b64) })),
+      Stream.map((chunk) => ({ fd: chunk.fd, data: base64ToBytes(chunk.b64) })),
     ),
-    write: (data) => call(stub["sandbox.write"](id, toBase64(toBytes(data)))),
+    write: (data) => call(stub["sandbox.write"](id, Base64.encode(toBytes(data)))),
     kill: (signal) => call(stub["sandbox.kill"](id, signal ?? "SIGTERM")),
     wait: call(stub["sandbox.wait"](id)),
   });
@@ -301,9 +286,9 @@ export const makeSandboxAgentClient = (stub: SandboxAgentRpc): SandboxAgentClien
       ),
     attach,
     files: {
-      read: (path) => Effect.map(call(stub["sandbox.files.read"](path)), fromBase64),
+      read: (path) => Effect.map(call(stub["sandbox.files.read"](path)), base64ToBytes),
       readText: (path) => call(stub["sandbox.files.readText"](path)),
-      write: (path, data) => call(stub["sandbox.files.write"](path, toBase64(toBytes(data)))),
+      write: (path, data) => call(stub["sandbox.files.write"](path, Base64.encode(toBytes(data)))),
       list: (path) => call(stub["sandbox.files.list"](path)),
       stat: (path) => call(stub["sandbox.files.stat"](path)),
       remove: (path) => call(stub["sandbox.files.remove"](path)),
@@ -319,7 +304,7 @@ export const makeSandboxAgentClient = (stub: SandboxAgentRpc): SandboxAgentClien
             Stream.mapError(reviveSandboxError),
           ),
           write: (data: string | Uint8Array) =>
-            call(stub["sandbox.pty.write"](id, toBase64(toBytes(data)))),
+            call(stub["sandbox.pty.write"](id, Base64.encode(toBytes(data)))),
           resize: (size: { readonly cols: number; readonly rows: number }) =>
             call(stub["sandbox.pty.resize"](id, size.cols, size.rows)),
         })),

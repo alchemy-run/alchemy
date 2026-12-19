@@ -44,7 +44,7 @@ export type PrivateConnectionProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * connection. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -344,16 +344,14 @@ export const PrivateConnectionProvider = () =>
       if (current === undefined) {
         const created = yield* ds
           .createProjectsLocationsPrivateConnections({
+            displayName,
+            labels: desiredLabels,
+            vpcPeeringConfig,
+            pscInterfaceConfig: news.pscInterfaceConfig,
             parent: locationParent(env.project, location),
             privateConnectionId,
             force: news.force,
             validateOnly: news.validateOnly,
-            body: {
-              displayName,
-              labels: desiredLabels,
-              vpcPeeringConfig,
-              pscInterfaceConfig: news.pscInterfaceConfig,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         // VPC peering takes 5-10 minutes.

@@ -26,13 +26,13 @@ export const dnsWriteClient = (auth: DnsAuth, zoneId: Effect.Effect<string>): Wr
       return yield* authorize(dns.updateRecord({ zoneId: yield* zoneId, dnsRecordId, ...request }));
     }),
     patchDnsRecord: Effect.fn("Cloudflare.DNS.patchDnsRecord")(function* (dnsRecordId, request) {
-      return yield* authorize(dns.patchRecord({ zoneId: yield* zoneId, dnsRecordId, ...request }));
+      return yield* authorize(dns.editRecord({ zoneId: yield* zoneId, dnsRecordId, ...request }));
     }),
     deleteDnsRecord: Effect.fn("Cloudflare.DNS.deleteDnsRecord")(function* (dnsRecordId) {
       return yield* authorize(dns.deleteRecord({ zoneId: yield* zoneId, dnsRecordId }));
     }),
     batchDnsRecords: Effect.fn("Cloudflare.DNS.batchDnsRecords")(function* (request) {
-      return yield* authorize(dns.batchRecord({ zoneId: yield* zoneId, ...request }));
+      return yield* authorize(dns.bulkApplyRecords({ zoneId: yield* zoneId, ...request }));
     }),
   };
 };

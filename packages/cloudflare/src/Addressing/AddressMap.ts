@@ -229,7 +229,7 @@ export const AddressMapProvider = () =>
         (news.enabled ?? false) !== (observed.enabled ?? false) ||
         (news.defaultSni !== undefined && news.defaultSni !== (observed.defaultSni ?? undefined));
       if (scalarDirty) {
-        yield* addressing.patchAddressMap({
+        yield* addressing.editAddressMap({
           accountId: acct,
           addressMapId,
           description: news.description ?? "",
@@ -244,7 +244,7 @@ export const AddressMapProvider = () =>
       const wantedIps = desiredIps(news);
       for (const ip of wantedIps) {
         if (!observedIps.includes(ip)) {
-          yield* addressing.putAddressMapIp({
+          yield* addressing.createAddressMapIps({
             accountId: acct,
             addressMapId,
             ipAddress: ip,
@@ -253,7 +253,7 @@ export const AddressMapProvider = () =>
       }
       for (const ip of observedIps) {
         if (!wantedIps.includes(ip)) {
-          yield* addressing.deleteAddressMapIp({
+          yield* addressing.deleteAddressMapIps({
             accountId: acct,
             addressMapId,
             ipAddress: ip,
@@ -271,12 +271,12 @@ export const AddressMapProvider = () =>
         );
         if (!present) {
           yield* m.kind === "zone"
-            ? addressing.putAddressMapZone({
+            ? addressing.createAddressMapZone({
                 accountId: acct,
                 addressMapId,
-                zoneId: m.identifier,
+                memberZoneId: m.identifier,
               })
-            : addressing.putAddressMapAccount({
+            : addressing.createAddressMapAccount({
                 accountId: acct,
                 addressMapId,
                 memberAccountId: m.identifier,
@@ -292,7 +292,7 @@ export const AddressMapProvider = () =>
             ? addressing.deleteAddressMapZone({
                 accountId: acct,
                 addressMapId,
-                zoneId: m.identifier,
+                memberZoneId: m.identifier,
               })
             : addressing.deleteAddressMapAccount({
                 accountId: acct,

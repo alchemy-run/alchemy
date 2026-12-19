@@ -137,7 +137,7 @@ export type BackendsBuildProps = {
   backend: string;
   /**
    * Region used when `backend` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -492,15 +492,13 @@ export const BackendsBuildProvider = () =>
       if (current === undefined) {
         const created = yield* firebaseapphosting
           .createProjectsLocationsBackendsBuilds({
+            source: news.source,
+            config: news.config,
+            displayName: news.displayName,
+            annotations: desiredAnnotations,
+            labels: desiredLabels,
             parent: backend,
             buildId,
-            body: {
-              source: news.source,
-              config: news.config,
-              displayName: news.displayName,
-              annotations: desiredAnnotations,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

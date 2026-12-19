@@ -33,7 +33,7 @@ export type RegionsWorkflowTemplateProps = Omit<WorkflowTemplateProps, "location
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * template. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   region?: string;
 };
@@ -245,8 +245,8 @@ export const RegionsWorkflowTemplateProvider = () =>
       if (current === undefined) {
         const created = yield* dataproc
           .createProjectsRegionsWorkflowTemplates({
+            ...desiredBody(news, templateId, name, desiredLabels),
             parent: regionParent(env.project, region),
-            body: desiredBody(news, templateId, name, desiredLabels),
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -269,8 +269,8 @@ export const RegionsWorkflowTemplateProvider = () =>
 
       if (labelsChanged || templateChanged(current, desired)) {
         current = yield* dataproc.updateProjectsRegionsWorkflowTemplates({
+          ...desired,
           name: current.name ?? name,
-          body: desired,
         });
       }
 

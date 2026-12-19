@@ -47,7 +47,7 @@ export type ReasoningEnginesSandboxEnvironmentProps = {
   reasoningEngine: string;
   /**
    * Vertex AI location. Used when `reasoningEngine` is a bare id.
-   * Immutable. @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * Immutable. @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -320,15 +320,13 @@ export const ReasoningEnginesSandboxEnvironmentProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createReasoningEnginesSandboxEnvironments({
+            displayName,
+            sandboxEnvironmentTemplate: news.sandboxEnvironmentTemplate,
+            sandboxEnvironmentSnapshot: news.sandboxEnvironmentSnapshot,
+            spec: news.spec,
+            ttl: news.ttl,
+            owner: news.owner,
             parent,
-            body: {
-              displayName,
-              sandboxEnvironmentTemplate: news.sandboxEnvironmentTemplate,
-              sandboxEnvironmentSnapshot: news.sandboxEnvironmentSnapshot,
-              spec: news.spec,
-              ttl: news.ttl,
-              owner: news.owner,
-            },
           })
           .pipe(
             GcpRetry.none,

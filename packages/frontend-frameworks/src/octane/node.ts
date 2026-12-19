@@ -9,7 +9,7 @@
  * web-standard fetch `handler`.
  * The finishing pass writes a Node HTTP program that serves
  * `clientDirectory` first, then falls through to that handler on `PORT`
- * (default 3000), and answers `GET /health`. It re-reads `dist/server`
+ * (default 3000), and answers `GET /__alchemy/health`. It re-reads `dist/server`
  * so runtime inputs — notably the SSR `index.html` the entry reads via
  * `join(__dirname, "./index.html")` — stay in the output. Container
  * FrameworkSites extraFile that template to dest `"index.html"` next to
