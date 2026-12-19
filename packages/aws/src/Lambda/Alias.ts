@@ -33,7 +33,11 @@ export interface AliasProps {
    * alias, so invocations through it skip cold starts. Provisioned
    * concurrency is billed while it is configured. Each deploy that sets or
    * changes it, or moves `version`, waits until AWS reports the capacity
-   * `READY`.
+   * `READY`, which takes minutes.
+   *
+   * Moving `version` keeps the capacity on the alias: AWS reallocates it for
+   * the new version. AWS rejects it on an alias with weighted
+   * {@link routingConfig}.
    *
    * Omit it to leave the alias without provisioned concurrency: a value this
    * resource configured earlier is removed, while capacity configured
@@ -324,7 +328,6 @@ export const AliasProvider = () =>
         qualifier: string,
         desired: number | undefined,
         managed: boolean,
-        forceUpdate: boolean,
       ) {
         const observed = yield* getProvisionedConcurrency(functionName, qualifier);
         if (desired === undefined) {
@@ -341,17 +344,13 @@ export const AliasProvider = () =>
           );
           return yield* waitForProvisionedConcurrencyAbsent(functionName, qualifier);
         }
+        // Moving the alias to another version moves its capacity with it: AWS
+        // reallocates on its own and rejects a put while it shifts traffic,
+        // so a matching request only needs to settle.
         if (
-          observed?.Status === "READY" &&
-          observed.RequestedProvisionedConcurrentExecutions === desired &&
-          !forceUpdate
-        ) {
-          return observed;
-        }
-        if (
-          observed?.Status === "IN_PROGRESS" &&
-          observed.RequestedProvisionedConcurrentExecutions === desired &&
-          !forceUpdate
+          observed !== undefined &&
+          observed.Status !== "FAILED" &&
+          observed.RequestedProvisionedConcurrentExecutions === desired
         ) {
           return yield* waitForProvisionedConcurrency(functionName, qualifier);
         }
@@ -509,7 +508,6 @@ export const AliasProvider = () =>
           }).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
 
           let alias = yield* getAlias;
-          const aliasTargetChanged = alias?.FunctionVersion !== functionVersion;
 
           if (!alias) {
             alias = yield* Lambda.createAlias({
@@ -558,7 +556,6 @@ export const AliasProvider = () =>
             attrs.aliasName,
             resolvedNews.provisionedConcurrentExecutions,
             managed,
-            aliasTargetChanged,
           );
 
           yield* syncEventInvokeConfig({
