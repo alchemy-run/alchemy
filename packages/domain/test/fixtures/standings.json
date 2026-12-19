@@ -67,6 +67,10 @@
     "AMemberIsOnTheirBench": "broken",
     "models reached": 19
   },
+  "Counted.Tallies": {
+    "Tally.ATallyIsNeverNegative": "proved",
+    "models reached": 1
+  },
   "Courier.Courier": {
     "VatNeverOverdrawn": "checked: OpenVat is not shown to keep it",
     "VatClosedEmpty": "broken",
@@ -187,7 +191,9 @@
   "Gate.Gates": {
     "NoGateFires": "checked: the proof is not followed through Arm: line 34, `LATE` is something only a search runs",
     "models reached": 4,
-    "not run": ["Gate.model.ts:34: LATE, which is not declared in the model's file"]
+    "not run": [
+      "Gate.model.ts:34: LATE, which the engine did not make: Gate.model.ts:23: DateTime.makeUnsafe, which the engine has no model for"
+    ]
   },
   "Guestbook.LaterVisits": {
     "SignedTheDayItOpened": "reached",
