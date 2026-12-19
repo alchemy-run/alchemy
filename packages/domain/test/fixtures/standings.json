@@ -63,6 +63,10 @@
     "TicketEndsOnce": "proved",
     "TicketAskedOfAStore": "checked: FinishTicket is not shown to keep it"
   },
+  "Deadline.Jobs": {
+    "Job.NeverDoneLate": "broken",
+    "models reached": 30
+  },
   "Depot.Depots": {
     "ACrateIsLoaded": "reached",
     "AColdDepotOpens": "reached",
@@ -79,6 +83,11 @@
   "Dial.Switches": {
     "NoSwitchBreaks": "proved",
     "models reached": 1
+  },
+  "Dying.Tasks": {
+    "EveryBegunTaskIsNotified": "checked: Begin is not shown to keep it",
+    "models reached": 10,
+    "not run": ["Dying.model.ts:40: Effect.die, which the engine has no model for"]
   },
   "Echo.Echoes": {
     "CaughtNoMoreThanPoured": "proved",
@@ -169,9 +178,9 @@
     "CrateFilledNoMoreThanPurseDrawn": "checked: FillCrate is not shown to keep it"
   },
   "Gate.Gates": {
-    "NoGateFires": "checked: the proof is not followed through Arm: line 34, `LATE` is something only a search runs",
+    "NoGateFires": "checked: the proof is not followed through Arm: line 34, `DateTime.isGreaterThan(…)` is something only a search runs",
     "models reached": 4,
-    "not run": ["Gate.model.ts:34: LATE, which is not declared in the model's file"]
+    "not run": ["Gate.model.ts:34: DateTime.isGreaterThan, which the engine has no model for"]
   },
   "Hold.Wallets": {
     "Wallet.NeverOverdrawn": "proved",
@@ -522,6 +531,13 @@
     "APlacedOrderIsHeld": "checked: Place is not shown to keep it",
     "models reached": 26,
     "not run": ["Patient.model.ts:17: Effect.race, which the engine has no model for"]
+  },
+  "Pause.Holds": {
+    "NoHoldStaysHeld": "broken",
+    "models reached": 150
+  },
+  "Pause.Rearmed": {
+    "NoHoldStaysHeld": "checked: the proof is not followed through PlaceHold: line 49, `DateTime.toEpochMillis(…)` is something only a search runs"
   },
   "Peal.Belfry": {
     "ChimedNoMoreThanRung": "broken",
