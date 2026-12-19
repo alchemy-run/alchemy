@@ -1438,9 +1438,9 @@ export interface ServiceRuntimeContext extends HostRuntimeContext {
  * ```typescript
  * // in a Lambda function, on a schedule or invoked by hand
  * const updateService = yield* AWS.ECS.UpdateService(api);
- * const latest = yield* api.latestTaskDefinitionArn;
  *
- * yield* updateService({ taskDefinition: yield* latest });
+ * // `revision`: the `latestTaskDefinitionArn` a deploy reported
+ * yield* updateService({ taskDefinition: revision });
  * ```
  *
  * ### Looking up an existing service
@@ -1478,16 +1478,9 @@ export const Service: Platform<Service, ServiceServices, ServiceShape, ServiceRu
  * reach the running tasks. ECS starts a deployment by itself when the task
  * definition, networking, load balancers, registries or platform version
  * change. It does not for the settings below, which only tasks launched
- * later would pick up, for a task reference without a revision, or to retry
- * a failed rollout of the same revision.
+ * later would pick up, or to retry a failed rollout of the same revision.
  */
-const needsForcedDeployment = (
-  observed: ecs.Service,
-  news: ServiceProps,
-  task: { taskDefinitionArn: string },
-) =>
-  // A reference without a revision can't show that its image changed.
-  !/:\d+$/.test(task.taskDefinitionArn) ||
+const needsForcedDeployment = (observed: ecs.Service, news: ServiceProps) =>
   // A failed rollout of the same revision is retried, not left failed.
   observed.deployments?.find((deployment) => deployment.status === "PRIMARY")?.rolloutState ===
     "FAILED" ||
@@ -3745,7 +3738,7 @@ export const ServiceProvider = () =>
                 news.serviceRegistries ??
                 ((olds?.serviceRegistries?.length ?? 0) > 0 ? [] : undefined),
               enableExecuteCommand: news.enableExecuteCommand,
-              forceNewDeployment: !manualRollout && needsForcedDeployment(observed, news, task),
+              forceNewDeployment: !manualRollout && needsForcedDeployment(observed, news),
             })
             .pipe(
               // The service may still be transitioning (e.g. a prior

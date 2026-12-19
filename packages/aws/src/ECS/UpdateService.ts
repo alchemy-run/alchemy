@@ -24,9 +24,9 @@ export interface UpdateServiceRequest extends Omit<
  * **Example:** Roll a Manual Service onto the Latest Revision
  * ```typescript
  * const updateService = yield* AWS.ECS.UpdateService(service);
- * const latest = yield* service.latestTaskDefinitionArn;
  *
- * yield* updateService({ taskDefinition: yield* latest });
+ * // `revision`: the `latestTaskDefinitionArn` a deploy reported
+ * yield* updateService({ taskDefinition: revision });
  * ```
  *
  * **Example:** Restart the Tasks on the Same Revision
