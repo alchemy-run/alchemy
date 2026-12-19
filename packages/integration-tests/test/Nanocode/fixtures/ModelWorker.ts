@@ -25,6 +25,8 @@ function reply(body: string): { tool?: string; input?: object; text?: string } {
     if (!answered) return { tool: "whoami" };
     return { text: body.includes("owner-alice") ? "verified" : "incorrect" };
   }
+  if (body.includes("check-mcp-discovery"))
+    return body.includes("found-record") ? { text: "mcp-ok" } : { tool: "mcp__catalog__lookup" };
   if (body.includes("check-private-tools") && !body.includes("confirmed-record"))
     return { tool: body.includes("found-record") ? "confirm" : "mcp__catalog__lookup" };
   return { text: "split-ok" };

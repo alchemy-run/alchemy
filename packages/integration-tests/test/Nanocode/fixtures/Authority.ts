@@ -24,12 +24,16 @@ export default {
       const authority = JSON.parse(
         decodeURIComponent(request.headers.get("x-nanocode-authority")!),
       );
-      if (authority.account_id !== "test") return new Response(null, { status: 403 });
+      const account: string = authority.account_id;
+      if (account !== "test" && !account.startsWith("tenant-"))
+        return new Response(null, { status: 403 });
       const { id, method, params } = (await request.json()) as {
         id: number;
         method: string;
         params: { protocolVersion: string };
       };
+      if (method === "initialize")
+        await env.FILES.put("mcp/" + account + "/" + crypto.randomUUID(), "initialize");
       const result =
         method === "initialize"
           ? {
@@ -56,7 +60,7 @@ export default {
     const [key, role] = token?.split(".") ?? [];
     if (key !== env.TOKEN) return new Response(null, { status: 401 });
     return Response.json({
-      account: role === "other" ? "another" : "test",
+      account: role?.startsWith("tenant-") ? role : role === "other" ? "another" : "test",
       read_only: role === "reader",
       grant: role ?? "writer",
       expires_at: role === "expired" ? 1 : Date.now() + (role === "short" ? 2500 : 60_000),
