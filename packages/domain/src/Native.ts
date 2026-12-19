@@ -914,6 +914,15 @@ export const fallback = (): { readonly fallback?: Array<string> } => {
   };
 };
 
+/**
+ * The times a command can be handled at, in milliseconds after the engine's
+ * clock starts (where a `Story`'s does), in order.
+ */
+export const timesOf = (options: Pick<Options, "times" | "scope">): ReadonlyArray<number> =>
+  (options.times ?? options.scope?.times ?? ["0 millis", "1 day"]).map((time) =>
+    Duration.toMillis(Duration.fromInputUnsafe(time)),
+  );
+
 /** What the engine is started with: see `crates/symbolic/src/model.rs`. */
 export const request = (model: Model.Any, options: Options, kept?: string) => {
   // No values are named: the engine makes them from what each schema says.

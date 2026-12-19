@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { Calendar, CalendarApi } from "./fixtures/Calendar.days.ts";
 import {
   Idle,
   IdleApi,
@@ -144,6 +145,35 @@ it.effect(
       expect(broke?.standing).toBe("broken");
       expect(broke!.commands[0]).toMatch(/^AskErrand /);
       expect(idle.undone.filter((line) => line.includes("a run of the real model"))).toEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a sequence the engine starts at a later first time runs on the real model at that time",
+  () =>
+    Effect.gen(function* () {
+      // A page turned holds the day the clock gave it. The engine starts each sequence at the
+      // first of the times it is given, which need not be where a story's clock starts.
+      const report = yield* Verify.report(Calendar, {
+        source: fixture("Calendar.days.ts"),
+        apis: [CalendarApi],
+        depth: 1,
+        scope: { ids: ["a"], times: ["59 days"] },
+        real: { walks: { count: 0 }, histories: { count: 0 } },
+      });
+      expect(
+        Object.fromEntries(
+          report.rules
+            .filter((rule) =>
+              ["Calendar.Turns20260101", "Calendar.Turns20260301"].includes(rule.name),
+            )
+            .map((rule) => [rule.name, [rule.standing, rule.real]]),
+        ),
+      ).toEqual({
+        "Calendar.Turns20260101": ["unreached", undefined],
+        "Calendar.Turns20260301": ["reached", { outcome: "confirmed" }],
+      });
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
