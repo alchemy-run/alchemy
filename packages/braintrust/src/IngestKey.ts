@@ -3,11 +3,18 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { braintrustName, confirmDeleted, isGeneratedName, sameName } from "./internal/Ownership.ts";
+import {
+  braintrustName,
+  confirmDeleted,
+  isGeneratedName,
+  sameName,
+  strays,
+} from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface IngestKeyProps {
@@ -109,9 +116,11 @@ export interface IngestKeyLookup {
  */
 export const IngestKey = Resource<IngestKey>("Braintrust.IngestKey");
 
-const toAttributes = (
-  key: braintrust.CreateIngestKeyResponse | braintrust.ListIngestKeysResponseObjectsItem,
-): IngestKeyAttributes => ({
+type IngestKeyObject =
+  | braintrust.CreateIngestKeyResponse
+  | braintrust.ListIngestKeysResponseObjectsItem;
+
+const toAttributes = (key: IngestKeyObject): IngestKeyAttributes => ({
   ingestKeyId: key.id,
   projectId: key.project_id,
   orgId: key.org_id,
@@ -135,6 +144,15 @@ const findById = (projectId: string, ingestKeyId: string) =>
   find(projectId, (key) => key.id === ingestKeyId);
 
 const findByName = (projectId: string, name: string) => find(projectId, (key) => key.name === name);
+
+const revoke = (ingestKeyId: string, projectId: string) =>
+  braintrust
+    .deleteIngestKey({ id: ingestKeyId })
+    .pipe(
+      Effect.catchTag("NotFoundOrForbidden", () =>
+        confirmDeleted("ingest key", ingestKeyId, findById(projectId, ingestKeyId)),
+      ),
+    );
 
 export const IngestKeyProvider = () =>
   Provider.effect(
@@ -178,32 +196,41 @@ export const IngestKeyProvider = () =>
         }),
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* braintrustName(id, news.name);
+          const generated = news.name === undefined;
+          const named = Stream.runCollect(
+            braintrust.listIngestKeys
+              .items({ project_id: news.projectId })
+              .pipe(Stream.filter((key) => key.name === name)),
+          );
 
           // Observe — by id once we have one; nothing about a key is
-          // mutable, so an observed key is already converged.
+          // mutable, so an observed key is already converged. A generated
+          // name is this resource's alone, so a key under it is one an
+          // earlier deploy made before losing the reply.
           const existing =
             output && output.projectId === news.projectId
               ? yield* findById(news.projectId, output.ingestKeyId)
               : undefined;
-          if (existing) return toAttributes(existing);
+          const since = yield* Clock.currentTimeMillis;
+          const found = generated ? yield* named : [];
+          let key: IngestKeyObject | undefined = existing ?? found[0];
+          const isNew = !key;
+          if (!key) {
+            // Ensure — every POST issues a new key, even under a name in use.
+            yield* session.note(`Creating ingest key ${name}...`);
+            key = yield* braintrust.createIngestKey({ project_id: news.projectId, name });
+          }
 
-          // Ensure — every POST issues a new key, even under a name in use.
-          yield* session.note(`Creating ingest key ${name}...`);
-          const created = yield* braintrust.createIngestKey({ project_id: news.projectId, name });
-          return toAttributes(created);
+          // A retried create whose reply was lost issues a second key; revoke
+          // every key under the name but the one kept.
+          const extra = strays(isNew ? yield* named : found, key.id, { generated, since });
+          yield* Effect.forEach(extra, (stray) => revoke(stray.id, news.projectId), {
+            discard: true,
+          });
+          return toAttributes(key);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
-            .deleteIngestKey({ id: output.ingestKeyId })
-            .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
-                confirmDeleted(
-                  "ingest key",
-                  output.ingestKeyId,
-                  findById(output.projectId, output.ingestKeyId),
-                ),
-              ),
-            );
+          yield* revoke(output.ingestKeyId, output.projectId);
         }),
         list: Effect.fn(function* () {
           // Keys are listed per project; only Alchemy-owned projects are walked.
