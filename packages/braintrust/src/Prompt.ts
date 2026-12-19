@@ -48,12 +48,9 @@ export interface PromptProps {
   functionType?: braintrust.FunctionTypeEnumNullish;
   /**
    * Slugs of the environments that serve this prompt, e.g.
-   * `[production.slug]`. Every version Alchemy writes is assigned to them,
-   * so they follow each change. Braintrust's API can't unassign a prompt:
-   * removing an environment writes a new version without it, so that
-   * environment stays on the previous version and gets no newer ones. Use
-   * `bt prompts unassign` or the Braintrust UI to take the prompt out of it
-   * entirely. Left unset, assignments made in the UI are not managed.
+   * `[production.slug]`. Each serves the current version, so they follow
+   * every change. Removing an environment from the list unassigns the
+   * prompt from it. Left unset, assignments made in the UI are not managed.
    */
   environments?: string[];
 }
@@ -126,11 +123,6 @@ export interface PromptLookup {
  * :::caution
  * Changing `projectId` replaces the prompt. Every version of the old prompt
  * is deleted with it.
- * :::
- *
- * :::caution
- * Removing a slug from `environments` leaves that environment on the
- * previous version of the prompt: Braintrust's API can't unassign one.
  * :::
  *
  * :::caution
@@ -298,29 +290,34 @@ const findBySlug = (projectId: string, slug: string) =>
     Effect.map(Option.getOrUndefined),
   );
 
-// A prompt doesn't list its environments, so each environment is asked
-// which version of the prompt it serves.
-const environmentsOf = (prompt: braintrust.Prompt) =>
-  braintrust.listEnvironments({}).pipe(
-    Effect.flatMap(({ objects }) =>
-      Effect.forEach(
-        objects.filter((environment) => !environment.deleted_at),
-        (environment) =>
-          braintrust.listPrompts
-            .items({ project_id: prompt.project_id, environment: environment.slug })
-            .pipe(
-              Stream.filter((served) => served.id === prompt.id),
-              Stream.runHead,
-              Effect.map((served) =>
-                Option.getOrUndefined(served)?._xact_id === prompt._xact_id
-                  ? environment.slug
-                  : undefined,
-              ),
-            ),
-        { concurrency: 4 },
+/** The version each environment pins, by environment slug. */
+const assignmentsOf = (promptId: string) =>
+  braintrust
+    .listEnvironmentObjects({ object_type: "prompt", object_id: promptId })
+    .pipe(
+      Effect.map(
+        ({ objects }) =>
+          new Map(objects.map((assigned) => [assigned.environment_slug, assigned.object_version])),
       ),
+    );
+
+const unassign = (promptId: string, environment: string) =>
+  braintrust
+    .deleteEnvironmentObject({
+      object_type: "prompt",
+      object_id: promptId,
+      environment_slug: environment,
+    })
+    // Already unassigned, or the environment was deleted.
+    .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.void));
+
+const environmentsOf = (prompt: braintrust.Prompt) =>
+  assignmentsOf(prompt.id).pipe(
+    Effect.map((assigned) =>
+      [...assigned]
+        .flatMap(([slug, version]) => (version === prompt._xact_id ? [slug] : []))
+        .sort(),
     ),
-    Effect.map((slugs) => slugs.filter((slug) => slug !== undefined).sort()),
   );
 
 /** Environments are reported only when the props manage them, so drift ignores the rest. */
@@ -372,12 +369,13 @@ export const PromptProvider = () =>
         }),
         reconcile: Effect.fn(function* ({ id, news, olds, output, session }) {
           const slug = yield* braintrustName(id, news.slug);
-          // Untouched until the props first set them, so assignments made in
-          // the UI survive.
           const environments =
-            news.environments !== undefined || olds?.environments !== undefined
-              ? [...new Set(news.environments ?? [])].sort()
-              : undefined;
+            news.environments !== undefined ? [...new Set(news.environments)].sort() : undefined;
+          // Only environments a previous deploy assigned are unassigned, so
+          // assignments made in the UI survive.
+          const unassigned = (olds?.environments ?? []).filter(
+            (environment) => !environments?.includes(environment),
+          );
           // The whole prompt, with explicit empty values so a removed field
           // is cleared from the version this writes.
           const body = {
@@ -388,8 +386,6 @@ export const PromptProvider = () =>
             prompt_data: news.promptData,
             tags: news.tags ?? [],
             function_type: news.functionType ?? null,
-            // Assigns the version this writes; it never unassigns.
-            environment_slugs: environments,
           };
 
           // Observe — by id once we have one (it survives slug changes),
@@ -401,16 +397,13 @@ export const PromptProvider = () =>
 
           // Ensure — POST on a taken slug appends a version to that prompt
           // instead of failing, so a concurrent create converges on one.
-          let written = false;
           if (!prompt) {
             yield* session.note(`Creating prompt ${slug}...`);
             prompt = yield* braintrust.createPrompt(body);
-            written = true;
           }
 
           // Sync — every write appends a version, so compare first. Only
-          // PATCH changes the slug of an existing prompt; its new version
-          // leaves the environments behind, and the check below moves them.
+          // PATCH changes the slug of an existing prompt.
           if (prompt.slug !== slug) {
             yield* session.note(`Changing prompt slug to ${slug}...`);
             prompt = yield* braintrust.updatePrompt({ prompt_id: prompt.id, slug });
@@ -426,20 +419,43 @@ export const PromptProvider = () =>
             // JSON schema is a constraint, so nulls are compared too.
             deepEqual(observed.promptData, news.promptData) &&
             observed.functionType === news.functionType;
-          // An environment can't be unassigned, only left on an older version.
-          const environmentsDiffer =
-            !written &&
-            unchanged &&
-            environments !== undefined &&
-            !deepEqual(yield* environmentsOf(prompt), environments);
-          if (!unchanged || environmentsDiffer) {
+          if (!unchanged) {
             yield* session.note(`Writing a new version of prompt ${slug}...`);
             prompt = yield* braintrust.replacePrompt(body);
           }
 
-          return toAttributes(prompt, news.environments !== undefined ? environments : undefined);
+          // A new version leaves every environment on the one before, so
+          // each declared environment is pinned to the current version.
+          if (environments !== undefined || unassigned.length > 0) {
+            const current = prompt;
+            const assigned = yield* assignmentsOf(current.id);
+            for (const environment of environments ?? []) {
+              if (assigned.get(environment) === current._xact_id) continue;
+              yield* session.note(`Assigning prompt ${slug} to ${environment}...`);
+              yield* braintrust.replaceEnvironmentObject({
+                object_type: "prompt",
+                object_id: current.id,
+                environment_slug: environment,
+                object_version: current._xact_id,
+              });
+            }
+            for (const environment of unassigned) {
+              if (!assigned.has(environment)) continue;
+              yield* session.note(`Unassigning prompt ${slug} from ${environment}...`);
+              yield* unassign(current.id, environment);
+            }
+          }
+
+          return toAttributes(prompt, environments);
         }),
         delete: Effect.fn(function* ({ output }) {
+          // Deleting a prompt leaves its environment assignments behind.
+          const assigned = yield* assignmentsOf(output.promptId).pipe(
+            Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(new Map<string, string>())),
+          );
+          yield* Effect.forEach(assigned.keys(), (environment) =>
+            unassign(output.promptId, environment),
+          );
           yield* braintrust
             .deletePrompt({ prompt_id: output.promptId })
             .pipe(
