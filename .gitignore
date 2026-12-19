@@ -107,6 +107,7 @@ build:*
 !packages/stripe/src/globals.d.ts
 !packages/polar/src/globals.d.ts
 !packages/hetzner/src/globals.d.ts
+!packages/bunny/src/globals.d.ts
 !packages/convex/src/globals.d.ts
 !packages/digitalocean/src/globals.d.ts
 !packages/archil/src/globals.d.ts

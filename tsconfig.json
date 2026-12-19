@@ -60,6 +60,9 @@
       "path": "./submodules/distilled/packages/hetzner/tsconfig.json"
     },
     {
+      "path": "./submodules/distilled/packages/bunny/tsconfig.json"
+    },
+    {
       "path": "./submodules/distilled/packages/digitalocean/tsconfig.json"
     },
     {
@@ -200,6 +203,9 @@
     },
     {
       "path": "./packages/hetzner/tsconfig.json"
+    },
+    {
+      "path": "./packages/bunny/tsconfig.json"
     },
     {
       "path": "./packages/digitalocean/tsconfig.json"

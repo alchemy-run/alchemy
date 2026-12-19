@@ -36,6 +36,7 @@ const packages = [
   "neon",
   "prisma",
   "hetzner",
+  "bunny",
   "digitalocean",
   "railway",
   "fly",
