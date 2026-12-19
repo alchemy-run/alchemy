@@ -78,12 +78,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The program is what its source makes it: where neither it nor this file has changed,
+      # the one built last time is taken, and nothing is compiled.
+      - name: Take the one already built
+        id: built
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: engine/${{ matrix.platform }}
+          key: engine-${{ matrix.platform }}-${{ hashFiles('crates/Cargo.lock', 'crates/Cargo.toml', 'crates/rust-toolchain.toml', 'crates/symbolic/**', '.github/workflows/engine.yml') }}
+
       - name: Install musl
-        if: contains(matrix.target, 'musl')
+        if: steps.built.outputs.cache-hit != 'true' && contains(matrix.target, 'musl')
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
 
       # `crates/rust-toolchain.toml` names the Rust it needs.
       - name: Build
+        if: steps.built.outputs.cache-hit != 'true'
         working-directory: crates
         shell: bash
         env:
@@ -152,14 +162,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The program is what its source makes it: where neither it nor this file has changed,
+      # the one built last time is taken, and nothing is compiled.
+      - name: Take the one already built
+        id: built
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: engine/${{ matrix.platform }}
+          key: bundled-engine-${{ matrix.platform }}-${{ hashFiles('crates/Cargo.lock', 'crates/Cargo.toml', 'crates/rust-toolchain.toml', 'crates/symbolic/**', '.github/workflows/engine.yml') }}
+
       # z3 is some minutes to build, and does not change until `Cargo.lock` does.
       - name: Keep what was built
+        if: steps.built.outputs.cache-hit != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: crates/target
           key: bundled-${{ matrix.platform }}-${{ hashFiles('crates/Cargo.lock', 'crates/rust-toolchain.toml') }}
 
       - name: Build
+        if: steps.built.outputs.cache-hit != 'true'
         working-directory: crates
         shell: bash
         env:
@@ -184,7 +205,7 @@ jobs:
 
       # The solver in it reads a script, says what it cannot read, and answers the rest.
       - name: Ask the solver in it
-        if: ${{ !matrix.foreign && !matrix.zig }}
+        if: ${{ steps.built.outputs.cache-hit != 'true' && !matrix.foreign && !matrix.zig }}
         working-directory: crates
         shell: bash
         run: cargo test --release --locked --features bundled --target ${{ matrix.target }} linked

@@ -70,8 +70,16 @@ jobs:
           PROVER_PART: "1"
 
       # The native engine the Domain tests start: `crates/rust-toolchain.toml` names the Rust it needs.
-      - name: Build the native engine
+      - name: Take the engine already built
         if: matrix.part == 1
+        id: engine
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: crates/target/release/symbolic
+          key: prover-engine-${{ hashFiles('crates/Cargo.lock', 'crates/Cargo.toml', 'crates/rust-toolchain.toml', 'crates/symbolic/**') }}
+
+      - name: Build the native engine
+        if: matrix.part == 1 && steps.engine.outputs.cache-hit != 'true'
         working-directory: crates
         run: cargo build --release --locked
 
