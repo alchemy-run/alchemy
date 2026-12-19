@@ -147,7 +147,11 @@ const stepOf = (
  */
 const made = (schema: Schema.Top, value: unknown): unknown =>
   Option.getOrElse(
-    Schema.decodeUnknownOption(Schema.toCodecJson(schema) as Schema.Codec<unknown, unknown>)(value),
+    (
+      Schema.decodeUnknownOption(Schema.toCodecJson(schema) as never) as (
+        value: unknown,
+      ) => Option.Option<unknown>
+    )(value),
     () => value,
   );
 
