@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { reveal } from "alchemy/Util/Redaction";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
@@ -141,17 +142,7 @@ const normalizeAttributes = (
       return attributes;
     }
   }
-  const canonical = (input: unknown): unknown =>
-    Array.isArray(input)
-      ? input.map(canonical)
-      : input !== null && typeof input === "object"
-        ? Object.fromEntries(
-            Object.entries(input as Record<string, unknown>)
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([key, val]) => [key, canonical(val)]),
-          )
-        : input;
-  return JSON.stringify(canonical(value));
+  return stableJson(value);
 };
 
 const samePreferences = (

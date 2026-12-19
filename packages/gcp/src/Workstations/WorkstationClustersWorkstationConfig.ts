@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   expandParent,
   fieldMask,
-  fingerprint,
   listAtNested,
   listLabeledPages,
   normalizeLocation,
@@ -598,7 +598,7 @@ const hostMatches = (observed: workstations.Host | undefined, desired: Host): bo
   return Object.entries(want).every(([key, value]) => {
     if (value === undefined) return true;
     const current = have[key as keyof GceInstance];
-    return isZero(value) ? isZero(current) : fingerprint(current) === fingerprint(value);
+    return isZero(value) ? isZero(current) : stablePrunedJson(current) === stablePrunedJson(value);
   });
 };
 
@@ -669,7 +669,7 @@ const listOwned = (project: string, region: string) =>
   );
 
 const replicaKey = (zones: string[] | undefined) =>
-  fingerprint([...(zones ?? [])].map((zone) => zone.toLowerCase()).sort());
+  stablePrunedJson([...(zones ?? [])].map((zone) => zone.toLowerCase()).sort());
 
 export const WorkstationClustersWorkstationConfigProvider = () =>
   Provider.succeed(WorkstationClustersWorkstationConfig, {
@@ -825,15 +825,15 @@ export const WorkstationClustersWorkstationConfigProvider = () =>
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         !sameText(current.displayName, news.displayName) && "displayName",
-        fingerprint(stringMap(current.annotations)) !== fingerprint(desiredAnnotations) &&
+        stablePrunedJson(stringMap(current.annotations)) !== stablePrunedJson(desiredAnnotations) &&
           "annotations",
         news.container !== undefined &&
-          fingerprint(toContainer(current.container)) !==
-            fingerprint(toContainer(news.container)) &&
+          stablePrunedJson(toContainer(current.container)) !==
+            stablePrunedJson(toContainer(news.container)) &&
           "container",
         news.host !== undefined && !hostMatches(current.host, news.host) && "host",
         news.readinessChecks !== undefined &&
-          fingerprint(current.readinessChecks) !== fingerprint(news.readinessChecks) &&
+          stablePrunedJson(current.readinessChecks) !== stablePrunedJson(news.readinessChecks) &&
           "readinessChecks",
         news.idleTimeout !== undefined &&
           !sameText(current.idleTimeout, news.idleTimeout) &&
@@ -842,12 +842,12 @@ export const WorkstationClustersWorkstationConfigProvider = () =>
           !sameText(current.runningTimeout, news.runningTimeout) &&
           "runningTimeout",
         news.persistentDirectories !== undefined &&
-          fingerprint(current.persistentDirectories?.map(toPersistent)) !==
-            fingerprint(news.persistentDirectories.map(toPersistent)) &&
+          stablePrunedJson(current.persistentDirectories?.map(toPersistent)) !==
+            stablePrunedJson(news.persistentDirectories.map(toPersistent)) &&
           "persistentDirectories",
         news.ephemeralDirectories !== undefined &&
-          fingerprint(current.ephemeralDirectories?.map(toEphemeral)) !==
-            fingerprint(news.ephemeralDirectories.map(toEphemeral)) &&
+          stablePrunedJson(current.ephemeralDirectories?.map(toEphemeral)) !==
+            stablePrunedJson(news.ephemeralDirectories.map(toEphemeral)) &&
           "ephemeralDirectories",
         news.maxUsableWorkstations !== undefined &&
           !sameNumber(current.maxUsableWorkstations, news.maxUsableWorkstations) &&
@@ -859,7 +859,7 @@ export const WorkstationClustersWorkstationConfigProvider = () =>
           !sameBool(current.disableTcpConnections, news.disableTcpConnections) &&
           "disableTcpConnections",
         news.allowedPorts !== undefined &&
-          fingerprint(current.allowedPorts) !== fingerprint(news.allowedPorts) &&
+          stablePrunedJson(current.allowedPorts) !== stablePrunedJson(news.allowedPorts) &&
           "allowedPorts",
         news.grantWorkstationAdminRoleOnCreate !== undefined &&
           !sameBool(

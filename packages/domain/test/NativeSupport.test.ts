@@ -1,0 +1,782 @@
+import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import * as Native from "@alchemy.run/domain/Native";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { afterAll, beforeAll, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { cases, helpers, state } from "./support/cases.ts";
+import { effectCases, effectHelpers } from "./support/effects.ts";
+import { states } from "./support/real.ts";
+
+// What the engine runs is one table (`symbolic --support`). These tests hold every row
+// of it to what the real code does: a row that is run has a rule that stands and its
+// opposite that is broken, in JavaScript and in the engine alike; a row that is refused has
+// a rule the engine says it did not run. Nothing is passed by default.
+
+interface Row {
+  readonly kind: string;
+  readonly name: string;
+  readonly runs: boolean;
+}
+
+const table: ReadonlyArray<Row> = JSON.parse(
+  execFileSync(Native.binary(process.env.SYMBOLIC_BINARY) ?? "symbolic", ["--support"], {
+    encoding: "utf8",
+  }),
+);
+const idOf = (row: Row) => `${row.kind}:${row.name}`;
+
+const dir = new URL("./.generated/", import.meta.url);
+
+/** A model with one rule for each expression, and one for its opposite. */
+const modelOf = (name: string, rules: ReadonlyArray<string>, opposite: boolean) => `// @ts-nocheck
+import * as Domain from "@alchemy.run/domain";
+import * as Array from "effect/Array";
+import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+${helpers}
+export class Lit extends Domain.Event("Lit", {}) {}
+export class Light extends Domain.Command("Light", {
+  input: { truthId: Schema.String },
+  events: [Lit],
+}) {}
+const lit = () => (${state});
+const Held = Schema.Struct({ on: Schema.Boolean, held: Schema.Any });
+export class Truth extends Domain.Aggregate("Truth", {
+  id: Schema.String,
+  state: Held,
+  initial: { on: false, held: lit() },
+  commands: [Light],
+  keyOf: (cmd) => cmd.truthId,
+  decide: { Light: () => [new Lit({})] },
+  evolve: { Lit: (truth) => ({ ...truth, on: true }) },
+  invariants: {
+${rules.map((rule, at) => `    r${at}: ({ on, held: s }) => !on || (${rule}),`).join("\n")}
+  },
+}) {}
+${
+  opposite
+    ? `export class Dimmed extends Domain.Event("Dimmed", {}) {}
+export class Dim extends Domain.Command("Dim", {
+  input: { lieId: Schema.String },
+  events: [Dimmed],
+}) {}
+export class Lie extends Domain.Aggregate("Lie", {
+  id: Schema.String,
+  state: Held,
+  initial: { on: false, held: lit() },
+  commands: [Dim],
+  keyOf: (cmd) => cmd.lieId,
+  decide: { Dim: () => [new Dimmed({})] },
+  evolve: { Dimmed: (lie) => ({ ...lie, on: true }) },
+  invariants: {
+${rules.map((rule, at) => `    r${at}: ({ on, held: s }) => !on || !(${rule}),`).join("\n")}
+  },
+}) {}`
+    : ""
+}
+export class ${name} extends Domain.Model("${name}", { aggregates: [Truth${opposite ? ", Lie" : ""}] }) {}
+export class ${name}Api extends Domain.Api("${name}Api", {
+  model: ${name},
+  commands: ["Light"${opposite ? ', "Dim"' : ""}],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
+`;
+
+interface Made {
+  readonly model: never;
+  readonly api: never;
+  readonly source: URL;
+  /** What JavaScript makes of each rule of the lit model, by the rule's place. */
+  readonly truths: ReadonlyArray<boolean | string>;
+  readonly lies: ReadonlyArray<boolean | string>;
+}
+
+/** Write a model of these rules, and ask the real code of each. */
+const make = async (
+  name: string,
+  rules: ReadonlyArray<string>,
+  opposite: boolean,
+): Promise<Made> => {
+  const source = new URL(`${name}.model.ts`, dir);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(source, modelOf(name, rules, opposite));
+  const module = (await import(fileURLToPath(source))) as Record<string, unknown>;
+  const asked = (aggregate: unknown) => {
+    const { initial, invariants } = (
+      aggregate as {
+        readonly definition: {
+          readonly initial: { readonly held: unknown };
+          readonly invariants: Record<string, (state: unknown) => boolean>;
+        };
+      }
+    ).definition;
+    return rules.map((_, at) => {
+      try {
+        return invariants[`r${at}`]!({ on: true, held: initial.held });
+      } catch (error) {
+        return `threw ${String(error)}`;
+      }
+    });
+  };
+  return {
+    model: module[name] as never,
+    api: module[`${name}Api`] as never,
+    source,
+    truths: asked(module.Truth),
+    lies: opposite ? asked(module.Lie) : [],
+  };
+};
+
+beforeAll(() => {
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+afterAll(() => {
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/** Every form of code the parser can give a handler or a rule. */
+const forms = [
+  // Expressions.
+  "ArrayExpression",
+  "ArrowFunctionExpression",
+  "AssignmentExpression",
+  "AwaitExpression",
+  "BinaryExpression",
+  "CallExpression",
+  "ChainExpression",
+  "ClassExpression",
+  "ConditionalExpression",
+  "FunctionExpression",
+  "Identifier",
+  "ImportExpression",
+  "Literal",
+  "LogicalExpression",
+  "MemberExpression",
+  "MetaProperty",
+  "NewExpression",
+  "ObjectExpression",
+  "ParenthesizedExpression",
+  "SequenceExpression",
+  "SpreadElement",
+  "Super",
+  "TaggedTemplateExpression",
+  "TemplateLiteral",
+  "ThisExpression",
+  "UnaryExpression",
+  "UpdateExpression",
+  "YieldExpression",
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "TSNonNullExpression",
+  "TSTypeAssertion",
+  "TSInstantiationExpression",
+  // Statements.
+  "BlockStatement",
+  "BreakStatement",
+  "ClassDeclaration",
+  "ContinueStatement",
+  "DebuggerStatement",
+  "DoWhileStatement",
+  "EmptyStatement",
+  "ExpressionStatement",
+  "ForInStatement",
+  "ForOfStatement",
+  "ForStatement",
+  "FunctionDeclaration",
+  "IfStatement",
+  "LabeledStatement",
+  "ReturnStatement",
+  "SwitchStatement",
+  "ThrowStatement",
+  "TryStatement",
+  "VariableDeclaration",
+  "WhileStatement",
+  // Patterns.
+  "ArrayPattern",
+  "AssignmentPattern",
+  "ObjectPattern",
+  "RestElement",
+];
+
+/**
+ * Rows whose cases need a saga, a clock, a request context or a whole model: the fixture
+ * models run them, and `NativeCorpus.test.ts` holds those to real runs.
+ */
+const elsewhere = (row: Row) =>
+  row.kind === "library" &&
+  (/^(DurableClock|DurableDeferred|Workflow|Activity|Optic|DateTime|Domain|Layer|Schema|Exit)\./.test(
+    row.name,
+  ) ||
+    ["Effect.sleep", "Effect.provideService"].includes(row.name));
+
+it("every form of code has a row, and every row has a case of what it says", () => {
+  const syntax = table.filter((row) => row.kind === "syntax").map((row) => row.name);
+  expect([...syntax].sort()).toEqual([...forms].sort());
+  expect(new Set(table.map(idOf)).size).toBe(table.length);
+  const known = new Set(table.map(idOf));
+  // A case names only rows there are.
+  expect(cases.flatMap((one) => one.rows).filter((row) => !known.has(row))).toEqual([]);
+  // A row that is run has a case that is run, and a row that is refused a case that is refused.
+  const covered = (row: Row) =>
+    cases.some((one) => one.rows.includes(idOf(row)) && (one.refused === true) === !row.runs) ||
+    (row.runs && effectCases.some((one) => one.rows.includes(idOf(row))));
+  expect(effectCases.flatMap((one) => one.rows).filter((row) => !known.has(row))).toEqual([]);
+  expect(
+    table.filter((row) => !elsewhere(row) && !covered(row)).map(idOf),
+    "rows with no case",
+  ).toEqual([]);
+  // A case of a refused row is refused: it cannot be held to both.
+  expect(
+    cases
+      .filter(
+        (one) =>
+          one.refused !== true &&
+          one.rows.some((row) => table.find((held) => idOf(held) === row)?.runs === false),
+      )
+      .map((one) => one.js),
+  ).toEqual([]);
+});
+
+it.effect(
+  "every row is what JavaScript makes of it: what it runs it agrees on, and what it refuses it says",
+  () =>
+    Effect.gen(function* () {
+      const made = yield* Effect.promise(() =>
+        make(
+          "Rows",
+          cases.map((one) => one.js),
+          true,
+        ),
+      );
+      // The real code: every case is true, and its opposite false.
+      expect(
+        cases
+          .filter((_, at) => made.truths[at] !== true)
+          .map((one, at) => [one.js, made.truths[at]]),
+        "not true in JavaScript",
+      ).toEqual([]);
+      expect(cases.filter((_, at) => made.lies[at] !== false).map((one) => one.js)).toEqual([]);
+
+      for (const proofs of [false, true]) {
+        const report = yield* Native.check(made.model, {
+          source: made.source,
+          apis: [made.api],
+          proofs,
+        });
+        const found = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+        const wrong = cases.flatMap((one, at) => {
+          const truth = found[`Truth.r${at}`];
+          const lie = found[`Lie.r${at}`];
+          const right =
+            one.refused === true
+              ? truth === "skipped" && lie === "skipped"
+              : (truth === "checked" || truth === "proved") && lie === "broken";
+          return right ? [] : [`${one.js}  →  the rule ${truth}, its opposite ${lie}`];
+        });
+        expect(wrong, `proofs: ${proofs}`).toEqual([]);
+        // Each one it refused is named, with what stopped it.
+        const refused = cases.flatMap((one, at) => (one.refused === true ? [at] : []));
+        for (const at of refused) {
+          expect(
+            (report.unread ?? []).filter((note) =>
+              note.startsWith(`Truth.r${at} is a rule the engine does not run: `),
+            ),
+            cases[at]!.js,
+          ).toHaveLength(1);
+        }
+        expect(report.unread).toHaveLength(refused.length * 2);
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  300_000,
+);
+
+/** One value of each kind an operator can be given, as it is written. */
+const kinds: Record<string, string> = {
+  undefined: "undefined",
+  null: "null",
+  true: "true",
+  false: "false",
+  zero: "0",
+  negativeZero: "(0 * -1)",
+  one: "1",
+  negative: "(-1)",
+  fraction: "1.5",
+  nan: "(0 / 0)",
+  infinity: "(1 / 0)",
+  negativeInfinity: "(-1 / 0)",
+  empty: '""',
+  letter: '"a"',
+  digit: '"1"',
+  later: '"b"',
+  emptyList: "[]",
+  list: "[1]",
+  emptyObject: "({})",
+  object: "({ a: 1 })",
+};
+const made = (kind: string) => ["emptyList", "list", "emptyObject", "object"].includes(kind);
+const text = (kind: string) => ["empty", "letter", "digit", "later"].includes(kind);
+
+/** A value JavaScript came to, as it is written: what the engine has to come to as well. */
+const written = (value: unknown): string | undefined =>
+  value === undefined
+    ? "undefined"
+    : value === null
+      ? "null"
+      : typeof value === "boolean"
+        ? String(value)
+        : typeof value === "string"
+          ? JSON.stringify(value)
+          : typeof value !== "number"
+            ? undefined
+            : Number.isNaN(value)
+              ? "(0 / 0)"
+              : value === Number.POSITIVE_INFINITY
+                ? "(1 / 0)"
+                : value === Number.NEGATIVE_INFINITY
+                  ? "(-1 / 0)"
+                  : Object.is(value, -0)
+                    ? "(0 * -1)"
+                    : value < 0
+                      ? `(${value})`
+                      : String(value);
+
+interface Asked {
+  readonly rule: string;
+  /** Whether the engine may say it did not run it: an operand it does not follow. */
+  readonly mayRefuse: boolean;
+  readonly what: string;
+}
+
+/** Every operator on every pairing of kinds, with what JavaScript makes of each. */
+const matrix = (): ReadonlyArray<Asked> => {
+  const run = (expression: string): unknown => new Function(`return (${expression});`)();
+  const out: Array<Asked> = [];
+  const ask = (expression: string, mayRefuse: boolean) => {
+    const literal = written(run(expression));
+    // What comes to something made is not compared: whether two are the same is not followed.
+    if (literal === undefined) return;
+    out.push({ rule: `same(${expression}, ${literal})`, mayRefuse, what: expression });
+  };
+  const names = Object.keys(kinds);
+  for (const left of names) {
+    for (const right of names) {
+      const [a, b] = [kinds[left]!, kinds[right]!];
+      const anyMade = made(left) || made(right);
+      // The same, and not: of two things made it is whether they are one, which is not followed.
+      for (const op of ["===", "!=="])
+        ask(
+          `${a} ${op} ${b}`,
+          made(left) &&
+            made(right) &&
+            (left.includes("List") || left === "list") ===
+              (right.includes("List") || right === "list"),
+        );
+      // Before and after: a text against anything but a text is turned into a number first.
+      for (const op of ["<", "<=", ">", ">="])
+        ask(`${a} ${op} ${b}`, anyMade || text(left) !== text(right));
+      // `+` joins where either side is text, and adds where neither is.
+      ask(`${a} + ${b}`, text(left) || text(right) ? false : anyMade);
+      for (const op of ["-", "*", "/", "%"])
+        ask(`${a} ${op} ${b}`, anyMade || text(left) || text(right));
+      for (const op of ["&&", "||", "??"]) ask(`(${a} ${op} ${b})`, false);
+    }
+    const a = kinds[left]!;
+    ask(`!${a}`, false);
+    ask(`-${a}`, made(left) || text(left));
+    ask(`+${a}`, made(left) || text(left));
+    ask(`void ${a}`, false);
+    ask(`(${a} ? 1 : 2)`, false);
+    ask(`${a} == null`, false);
+    ask(`${a} != null`, false);
+    ask(`\`<\${${a}}>\``, false);
+  }
+  return out;
+};
+
+it.effect(
+  "every operator, on every pairing of kinds of value, comes to what JavaScript makes of it",
+  () =>
+    Effect.gen(function* () {
+      const asked = matrix();
+      expect(asked.length).toBeGreaterThan(5_000);
+      const made = yield* Effect.promise(() =>
+        make(
+          "Matrix",
+          asked.map((one) => one.rule),
+          false,
+        ),
+      );
+      // The real code agrees with what was written of it, or the test is wrong.
+      expect(asked.filter((_, at) => made.truths[at] !== true).map((one) => one.rule)).toEqual([]);
+
+      const report = yield* Native.check(made.model, {
+        source: made.source,
+        apis: [made.api],
+        proofs: false,
+      });
+      const found = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+      // Never another answer: it agrees, or it says it did not run it.
+      expect(
+        asked
+          .filter((_, at) => !["checked", "skipped"].includes(found[`Truth.r${at}`]!))
+          .map((one) => one.what),
+        "another answer than JavaScript's",
+      ).toEqual([]);
+      // And it runs all it says it runs: it refuses only an operand it does not follow.
+      expect(
+        asked
+          .filter((one, at) => (found[`Truth.r${at}`] === "skipped") !== one.mayRefuse)
+          .map((one) => `${one.what} ${one.mayRefuse ? "was run" : "was refused"}`),
+        "refused, or run, where the table says otherwise",
+      ).toEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  300_000,
+);
+
+/** The same numbers every run: a generator seeded with one number. */
+const seeded = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+/**
+ * Programs written at random out of what the table says is run: expressions of each kind
+ * of value built of each other, and small functions that loop and give names other values.
+ * A row is held to JavaScript by its own case; these hold what rows make together.
+ */
+const programs = (seed: number, count: number): ReadonlyArray<string> => {
+  const next = seeded(seed);
+  const pick = <T>(from: ReadonlyArray<T>): T => from[Math.floor(next() * from.length)]!;
+  const number = (depth: number, names: ReadonlyArray<string>): string => {
+    const leaf = () =>
+      pick([
+        ...["0", "1", "2", "3", "(-1)", "0.5", "10", "1.5", "7"],
+        ...["s.zero", "s.one", "s.two", "s.half", "s.less"],
+        ...names,
+      ]);
+    if (depth <= 0) return leaf();
+    const sub = () => number(depth - 1, names);
+    return pick([
+      leaf,
+      () => `(${sub()} ${pick(["+", "-", "*", "/", "%"])} ${sub()})`,
+      () => `(-${sub()})`,
+      () => `Math.${pick(["abs", "floor", "ceil", "round", "trunc"])}(${sub()})`,
+      () => `Math.${pick(["max", "min"])}(${sub()}, ${sub()})`,
+      () => `${list(depth - 1, names)}.length`,
+      () => `(${truth(depth - 1, names)} ? ${sub()} : ${sub()})`,
+      () => `(${list(depth - 1, names)}[${pick(["0", "1", "5", "(-1)"])}] ?? ${sub()})`,
+      () => `${list(depth - 1, names)}.reduce((sum, item) => sum + item, ${sub()})`,
+      () => `${text(depth - 1, names)}.length`,
+      () => `(${sub()} || ${sub()})`,
+      () => `(${sub()} && ${sub()})`,
+    ])();
+  };
+  const text = (depth: number, names: ReadonlyArray<string>): string => {
+    const leaf = () => pick(['""', '"a"', '"b"', '"ab"', "s.text", "s.empty"]);
+    if (depth <= 0) return leaf();
+    const sub = () => text(depth - 1, names);
+    return pick([
+      leaf,
+      () => `(${sub()} + ${sub()})`,
+      () => `(${sub()} + ${number(depth - 1, names)})`,
+      () => `\`\${${number(depth - 1, names)}}-\${${sub()}}\``,
+      () => `(${truth(depth - 1, names)} ? ${sub()} : ${sub()})`,
+      () => `\`\${${list(depth - 1, names)}}\``,
+    ])();
+  };
+  const truth = (depth: number, names: ReadonlyArray<string>): string => {
+    const leaf = () => pick(["true", "false", "s.flag"]);
+    if (depth <= 0) return leaf();
+    const sub = () => truth(depth - 1, names);
+    const some = () => number(depth - 1, names);
+    return pick([
+      leaf,
+      () => `(${some()} ${pick(["<", "<=", ">", ">=", "===", "!=="])} ${some()})`,
+      () =>
+        `(${text(depth - 1, names)} ${pick(["===", "!==", "<", ">="])} ${text(depth - 1, names)})`,
+      () => `!${sub()}`,
+      () => `(${sub()} ${pick(["&&", "||"])} ${sub()})`,
+      () => `${list(depth - 1, names)}.includes(${some()})`,
+      () => `${list(depth - 1, names)}.some((item) => item > ${some()})`,
+      () => `${list(depth - 1, names)}.every((item, at) => item + at < ${some()})`,
+      () => `(${pick(["s.nothing", "s.list[9]", some()])} ${pick(["==", "!="])} null)`,
+      () => `!!${some()}`,
+    ])();
+  };
+  const list = (depth: number, names: ReadonlyArray<string>): string => {
+    const leaf = () => pick(["s.list", "s.none", "[1, 2]", "[0.5]", "[3, 3, (-1)]"]);
+    if (depth <= 0) return leaf();
+    const sub = () => list(depth - 1, names);
+    const some = () => number(depth - 1, names);
+    return pick([
+      leaf,
+      () => `[${some()}, ${some()}]`,
+      () => `${sub()}.map((item, at) => item ${pick(["+", "*", "-"])} ${pick(["at", some()])})`,
+      () => `${sub()}.filter((item) => item ${pick(["<", ">", "!=="])} ${some()})`,
+      () => `${sub()}.concat(${sub()})`,
+      () => `[...${sub()}, ${some()}]`,
+      () => `${sub()}.flatMap((item) => [item, ${some()}])`,
+    ])();
+  };
+  /** A function that loops and gives its names other values, and what it comes to. */
+  const routine = (): string => {
+    const names = ["a", "b"];
+    const lines: Array<string> = [`let a = ${number(1, [])};`, `let b = ${number(1, [])};`];
+    const block = (depth: number, inLoop: boolean): Array<string> => {
+      const out: Array<string> = [];
+      for (let at = 0; at < 1 + Math.floor(next() * 3); at++) {
+        const name = pick(names);
+        out.push(
+          pick([
+            () => `${name} = ${number(1, names)};`,
+            () => `${name} ${pick(["+=", "-=", "*="])} ${number(1, names)};`,
+            () => `${name}${pick(["++", "--"])};`,
+            () =>
+              depth > 0
+                ? `if (${truth(1, names)}) { ${block(depth - 1, inLoop).join(" ")} } else { ${block(depth - 1, inLoop).join(" ")} }`
+                : `${name} = ${number(0, names)};`,
+            () =>
+              depth > 0
+                ? `for (const item of ${list(1, names)}) { ${block(depth - 1, true).join(" ")} ${name} += item; }`
+                : `${name} += 1;`,
+            () =>
+              depth > 0
+                ? `for (let at = 0; at < ${pick(["0", "1", "3"])}; at++) { ${block(depth - 1, true).join(" ")} ${name} += at; }`
+                : `${name} -= 1;`,
+            () =>
+              depth > 0
+                ? `{ let turns = 0; while (turns < ${pick(["0", "2", "4"])}) { turns++; ${block(depth - 1, true).join(" ")} } }`
+                : `${name} *= 2;`,
+            () =>
+              inLoop
+                ? `if (${truth(1, names)}) ${pick(["continue", "break"])};`
+                : `${name} = ${name} + 1;`,
+          ])(),
+        );
+      }
+      return out;
+    };
+    lines.push(...block(2, false));
+    return `(() => { ${lines.join(" ")} return \`\${a}|\${b}\`; })()`;
+  };
+  return Array.from({ length: count }, (_, at) =>
+    at % 4 === 3
+      ? routine()
+      : pick([
+          () => number(3, []),
+          () => text(3, []),
+          () => truth(3, []),
+          () => `\`\${${list(3, [])}}\``,
+        ])(),
+  );
+};
+
+it.effect(
+  "programs written at random out of what it runs come to what JavaScript makes of them",
+  () =>
+    Effect.gen(function* () {
+      const held = new Function(`return (${state});`)() as unknown;
+      const run = (program: string): unknown => new Function("s", `return (${program});`)(held);
+      const asked = programs(4199, 2_400).flatMap((program) => {
+        const literal = written(run(program));
+        return literal === undefined ? [] : [{ program, rule: `same(${program}, ${literal})` }];
+      });
+      expect(asked.length).toBe(2_400);
+      const made = yield* Effect.promise(() =>
+        make(
+          "Programs",
+          asked.map((one) => one.rule),
+          false,
+        ),
+      );
+      expect(asked.filter((_, at) => made.truths[at] !== true).map((one) => one.program)).toEqual(
+        [],
+      );
+      const report = yield* Native.check(made.model, {
+        source: made.source,
+        apis: [made.api],
+        proofs: false,
+      });
+      const found = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+      // Every one is built of what the table says is run: each is run, and agreed on.
+      expect(
+        asked.flatMap((one, at) =>
+          found[`Truth.r${at}`] === "checked" ? [] : [`${found[`Truth.r${at}`]}: ${one.program}`],
+        ),
+        "another answer than JavaScript's, or one it did not run",
+      ).toEqual([]);
+      expect(report.unread ?? [], "what it did not run").toEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  300_000,
+);
+
+/** The table as the engine's README lists it: what is run, and what is refused, by kind. */
+const listed = (): string => {
+  const kinds: ReadonlyArray<readonly [string, string]> = [
+    ["syntax", "Statements and expressions"],
+    ["literal", "Literals"],
+    ["binary", "Operators between two values"],
+    ["logical", "Operators that give one of two values"],
+    ["unary", "Operators on one value"],
+    ["method", "What a list is asked"],
+    ["library", "The library"],
+  ];
+  const code = (row: Row) => `\`${row.name}\``;
+  return kinds
+    .map(([kind, title]) => {
+      const rows = table.filter((row) => row.kind === kind);
+      const refused = rows.filter((row) => !row.runs);
+      return [
+        `**${title}.** Run: ${rows
+          .filter((row) => row.runs)
+          .map(code)
+          .join(", ")}.`,
+        ...(refused.length > 0 ? [`Refused, and reported: ${refused.map(code).join(", ")}.`] : []),
+      ].join(" ");
+    })
+    .join("\n\n");
+};
+
+// The list is written in two places, each between two marks: the engine's README, and the
+// page of the docs that says what can be verified. `UPDATE_SUPPORT=1` writes both again:
+// otherwise each has to be what the table says.
+it.each([
+  ["../../../crates/symbolic/README.md", "<!-- support:begin -->", "<!-- support:end -->"],
+  [
+    "../../../website/src/content/docs/domain/verifiable-code.mdx",
+    "{/* support:begin */}",
+    "{/* support:end */}",
+  ],
+])("%s lists what the table says", (path, begin, end) => {
+  const file = new URL(path, import.meta.url);
+  const text = fs.readFileSync(file, "utf8");
+  const from = text.indexOf(begin);
+  const to = text.indexOf(end);
+  expect(from).toBeGreaterThan(-1);
+  expect(to).toBeGreaterThan(from);
+  const wanted = `${text.slice(0, from + begin.length)}\n${listed()}\n${text.slice(to)}`;
+  if (process.env.UPDATE_SUPPORT) fs.writeFileSync(file, wanted);
+  else expect(text).toBe(wanted);
+});
+
+/** A model with a handler for each effect, which records what the effect gives. */
+const effectsModel = (want: ReadonlyArray<string> | undefined) => `// @ts-nocheck
+import * as Domain from "@alchemy.run/domain";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+export class Nope extends Domain.Rejection("Nope", {}) {}
+export class Other extends Domain.Rejection("Other", {}) {}
+${effectHelpers}
+const WANT = ${JSON.stringify(want ?? [])};
+${effectCases
+  .map(
+    (one, at) => `
+export class Ran${at} extends Domain.Event("Ran${at}", { out: Schema.String }) {}
+export class Run${at} extends Domain.Command("Run${at}", {
+  input: { id: Schema.String },
+  events: [Ran${at}],
+  rejects: [Nope, Other],
+}) {}
+export class Case${at} extends Domain.Aggregate("Case${at}", {
+  id: Schema.String,
+  state: Schema.Struct({ out: Schema.String }),
+  initial: { out: "" },
+  commands: [Run${at}],
+  keyOf: (cmd) => cmd.id,
+  decide: {
+    Run${at}: Effect.fn(function* () {
+      const out = yield* (${one.effect});
+      return [new Ran${at}({ out: \`<\${out}>\` })];
+    }),
+  },
+  evolve: { Ran${at}: (_, event) => ({ out: event.out }) },
+  invariants: {
+    same: (held) => held.out === "" || held.out === WANT[${at}],
+    other: (held) => held.out === "" || held.out !== WANT[${at}],
+  },
+}) {}`,
+  )
+  .join("\n")}
+export class Effects extends Domain.Model("Effects", {
+  aggregates: [${effectCases.map((_, at) => `Case${at}`).join(", ")}],
+}) {}
+export class EffectsApi extends Domain.Api("EffectsApi", {
+  model: Effects,
+  commands: [${effectCases.map((_, at) => `"Run${at}"`).join(", ")}],
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
+`;
+
+it.effect(
+  "every effect a handler yields gives what the real model records of it",
+  () =>
+    Effect.gen(function* () {
+      fs.mkdirSync(dir, { recursive: true });
+      // The real model first: each handler is run, in memory, and what it recorded is kept.
+      const asked = new URL("Effects.asked.model.ts", dir);
+      fs.writeFileSync(asked, effectsModel(undefined));
+      const real = (yield* Effect.promise(() => import(fileURLToPath(asked)))) as Record<
+        string,
+        unknown
+      >;
+      const ran = yield* Effect.promise(() =>
+        states(
+          real,
+          real.Effects,
+          effectCases.map(
+            (_, at) =>
+              new (real[`Run${at}`] as new (input: unknown) => { readonly _tag: string })({
+                id: "a",
+              }),
+          ),
+        ),
+      );
+      expect(ran.failures, "the real model did not run a case").toEqual([]);
+      const want = effectCases.map(
+        (_, at) => (ran.held.get(`Case${at}/a`) as { readonly out: string } | undefined)?.out,
+      );
+      expect(
+        effectCases
+          .filter((_, at) => want[at] === undefined || want[at] === "")
+          .map((one) => one.effect),
+      ).toEqual([]);
+      // Then the engine, of the same handlers: each records the same.
+      const source = new URL("Effects.model.ts", dir);
+      fs.writeFileSync(source, effectsModel(want as ReadonlyArray<string>));
+      const module = (yield* Effect.promise(() => import(fileURLToPath(source)))) as Record<
+        string,
+        unknown
+      >;
+      const report = yield* Native.check(module.Effects as never, {
+        source,
+        apis: [module.EffectsApi as never],
+        proofs: false,
+      });
+      expect(report.unread ?? [], "what it did not run").toEqual([]);
+      const found = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+      expect(
+        effectCases.flatMap((one, at) =>
+          found[`Case${at}.same`] === "checked" && found[`Case${at}.other`] === "broken"
+            ? []
+            : [
+                `${one.effect}  →  the real model records ${want[at]}; the same ${found[`Case${at}.same`]}, another ${found[`Case${at}.other`]}`,
+              ],
+        ),
+      ).toEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  300_000,
+);

@@ -18,8 +18,10 @@ Run a harness's [sandboxes](/ai/sandboxes) on [Daytona](/daytona). Each sandbox 
 `AIDaytona.Sandboxes` takes the snapshot every sandbox starts from. The snapshot sets each sandbox's size:
 
 ```typescript title="src/Sandbox.ts"
+import * as AI from "@alchemy.run/ai";
 import * as AIDaytona from "@alchemy.run/ai/Daytona";
 import * as Daytona from "@alchemy.run/daytona";
+import * as Layer from "effect/Layer";
 
 const Base = Daytona.Snapshot("Base", {
   image: "node:22-bookworm",
@@ -28,7 +30,7 @@ const Base = Daytona.Snapshot("Base", {
   disk: 3,
 });
 
-export const Sandbox = AIDaytona.Sandboxes(Base);
+export const Sandbox = AIDaytona.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
 The deploy builds the snapshot. See [Snapshots](/daytona/sandboxes/snapshots).
@@ -38,8 +40,10 @@ The deploy builds the snapshot. See [Snapshots](/daytona/sandboxes/snapshots).
 Daytona stops a sandbox idle for `autoStopInterval` minutes, 15 by default, and deletes one that has been stopped for `autoDeleteInterval` minutes, a day by default:
 
 ```diff lang="typescript" title="src/Sandbox.ts"
+import * as AI from "@alchemy.run/ai";
 import * as AIDaytona from "@alchemy.run/ai/Daytona";
 import * as Daytona from "@alchemy.run/daytona";
+import * as Layer from "effect/Layer";
 
 const Base = Daytona.Snapshot("Base", {
   image: "node:22-bookworm",
@@ -48,11 +52,11 @@ const Base = Daytona.Snapshot("Base", {
   disk: 3,
 });
 
--export const Sandbox = AIDaytona.Sandboxes(Base);
+-export const Sandbox = AIDaytona.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
 +export const Sandbox = AIDaytona.Sandboxes(Base, {
 +  autoStopInterval: 30,
 +  autoDeleteInterval: 7 * 24 * 60,
-+});
++}).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
 ## Keys and suspending

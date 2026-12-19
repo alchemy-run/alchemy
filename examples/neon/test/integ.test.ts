@@ -93,12 +93,15 @@ test.provider(
       const body = "real upload event";
       yield* sql`INSERT INTO uploads (id, owner_id, object_key, filename, content_type, expected_bytes)
     VALUES (${id}, 'tutorial-test', ${key}, 'event.txt', 'text/plain', ${body.length})`;
-      const signed = yield* files.presign(key, "PUT", {
-        contentType: "text/plain",
+      const signed = yield* files.presignPut(key, {
+        ContentType: "text/plain",
         expiresIn: 120,
       });
       const put = yield* http.execute(
-        HttpClientRequest.put(signed).pipe(HttpClientRequest.bodyText(body, "text/plain")),
+        HttpClientRequest.put(signed.url).pipe(
+          HttpClientRequest.setHeaders(signed.headers),
+          HttpClientRequest.bodyText(body, "text/plain"),
+        ),
       );
       expect(put.status).toBe(200);
       const [processed] = yield* sql<{
@@ -116,7 +119,7 @@ test.provider(
       expect(
         (yield* sql`SELECT invocation_id FROM upload_events WHERE object_key = ${key}`).length,
       ).toBeGreaterThan(0);
-      const download = yield* files.presign(key, "GET", { expiresIn: 60 });
+      const { url: download } = yield* files.presignGet(key, { expiresIn: 60 });
       const response = yield* http.get(download);
       expect(yield* response.text).toBe(body);
       const anonymousUrl = yield* Effect.sync(() => {

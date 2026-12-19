@@ -374,15 +374,12 @@ createServer(async (req, res) => {
 }).listen(port, "0.0.0.0");
 `;
 
-// Binding secrets arrive packed as `{"_tag":"Redacted",...}` (see
-// `packEnvValue`); both forms become App Platform SECRET variables, which
-// are encrypted and hidden in the control panel.
-const isPackedRedacted = (value: string) => value.startsWith('{"_tag":"Redacted"');
-
-const toEnvValue = (value: unknown): { value: string; secret: boolean } => {
-  const text = envString(value) ?? "";
-  return { value: text, secret: Redacted.isRedacted(value) || isPackedRedacted(text) };
-};
+// A `Redacted` value (a bound secret too) becomes an App Platform SECRET
+// variable, which is encrypted and hidden in the control panel.
+const toEnvValue = (value: unknown): { value: string; secret: boolean } => ({
+  value: envString(value) ?? "",
+  secret: Redacted.isRedacted(value),
+});
 
 const activeBindings = (bindings: ReadonlyArray<ResourceBinding<AppBinding>>) =>
   bindings.filter(

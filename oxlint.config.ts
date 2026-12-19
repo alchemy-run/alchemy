@@ -12,6 +12,7 @@ export default defineConfig({
     "packages/alchemy/test/**",
     "packages/integration-tests/test/**",
     "packages/domain/test/**",
+    "packages/symbolic/test/**",
     "packages/alchemy-test/**",
     "examples/**",
     "demos/**",
@@ -202,6 +203,7 @@ export default defineConfig({
         "test/**",
         "website/**",
         "packages/*/scripts/**",
+        "packages/*/bench/**",
         "packages/*/bin/**",
         "packages/*/vitest.config.ts",
       ],
@@ -254,6 +256,8 @@ export default defineConfig({
         "packages/opencode/src/**",
         "packages/pi/src/**",
         "packages/domain/src/**",
+        // The prover reads code whose errors it does not know: a model's failure is whatever the code fails with.
+        "packages/symbolic/src/**",
         // An object's stub: what a call fails with in transit is the platform's.
         "packages/alchemy/src/Workers/ObjectHost.ts",
         "packages/effect-cluster/src/**",
@@ -276,6 +280,7 @@ export default defineConfig({
       // still marks experimental. There is no stable client to use instead.
       files: [
         "packages/ai/src/McpServer.ts",
+        "packages/ai/src/internal/HostTools.ts",
         "packages/opencode/src/Harness.ts",
         "packages/pi/src/Harness.ts",
         "packages/pi/src/internal/mcp.ts",

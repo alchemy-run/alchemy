@@ -20,6 +20,8 @@ import {
   type FrameworkSiteBaseProps,
   type FunctionServerProps,
   type WebFunctionServerProps,
+  type WebsiteServerVpc,
+  defaultOriginReadTimeout,
 } from "./FrameworkSite.ts";
 import { frameworkSiteMode } from "./internal.ts";
 import {
@@ -63,6 +65,14 @@ export interface NextjsBaseProps {
    * @default 30 seconds
    */
   timeout?: Duration.Duration;
+  /**
+   * How long CloudFront waits for the server to send the next chunk of a
+   * response before it gives up with a 504. It is an idle timeout between
+   * packets, not a deadline for the whole response. CloudFront accepts 1–120
+   * seconds; above 60 seconds your account needs a quota increase.
+   * @default `timeout` rounded up to whole seconds, at most 60 seconds
+   */
+  originReadTimeout?: Duration.Duration;
   /**
    * Environment variables for the SSR server (Lambda environment).
    * Values accept `Output`s (e.g. `API_URL: api.url`).
@@ -110,6 +120,15 @@ export interface NextjsBaseProps {
    * User-defined tags applied to created resources.
    */
   tags?: Record<string, string>;
+  /**
+   * Send the SSR server's outbound traffic through your VPC, e.g. to reach
+   * a database that only accepts private connections. Works with both
+   * servers; on `server: "function"` it applies to the server function.
+   * Use at least two subnets in different Availability Zones; private
+   * subnets need a NAT gateway to reach the internet. Can't be combined
+   * with `regions`.
+   */
+  vpc?: WebsiteServerVpc;
 }
 
 /**
@@ -199,12 +218,24 @@ export type NextjsProps = NextjsBaseProps & (WebFunctionServerProps | NextjsFunc
  * });
  * ```
  *
+ * **Example:** Allow Slow Server Responses
+ * ```typescript
+ * // CloudFront's read timeout follows `timeout` up to 60 seconds; set
+ * // `originReadTimeout` to go past it (needs a CloudFront quota increase).
+ * const site = yield* AWS.Website.Nextjs("Web", {
+ *   rootDir: "./app",
+ *   timeout: Duration.minutes(2),
+ *   originReadTimeout: Duration.seconds(90),
+ * });
+ * ```
+ *
  * @resource
  */
 
 export const Nextjs = Effect.fn("AWS.Website.Nextjs")(
   function* (id: string, propsIn: InputProps<NextjsProps, "server"> = {}) {
     const props = propsIn as NextjsProps;
+    const originReadTimeout = props.originReadTimeout ?? defaultOriginReadTimeout(props.timeout);
     yield* checkWebsiteRegions(`AWS.Website.Nextjs "${id}"`, props);
     const mode = yield* frameworkSiteMode(props.dev);
     const onWebFunction = (props.server ?? "web-function") === "web-function";
@@ -305,6 +336,7 @@ export const Nextjs = Effect.fn("AWS.Website.Nextjs")(
         timeout: props.timeout ?? Duration.seconds(30),
         maxConcurrencyPerEnvironment: props.maxConcurrencyPerEnvironment,
         maxEnvironments: props.maxEnvironments,
+        vpc: props.vpc,
         env: {
           CACHE_BUCKET_NAME: cacheBucket.bucketName,
           CACHE_BUCKET_KEY_PREFIX: NEXTJS_CACHE_PREFIX,
@@ -328,7 +360,7 @@ export const Nextjs = Effect.fn("AWS.Website.Nextjs")(
           invalidation: props.invalidation,
           tags: props.tags,
         },
-        { serverHost: endpoint.domainName },
+        { serverHost: endpoint.domainName, originReadTimeout },
       );
       return {
         ...site,
@@ -387,6 +419,7 @@ export const Nextjs = Effect.fn("AWS.Website.Nextjs")(
       runtime: fnProps?.runtime ?? "nodejs24.x",
       architecture: fnProps?.architecture,
       memorySize: fnProps?.memorySize ?? 1024,
+      vpc: props.vpc,
       timeout: props.timeout ?? Duration.seconds(30),
       env: {
         // The env names OpenNext's s3/sqs/dynamodb overrides read. Regions
@@ -537,6 +570,7 @@ export const Nextjs = Effect.fn("AWS.Website.Nextjs")(
     const site = yield* makeKvSite(id, siteProps, {
       serverHost,
       image: { route: "/_next/image", host: imageHost },
+      originReadTimeout,
     });
 
     // Seed the ISR/fetch cache: `.open-next/cache/<buildId>/...` uploaded

@@ -1,10 +1,13 @@
+import * as Aggregate from "@alchemy.run/domain/Aggregate";
 import * as Explore from "@alchemy.run/domain/Explore";
 import * as Prove from "@alchemy.run/domain/Prove";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { Counter } from "./fixtures/Counter.aggregate.ts";
-import { Seats } from "./fixtures/Seats.aggregate.ts";
+import { AddSeats, Seats, Tenant } from "./fixtures/Seats.aggregate.ts";
 
 const source = { source: new URL("./fixtures/Counter.aggregate.ts", import.meta.url) };
 
@@ -61,6 +64,25 @@ it.effect(
 );
 
 const seats = { source: new URL("./fixtures/Seats.aggregate.ts", import.meta.url) };
+
+it("prediction distinguishes a missing routing context from an empty tenant id", () => {
+  const now = DateTime.makeUnsafe(0);
+  const command = new AddSeats({ seats: 1 });
+  const state = { seats: 0 };
+  const missing = Aggregate.predict(Seats, state, command, { now });
+  expect(missing._tag).toBe("Unpredictable");
+
+  for (const id of ["", "t-1"]) {
+    const prediction = Seats.predict(state, command, {
+      now,
+      context: Context.make(Tenant, { id }),
+    });
+    expect(prediction).toMatchObject({
+      _tag: "Accepted",
+      envelopes: [{ id, stream: `Seats/${id}` }],
+    });
+  }
+});
 
 it.effect(
   "an aggregate whose keyOf reads its command's context is proved and explored",

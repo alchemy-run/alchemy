@@ -107,7 +107,7 @@ const usesS3 = (options: StateOptions) =>
  * const stateStore = AWS.state({
  *   bucketName: "my-company-state-123456789012-us-east-1-an",
  *   prefix: "alchemy",
- *   encryption: { sseAlgorithm: "aws:kms", kmsMasterKeyId: Redacted.make("alias/alchemy-state") },
+ *   encryption: { sseAlgorithm: "aws:kms", kmsMasterKeyId: "alias/alchemy-state" },
  * });
  * ```
  *

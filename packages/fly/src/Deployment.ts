@@ -103,15 +103,16 @@ export const validateDeployment = (
     message = "Blue/green deployments cannot attach volumes, including MountVolume bindings.";
   else if (config.containers !== undefined && pinsFromConfig(config) === undefined)
     message =
-      "Blue/green multi-container Machines require unique names and immutable repository@sha256 image references for every container.";
+      "Blue/green multi-container Machines require unique names and immutable lowercase repository@sha256 image references for every container.";
   else if (skipLaunch || config.auto_destroy || config.restart?.policy === "no")
     message = "Blue/green deployments require a persistent, launched Machine.";
   else if (
     (config.services ?? []).some(
-      (service) => (service.ports?.length ?? 0) > 0 && !service.checks?.length,
+      (service) =>
+        service.protocol !== "udp" && (service.ports?.length ?? 0) > 0 && !service.checks?.length,
     )
   )
-    message = "Every published service needs a service health check for blue/green deployment.";
+    message = "Every published TCP service needs a service health check for blue/green deployment.";
   else if (
     !(config.services ?? []).some((service) => service.checks?.length) &&
     !Object.keys(config.checks ?? {}).length

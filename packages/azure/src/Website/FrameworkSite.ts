@@ -6,7 +6,6 @@ import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
-import { reveal } from "alchemy/Util/Redaction";
 import {
   staticConfigFromAssets,
   type WebsiteAssetsProps,
@@ -243,15 +242,6 @@ export class FrameworkSiteError extends Data.TaggedError("Azure.Website.Framewor
   readonly message: string;
   readonly cause?: unknown;
 }> {}
-
-export const unwrapEnv = (
-  env:
-    | Record<string, string | Redacted.Redacted<string> | Output.Output<string | undefined>>
-    | undefined,
-): Record<string, string | Output.Output<string | undefined>> | undefined => {
-  if (env === undefined) return undefined;
-  return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, reveal(value)]));
-};
 
 type SiteProps = Pick<
   FrameworkSiteProps,
@@ -533,7 +523,7 @@ export const deploySite = Effect.fn(function* (props: {
           main: props.serverEntry,
           resourceGroup: resourceGroup.name,
           location: site.location,
-          env: unwrapEnv(site.env),
+          env: site.env,
           instanceMemoryMB: site.instanceMemoryMB,
           maximumInstanceCount: site.maximumInstanceCount,
           tags: site.tags,
@@ -630,7 +620,7 @@ const runFrameworkSite = Effect.fn("Azure.Website.FrameworkSite")(function* (
     framework: config.framework,
     target: config.target,
     root: props.rootDir,
-    env: unwrapEnv(props.env),
+    env: props.env,
     options: config.options,
     memo: props.memo,
     dev: props.dev,

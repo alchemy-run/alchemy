@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -14,7 +15,6 @@ import {
   collectPages,
   emptyMessage,
   fieldMask,
-  fingerprint,
   hasAlchemyLabelMap,
   listAtLocation,
   locationParent,
@@ -580,7 +580,7 @@ const publicPrivateConnectivity = (
       };
 
 const secretChanged = (newsHasSecret: boolean, publicPrevious: unknown, publicNext: unknown) =>
-  newsHasSecret || fingerprint(publicPrevious) !== fingerprint(publicNext);
+  newsHasSecret || stablePrunedJson(publicPrevious) !== stablePrunedJson(publicNext);
 
 const mysqlHasSecret = (mysql: MysqlProfile | undefined) =>
   mysql?.password !== undefined ||
@@ -864,7 +864,7 @@ export const ConnectionProfileProvider = () =>
         );
       const gcsChanged =
         news.gcsProfile !== undefined &&
-        fingerprint(current.gcsProfile) !== fingerprint(news.gcsProfile);
+        stablePrunedJson(current.gcsProfile) !== stablePrunedJson(news.gcsProfile);
       const salesforceChanged =
         news.salesforceProfile !== undefined &&
         secretChanged(
@@ -900,8 +900,8 @@ export const ConnectionProfileProvider = () =>
       );
       const staticChanged =
         news.staticServiceIpConnectivity !== undefined &&
-        fingerprint(emptyMessage(current.staticServiceIpConnectivity)) !==
-          fingerprint(emptyMessage(news.staticServiceIpConnectivity));
+        stablePrunedJson(emptyMessage(current.staticServiceIpConnectivity)) !==
+          stablePrunedJson(emptyMessage(news.staticServiceIpConnectivity));
       const sshChanged =
         news.forwardSshConnectivity !== undefined &&
         secretChanged(
@@ -911,7 +911,7 @@ export const ConnectionProfileProvider = () =>
         );
       const privateChanged =
         news.privateConnectivity !== undefined &&
-        fingerprint(current.privateConnectivity) !== fingerprint(desiredPrivate);
+        stablePrunedJson(current.privateConnectivity) !== stablePrunedJson(desiredPrivate);
       const mask = fieldMask([
         labelsChanged && "labels",
         displayNameChanged && "displayName",
