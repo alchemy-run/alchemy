@@ -60,7 +60,7 @@ const StateStorage = Effect.gen(function* () {
     forceDestroy: true,
     encryption: {
       sseAlgorithm: "aws:kms",
-      kmsMasterKeyId: Redacted.make(key.keyArn),
+      kmsMasterKeyId: key.keyArn,
       bucketKeyEnabled: true,
     },
   });
