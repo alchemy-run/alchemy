@@ -26,7 +26,7 @@ export class PolicyConflict extends Data.TaggedError("PolicyConflict")<{
 }> {}
 
 export type { IamAction } from "./actions.generated.ts";
-export { stringifyPolicyDocument } from "./common.ts";
+export { compactPolicyStatements, stringifyPolicyDocument } from "./common.ts";
 
 export interface PolicyDocument {
   Version: "2012-10-17";

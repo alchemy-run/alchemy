@@ -986,6 +986,8 @@ export class FunctionAliasPublishFailed extends Data.TaggedError("FunctionAliasP
   message: string;
 }> {}
 
+export { LambdaRolePolicyTooLarge } from "./internal/FunctionPolicy.ts";
+
 /**
  * Two sources (the `eventInvokeConfig` prop and a binding, or two bindings)
  * set the same async invocation field to different values. Lambda keeps one
@@ -1120,6 +1122,12 @@ export const normalizeFunctionUrl = (
  * Dockerfile into a Lambda container image. In both modes Alchemy creates the
  * execution role and applies bindings; image mode additionally owns the
  * private ECR repository and Lambda pull policy.
+ *
+ * Every binding's IAM statements land in one inline policy on the execution
+ * role. Statements are compacted first (duplicates collapse, and grants of
+ * the same actions merge their resources) without granting any extra
+ * action/resource pair. If the policy still exceeds IAM's 10,240-byte quota,
+ * the deploy fails with `LambdaRolePolicyTooLarge` before the role changes.
  *
  * Zip-packaged functions can be defined in two ways:
  *

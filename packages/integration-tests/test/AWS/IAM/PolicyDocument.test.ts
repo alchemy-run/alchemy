@@ -1,8 +1,10 @@
 import type { IamAction } from "@alchemy.run/aws/IAM/actions.generated";
 import {
+  compactPolicyStatements,
   normalizePolicyDocument,
   stringifyPolicyDocument,
   type PolicyDocument,
+  type PolicyStatement,
   type ServiceControlPolicyDocument,
 } from "@alchemy.run/aws/IAM/Policy";
 import { describe, expect, it } from "@alchemy.run/test";
@@ -167,6 +169,124 @@ describe(
       expect(normalizePolicyDocument(scp)).toBe(
         normalizePolicyDocument(JSON.parse(JSON.stringify(scp))),
       );
+    });
+  },
+);
+
+const grant = (
+  Action: string[],
+  Resource: string[],
+  extra: Partial<PolicyStatement> = {},
+): PolicyStatement => ({ Effect: "Allow", Action, Resource, ...extra });
+
+const list = (value: string | readonly string[] | undefined): string[] =>
+  value === undefined ? [] : typeof value === "string" ? [value] : [...value];
+
+/**
+ * Every granted `[effect, action, resource, condition]` tuple, order-insensitive.
+ * Compaction may regroup tuples; it may not invent one.
+ */
+const permissionPairs = (statements: readonly PolicyStatement[]) =>
+  [
+    ...new Set(
+      statements.flatMap((statement) =>
+        list(statement.Action).flatMap((action) =>
+          list(statement.Resource).map((resource) =>
+            JSON.stringify([statement.Effect, action, resource, statement.Condition ?? null]),
+          ),
+        ),
+      ),
+    ),
+  ].sort();
+
+describe(
+  "compactPolicyStatements",
+  { tags: ["unit", "provider:aws", "provider:aws:iam", "local"] },
+  () => {
+    it("removes exact duplicates and normalizes action and resource sets", () => {
+      const statement = grant(["s3:GetObject", "s3:ListBucket"], ["bucket", "object"]);
+      expect(
+        compactPolicyStatements([
+          statement,
+          statement,
+          grant(["s3:ListBucket", "s3:GetObject", "s3:GetObject"], ["object", "bucket"]),
+        ]),
+      ).toEqual([grant(["s3:GetObject", "s3:ListBucket"], ["bucket", "object"])]);
+    });
+
+    it("unions resources for equal actions, then actions for equal resources", () => {
+      expect(
+        compactPolicyStatements([
+          grant(["read"], ["a"]),
+          grant(["read"], ["b"]),
+          grant(["write"], ["b", "a"]),
+        ]),
+      ).toEqual([grant(["read", "write"], ["a", "b"])]);
+    });
+
+    it("preserves every pair without widening into a Cartesian product", () => {
+      const original = [
+        grant(["read"], ["a"]),
+        grant(["write"], ["b"]),
+        grant(["read"], ["c"]),
+        grant(["delete"], ["c"]),
+      ];
+      const compacted = compactPolicyStatements(original);
+      expect(permissionPairs(compacted)).toEqual(permissionPairs(original));
+      // The merged statement must not claim read on b/c or write on a/c.
+      expect(permissionPairs(compacted)).not.toContain(
+        JSON.stringify(["Allow", "read", "b", null]),
+      );
+    });
+
+    it("preserves every pair over every non-empty three-by-three grant matrix", () => {
+      for (let mask = 1; mask < 512; mask++) {
+        const original: PolicyStatement[] = [];
+        for (let cell = 0; cell < 9; cell++) {
+          if (mask & (1 << cell)) {
+            original.push(grant([`action-${Math.floor(cell / 3)}`], [`resource-${cell % 3}`]));
+          }
+        }
+        expect(permissionPairs(compactPolicyStatements(original))).toEqual(
+          permissionPairs(original),
+        );
+      }
+    });
+
+    it("never merges across principals, conditions, or negative selectors", () => {
+      const original: PolicyStatement[] = [
+        grant(["read"], ["a"], { Principal: "one" }),
+        grant(["read"], ["b"], { Principal: "two" }),
+        grant(["read"], ["a"], { Condition: { StringEquals: { "aws:PrincipalOrgID": "one" } } }),
+        grant(["read"], ["a"], { Condition: { StringEquals: { "aws:PrincipalOrgID": "two" } } }),
+        grant(["read"], ["a"], { Effect: "Deny" }),
+        grant(["read"], ["a"], { NotAction: ["delete"] }),
+        grant(["read"], ["a"], { NotResource: ["hidden"] }),
+        { Effect: "Allow", Action: ["read"] },
+        { Effect: "Allow", Resource: ["a"] },
+      ];
+      const compacted = compactPolicyStatements(original);
+      expect(compacted).toHaveLength(original.length);
+      expect(permissionPairs(compacted)).toEqual(permissionPairs(original));
+    });
+
+    it("orders canonically regardless of registration or object-key order", () => {
+      const statements = [
+        grant(["write"], ["b"], {
+          Sid: "Second-Sid",
+          Condition: { StringEquals: { z: "z", a: "a" } },
+        }),
+        grant(["read"], ["a"]),
+        grant(["write"], ["a"], {
+          Sid: "FirstSid",
+          Condition: { StringEquals: { a: "a", z: "z" } },
+        }),
+      ];
+      const before = JSON.stringify(statements);
+      expect(JSON.stringify(compactPolicyStatements(statements))).toBe(
+        JSON.stringify(compactPolicyStatements([...statements].reverse())),
+      );
+      expect(JSON.stringify(statements)).toBe(before);
     });
   },
 );
