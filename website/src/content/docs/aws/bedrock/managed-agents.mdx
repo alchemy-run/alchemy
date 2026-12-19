@@ -1,0 +1,224 @@
+---
+title: Claude Managed Agents
+description: Run an AI process's sessions on Claude Managed Agents, where Bedrock runs Claude's own agent loop and Claude's commands run in a tool runner you own.
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+**Claude Managed Agents** runs Claude's agent loop as a Bedrock service. Each conversation is a **session**: you send a message, and the service asks the model, runs the tools it picks, and keeps the transcript, until the turn ends. It's the [harness](/ai/harnesses) with the least for you to run.
+
+When Claude runs a command or edits a file, the service runs it in a container of a **tool runner**: an AgentCore Runtime in your account, with one container per session. When Claude calls a tool of yours, the service stops and hands the call back to your program, which runs it with its own bindings.
+
+Take one small app: an `Api` Lambda Function with an `Engineer` process and a session `pr-142`. Claude's `bash` runs in the session's container on the `MyTools` runner. When Claude calls `open_pr`, the harness runs it in the Function.
+
+<Tree
+  nodes={[
+    {
+      id: "api", label: "Api", type: "Lambda Function", icon: "square-function",
+      areas: ["harness", "tool"], phoneAreas: ["tool", "harness"],
+    },
+    { id: "harness", label: "ManagedAgents", type: "AI.Harness", parent: "api", tone: "accent", icon: "sparkles" },
+    { id: "tool", label: "open_pr", type: "your tool", parent: "api", icon: "wrench" },
+    { id: "bedrock", label: "Amazon Bedrock", type: "Claude Managed Agents", icon: "brand:aws" },
+    {
+      id: "session", label: "pr-142", type: "session", parent: "bedrock", icon: "messages-square",
+      specs: [["runs", "Claude"], ["keeps", "history"]],
+    },
+    { id: "runner", label: "MyTools", type: "AgentCore Runtime", icon: "server" },
+    {
+      id: "container", label: "pr-142", type: "container", parent: "runner", icon: "box",
+      specs: [["holds", "files"]],
+    },
+  ]}
+  areas={["api bedrock runner"]}
+  phoneAreas={["api", "bedrock", "runner"]}
+  colGap={4}
+  links={[
+    { from: "harness", to: "session", label: "sends" },
+    { from: "session", to: "container", label: "bash" },
+    { from: "harness", to: "tool", label: "calls" },
+  ]}
+  caption="The Api Function sends pr-142's messages to Claude Managed Agents, signed with its role. Claude's loop runs in Bedrock and its bash runs in the session's container on the MyTools runner. A call of open_pr comes back to the harness, which runs the tool in the Function."
+/>
+
+## Install
+
+<PackageManagers add="@alchemy.run/ai @alchemy.run/aws" />
+
+Add `AWS.providers()` to your Stack and sign in with your profile, as [Setup](/aws/setup) shows. Building the tool runner's image needs Docker on the machine that deploys.
+
+## Declare a Tool Runner
+
+`AWS.Bedrock.ToolRunner` builds its image from the bundle AWS publishes, with the packages you list, and creates the role its containers run as:
+
+```typescript title="src/Tools.ts"
+import * as AWS from "@alchemy.run/aws";
+
+export const Tools = AWS.Bedrock.ToolRunner("MyTools", {
+  packages: ["git", "ripgrep"],
+});
+```
+
+That role may pull the image, write logs and connect to its sessions, and nothing else. Grant it more with `policyStatements`. Every command the model runs can use that role and reach that network, and so can any text the model reads, so keep credentials for other systems out of the container: reach them from a [tool](/ai/tools) of yours, which runs in your program.
+
+In the default public network mode, a command can reach any host on the internet. Use VPC mode, with egress you control, for agents that read content you don't trust.
+
+## Run the Process on it
+
+A process is prose that mentions what it uses. This one uses Claude's coding tools:
+
+```typescript title="src/Engineer.process.ts"
+import * as AI from "@alchemy.run/ai";
+
+export class Engineer extends AI.Process<Engineer>()("Engineer", {}) {}
+
+export const EngineerLive = Engineer.toLayer({
+  description: "Answer questions about a repository.",
+})`
+  Clone the repository and look around with ${AI.Bash}.
+  Read files with ${AI.Read} and ${AI.Grep}.
+`;
+```
+
+`AIAWS.ManagedAgentsHarness` runs each of its sessions as a session of the service. Give it the tool runner, and provide Claude's own tools with `AIAWS.ManagedAgentsCodingTools`. The model must be one Bedrock hosts, from [Models](/aws/bedrock/models):
+
+```typescript title="src/Layers.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as Layer from "effect/Layer";
+import { EngineerLive } from "./Engineer.process.ts";
+import { Smart, SmartLive } from "./Models.ts";
+import { Tools } from "./Tools.ts";
+
+export const Live = EngineerLive.pipe(
+  Layer.provide(
+    Layer.mergeAll(AIAWS.ManagedAgentsCodingTools, AI.DefaultModel(Smart)).pipe(
+      Layer.provideMerge(Layer.mergeAll(AIAWS.ManagedAgentsHarness({ tools: Tools }), SmartLive)),
+    ),
+  ),
+);
+```
+
+## Talk to a Session
+
+Provide the Layer to a Lambda Function and reach a session by its key:
+
+```typescript title="src/Api.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Engineer } from "./Engineer.process.ts";
+import { Live } from "./Layers.ts";
+
+export default class Api extends AWS.Lambda.Function<Api>()(
+  "Api",
+  // one request waits for a whole turn: a container start, then the model's steps
+  { main: import.meta.url, functionUrl: true, timeout: Duration.minutes(10) },
+  Effect.gen(function* () {
+    const engineer = yield* Engineer;
+    return {
+      fetch: Effect.gen(function* () {
+        const url = new URL((yield* HttpServerRequest).originalUrl);
+        const session = engineer.get(url.searchParams.get("session") ?? "pr-142");
+        return yield* HttpServerResponse.json(
+          yield* session.prompt(url.searchParams.get("text") ?? "What does this repo do?"),
+        );
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Live)),
+) {}
+```
+
+The host must run as an IAM role, as a Lambda Function or an ECS Task does: the service refuses a user's access key.
+
+## Where each Tool runs
+
+A coding tool the process mentions, `AI.Bash` or `AI.Edit`, is Claude's own, and runs in the session's container. A tool of yours, an [MCP server](/ai/mcp-servers)'s tools and [code mode](/ai/code-mode) programs run in your program, with its bindings, when the model calls them. A tool's `AI.Sandbox` is the session's container, so it sees the files Claude's tools wrote.
+
+A container is replaced after `idleTimeout` seconds without use (900 by default), and its files go with it. Mount session storage on the runner to keep a session's working directory; see [Workspaces](/aws/bedrock/workspaces).
+
+## Keep Sessions across restarts
+
+The service keeps each session's transcript and its turn. The harness remembers only which of the service's sessions each of yours is, and which messages it has sent. Without storage it keeps that in memory, so give it a DynamoDB table wherever a host can restart:
+
+```typescript title="src/Sessions.ts"
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as AWS from "@alchemy.run/aws";
+
+export const Sessions = AWS.DynamoDB.Table("MySessions", {
+  partitionKey: "pk",
+  attributes: { pk: "S" },
+});
+
+export const Storage = AIAWS.TableStorage(Sessions);
+```
+
+```diff lang="typescript" title="src/Layers.ts"
+export const Live = EngineerLive.pipe(
+  Layer.provide(
+-    Layer.mergeAll(AIAWS.ManagedAgentsCodingTools, AI.DefaultModel(Smart)).pipe(
++    Layer.mergeAll(AIAWS.ManagedAgentsCodingTools, Storage, AI.DefaultModel(Smart)).pipe(
+      Layer.provideMerge(Layer.mergeAll(AIAWS.ManagedAgentsHarness({ tools: Tools }), SmartLive)),
+    ),
+  ),
+);
+```
+
+With it, a session is found again in one read, and a message's `requestId` is run once across restarts and across hosts.
+
+## What the service decides
+
+A session's model is fixed by its first message, and a session keeps the prose and tools it started with. A message sent while a turn runs joins that turn at its next step, so `steer` and `send` do the same thing, and a stored message can't be withdrawn.
+
+The service counts every message and every tool result against 60 sends a minute for the account. Reach tools that are called often from [code mode](/ai/code-mode), where one program answers many calls.
+
+## Name each Session in IAM
+
+Every session shares the tool runner's role. An IAM workload identity template gives each one a name of its own on that role, which a policy can match and CloudTrail records:
+
+```typescript title="src/Tools.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+
+export const Tools = Effect.gen(function* () {
+  const identities = yield* AWS.IAM.WorkloadIdentityProvider("MyIdentities", {
+    trustDomain: "agents.example.com",
+  });
+  const perSession = yield* AWS.IAM.WorkloadIdentityTemplate("MyTemplate", {
+    workloadIdentityProviderArn: identities.workloadIdentityProviderArn,
+    definition: "bedrock-agentcore.amazonaws.com/runtime/account-provider-session:1",
+  });
+  return yield* AWS.Bedrock.ToolRunner("MyTools", {
+    workloadIdentityTemplateArn: perSession.workloadIdentityTemplateArn,
+  });
+});
+```
+
+An account's providers each need a trust domain of their own. The feature is in preview at AWS. See [Identity and Keys](/aws/bedrock/identity#name-agents-in-iam).
+
+## Without a Process
+
+`AWS.Bedrock.CreateAgentSession` binds the tool runner and returns the service's own client, for agents and sessions you manage yourself:
+
+```typescript
+// init
+const sessions = yield* AWS.Bedrock.CreateAgentSession(runtime);
+
+// runtime
+const agent = yield* sessions.agent({
+  name: "inspector",
+  model: "us.anthropic.claude-sonnet-5-5",
+  tools: [{ type: "agent_toolset_20260401", default_config: { permission_policy: { type: "always_allow" } } }],
+});
+const session = yield* sessions.create({ agent });
+yield* sessions.send(session, [
+  { type: "user.message", content: [{ type: "text", text: "Run uname -a." }] },
+]);
+```
+
+`sessions.follow(session)` streams the session's events as they happen.
+
+Next, an [AgentCore Harness](/aws/bedrock/agentcore-harness) runs AWS's own loop instead of Claude's, with any model Bedrock hosts.
