@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -12,7 +13,6 @@ import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "..
 import type { Providers } from "../Providers.ts";
 import {
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   normalizeLocation,
@@ -460,11 +460,11 @@ export const EvaluationProvider = () =>
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         !sameText(current.description, news.description) && "description",
-        fingerprint(toFilter(current.resourceFilter)) !== fingerprint(toFilter(resourceFilter)) &&
-          "resourceFilter",
+        stablePrunedJson(toFilter(current.resourceFilter)) !==
+          stablePrunedJson(toFilter(resourceFilter)) && "resourceFilter",
         !sameStringList(current.ruleNames, ruleNames) && "ruleNames",
-        fingerprint(toBigQuery(current.bigQueryDestination)) !==
-          fingerprint(news.bigQueryDestination) && "bigQueryDestination",
+        stablePrunedJson(toBigQuery(current.bigQueryDestination)) !==
+          stablePrunedJson(news.bigQueryDestination) && "bigQueryDestination",
         !sameText(current.evaluationType, news.evaluationType) && "evaluationType",
         !sameText(current.schedule, news.schedule) && "schedule",
         !sameText(current.customRulesBucket, news.customRulesBucket) && "customRulesBucket",

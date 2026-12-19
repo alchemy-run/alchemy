@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -12,7 +13,6 @@ import type { Providers } from "../Providers.ts";
 import {
   collectPages,
   expandParent,
-  fingerprint,
   listAtNested,
   listLabeledPages,
   normalizeLocation,
@@ -378,9 +378,10 @@ export const ConnectionsGitRepositoryLinkProvider = () =>
               ),
         extra:
           (previousUri !== "" && nextUri !== previousUri) ||
-          fingerprint(toLabels(olds?.labels ?? output?.labels)) !==
-            fingerprint(toLabels(news.labels)) ||
-          fingerprint(olds?.annotations ?? output?.annotations) !== fingerprint(news.annotations),
+          stablePrunedJson(toLabels(olds?.labels ?? output?.labels)) !==
+            stablePrunedJson(toLabels(news.labels)) ||
+          stablePrunedJson(olds?.annotations ?? output?.annotations) !==
+            stablePrunedJson(news.annotations),
       });
     }),
 

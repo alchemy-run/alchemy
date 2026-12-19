@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -12,7 +13,6 @@ import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "..
 import type { Providers } from "../Providers.ts";
 import {
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   networkName,
@@ -365,7 +365,7 @@ export const WorkstationClusterProvider = () =>
             previousDomain.domain !== news.domainConfig.domain) ||
           (previousTags !== undefined &&
             news.tags !== undefined &&
-            fingerprint(previousTags) !== fingerprint(news.tags)),
+            stablePrunedJson(previousTags) !== stablePrunedJson(news.tags)),
       });
     }),
 
@@ -464,7 +464,7 @@ export const WorkstationClusterProvider = () =>
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         !sameText(current.displayName, news.displayName) && "displayName",
-        fingerprint(stringMap(current.annotations)) !== fingerprint(desiredAnnotations) &&
+        stablePrunedJson(stringMap(current.annotations)) !== stablePrunedJson(desiredAnnotations) &&
           "annotations",
         // Both URLs default server-side; only converge them when set.
         news.workstationLaunchUrl !== undefined &&
@@ -474,11 +474,11 @@ export const WorkstationClusterProvider = () =>
           !sameText(current.workstationAuthorizationUrl, news.workstationAuthorizationUrl) &&
           "workstationAuthorizationUrl",
         news.gatewayConfig !== undefined &&
-          fingerprint(toGateway(current.gatewayConfig)) !==
-            fingerprint(toGateway(news.gatewayConfig)) &&
+          stablePrunedJson(toGateway(current.gatewayConfig)) !==
+            stablePrunedJson(toGateway(news.gatewayConfig)) &&
           "gatewayConfig",
-        fingerprint(observedPrivate?.allowedProjects) !==
-          fingerprint(news.privateClusterConfig?.allowedProjects) &&
+        stablePrunedJson(observedPrivate?.allowedProjects) !==
+          stablePrunedJson(news.privateClusterConfig?.allowedProjects) &&
           "privateClusterConfig.allowedProjects",
       ]);
 

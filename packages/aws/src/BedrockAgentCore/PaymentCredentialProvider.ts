@@ -5,8 +5,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { revealDeep } from "alchemy/Util/Redaction";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import {
   AgentCoreProvisioningFailed,
@@ -104,20 +105,6 @@ export const PaymentCredentialProvider = Resource<PaymentCredentialProvider>(
   "AWS.BedrockAgentCore.PaymentCredentialProvider",
 );
 
-/** `value` with every secret in it in the clear, so a changed secret changes its hash. */
-const revealed = (value: unknown): unknown =>
-  Redacted.isRedacted(value)
-    ? Redacted.value(value)
-    : Array.isArray(value)
-      ? value.map(revealed)
-      : value !== null && typeof value === "object"
-        ? Object.fromEntries(
-            Object.entries(value)
-              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-              .map(([key, each]) => [key, revealed(each)]),
-          )
-        : value;
-
 export const PaymentCredentialProviderProvider = () =>
   Provider.effect(
     PaymentCredentialProvider,
@@ -145,8 +132,8 @@ export const PaymentCredentialProviderProvider = () =>
         Effect.sync(() =>
           createHash("sha256")
             .update(
-              JSON.stringify(
-                revealed([props.credentialProviderVendor, props.providerConfigurationInput]),
+              stableJson(
+                revealDeep([props.credentialProviderVendor, props.providerConfigurationInput]),
               ),
             )
             .digest("hex"),

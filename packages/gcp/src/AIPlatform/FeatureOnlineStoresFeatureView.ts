@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -14,7 +15,6 @@ import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "..
 import type { Providers } from "../Providers.ts";
 import {
   expandParent,
-  fingerprint,
   hasAlchemyLabelMap,
   lastSegment,
   normalizeLocation,
@@ -480,7 +480,7 @@ export const FeatureOnlineStoresFeatureViewProvider = () =>
         !specifiedEquals(news.featureRegistrySource, current.featureRegistrySource);
       const syncChanged =
         news.syncConfig !== undefined &&
-        fingerprint(current.syncConfig) !== fingerprint(news.syncConfig);
+        stablePrunedJson(current.syncConfig) !== stablePrunedJson(news.syncConfig);
       const optimizedChanged =
         news.optimizedConfig !== undefined &&
         !specifiedEquals(news.optimizedConfig, current.optimizedConfig);

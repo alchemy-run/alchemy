@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -360,22 +361,7 @@ const toId = (id: string, environmentId: string | undefined, existing?: string) 
     );
   });
 
-const comparable = (value: unknown): unknown => {
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  if (Array.isArray(value)) return value.map(comparable);
-  if (typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, item]) => item !== undefined)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, item]) => [key, comparable(item)]),
-    );
-  }
-  return value;
-};
-
-const jsonKey = (value: unknown) => JSON.stringify(comparable(value) ?? null);
+const jsonKey = (value: unknown) => stableJson(value);
 
 const mapOf = (
   map: Record<string, string | undefined> | null | undefined,

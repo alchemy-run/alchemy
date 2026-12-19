@@ -6,6 +6,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceClass } from "alchemy/Resource";
 import { isEffectOf } from "alchemy/Util/effect";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
 import * as Predicate from "effect/Predicate";
@@ -703,16 +704,7 @@ const sameOrigins = (
  * Key-order-insensitive structural equality for plain JSON-ish prop
  * values (schemas, formats).
  */
-const stableEquals = (a: unknown, b: unknown): boolean => stableStringify(a) === stableStringify(b);
-
-const stableStringify = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([x], [y]) => x.localeCompare(y)),
-        )
-      : v,
-  ) ?? "undefined";
+const stableEquals = (a: unknown, b: unknown): boolean => stableJson(a) === stableJson(b);
 
 const toAttributes = (observed: ObservedStream, accountId: string): StreamAttributes => ({
   streamId: observed.id,

@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DataplexNotResolved,
   collectPages,
-  fingerprint,
   hasAlchemyLabelMap,
   listAtLocation,
   normalizeLocation,
@@ -248,10 +248,10 @@ export const AspectTypeProvider = () =>
           env.region,
         ),
         extra:
-          fingerprint(news.dataClassification ?? olds?.dataClassification) !==
-            fingerprint(olds?.dataClassification ?? output?.dataClassification) ||
-          fingerprint(news.authorization ?? olds?.authorization) !==
-            fingerprint(olds?.authorization ?? output?.authorization),
+          stablePrunedJson(news.dataClassification ?? olds?.dataClassification) !==
+            stablePrunedJson(olds?.dataClassification ?? output?.dataClassification) ||
+          stablePrunedJson(news.authorization ?? olds?.authorization) !==
+            stablePrunedJson(olds?.authorization ?? output?.authorization),
       });
     }),
 
@@ -333,7 +333,7 @@ export const AspectTypeProvider = () =>
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const displayNameChanged = (current.displayName ?? "") !== (news.displayName ?? "");
       const templateChanged =
-        fingerprint(current.metadataTemplate) !== fingerprint(news.metadataTemplate);
+        stablePrunedJson(current.metadataTemplate) !== stablePrunedJson(news.metadataTemplate);
 
       if (labelsChanged || descriptionChanged || displayNameChanged || templateChanged) {
         const operation = yield* retryQuota(

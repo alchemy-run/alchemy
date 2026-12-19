@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -15,7 +16,6 @@ import { waitForOperation } from "./operations.ts";
 import {
   DataplexNotResolved,
   expandParent,
-  fingerprint,
   hasAlchemyLabelMap,
   isPendingState,
   listChildResources,
@@ -448,7 +448,8 @@ export const LakesZoneProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const displayNameChanged = (current.displayName ?? "") !== (news.displayName ?? "");
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
-      const discoveryChanged = fingerprint(current.discoverySpec) !== fingerprint(desiredDiscovery);
+      const discoveryChanged =
+        stablePrunedJson(current.discoverySpec) !== stablePrunedJson(desiredDiscovery);
 
       if (labelsChanged || displayNameChanged || descriptionChanged || discoveryChanged) {
         const updateMask = [
