@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { MemoOptions } from "alchemy/Command/Memo";
 import type { Input, InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
+import { normalizeDurationInput } from "alchemy/Util/Duration";
 import type { ServerDevProps } from "alchemy/Website/Server";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -42,6 +43,14 @@ export interface FrameworkSiteBaseProps {
    * @default 30 seconds
    */
   timeout?: Duration.Duration;
+  /**
+   * How long CloudFront waits for the server to send the next chunk of a
+   * response before it gives up with a 504. It is an idle timeout between
+   * packets, not a deadline for the whole response. CloudFront accepts 1–120
+   * seconds; above 60 seconds your account needs a quota increase.
+   * @default `timeout` rounded up to whole seconds, at most 60 seconds
+   */
+  originReadTimeout?: Duration.Duration;
   /**
    * Static asset upload configuration.
    */
@@ -182,6 +191,27 @@ export class WebsiteVpcRequiresHomeRegion extends Data.TaggedError("WebsiteVpcRe
 }> {}
 
 /**
+ * CloudFront's origin read timeout for an SSR server: the server timeout
+ * (30 seconds by default) rounded up to whole seconds and kept within
+ * 1–60 seconds, the range every account accepts without a quota increase.
+ * @internal
+ */
+export const defaultOriginReadTimeout = (
+  timeout: Duration.Duration | undefined,
+): Input<Duration.Duration> =>
+  Output.map(Output.isOutput(timeout) ? timeout : Output.literal(timeout), (value) =>
+    Duration.seconds(
+      Math.min(
+        60,
+        Math.max(
+          1,
+          Math.ceil(Duration.toSeconds(normalizeDurationInput(value ?? Duration.seconds(30)))),
+        ),
+      ),
+    ),
+  );
+
+/**
  * Fail at plan when `regions` is combined with `server: "function"` or
  * with `vpc`.
  */
@@ -305,8 +335,10 @@ export const makeFrameworkSite = Effect.fn("AWS.Website.FrameworkSite")(function
   // them at reconcile time. The plan-time reads in this function
   // (domain-shape branching, dev wiring, the build's rootDir/memo)
   // need concrete values — passing an `Output` for those specific
-  // fields is unsupported, same as on the Cloudflare side.
+  // fields is unsupported, same as on the Cloudflare side. The derived
+  // origin timeout is kept Input-safe because it is consumed by a resource.
   const props = propsIn as FrameworkSiteProps;
+  const originReadTimeout = props.originReadTimeout ?? defaultOriginReadTimeout(props.timeout);
   yield* checkWebsiteRegions(`AWS.Website.${config.name} "${id}"`, props);
   const mode = yield* frameworkSiteMode(props.dev);
 
@@ -410,7 +442,10 @@ export const makeFrameworkSite = Effect.fn("AWS.Website.FrameworkSite")(function
       server,
       props.server === "function" ? {} : props,
     );
-    const site = yield* makeKvSite(id, siteProps, { serverHost: endpoint.domainName });
+    const site = yield* makeKvSite(id, siteProps, {
+      serverHost: endpoint.domainName,
+      originReadTimeout,
+    });
     return {
       ...site,
       build,
@@ -446,7 +481,7 @@ export const makeFrameworkSite = Effect.fn("AWS.Website.FrameworkSite")(function
     return new URL(url).hostname;
   })(server.functionUrl as any) as Input<string>;
 
-  const site = yield* makeKvSite(id, siteProps, { serverHost });
+  const site = yield* makeKvSite(id, siteProps, { serverHost, originReadTimeout });
 
   return {
     ...site,

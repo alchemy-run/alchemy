@@ -130,8 +130,6 @@ test.provider(
       const root = yield* send(HttpClientRequest.get(created.url));
       expect(yield* root.text).toBe("greeting=hello");
       expect(root.headers["x-fixture"]).toBe("async-server");
-      // The server runs unwrapped: nothing set listen variables for it.
-      expect(root.headers["x-port-env"]).toBe("unset");
       expect(root.headers["lambda-web-request-id"]).toBeTruthy();
 
       const echo = yield* send(
@@ -156,6 +154,12 @@ test.provider(
       expect(revision.serviceConfig.maxConcurrencyPerEnvironment).toBe(64);
       expect(revision.serviceConfig.timeoutSeconds).toBe(30);
       expect(revision.serviceConfig.environmentVariables?.GREETING).toBe("hello");
+      // The server runs unwrapped: Alchemy sets no listen variables for it.
+      // (Lambda's runtime sets `PORT` itself, so this reads the revision.)
+      const configured = Object.keys(revision.serviceConfig.environmentVariables ?? {});
+      expect(configured).not.toContain("PORT");
+      expect(configured).not.toContain("HOST");
+      expect(configured).not.toContain("HOSTNAME");
 
       // Re-planning unchanged props is a noop.
       const plan = yield* stack.plan(declare({ env: { GREETING: "hello" } }));
