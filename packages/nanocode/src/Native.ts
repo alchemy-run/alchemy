@@ -9,14 +9,7 @@ import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 import { Contracts } from "nanocode-ts";
 import { backendOf, type Egress, type KeyedEgress } from "./Egress.ts";
-import {
-  authorize,
-  type Backend,
-  checkBackend,
-  credentialName,
-  deployed,
-  destination,
-} from "./internal/endpoints.ts";
+import { type Backend, checkBackend, credentialName, outbound } from "./internal/endpoints.ts";
 import { contextWindow } from "./Models.ts";
 import { failure } from "./Runtime.ts";
 
@@ -79,52 +72,24 @@ function authenticated(
   send: (request: Request) => Promise<Response> = fetch,
 ): Dispatch {
   const mcp = new Set(servers?.map(({ url }) => new URL(url).href));
-  const legacyClaude =
-    wire === "claude" &&
-    /^(?:claude-)?(?:(?:haiku|sonnet|opus)-)?[34](?:[.-]|$)/i.test(model.trim().split("/").at(-1)!);
   return async (request, signal) => {
     const asked = new URL(request.endpoint);
-    const modelRequest = request.provider !== null;
-    const url = modelRequest
-      ? request.method === "POST"
-        ? destination(wire, backend, asked)
-        : undefined
-      : mcp.has(asked.href)
-        ? asked
-        : undefined;
-    if (!url) throw new Error("Unexpected Nanocode destination");
-    const headers = new Headers(request.headers);
-    if (modelRequest) authorize(headers, wire, reveal(key), backend.type);
-    let body = request.body instanceof Uint8Array ? request.body.slice() : request.body;
-    if (modelRequest && backend.type === "azure" && body != null) {
-      body = await deployed(body, backend.deployment);
-      headers.delete("content-length");
-    }
-    const beta = headers.get("anthropic-beta");
-    if (modelRequest && legacyClaude && beta?.includes("mid-conversation-system")) {
-      // Older Claude models reject system messages in the conversation.
-      const blocks = (value: string | unknown[]) =>
-        typeof value === "string" ? [{ type: "text", text: value }] : value;
-      const payload: {
-        system?: string | unknown[];
-        messages: { role: string; content: string | unknown[] }[];
-      } = await new Response(body).json();
-      const system = payload.messages.filter((m) => m.role === "system");
-      if (system.length) {
-        payload.system = [
-          ...blocks(payload.system ?? []),
-          ...system.flatMap((m) => blocks(m.content)),
-        ];
-        payload.messages = payload.messages.filter((m) => m.role !== "system");
-      }
-      body = new TextEncoder().encode(JSON.stringify(payload));
-      headers.delete("content-length");
-      const betas = beta
-        .split(",")
-        .filter((value) => !value.trim().startsWith("mid-conversation-system-"));
-      if (betas.length) headers.set("anthropic-beta", betas.join(","));
-      else headers.delete("anthropic-beta");
-    }
+    const sent = {
+      url: asked,
+      headers: new Headers(request.headers),
+      body: request.body instanceof Uint8Array ? request.body.slice() : request.body,
+      model,
+    };
+    const out =
+      request.provider !== null
+        ? request.method === "POST"
+          ? await outbound(wire, backend, reveal(key), sent)
+          : undefined
+        : mcp.has(asked.href)
+          ? sent
+          : undefined;
+    if (!out) throw new Error("Unexpected Nanocode destination");
+    const { url, headers, body } = out;
     const init = {
       method: request.method,
       headers,

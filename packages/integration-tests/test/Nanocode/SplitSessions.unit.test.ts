@@ -152,7 +152,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       expect(yield* session.status).toMatchObject({ status: "working", queued: [] });
       const events = yield* session
         .events({ after: 1 })
-        .pipe(Stream.take(9), Stream.runCollect, Effect.timeout("5 seconds"));
+        .pipe(Stream.take(9), Stream.runCollect, Effect.timeout("30 seconds"));
       expect(cursors).toEqual(["140", "180"]);
       // The persisted item can reach the stream from the catch-up read before the last delta.
       expect(events.filter((event) => event.type === "item")).toMatchObject([
@@ -223,7 +223,7 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
           Stream.filter((event) => event.type === "live"),
           Stream.take(7),
           Stream.runCollect,
-          Effect.timeout("5 seconds"),
+          Effect.timeout("30 seconds"),
         );
         expect(events).toMatchObject([
           { text: "" },

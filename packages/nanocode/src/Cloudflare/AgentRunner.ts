@@ -6,14 +6,7 @@ import type { Service } from "nanocode-ts/cloudflare/sandbox";
 import { active, post } from "../internal/authority.ts";
 import { blobs, type BlobEnv } from "../internal/blobs.ts";
 import { denyNetwork } from "../internal/denyNetwork.ts";
-import {
-  authorize,
-  azureHost,
-  type Backend,
-  deployed,
-  destination,
-  httpsOnly,
-} from "../internal/endpoints.ts";
+import { declaredBackend, httpsOnly, outbound } from "../internal/endpoints.ts";
 import { guardEvents } from "../internal/guardEvents.ts";
 import { authenticate, hostTool, mcpServers, onTurnComplete } from "../internal/runnerServices.ts";
 import {
@@ -50,36 +43,33 @@ function egress(bindings: Env): App.PrivateBinding {
   if (bindings.GATEWAY_ID && bindings.AI)
     return Gateway.create(bindings.AI, { id: bindings.GATEWAY_ID, token: bindings.GATEWAY_TOKEN });
   const wire = Contracts.wireProvider(settings.provider, settings.model);
-  const backend: Backend = bindings.AZURE_OPENAI_DEPLOYMENT
-    ? {
-        type: "azure",
-        host: azureHost(bindings.AZURE_OPENAI_SUBDOMAIN),
-        deployment: bindings.AZURE_OPENAI_DEPLOYMENT,
-      }
-    : settings.region
-      ? { type: "bedrock", region: settings.region }
-      : { type: "direct" };
   return Forward.create({
     async fetch(request) {
       if (request.headers.get("upgrade") === "websocket") return httpsOnly();
-      const url =
-        request.method === "POST" && bindings.API_KEY
-          ? destination(wire, backend, new URL(request.url))
-          : undefined;
-      if (!url || !bindings.API_KEY || !request.body) return new Response(null, { status: 403 });
-      const headers = new Headers(request.headers);
-      authorize(headers, wire, bindings.API_KEY, backend.type);
-      if (backend.type === "azure") headers.delete("content-length");
-      return fetch(url, {
-        method: "POST",
-        headers,
-        redirect: "manual",
-        body:
-          backend.type === "azure"
-            ? await deployed(request.body, backend.deployment)
-            : request.body,
-        signal: request.signal,
+      if (request.method !== "POST" || !bindings.API_KEY || !request.body)
+        return new Response(null, { status: 403 });
+      // Resolved per request: a declared backend with a missing name refuses, and never falls back.
+      const backend = declaredBackend(
+        {
+          type: settings.backend ?? (settings.region ? "bedrock" : "direct"),
+          region: settings.region,
+        },
+        bindings,
+      );
+      const out = await outbound(wire, backend, bindings.API_KEY, {
+        url: new URL(request.url),
+        headers: request.headers,
+        body: request.body,
       });
+      if (!out) return new Response(null, { status: 403 });
+      return fetch(out.url, {
+        method: "POST",
+        headers: out.headers,
+        redirect: "manual",
+        body: out.body,
+        signal: request.signal,
+        duplex: "half",
+      } as RequestInit);
     },
   });
 }

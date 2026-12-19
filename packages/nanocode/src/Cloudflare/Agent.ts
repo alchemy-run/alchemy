@@ -141,6 +141,7 @@ export type AgentSettings = Pick<
   guardModels?: boolean;
   workspace?: Shell;
   region?: string;
+  backend?: "direct" | "bedrock" | "azure";
   tools?: Contracts.HostTool[];
   recover?: boolean;
   mcp?: string[];
@@ -323,6 +324,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       deleteSessions,
       runtime,
       region,
+      backend: egress.type === "bedrock" || egress.type === "azure" ? egress.type : "direct",
       tools: tools?.definitions,
       recover: tools?.recover,
       mcp: servers.map(([name]) => name),

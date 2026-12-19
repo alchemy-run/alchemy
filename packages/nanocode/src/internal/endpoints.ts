@@ -105,6 +105,82 @@ export function authorize(
   else headers.set("x-goog-api-key", key);
 }
 
+const legacyClaude = (model: string) =>
+  /^(?:claude-)?(?:(?:haiku|sonnet|opus)-)?[34](?:[.-]|$)/i.test(model.trim().split("/").at(-1)!);
+
+/** Older Claude models reject system messages in the conversation: fold them into `system`. */
+async function withoutConversationSystem(headers: Headers, body: BodyInit, model?: string) {
+  const beta = headers.get("anthropic-beta");
+  if (!beta?.includes("mid-conversation-system")) return body;
+  const blocks = (value: string | unknown[]) =>
+    typeof value === "string" ? [{ type: "text", text: value }] : value;
+  const payload: {
+    model?: string;
+    system?: string | unknown[];
+    messages: { role: string; content: string | unknown[] }[];
+  } = await new Response(body).json();
+  const encoded = () => new TextEncoder().encode(JSON.stringify(payload));
+  headers.delete("content-length");
+  if (!legacyClaude(model ?? payload.model ?? "")) return encoded();
+  const system = payload.messages.filter((m) => m.role === "system");
+  if (system.length) {
+    payload.system = [...blocks(payload.system ?? []), ...system.flatMap((m) => blocks(m.content))];
+    payload.messages = payload.messages.filter((m) => m.role !== "system");
+  }
+  const betas = beta
+    .split(",")
+    .filter((value) => !value.trim().startsWith("mid-conversation-system-"));
+  if (betas.length) headers.set("anthropic-beta", betas.join(","));
+  else headers.delete("anthropic-beta");
+  return encoded();
+}
+
+/**
+ * One model request as its backend takes it: where it goes, how it is
+ * authorized and what it carries. Nothing when the request may not leave.
+ * The embedded dispatcher and the Agent's Worker both send what this answers.
+ */
+export async function outbound(
+  wire: Contracts.WireProvider,
+  backend: Backend,
+  key: string,
+  request: { url: URL; headers: Headers; body: BodyInit | null | undefined; model?: string },
+) {
+  const url = destination(wire, backend, request.url);
+  if (!url) return;
+  const headers = new Headers(request.headers);
+  authorize(headers, wire, key, backend.type);
+  let body = request.body ?? undefined;
+  if (body !== undefined && wire === "claude")
+    body = await withoutConversationSystem(headers, body, request.model);
+  if (body !== undefined && backend.type === "azure") {
+    body = await deployed(body, backend.deployment);
+    headers.delete("content-length");
+  }
+  return { url, headers, body };
+}
+
+/** The backend a deployed Agent was declared with. A name it needs and lacks is an error, never a fallback. */
+export function declaredBackend(
+  declared: { type: Backend["type"]; region?: string },
+  bindings: { AZURE_OPENAI_SUBDOMAIN?: string; AZURE_OPENAI_DEPLOYMENT?: string },
+): Backend {
+  if (declared.type === "azure") {
+    if (!bindings.AZURE_OPENAI_DEPLOYMENT?.trim())
+      throw new ConfigurationError({ message: "Azure OpenAI requires a deployment name" });
+    return {
+      type: "azure",
+      host: azureHost(bindings.AZURE_OPENAI_SUBDOMAIN),
+      deployment: bindings.AZURE_OPENAI_DEPLOYMENT,
+    };
+  }
+  if (declared.type === "bedrock") {
+    bedrockEndpoint(declared.region ?? "");
+    return { type: "bedrock", region: declared.region! };
+  }
+  return { type: "direct" };
+}
+
 export function geminiModel(url: URL) {
   if (url.origin !== "https://generativelanguage.googleapis.com") return;
   const match = /^\/v1(?:beta)?\/models\/([^/:]+):(?:streamGenerateContent|generateContent)$/.exec(
