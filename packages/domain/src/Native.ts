@@ -497,6 +497,8 @@ const typeOf = (ast: unknown): Type => {
         }>;
         readonly elements?: ReadonlyArray<unknown>;
         readonly rest?: ReadonlyArray<unknown>;
+        readonly typeParameters?: ReadonlyArray<unknown>;
+        readonly annotations?: { readonly representation?: { readonly id?: string } };
       }
     | undefined;
   switch (node?._tag) {
@@ -577,6 +579,23 @@ const typeOf = (ast: unknown): Type => {
             ? typeOf(node.rest[0])
             : { t: "any" },
       };
+    // An Option is nothing, or something of what it is declared with.
+    case "Declaration":
+      if (
+        node.annotations?.representation?.id === "effect/schema/Option" &&
+        node.typeParameters?.length === 1
+      )
+        return {
+          t: "union",
+          of: [
+            { t: "struct", fields: { _tag: { t: "lit", value: "None" } } },
+            {
+              t: "struct",
+              fields: { _tag: { t: "lit", value: "Some" }, value: typeOf(node.typeParameters[0]) },
+            },
+          ],
+        };
+      return { t: "any" };
     default:
       return { t: "any" };
   }
@@ -907,6 +926,15 @@ export const fallback = (): { readonly fallback?: Array<string> } => {
     ],
   };
 };
+
+/**
+ * The times a command can be handled at, in milliseconds after the engine's
+ * clock starts (where a `Story`'s does), in order.
+ */
+export const timesOf = (options: Pick<Options, "times" | "scope">): ReadonlyArray<number> =>
+  (options.times ?? options.scope?.times ?? ["0 millis", "1 day"]).map((time) =>
+    Duration.toMillis(Duration.fromInputUnsafe(time)),
+  );
 
 /** What the engine is started with: see `crates/symbolic/src/model.rs`. */
 export const request = (model: Model.Any, options: Options, kept?: string) => {
