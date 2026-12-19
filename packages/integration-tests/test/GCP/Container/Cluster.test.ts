@@ -240,7 +240,11 @@ test.provider.skipIf(!runLifecycle)(
           refetched.maintenancePolicy?.window?.maintenanceExclusions?.["black-friday"];
         expect(Date.parse(exclusion?.startTime ?? "")).toEqual(Date.parse(blackFriday.startTime));
         expect(Date.parse(exclusion?.endTime ?? "")).toEqual(Date.parse(blackFriday.endTime));
-        expect(exclusion?.maintenanceExclusionOptions?.scope).toEqual("NO_UPGRADES");
+        // NO_UPGRADES is the scope enum's zero value, which GKE leaves out.
+        expect(exclusion?.maintenanceExclusionOptions?.scope ?? "NO_UPGRADES").toEqual(
+          "NO_UPGRADES",
+        );
+        expect(updated.maintenanceExclusions["black-friday"]?.scope).toEqual("NO_UPGRADES");
         expect(Object.keys(updated.maintenanceExclusions)).toEqual(["black-friday"]);
         expect((yield* stack.plan(prod())).resources.App.action).toBe("noop");
         // The same instants spelled differently don't call setMaintenancePolicy,
