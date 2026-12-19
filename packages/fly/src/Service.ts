@@ -26,7 +26,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import { App, deleteApp, ensureApp } from "./App.ts";
+import { App, deleteApp, ensureApp, getAppByName } from "./App.ts";
 import { boundTargetEnvKeys } from "./BindService.ts";
 import { attachBucketSecrets } from "./Bucket.ts";
 import {
@@ -2056,9 +2056,7 @@ export const ServiceProvider = () =>
         lookup: Effect.fn(function* ({ appName, name }) {
           const found = yield* lookupReplicaSet({ appName, name });
           if (found === undefined) return undefined;
-          const app = yield* machines
-            .getApp({ app_name: appName })
-            .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+          const app = yield* getAppByName(appName);
           const attrs = toAttrs(found, "", {
             // Reported as Alchemy-owned only so the endpoints follow the App's
             // observed addresses, as a declared Service's own App's do.
@@ -2101,9 +2099,7 @@ export const ServiceProvider = () =>
             // of leaking it, while branding unowned explicit Apps as `Unowned`
             // so foreign Apps are never adopted or stripped of IPs.
             if (!ownsApp || appName === undefined) return undefined;
-            const app = yield* machines
-              .getApp({ app_name: appName })
-              .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+            const app = yield* getAppByName(appName);
             if (app === undefined) return undefined;
             const attrs = toAttrs(emptyReplicaSet(appName, name), output?.code.hash ?? "", {
               ownsApp,
@@ -2317,9 +2313,7 @@ export const ServiceProvider = () =>
             props.name !== undefined
               ? sanitizeFlyAppName(props.name, FLY_APP_NAME_MAX_LENGTH)
               : yield* createFlyAppName(id);
-          const app = yield* machines
-            .getApp({ app_name: appName })
-            .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+          const app = yield* getAppByName(appName);
           if (app === undefined) return undefined;
           const observed: Partial<Service["Attributes"]> = {
             appName: app.name ?? appName,

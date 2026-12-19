@@ -3,6 +3,7 @@ import { DeleteDocument } from "@alchemy.run/gcp/Firestore/DeleteDocument";
 import { GetDocument } from "@alchemy.run/gcp/Firestore/GetDocument";
 import { PatchDocument } from "@alchemy.run/gcp/Firestore/PatchDocument";
 import * as Effect from "effect/Effect";
+import { Base64Url } from "effect/encoding";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { DestroyedKey, KeyStore } from "../KeyStore.ts";
@@ -16,13 +17,6 @@ export interface FirestoreKeyStoreOptions {
    */
   readonly collection?: string;
 }
-
-/** A document id for any subject: ids take no `/`. */
-const documentId = (subject: string) => {
-  let text = "";
-  for (const byte of new TextEncoder().encode(subject)) text += String.fromCharCode(byte);
-  return `s${btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
-};
 
 /**
  * A Vault's keys in a Firestore database, one document per subject. A
@@ -78,7 +72,8 @@ export const FirestoreKeyStore = <E = never, R = never>(
       const patchDocument = yield* PatchDocument(keys);
       const deleteDocument = yield* DeleteDocument(keys);
       const collection = options.collection ?? "vault_keys";
-      const pathOf = (subject: string) => `${collection}/${documentId(subject)}`;
+      // A document id takes no `/`: the subject goes in as base64url.
+      const pathOf = (subject: string) => `${collection}/s${Base64Url.encode(subject)}`;
       const failed = (subject: string) => (cause: { readonly message: string }) =>
         VaultError.make({ subject, reason: cause.message });
       const get = (subject: string) =>

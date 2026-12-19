@@ -100,7 +100,7 @@ const ProvisionedCacheDataPlaneLive = ProvisionedCacheDataPlaneFunction.make(
       subnetGroupName: net.subnetGroupName,
       securityGroupIds: [net.securityGroupId],
       replicasPerNodeGroup: 0,
-      transitEncryptionEnabled: false,
+      transitEncryption: false,
     });
     const memcached = yield* AWS.ElastiCache.CacheCluster("Memcached", {
       nodeType: "cache.t4g.micro",

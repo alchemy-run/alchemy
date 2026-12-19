@@ -5,7 +5,9 @@ import { ACTION_ALL, attenuate } from "@alchemy.run/fly/Macaroon";
 import { expect, describe } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { scratchStack } from "@alchemy.run/test/Core";
+import { Query } from "@distilled.cloud/core/query";
 import { Credentials } from "@distilled.cloud/fly-io";
+import { Fly as FlyGraphQL, GraphQLLive } from "@distilled.cloud/fly-io/GraphQL";
 import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Provider from "alchemy/Provider";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -45,7 +47,7 @@ import { waitUntilVolumeGone } from "./volume.ts";
 
 const { test } = Test.make({
   limit: flyApi,
-  providers: Layer.mergeAll(Fly.providers(), Cloudflare.providers()),
+  providers: Layer.mergeAll(Fly.providers(), Cloudflare.providers(), GraphQLLive),
 });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
@@ -348,9 +350,20 @@ describe.concurrent("Service", () => {
         ),
       );
 
+  // Fly's Machines API can keep serving a deleted App as `pending` for hours;
+  // its GraphQL API reports it gone.
   const appGone = (appName: string) =>
     machines.getApp({ app_name: appName }).pipe(
-      Effect.as(false),
+      Effect.flatMap((app) =>
+        app.status === "pending"
+          ? Query.fn(() =>
+              FlyGraphQL.app({ name: appName }).pipe(Query.map((found) => found.id)),
+            )().pipe(
+              Effect.map((id) => !id),
+              Effect.catchTag("FlyNotFound", () => Effect.succeed(true)),
+            )
+          : Effect.succeed(false),
+      ),
       Effect.catchTag("NotFound", () => Effect.succeed(true)),
       Effect.repeat({
         schedule: Schedule.spaced("2 seconds"),

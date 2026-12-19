@@ -166,9 +166,12 @@ const closeScope = async (scope: Scope.Closeable) => {
  * check does not, so those (plaintext local state, keys) stay unreadable over
  * the loopback port. A path that can't be resolved is not allowed.
  */
+/** An environment's resolved config; Vite 8.4 keeps `safeModulePaths` per environment. */
+type ModuleLoadingConfig = Parameters<typeof isFileLoadingAllowed>[0];
+
 const resolveAllowedModulePath = async (
   target: string,
-  config: vite.ResolvedConfig,
+  config: ModuleLoadingConfig,
 ): Promise<string | null> => {
   let real: string;
   try {
@@ -182,7 +185,7 @@ const resolveAllowedModulePath = async (
   return isFileLoadingAllowed(config, real) ? real : null;
 };
 
-const makeModuleFallbackService = (config: vite.ResolvedConfig) =>
+const makeModuleFallbackService = (config: ModuleLoadingConfig) =>
   Effect.gen(function* () {
     const server = NodeHttp.createServer(async (req, res) => {
       try {
@@ -294,8 +297,11 @@ const serve = Effect.fn(function* <B extends BindingHooks = BindingHooks>(
 ) {
   const runtime = yield* Runtime.Runtime;
   // The module fallback server reads only what Vite's own file-loading policy
-  // (fs.allow + fs.deny + resolved safeModulePaths) permits.
-  const moduleFallback = yield* makeModuleFallbackService(server.config);
+  // (fs.allow + fs.deny + resolved safeModulePaths) permits, as the entry
+  // environment resolved it.
+  const moduleFallback = yield* makeModuleFallbackService(
+    server.environments[entryEnvironment.environmentName]?.config ?? server.config,
+  );
 
   const name =
     options.worker?.name ??
