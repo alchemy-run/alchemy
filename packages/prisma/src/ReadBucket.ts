@@ -1,3 +1,4 @@
+import type * as Presign from "@distilled.cloud/aws/Presign";
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -53,13 +54,15 @@ export interface ReadBucketClient {
    */
   list(options?: ListOptions): Effect.Effect<ListResult, BucketError, RuntimeContext>;
   /**
-   * Mint a presigned download URL, so a browser can read the object without
+   * Mint a presigned download, so a browser can read the object without
    * credentials. Pure client-side SigV4 — no request is made to the store.
+   * Every field of `options` is signed; send the returned `headers` with
+   * the request.
    */
   presignGet(
     key: string,
     options?: PresignGetOptions,
-  ): Effect.Effect<string, BucketError, RuntimeContext>;
+  ): Effect.Effect<Presign.PresignedRequest, BucketError, RuntimeContext>;
 }
 
 /**
@@ -163,13 +166,7 @@ export const readBucketOperations = (access: BucketAccess): ReadBucketClient => 
       }),
       Effect.mapError(toBucketError),
     ),
-  presignGet: (key: string, options?: PresignGetOptions) =>
-    access.presign({
-      method: "GET",
-      key,
-      expiresIn: options?.expiresIn,
-      responseContentType: options?.contentType,
-    }),
+  presignGet: access.presignGet,
 });
 
 /**

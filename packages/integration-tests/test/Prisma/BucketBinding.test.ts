@@ -163,20 +163,17 @@ const listPage = (
   );
 };
 
-/** Ask the deployed app to mint a presigned URL and hand it back. */
+/** Ask the deployed app to mint a presigned request and hand it back. */
 const presign = (
   base: string,
   route: "presign-get" | "presign-put",
   key: string,
-  contentType?: string,
-) => {
-  const params = new URLSearchParams({ key });
-  if (contentType) params.set("contentType", contentType);
-  return untilOk(HttpClient.get(`${base}/${route}?${params}`)).pipe(
+  fields: Record<string, string> = {},
+) =>
+  untilOk(HttpClient.get(`${base}/${route}?${new URLSearchParams({ key, ...fields })}`)).pipe(
     Effect.flatMap((res) => res.json),
-    Effect.map((body) => (body as { url: string }).url),
+    Effect.map((body) => body as { method: string; url: string; headers: Record<string, string> }),
   );
-};
 
 /**
  * Drive every client method through `fetch`: `put` → `get` → `head` →
@@ -252,15 +249,35 @@ const exercise = (label: string, writeBase: string, readBase: string) =>
     // through the GET URL.
     const pk = `${prefix}presigned`;
     const payload = `${label}-presigned-payload`;
-    const putUrl = yield* presign(writeBase, "presign-put", pk, "text/plain");
+    const upload = yield* presign(writeBase, "presign-put", pk, {
+      contentType: "text/plain",
+      contentLength: String(payload.length),
+    });
+    expect(upload.headers).toEqual({
+      "content-length": String(payload.length),
+      "content-type": "text/plain",
+    });
+    // The signed size is enforced: a longer body is refused.
+    const oversized = yield* HttpClient.execute(
+      HttpClientRequest.put(upload.url).pipe(
+        HttpClientRequest.bodyText(`${payload}-extra`, "text/plain"),
+      ),
+    );
+    expect(oversized.status).toBe(403);
     const uploaded = yield* HttpClient.execute(
-      HttpClientRequest.put(putUrl).pipe(HttpClientRequest.bodyText(payload, "text/plain")),
+      HttpClientRequest.put(upload.url).pipe(
+        HttpClientRequest.setHeaders(upload.headers),
+        HttpClientRequest.bodyText(payload, "text/plain"),
+      ),
     );
     expect(uploaded.status).toBe(200);
 
-    const getUrl = yield* presign(readBase, "presign-get", pk);
-    const downloaded = yield* HttpClient.get(getUrl);
+    const download = yield* presign(readBase, "presign-get", pk, {
+      contentDisposition: 'attachment; filename="presigned.txt"',
+    });
+    const downloaded = yield* HttpClient.get(download.url);
     expect(downloaded.status).toBe(200);
+    expect(downloaded.headers["content-disposition"]).toBe('attachment; filename="presigned.txt"');
     expect(yield* downloaded.text).toBe(payload);
   });
 

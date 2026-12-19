@@ -1,3 +1,4 @@
+import type * as Presign from "@distilled.cloud/aws/Presign";
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -45,16 +46,16 @@ export interface WriteBucketClient {
    */
   delete(keys: string | string[]): Effect.Effect<void, BucketError, RuntimeContext>;
   /**
-   * Mint a presigned upload URL, so a browser can write the object without
+   * Mint a presigned upload, so a browser can write the object without
    * credentials. Pure client-side SigV4 — no request is made to the store.
    *
-   * When `contentType` is set the uploader must send exactly that
-   * `Content-Type`, because it is signed into the URL.
+   * Every field of `options` is signed: the uploader must send the returned
+   * `headers` (`Content-Type`, `Content-Length`, ...) as they are.
    */
   presignPut(
     key: string,
     options?: PresignPutOptions,
-  ): Effect.Effect<string, BucketError, RuntimeContext>;
+  ): Effect.Effect<Presign.PresignedRequest, BucketError, RuntimeContext>;
 }
 
 /**
@@ -94,6 +95,17 @@ export interface WriteBucketClient {
  *     };
  *   }).pipe(Effect.provide(Prisma.WriteBucketBinding)),
  * );
+ * ```
+ *
+ * ### Presigning Uploads
+ * **Example:** Pin the type and size of a browser upload
+ * ```typescript
+ * const upload = yield* uploads.presignPut("avatars/user-1.png", {
+ *   ContentType: "image/png",
+ *   ContentLength: size,
+ *   expiresIn: 300,
+ * });
+ * // fetch(upload.url, { method: upload.method, headers: upload.headers, body })
  * ```
  *
  * @binding
@@ -147,13 +159,7 @@ export const writeBucketOperations = (access: BucketAccess): WriteBucketClient =
       ),
       Effect.mapError(toBucketError),
     ),
-  presignPut: (key: string, options?: PresignPutOptions) =>
-    access.presign({
-      method: "PUT",
-      key,
-      expiresIn: options?.expiresIn,
-      contentType: options?.contentType,
-    }),
+  presignPut: access.presignPut,
 });
 
 /**

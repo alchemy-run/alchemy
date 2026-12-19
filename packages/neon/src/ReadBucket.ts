@@ -3,13 +3,9 @@ import * as Effect from "effect/Effect";
 import type { Bucket } from "./Bucket.ts";
 import type { RuntimeStorageMethods, StorageBindingOptions } from "./StorageBinding.ts";
 
-export interface ReadBucketClient extends RuntimeStorageMethods<"get" | "head" | "list"> {
-  /** Presign an object download. This does not make the bucket public. */
-  presignGet(
-    key: string,
-    options?: { expiresIn?: number },
-  ): ReturnType<RuntimeStorageMethods<"presign">["presign"]>;
-}
+export interface ReadBucketClient extends RuntimeStorageMethods<
+  "get" | "head" | "list" | "presignGet"
+> {}
 
 /**
  * Read/list storage on a branch. The bucket name limits this client's surface,
@@ -21,6 +17,18 @@ export interface ReadBucketClient extends RuntimeStorageMethods<"get" | "head" |
  * ```typescript
  * const files = yield* Neon.ReadBucket(uploads);
  * const object = yield* files.get("welcome.txt");
+ * ```
+ *
+ * ### Presign Downloads
+ * `presignGet` takes S3's `GetObject` fields besides the key, plus
+ * `expiresIn`, and signs each one. It does not make the bucket public.
+ *
+ * **Example:** A one-minute download served as an attachment
+ * ```typescript
+ * const { url } = yield* files.presignGet("reports/2026.pdf", {
+ *   ResponseContentDisposition: 'attachment; filename="report.pdf"',
+ *   expiresIn: 60,
+ * });
  * ```
  *
  * @binding
