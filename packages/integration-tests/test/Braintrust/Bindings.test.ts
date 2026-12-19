@@ -1225,9 +1225,15 @@ describe("Host lifecycle", { tags }, () => {
           ).pipe(
             Effect.map((acls) => acls.filter((acl) => acl.user_id === before.serviceAccountId)),
           ),
+          // Besides the host's token, the account holds the expired token
+          // that marks it as Alchemy's (see `Braintrust.ServiceAccount`).
           tokens: Stream.runCollect(braintrust.listServiceTokens.items({})).pipe(
             Effect.map((tokens) =>
-              tokens.filter((token) => token.service_account_id === before.serviceAccountId),
+              tokens.filter(
+                (token) =>
+                  token.service_account_id === before.serviceAccountId &&
+                  token.name !== "created-by-alchemy",
+              ),
             ),
           ),
         });
