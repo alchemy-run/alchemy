@@ -85,7 +85,7 @@ test.provider(
       // out-of-band verification via distilled
       const created = yield* findBlueprint(blueprint.blueprintArn);
       expect(created).toBeDefined();
-      expect(Redacted.value(created!.blueprintName)).toBe(blueprint.blueprintName);
+      expect(Redacted.value(created!.blueprintName)).toBe(Redacted.value(blueprint.blueprintName));
       expect(JSON.parse(Redacted.value(created!.schema)).properties.invoice_number).toBeDefined();
       const tags = yield* bda
         .listTagsForResource({ resourceARN: blueprint.blueprintArn })
