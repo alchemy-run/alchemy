@@ -861,8 +861,9 @@ export const probe = (run: (probed: Probed) => Effect.Effect<void, string>): Ste
 });
 
 /**
- * From here on a command may be rejected without a step that says so: the
- * steps before changed what the ones after meet.
+ * From here on a command may be rejected, and an external system asked,
+ * without a step that says so: the steps before changed what the ones after
+ * meet.
  *
  * @internal
  */
@@ -1427,7 +1428,7 @@ const make = <
               readonly make: NonNullable<StepOf<"Provide">["make"]>;
             }
           >();
-          // Set by `loose`: a rejection no step asserts is no longer a failure.
+          // Set by `loose`: a rejection or an external system's call no step asserts is no longer a failure.
           let lenient = false;
           const assertedDeaths = new Set<string>();
 
@@ -2097,7 +2098,7 @@ const make = <
               message: `saga ${death.saga.slice(`${domain.modelName}/`.length)} run ${death.executionId} died with ${String(death.defect)}, which no step asserts`,
             });
           }
-          if (observed.length > 0) {
+          if (observed.length > 0 && !lenient) {
             return yield* new StepFailed({
               step: steps.length,
               atEnd: true,

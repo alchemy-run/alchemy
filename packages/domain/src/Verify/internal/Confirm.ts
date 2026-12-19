@@ -1,7 +1,9 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Script from "../../Explore/internal/Script.ts";
+import * as ExternalSystem from "../../ExternalSystem.ts";
 import { loose, probe, Story } from "../../Story.ts";
 import * as Histories from "./Histories.ts";
 
@@ -139,6 +141,17 @@ const stepOf = (
 };
 
 /**
+ * An answer the engine tried, made through the schema it was picked from: the engine
+ * gives a class's fields, and the class is what the model is answered with. A value the
+ * schema does not take is given as it is, for the stub's own check to refuse.
+ */
+const made = (schema: Schema.Top, value: unknown): unknown =>
+  Option.getOrElse(
+    Schema.decodeUnknownOption(Schema.toCodecJson(schema) as Schema.Codec<unknown, unknown>)(value),
+    () => value,
+  );
+
+/**
  * The external systems a model asks, each answering with one of the answers the engine
  * tried: `pick` says which, each time one is asked. A success it gives, an error it fails with.
  */
@@ -156,9 +169,14 @@ const answering = (
             () =>
               Effect.suspend((): Effect.Effect<unknown, unknown> => {
                 const tries = tried?.externals?.[system.systemName]?.[op];
+                const spec = system.ops[op] as ExternalSystem.OpSpec;
                 const all: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
-                  ...(tries?.success ?? []).map((value) => Effect.succeed(revived(value))),
-                  ...(tries?.errors ?? []).map((value) => Effect.fail(revived(value))),
+                  ...(tries?.success ?? []).map((value) =>
+                    Effect.succeed(made(ExternalSystem.successSchema(spec), revived(value))),
+                  ),
+                  ...(tries?.errors ?? []).map((value) =>
+                    Effect.fail(made(ExternalSystem.errorSchema(spec), revived(value))),
+                  ),
                 ];
                 return all.length === 0
                   ? Effect.die(`${system.systemName}.${op} has no answer the engine tried`)

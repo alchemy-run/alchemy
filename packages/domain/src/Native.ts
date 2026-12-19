@@ -709,18 +709,29 @@ const shapesOf = (fields: Readonly<Record<string, unknown>>): Readonly<Record<st
       .map(([key, schema]) => [key, shapeOf((schema as { readonly ast?: unknown }).ast)]),
   );
 
-/** What an operation can answer, as a shape: a schema's, or a record of one for each field. */
+/**
+ * A schema an operation answers with, as the engine is given it: a class's own type says
+ * nothing of what it holds, so a class is its fields, as a struct.
+ */
+const answerSchema = (schema: unknown): unknown => {
+  const fields = (schema as { readonly fields?: Schema.Struct.Fields }).fields;
+  return fields === undefined ? schema : Schema.Struct(fields);
+};
+
+/** What an operation can answer, as a shape: a schema's, a list's, or a record of one for each field. */
 const answerShape = (shape: unknown): Shape | undefined =>
   shape === undefined
     ? undefined
-    : (shape as { readonly ast?: unknown }).ast !== undefined
-      ? shapeOf((shape as { readonly ast?: unknown }).ast)
-      : {
-          k: "struct",
-          fields: Object.entries(shapesOf(shape as Readonly<Record<string, unknown>>)).map(
-            ([name, type]) => ({ name, type }),
-          ),
-        };
+    : Array.isArray(shape)
+      ? { k: "union", of: shape.map((one) => answerShape(one)!) }
+      : (shape as { readonly ast?: unknown }).ast !== undefined
+        ? shapeOf((answerSchema(shape) as { readonly ast?: unknown }).ast)
+        : {
+            k: "struct",
+            fields: Object.entries(shapesOf(shape as Readonly<Record<string, unknown>>)).map(
+              ([name, type]) => ({ name, type }),
+            ),
+          };
 
 /** What keys a view or a projection: an aggregate, or a schema of values. */
 interface Keyed {
@@ -791,10 +802,12 @@ const valuesOf = (schema: unknown, scope: Required<Scope>): ReadonlyArray<Sample
   );
 };
 
-/** What an operation can answer: a schema, or a record of one for each field. */
+/** What an operation can answer: a schema, a list of them, or a record of one for each field. */
 const answersOf = (shape: unknown, scope: Required<Scope>): ReadonlyArray<Sample> => {
   if (shape === undefined) return [];
-  if ((shape as { readonly ast?: unknown }).ast !== undefined) return valuesOf(shape, scope);
+  if (Array.isArray(shape)) return shape.flatMap((one) => answersOf(one, scope));
+  if ((shape as { readonly ast?: unknown }).ast !== undefined)
+    return valuesOf(answerSchema(shape), scope);
   let made: ReadonlyArray<{ readonly [key: string]: Sample }> = [{}];
   for (const [key, schema] of Object.entries(shape as Readonly<Record<string, unknown>>)) {
     const values = valuesOf(schema, scope);

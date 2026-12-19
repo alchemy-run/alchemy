@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { Card, ChargeLive, Checkout, CheckoutApi } from "./fixtures/Checkout.model.ts";
 import {
   Idle,
   IdleApi,
@@ -143,6 +144,37 @@ it.effect(
       expect(broke?.standing).toBe("broken");
       expect(broke!.commands[0]).toMatch(/^AskErrand /);
       expect(idle.undone.filter((line) => line.includes("a run of the real model"))).toEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "an external system that answers with classes is answered with instances of them",
+  () =>
+    Effect.gen(function* () {
+      // Card answers with a `Schema.Class`, a `Domain.Rejection` and a `Schema.TaggedError`,
+      // and each rule breaks on one of them. The engine is given each class by its fields.
+      const report = yield* Verify.report(Checkout, {
+        source: fixture("Checkout.model.ts"),
+        apis: [CheckoutApi],
+        externals: [Card],
+        real: { layer: ChargeLive },
+      });
+      expect(report.undone).toEqual([]);
+      expect(Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]))).toEqual({
+        "Checkout.NoPaymentIsCharged": "broken",
+        "Checkout.NoPaymentIsRefused": "broken",
+        "Checkout.NoPaymentIsPostponed": "broken",
+      });
+      // The real model, run at random, is answered with instances: Card's stub checks an
+      // answer as an adapter's is checked, and a class takes only its own instances. A call
+      // to Card that no step of the run asserts is no failure either.
+      expect(report.walked!.failures).toEqual([]);
+      expect(report.walked!.broke.map((one) => one.rule).sort()).toEqual([
+        "Checkout.NoPaymentIsCharged",
+        "Checkout.NoPaymentIsPostponed",
+        "Checkout.NoPaymentIsRefused",
+      ]);
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
