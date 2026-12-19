@@ -92,7 +92,7 @@ export type Network = Resource<
     /** Project id. */
     project: string;
     /** Server-defined resource URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-defined URL including the numeric id. */
     selfLinkWithId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -262,7 +262,7 @@ const toAttrs = (network: compute.Network, project: string): Network["Attributes
     networkName: network.name ?? "",
     networkId: network.id,
     project,
-    selfLink: network.selfLink,
+    selfLink: network.selfLink ?? "",
     selfLinkWithId: network.selfLinkWithId,
     creationTimestamp: network.creationTimestamp,
     autoCreateSubnetworks: network.autoCreateSubnetworks === true,

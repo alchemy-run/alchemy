@@ -85,7 +85,7 @@ export type ZoneVmExtensionPolicy = Resource<
     /** Link to the managing global policy, if any. */
     globalResourceLink: string | undefined;
     /** Compute Engine self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
   },
@@ -286,7 +286,7 @@ const toAttrs = (
     state: policy.state,
     managedByGlobal: policy.managedByGlobal === true,
     globalResourceLink: policy.globalResourceLink,
-    selfLink: policy.selfLink,
+    selfLink: policy.selfLink ?? "",
     creationTimestamp: policy.creationTimestamp,
   };
 };

@@ -132,7 +132,7 @@ export type OrganizationSecurityPolicy = Resource<
     /** Optimistic-locking fingerprint. */
     fingerprint: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id (same as `securityPolicyId` when present). */
     id: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -370,7 +370,7 @@ const toAttrs = (
     ddosProtectionConfig: policy.ddosProtectionConfig,
     userDefinedFields: policy.userDefinedFields ?? [],
     fingerprint: policy.fingerprint,
-    selfLink: policy.selfLink,
+    selfLink: policy.selfLink ?? "",
     id: policy.id,
     creationTimestamp: policy.creationTimestamp,
     kind: policy.kind,

@@ -84,7 +84,7 @@ export type TargetSslProxy = Resource<
     /** Proxy header prepended to backend connections. */
     proxyHeader: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     targetSslProxyId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -272,7 +272,7 @@ const toAttrs = (proxy: compute.TargetSslProxy, project: string) => {
     certificateMap: proxy.certificateMap,
     sslPolicy: proxy.sslPolicy,
     proxyHeader: proxy.proxyHeader,
-    selfLink: proxy.selfLink,
+    selfLink: proxy.selfLink ?? "",
     targetSslProxyId: proxy.id,
     creationTimestamp: proxy.creationTimestamp,
     kind: proxy.kind,

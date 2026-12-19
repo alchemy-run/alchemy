@@ -93,7 +93,7 @@ export type RegionTargetHttpsProxy = Resource<
     /** Server TLS policy URL, if set. */
     serverTlsPolicy: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     targetHttpsProxyId: string | undefined;
     /** Optimistic-locking fingerprint. */
@@ -284,7 +284,7 @@ const toAttrs = (proxy: compute.TargetHttpsProxy, project: string) => {
     httpKeepAliveTimeoutSec: proxy.httpKeepAliveTimeoutSec,
     proxyBind: proxy.proxyBind === true,
     serverTlsPolicy: proxy.serverTlsPolicy,
-    selfLink: proxy.selfLink,
+    selfLink: proxy.selfLink ?? "",
     targetHttpsProxyId: proxy.id,
     fingerprint: proxy.fingerprint,
     creationTimestamp: proxy.creationTimestamp,

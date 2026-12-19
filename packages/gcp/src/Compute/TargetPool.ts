@@ -105,7 +105,7 @@ export type TargetPool = Resource<
     /** Attached Cloud Armor policy URL, if any. */
     securityPolicy: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     targetPoolId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -319,7 +319,7 @@ const toAttrs = (pool: compute.TargetPool, project: string): TargetPool["Attribu
     healthChecks: pool.healthChecks ?? [],
     instances: pool.instances ?? [],
     securityPolicy: pool.securityPolicy,
-    selfLink: pool.selfLink,
+    selfLink: pool.selfLink ?? "",
     targetPoolId: pool.id,
     creationTimestamp: pool.creationTimestamp,
     kind: pool.kind,

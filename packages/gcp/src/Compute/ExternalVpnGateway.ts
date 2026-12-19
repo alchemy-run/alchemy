@@ -96,7 +96,7 @@ export type ExternalVpnGateway = Resource<
     /** Server-assigned numeric id. */
     externalVpnGatewayId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Description. */
     description: string | undefined;
     /** Peer redundancy type. */
@@ -242,7 +242,7 @@ const toAttrs = (gateway: compute.ExternalVpnGateway, project: string) => ({
   externalVpnGatewayName: gateway.name ?? "",
   project,
   externalVpnGatewayId: gateway.id,
-  selfLink: gateway.selfLink,
+  selfLink: gateway.selfLink ?? "",
   description: gateway.description,
   redundancyType: gateway.redundancyType,
   interfaces: toInterfaces(gateway.interfaces),

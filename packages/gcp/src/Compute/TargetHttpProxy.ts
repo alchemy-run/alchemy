@@ -63,7 +63,7 @@ export type TargetHttpProxy = Resource<
     /** HTTP keep-alive timeout in seconds, if set. */
     httpKeepAliveTimeoutSec: number | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     targetHttpProxyId: string | undefined;
     /** Optimistic-locking fingerprint. */
@@ -215,7 +215,7 @@ const toAttrs = (proxy: compute.TargetHttpProxy, project: string) => {
     urlMap: proxy.urlMap ?? "",
     proxyBind: proxy.proxyBind === true,
     httpKeepAliveTimeoutSec: proxy.httpKeepAliveTimeoutSec,
-    selfLink: proxy.selfLink,
+    selfLink: proxy.selfLink ?? "",
     targetHttpProxyId: proxy.id,
     fingerprint: proxy.fingerprint,
     creationTimestamp: proxy.creationTimestamp,

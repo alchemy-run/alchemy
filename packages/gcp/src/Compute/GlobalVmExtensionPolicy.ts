@@ -76,7 +76,7 @@ export type GlobalVmExtensionPolicy = Resource<
     /** Server-assigned numeric id. */
     policyId: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
     /** RFC3339 update timestamp. */
@@ -272,7 +272,7 @@ const toAttrs = (
     priority: policy.priority,
     instanceSelectors: policy.instanceSelectors ?? [],
     policyId: policy.id,
-    selfLink: policy.selfLink,
+    selfLink: policy.selfLink ?? "",
     creationTimestamp: policy.creationTimestamp,
     updateTimestamp: policy.updateTimestamp,
     scopedResourceStatus: policy.scopedResourceStatus,

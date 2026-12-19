@@ -115,7 +115,7 @@ export type StoragePool = Resource<
     /** Server-reported state (`READY`, `CREATING`, …). */
     state: string | undefined;
     /** Compute Engine self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
   },
@@ -260,7 +260,7 @@ const toAttrs = (pool: compute.StoragePool, project: string): StoragePool["Attri
   capacityProvisioningType: pool.capacityProvisioningType,
   performanceProvisioningType: pool.performanceProvisioningType,
   state: pool.state,
-  selfLink: pool.selfLink,
+  selfLink: pool.selfLink ?? "",
   creationTimestamp: pool.creationTimestamp,
 });
 

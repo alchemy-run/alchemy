@@ -79,7 +79,7 @@ export type InstanceGroup = Resource<
     /** Number of member instances. */
     size: number;
     /** Server-generated resource URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-generated numeric id. */
     id: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -279,7 +279,7 @@ const toAttrs = (group: compute.InstanceGroup, project: string) => {
     subnetwork: group.subnetwork,
     namedPorts: fromApiPorts(group.namedPorts),
     size: group.size ?? 0,
-    selfLink: group.selfLink,
+    selfLink: group.selfLink ?? "",
     id: group.id,
     creationTimestamp: group.creationTimestamp,
   };

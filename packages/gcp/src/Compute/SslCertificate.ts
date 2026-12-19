@@ -93,7 +93,7 @@ export type SslCertificate = Resource<
     /** Google-managed domains, if this is a managed certificate. */
     managedDomains: string[];
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     sslCertificateId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -318,7 +318,7 @@ const toAttrs = (cert: compute.SslCertificate, project: string) => {
     certificate: type === "SELF_MANAGED" ? cert.certificate : undefined,
     subjectAlternativeNames: type === "SELF_MANAGED" ? (cert.subjectAlternativeNames ?? []) : [],
     managedDomains: cert.managed?.domains ?? [],
-    selfLink: cert.selfLink,
+    selfLink: cert.selfLink ?? "",
     sslCertificateId: cert.id,
     creationTimestamp: cert.creationTimestamp,
     kind: cert.kind,

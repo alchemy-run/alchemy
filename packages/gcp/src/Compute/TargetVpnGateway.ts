@@ -70,7 +70,7 @@ export type TargetVpnGateway = Resource<
     /** Server-assigned numeric id. */
     targetVpnGatewayId: string | undefined;
     /** Resource self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Description. */
     description: string | undefined;
     /** `CREATING`, `READY`, `FAILED`, or `DELETING`. */
@@ -227,7 +227,7 @@ const toAttrs = (gateway: compute.TargetVpnGateway, project: string) => ({
   region: lastSegment(gateway.region ?? "").toLowerCase(),
   network: gateway.network,
   targetVpnGatewayId: gateway.id,
-  selfLink: gateway.selfLink,
+  selfLink: gateway.selfLink ?? "",
   description: gateway.description,
   status: gateway.status,
   labels: userLabels(gateway.labels),

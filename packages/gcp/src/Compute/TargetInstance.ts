@@ -88,7 +88,7 @@ export type TargetInstance = Resource<
     /** Attached Cloud Armor security policy URL, if any. */
     securityPolicy: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     targetInstanceId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -296,7 +296,7 @@ const toAttrs = (target: compute.TargetInstance, project: string) => {
     network: target.network,
     natPolicy: target.natPolicy,
     securityPolicy: target.securityPolicy,
-    selfLink: target.selfLink,
+    selfLink: target.selfLink ?? "",
     targetInstanceId: target.id,
     creationTimestamp: target.creationTimestamp,
     kind: target.kind,

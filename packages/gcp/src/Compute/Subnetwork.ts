@@ -153,7 +153,7 @@ export type Subnetwork = Resource<
     /** Server-reported state (`READY` or `DRAINING`). */
     state: string | undefined;
     /** Server-defined resource URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     subnetworkId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -433,7 +433,7 @@ const toAttrs = (subnetwork: compute.Subnetwork, project: string): Subnetwork["A
     ipv6AccessType: subnetwork.ipv6AccessType,
     gatewayAddress: subnetwork.gatewayAddress,
     state: subnetwork.state,
-    selfLink: subnetwork.selfLink,
+    selfLink: subnetwork.selfLink ?? "",
     subnetworkId: subnetwork.id,
     creationTimestamp: subnetwork.creationTimestamp,
     fingerprint: subnetwork.fingerprint,

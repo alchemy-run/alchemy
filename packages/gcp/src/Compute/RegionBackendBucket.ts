@@ -101,7 +101,7 @@ export type RegionBackendBucket = Resource<
     /** Cloud CDN policy, if configured. */
     cdnPolicy: compute.BackendBucketCdnPolicy | undefined;
     /** Server-defined resource URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
     /** Server-assigned numeric id. */
@@ -222,7 +222,7 @@ const toAttrs = (
     customResponseHeaders: bucket.customResponseHeaders ?? [],
     loadBalancingScheme: bucket.loadBalancingScheme,
     cdnPolicy: bucket.cdnPolicy,
-    selfLink: bucket.selfLink,
+    selfLink: bucket.selfLink ?? "",
     creationTimestamp: bucket.creationTimestamp,
     id: bucket.id,
   };

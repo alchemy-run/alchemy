@@ -99,7 +99,7 @@ export type ResourcePolicy = Resource<
     /** Output-only system status (e.g. next instance-schedule run). */
     resourceStatus: compute.ResourcePolicyResourceStatus | undefined;
     /** Compute Engine self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
   },
@@ -335,7 +335,7 @@ const toAttrs = (policy: compute.ResourcePolicy, project: string) => {
     workloadPolicy: policy.workloadPolicy,
     diskConsistencyGroupPolicy: policy.diskConsistencyGroupPolicy,
     resourceStatus: policy.resourceStatus,
-    selfLink: policy.selfLink,
+    selfLink: policy.selfLink ?? "",
     creationTimestamp: policy.creationTimestamp,
   };
 };

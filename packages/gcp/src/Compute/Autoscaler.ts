@@ -190,7 +190,7 @@ export type Autoscaler = Resource<
     /** Recommended MIG size, if the autoscaler has produced one. */
     recommendedSize: number | undefined;
     /** Compute Engine self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
   },
@@ -382,7 +382,7 @@ const toAttrs = (autoscaler: compute.Autoscaler, project: string) => {
     status: autoscaler.status,
     statusDetails: autoscaler.statusDetails ?? [],
     recommendedSize: autoscaler.recommendedSize,
-    selfLink: autoscaler.selfLink,
+    selfLink: autoscaler.selfLink ?? "",
     creationTimestamp: autoscaler.creationTimestamp,
   };
 };

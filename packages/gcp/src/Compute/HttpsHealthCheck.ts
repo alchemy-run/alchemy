@@ -95,7 +95,7 @@ export type HttpsHealthCheckResource = Resource<
     /** Host header, if set. */
     host: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     httpsHealthCheckId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -264,7 +264,7 @@ const toAttrs = (
     port: check.port ?? DEFAULT_PORT,
     requestPath: check.requestPath ?? DEFAULT_REQUEST_PATH,
     host,
-    selfLink: check.selfLink,
+    selfLink: check.selfLink ?? "",
     httpsHealthCheckId: check.id,
     creationTimestamp: check.creationTimestamp,
     kind: check.kind,

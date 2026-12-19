@@ -178,7 +178,7 @@ export type InstanceTemplate = Resource<
     /** Boot-disk source image, if set. */
     sourceImage: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     templateId: string | undefined;
     /** RFC3339 creation timestamp. */
@@ -435,7 +435,7 @@ const toAttrs = (template: compute.InstanceTemplate, project: string) => ({
   networkTags: template.properties?.tags?.items ?? [],
   canIpForward: template.properties?.canIpForward === true,
   sourceImage: bootSourceImage(template),
-  selfLink: template.selfLink,
+  selfLink: template.selfLink ?? "",
   templateId: template.id,
   creationTimestamp: template.creationTimestamp,
 });

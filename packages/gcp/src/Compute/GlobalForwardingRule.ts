@@ -143,7 +143,7 @@ export type GlobalForwardingRule = Resource<
     /** Server-assigned numeric id. */
     forwardingRuleId: string | undefined;
     /** Compute self-link. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Assigned IP address number. */
     ipAddress: string | undefined;
     /** IP protocol. */
@@ -371,7 +371,7 @@ const toAttrs = (rule: compute.ForwardingRule, project: string) => ({
   forwardingRuleName: rule.name ?? "",
   project,
   forwardingRuleId: rule.id,
-  selfLink: rule.selfLink,
+  selfLink: rule.selfLink ?? "",
   ipAddress: rule.IPAddress,
   ipProtocol: rule.IPProtocol,
   ipVersion: rule.ipVersion,

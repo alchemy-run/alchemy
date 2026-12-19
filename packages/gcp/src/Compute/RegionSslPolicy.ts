@@ -90,7 +90,7 @@ export type RegionSslPolicy = Resource<
     /** Post-quantum key exchange mode, if set. */
     postQuantumKeyExchange: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-assigned numeric id. */
     sslPolicyId: string | undefined;
     /** Optimistic-locking fingerprint. */
@@ -307,7 +307,7 @@ const toAttrs = (policy: compute.SslPolicy, project: string): RegionSslPolicy["A
     customFeatures: featuresOf(policy.customFeatures),
     enabledFeatures: featuresOf(policy.enabledFeatures),
     postQuantumKeyExchange: policy.postQuantumKeyExchange,
-    selfLink: policy.selfLink,
+    selfLink: policy.selfLink ?? "",
     sslPolicyId: policy.id,
     fingerprint: policy.fingerprint,
     creationTimestamp: policy.creationTimestamp,

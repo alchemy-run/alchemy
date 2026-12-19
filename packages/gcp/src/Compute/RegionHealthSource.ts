@@ -83,7 +83,7 @@ export type RegionHealthSource = Resource<
     /** Optimistic-locking fingerprint. */
     fingerprint: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-defined URL including the numeric id. */
     selfLinkWithId: string | undefined;
     /** Server-assigned numeric id. */
@@ -212,7 +212,7 @@ const toAttrs = (
     sources: source.sources ?? [],
     healthAggregationPolicy: source.healthAggregationPolicy,
     fingerprint: source.fingerprint,
-    selfLink: source.selfLink,
+    selfLink: source.selfLink ?? "",
     selfLinkWithId: source.selfLinkWithId,
     sourceId: source.id,
     creationTimestamp: source.creationTimestamp,

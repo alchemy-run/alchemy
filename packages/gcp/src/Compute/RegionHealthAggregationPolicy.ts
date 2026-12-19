@@ -89,7 +89,7 @@ export type RegionHealthAggregationPolicy = Resource<
     /** Optimistic-locking fingerprint. */
     fingerprint: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** Server-defined URL including the numeric id. */
     selfLinkWithId: string | undefined;
     /** Server-assigned numeric id. */
@@ -198,7 +198,7 @@ const toAttrs = (
     minHealthyThreshold: policy.minHealthyThreshold ?? DEFAULT_MIN_HEALTHY,
     healthyPercentThreshold: policy.healthyPercentThreshold ?? DEFAULT_HEALTHY_PERCENT,
     fingerprint: policy.fingerprint,
-    selfLink: policy.selfLink,
+    selfLink: policy.selfLink ?? "",
     selfLinkWithId: policy.selfLinkWithId,
     policyId: policy.id,
     creationTimestamp: policy.creationTimestamp,

@@ -75,7 +75,7 @@ export type InstanceGroupManagerResizeRequest = Resource<
     /** Server-assigned numeric id. */
     resizeRequestId: string | undefined;
     /** Server-defined URL. */
-    selfLink: string | undefined;
+    selfLink: string;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
   },
@@ -251,7 +251,7 @@ const toAttrs = (
     requestedRunDuration: request.requestedRunDuration,
     state: request.state,
     resizeRequestId: request.id,
-    selfLink: request.selfLink,
+    selfLink: request.selfLink ?? "",
     creationTimestamp: request.creationTimestamp,
   };
 };
