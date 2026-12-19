@@ -14,7 +14,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource, ResourceBinding } from "alchemy/Resource";
 import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import type { ServerHost } from "alchemy/Runtime/ServerHost";
-import { packEnvValueKeepRedacted } from "alchemy/RuntimeContext";
+import { splitEnvStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
@@ -952,22 +952,21 @@ const envSecretName = (key: string) =>
     .replace(/^-+|-+$/g, "")}`.slice(0, 253);
 
 /**
- * Env vars for `env`: strings as they are, other values packed as the
- * runtime unpacks them, and `Redacted` values (packed) through a secret.
+ * Env vars for `env`, as the strings the process reads; a `Redacted` value
+ * goes through a secret.
  */
 const toEnvVars = (env: Record<string, unknown>) => {
+  const { plain, secrets: secretValues } = splitEnvStrings(env);
   const vars: app.EnvironmentVar[] = [];
   const secrets: ContainerAppsSecret[] = [];
-  for (const key of Object.keys(env).sort()) {
-    const value = env[key];
-    if (value === undefined) continue;
-    const packed = typeof value === "string" ? value : packEnvValueKeepRedacted(value);
-    if (Redacted.isRedacted(packed)) {
+  for (const key of Object.keys({ ...plain, ...secretValues }).sort()) {
+    const secret = secretValues[key];
+    if (secret !== undefined) {
       const name = envSecretName(key);
-      secrets.push({ name, value: packed });
+      secrets.push({ name, value: secret });
       vars.push({ name: key, secretRef: name });
     } else {
-      vars.push({ name: key, value: packed });
+      vars.push({ name: key, value: plain[key] });
     }
   }
   return { vars, secrets };
