@@ -46,6 +46,8 @@ interface RoutedRequest<Path extends string> {
 /** How a provider binding's client fails: its own tagged error, by its shape. */
 export interface BindingFailure {
   readonly _tag: string;
+  /** `configuration` and `request` are the caller's to fix: sending again cannot help. */
+  readonly reason: string;
   readonly message: string;
 }
 

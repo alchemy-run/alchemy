@@ -19,7 +19,7 @@ import {
   type IdentityEgress,
   type KeyedEgress,
 } from "./Egress.ts";
-import { checkBackend, credentialName, outbound, routed } from "./internal/endpoints.ts";
+import { checkBackend, credentialName, outbound, routed, unsent } from "./internal/endpoints.ts";
 import { contextWindow } from "./Models.ts";
 import { failure } from "./Runtime.ts";
 
@@ -136,8 +136,13 @@ const identified =
     }
     // `RuntimeContext` marks the client as a host's. It reads its services
     // from the layer it was built in, and none from here.
-    return webResponse(
-      await Effect.runPromise(Effect.provide(call, RuntimeContext.phantom), { signal }),
+    return Effect.runPromise(
+      call.pipe(
+        Effect.map(webResponse),
+        Effect.catch((failure) => Effect.succeed(unsent(failure))),
+        Effect.provide(RuntimeContext.phantom),
+      ),
+      { signal },
     );
   };
 

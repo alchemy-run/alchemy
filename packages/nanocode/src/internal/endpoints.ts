@@ -219,6 +219,19 @@ export async function routed<B extends keyof Operations>(
   };
 }
 
+/**
+ * The answer to a model request its binding did not send. A request that can
+ * never be sent (a missing name, a body the backend cannot take) is the
+ * caller's error, so the SDK does not send it again.
+ */
+export const unsent = (failure: { readonly reason: string; readonly message: string }) => {
+  const final = failure.reason === "configuration" || failure.reason === "request";
+  return Response.json(
+    { error: { type: final ? "invalid_request_error" : "api_error", message: failure.message } },
+    { status: final ? 400 : 502 },
+  );
+};
+
 /** The backend a deployed Agent was declared with. A name it needs and lacks is an error, never a fallback. */
 export function declaredBackend(
   declared: { type: Backend["type"]; region?: string },

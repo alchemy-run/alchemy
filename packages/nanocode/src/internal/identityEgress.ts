@@ -4,7 +4,7 @@ import type { HttpClientResponse } from "effect/http/HttpClientResponse";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import type { BindingFailure } from "../Egress.ts";
-import { httpsOnly, type Operations, routed } from "./endpoints.ts";
+import { httpsOnly, type Operations, routed, unsent } from "./endpoints.ts";
 
 const refused = (status: number, message: string) =>
   HttpServerResponse.jsonUnsafe({ error: { type: "api_error", message } }, { status });
@@ -54,6 +54,6 @@ export const serveEgress = <B extends keyof Operations>(
         } = response.headers;
         return HttpServerResponse.stream(response.stream, { status: response.status, headers });
       }),
-      Effect.catch((error) => Effect.succeed(refused(502, error.message))),
+      Effect.catch((error) => Effect.succeed(HttpServerResponse.fromWeb(unsent(error)))),
     );
   });

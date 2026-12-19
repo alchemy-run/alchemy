@@ -2,7 +2,7 @@ import { describe, expect, test } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
 // The embedded dispatcher and the Agent's Worker both send what `outbound`
 // answers, so its cases cover both. The Worker's own entry needs workerd.
-import { declaredBackend, outbound } from "../../../nanocode/src/internal/endpoints.ts";
+import { declaredBackend, outbound, routed } from "../../../nanocode/src/internal/endpoints.ts";
 
 const messages = (model: string, beta?: string) => ({
   url: new URL("https://api.anthropic.com/v1/messages"),
@@ -110,6 +110,45 @@ describe("a model request as its backend takes it", { tags: ["unit", "provider:n
       );
       expect(current?.headers.get("anthropic-beta")).toBe(beta);
       expect((yield* json(current?.body)).messages).toHaveLength(2);
+    }),
+  );
+
+  test.effect("a binding takes the same request with its operation and without a credential", () =>
+    Effect.gen(function* () {
+      const beta = "tools-2024, mid-conversation-system-2026-04-07";
+      const out = yield* Effect.promise(() =>
+        routed("claude", "bedrock", {
+          ...messages("claude-3-5-sonnet", beta),
+          url: new URL("https://api.anthropic.com/v1/messages/count_tokens"),
+        }),
+      );
+      expect(out?.path).toBe("messages/count_tokens");
+      // The credential and the stale length are gone; the folding `outbound` does ran here too.
+      expect(out?.headers).toEqual({ "anthropic-beta": "tools-2024" });
+      expect((yield* json(out?.body)).messages).toEqual([{ role: "user", content: "hi" }]);
+
+      const responses = {
+        url: new URL("https://api.openai.com/v1/responses/compact"),
+        headers: new Headers({ "api-key": "caller" }),
+        body: JSON.stringify({ model: "gpt-6.1-sol" }),
+      };
+      const compact = yield* Effect.promise(() => routed("codex", "azure", responses));
+      expect(compact?.path).toBe("responses/compact");
+      expect(compact?.headers).toEqual({});
+      // Azure's binding names the deployment: the body leaves here as the SDK wrote it.
+      expect(yield* json(compact?.body)).toEqual({ model: "gpt-6.1-sol" });
+
+      // Another wire, another host or no body is not this backend's request.
+      for (const refused of [
+        routed("claude", "azure", responses),
+        routed("codex", "bedrock", responses),
+        routed("codex", "azure", {
+          ...responses,
+          url: new URL("https://example.com/v1/responses"),
+        }),
+        routed("codex", "azure", { ...responses, body: undefined }),
+      ])
+        expect(yield* Effect.promise(() => refused)).toBeUndefined();
     }),
   );
 
