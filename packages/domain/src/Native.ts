@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 /**
  * Checks a model with the native engine in `crates/symbolic`.
@@ -12,6 +11,7 @@ import { fileURLToPath } from "node:url";
  * engine reads the code from the model's file itself, runs it, and gives one
  * report back. Nothing passes between the two while it runs.
  */
+import * as Engine from "@alchemy.run/symbolic/Engine";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -837,35 +837,6 @@ const answersOf = (shape: unknown, scope: Required<Scope>): ReadonlyArray<Sample
   return made;
 };
 
-/** Where `@alchemy.run/symbolic` is installed: the engine and a solver come with it. */
-const packaged = (): string | undefined => {
-  try {
-    return dirname(createRequire(import.meta.url).resolve("@alchemy.run/symbolic/package.json"));
-  } catch {
-    return undefined;
-  }
-};
-
-/**
- * Where the package of this platform's engine is installed, with the solver
- * built into it: `@alchemy.run/symbolic` lists one for each platform,
- * and a package manager installs the one that fits. It is found from where
- * `@alchemy.run/symbolic` is, which is what depends on it. `undefined`
- * where none is: optional dependencies were left out, or `node_modules` was
- * copied from another machine.
- */
-const platformed = (home: string): string | undefined => {
-  try {
-    return dirname(
-      createRequire(join(home, "package.json")).resolve(
-        `@alchemy.run/symbolic-${process.platform}-${process.arch}/package.json`,
-      ),
-    );
-  } catch {
-    return undefined;
-  }
-};
-
 /** A setting read from the environment, through whatever provides configuration: none where it is not set. */
 const setting = (name: string): Effect.Effect<string | undefined> =>
   Config.String(name).pipe(
@@ -876,27 +847,9 @@ const setting = (name: string): Effect.Effect<string | undefined> =>
 
 /**
  * The engine's program: the one named, which `check` reads from
- * `SYMBOLIC_BINARY`, then the one built in this repository, then the one
- * this platform's package holds, with the solver in it, then the one
- * `@alchemy.run/symbolic` carries for this platform. `undefined` where
- * there is none.
+ * `SYMBOLIC_BINARY`, then the one `@alchemy.run/symbolic` finds.
  */
-export const binary = (named?: string): string | undefined => {
-  if (named !== undefined && named !== "") return named;
-  const program = process.platform === "win32" ? "symbolic.exe" : "symbolic";
-  const local = fileURLToPath(
-    new URL(`../../../crates/target/release/${program}`, import.meta.url),
-  );
-  if (existsSync(local)) return local;
-  const home = packaged();
-  if (home === undefined) return undefined;
-  // The one with the solver in it, where the package of this platform is installed.
-  const whole = platformed(home);
-  const fitted = whole === undefined ? undefined : join(whole, "bin", program);
-  if (fitted !== undefined && existsSync(fitted)) return fitted;
-  const shipped = join(home, "bin", `${process.platform}-${process.arch}`, program);
-  return existsSync(shipped) ? shipped : undefined;
-};
+export const binary = Engine.binary;
 
 /**
  * Where the solver's answers are kept from one run to the next: see
@@ -917,7 +870,7 @@ const cacheOf = (given: string | false | undefined, named?: string): string | un
  * chooses: one built into it comes first, then `z3` on the path, then this.
  */
 export const fallback = (): { readonly fallback?: Array<string> } => {
-  const home = packaged();
+  const home: string | undefined = Engine.home();
   if (home === undefined) return {};
   return {
     fallback: [

@@ -33,6 +33,7 @@ import type { Credentials } from "../Credentials.ts";
 import { buildAndPushEcrImage } from "../ECR/Image.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
+import { syncRoleBindingPolicy } from "../internal/RoleBindingPolicy.ts";
 import { managedPolicyArn } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import { readAppRunnerTags, syncAppRunnerTags, toWireTags } from "./internal.ts";
@@ -988,27 +989,14 @@ export const ServiceProvider = () =>
           .reduce((acc, value) => ({ ...acc, ...value }), {});
 
         const policyStatements = activeBindings.flatMap(
-          (binding) =>
-            binding?.data?.policyStatements?.map((statement) => ({
-              ...statement,
-              Sid: statement.Sid?.replace(/[^A-Za-z0-9]+/gi, ""),
-            })) ?? [],
+          (binding) => binding?.data?.policyStatements ?? [],
         );
 
-        if (policyStatements.length > 0) {
-          yield* iam.putRolePolicy({
-            RoleName: roleName,
-            PolicyName: policyName,
-            PolicyDocument: JSON.stringify({
-              Version: "2012-10-17",
-              Statement: policyStatements,
-            }),
-          });
-        } else {
-          yield* iam
-            .deleteRolePolicy({ RoleName: roleName, PolicyName: policyName })
-            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
-        }
+        yield* syncRoleBindingPolicy({
+          roleName,
+          policyName: policyName,
+          statements: policyStatements,
+        });
 
         return env;
       });

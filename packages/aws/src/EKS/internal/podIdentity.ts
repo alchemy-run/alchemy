@@ -13,6 +13,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { PolicyStatement } from "../../IAM/Policy.ts";
+import { syncRoleBindingPolicy } from "../../internal/RoleBindingPolicy.ts";
 
 export class EKSPodIdentityUnexpectedResponse extends Data.TaggedError(
   "EKSPodIdentityUnexpectedResponse",
@@ -105,27 +106,14 @@ export const attachPolicyStatements = Effect.fn(function* ({
   );
 
   const policyStatements = activeBindings.flatMap(
-    (binding) =>
-      binding?.data?.policyStatements?.map((statement) => ({
-        ...statement,
-        Sid: statement.Sid?.replace(/[^A-Za-z0-9]+/gi, ""),
-      })) ?? [],
+    (binding) => binding?.data?.policyStatements ?? [],
   );
 
-  if (policyStatements.length > 0) {
-    yield* iam.putRolePolicy({
-      RoleName: roleName,
-      PolicyName: policyName,
-      PolicyDocument: JSON.stringify({
-        Version: "2012-10-17",
-        Statement: policyStatements,
-      }),
-    });
-  } else {
-    yield* iam
-      .deleteRolePolicy({ RoleName: roleName, PolicyName: policyName })
-      .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
-  }
+  yield* syncRoleBindingPolicy({
+    roleName,
+    policyName: policyName,
+    statements: policyStatements,
+  });
 });
 
 /** Observe an existing pod identity association for (cluster, ns, sa). */

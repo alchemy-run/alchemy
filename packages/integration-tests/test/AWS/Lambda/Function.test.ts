@@ -1041,6 +1041,264 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 240_000 },
 );
 
+/** A function whose bindings grant `grants`, one binding each. */
+const functionGranting = (
+  id: string,
+  grants: ReadonlyArray<AWS.IAM.PolicyStatement>,
+  marker = "one",
+) =>
+  Effect.gen(function* () {
+    const fn = yield* AWS.Lambda.Function(id, {
+      main: timeoutHandlerPath,
+      handler: "handler",
+      isExternal: true,
+      functionUrl: false,
+      // A changed marker makes the function reconcile again.
+      env: { MARKER: marker },
+    });
+    for (const [i, statement] of grants.entries()) {
+      yield* fn.bind(`Grant${i}`, { policyStatements: [statement] });
+    }
+    return fn;
+  });
+
+/** The execution role's binding policy: its only inline policy besides the guard and `others`. */
+const readBindingPolicy = (roleName: string, others: ReadonlyArray<string> = []) =>
+  Effect.gen(function* () {
+    const { PolicyNames } = yield* iam.listRolePolicies({ RoleName: roleName });
+    const [PolicyName, ...rest] = PolicyNames.filter(
+      (name) => name !== "AlchemyDenyLogGroupCreate" && !others.includes(name),
+    );
+    expect(rest).toEqual([]);
+    const policy = yield* iam.getRolePolicy({ RoleName: roleName, PolicyName: PolicyName! });
+    const document = decodeURIComponent(policy.PolicyDocument);
+    return {
+      name: PolicyName!,
+      document,
+      statements: (JSON.parse(document) as AWS.IAM.PolicyDocument).Statement,
+    };
+  });
+
+// #3472: a role's inline policies share 10,240 bytes, and one statement per
+// binding used to overflow it (`LimitExceededException` from `putRolePolicy`).
+// Past the quota, statements are compacted only as far as it takes.
+test.provider(
+  "binding grants past the role policy quota are compacted, and ones that can't fit fail first",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const queue = (i: number) => `arn:aws:sqs:us-west-2:123456789012:${stack.stage}-quota-${i}`;
+
+      // ~15 KB as written; merged, one statement grants both actions on every queue.
+      const fn = yield* stack.deploy(
+        functionGranting(
+          "QuotaFn",
+          Array.from({ length: 80 }, (_, i) => ({
+            Sid: `Queue${i}`,
+            Effect: "Allow" as const,
+            Action: ["sqs:SendMessage", "sqs:GetQueueAttributes"],
+            Resource: [queue(i)],
+          })),
+        ),
+      );
+      const merged = yield* readBindingPolicy(fn.roleName);
+      expect(merged.statements).toHaveLength(1);
+      expect(merged.statements[0]!.Action).toEqual(["sqs:GetQueueAttributes", "sqs:SendMessage"]);
+      expect(merged.statements[0]!.Resource).toEqual(
+        Array.from({ length: 80 }, (_, i) => queue(i)).sort(),
+      );
+
+      // 150 queues are too many even merged. One binding grants the same
+      // action on their common prefix, so the single queues add nothing: only
+      // the wildcard, which a binding asked for, is left. Before writing
+      // that, the deploy has IAM Access Analyzer confirm the wildcard allows
+      // everything the removed grants did.
+      yield* stack.deploy(
+        functionGranting("QuotaFn", [
+          ...Array.from({ length: 150 }, (_, i) => ({
+            Effect: "Allow" as const,
+            Action: ["sqs:SendMessage"],
+            Resource: [queue(i)],
+          })),
+          { Effect: "Allow", Action: ["sqs:SendMessage"], Resource: [queue(0).replace(/0$/, "*")] },
+          // Not covered by the wildcard: another action, and another prefix.
+          { Effect: "Allow", Action: ["sqs:ReceiveMessage"], Resource: [queue(1)] },
+          { Effect: "Allow", Action: ["sqs:SendMessage"], Resource: [`${queue(2)}:other`] },
+        ]),
+      );
+      const pruned = yield* readBindingPolicy(fn.roleName);
+      expect(
+        pruned.statements
+          .map((statement) => [[statement.Action].flat(), [statement.Resource].flat().sort()])
+          .sort(),
+      ).toEqual(
+        [
+          [["sqs:ReceiveMessage"], [queue(1)]],
+          [["sqs:SendMessage"], [`${queue(2)}:other`, queue(0).replace(/0$/, "*")].sort()],
+        ].sort(),
+      );
+
+      // A condition per grant leaves nothing to merge or prune: the deploy
+      // fails before any IAM write, and the role's policy is untouched.
+      const error = yield* stack
+        .deploy(
+          functionGranting(
+            "QuotaFn",
+            Array.from({ length: 80 }, (_, i) => ({
+              Effect: "Allow" as const,
+              Action: ["sqs:SendMessage"],
+              Resource: [queue(i)],
+              Condition: { StringEquals: { "aws:ResourceTag/index": String(i) } },
+            })),
+          ),
+        )
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "RolePolicyTooLarge",
+        roleName: fn.roleName,
+        limitBytes: 10_240,
+      });
+      const tooLarge = error as AWS.IAM.RolePolicyTooLarge;
+      expect(tooLarge.sizeBytes).toBeGreaterThan(10_240);
+      expect(tooLarge.unverified).toBeUndefined();
+      expect(tooLarge.message).toContain(`${tooLarge.sizeBytes} bytes`);
+      expect((yield* readBindingPolicy(fn.roleName)).document).toBe(pruned.document);
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(fn.functionName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 300_000 },
+);
+
+test.provider(
+  "binding grants that fit are written as given, and an unchanged policy isn't written again",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const grants: AWS.IAM.PolicyStatement[] = [
+        { Sid: "Write-Orders", Effect: "Allow", Action: ["sqs:SendMessage"], Resource: ["*"] },
+        // Covered by the statement above, and mergeable with it: left alone,
+        // because the policy fits.
+        {
+          Effect: "Allow",
+          Action: ["sqs:SendMessage"],
+          Resource: ["arn:aws:sqs:us-west-2:123456789012:orders"],
+        },
+        // Two bindings with one Sid, which IAM rejects in a single policy
+        // (`MalformedPolicyDocumentException`): the label is dropped.
+        { Sid: "Shared", Effect: "Allow", Action: ["sqs:GetQueueUrl"], Resource: ["*"] },
+        { Sid: "Shared", Effect: "Allow", Action: ["sqs:ListQueues"], Resource: ["*"] },
+      ];
+      const fn = yield* stack.deploy(functionGranting("AsWrittenFn", grants));
+      const written = yield* readBindingPolicy(fn.roleName);
+      expect(written.statements).toEqual([
+        { ...grants[0], Sid: "WriteOrders" },
+        grants[1],
+        { Effect: "Allow", Action: ["sqs:GetQueueUrl"], Resource: ["*"] },
+        { Effect: "Allow", Action: ["sqs:ListQueues"], Resource: ["*"] },
+      ]);
+
+      // The same document, laid out differently: if the next deploy wrote the
+      // policy again, this layout would be gone.
+      const relaid = JSON.stringify(JSON.parse(written.document), null, 3);
+      yield* iam.putRolePolicy({
+        RoleName: fn.roleName,
+        PolicyName: written.name,
+        PolicyDocument: relaid,
+      });
+      yield* stack.deploy(functionGranting("AsWrittenFn", grants, "two"));
+      const config = yield* Lambda.getFunctionConfiguration({ FunctionName: fn.functionName });
+      expect(config.Environment?.Variables?.MARKER?.pipe(Redacted.value)).toBe("two");
+      expect((yield* readBindingPolicy(fn.roleName)).document).toBe(relaid);
+
+      // A changed grant is written.
+      yield* stack.deploy(functionGranting("AsWrittenFn", grants.slice(0, 2), "two"));
+      expect((yield* readBindingPolicy(fn.roleName)).statements).toEqual([
+        { ...grants[0], Sid: "WriteOrders" },
+        grants[1],
+      ]);
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(fn.functionName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 300_000 },
+);
+
+// An inline policy Alchemy didn't write shares the role's quota. The binding
+// policy fits Alchemy's own count but IAM rejects it, so it is compacted
+// further; when nothing fits, the deploy fails with the same typed error.
+test.provider(
+  "binding grants are compacted further when another inline policy uses the role's quota",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const queue = (i: number) => `arn:aws:sqs:us-west-2:123456789012:${stack.stage}-shared-${i}`;
+      const fn = yield* stack.deploy(functionGranting("SharedQuotaFn", []));
+
+      // ~7 KB of someone else's policy on the function's role.
+      const foreign = JSON.stringify({
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Effect: "Allow",
+            Action: ["s3:GetObject"],
+            Resource: Array.from({ length: 140 }, (_, i) => `arn:aws:s3:::foreign-bucket-${i}/*`),
+          },
+        ],
+      });
+      expect(foreign.length).toBeGreaterThan(5_000);
+      yield* iam.putRolePolicy({
+        RoleName: fn.roleName,
+        PolicyName: "Foreign",
+        PolicyDocument: foreign,
+      });
+
+      // ~6 KB as written: within 10,240 beside the guard, but not beside the
+      // foreign policy. Merged it is ~3 KB, which fits.
+      const grants = Array.from({ length: 40 }, (_, i) => ({
+        Sid: `Queue${i}`,
+        Effect: "Allow" as const,
+        Action: ["sqs:SendMessage"],
+        Resource: [queue(i)],
+      }));
+      yield* stack.deploy(functionGranting("SharedQuotaFn", grants, "two"));
+      const compacted = yield* readBindingPolicy(fn.roleName, ["Foreign"]);
+      expect(compacted.statements).toHaveLength(1);
+      expect(compacted.statements[0]!.Resource).toEqual(
+        grants.map((each) => each.Resource[0]).sort(),
+      );
+      expect(
+        decodeURIComponent(
+          (yield* iam.getRolePolicy({ RoleName: fn.roleName, PolicyName: "Foreign" }))
+            .PolicyDocument,
+        ),
+      ).toBe(foreign);
+
+      // Nothing to merge: no form fits beside the foreign policy. IAM's
+      // rejection surfaces as the typed error, and the policy stays as it was.
+      const error = yield* stack
+        .deploy(
+          functionGranting(
+            "SharedQuotaFn",
+            grants.map((each, i) => ({
+              ...each,
+              Condition: { StringEquals: { "aws:ResourceTag/index": String(i) } },
+            })),
+            "three",
+          ),
+        )
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "RolePolicyTooLarge", roleName: fn.roleName });
+      expect((yield* readBindingPolicy(fn.roleName, ["Foreign"])).document).toBe(
+        compacted.document,
+      );
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(fn.functionName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 300_000 },
+);
+
 // Canonical `list()` test (AWS account/region-scoped collection): deploy a
 // real function, resolve the provider from context via the typed
 // `Provider.findProvider`, call `list()`, and assert the deployed function

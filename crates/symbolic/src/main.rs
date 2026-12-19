@@ -5,6 +5,7 @@
 
 mod engine;
 mod eval;
+mod iam;
 mod ir;
 #[cfg(feature = "linked")]
 mod linked;
@@ -32,6 +33,13 @@ fn main() {
     let mut input = String::new();
     if let Err(error) = std::io::stdin().read_to_string(&mut input) {
         fail(&format!("the request could not be read: {error}"));
+    }
+    // Two IAM policies to compare, in place of a model: see `iam`.
+    if let Ok(serde_json::Value::Object(asked)) = serde_json::from_str::<serde_json::Value>(&input)
+        && let Some(policies) = asked.get("iam")
+    {
+        println!("{}", serde_json::json!({ "iam": iam::report(policies) }));
+        return;
     }
     let request: model::Request = match serde_json::from_str(&input) {
         Ok(request) => request,
