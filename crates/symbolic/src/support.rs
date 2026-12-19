@@ -300,6 +300,7 @@ pub const ROWS: &[Row] = &[
     runs("library", "DateTime.formatIsoDate", ""),
     runs("library", "DateTime.formatIsoDateUtc", ""),
     runs("library", "DateTime.toEpochMillis", ""),
+    runs("library", "DateTime.makeUnsafe", ""),
     runs("library", "Domain.Relation", ""),
     runs("library", "Domain.Vault", ""),
     runs("library", "Domain.*", "what declares a part of the model"),

@@ -880,6 +880,11 @@ impl Program {
                         _ => unread(line, "the day of something that is no time"),
                     },
                     ("DateTime", "toEpochMillis") => Ok(first(&mut args)),
+                    // A time made of the milliseconds it is at is those milliseconds.
+                    ("DateTime", "makeUnsafe") => match first(&mut args) {
+                        millis @ Value::Num(_) => Ok(millis),
+                        _ => unread(line, "a time made of something that is no number of milliseconds"),
+                    },
                     ("Effect", "fail") => Ok(lib(Lib::Effect(Effect::Fail(first(&mut args))))),
                     ("Effect", "map") => Ok(lib(Lib::Op(Op::Map(first(&mut args))))),
                     ("Effect", "flatMap" | "andThen") => Ok(lib(Lib::Op(Op::FlatMap(first(&mut args))))),
