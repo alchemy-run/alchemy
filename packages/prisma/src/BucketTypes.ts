@@ -111,7 +111,9 @@ export interface PutOptions {
    */
   contentType?: string;
   /**
-   * Byte length of the body. Required by some stores for streaming bodies.
+   * Byte length of the body. Optional: Prisma Object Store needs a
+   * `Content-Length` on every upload, so a stream body is read into memory
+   * and sent with its length.
    */
   contentLength?: number;
   /**

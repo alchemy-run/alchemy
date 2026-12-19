@@ -16,6 +16,7 @@ import type {
 import {
   makeBucketAccess,
   objectFrom,
+  sizedBody,
   toBucketError,
   type BucketAccess,
 } from "./internal/BucketClient.ts";
@@ -107,13 +108,13 @@ export const WriteBucket = Binding.Service<WriteBucket>("Prisma.WriteBucket");
  */
 export const writeBucketOperations = (access: BucketAccess): WriteBucketClient => ({
   put: (key: string, value: BucketBody, options?: PutOptions) =>
-    access.bucketName.pipe(
-      Effect.flatMap((Bucket) =>
+    Effect.all([access.bucketName, sizedBody(value)]).pipe(
+      Effect.flatMap(([Bucket, Body]) =>
         access.authorize(
           S3.putObject({
             Bucket,
             Key: key,
-            Body: value,
+            Body,
             ContentType: options?.contentType,
             ContentLength: options?.contentLength,
             CacheControl: options?.cacheControl,

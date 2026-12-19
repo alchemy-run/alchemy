@@ -18,6 +18,7 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import {
   BucketError,
+  type BucketBody,
   type BucketCredentials,
   type BucketObject,
   type BucketObjectBody,
@@ -175,6 +176,22 @@ const concatBytes = (chunks: readonly Uint8Array[]): Uint8Array => {
     offset += chunk.byteLength;
   }
   return result;
+};
+
+/**
+ * Prisma Object Store rejects an upload without `Content-Length`, and `fetch`
+ * sends a stream chunked even when the length is known, so stream bodies are
+ * read into memory before the upload. Every other body is sent as is.
+ */
+export const sizedBody = (value: BucketBody): Effect.Effect<BucketBody, unknown> => {
+  const stream: Stream.Stream<Uint8Array, unknown> | undefined = Stream.isStream(value)
+    ? value
+    : typeof value === "object" && "getReader" in value
+      ? Stream.fromReadableStream({ evaluate: () => value, onError: (error) => error })
+      : undefined;
+  return stream === undefined
+    ? Effect.succeed(value)
+    : Stream.runCollect(stream).pipe(Effect.map(concatBytes));
 };
 
 /**
