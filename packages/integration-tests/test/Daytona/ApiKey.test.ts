@@ -1,49 +1,54 @@
 import * as Daytona from "@alchemy.run/daytona";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as apiKeys from "@distilled.cloud/daytona/api_keys";
+import * as apiKeys from "@distilled.cloud/daytona/v2/api_keys";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 
 const { test } = Test.make({ providers: Daytona.providers() });
 
-const exists = (name: string) =>
-  apiKeys.getApiKey({ name }).pipe(
-    Effect.as(true),
-    Effect.catchTag("ApiKeyNotFound", () => Effect.succeed(false)),
+const findKey = (projectId: string, keyId: string) =>
+  Daytona.withControlPlaneAuth("Daytona.ApiKey.test")(
+    apiKeys.listProjectApiKeys.items({ project_id: projectId }).pipe(
+      Stream.filter((k) => k.id === keyId && !k.revoked_at),
+      Stream.runHead,
+      Effect.map((opt) => (opt._tag === "Some" ? opt.value : undefined)),
+    ),
   );
 
+// Control-plane resources need a user session; a project API key can't manage
+// them (the provider fails with UserSessionRequired). Sign the profile in with
+// `alchemy profile edit --profile testing --add Daytona`.
 test.provider(
-  "create an API key, replace it when permissions change, delete it",
+  "mint a scoped ApiKey with syncToV0: false, preserve on redeploy, revoke on destroy",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
 
       const created = yield* stack.deploy(
-        Daytona.ApiKey("Key", { permissions: ["write:sandboxes", "delete:sandboxes"] }),
+        Daytona.ApiKey("ScopedKey", {
+          permissions: ["read:sandboxes"],
+          syncToV0: false,
+        }),
       );
-      expect(Redacted.value(created.value)).not.toEqual("");
-      expect([...created.permissions].sort()).toEqual(["delete:sandboxes", "write:sandboxes"]);
-      expect(created.organizationId).not.toEqual("");
-      const observed = yield* apiKeys.getApiKey({ name: created.name });
-      expect([...observed.permissions].sort()).toEqual(["delete:sandboxes", "write:sandboxes"]);
+      expect(created.syncToV0).toBe(false);
+      expect(Redacted.value(created.token).length).toBeGreaterThan(0);
 
-      // Unchanged props keep the same key and value.
+      const observed = yield* findKey(created.projectId, created.keyId);
+      expect(observed?.id).toBe(created.keyId);
+      expect(observed?.sync_to_v0).toBe(false);
+
       const again = yield* stack.deploy(
-        Daytona.ApiKey("Key", { permissions: ["delete:sandboxes", "write:sandboxes"] }),
+        Daytona.ApiKey("ScopedKey", {
+          permissions: ["read:sandboxes"],
+          syncToV0: false,
+        }),
       );
-      expect(Redacted.value(again.value)).toEqual(Redacted.value(created.value));
-
-      // Keys can't be edited: new permissions mint a new key.
-      const replaced = yield* stack.deploy(
-        Daytona.ApiKey("Key", { permissions: ["read:volumes"] }),
-      );
-      expect(Redacted.value(replaced.value)).not.toEqual(Redacted.value(created.value));
-      expect(replaced.permissions).toEqual(["read:volumes"]);
+      expect(again.keyId).toBe(created.keyId);
 
       yield* stack.destroy();
-      expect(yield* exists(replaced.name)).toBe(false);
-      expect(yield* exists(created.name)).toBe(false);
+      expect(yield* findKey(created.projectId, created.keyId)).toBeUndefined();
     }),
   { tags: ["provider:daytona", "live"], timeout: 120_000 },
 );

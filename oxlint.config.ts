@@ -217,6 +217,7 @@ export default defineConfig({
       files: [
         "packages/*/src/Bootstrap.ts",
         "packages/*/src/Bootstrap/**",
+        "packages/daytona/src/Bootstrap.ts",
         "packages/alchemy/src/Apply.ts",
         "packages/alchemy/src/Local/RpcSerialization.ts",
         "packages/alchemy/src/Local/RpcServer.ts",
