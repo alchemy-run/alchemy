@@ -294,7 +294,7 @@ test.provider(
         observed.ServerSideEncryptionConfiguration!.Rules[0]!.ApplyServerSideEncryptionByDefault!
           .KMSMasterKeyID;
       expect(Redacted.isRedacted(decoded)).toBe(true);
-      expect(Redacted.isRedacted(decoded) ? Redacted.value(decoded) : decoded).toBe(first.keyArn);
+      expect(decoded?.pipe(Redacted.value)).toBe(first.keyArn);
       const probeWrite = S3.putBucketEncryption({
         Bucket: bucket.bucketName,
         ServerSideEncryptionConfiguration: observed.ServerSideEncryptionConfiguration!,
@@ -349,7 +349,7 @@ test.provider(
       const changed = (yield* S3.getBucketEncryption({ Bucket: bucket.bucketName }))
         .ServerSideEncryptionConfiguration!.Rules[0]!.ApplyServerSideEncryptionByDefault!
         .KMSMasterKeyID;
-      expect(Redacted.isRedacted(changed) ? Redacted.value(changed) : changed).toBe(second.keyArn);
+      expect(changed?.pipe(Redacted.value)).toBe(second.keyArn);
       yield* stack.deploy(definition("bucket-key", "second", true));
       expect(
         (yield* S3.getBucketEncryption({ Bucket: bucket.bucketName }))
@@ -1429,6 +1429,57 @@ test.provider(
       yield* assertBucketDeleted(bucket.bucketName);
     }),
   { tags: ["provider:aws", "provider:aws:s3", "live"] },
+);
+
+test.provider(
+  "default storage class",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const definition = (defaultStorageClass?: "STANDARD" | "INTELLIGENT_TIERING") =>
+        Bucket("DefaultStorageClassBucket", { defaultStorageClass, forceDestroy: true });
+      const observed = (Bucket: string) =>
+        S3.getBucketDefaultStorageClass({ Bucket }).pipe(
+          Effect.map((r) => r.DefaultStorageClassConfiguration?.DefaultStorageClass),
+        );
+
+      const bucket = yield* stack.deploy(definition("INTELLIGENT_TIERING"));
+      expect(bucket.defaultStorageClass).toEqual("INTELLIGENT_TIERING");
+      expect(yield* observed(bucket.bucketName)).toEqual("INTELLIGENT_TIERING");
+      expect(
+        (yield* stack.plan(definition("INTELLIGENT_TIERING"))).resources.DefaultStorageClassBucket
+          ?.action,
+      ).toBe("noop");
+
+      // an object written without a storage class takes the bucket's default
+      yield* S3.putObject({ Bucket: bucket.bucketName, Key: "defaulted.txt", Body: "defaulted" });
+      expect(
+        (yield* S3.headObject({ Bucket: bucket.bucketName, Key: "defaulted.txt" })).StorageClass,
+      ).toEqual("INTELLIGENT_TIERING");
+
+      const changed = yield* stack.deploy(definition("STANDARD"));
+      expect(changed.bucketName).toEqual(bucket.bucketName);
+      expect(changed.defaultStorageClass).toEqual("STANDARD");
+      expect(yield* observed(bucket.bucketName)).toEqual("STANDARD");
+      expect(
+        (yield* stack.plan(definition("STANDARD"))).resources.DefaultStorageClassBucket?.action,
+      ).toBe("noop");
+
+      // S3 has no delete for the setting: removing the prop puts STANDARD back
+      yield* stack.deploy(definition("INTELLIGENT_TIERING"));
+      expect(yield* observed(bucket.bucketName)).toEqual("INTELLIGENT_TIERING");
+      const removed = yield* stack.deploy(definition());
+      expect(removed.defaultStorageClass).toBeUndefined();
+      expect(yield* observed(bucket.bucketName)).toEqual("STANDARD");
+      expect((yield* stack.plan(definition())).resources.DefaultStorageClassBucket?.action).toBe(
+        "noop",
+      );
+
+      yield* stack.destroy();
+      yield* assertBucketDeleted(bucket.bucketName);
+    }),
+  { tags: ["provider:aws", "provider:aws:s3", "live"], timeout: 120_000 },
 );
 
 test.provider(

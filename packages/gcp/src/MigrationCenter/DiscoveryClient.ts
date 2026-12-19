@@ -40,7 +40,7 @@ export type DiscoveryClientProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * client. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -327,17 +327,15 @@ export const DiscoveryClientProvider = () =>
       if (current === undefined) {
         const created = yield* mc
           .createProjectsLocationsDiscoveryClients({
+            source,
+            serviceAccount: news.serviceAccount,
+            displayName,
+            description: news.description,
+            ttl: news.ttl,
+            expireTime: news.expireTime,
+            labels: desiredLabels,
             parent: locationParent(env.project, location),
             discoveryClientId,
-            body: {
-              source,
-              serviceAccount: news.serviceAccount,
-              displayName,
-              description: news.description,
-              ttl: news.ttl,
-              expireTime: news.expireTime,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -367,16 +365,13 @@ export const DiscoveryClientProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* mc.patchProjectsLocationsDiscoveryClients({
+          displayName,
+          description: news.description,
+          serviceAccount: news.serviceAccount,
+          expireTime: news.expireTime,
+          labels: desiredLabels,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            displayName,
-            description: news.description,
-            serviceAccount: news.serviceAccount,
-            expireTime: news.expireTime,
-            labels: desiredLabels,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

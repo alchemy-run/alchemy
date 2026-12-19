@@ -48,7 +48,7 @@ export type ConnectClustersConnectorProps = {
   connectCluster: string;
   /**
    * Region used when `connectCluster` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -299,12 +299,10 @@ export const ConnectClustersConnectorProvider = () =>
         const created = yield* retryTransient(
           kafka
             .createProjectsLocationsConnectClustersConnectors({
+              configs,
+              taskRestartPolicy,
               parent: connectCluster,
               connectorId,
-              body: {
-                configs,
-                taskRestartPolicy,
-              },
             })
             .pipe(Effect.catchTag("Conflict", () => getConnector(name))),
         );
@@ -323,15 +321,13 @@ export const ConnectClustersConnectorProvider = () =>
 
       if (configsChanged || policyChanged) {
         current = yield* kafka.patchProjectsLocationsConnectClustersConnectors({
+          configs,
+          taskRestartPolicy,
           name,
           updateMask: fieldMask([
             configsChanged && "configs",
             policyChanged && "task_restart_policy",
           ]),
-          body: {
-            configs,
-            taskRestartPolicy,
-          },
         });
       }
 

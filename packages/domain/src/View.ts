@@ -16,6 +16,7 @@ import type * as Key from "./Key.ts";
 import type * as Middleware from "./Middleware.ts";
 import type * as Read from "./Read.ts";
 import type * as Rejection from "./Rejection.ts";
+import { memo, type Thunk } from "./Thunk.ts";
 
 /**
  * Raised by `waitFor` when the predicate does not hold before the timeout.
@@ -26,9 +27,14 @@ export class WaitTimeout extends Data.TaggedError("WaitTimeout")<{
 }> {}
 
 /**
- * Raised by a read `atLeast` a write when the view, stream or projection
- * (named in `view`) has not handled the write's events before the timeout. A
- * client receives it like a rejection.
+ * Raised when the view, stream or projection named in `view` has not handled
+ * a command's events before the timeout: by a read `atLeast` that write, and
+ * by the command itself when it waits for its views (`consistency:
+ * "strong"`). A client receives it like a rejection.
+ *
+ * From a command it does not mean the command failed: its events are
+ * committed, at `version` of `stream`, and only the view is behind. Sending
+ * the command again under the same command id answers with its receipt.
  */
 export class ConsistencyTimeout extends Schema.TaggedError<ConsistencyTimeout>()(
   "ConsistencyTimeout",
@@ -334,6 +340,10 @@ export interface Host<S, Key extends Key.Any, E> {
    * Read the current state of a key together with its cursor: the `seq` of
    * the last event the key emitted when the state was read. Pass the cursor
    * to `events` as `after` to follow every later change once.
+   *
+   * `position` is the address of the last fact the key applied, read with the
+   * state (`null` before it applied one): cite it to say what a read
+   * reflects, or compare two reads by it.
    */
   readonly snapshot: (
     key: Key.RefOf<Key>,
@@ -342,7 +352,7 @@ export interface Host<S, Key extends Key.Any, E> {
       readonly atLeast?: { readonly stream: string; readonly version: number };
       readonly timeout?: Duration.Input;
     },
-  ) => Effect.Effect<Read.Snapshot<S | null>, ConsistencyTimeout>;
+  ) => Effect.Effect<Read.ViewSnapshot<S | null>, ConsistencyTimeout>;
   /** Wait until a key's state matches a filter. */
   readonly waitFor: (
     key: Key.RefOf<Key>,
@@ -520,7 +530,7 @@ export const make = <
   const Rejects extends ReadonlyArray<Rejection.Any> = readonly [],
 >(
   name: Name,
-  definition: Definition<From, Key, S, Events, Computed, Ms, Rejects>,
+  definition: Thunk<Definition<From, Key, S, Events, Computed, Ms, Rejects>>,
   annotations: Annotations = {},
 ): ViewClass<
   Name,
@@ -531,6 +541,7 @@ export const make = <
   ComputedFns<StateType<S>, Computed>,
   Output<From, Events>
 > => {
+  const given = memo(definition);
   const Tag = Context.Service<ViewKey<Name>, Host<StateType<S>, Key, Output<From, Events>>>()(
     `alchemy/Domain/View/${name}`,
   );
@@ -548,15 +559,20 @@ export const make = <
     static readonly kind = "View" as const;
     static readonly annotations: Annotations = annotations;
     static readonly viewName: Name = name;
-    static readonly definition: Definition<From, Key, S, Events, Computed, Ms, Rejects> =
-      definition;
+    static get definition(): Definition<From, Key, S, Events, Computed, Ms, Rejects> {
+      return given();
+    }
     /** The view's state schema. */
-    static readonly State = definition.state;
+    static get State(): S {
+      return given().state as S;
+    }
     /** Derived values, computed from a state when read. */
-    static readonly computed = definition.computed ?? {};
+    static get computed() {
+      return given().computed ?? {};
+    }
     /** Apply one input to one key's state, as the server's view does. */
     static evolve(state: unknown, input: LocalViewInput) {
-      return evolveView({ definition }, state, input);
+      return evolveView({ definition: given() }, state, input);
     }
   } as unknown as ViewClass<
     Name,

@@ -231,7 +231,7 @@ export const ShareProvider = () =>
     // excluded since they no longer exist.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* resourceSharing.listResourceSharings
+      return yield* resourceSharing.listResourceSharing
         .pages({ accountId, kind: "sent", perPage: 50 })
         .pipe(
           Stream.runCollect,
@@ -448,7 +448,7 @@ const getShare = (accountId: string, shareId: string) =>
  * pick the oldest for determinism.
  */
 const findByName = (accountId: string, name: string) =>
-  resourceSharing.listResourceSharings({ accountId, kind: "sent", perPage: 50 }).pipe(
+  resourceSharing.listResourceSharing({ accountId, kind: "sent", perPage: 50 }).pipe(
     Effect.map((list) =>
       list.result
         .filter((s) => s.name === name && s.status !== "deleted")
@@ -473,7 +473,7 @@ const toAttributes = (
   share:
     | ObservedShare
     | resourceSharing.CreateResourceSharingResponse
-    | resourceSharing.ListResourceSharingsResponse["result"][number],
+    | resourceSharing.ShareObject,
   accountId: string,
 ): ShareAttributes => ({
   shareId: share.id,

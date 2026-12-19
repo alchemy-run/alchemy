@@ -41,7 +41,7 @@ export type AdminReservationProps = {
    * Region (`us-central1`, `us-east1`, …). Reservations are regional.
    * Immutable — changing it replaces the reservation. `US-CENTRAL1` is
    * accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -236,9 +236,9 @@ export const AdminReservationProvider = () =>
       if (current === undefined) {
         const created = yield* pubsublite
           .createAdminProjectsLocationsReservations({
+            throughputCapacity,
             parent: parentOf(env.project, location),
             reservationId,
-            body: { throughputCapacity },
           })
           .pipe(Effect.catchTag("Conflict", () => getReservation(name)));
         current = created ?? undefined;
@@ -254,12 +254,9 @@ export const AdminReservationProvider = () =>
       ]);
       if (mask.length > 0) {
         current = yield* pubsublite.patchAdminProjectsLocationsReservations({
+          throughputCapacity,
           name: observedName,
           updateMask: mask,
-          body: {
-            name: observedName,
-            throughputCapacity,
-          },
         });
       }
 

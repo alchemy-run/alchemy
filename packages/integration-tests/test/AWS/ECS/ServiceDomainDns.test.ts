@@ -361,7 +361,7 @@ describe.skipIf(!!process.env.FAST)(
                 ttl: 60,
               });
               const outputs = {
-                zoneId: zone.id.as<string>(),
+                zoneId: zone.hostedZoneId.as<string>(),
                 nameServers: zone.nameServers.as<string[]>(),
               };
               if (!includeService) {

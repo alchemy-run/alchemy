@@ -119,7 +119,7 @@ export type VolumeProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the volume. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -638,33 +638,31 @@ export const VolumeProvider = () =>
       if (current === undefined) {
         const created = yield* netapp
           .createProjectsLocationsVolumes({
+            storagePool,
+            shareName,
+            protocols,
+            capacityGib,
+            unixPermissions: news.unixPermissions,
+            securityStyle: news.securityStyle,
+            snapReserve: news.snapReserve,
+            snapshotDirectory: news.snapshotDirectory,
+            throughputMibps: news.throughputMibps,
+            kerberosEnabled: news.kerberosEnabled,
+            smbSettings: news.smbSettings,
+            restrictedActions: news.restrictedActions,
+            exportPolicy: news.exportPolicy,
+            snapshotPolicy: news.snapshotPolicy,
+            backupConfig,
+            tieringPolicy: news.tieringPolicy,
+            restoreParameters: news.restoreParameters,
+            blockDevices,
+            largeCapacity: news.largeCapacity,
+            largeCapacityConfig: news.largeCapacityConfig,
+            multipleEndpoints: news.multipleEndpoints,
+            description: news.description,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             volumeId,
-            body: {
-              storagePool,
-              shareName,
-              protocols,
-              capacityGib,
-              unixPermissions: news.unixPermissions,
-              securityStyle: news.securityStyle,
-              snapReserve: news.snapReserve,
-              snapshotDirectory: news.snapshotDirectory,
-              throughputMibps: news.throughputMibps,
-              kerberosEnabled: news.kerberosEnabled,
-              smbSettings: news.smbSettings,
-              restrictedActions: news.restrictedActions,
-              exportPolicy: news.exportPolicy,
-              snapshotPolicy: news.snapshotPolicy,
-              backupConfig,
-              tieringPolicy: news.tieringPolicy,
-              restoreParameters: news.restoreParameters,
-              blockDevices,
-              largeCapacity: news.largeCapacity,
-              largeCapacityConfig: news.largeCapacityConfig,
-              multipleEndpoints: news.multipleEndpoints,
-              description: news.description,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -728,25 +726,22 @@ export const VolumeProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* netapp.patchProjectsLocationsVolumes({
+          labels: desiredLabels,
+          description: news.description,
+          capacityGib,
+          unixPermissions: news.unixPermissions,
+          snapReserve: news.snapReserve,
+          snapshotDirectory: news.snapshotDirectory,
+          throughputMibps: news.throughputMibps,
+          smbSettings: news.smbSettings,
+          restrictedActions: news.restrictedActions,
+          exportPolicy: news.exportPolicy,
+          snapshotPolicy: news.snapshotPolicy,
+          backupConfig,
+          tieringPolicy: news.tieringPolicy,
+          blockDevices,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            description: news.description,
-            capacityGib,
-            unixPermissions: news.unixPermissions,
-            snapReserve: news.snapReserve,
-            snapshotDirectory: news.snapshotDirectory,
-            throughputMibps: news.throughputMibps,
-            smbSettings: news.smbSettings,
-            restrictedActions: news.restrictedActions,
-            exportPolicy: news.exportPolicy,
-            snapshotPolicy: news.snapshotPolicy,
-            backupConfig,
-            tieringPolicy: news.tieringPolicy,
-            blockDevices,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

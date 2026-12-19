@@ -56,7 +56,7 @@ export type RolloutProps = {
    * Region of the rollout (`us-central1`, …). Immutable — changing it
    * replaces the rollout. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -372,17 +372,15 @@ export const RolloutProvider = () =>
       if (current === undefined) {
         const created = yield* saasservicemgmt
           .createProjectsLocationsRollouts({
+            rolloutKind,
+            release,
+            unitFilter: news.unitFilter,
+            rolloutOrchestrationStrategy: news.rolloutOrchestrationStrategy,
+            control: news.control,
+            labels: desiredLabels,
+            annotations,
             parent: parentOf(env.project, location),
             rolloutId,
-            body: {
-              rolloutKind,
-              release,
-              unitFilter: news.unitFilter,
-              rolloutOrchestrationStrategy: news.rolloutOrchestrationStrategy,
-              control: news.control,
-              labels: desiredLabels,
-              annotations,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -415,17 +413,14 @@ export const RolloutProvider = () =>
 
       if (mask.length > 0) {
         current = yield* saasservicemgmt.patchProjectsLocationsRollouts({
+          etag: current.etag,
+          unitFilter: news.unitFilter,
+          rolloutOrchestrationStrategy: news.rolloutOrchestrationStrategy,
+          control: news.control,
+          labels: desiredLabels,
+          annotations,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            etag: current.etag,
-            unitFilter: news.unitFilter,
-            rolloutOrchestrationStrategy: news.rolloutOrchestrationStrategy,
-            control: news.control,
-            labels: desiredLabels,
-            annotations,
-          },
         });
       }
 

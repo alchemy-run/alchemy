@@ -30,7 +30,7 @@ export type ActiveLearningConfig = aiplatform.GoogleCloudAiplatformV1ActiveLearn
 export type DataLabelingJobProps = {
   /**
    * Region. Immutable — changing it replaces the job.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -309,20 +309,18 @@ export const DataLabelingJobProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsDataLabelingJobs({
+            displayName,
+            datasets: news.datasets,
+            labelerCount: news.labelerCount,
+            instructionUri: news.instructionUri,
+            inputsSchemaUri: news.inputsSchemaUri,
+            inputs: news.inputs,
+            specialistPools: news.specialistPools,
+            annotationLabels: news.annotationLabels,
+            activeLearningConfig: news.activeLearningConfig,
+            labels: desiredLabels,
+            encryptionSpec: news.encryptionSpec,
             parent: parentOf(env.project, location),
-            body: {
-              displayName,
-              datasets: news.datasets,
-              labelerCount: news.labelerCount,
-              instructionUri: news.instructionUri,
-              inputsSchemaUri: news.inputsSchemaUri,
-              inputs: news.inputs,
-              specialistPools: news.specialistPools,
-              annotationLabels: news.annotationLabels,
-              activeLearningConfig: news.activeLearningConfig,
-              labels: desiredLabels,
-              encryptionSpec: news.encryptionSpec,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(id, env.project, env.region)));
         current = created ?? undefined;

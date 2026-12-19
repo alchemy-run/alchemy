@@ -3,6 +3,8 @@ import * as s3 from "@distilled.cloud/aws/s3";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { initialCwd } from "alchemy/Util/Node";
+import * as Arr from "effect/Array";
+import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -14,7 +16,10 @@ import type { WebsiteTextEncoding } from "./shared.ts";
 
 export interface AssetFileOption {
   /**
-   * Glob or globs of files to match.
+   * Glob or globs of files to match, relative to `sourcePath`. `*` matches
+   * within one path segment, `**` matches across segments (`**\/*.html`
+   * includes a root `index.html`), and `?` matches one character. When
+   * several rules match a file, the last one wins.
    */
   files: string | string[];
   /**
@@ -29,6 +34,20 @@ export interface AssetFileOption {
    * Optional glob or globs excluded from this rule.
    */
   ignore?: string | string[];
+}
+
+/**
+ * The headers one file was uploaded with.
+ */
+export interface AssetFileMetadata {
+  /**
+   * `Content-Type` of the uploaded object.
+   */
+  contentType: string;
+  /**
+   * `Cache-Control` of the uploaded object.
+   */
+  cacheControl: string;
 }
 
 export interface AssetDeploymentProps {
@@ -47,7 +66,9 @@ export interface AssetDeploymentProps {
    */
   prefix?: string;
   /**
-   * Remove old files under the prefix that are not part of the current deploy.
+   * Remove old files under the prefix that are not part of the current deploy,
+   * and every key under it on destroy. Keys S3 refuses to delete fail the
+   * deploy or destroy with `AssetObjectsNotDeleted`.
    * @default false
    */
   purge?: boolean;
@@ -97,6 +118,12 @@ export interface AssetDeployment extends Resource<
      * `alchemy drift` detect out-of-band edits and deletions.
      */
     objectHashes?: Record<string, string>;
+    /**
+     * `Content-Type` and `Cache-Control` each file was uploaded with, keyed by
+     * its path in `files`. A file whose desired metadata differs from this
+     * record is uploaded again even when its body is unchanged.
+     */
+    fileMetadata?: Record<string, AssetFileMetadata>;
     /**
      * With `purge`, the keys under the prefix that are not part of the
      * deployment, as observed. Lets `alchemy drift` detect objects added
@@ -165,6 +192,25 @@ export interface AssetDeployment extends Resource<
  */
 export const AssetDeployment = Resource<AssetDeployment>("AWS.Website.AssetDeployment");
 
+/**
+ * S3 refused to delete some keys of the batch `DeleteObjects` requests
+ * `AWS.Website.AssetDeployment` sent while it pruned stale assets or emptied
+ * its prefix.
+ */
+export class AssetObjectsNotDeleted extends Data.TaggedError("AssetObjectsNotDeleted")<{
+  bucketName: string;
+  refused: s3.Error[];
+}> {
+  override get message() {
+    return `S3 refused to delete ${this.refused.length} object(s) in bucket ${this.bucketName}: ${this.refused
+      .map(
+        ({ Key, Code, Message }) =>
+          `${JSON.stringify(Key ?? "")} ${Code ?? "UnknownError"}${Message ? `: ${Message}` : ""}`,
+      )
+      .join(", ")}`;
+  }
+}
+
 const defaultHtmlCacheControl = "max-age=0,no-cache,no-store,must-revalidate";
 const defaultAssetCacheControl = "max-age=31536000,public,immutable";
 
@@ -172,7 +218,10 @@ export const AssetDeploymentProvider = () =>
   Provider.effect(
     AssetDeployment,
     Effect.gen(function* () {
-      const reconcileSync = Effect.fn(function* (news: AssetDeploymentProps) {
+      const reconcileSync = Effect.fn(function* (
+        news: AssetDeploymentProps,
+        previous: AssetDeployment["Attributes"] | undefined,
+      ) {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const bucketName = news.bucket.bucketName;
@@ -184,6 +233,10 @@ export const AssetDeploymentProvider = () =>
         const root = path.resolve(initialCwd, news.sourcePath);
         const files = yield* walkFiles(root);
         const observed = yield* listObjects(bucketName, prefix ? `${prefix}/` : prefix);
+        const uploadedMetadata =
+          previous?.bucketName === bucketName && previous.prefix === prefix
+            ? previous.fileMetadata
+            : undefined;
         const prepared = yield* Effect.forEach(
           files,
           (relativePath) =>
@@ -229,7 +282,14 @@ export const AssetDeploymentProvider = () =>
           prepared.flatMap((file) => {
             const expectedETag = objectHashes[file.relative];
             const observedETag = observed.get(file.key)?.replace(/^"|"$/g, "");
-            if (observedETag === expectedETag) return [];
+            const uploaded = uploadedMetadata?.[file.relative];
+            if (
+              observedETag === expectedETag &&
+              uploaded?.contentType === file.contentType &&
+              uploaded.cacheControl === file.cacheControl
+            ) {
+              return [];
+            }
             return [
               s3.putObject({
                 Bucket: bucketName,
@@ -257,6 +317,12 @@ export const AssetDeploymentProvider = () =>
           fileCount: files.length,
           files: prepared.map((file) => file.relative),
           objectHashes,
+          fileMetadata: Object.fromEntries(
+            prepared.map((file) => [
+              file.relative,
+              { contentType: file.contentType, cacheControl: file.cacheControl },
+            ]),
+          ),
           strayKeys: news.purge ? [] : undefined,
         };
       });
@@ -293,8 +359,8 @@ export const AssetDeploymentProvider = () =>
               : undefined,
           };
         }),
-        reconcile: Effect.fn(function* ({ news, session }) {
-          const output = yield* retryForBucketReadiness(reconcileSync(news));
+        reconcile: Effect.fn(function* ({ news, output: previous, session }) {
+          const output = yield* retryForBucketReadiness(reconcileSync(news, previous));
           yield* session.note(
             `Uploaded ${output.fileCount} file(s) to s3://${output.bucketName}/${output.prefix}`,
           );
@@ -371,14 +437,15 @@ const inferContentType = (file: string, textEncoding: WebsiteTextEncoding = "utf
 const defaultCacheControlFor = (file: string) =>
   extname(file) === ".html" ? defaultHtmlCacheControl : defaultAssetCacheControl;
 
-const escapeRegex = (value: string) => value.replace(/[|\\{}()[\]^$+?.]/g, "\\$&");
+const escapeRegex = (value: string) => value.replace(/[|\\{}()[\]^$+*?.]/g, "\\$&");
 
 const globToRegExp = (glob: string) =>
   new RegExp(
     `^${escapeRegex(toPosix(glob))
+      .replace(/\\\*\\\*\//g, "(?:.*/)?")
       .replace(/\\\*\\\*/g, ".*")
       .replace(/\\\*/g, "[^/]*")
-      .replace(/\\\?/g, ".")}$`,
+      .replace(/\\\?/g, "[^/]")}$`,
   );
 
 const matchesAny = (file: string, globs: string | string[]) =>
@@ -456,21 +523,25 @@ const listObjects = (bucketName: string, prefix: string) =>
     ),
   );
 
-const deleteKeys = Effect.fn(function* (bucketName: string, keys: string[]) {
-  for (let i = 0; i < keys.length; i += 1000) {
-    const batch = keys.slice(i, i + 1000);
-    if (batch.length === 0) {
-      continue;
-    }
-    yield* s3.deleteObjects({
-      Bucket: bucketName,
-      Delete: {
-        Objects: batch.map((Key) => ({ Key })),
-        Quiet: true,
-      },
-    });
-  }
-});
+const deleteKeys = (bucketName: string, keys: string[]) =>
+  Effect.forEach(Arr.chunksOf(keys, 1000), (batch) =>
+    s3
+      .deleteObjects({
+        Bucket: bucketName,
+        Delete: {
+          Objects: batch.map((Key) => ({ Key })),
+          Quiet: true,
+        },
+      })
+      .pipe(Effect.map(({ Errors = [] }) => Errors)),
+  ).pipe(
+    Effect.map((errors) => errors.flat()),
+    Effect.flatMap((refused) =>
+      refused.length === 0
+        ? Effect.void
+        : Effect.fail(new AssetObjectsNotDeleted({ bucketName, refused })),
+    ),
+  );
 
 const isMissingBucket = (error: unknown) => (error as { _tag?: string })._tag === "NoSuchBucket";
 

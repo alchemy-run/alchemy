@@ -54,7 +54,7 @@ export type ModelProps = {
   /**
    * Regions where the model is deployed. Only one region is supported.
    * Immutable — changing it replaces the model.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   regions?: string[];
   /**
@@ -292,15 +292,13 @@ export const ModelProvider = () =>
       if (current === undefined) {
         yield* ml
           .createProjectsModels({
+            name: modelId,
+            description,
+            labels: desiredLabels,
+            regions,
+            onlinePredictionLogging,
+            onlinePredictionConsoleLogging,
             parent: `projects/${env.project}`,
-            body: {
-              name: modelId,
-              description,
-              labels: desiredLabels,
-              regions,
-              onlinePredictionLogging,
-              onlinePredictionConsoleLogging,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.void));
         current = yield* waitUntilExists(getModel(name), name);
@@ -321,18 +319,15 @@ export const ModelProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* ml.patchProjectsModels({
+          description,
+          defaultVersion:
+            defaultVersion !== undefined
+              ? {
+                  name: defaultVersion.includes("/") ? defaultVersion : defaultVersion,
+                }
+              : undefined,
           name: currentName,
           updateMask: mask,
-          body: {
-            name: currentName,
-            description,
-            defaultVersion:
-              defaultVersion !== undefined
-                ? {
-                    name: defaultVersion.includes("/") ? defaultVersion : defaultVersion,
-                  }
-                : undefined,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getModel(currentName), currentName);

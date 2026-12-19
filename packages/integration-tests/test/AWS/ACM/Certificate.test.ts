@@ -16,6 +16,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import { stageHash } from "../../stageHash.ts";
 
 // ACM certificates for CloudFront are provider-pinned to us-east-1; every
 // out-of-band ACM call in this file must target the same region.
@@ -40,7 +41,7 @@ test.provider.skipIf(!!process.env.FAST)(
       );
 
       const change = yield* route53.changeResourceRecordSets({
-        HostedZoneId: zone.id.replace(/^\/hostedzone\//, ""),
+        HostedZoneId: zone.hostedZoneId.replace(/^\/hostedzone\//, ""),
         ChangeBatch: {
           Comment: "ACM Route53 change ID regression test",
           Changes: [
@@ -273,7 +274,7 @@ const cloudflareZoneName = process.env.CLOUDFLARE_TEST_DNS_ZONE_NAME ?? "alchemy
 // One delegated subdomain per test stage (`test_$USER` by default), so
 // concurrent runs by different developers never share NS records.
 const wildcardDomainFor = (stage: string) =>
-  `acm-wildcard-${stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}.${cloudflareZoneName}`;
+  `acm-wildcard-${stageHash(stage)}.${cloudflareZoneName}`;
 
 const delegatedZone = (wildcardDomain: string) =>
   Effect.gen(function* () {
@@ -314,7 +315,7 @@ test.provider.skipIf(!!process.env.FAST)(
           const certificate = yield* Certificate("WildcardCertificate", {
             domainName: wildcardDomain,
             subjectAlternativeNames: [wildcardDomain, `*.${wildcardDomain}`],
-            hostedZoneId: zone.id,
+            hostedZoneId: zone.hostedZoneId,
           });
           return { zone, certificate };
         }),
@@ -334,7 +335,7 @@ test.provider.skipIf(!!process.env.FAST)(
       expect(new Set(options.map((option) => option.ResourceRecord?.Name)).size).toBe(1);
 
       const records = yield* route53.listResourceRecordSets({
-        HostedZoneId: zone.id.replace(/^\/hostedzone\//, ""),
+        HostedZoneId: zone.hostedZoneId.replace(/^\/hostedzone\//, ""),
       });
       expect(
         (records.ResourceRecordSets ?? []).filter((record) => record.Type === "CNAME"),

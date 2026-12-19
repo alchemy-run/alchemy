@@ -11,11 +11,11 @@ import {
   type SecretsOption,
 } from "alchemy/Secrets/Provider";
 import { UserFacingError } from "alchemy/UserFacingError";
+import { reveal } from "alchemy/Util/Redaction";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import {
   AWS_AUTH_PROVIDER_NAME,
@@ -94,9 +94,6 @@ const resolveCredentials = Effect.gen(function* () {
   return { credentials, profileName: resolved.profileName };
 }).pipe(Effect.provide(CredentialsConfig));
 
-const text = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /**
  * Read every secret whose name starts with `prefix` as a flat env map.
  * `BatchGetSecretValue`'s `name` filter is a case-sensitive prefix match; the
@@ -155,7 +152,7 @@ const downloadSecrets = Effect.fn("downloadAwsSecrets")(function* (
       if (key === "" || key.includes("/")) continue;
       // A secret stored only as `SecretBinary` has no string value to load.
       if (secret.SecretString === undefined) continue;
-      env[key] = text(secret.SecretString);
+      env[key] = reveal(secret.SecretString);
     }
   }
   return env;

@@ -69,7 +69,7 @@ export type GoogleApiSourceProps = {
    * — changing it replaces the source. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`. One source is allowed per project per
    * region.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -370,9 +370,7 @@ export const GoogleApiSourceProvider = () =>
       if (current === undefined) {
         const created = yield* eventarc
           .createProjectsLocationsGoogleApiSources({
-            parent: parentOf(env.project, location),
-            googleApiSourceId,
-            body: compact({
+            ...compact({
               name,
               destination,
               displayName: news.displayName,
@@ -383,6 +381,8 @@ export const GoogleApiSourceProvider = () =>
               labels: desiredLabels,
               annotations: desiredAnnotations,
             }),
+            parent: parentOf(env.project, location),
+            googleApiSourceId,
           })
           .pipe(
             Effect.retry({
@@ -419,19 +419,16 @@ export const GoogleApiSourceProvider = () =>
 
       if (updateMask.length > 0) {
         const patched = yield* eventarc.patchProjectsLocationsGoogleApiSources({
+          destination,
+          displayName: news.displayName,
+          cryptoKeyName: desiredCrypto,
+          loggingConfig: desiredLogging,
+          organizationSubscription: desiredOrg,
+          projectSubscriptions: desiredProjects,
+          labels: desiredLabels,
+          annotations: desiredAnnotations ?? {},
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            name: current.name ?? name,
-            destination,
-            displayName: news.displayName,
-            cryptoKeyName: desiredCrypto,
-            loggingConfig: desiredLogging,
-            organizationSubscription: desiredOrg,
-            projectSubscriptions: desiredProjects,
-            labels: desiredLabels,
-            annotations: desiredAnnotations ?? {},
-          },
         });
         yield* waitForOperation(patched);
         current = yield* waitUntilPresent(getByName(current.name ?? name), current.name ?? name);

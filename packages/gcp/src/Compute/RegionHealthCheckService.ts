@@ -38,7 +38,7 @@ export type RegionHealthCheckServiceProps = {
   /**
    * Region the service lives in. Immutable — changing it replaces the
    * service. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -323,18 +323,16 @@ export const RegionHealthCheckServiceProvider = () =>
           env.project,
           region,
           compute.insertRegionHealthCheckServices({
+            name: serviceName,
+            description: desiredDescription,
+            healthChecks,
+            networkEndpointGroups:
+              networkEndpointGroups.length > 0 ? networkEndpointGroups : undefined,
+            notificationEndpoints:
+              notificationEndpoints.length > 0 ? notificationEndpoints : undefined,
+            healthStatusAggregationPolicy: aggregation,
             project: env.project,
             region,
-            body: {
-              name: serviceName,
-              description: desiredDescription,
-              healthChecks,
-              networkEndpointGroups:
-                networkEndpointGroups.length > 0 ? networkEndpointGroups : undefined,
-              notificationEndpoints:
-                notificationEndpoints.length > 0 ? notificationEndpoints : undefined,
-              healthStatusAggregationPolicy: aggregation,
-            },
           }),
           { ignoreAlreadyExists: true },
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
@@ -383,10 +381,10 @@ export const RegionHealthCheckServiceProvider = () =>
           env.project,
           region,
           compute.patchRegionHealthCheckServices({
+            ...patch,
             project: env.project,
             region,
             healthCheckService: serviceName,
-            body: patch,
           }),
         );
         current = (yield* getByName(env.project, region, serviceName)) ?? current;

@@ -38,7 +38,7 @@ export type JobProps = {
   /**
    * Geographic location (`US`, `EU`, `US-CENTRAL1`, `us-central1`, …).
    * Immutable — changing it replaces the job.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -489,8 +489,8 @@ export const JobProvider = () =>
       if (current === undefined) {
         const created = yield* bigquery
           .insertJobs({
+            ...toJobBody(project, jobId, location, news, desiredLabels),
             projectId: project,
-            body: toJobBody(project, jobId, location, news, desiredLabels),
           })
           .pipe(Effect.catchTag("Conflict", () => getByRef(project, jobId, location)));
         current = created ?? undefined;

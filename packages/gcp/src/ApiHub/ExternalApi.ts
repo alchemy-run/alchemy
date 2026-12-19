@@ -41,7 +41,7 @@ export type ExternalApiProps = {
   /**
    * Location of the API Hub instance (`us-central1`, …). Immutable —
    * changing it replaces the External API.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -294,16 +294,14 @@ export const ExternalApiProvider = () =>
       if (current === undefined) {
         const created = yield* apihub
           .createProjectsLocationsExternalApis({
+            displayName,
+            description,
+            documentation: news.documentation,
+            endpoints: news.endpoints,
+            paths: news.paths,
+            attributes: news.attributes,
             parent,
             externalApiId,
-            body: {
-              displayName,
-              description,
-              documentation: news.documentation,
-              endpoints: news.endpoints,
-              paths: news.paths,
-              attributes: news.attributes,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? (yield* getByName(name));
@@ -331,16 +329,13 @@ export const ExternalApiProvider = () =>
 
       if (updateMask.length > 0) {
         current = yield* apihub.patchProjectsLocationsExternalApis({
+          displayName,
+          description,
+          documentation: news.documentation,
+          endpoints: news.endpoints,
+          paths: news.paths,
           name: currentName,
           updateMask,
-          body: {
-            name: currentName,
-            displayName,
-            description,
-            documentation: news.documentation,
-            endpoints: news.endpoints,
-            paths: news.paths,
-          },
         });
       }
 

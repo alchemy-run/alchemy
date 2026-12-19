@@ -1,19 +1,22 @@
 import { fileURLToPath } from "node:url";
 import * as Command from "effect/cli/Command";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { resolveStackEntrypoint } from "../../Alchemist/Entrypoint.ts";
-import * as Contributions from "../../Contributions.ts";
+import { AlchemyContext } from "../../AlchemyContext.ts";
+import * as DevTrust from "../../Local/DevTrust.ts";
 import { SPAWNER_URL_ENV_KEY } from "../../Local/RpcProviderProxy.ts";
 import * as RpcSpawner from "../../Local/RpcSpawner.ts";
 import { LOG_FD_ENV, parseRecord, replayRecord } from "../../Util/LogRecord.ts";
 import { nodeLoaderArgs } from "../../Util/Node.ts";
-import { timedShutdownStep } from "../../Util/Shutdown.ts";
+import { PARENT_PID_ENV, timedShutdownStep } from "../../Util/Shutdown.ts";
 import { traceParentEnv } from "../../Util/TraceParent.ts";
 import { DEV_RELOAD_EXIT_CODE, DevOptions } from "../DevOptions.ts";
 import { consoleSettingsEnv, currentConsoleSettings, RunLog } from "../GlobalLog.ts";
@@ -30,18 +33,6 @@ import {
   resolveStackArgs,
 } from "./flags.ts";
 import { logCommandFailure, VersionCheck } from "./instrument.ts";
-
-/**
- * Trust the Floci emulator CA in `alchemy dev` so cross-cloud data planes
- * terminated by the emulator's self-signed cert (e.g. an AWS Lambda MicroVM
- * bound to a local Cloudflare Worker) are reachable from local workerd. workerd
- * reads its trusted certificates from `NODE_EXTRA_CA_CERTS` at runtime init, so
- * this must be present in the env of every spawned child (the exec worker, the
- * RPC sidecar, and the workerd instances they start). `ensureFloci` refreshes
- * the bundle at this stable path (and sets the variable itself once written);
- * never clobber a value the caller set, and don't point at a missing file —
- * Node/Bun warn about it on every startup.
- */
 
 export const devCommand = Command.make(
   "dev",
@@ -66,30 +57,35 @@ export const devCommand = Command.make(
       // A missing entry is this process's error to report, not a stack
       // trace out of the exec child.
       yield* resolveStackEntrypoint(options.main);
-      // Providers' dev environment (e.g. a local emulator's CA bundle). Set on
-      // THIS process, so the RPC spawner's sidecars (and the workerd they
-      // launch) inherit it — they are forked from here, not from the exec
-      // child below.
-      const env = yield* Contributions.devEnv().pipe(
-        Effect.catchTag("ContributionError", (error) =>
-          Effect.logWarning(error.message).pipe(Effect.as({})),
+      // Every CA the stack's local runtimes trust, handed to the processes
+      // this one spawns (the RPC sidecars and the exec child) instead of set
+      // on this process: workerd reads the files each time it starts, and
+      // Node processes read one bundle at startup.
+      const trust = yield* DevTrust.env();
+      // Lives in the command scope and survives every exec child restart.
+      const spawner = Context.get(
+        yield* Layer.build(
+          RpcSpawner.layerServer({
+            profile: rawArgs.profile,
+            envFile: Option.getOrUndefined(rawArgs.envFile),
+            env: trust,
+          }),
         ),
+        RpcSpawner.RpcSpawner,
       );
-      for (const [key, value] of Object.entries(env)) {
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- exports provider dev env onto this process for spawned sidecars, not config reading
-        process.env[key] ??= value;
-      }
-      const spawner = yield* RpcSpawner.RpcSpawner;
       // Neither runtime uses its native `--watch`: those hard-restart the exec
       // child with no teardown, leaving the previous generation's widget in
       // scrollback and never saying what changed. exec.ts watches the user's
       // stack graph itself. Under Node it reloads the graph in-process; under
       // Bun (which cannot evict evaluated modules) it tears down and exits
       // with DEV_RELOAD_EXIT_CODE, and this supervisor starts a fresh child.
+      // Node exits the same way once earlier generations fill its heap.
       let command: [string, ...string[]];
       const entry = fileURLToPath(import.meta.resolve("alchemy/bin/exec.js"));
       if (typeof globalThis.Bun !== "undefined") {
-        command = ["bun", "run", ...process.execArgv, entry];
+        // This bun, not "bun" from PATH: a wrapper there would sit between
+        // this process and the exec child, which watches its parent (#3369).
+        command = [process.execPath, "run", ...process.execArgv, entry];
       } else {
         // Node: the exec entry runs with alchemy's Oxc loader hooks,
         // exactly as bin/cli.js started this process. Select the loader from
@@ -109,8 +105,6 @@ export const devCommand = Command.make(
       const consoleSettings = yield* currentConsoleSettings;
       // The child's records and spans join this command's trace.
       const traceEnv = yield* traceParentEnv;
-      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- forwards this process's env (mutated above) to the exec child, not config reading
-      const extraCaCerts = process.env.NODE_EXTRA_CA_CERTS;
       const runChild = ChildProcess.make(command[0], command.slice(1), {
         stdin: "inherit",
         stdout: "inherit",
@@ -118,10 +112,14 @@ export const devCommand = Command.make(
         env: {
           ALCHEMY_EXEC_OPTIONS: JSON.stringify(options),
           ALCHEMY_DEV: "true",
+          // The exec child shuts down once this process is gone (#3369).
+          [PARENT_PID_ENV]: String(yield* Effect.sync(() => process.pid)),
+          // The exec child never sees `--env-file`, so it gets the resolved directory.
+          ALCHEMY_DIR: (yield* AlchemyContext).dotAlchemy,
           [LOG_FD_ENV]: "3",
           // The exec child renders the run's logs but never sees this argv.
           ...consoleSettingsEnv(consoleSettings),
-          ...(extraCaCerts ? { NODE_EXTRA_CA_CERTS: extraCaCerts } : {}),
+          ...trust,
           [SPAWNER_URL_ENV_KEY]: spawner.url,
           ...traceEnv,
         },
@@ -179,15 +177,7 @@ export const devCommand = Command.make(
         until: (code) => code !== DEV_RELOAD_EXIT_CODE,
       });
     },
-    (effect, args) =>
-      Effect.andThen(
-        Effect.flatten(VersionCheck),
-        Effect.provide(
-          RpcSpawner.layerServer({
-            profile: args.profile,
-            envFile: Option.getOrUndefined(args.envFile),
-          }),
-        )(effect),
-      ).pipe(logCommandFailure),
+    (effect) =>
+      Effect.andThen(Effect.flatten(VersionCheck), Effect.scoped(effect)).pipe(logCommandFailure),
   ),
 ).pipe(Command.withDescription("Develop a stack with live reload"));

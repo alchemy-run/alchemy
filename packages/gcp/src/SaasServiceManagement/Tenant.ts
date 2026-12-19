@@ -44,7 +44,7 @@ export type TenantProps = {
    * Region of the tenant (`us-central1`, …). Immutable — changing it
    * replaces the tenant. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -289,14 +289,12 @@ export const TenantProvider = () =>
       if (current === undefined) {
         const created = yield* saasservicemgmt
           .createProjectsLocationsTenants({
+            saas,
+            consumerResource: news.consumerResource,
+            labels: desiredLabels,
+            annotations,
             parent: parentOf(env.project, location),
             tenantId,
-            body: {
-              saas,
-              consumerResource: news.consumerResource,
-              labels: desiredLabels,
-              annotations,
-            },
           })
           .pipe(
             // A Saas created seconds earlier is unreadable here until it
@@ -325,14 +323,11 @@ export const TenantProvider = () =>
 
       if (mask.length > 0) {
         current = yield* saasservicemgmt.patchProjectsLocationsTenants({
+          etag: current.etag,
+          labels: desiredLabels,
+          annotations,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            etag: current.etag,
-            labels: desiredLabels,
-            annotations,
-          },
         });
       }
 

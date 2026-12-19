@@ -60,7 +60,7 @@ export type AutomatedDnsRecordProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * record. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -430,20 +430,18 @@ export const AutomatedDnsRecordProvider = () =>
       if (current === undefined) {
         const created = yield* networkconnectivity
           .createProjectsLocationsAutomatedDnsRecords({
+            serviceClass: news.serviceClass,
+            creationMode: news.creationMode,
+            recordType: news.recordType,
+            hostname: news.hostname,
+            dnsSuffix: news.dnsSuffix,
+            originalConfig,
+            consumerNetwork,
+            description: news.description,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             automatedDnsRecordId,
             insertMode: news.insertMode,
-            body: {
-              serviceClass: news.serviceClass,
-              creationMode: news.creationMode,
-              recordType: news.recordType,
-              hostname: news.hostname,
-              dnsSuffix: news.dnsSuffix,
-              originalConfig,
-              consumerNetwork,
-              description: news.description,
-              labels: desiredLabels,
-            },
           })
           .pipe(
             Effect.retry({

@@ -7,7 +7,8 @@ import { havePropsChanged, isResolved } from "../Diff.ts";
 import * as Provider from "../Provider.ts";
 import { Resource } from "../Resource.ts";
 import { initialCwd } from "../Util/Node.ts";
-import { sha256Object } from "../Util/sha256.ts";
+import { reveal } from "../Util/Redaction.ts";
+import { sha256, sha256Object } from "../Util/sha256.ts";
 import {
   CommandExecutor,
   OutputNotFound,
@@ -129,7 +130,7 @@ const resolveEnv = (env: CommandRunProps["env"]) =>
             (entry): entry is [string, string | Redacted.Redacted<string>] =>
               entry[1] !== undefined,
           )
-          .map(([key, value]) => [key, Redacted.isRedacted(value) ? Redacted.value(value) : value]),
+          .map(([key, value]) => [key, reveal(value)]),
       )
     : undefined;
 
@@ -181,13 +182,19 @@ export const BuildProvider = () =>
                         }),
                       ),
                     ),
-                    output: hashDirectory({
-                      cwd: outdir,
-                      memo: {
-                        exclude: [],
-                        lockfile: false,
-                      },
-                    }),
+                    output: fs.stat(outdir).pipe(
+                      Effect.flatMap((info) =>
+                        info.type === "Directory"
+                          ? hashDirectory({
+                              cwd: outdir,
+                              memo: {
+                                exclude: [],
+                                lockfile: false,
+                              },
+                            })
+                          : fs.readFile(outdir).pipe(Effect.flatMap(sha256)),
+                      ),
+                    ),
                   },
                   { concurrency: "unbounded" },
                 ),

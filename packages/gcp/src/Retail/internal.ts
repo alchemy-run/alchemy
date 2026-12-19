@@ -191,7 +191,7 @@ export const collectPages = <Page, Item, E, R>(
     Effect.map((chunk) => Array.from(chunk) as Item[]),
   );
 
-/** Locations `list` scans: `global`, the pre-`GCP.Region` default, and the stack region. */
+/** Locations `list` scans: `global`, the pre-`GCP.region` default, and the stack region. */
 export const listLocations = (region: string): string[] => [
   ...new Set(["global", "us-central1", region]),
 ];
