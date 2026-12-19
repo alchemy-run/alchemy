@@ -51,6 +51,10 @@
     "AMemberIsOnTheirBench": "broken",
     "models reached": 19
   },
+  "Counted.Tallies": {
+    "Tally.ATallyIsNeverNegative": "proved",
+    "models reached": 1
+  },
   "Courier.Courier": {
     "VatNeverOverdrawn": "checked: OpenVat is not shown to keep it",
     "VatClosedEmpty": "broken",
