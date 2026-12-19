@@ -1,10 +1,10 @@
 import * as Domain from "@alchemy.run/domain";
 import * as Schema from "effect/Schema";
 import * as SpoolRules from "./Spool.rules.ts";
-import { OneTurn as FewTurns } from "./Spool.rules.ts";
+import { OneTurn as NeverUnwound } from "./Spool.rules.ts";
 
 // Two spools whose rule is `OneTurn` of `Spool.rules.ts`, which two turns break: one
-// imports it under the name of the rule beside it, `FewTurns`, which two turns keep,
+// imports it under the name of the rule beside it, `NeverUnwound`, which winding keeps,
 // and one reads it through the file as a namespace.
 
 export class Wound extends Domain.Event("Wound", { turns: Schema.Int }) {}
@@ -20,7 +20,7 @@ export class Renamed extends Domain.Aggregate("Renamed", {
   initial: { turns: 0 },
   commands: [Wind],
   keyOf: (cmd) => cmd.id,
-  invariants: { FewTurns },
+  invariants: { NeverUnwound },
   decide: { Wind: (spool) => [new Wound({ turns: spool.turns + 1 })] },
   evolve: { Wound: (_spool, event) => ({ turns: event.turns }) },
 }) {}

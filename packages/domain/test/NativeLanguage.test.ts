@@ -245,7 +245,7 @@ it.effect(
       const spool = new URL("./fixtures/Spool.model.ts", import.meta.url);
       // The real code: two turns break the rule of each spool.
       for (const [aggregate, command, invariant] of [
-        [Renamed, new Wind({ id: "s" }), "FewTurns"],
+        [Renamed, new Wind({ id: "s" }), "NeverUnwound"],
         [Spaced, new WindAll({ id: "s" }), "OneTurn"],
       ] as const) {
         const definition = definitionOf(aggregate);
@@ -255,11 +255,13 @@ it.effect(
         for (let turn = 0; turn < 2; turn++) state = evolve!(state, handler!(state, command)[0]);
         expect(definition.invariants[invariant]!(state)).toBe(false);
       }
-      // `import { OneTurn as FewTurns }`: the rule is `OneTurn`, not the `FewTurns` the
-      // rules file declares beside it, which two turns keep.
+      // `import { OneTurn as NeverUnwound }`: the rule is `OneTurn`, not the `NeverUnwound`
+      // the rules file declares beside it, which winding keeps.
       const renamed = yield* Native.check(Renaming, { source: spool, apis: [RenamingApi] });
       expect(renamed.unread ?? []).toEqual([]);
-      expect(renamed.rules.find((one) => one.name === "Renamed.FewTurns")!.standing).toBe("broken");
+      expect(renamed.rules.find((one) => one.name === "Renamed.NeverUnwound")!.standing).toBe(
+        "broken",
+      );
       // `SpoolRules.OneTurn`: what the file read as a namespace declares.
       const spaced = yield* Native.check(Spacing, { source: spool, apis: [SpacingApi] });
       expect(spaced.unread ?? []).toEqual([]);
