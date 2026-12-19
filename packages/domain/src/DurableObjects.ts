@@ -2604,15 +2604,21 @@ const aggregateObject = Effect.fn(function* (
         }
         const token = yield* random.uuidV4();
         const at = "at" in due ? due.at : (yield* Clock.currentTimeMillis) + due.afterMillis;
-        yield* state.storage.put(`armed:${name}`, { commandId: meta.commandId, at });
-        yield* state.storage.put(`scheduled:${name}`, token);
-        // An instance that has only scheduled a command holds data too: it keeps its
-        // key and is listed in the directory, like one that has committed.
-        yield* listAfterCommit(runtime.jobs, id);
-        yield* timers.schedule(name, {
-          at,
-          payload: { id, command, meta, token, name },
-        });
+        // Together: an arming stored without its job would make the same arming
+        // again a no-op, and the command would never run.
+        yield* state.storage.transaction(
+          Effect.gen(function* () {
+            yield* state.storage.put(`armed:${name}`, { commandId: meta.commandId, at });
+            yield* state.storage.put(`scheduled:${name}`, token);
+            // An instance that has only scheduled a command holds data too: it keeps its
+            // key and is listed in the directory, like one that has committed.
+            yield* listAfterCommit(runtime.jobs, id);
+            yield* timers.schedule(name, {
+              at,
+              payload: { id, command, meta, token, name },
+            });
+          }),
+        );
         return { at };
       },
       exclusively,
