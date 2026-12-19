@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { shellQuote } from "alchemy/Util/shell";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -158,7 +159,7 @@ CMD ["bun", "start.mjs"]
 const envFile = (env: Record<string, string>) =>
   Object.keys(env)
     .sort()
-    .map((name) => `${name}='${String(env[name]).replaceAll("'", `'\\''`)}'\n`)
+    .map((name) => `${name}=${shellQuote(String(env[name]))}\n`)
     .join("");
 
 /** Load the baked environment, then start the node program. */

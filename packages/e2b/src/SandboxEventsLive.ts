@@ -4,6 +4,7 @@ import { Random } from "alchemy/Random";
 import { reveal } from "alchemy/Util/Redaction";
 import { WebhookHost } from "alchemy/WebhookHost";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import {
@@ -104,9 +105,7 @@ const verifySignature = (
       crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret + body)),
     ).pipe(Effect.option);
     if (digest._tag === "None") return false;
-    let binary = "";
-    for (const byte of new Uint8Array(digest.value)) binary += String.fromCharCode(byte);
-    const expected = btoa(binary).replace(/=+$/, "");
+    const expected = Base64.encodeUnpadded(new Uint8Array(digest.value));
     return timingSafeEqual(expected, signature);
   });
 
