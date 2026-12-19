@@ -47,7 +47,9 @@ describe.skipIf(!!process.env.FAST).sequential(
       { timeout: 1_500_000 },
     );
 
-    afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 1_200_000 });
+    // Deleting the host waits for Lambda to release its network interface in
+    // the capacity's subnets, which has taken 20 minutes.
+    afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 2_700_000 });
 
     // A suspended sandbox's task is stopped: the next open starts another,
     // which waits for ECS to place it.
