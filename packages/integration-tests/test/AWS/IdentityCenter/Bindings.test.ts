@@ -36,9 +36,9 @@ const directoryUsers = Effect.fn(function* (userName: string) {
     Effect.acquireRelease(
       identitystore.createUser({
         IdentityStoreId: identityStoreId,
-        UserName: userName,
-        DisplayName: userName,
-        Name: { GivenName: "Membership", FamilyName: "Test" },
+        UserName: Redacted.make(userName),
+        DisplayName: Redacted.make(userName),
+        Name: { GivenName: Redacted.make("Membership"), FamilyName: Redacted.make("Test") },
       }),
       (user) =>
         identitystore
