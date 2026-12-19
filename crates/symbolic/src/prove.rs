@@ -1365,6 +1365,20 @@ impl<'m> Run<'m> {
                                 Value::Undef,
                             ))))))
                         }
+                        // A time is the milliseconds it is at: read as them, and made of them.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "DateTime"
+                                && matches!(
+                                    self.program.names.text(*member),
+                                    "toEpochMillis" | "makeUnsafe"
+                                ) =>
+                        {
+                            match args.into_iter().next() {
+                                Some(time @ S::Num(_, true)) => Ok(time),
+                                Some(S::Val(time @ Value::Num(_))) => Ok(S::Val(time)),
+                                _ => Err(gave_up()),
+                            }
+                        }
                         // The day a time falls on: some one text for each time, and nothing more is
                         // taken of it. Two times a day apart may fall on one day, as far as this goes.
                         Lib::Member(module, member)
@@ -6726,7 +6740,7 @@ impl Run<'_> {
     fn edged(
         &mut self,
         aggregate: &Aggregate,
-        policy: &crate::model::Reaction,
+        policies: &[&crate::model::Reaction],
         command: &crate::model::Command,
         existed: bool,
         rule: &Value,
@@ -6763,17 +6777,21 @@ impl Run<'_> {
         } else {
             keep
         };
-        let mut reacting = events.into_iter().filter(|event| {
-            let class = match event {
+        // Each event with each policy that reacts to it.
+        let mut reacting = events.into_iter().flat_map(|event| {
+            let class = match &event {
                 S::Obj(obj) => obj.class,
                 S::Val(Value::Obj(obj)) => obj.class,
                 _ => None,
             };
-            class.is_some_and(|class| policy.on.contains(&class))
+            policies
+                .iter()
+                .filter(move |policy| class.is_some_and(|class| policy.on.contains(&class)))
+                .map(move |policy| (*policy, event.clone()))
         });
         let wakes = match (reacting.next(), reacting.next()) {
             (None, _) => Wakes::Plain,
-            (Some(event), None) => {
+            (Some((policy, event)), None) => {
                 self.wakes(aggregate, policy, &id, event, rule, eventual, sagas, queries)?
             }
             // Two reactions to one command land in no order that is known.
@@ -6989,6 +7007,21 @@ fn settled_by_kind(
             .filter(|kind| !whole.contains(kind))
             .cloned()
             .collect();
+        // Only what something can send is a step: a caller, a Layer of the model, or
+        // what is no Layer at all.
+        let sent = |command: &crate::model::Command| {
+            command.caller
+                || program
+                    .module
+                    .consts
+                    .iter()
+                    .any(|(_, value)| mentions(value, command.class))
+                || program.module.layers.iter().any(|(name, layer)| {
+                    mentions(layer, command.class)
+                        && (model.policies.iter().any(|one| one.name == *name)
+                            || model.sagas.iter().any(|one| one.name == *name))
+                })
+        };
         for policy in &model.policies {
             if left.is_empty() {
                 break;
@@ -7000,27 +7033,12 @@ fn settled_by_kind(
             let mut edges: Vec<Edge> = Vec::new();
             let mut sagas: Vec<Sym> = Vec::new();
             let mut ran = true;
-            // Only what something can send is a step: a caller, a Layer of the model, or
-            // what is no Layer at all.
-            let sent = |command: &crate::model::Command| {
-                command.caller
-                    || program
-                        .module
-                        .consts
-                        .iter()
-                        .any(|(_, value)| mentions(value, command.class))
-                    || program.module.layers.iter().any(|(name, layer)| {
-                        mentions(layer, command.class)
-                            && (model.policies.iter().any(|one| one.name == *name)
-                                || model.sagas.iter().any(|one| one.name == *name))
-                    })
-            };
             for command in aggregate.commands.iter().filter(|command| sent(command)) {
                 for existed in [true, false] {
                     ran &= ways(model, &given, &mut queries, |run, queries| {
                         match run.edged(
                             aggregate,
-                            policy,
+                            &[policy],
                             command,
                             existed,
                             &check.rule,
@@ -7243,6 +7261,87 @@ fn settled_by_kind(
                 }
                 !settled
             });
+        }
+        // No one policy answers: the policies together, each for the events it reacts to,
+        // where none starts or signals a saga. Every way through a command that leaves an
+        // instance of the kind has some policy send or schedule it a last word, which leaves
+        // the rule holding on whatever state it finds. An instance left of the kind was last
+        // left so by a command, whose last word has not landed yet.
+        let together: Vec<&crate::model::Reaction> = model
+            .policies
+            .iter()
+            .filter(|policy| policy.from == check.of && !matches!(policy.handler, Value::Undef))
+            .collect();
+        if !left.is_empty() && together.len() > 1 {
+            let mut queries: Vec<Query> = Vec::new();
+            let mut edges: Vec<Edge> = Vec::new();
+            let mut sagas: Vec<Sym> = Vec::new();
+            let mut ran = true;
+            for command in aggregate.commands.iter().filter(|command| sent(command)) {
+                for existed in [true, false] {
+                    ran &= ways(model, &given, &mut queries, |run, queries| {
+                        match run.edged(
+                            aggregate,
+                            &together,
+                            command,
+                            existed,
+                            &check.rule,
+                            check.eventual,
+                            &mut sagas,
+                            &mut edges,
+                            queries,
+                        ) {
+                            Err(No::Stop) => Ok(()),
+                            other => other,
+                        }
+                    })
+                    .is_ok();
+                }
+            }
+            let plain = sagas.is_empty()
+                && edges
+                    .iter()
+                    .all(|edge| matches!(edge.wakes, Wakes::Plain | Wakes::Direct(_)));
+            if !ran || !plain {
+                note(&format!(
+                    "{}: its policies are not followed together between kinds of state",
+                    check.name
+                ));
+            } else if let Some(answered) = answers(solver, &queries) {
+                let holds = |asked: Option<usize>| asked.is_none_or(|at| answered[at]);
+                let edges: Vec<&Edge> = edges.iter().filter(|edge| !answered[edge.feasible]).collect();
+                // The kinds an instance can be of: from where one begins, by any step.
+                let mut reached = vec![start.clone()];
+                while let Some(more) = edges
+                    .iter()
+                    .find(|edge| reached.contains(&edge.pre) && !reached.contains(&edge.post))
+                {
+                    reached.push(more.post.clone());
+                }
+                left.retain(|bad| {
+                    let lands = |ends: &Ends| match ends {
+                        Ends::Taken(kind, asked) | Ends::Found(kind, asked) => kind != bad || holds(*asked),
+                        Ends::Bare(feasible) => answered[*feasible],
+                    };
+                    let settled = edges.iter().all(|edge| {
+                        !reached.contains(&edge.pre)
+                            || edge.post != *bad
+                            || holds(if edge.pre == *bad {
+                                edge.keep_given
+                            } else {
+                                edge.keep
+                            })
+                            || matches!(&edge.wakes, Wakes::Direct(ends) if lands(ends))
+                    });
+                    if !settled {
+                        note(&format!(
+                            "{}: its policies together do not answer for an instance left {}",
+                            check.name, bad
+                        ));
+                    }
+                    !settled
+                });
+            }
         }
         if left.is_empty() {
             proved.push(at);

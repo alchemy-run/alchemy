@@ -537,7 +537,12 @@
     "models reached": 150
   },
   "Pause.Rearmed": {
-    "NoHoldStaysHeld": "checked: the proof is not followed through PlaceHold: line 49, `DateTime.toEpochMillis(…)` is something only a search runs"
+    "NoHoldStaysHeld": "proved",
+    "models reached": 1
+  },
+  "Pause.Misarmed": {
+    "NoHoldStaysHeld": "broken",
+    "models reached": 350
   },
   "Peal.Belfry": {
     "ChimedNoMoreThanRung": "broken",
