@@ -422,7 +422,7 @@ describe.concurrent("Machine", () => {
           deleteFirst: false,
         });
 
-        // An unresolved pinned name in the same App may collide with the current name, so delete first.
+        // A name still unresolved at plan time is unknown, not changed: no replacement.
         const unresolvedNamePlan = yield* stack.plan(
           Effect.gen(function* () {
             const app = yield* Fly.App("ReplaceSite");
@@ -436,10 +436,7 @@ describe.concurrent("Machine", () => {
             });
           }),
         );
-        expect(unresolvedNamePlan.resources.ReplaceWeb).toMatchObject({
-          action: "replace",
-          deleteFirst: true,
-        });
+        expect(unresolvedNamePlan.resources.ReplaceWeb?.action).toEqual("update");
 
         yield* stack.destroy();
 
@@ -1211,7 +1208,7 @@ describe.concurrent("Machine", () => {
         );
         expect(bindingChangePlan.resources.RegionWeb?.action).toEqual("update");
 
-        // An unresolved region plans a create-first replacement when the name is unpinned.
+        // A region still unresolved at plan time is unknown, not changed: no replacement.
         const unresolvedRegionPlan = yield* stack.plan(
           Effect.gen(function* () {
             const app = yield* Fly.App("RegionSite");
@@ -1224,10 +1221,7 @@ describe.concurrent("Machine", () => {
             });
           }),
         );
-        expect(unresolvedRegionPlan.resources.RegionWeb).toMatchObject({
-          action: "replace",
-          deleteFirst: false,
-        });
+        expect(unresolvedRegionPlan.resources.RegionWeb?.action).toEqual("update");
 
         // Published UDP services are allowed in blue/green when readiness checks exist.
         const udpService = {

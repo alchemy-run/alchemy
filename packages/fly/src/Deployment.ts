@@ -109,9 +109,7 @@ export const validateDeployment = (
   else if (
     (config.services ?? []).some(
       (service) =>
-        (service.protocol ?? "tcp") !== "udp" &&
-        (service.ports?.length ?? 0) > 0 &&
-        !service.checks?.length,
+        service.protocol !== "udp" && (service.ports?.length ?? 0) > 0 && !service.checks?.length,
     )
   )
     message = "Every published TCP service needs a service health check for blue/green deployment.";

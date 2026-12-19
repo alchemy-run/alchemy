@@ -1044,11 +1044,7 @@ const sameInit = (observed: FlyMachineInit | undefined, desired: FlyMachineInit 
   deepEqual(observed ?? {}, desired ?? {}, { stripNullish: true });
 
 const canonicalFiles = (files: FlyFile[] | undefined) =>
-  [...(files ?? [])].sort(
-    (a, b) =>
-      (a.guest_path ?? "").localeCompare(b.guest_path ?? "") ||
-      (a.raw_value ?? "").localeCompare(b.raw_value ?? ""),
-  );
+  [...(files ?? [])].sort((a, b) => (a.guest_path ?? "").localeCompare(b.guest_path ?? ""));
 
 const sameFiles = (observed: FlyFile[] | undefined, desired: FlyFile[] | undefined) =>
   deepEqual(canonicalFiles(observed), canonicalFiles(desired), { stripNullish: true });
@@ -1210,33 +1206,24 @@ export const MachineProvider = () =>
         name?: Input<string>;
         region?: Input<string>;
       };
-      const resolvedApp =
-        fields.app !== undefined && isResolved(fields.app) ? fields.app : undefined;
-      const appResolved = fields.app === undefined || resolvedApp !== undefined;
-      const desiredAppName = resolvedApp !== undefined ? appNameOf(resolvedApp) : undefined;
+      // A new or replaced App is unknown at plan time; either way the Machine moves.
       const appChanged =
-        !appResolved || (desiredAppName !== undefined && desiredAppName !== output.appName);
-      const resolvedName =
-        fields.name !== undefined && isResolved(fields.name) ? fields.name : undefined;
-      const nameResolved = fields.name === undefined || resolvedName !== undefined;
-      const currentBaseName = output.baseName ?? output.name;
-      const desiredName = resolvedName !== undefined ? sanitizeFlyAppName(resolvedName) : undefined;
+        !isResolved(fields.app) || (appNameOf(fields.app) ?? output.appName) !== output.appName;
+      // A name or region that is still an Output is unknown, not changed: only
+      // a resolved value plans a replacement.
+      const nextName = isResolved(fields.name) ? fields.name : undefined;
       const nameChanged =
-        !nameResolved || (desiredName !== undefined && desiredName !== currentBaseName);
-      const resolvedRegion =
-        fields.region !== undefined && isResolved(fields.region) ? fields.region : undefined;
-      const regionResolved = fields.region === undefined || resolvedRegion !== undefined;
+        nextName !== undefined && sanitizeFlyAppName(nextName) !== (output.baseName ?? output.name);
       // An omitted region means the default, never the deployed one: the
       // desired state comes from props alone.
-      const desiredRegion = fields.region === undefined ? DEFAULT_REGION : resolvedRegion;
-      const regionChanged = !regionResolved || desiredRegion !== output.region;
+      const nextRegion = isResolved(fields.region) ? (fields.region ?? DEFAULT_REGION) : undefined;
+      const regionChanged = nextRegion !== undefined && nextRegion !== output.region;
       if (appChanged || nameChanged || regionChanged) {
         return {
           action: "replace" as const,
-          // Machine names are unique per App — delete first only when the
-          // replacement stays in the same App with a pinned name that may
-          // collide with the current Machine.
-          deleteFirst: !appChanged && (!nameResolved || desiredName === currentBaseName),
+          // Machine names are unique per App: delete first only when the
+          // replacement keeps (or may keep) a pinned name in the same App.
+          deleteFirst: !appChanged && fields.name !== undefined && !nameChanged,
         };
       }
       if (output.rolloutPending) return { action: "update" as const };
