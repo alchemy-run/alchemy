@@ -154,14 +154,17 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
         .events({ after: 1 })
         .pipe(Stream.take(9), Stream.runCollect, Effect.timeout("5 seconds"));
       expect(cursors).toEqual(["140", "180"]);
-      expect(events).toMatchObject([
+      // The persisted item can reach the stream from the catch-up read before the last delta.
+      expect(events.filter((event) => event.type === "item")).toMatchObject([
+        { seq: 2, item: { text: "ok" } },
+      ]);
+      expect(events.filter((event) => event.type !== "item")).toMatchObject([
         { type: "status", status: "working" },
         { type: "live", text: "" },
         { type: "live", text: "o" },
         { type: "live", text: "ok" },
         { type: "live", tools: [{ input: "ab" }] },
         { type: "live", tools: [{ input: "abc" }] },
-        { type: "item", seq: 2, item: { text: "ok" } },
         { type: "live", text: "" },
         { type: "status", status: "idle" },
       ]);

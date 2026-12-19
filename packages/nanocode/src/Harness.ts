@@ -936,8 +936,10 @@ function makeEngine(
         });
       const subagents: Subagents = {
         agents: child((runtime) => runtime.subagents.agents()),
-        agentsPage: ({ after, limit = 100 } = {}) =>
-          child((runtime) => runtime.subagents.agentsPage({ after, limit })),
+        agentsPage: (options = {}) =>
+          child((runtime) =>
+            runtime.subagents.agentsPage({ after: options.after, limit: options.limit ?? 100 }),
+          ),
         events: () =>
           Effect.fail(failure("A local Nanocode runtime keeps no subagent events. Use a Split.")),
         sendUserMessage: (id, message, priority) =>

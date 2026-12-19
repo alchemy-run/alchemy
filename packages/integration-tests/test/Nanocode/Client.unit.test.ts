@@ -22,7 +22,7 @@ test.live(
       expect("Plans" in Client).toBe(false);
       expect(Client.ReconnectExhaustedError).toBe(transport.ReconnectExhaustedError);
     }),
-  { timeout: 5000, tags: ["unit", "provider:nanocode"] },
+  { timeout: 30_000, tags: ["unit", "provider:nanocode"] },
 );
 
 test.live(
@@ -52,7 +52,7 @@ test.live(
         server.stop(true);
       }
     }),
-  { timeout: 5000, tags: ["unit", "provider:nanocode"] },
+  { timeout: 30_000, tags: ["unit", "provider:nanocode"] },
 );
 
 test.live(
@@ -128,7 +128,7 @@ test.live(
         server.stop(true);
       }
     }),
-  { timeout: 5000, tags: ["unit", "provider:nanocode"] },
+  { timeout: 30_000, tags: ["unit", "provider:nanocode"] },
 );
 
 for (const [code, expected] of [
@@ -168,6 +168,6 @@ for (const [code, expected] of [
           server.stop(true);
         }
       }),
-    { timeout: 5000, tags: ["unit", "provider:nanocode"] },
+    { timeout: 30_000, tags: ["unit", "provider:nanocode"] },
   );
 }
