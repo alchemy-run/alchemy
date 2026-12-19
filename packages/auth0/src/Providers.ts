@@ -96,6 +96,7 @@ import {
   UniversalLoginTemplate,
   UniversalLoginTemplateProvider,
 } from "./UniversalLoginTemplate.ts";
+import { User, UserProvider } from "./User.ts";
 import { UserAttributeProfile, UserAttributeProfileProvider } from "./UserAttributeProfile.ts";
 
 export { Credentials } from "@distilled.cloud/auth0/Credentials";
@@ -173,6 +174,7 @@ export const providers = () =>
       SupplementalSignalConfig,
       Tenant,
       TokenExchangeProfile,
+      User,
     ]),
   ).pipe(
     Layer.provide(
@@ -237,6 +239,7 @@ export const providers = () =>
         SupplementalSignalConfigProvider(),
         TenantProvider(),
         TokenExchangeProfileProvider(),
+        UserProvider(),
       ),
     ),
     Layer.provideMerge(Layer.succeed(Auth0Retry, Retry.policy)),

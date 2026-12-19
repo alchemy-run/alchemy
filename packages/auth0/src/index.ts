@@ -83,6 +83,7 @@ export * from "./SendTestEventHttp.ts";
 export * from "./SupplementalSignalConfig.ts";
 export * from "./Tenant.ts";
 export * from "./TokenExchangeProfile.ts";
+export * from "./User.ts";
 export * from "./UniversalLoginTemplate.ts";
 
 // Operation bindings (W6), generated from the catalog: one distilled operation each.
