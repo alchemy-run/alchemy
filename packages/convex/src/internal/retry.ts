@@ -1,6 +1,10 @@
 import * as Retry from "@distilled.cloud/convex/Retry";
 import { isThrottling } from "@distilled.cloud/core/category";
+import * as DeployRetry from "alchemy/DeployRetry";
 import type * as Effect from "effect/Effect";
+
+/** A read can repeat on every transient failure. */
+export const retryRead = Retry.policy(DeployRetry.policy);
 
 /**
  * The retry policy for a Convex create. Convex answers a repeated create by
@@ -9,7 +13,7 @@ import type * as Effect from "effect/Effect";
  */
 export const createPolicy = {
   while: (error: unknown) => isThrottling(error),
-  backoff: { baseMs: 1000, factor: 2, capMs: 5000, maxRetries: 6, jitterMs: 50 },
+  backoff: { baseMs: 1000, factor: 2, capMs: 5000, jitterMs: 50, maxRetries: 6 },
 };
 
 /** Run a create that retries on throttling only. */

@@ -7,6 +7,9 @@ import * as E2B from "@alchemy.run/e2b";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Sandboxes as SandboxesService } from "../Sandbox.ts";
+import { mountWorkspaces, openWorkspace, removeWorkspace } from "../Workspaces.ts";
+
+const USE = { platform: "AIE2B.Sandboxes" };
 
 /** Options of {@link Sandboxes}. */
 export interface SandboxesOptions {
@@ -24,10 +27,14 @@ export interface SandboxesOptions {
  *
  * **Example:** Sandboxes from a template
  * ```typescript
+ * import * as AI from "@alchemy.run/ai";
  * import * as AIE2B from "@alchemy.run/ai/E2B";
  * import * as E2B from "@alchemy.run/e2b";
+ * import * as Layer from "effect/Layer";
  *
- * export const Sandbox = AIE2B.Sandboxes(E2B.Template("Base", { image: "node:22-bookworm" }));
+ * export const Sandbox = AIE2B.Sandboxes(
+ *   E2B.Template("Base", { image: "node:22-bookworm" }),
+ * ).pipe(Layer.provide(AI.EphemeralWorkspaces));
  * ```
  *
  * @layer
@@ -42,16 +49,20 @@ export const Sandboxes = <E, R>(
   return Layer.effect(
     SandboxesService,
     Effect.gen(function* () {
-      const sandboxes = yield* E2B.CreateSandbox(yield* base);
+      const template = yield* base;
+      // What a sandbox starts from is what its workspaces mount on.
+      const workspaces = yield* mountWorkspaces(template);
+      const sandboxes = yield* E2B.CreateSandbox(template);
       const find = (key: string) =>
         sandboxes.list({ metadata: { key }, state: ["running", "paused"] });
 
       return {
         open: Effect.fn(function* (key) {
           const [existing] = yield* find(key);
-          return existing
+          const sandbox = existing
             ? yield* sandboxes.connect(existing.sandboxID, { timeout })
             : yield* sandboxes.create({ metadata: { key }, timeout });
+          return yield* openWorkspace(workspaces, key, sandbox, USE);
         }),
         suspend: Effect.fn(function* (key) {
           const [existing] = yield* find(key);
@@ -61,6 +72,9 @@ export const Sandboxes = <E, R>(
         }),
         remove: Effect.fn(function* (key) {
           const found = yield* find(key);
+          if (found[0] !== undefined) {
+            yield* removeWorkspace(workspaces, key, sandboxes.connect(found[0].sandboxID));
+          }
           yield* Effect.forEach(found, (sandbox) => sandboxes.kill(sandbox.sandboxID));
         }),
       };

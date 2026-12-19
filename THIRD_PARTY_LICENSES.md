@@ -120,18 +120,32 @@ The D1 simulator contains a TypeScript port of SQLite shell quoting logic.
 SQLite's deliverable source code, including its command-line interface, has
 been dedicated to the public domain. See <https://www.sqlite.org/copyright.html>.
 
+## Convex
+
+Parts of `packages/convex/src/internal/bundle` and
+`packages/convex/src/internal/schemaChecks.ts` are ports of the
+bundler and CLI of the `convex` npm package v1.48.0, with later changes up to
+v1.51.2, rewritten with Effect.
+The source comments identify the corresponding upstream files.
+
+Copyright 2026 Convex, Inc.
+
+The Convex portions are provided under the Apache License, Version 2.0, which
+is reproduced in `LICENSE`.
+
 ## Upstream source references
 
-- Astro: [`a2240c43830e29c1d85667f4c610655d6b10253f`](https://github.com/withastro/astro/tree/a2240c43830e29c1d85667f4c610655d6b10253f)
-- SvelteKit: [`f36b3a4cd307bd8c89e03fa191becc175e7b3077`](https://github.com/sveltejs/kit/tree/f36b3a4cd307bd8c89e03fa191becc175e7b3077)
-- Waku: [`39e868f2638c27de9635c68ebf965e14a4112e9b`](https://github.com/wakujs/waku/tree/39e868f2638c27de9635c68ebf965e14a4112e9b)
+- Astro: [`e5cd3347b605d598d50995825f7eb149937fc3e8`](https://github.com/withastro/astro/tree/e5cd3347b605d598d50995825f7eb149937fc3e8)
+- SvelteKit: [`b7148c5cafb8540304dee66bd9c8032f4990afa5`](https://github.com/sveltejs/kit/tree/b7148c5cafb8540304dee66bd9c8032f4990afa5)
+- Waku: [`446235526dd89c632ee3856e5e68f907fcdafb9b`](https://github.com/wakujs/waku/tree/446235526dd89c632ee3856e5e68f907fcdafb9b)
 - Cloudflare Workers SDK: [`b2bcd66cb72e37683f467be18117fe7b71964ec8`](https://github.com/cloudflare/workers-sdk/tree/b2bcd66cb72e37683f467be18117fe7b71964ec8)
 - Cloudflare Workers SDK (local R2 S3 endpoint, `R2BucketS3.worker.ts`): [`b2bcd66cb72e37683f467be18117fe7b71964ec8`](https://github.com/cloudflare/workers-sdk/tree/b2bcd66cb72e37683f467be18117fe7b71964ec8)
-- OpenNext for Cloudflare: [`da4b7fc8c89441a6f96205635fa70e329d1f0df7`](https://github.com/opennextjs/opennextjs-cloudflare/tree/da4b7fc8c89441a6f96205635fa70e329d1f0df7)
+- OpenNext for Cloudflare: [`72676e85eefcdb228f0b276d08d1053c2cbc0e4d`](https://github.com/opennextjs/opennextjs-cloudflare/tree/72676e85eefcdb228f0b276d08d1053c2cbc0e4d)
 - SST: <https://github.com/sst/sst>
 - node-sanitize-filename: <https://github.com/parshap/node-sanitize-filename>
 - node-ignore: <https://github.com/kaelzhang/node-ignore>
 - SQLite: <https://github.com/sqlite/sqlite>
+- Convex: <https://github.com/get-convex/convex-backend> (`npm-packages/convex`)
 
 The first-class `submodules/` checkouts (distilled, floci) are separate works
 governed by the license files in their respective repositories. This notice covers code copied

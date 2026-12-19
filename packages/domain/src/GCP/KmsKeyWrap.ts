@@ -2,6 +2,7 @@ import type { CryptoKey } from "@alchemy.run/gcp/KMS/CryptoKey";
 import { Decrypt } from "@alchemy.run/gcp/KMS/Decrypt";
 import { Encrypt } from "@alchemy.run/gcp/KMS/Encrypt";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import type * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import {
@@ -35,13 +36,6 @@ export interface KmsKeyWrapOptions {
 
 /** What an intermediate key is bound to: it belongs to no one subject. */
 const INTERMEDIATE_PURPOSE = "alchemy-domain-vault-intermediate-key";
-
-// KMS takes its additional authenticated data as base64.
-const aad = (text: string) => {
-  let binary = "";
-  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
-  return btoa(binary);
-};
 
 /**
  * Wrap each subject's key under a Cloud KMS key. KMS encrypts and decrypts
@@ -119,7 +113,7 @@ export const KmsKeyWrap = <E = never, R = never>(
         const made = yield* newKey;
         const sealed = yield* encrypt({
           plaintext: Redacted.make(made),
-          additionalAuthenticatedData: aad(binding),
+          additionalAuthenticatedData: Base64.encode(binding),
         }).pipe(Effect.mapError(failed(subject)));
         if (sealed.ciphertext === undefined) return yield* missing(subject);
         return { key: made, wrapped: sealed.ciphertext };
@@ -127,7 +121,7 @@ export const KmsKeyWrap = <E = never, R = never>(
       const unwrapUnder = Effect.fn(function* (subject: string, wrapped: string, binding: string) {
         const opened = yield* decrypt({
           ciphertext: wrapped,
-          additionalAuthenticatedData: aad(binding),
+          additionalAuthenticatedData: Base64.encode(binding),
         }).pipe(Effect.mapError(failed(subject)));
         if (opened.plaintext === undefined) return yield* missing(subject);
         // Cloud KMS decodes the plaintext as a secret (`Redacted`); the key is used as text.

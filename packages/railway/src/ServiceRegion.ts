@@ -1,5 +1,6 @@
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import { environmentPatchCommit, readEnvironmentConfig } from "./GraphQL.ts";
 import { withEnvironmentConfigLock } from "./transient.ts";
@@ -41,9 +42,6 @@ class ServiceRegionPending extends Data.TaggedError("Railway.ServiceRegionPendin
   serviceId: string;
   region: string;
 }> {}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** Replicas Railway is actually placing. Empty objects and nulls are absent. */
 export const activeReplicaRegions = (
@@ -114,15 +112,15 @@ export const regionPlacementPatch = (
 
 /** `deploy.multiRegionConfig` for `serviceId` inside an environment config. */
 export const serviceRegionPlacement = (config: unknown, serviceId: string): RegionPlacement => {
-  if (!isRecord(config)) return {};
+  if (!Predicate.isObject(config)) return {};
   const services = config.services;
-  if (!isRecord(services)) return {};
+  if (!Predicate.isObject(services)) return {};
   const service = services[serviceId];
-  if (!isRecord(service)) return {};
+  if (!Predicate.isObject(service)) return {};
   const deploy = service.deploy;
-  if (!isRecord(deploy)) return {};
+  if (!Predicate.isObject(deploy)) return {};
   const multiRegionConfig = deploy.multiRegionConfig;
-  if (!isRecord(multiRegionConfig)) return {};
+  if (!Predicate.isObject(multiRegionConfig)) return {};
 
   const placement: RegionPlacement = {};
   for (const [region, value] of Object.entries(multiRegionConfig)) {
@@ -130,7 +128,7 @@ export const serviceRegionPlacement = (config: unknown, serviceId: string): Regi
       placement[region] = null;
       continue;
     }
-    if (!isRecord(value)) continue;
+    if (!Predicate.isObject(value)) continue;
     const replicas = value.numReplicas;
     placement[region] = typeof replicas === "number" ? { numReplicas: replicas } : {};
   }

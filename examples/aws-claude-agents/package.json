@@ -1,0 +1,22 @@
+{
+  "name": "aws-claude-agents",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alchemy-run/alchemy.git",
+    "directory": "examples/aws-claude-agents"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "deploy": "alchemy deploy",
+    "destroy": "alchemy destroy"
+  },
+  "dependencies": {
+    "@alchemy.run/ai": "workspace:*",
+    "@alchemy.run/aws": "workspace:*",
+    "alchemy": "workspace:*",
+    "effect": "catalog:"
+  }
+}

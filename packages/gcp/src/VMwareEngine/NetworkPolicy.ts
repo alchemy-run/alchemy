@@ -52,7 +52,7 @@ export type NetworkPolicyProps = {
   networkPolicyId?: string;
   /**
    * Region. Immutable — changing it replaces the policy.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
