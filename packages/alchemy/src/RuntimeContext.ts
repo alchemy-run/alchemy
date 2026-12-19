@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import type { HttpEffect } from "./Http.ts";
 import type { Output } from "./Output.ts";
+import { isRedactedMarker, parseEnvValue, type RedactedMarker } from "./Util/EnvValue.ts";
 import { reveal } from "./Util/Redaction.ts";
 
 export interface BaseRuntimeContext {
@@ -129,29 +130,7 @@ export const capturedEnvKeys = (resource: unknown): string[] => {
  */
 export const sanitizeKey = (key: string): string => key.replaceAll(/[^a-zA-Z0-9]/g, "_");
 
-/**
- * The wire format `RuntimeContext.set`/`get` use to carry a `Redacted` value
- * through an environment variable. `JSON.stringify(Redacted)` emits the
- * literal string `"<redacted>"` and loses the value, so secrets are
- * serialized as this marker and the runtime `get` path rebuilds the wrapper.
- */
-export interface RedactedMarker {
-  readonly _tag: "Redacted";
-  readonly value: unknown;
-}
-
-/**
- * Detect the (already JSON-parsed) {@link RedactedMarker} shape. After
- * `JSON.parse` the marker is a plain object — `Redacted.isRedacted` is
- * always `false` on it — so detection is structural.
- */
-export const isRedactedMarker = (value: unknown): value is RedactedMarker =>
-  typeof value === "object" &&
-  value !== null &&
-  !Array.isArray(value) &&
-  (value as { _tag?: unknown })._tag === "Redacted" &&
-  "value" in value &&
-  Object.keys(value).length === 2;
+export { isRedactedMarker, type RedactedMarker } from "./Util/EnvValue.ts";
 
 /**
  * Returns true when {@link unpackEnvValue}'s `JSON.parse` would reinterpret
@@ -246,9 +225,6 @@ export const splitEnvStrings = (env: Record<string, unknown> | undefined) => {
 export const packEnvValueKeepRedacted = (value: unknown): string | Redacted.Redacted<string> =>
   Redacted.isRedacted(value) ? value.pipe(packEnvValue, Redacted.make) : packEnvValue(value);
 
-// Only JSON's four whitespace characters may precede a valid JSON value.
-const possibleJson = /^[\x20\t\r\n]*["{[0-9tfn-]/;
-
 /**
  * Parse an env-var string produced by {@link packEnvValue} back into its
  * value: rebuild `Redacted` from the marker, return other JSON values
@@ -263,21 +239,8 @@ const possibleJson = /^[\x20\t\r\n]*["{[0-9tfn-]/;
  * reads use {@link unwrapRedactedMarker} instead.
  */
 export const unpackEnvValue = <T>(raw: string | undefined): T | undefined => {
-  if (raw === undefined) {
-    return undefined;
-  }
-  if (typeof raw === "string" && !possibleJson.test(raw)) {
-    return raw as unknown as T;
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (isRedactedMarker(parsed)) {
-      return Redacted.make(parsed.value) as unknown as T;
-    }
-    return parsed as T;
-  } catch {
-    return raw as unknown as T; // assume it's just a string
-  }
+  const value = parseEnvValue(raw);
+  return (isRedactedMarker(value) ? Redacted.make(value.value) : value) as T | undefined;
 };
 
 /**
