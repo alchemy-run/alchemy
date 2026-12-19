@@ -153,8 +153,8 @@ export const bind = <Operations extends Record<string, Operation>, E>(
   Object.fromEntries(
     Object.entries(operations).map(([name, operation]) => [
       name,
-      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- generic over the operation table; Bound<Operations> types each method with its own errors
       (input: never) =>
+        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- generic over the operation table; Bound<Operations> types each method with its own errors
         reads.includes(name) ? retryTransient(call(operation(input))) : call(operation(input)),
     ]),
   ) as unknown as Bound<Operations, E>;
@@ -176,12 +176,13 @@ export type SessionsCredential =
 /** The credential as the host reads it: an Output is bound into the host's environment. */
 const credentialOf = (
   token: SessionsCredential,
-): Effect.Effect<Effect.Effect<Redacted.Redacted<string>, AuthorizationError, RuntimeContext>> =>
-  Output.isOutput(token)
-    ? (token as unknown as Output.Output<Redacted.Redacted<string>, never>).asEffect()
-    : "credential" in token
-      ? Effect.succeed(token.credential)
-      : Effect.succeed(Effect.succeed(token));
+): Effect.Effect<Effect.Effect<Redacted.Redacted<string>, AuthorizationError, RuntimeContext>> => {
+  if (Output.isOutput(token))
+    return (token as unknown as Output.Output<Redacted.Redacted<string>, never>).asEffect();
+  if ("credential" in token) return Effect.succeed(token.credential);
+  const literal = Effect.succeed(token);
+  return Effect.succeed(literal);
+};
 
 /** The service binding a host Worker uses to reach this runner. */
 export const bindingName = (runner: Worker) => sanitizeKey("Nanocode" + runner.LogicalId);
