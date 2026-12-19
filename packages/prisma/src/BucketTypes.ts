@@ -1,5 +1,5 @@
-import type * as Presign from "@distilled.cloud/aws/Presign";
-import type * as S3 from "@distilled.cloud/aws/s3";
+import type * as S3 from "@distilled.cloud/s3";
+import type * as Presign from "@distilled.cloud/s3/Presign";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";

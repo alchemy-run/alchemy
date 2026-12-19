@@ -4,8 +4,11 @@
  * (`ReadBucket.ts`, `WriteBucket.ts`, `ReadWriteBucket.ts`) build their public
  * clients on top of these primitives.
  */
-import { Credentials, Endpoint, Presign, Region } from "@distilled.cloud/aws";
-import * as S3 from "@distilled.cloud/aws/s3";
+import * as S3 from "@distilled.cloud/s3";
+import * as Credentials from "@distilled.cloud/s3/Credentials";
+import * as Endpoint from "@distilled.cloud/s3/Endpoint";
+import * as Presign from "@distilled.cloud/s3/Presign";
+import * as Region from "@distilled.cloud/s3/Region";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";

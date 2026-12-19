@@ -1,5 +1,5 @@
-import type * as Presign from "@distilled.cloud/aws/Presign";
-import * as S3 from "@distilled.cloud/aws/s3";
+import * as S3 from "@distilled.cloud/s3";
+import type * as Presign from "@distilled.cloud/s3/Presign";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
