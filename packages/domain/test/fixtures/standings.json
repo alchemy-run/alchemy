@@ -825,5 +825,19 @@
     "ThePursesHoldWhatWasPutIn": "broken",
     "Purse.NeverNegative": "checked: Fund is not shown to keep it",
     "models reached": 167
+  },
+  "Spool.Renaming": {
+    "Renamed.NeverUnwound": "broken",
+    "models reached": 6,
+    "taken for granted": [
+      "no instance of Renamed records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Spool.Spacing": {
+    "Spaced.OneTurn": "broken",
+    "models reached": 6,
+    "taken for granted": [
+      "no instance of Spaced records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
   }
 }
