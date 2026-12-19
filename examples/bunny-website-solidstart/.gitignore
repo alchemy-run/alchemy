@@ -4,4 +4,5 @@ dist/
 .output/
 .nuxt/
 .vinxi/
+.solid-start/
 *.tsbuildinfo
