@@ -60,7 +60,7 @@ test.provider(
           const bucket = yield* AWS.S3.Bucket("IdentityStateBucket", {
             encryption: {
               sseAlgorithm: "aws:kms",
-              kmsMasterKeyId: Redacted.make(first.keyArn),
+              kmsMasterKeyId: first.keyArn,
             },
           });
           return { bucket, first, second };
@@ -73,7 +73,7 @@ test.provider(
             prefix: "pr1587",
             encryption: {
               sseAlgorithm: "aws:kms",
-              kmsMasterKeyId: Redacted.make(key),
+              kmsMasterKeyId: key,
               bucketKeyEnabled,
             },
           });
