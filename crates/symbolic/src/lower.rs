@@ -33,6 +33,10 @@ pub enum Kind {
     Rewrite,
     /// Something that puts what an instance recorded into fewer events.
     Compaction,
+    /// A class of `Schema.Class`: its instances hold the fields it declares.
+    Class,
+    /// A class of `Schema.TaggedClass`: its instances hold its tag too.
+    TaggedClass,
     Other,
 }
 
@@ -364,6 +368,14 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
                     .or(call["callee"]["callee"]["property"]["name"].as_str())
                     .map(kind_of)
                     .unwrap_or(Kind::Other);
+                // `Schema.Class<Self>(id)(fields)` and `Schema.TaggedClass<Self>()(tag, fields)`.
+                let kind = match call["callee"]["callee"]["property"]["name"].as_str() {
+                    Some("Class") if call["callee"]["callee"]["object"]["name"] == "Schema" => Kind::Class,
+                    Some("TaggedClass") if call["callee"]["callee"]["object"]["name"] == "Schema" => {
+                        Kind::TaggedClass
+                    }
+                    _ => kind,
+                };
                 let arguments = call["arguments"].as_array();
                 let tag = arguments
                     .and_then(|list| list.first())
@@ -381,6 +393,13 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
                         // Given as a thunk, `() => ({ ... })`, it is what the thunk gives:
                         // a declaration is one so that it can name what is declared after it.
                         .map(|node| lowering.expr(thunked(node))),
+                    // The fields a schema's class declares: what its instances are held to.
+                    Kind::Class => arguments
+                        .and_then(|list| list.first())
+                        .map(|node| lowering.expr(node)),
+                    Kind::TaggedClass => arguments
+                        .and_then(|list| list.get(1))
+                        .map(|node| lowering.expr(node)),
                     _ => None,
                 };
                 // The fields it is declared with, where they are written out: an object, or a
@@ -426,7 +445,8 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
                         .as_array()
                         .and_then(|all| all.iter().find(|property| property["key"]["name"] == "input"))
                         .and_then(|input| written(&input["value"])),
-                    (Kind::Event | Kind::Rejection, Some(fields)) => written(fields),
+                    (Kind::Event | Kind::Rejection | Kind::TaggedClass, Some(fields)) => written(fields),
+                    (Kind::Class, _) => arguments.and_then(|list| list.first()).and_then(written),
                     _ => None,
                 }
                 .map(|names| names.iter().map(|name| lowering.names.of(name)).collect());
@@ -1055,6 +1075,11 @@ impl Lowering<'_> {
             }
             Some("NewExpression") => match node["callee"]["name"].as_str() {
                 Some(name) => Expr::New(self.names.of(name), self.list(&node["arguments"])),
+                // `new SchemaIssue.MissingKey(...)`: why an optic the code wrote leads nowhere.
+                // Nothing reads inside one.
+                None if node["callee"]["object"]["name"] == "SchemaIssue" => {
+                    Expr::Lit(Value::Lib(Arc::new(Lib::Issue)))
+                }
                 None => self.no(node, "new of something that is not a class by name"),
             },
             Some("YieldExpression") => Expr::Yield(Box::new(self.expr(&node["argument"]))),

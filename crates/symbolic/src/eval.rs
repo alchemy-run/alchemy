@@ -123,14 +123,14 @@ pub fn given() -> Sym {
     Sym(GIVEN.load(std::sync::atomic::Ordering::Relaxed))
 }
 
-fn unread<T>(line: u32, what: impl Into<String>) -> Res<T> {
+pub(crate) fn unread<T>(line: u32, what: impl Into<String>) -> Res<T> {
     Err(Stop::Unread(Unread {
         line,
         what: what.into(),
     }))
 }
 
-fn lib(lib: Lib) -> Value {
+pub(crate) fn lib(lib: Lib) -> Value {
     Value::Lib(Arc::new(lib))
 }
 
@@ -248,26 +248,33 @@ impl Program {
         // Any other value of the module is what its expression gives, where the engine runs
         // it: a limit, a list of names. One it does not run is left out, and code that
         // reads it is stopped there. Twice over, so that one may read another written after it.
-        for _ in 0..2 {
-            let mut made = Vec::new();
-            let mut unmade = Vec::new();
-            for (name, expr) in &program.module.consts {
-                if matches!(expr, Expr::Function(_) | Expr::Lit(_)) || program.globals.contains_key(name) {
+        // A value is there for the ones written after it as soon as it is made, and the
+        // rest are tried again for as long as another one is made: one may read another
+        // written after it.
+        loop {
+            let mut progressed = false;
+            for at in 0..program.module.consts.len() {
+                let (name, expr) = &program.module.consts[at];
+                let name = *name;
+                if matches!(expr, Expr::Function(_) | Expr::Lit(_)) || program.globals.contains_key(&name) {
                     continue;
                 }
                 match program.eval(expr, &Env::default(), &mut None) {
-                    Ok(value) => made.push((*name, value)),
-                    Err(Stop::Unread(why)) => unmade.push((*name, why)),
+                    Ok(value) => {
+                        program.unmade.remove(&name);
+                        program.globals.insert(name, value);
+                        progressed = true;
+                    }
+                    // What stopped it the last time it was tried is what stands.
+                    Err(Stop::Unread(why)) => {
+                        program.unmade.insert(name, why);
+                    }
                     Err(_) => {}
                 }
             }
-            for (name, _) in &made {
-                program.unmade.remove(name);
+            if !progressed {
+                break;
             }
-            program.globals.extend(made);
-            // What stopped it the last time is what stands: one that reads another written
-            // after it is tried again, and what stops it then is its own.
-            program.unmade.extend(unmade);
         }
         program
     }
@@ -618,6 +625,7 @@ impl Program {
                     | "catch"
                     | "catchAll"
                     | "orElse"
+                    | "mapError"
                     | "result"
                     | "filterOrFail"
                     | "orElseSucceed"
@@ -918,19 +926,66 @@ impl Program {
                         },
                         _ => unread(line, "a service given that is no request context of the model"),
                     },
-                    ("Optic", "id") => Ok(lib(Lib::Optic(Vec::new()))),
-                    ("Optic", "replace") => {
-                        let whole = first(&mut args);
-                        let path = match first(&mut args) {
-                            Value::Lib(inner) => match &*inner {
-                                Lib::Optic(path) => path.clone(),
-                                _ => return unread(line, "Optic.replace through something that is no optic"),
-                            },
-                            _ => return unread(line, "Optic.replace through something that is no optic"),
+                    ("Optic", member) => match self.optic_function(member, args, line, host) {
+                        Some(made) => made,
+                        None => unread(line, format!("Optic.{member}, which the engine has no model for")),
+                    },
+                    // `Result.match(result, { onFailure, onSuccess })`.
+                    ("Result", "match") if args.len() == 2 => {
+                        let result = first(&mut args);
+                        let (key, held) = match self.tag_of(&result).as_deref() {
+                            Some("Success") => ("onSuccess", "success"),
+                            Some("Failure") => ("onFailure", "failure"),
+                            _ => return unread(line, "Result.match of something that is no Result"),
                         };
-                        let with = first(&mut args);
-                        self.focus(&path, &whole, &mut |_| Ok(with.clone()))
+                        let field = |of: &Value, key: &str| match of {
+                            Value::Obj(obj) => self
+                                .names
+                                .find(key)
+                                .and_then(|key| obj.get(key).cloned())
+                                .unwrap_or(Value::Undef),
+                            _ => Value::Undef,
+                        };
+                        let case = field(&first(&mut args), key);
+                        self.call(&case, vec![field(&result, held)], line, host)
                     }
+                    // `Result.getOrElse(result, orElse)`: the other is given the failure.
+                    ("Result", "getOrElse") if args.len() == 2 => {
+                        let result = first(&mut args);
+                        let field = |key: &str| match &result {
+                            Value::Obj(obj) => self
+                                .names
+                                .find(key)
+                                .and_then(|key| obj.get(key).cloned())
+                                .unwrap_or(Value::Undef),
+                            _ => Value::Undef,
+                        };
+                        match self.tag_of(&result).as_deref() {
+                            Some("Success") => Ok(field("success")),
+                            Some("Failure") => {
+                                self.call(&first(&mut args), vec![field("failure")], line, host)
+                            }
+                            _ => unread(line, "Result.getOrElse of something that is no Result"),
+                        }
+                    }
+                    // A `Result` as an effect: what it holds, or a failure with what it failed with.
+                    ("Effect", "fromResult") => {
+                        let result = first(&mut args);
+                        let field = |key: &str| match &result {
+                            Value::Obj(obj) => self
+                                .names
+                                .find(key)
+                                .and_then(|key| obj.get(key).cloned())
+                                .unwrap_or(Value::Undef),
+                            _ => Value::Undef,
+                        };
+                        match self.tag_of(&result).as_deref() {
+                            Some("Success") => Ok(lib(Lib::Effect(Effect::Succeed(field("success"))))),
+                            Some("Failure") => Ok(lib(Lib::Effect(Effect::Fail(field("failure"))))),
+                            _ => unread(line, "Effect.fromResult of something that is no Result"),
+                        }
+                    }
+                    ("Effect", "mapError") => Ok(lib(Lib::Op(Op::MapError(first(&mut args))))),
                     // A time is the milliseconds it is at: a day is the day those fall on.
                     ("DateTime", "formatIsoDate" | "formatIsoDateUtc") => match first(&mut args) {
                         Value::Num(millis) => Ok(Value::Str(Arc::from(day_of(millis)))),
@@ -977,6 +1032,23 @@ impl Program {
                     },
                     // What a schema is made of is never run by a handler: it stays a schema,
                     // whatever is called on it.
+                    // An instance of a class as its fields. Any other schema is its own
+                    // values, where it is read whole and so holds no class within it.
+                    ("Schema", "toIso") => match args.first() {
+                        Some(Value::Lib(inner)) => match &**inner {
+                            Lib::Class(class)
+                                if matches!(self.kind(*class), Kind::Class | Kind::TaggedClass) =>
+                            {
+                                Ok(lib(Lib::Optic(vec![Step::Class(*class)])))
+                            }
+                            Lib::Schema(described) if whole(&described.ty) => Ok(lib(Lib::Optic(Vec::new()))),
+                            Lib::Member(..) if whole(&self.described(&args[0])) => {
+                                Ok(lib(Lib::Optic(Vec::new())))
+                            }
+                            _ => unread(line, "Schema.toIso of a schema the engine does not read whole"),
+                        },
+                        _ => unread(line, "Schema.toIso of something that is no schema"),
+                    },
                     ("Schema", member) => Ok(match self.declared(member, &args) {
                         Some(described) => lib(Lib::Schema(Arc::new(described))),
                         None => Value::Lib(callee.clone()),
@@ -1021,11 +1093,15 @@ impl Program {
                 Value::Num(*slot as f64),
                 first(&mut args),
             ]))),
-            Lib::Modify(path, change) => {
+            Lib::Modify(steps, change, all) => {
                 let whole = first(&mut args);
-                self.focus(path, &whole, &mut |part| {
-                    self.call(change, vec![part], line, &mut None)
-                })
+                self.optic_modify(steps, change, *all, &whole, line, host)
+            }
+            // The rest of what a function was given, with the value it works on first.
+            Lib::Partial(module, member, rest) => {
+                let mut all = vec![first(&mut args)];
+                all.extend(rest.iter().cloned());
+                self.call_lib(&Arc::new(Lib::Member(*module, *member)), all, line, host)
             }
             Lib::Is(described) => match allows(&described.ty, &first(&mut args), &self.names) {
                 Some(is) => Ok(Value::Bool(is)),
@@ -1064,11 +1140,22 @@ impl Program {
                 Lib::Member(module, _) if self.names.text(*module) == "Schema" => {
                     return Ok(match name {
                         "make" | "makeUnsafe" => args.first().cloned().unwrap_or(Value::Undef),
-                        "check" => match self.checked(receiver, &args) {
-                            Some(described) => lib(Lib::Schema(Arc::new(described))),
-                            None => receiver.clone(),
-                        },
-                        _ => receiver.clone(),
+                        "annotate" | "annotateKey" => receiver.clone(),
+                        // Held to something more, or made into another schema: a number to
+                        // its bounds, and anything else to what is not read, so whether a
+                        // value is one is no longer said.
+                        "check" => lib(Lib::Schema(Arc::new(self.checked(receiver, &args).unwrap_or(
+                            Described {
+                                ty: Type::Any,
+                                tag: None,
+                                cases: Vec::new(),
+                            },
+                        )))),
+                        _ => lib(Lib::Schema(Arc::new(Described {
+                            ty: Type::Any,
+                            tag: None,
+                            cases: Vec::new(),
+                        }))),
                     });
                 }
                 Lib::Schema(described) => {
@@ -1113,7 +1200,11 @@ impl Program {
                         }
                         // Made into another schema some way that is not read: what its values
                         // are is no longer said.
-                        _ => Ok(lib(Lib::Member(self.names.met("Schema"), self.names.met(name)))),
+                        _ => Ok(lib(Lib::Schema(Arc::new(Described {
+                            ty: Type::Any,
+                            tag: None,
+                            cases: Vec::new(),
+                        })))),
                     };
                 }
                 // An operation of an external system: what it answers is not the model's to say.
@@ -1199,33 +1290,15 @@ impl Program {
                     return Ok(Value::Obj(Arc::new(Obj { class: None, fields })));
                 }
                 // `Event.make(fields)` is `new Event(fields)`.
+                Lib::Class(class)
+                    if name == "make" && matches!(self.kind(*class), Kind::Class | Kind::TaggedClass) =>
+                {
+                    return self.instantiate(*class, args.first().unwrap_or(&Value::Undef), line);
+                }
                 Lib::Class(class) if name == "make" => {
                     return Ok(self.make(*class, args.first()));
                 }
-                Lib::Optic(path) => {
-                    let mut path = path.clone();
-                    return match (name, args.first()) {
-                        ("tag", Some(Value::Str(tag))) => {
-                            path.push(Focus::Tag(tag.clone()));
-                            Ok(lib(Lib::Optic(path)))
-                        }
-                        ("key", Some(Value::Str(key))) => match self.names.find(key) {
-                            Some(key) => {
-                                path.push(Focus::Key(key));
-                                Ok(lib(Lib::Optic(path)))
-                            }
-                            None => unread(
-                                line,
-                                format!("an optic into {key}, which nothing in the model names"),
-                            ),
-                        },
-                        ("modify", Some(change)) => Ok(lib(Lib::Modify(path, change.clone()))),
-                        _ => unread(
-                            line,
-                            format!("an optic's .{name}, which the engine has no model for"),
-                        ),
-                    };
-                }
+                Lib::Optic(steps) => return self.optic_method(steps, name, args, line, host),
                 _ => {}
             }
         }
@@ -1437,6 +1510,30 @@ impl Program {
                 }
                 Ok(Value::Bool(false))
             }
+            // `list.slice(from, to)`: a place below nothing counts from the end.
+            "slice" => {
+                let most = items.len() as f64;
+                let place = |given: Option<&Value>, otherwise: f64| match given {
+                    None | Some(Value::Undef) => Ok(otherwise),
+                    Some(Value::Num(at)) if at.is_nan() => Ok(0.0),
+                    Some(Value::Num(at)) => {
+                        let at = at.trunc();
+                        Ok(if at < 0.0 {
+                            (most + at).max(0.0)
+                        } else {
+                            at.min(most)
+                        })
+                    }
+                    Some(_) => unread(line, ".slice by something that is no number"),
+                };
+                let from = place(given.then_some(&function), 0.0)? as usize;
+                let to = place(args.first(), most)? as usize;
+                Ok(Value::Arr(Arc::new(if from < to {
+                    items[from..to].to_vec()
+                } else {
+                    Vec::new()
+                })))
+            }
             "concat" => {
                 let mut out = items.as_ref().clone();
                 for other in std::iter::once(function).take(usize::from(given)).chain(args) {
@@ -1466,13 +1563,13 @@ impl Program {
     }
 
     /// `Option.some(value)`: it holds its value even where that is not there.
-    fn some(&self, value: Value) -> Value {
+    pub(crate) fn some(&self, value: Value) -> Value {
         let mut fields = vec![(self.tag, Value::str("Some")), (self.names.met("value"), value)];
         fields.sort_by_key(|(name, _)| *name);
         Value::Obj(Arc::new(Obj { class: None, fields }))
     }
 
-    fn tagged(&self, tag: &str, key: &str, value: Value) -> Value {
+    pub(crate) fn tagged(&self, tag: &str, key: &str, value: Value) -> Value {
         let mut fields = vec![(self.tag, Value::str(tag))];
         if !matches!(value, Value::Undef) {
             fields.push((self.names.met(key), value));
@@ -1514,7 +1611,7 @@ impl Program {
 
     /// `Schema.member(...args)`, where what it makes is read: the rest stay what they were,
     /// schemas nothing is asked of.
-    fn declared(&self, member: &str, args: &[Value]) -> Option<Described> {
+    pub(crate) fn declared(&self, member: &str, args: &[Value]) -> Option<Described> {
         let plain = |ty| Described {
             ty,
             tag: None,
@@ -1769,7 +1866,10 @@ impl Program {
         let tag = declared.map(|declared| declared.tag).unwrap_or(class);
         given.retain(|(name, _)| *name != self.tag);
         let mut fields = Vec::with_capacity(given.len() + 1);
-        fields.push((self.tag, Value::str(self.names.text(tag))));
+        // An instance of `Schema.Class` holds its fields and no tag.
+        if declared.is_none_or(|declared| declared.kind != Kind::Class) {
+            fields.push((self.tag, Value::str(self.names.text(tag))));
+        }
         if let Some(order) = declared.and_then(|declared| declared.order.as_ref()) {
             for name in order {
                 if let Some(at) = given.iter().position(|(held, _)| held == name) {
@@ -1783,7 +1883,7 @@ impl Program {
 
     /// An object's fields in the order JavaScript lists them: the ones named by a whole
     /// number first, from the least, then the rest as they were written.
-    fn listed<'o>(&self, obj: &'o Obj) -> Vec<&'o (Sym, Value)> {
+    pub(crate) fn listed<'o>(&self, obj: &'o Obj) -> Vec<&'o (Sym, Value)> {
         let place = |name: Sym| {
             let text = self.names.text(name);
             let whole = !text.is_empty()
@@ -1806,51 +1906,6 @@ impl Program {
             .map(|(_, field)| field)
             .chain(obj.fields.iter().filter(|field| place(field.0).is_none()))
             .collect()
-    }
-
-    /// Change the part of a value an optic leads to. A value the optic does not lead into is left as it is.
-    fn focus(
-        &self,
-        path: &[Focus],
-        whole: &Value,
-        change: &mut dyn FnMut(Value) -> Res<Value>,
-    ) -> Res<Value> {
-        let Some((step, rest)) = path.split_first() else {
-            return change(whole.clone());
-        };
-        let Value::Obj(obj) = whole else {
-            return Ok(whole.clone());
-        };
-        match step {
-            Focus::Tag(tag) => match obj.get(self.tag) {
-                Some(Value::Str(own)) if own == tag => self.focus(rest, whole, change),
-                _ => Ok(whole.clone()),
-            },
-            Focus::Key(key) => {
-                let Some(part) = obj.get(*key) else {
-                    return Ok(whole.clone());
-                };
-                let changed = self.focus(rest, part, change)?;
-                let fields = obj
-                    .fields
-                    .iter()
-                    .map(|(name, value)| {
-                        (
-                            *name,
-                            if name == key {
-                                changed.clone()
-                            } else {
-                                value.clone()
-                            },
-                        )
-                    })
-                    .collect();
-                Ok(Value::Obj(Arc::new(Obj {
-                    class: obj.class,
-                    fields,
-                })))
-            }
-        }
     }
 
     /// Run an effect: what it gives, with what it does to the model asked of the host.
@@ -2069,6 +2124,9 @@ impl Program {
                                 } else {
                                     Err(Stop::Reject(rejection))
                                 }
+                            }
+                            (Op::MapError(function), Err(Stop::Reject(rejection))) => {
+                                Err(Stop::Reject(self.call(function, vec![rejection], line, host)?))
                             }
                             (Op::CatchAll(handler), Err(Stop::Reject(rejection))) => {
                                 let made = self.call(handler, vec![rejection], line, host)?;
@@ -2337,6 +2395,10 @@ impl Program {
                     Some(arg) => Some(self.eval(arg, env, host)?),
                     None => None,
                 };
+                // A schema's class holds what it is made of to its checks.
+                if matches!(self.kind(*class), Kind::Class | Kind::TaggedClass) {
+                    return self.instantiate(*class, &given.unwrap_or(Value::Undef), 0);
+                }
                 Ok(self.make(*class, given.as_ref()))
             }
             Expr::Function(function) => Ok(Value::Fn(Arc::new(Closure {
@@ -2579,5 +2641,16 @@ pub fn equal(left: &Value, right: &Value) -> bool {
                     .all(|(name, held)| b.get(*name).is_some_and(|other| equal(held, other)))
         }
         _ => left == right,
+    }
+}
+
+/// Whether a schema is read whole: no part of it is one nothing is asked of.
+fn whole(ty: &Type) -> bool {
+    match ty {
+        Type::Any => false,
+        Type::Struct { fields, .. } => fields.values().all(whole),
+        Type::Union { of } => of.iter().all(whole),
+        Type::List { of } => whole(of),
+        _ => true,
     }
 }
