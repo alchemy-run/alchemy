@@ -36,6 +36,7 @@ export const OpenAIDataAction = {
   readFineTunes: `${OPENAI}/fine-tunes/read`,
   writeFineTunes: `${OPENAI}/fine-tunes/write`,
   deleteFineTunes: `${OPENAI}/fine-tunes/delete`,
+  writeResponses: `${OPENAI}/responses/write`,
 } as const;
 
 /**
@@ -71,14 +72,27 @@ export const OpenAIRole = {
   FineTuningRead: { role: "FineTuningRead", dataActions: [A.readFineTunes] },
   FineTuningWrite: { role: "FineTuningWrite", dataActions: [A.writeFineTunes] },
   FineTuningDelete: { role: "FineTuningDelete", dataActions: [A.deleteFineTunes] },
+  Response: { role: "Response", dataActions: [A.writeResponses] },
 } as const satisfies Record<string, OpenAIGrant>;
 
+/**
+ * What a grant needs of an account: an `Azure.CognitiveServices.Account`, or
+ * the ARM ID of one this stack does not manage.
+ */
+export interface OpenAIGrantTarget {
+  readonly accountId: Input<string>;
+}
+
 /** Assign `grants` on the account to the host, creating the custom roles they name. */
-const GrantOpenAIRoles = Effect.gen(function* () {
+export const GrantOpenAIRoles = Effect.gen(function* () {
   const bind = yield* AzureBindings.Bind;
   // Roles are deploy-time resources: a host bundle never declares them.
   const AzureRoleDefinition = globalThis.__ALCHEMY_RUNTIME__ ? undefined : yield* RoleDefinition;
-  return Effect.fn(function* (tag: string, account: Account, grants: readonly OpenAIGrant[]) {
+  return Effect.fn(function* (
+    tag: string,
+    account: OpenAIGrantTarget,
+    grants: readonly OpenAIGrant[],
+  ) {
     if (!globalThis.__ALCHEMY_RUNTIME__ && AzureRoleDefinition !== undefined) {
       const roleAssignments: Input<AzureBindings.HostRoleAssignment>[] = [];
       for (const grant of grants) {

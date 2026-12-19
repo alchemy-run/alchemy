@@ -1,5 +1,7 @@
 export * from "./Agent.ts";
 export * from "./AgentAlias.ts";
+export * from "./AnthropicMessages.ts";
+export * from "./AnthropicMessagesHttp.ts";
 export * from "./Converse.ts";
 export * from "./ConverseHttp.ts";
 export * from "./ConverseStream.ts";

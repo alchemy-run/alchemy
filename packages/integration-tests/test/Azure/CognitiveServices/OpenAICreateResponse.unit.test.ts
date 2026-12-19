@@ -1,0 +1,123 @@
+import * as CognitiveServices from "@alchemy.run/azure/CognitiveServices";
+import { describe, expect, test } from "@alchemy.run/test";
+import { Credentials } from "@distilled.cloud/azure";
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import type { HttpClientRequest } from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+
+/** The binding with an identity that gets `token` and an Azure that answers `answer`. */
+const bound = (sent: HttpClientRequest[], scopes: string[], answer: () => Response) =>
+  Layer.merge(
+    RuntimeContext.phantom,
+    CognitiveServices.OpenAICreateResponseHttp.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(
+            Credentials,
+            Effect.succeed({
+              token: (scope: string) =>
+                Effect.sync(() => {
+                  scopes.push(scope);
+                  return Redacted.make("entra-token");
+                }),
+              subscriptionId: "",
+              apiBaseUrl: "https://management.azure.com",
+            } as Effect.Success<Credentials["Service"]>),
+          ),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.sync(() => {
+                sent.push(request);
+                return HttpClientResponse.fromWeb(request, answer());
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+const json = (request: HttpClientRequest) =>
+  request.body._tag === "Uint8Array"
+    ? JSON.parse(new TextDecoder().decode(request.body.body))
+    : undefined;
+
+const account = (customSubDomainName: string | undefined) => ({
+  accountId: "/subscriptions/s/resourceGroups/g/providers/Microsoft.CognitiveServices/accounts/a",
+  customSubDomainName,
+});
+
+describe(
+  "CognitiveServices.OpenAICreateResponse",
+  { tags: ["unit", "provider:azure:cognitiveservices"] },
+  () => {
+    test.effect("names the deployment and sends an Entra token to the account's host", () => {
+      const sent: HttpClientRequest[] = [];
+      const scopes: string[] = [];
+      return Effect.gen(function* () {
+        const respond = yield* CognitiveServices.OpenAICreateResponse(account("Acme"), {
+          deploymentName: "chat",
+        });
+        yield* respond({
+          body: JSON.stringify({ model: "gpt-6.1-sol", stream: true, input: "hi" }),
+          headers: { Authorization: "Bearer caller", "api-key": "caller-key", "X-Trace": "1" },
+          path: "responses/compact",
+        });
+        const [request] = sent;
+        expect(request!.url).toBe("https://acme.openai.azure.com/openai/v1/responses/compact");
+        expect(request!.method).toBe("POST");
+        expect(json(request!)).toEqual({ model: "chat", stream: true, input: "hi" });
+        expect(request!.headers.authorization).toBe("Bearer entra-token");
+        expect(request!.headers["api-key"]).toBeUndefined();
+        expect(request!.headers["x-trace"]).toBe("1");
+        expect(scopes).toEqual(["https://cognitiveservices.azure.com/.default"]);
+      }).pipe(Effect.provide(bound(sent, scopes, () => new Response("{}"))));
+    });
+
+    test.effect("returns an error status with its body, not a failure", () => {
+      const refusal = '{"error":{"code":"rate_limit_exceeded"}}';
+      return Effect.gen(function* () {
+        const respond = yield* CognitiveServices.OpenAICreateResponse(account("acme"), {
+          deploymentName: "chat",
+        });
+        const response = yield* respond({ body: "{}" });
+        expect(response.status).toBe(429);
+        expect(yield* response.text).toBe(refusal);
+      }).pipe(Effect.provide(bound([], [], () => new Response(refusal, { status: 429 }))));
+    });
+
+    for (const [name, subdomain, deployment] of [
+      ["an account without a custom subdomain", undefined, "chat"],
+      ["a subdomain that is not a host label", "evil.example/", "chat"],
+      ["an empty deployment name", "acme", " "],
+    ] as const) {
+      test.effect(`refuses ${name} without sending or asking for a token`, () => {
+        const sent: HttpClientRequest[] = [];
+        const scopes: string[] = [];
+        return Effect.gen(function* () {
+          const respond = yield* CognitiveServices.OpenAICreateResponse(account(subdomain), {
+            deploymentName: deployment,
+          });
+          const error = yield* Effect.flip(respond({ body: "{}" }));
+          expect(error.reason).toBe("configuration");
+          expect(sent).toHaveLength(0);
+          expect(scopes).toHaveLength(0);
+        }).pipe(Effect.provide(bound(sent, scopes, () => new Response("{}"))));
+      });
+    }
+
+    test.effect("refuses a body that is not a JSON object", () =>
+      Effect.gen(function* () {
+        const respond = yield* CognitiveServices.OpenAICreateResponse(account("acme"), {
+          deploymentName: "chat",
+        });
+        expect((yield* Effect.flip(respond({ body: "[1]" }))).reason).toBe("request");
+      }).pipe(Effect.provide(bound([], [], () => new Response("{}")))),
+    );
+  },
+);

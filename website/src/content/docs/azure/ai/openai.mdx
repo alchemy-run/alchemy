@@ -174,6 +174,11 @@ that call: `OpenAICreateCompletion`, `OpenAICreateImageGeneration`,
 `OpenAICreateBatch`, `OpenAIUploadFile`, `OpenAICreateFineTuning`, and
 more. Provide the matching `*Http` layer for each.
 
+`OpenAICreateResponse(account, deployment)` calls the Responses API for
+an OpenAI client or agent runtime that builds its own requests. You pass
+the request body and get the response back as it is, streamed events
+included. Only `model` changes: it becomes the deployment's name.
+
 ## Destroying an account
 
 Azure soft-deletes an account and keeps its name for 48 hours. Alchemy

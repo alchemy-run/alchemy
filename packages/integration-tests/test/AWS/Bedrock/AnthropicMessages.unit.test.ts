@@ -1,0 +1,99 @@
+import * as Bedrock from "@alchemy.run/aws/Bedrock";
+import { describe, expect, test } from "@alchemy.run/test";
+import { Credentials } from "@distilled.cloud/aws/Credentials";
+import { Region } from "@distilled.cloud/aws/Region";
+import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import type { HttpClientRequest } from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+
+/** The binding with a role's credentials and a Bedrock that answers `answer`. */
+const bound = (sent: HttpClientRequest[], answer: () => Response) =>
+  Bedrock.AnthropicMessagesHttp.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(
+          Credentials,
+          Effect.succeed({
+            accessKeyId: Redacted.make("AKIDEXAMPLE"),
+            secretAccessKey: Redacted.make("secret"),
+            sessionToken: Redacted.make("session"),
+            region: "eu-west-1",
+          }),
+        ),
+        Layer.succeed(Region, Effect.succeed("us-west-2")),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              sent.push(request);
+              return HttpClientResponse.fromWeb(request, answer());
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+
+const bytes = (request: HttpClientRequest) =>
+  request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : undefined;
+
+describe("Bedrock.AnthropicMessages", { tags: ["unit", "provider:aws:bedrock"] }, () => {
+  test.effect("signs the caller's request for the region's runtime host and sends it whole", () => {
+    const sent: HttpClientRequest[] = [];
+    const body = JSON.stringify({ model: "us.anthropic.claude-sonnet-5-5", messages: [] });
+    return Effect.gen(function* () {
+      const messages = yield* Bedrock.AnthropicMessages("us.anthropic.claude-sonnet-5-5");
+      yield* messages({
+        body,
+        headers: {
+          "Anthropic-Beta": "tools-2024",
+          "x-api-key": "caller-key",
+          Authorization: "Bearer caller",
+          "content-length": "1",
+          "x-amz-date": "forged",
+        },
+      });
+      const [request] = sent;
+      expect(request!.url).toBe(
+        "https://bedrock-runtime.us-west-2.amazonaws.com/anthropic/v1/messages",
+      );
+      expect(request!.method).toBe("POST");
+      expect(bytes(request!)).toBe(body);
+      const headers = request!.headers;
+      expect(headers.authorization).toMatch(
+        /^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/\d{8}\/us-west-2\/bedrock\/aws4_request, SignedHeaders=[^,]*anthropic-beta[^,]*, Signature=[0-9a-f]{64}$/,
+      );
+      expect(headers["x-amz-security-token"]).toBe("session");
+      expect(headers["x-amz-date"]).toMatch(/^\d{8}T\d{6}Z$/);
+      expect(headers["anthropic-beta"]).toBe("tools-2024");
+      expect(headers["anthropic-version"]).toBe("2023-06-01");
+      expect(headers["content-type"]).toBe("application/json");
+      expect(headers["x-api-key"]).toBeUndefined();
+    }).pipe(Effect.provide(bound(sent, () => new Response("{}"))));
+  });
+
+  test.effect("returns an error status with its headers and body, not a failure", () => {
+    const sent: HttpClientRequest[] = [];
+    const refusal = '{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}';
+    return Effect.gen(function* () {
+      const messages = yield* Bedrock.AnthropicMessages("us.anthropic.claude-sonnet-5-5");
+      const response = yield* messages({
+        body: new TextEncoder().encode("{}"),
+        path: "messages/count_tokens",
+      });
+      expect(sent[0]!.url).toBe(
+        "https://bedrock-runtime.us-west-2.amazonaws.com/anthropic/v1/messages/count_tokens",
+      );
+      expect(response.status).toBe(429);
+      expect(response.headers["retry-after"]).toBe("7");
+      expect(yield* response.text).toBe(refusal);
+    }).pipe(
+      Effect.provide(
+        bound(sent, () => new Response(refusal, { status: 429, headers: { "retry-after": "7" } })),
+      ),
+    );
+  });
+});
