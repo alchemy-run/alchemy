@@ -52,8 +52,9 @@ export interface ReplicationGroupProps {
    * TLS for client connections. `true` turns it on in ElastiCache's default
    * mode, `false` turns it off, and `{ enabled, mode }` picks the mode:
    * whether clients may still connect without TLS (`"preferred"`) or must
-   * use it (`"required"`). An existing group without TLS turns it on in
-   * `"preferred"` mode; set `"required"` once clients use TLS.
+   * use it (`"required"`). Changes on an existing group update it in place,
+   * passing through `"preferred"`: turning TLS on goes through it before
+   * `"required"`, and turning it off from `"required"` goes through it first.
    * @default true
    */
   transitEncryption?: boolean | TransitEncryption;
@@ -187,8 +188,9 @@ export const validateReplicationGroupProps = (
  * ```
  *
  * ### Encrypting Connections
- * TLS is on by default. An existing group without TLS moves to it in two
- * deploys: `"preferred"` first, so clients can switch over, then `"required"`.
+ * TLS is on by default. To move an existing group without TLS onto it
+ * without dropping plaintext clients, deploy `"preferred"` first, then
+ * `"required"` once every client connects over TLS.
  *
  * **Example:** Enable TLS on an existing group
  * ```typescript
@@ -443,19 +445,6 @@ export const ReplicationGroupProvider = () =>
           set("SnapshotWindow", props.snapshotWindow, group.SnapshotWindow);
           set("CacheParameterGroupName", props.parameterGroupName, undefined);
           set("IpDiscovery", props.ipDiscovery, group.IpDiscovery);
-          set(
-            "TransitEncryptionMode",
-            // TLS can only be turned on for an existing group in preferred mode.
-            transitEncryptionMode ??
-              (transitEncryptionEnabled && !group.TransitEncryptionEnabled
-                ? "preferred"
-                : undefined),
-            group.TransitEncryptionMode,
-          );
-          // ModifyReplicationGroup rejects a mode change without the enable flag.
-          if (transitEncryptionEnabled && update.TransitEncryptionMode !== undefined) {
-            update.TransitEncryptionEnabled = true;
-          }
           // ElastiCache reports VPC security groups and engine version on a
           // member cluster, not on the replication-group response.
           const member = group.MemberClusters?.[0]
@@ -487,6 +476,38 @@ export const ReplicationGroupProvider = () =>
           if (changed) {
             yield* elasticache.modifyReplicationGroup(update);
             group = yield* waitForAvailable(name);
+          }
+          // ElastiCache moves in-transit encryption one step at a time:
+          // off <-> preferred <-> required. Each step is its own modification.
+          const setTransitEncryption = Effect.fn(function* (
+            enabled: boolean,
+            mode?: elasticache.TransitEncryptionMode,
+          ) {
+            yield* retryWhileCacheTransitioning(
+              elasticache.modifyReplicationGroup({
+                ReplicationGroupId: name,
+                TransitEncryptionEnabled: enabled,
+                TransitEncryptionMode: mode,
+                ApplyImmediately: true,
+              }),
+            );
+            group = yield* waitForAvailable(name);
+          });
+          if (transitEncryptionEnabled) {
+            if (!group.TransitEncryptionEnabled) {
+              yield* setTransitEncryption(true, "preferred");
+            }
+            if (
+              transitEncryptionMode !== undefined &&
+              transitEncryptionMode !== group.TransitEncryptionMode
+            ) {
+              yield* setTransitEncryption(true, transitEncryptionMode);
+            }
+          } else if (group.TransitEncryptionEnabled) {
+            if (group.TransitEncryptionMode !== "preferred") {
+              yield* setTransitEncryption(true, "preferred");
+            }
+            yield* setTransitEncryption(false);
           }
           const currentNodeGroups = group.NodeGroups?.length ?? 1;
           if (props.numNodeGroups !== undefined && props.numNodeGroups !== currentNodeGroups) {
