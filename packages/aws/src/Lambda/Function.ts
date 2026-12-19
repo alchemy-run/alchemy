@@ -2183,6 +2183,117 @@ export const FunctionProvider = () =>
         yield* syncLogGroupRetention({ logGroupName, retention });
       });
 
+      /**
+       * Strip the execution role of everything but the log-group guard, which
+       * must stay until the function can no longer write logs. The role may
+       * already be gone, so every step is idempotent.
+       */
+      const stripExecutionRole = Effect.fn(function* (roleName: string) {
+        const inline = yield* iam
+          .listRolePolicies({ RoleName: roleName })
+          .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
+        yield* Effect.forEach(
+          (inline?.PolicyNames ?? []).filter(
+            (policyName) => policyName !== logGroupGuardPolicyName,
+          ),
+          (policyName) =>
+            iam
+              .deleteRolePolicy({ RoleName: roleName, PolicyName: policyName })
+              .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void)),
+          { discard: true },
+        );
+
+        const attached = yield* iam
+          .listAttachedRolePolicies({ RoleName: roleName })
+          .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
+        yield* Effect.forEach(
+          attached?.AttachedPolicies ?? [],
+          (policy) =>
+            iam
+              .detachRolePolicy({ RoleName: roleName, PolicyArn: policy.PolicyArn! })
+              .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void)),
+          { discard: true },
+        );
+      });
+
+      /**
+       * Delete a stripped execution role. Call it once no function uses the
+       * role: with the managed policies detached the role cannot create a log
+       * group, so the guard can go with it.
+       */
+      const deleteExecutionRole = Effect.fn(function* (roleName: string) {
+        yield* iam
+          .deleteRolePolicy({ RoleName: roleName, PolicyName: logGroupGuardPolicyName })
+          .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
+        // IAM can briefly report a just-detached role as still in use.
+        yield* iam.deleteRole({ RoleName: roleName }).pipe(
+          Effect.catchTag("NoSuchEntityException", () => Effect.void),
+          Effect.retry({
+            while: (error) =>
+              error._tag === "DeleteConflictException" ||
+              error._tag === "ConcurrentModificationException",
+            schedule: Schedule.spaced("2 seconds"),
+            times: 10,
+          }),
+        );
+      });
+
+      /**
+       * Release the execution role and log group of a create that failed
+       * before its function existed.
+       *
+       * Such a create records no Attributes, so a later destroy reads no
+       * function and drops the row, stranding both. `read` cannot report them
+       * instead: the engine takes recovered Attributes to mean the function
+       * exists, and a retry would skip the precreate its cycle peers need.
+       *
+       * They are removed only while no function exists (a create that did
+       * land still needs its role) and only when the role carries this
+       * resource's ownership tags.
+       */
+      const releaseFailedCreate = Effect.fn(
+        function* ({ id, functionName: explicitName }: { id: string; functionName?: string }) {
+          const { roleName, functionName } = yield* createNames(id, explicitName);
+          const existing = yield* Lambda.getFunction({ FunctionName: functionName }).pipe(
+            Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
+          );
+          if (existing !== undefined) return;
+
+          const role = yield* iam
+            .getRole({ RoleName: roleName })
+            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
+          if (role === undefined || !(yield* hasAlchemyTags(id, role.Role.Tags))) return;
+
+          yield* stripExecutionRole(roleName);
+          yield* deleteExecutionRole(roleName);
+
+          // An explicit `functionName` can name a log group that was already
+          // there: delete only the one this resource tagged.
+          const logGroupName = `/aws/lambda/${functionName}`;
+          const { accountId, region } = yield* AWSEnvironment.current;
+          const logGroupTags = yield* logs
+            .listTagsForResource({
+              resourceArn: `arn:${partitionOf(region)}:logs:${region}:${accountId}:log-group:${logGroupName}`,
+            })
+            .pipe(
+              Effect.map((response) => response.tags),
+              Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
+            );
+          if (logGroupTags === undefined || !(yield* hasAlchemyTags(id, logGroupTags))) return;
+          yield* logs
+            .deleteLogGroup({ logGroupName })
+            .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void));
+        },
+        // Cleanup must never replace the failure that triggered it.
+        (effect, { id }) =>
+          effect.pipe(
+            Effect.ignoreCause({
+              log: "Warn",
+              message: `Failed to release the execution role of ${id}, whose create failed`,
+            }),
+          ),
+      );
+
       const withNodeSourceMaps = (
         env: Record<string, string> | undefined,
         props: FunctionZipProps,
@@ -3403,30 +3514,7 @@ export const FunctionProvider = () =>
           }).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
           const fn = result?.Configuration;
           if (!fn?.FunctionArn || !fn.FunctionName || !fn.Role) {
-            if (output !== undefined) return undefined;
-            // A create makes the execution role and log group before the
-            // function. If it failed in between, nothing was recorded and no
-            // function exists, so report the role this instance owns: a
-            // retried deploy finishes the create, and a destroy deletes the
-            // role and log group instead of stranding them.
-            const names = yield* createNames(id, functionName);
-            const role = yield* iam
-              .getRole({ RoleName: names.roleName })
-              .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
-            if (role === undefined || !(yield* hasAlchemyTags(id, role.Role.Tags))) {
-              return undefined;
-            }
-            return {
-              functionArn: names.functionArn,
-              functionName,
-              qualifiedArn: names.functionArn,
-              aliasName: undefined,
-              version: undefined,
-              functionUrl: undefined,
-              roleArn: role.Role.Arn,
-              roleName: names.roleName,
-              code: { hash: "" },
-            } satisfies Function["Attributes"];
+            return undefined;
           }
           const tagsResult = yield* Lambda.listTags({
             Resource: fn.FunctionArn,
@@ -3595,38 +3683,43 @@ export const FunctionProvider = () =>
           const { accountId, region } = yield* AWSEnvironment.current;
           const { roleName, functionName, roleArn } = yield* createNames(id, news.functionName);
 
-          const role = yield* createRoleIfNotExists({
-            id,
-            roleName,
-            vpc: news.vpc,
-            // A boundary from a resource in the cycle is not known yet;
-            // reconcile puts it on the role once it resolves.
-            permissionsBoundary: isResolved(news.permissionsBoundary)
-              ? news.permissionsBoundary
-              : undefined,
-          });
-          yield* syncLogGroupGuard({ roleName, functionName });
-          yield* ensureLogGroup({ id, functionName, retention: news.logging?.retention });
+          const prepared = yield* Effect.gen(function* () {
+            const role = yield* createRoleIfNotExists({
+              id,
+              roleName,
+              vpc: news.vpc,
+              // A boundary from a resource in the cycle is not known yet;
+              // reconcile puts it on the role once it resolves.
+              permissionsBoundary: isResolved(news.permissionsBoundary)
+                ? news.permissionsBoundary
+                : undefined,
+            });
+            yield* syncLogGroupGuard({ roleName, functionName });
+            yield* ensureLogGroup({ id, functionName, retention: news.logging?.retention });
 
-          const prepared = yield* preparePrecreatedFunctionCode({
-            id,
-            props: news,
-            session,
-          });
+            const prepared = yield* preparePrecreatedFunctionCode({
+              id,
+              props: news,
+              session,
+            });
 
-          // A layer ARN from this dependency cycle may still be unresolved.
-          // Reconcile attaches the resolved layers after the stub exists.
-          yield* createOrUpdateFunction({
-            id,
-            news,
-            roleArn: role.Role.Arn,
-            code: prepared.deployment,
-            functionName,
-            env: alchemyEnv,
-            session,
-            // `observe` (or `read`) has already admitted an existing function.
-            preferUpdate: true,
-          });
+            // A layer ARN from this dependency cycle may still be unresolved.
+            // Reconcile attaches the resolved layers after the stub exists.
+            yield* createOrUpdateFunction({
+              id,
+              news,
+              roleArn: role.Role.Arn,
+              code: prepared.deployment,
+              functionName,
+              env: alchemyEnv,
+              session,
+              // `observe` (or `read`) has already admitted an existing function.
+              preferUpdate: true,
+            });
+            return prepared;
+          }).pipe(
+            Effect.onError(() => releaseFailedCreate({ id, functionName: news.functionName })),
+          );
 
           const functionArn = `arn:${partitionOf(region)}:lambda:${region}:${accountId}:function:${functionName}`;
           // Consumers in a cycle with this Function wire the alias before
@@ -3649,353 +3742,331 @@ export const FunctionProvider = () =>
             roleArn,
           };
         }),
-        reconcile: Effect.fn(function* ({ id, news, olds, bindings, output, session }) {
-          yield* validateFunctionPackageProps(id, news);
-          if (isFunctionImageProps(news)) {
-            yield* decodeFunctionImageSource(id, news.image);
-          }
-          const { partition } = yield* AWSEnvironment.current;
-          const generated = yield* createNames(id, news.functionName);
-          // Prefer the deployed identifiers: regenerating would target
-          // different physical resources if the generator's output for this
-          // id ever drifts. (An explicit functionName change arrives here as
-          // a fresh replacement instance with no output.)
-          const functionName = output?.functionName ?? generated.functionName;
-          const roleName = output?.roleName ?? generated.roleName;
-          const functionArn = output?.functionArn ?? generated.functionArn;
-          const policyName = generated.policyName;
+        reconcile: Effect.fn(
+          function* ({ id, news, olds, bindings, output, session }) {
+            yield* validateFunctionPackageProps(id, news);
+            if (isFunctionImageProps(news)) {
+              yield* decodeFunctionImageSource(id, news.image);
+            }
+            const { partition } = yield* AWSEnvironment.current;
+            const generated = yield* createNames(id, news.functionName);
+            // Prefer the deployed identifiers: regenerating would target
+            // different physical resources if the generator's output for this
+            // id ever drifts. (An explicit functionName change arrives here as
+            // a fresh replacement instance with no output.)
+            const functionName = output?.functionName ?? generated.functionName;
+            const roleName = output?.roleName ?? generated.roleName;
+            const functionArn = output?.functionArn ?? generated.functionArn;
+            const policyName = generated.policyName;
 
-          // State is only a cache: the execution role may have been removed
-          // out-of-band (or by a previously interrupted cleanup) while the
-          // function output remains persisted. Always observe/ensure the
-          // deterministic role before syncing binding policies so reconcile
-          // can recover from that partial state instead of failing the first
-          // `putRolePolicy` with `NoSuchEntityException`.
-          const ensuredRole = yield* createRoleIfNotExists({
-            id,
-            roleName,
-            vpc: news.vpc,
-            permissionsBoundary: news.permissionsBoundary,
-          });
-          const roleArn = ensuredRole.Role.Arn ?? output?.roleArn;
-          yield* syncLogGroupGuard({ roleName, functionName });
-          yield* ensureLogGroup({ id, functionName, retention: news.logging?.retention });
-
-          // The prop and every binding's request converge on one config.
-          const invokeConfig = yield* mergeEventInvokeConfig(
-            news.eventInvokeConfig,
-            bindings.flatMap(
-              (binding: ResourceBinding<Function["Binding"]> & { action?: string }) =>
-                binding.action !== "delete" && binding.data?.eventInvokeConfig
-                  ? [binding.data.eventInvokeConfig]
-                  : [],
-            ),
-          );
-          const {
-            env,
-            vpc: bindingVpc,
-            fileSystemConfigs: bindingFileSystemConfigs,
-          } = yield* attachBindings({
-            roleName,
-            policyName,
-            functionArn,
-            functionName,
-            bindings,
-            userEnv: news.env,
-            destinations: [
-              invokeConfig?.destinationConfig?.OnSuccess?.Destination,
-              invokeConfig?.destinationConfig?.OnFailure?.Destination,
-            ].filter((arn): arn is string => typeof arn === "string"),
-          });
-
-          // Both VPC paths (the `vpc` prop and binding-channel requests)
-          // converge on one Lambda VPC config: set-union of subnets and
-          // security groups.
-          const vpc =
-            news.vpc || bindingVpc
-              ? {
-                  subnetIds: [
-                    ...new Set([...(news.vpc?.subnetIds ?? []), ...(bindingVpc?.subnetIds ?? [])]),
-                  ],
-                  securityGroupIds: [
-                    ...new Set([
-                      ...(news.vpc?.securityGroupIds ?? []),
-                      ...(bindingVpc?.securityGroupIds ?? []),
-                    ]),
-                  ],
-                }
-              : undefined;
-
-          // The role may predate the VPC request (precreate stub, or a
-          // binding newly asking for attachment) — the ENI permissions must
-          // be on the role before the function config references the VPC.
-          // Attaching is idempotent.
-          if (vpc) {
-            yield* iam.attachRolePolicy({
-              RoleName: roleName,
-              PolicyArn: managedPolicyArn(
-                partition,
-                "service-role/AWSLambdaVPCAccessExecutionRole",
-              ),
+            // State is only a cache: the execution role may have been removed
+            // out-of-band (or by a previously interrupted cleanup) while the
+            // function output remains persisted. Always observe/ensure the
+            // deterministic role before syncing binding policies so reconcile
+            // can recover from that partial state instead of failing the first
+            // `putRolePolicy` with `NoSuchEntityException`.
+            const ensuredRole = yield* createRoleIfNotExists({
+              id,
+              roleName,
+              vpc: news.vpc,
+              permissionsBoundary: news.permissionsBoundary,
             });
-          }
+            const roleArn = ensuredRole.Role.Arn ?? output?.roleArn;
+            yield* syncLogGroupGuard({ roleName, functionName });
+            yield* ensureLogGroup({ id, functionName, retention: news.logging?.retention });
 
-          yield* syncTracingPolicy({
-            roleName,
-            tracing: news.tracing,
-            // Routine update from Active, or adoption (output without olds)
-            // where the prior tracing mode is unknown.
-            mayHaveBeenActive:
-              olds?.tracing === "Active" || (olds === undefined && output !== undefined),
-          });
-
-          // Desired EFS mounts: the `fileSystemConfigs` prop (access-point
-          // references resolved to ARNs) merged with binding-channel
-          // requests (`EFS.Mount`), deduped by mount path.
-          const desiredFileSystemConfigs = [
-            ...new Map(
-              [
-                ...(news.fileSystemConfigs ?? []).map((c) => {
-                  const arn = accessPointArnOf(c);
-                  if (arn === undefined) {
-                    throw new Error(
-                      `Function(${id}): fileSystemConfigs entry for ${c.localMountPath} needs an access point — set \`accessPoint\` (an AWS.EFS.AccessPoint resource or its ARN) or \`arn\``,
-                    );
-                  }
-                  return { Arn: arn, LocalMountPath: c.localMountPath };
-                }),
-                ...bindingFileSystemConfigs.map((c) => ({
-                  Arn: c.arn,
-                  LocalMountPath: c.localMountPath,
-                })),
-              ].map((config) => [config.LocalMountPath, config] as const),
-            ).values(),
-          ];
-
-          // EFS mounts authenticate the execution role against the access
-          // point at sandbox start — grant client access before the function
-          // configuration references the file system. Attaching is
-          // idempotent; the policy is detached with the rest on delete.
-          if (desiredFileSystemConfigs.length > 0) {
-            yield* iam.attachRolePolicy({
-              RoleName: roleName,
-              PolicyArn: managedPolicyArn(
-                partition,
-                "AmazonElasticFileSystemClientReadWriteAccess",
+            // The prop and every binding's request converge on one config.
+            const invokeConfig = yield* mergeEventInvokeConfig(
+              news.eventInvokeConfig,
+              bindings.flatMap(
+                (binding: ResourceBinding<Function["Binding"]> & { action?: string }) =>
+                  binding.action !== "delete" && binding.data?.eventInvokeConfig
+                    ? [binding.data.eventInvokeConfig]
+                    : [],
               ),
-            });
-          }
-
-          const prepared = yield* prepareFunctionCode({
-            id,
-            props: news,
-            previousImage: output?.code?.image,
-            session,
-          });
-          const capacityProviderArn = capacityProviderArnOf(news.capacityProvider);
-
-          yield* createOrUpdateFunction({
-            id,
-            news,
-            roleArn,
-            code: prepared.deployment,
-            env: envStrings(yield* separateSecretEnv(functionName, env)),
-            functionName,
-            // On update an omitted VpcConfig means "leave as-is"; detach
-            // explicitly so a VPC attached out-of-band is removed. Managed
-            // instances take their VPC from the capacity provider instead.
-            vpc:
-              vpc ??
-              (output !== undefined && capacityProviderArn === undefined
-                ? { subnetIds: [], securityGroupIds: [] }
-                : undefined),
-            layers: news.layers ?? [],
-            preferUpdate: output !== undefined,
-            // `[]` (when the prop/bindings were removed on a function that
-            // previously had mounts) explicitly clears the file-system
-            // config; `undefined` when it never had any leaves it untouched.
-            fileSystemConfigs:
-              desiredFileSystemConfigs.length > 0
-                ? desiredFileSystemConfigs
-                : olds?.fileSystemConfigs || output !== undefined
-                  ? []
-                  : undefined,
-            session,
-          }).pipe(
-            Effect.andThen(
-              waitForFunctionUpdate(
-                functionName,
-                session,
-                vpc !== undefined || capacityProviderArn !== undefined,
-              ),
-            ),
-            // The create/update call can succeed while Lambda's ASYNC
-            // provisioning (VPC ENIs, EFS mounts) still fails with
-            // `InsufficientRolePermissions` — "The function's execution role
-            // doesn't have permission to perform this operation." — because
-            // the just-attached AWSLambdaVPCAccessExecutionRole /
-            // EFS client policy has not propagated yet. That is IAM eventual
-            // consistency, not a misconfiguration: re-apply the function
-            // (the create path falls through to update on conflict, which
-            // re-triggers provisioning) and wait again, bounded.
-            Effect.tapError((e) =>
-              e._tag === "FunctionUpdateFailed" && e.reasonCode === "InsufficientRolePermissions"
-                ? session.note(
-                    `Waiting for Lambda execution role permissions to propagate: ${functionName}`,
-                  )
-                : Effect.void,
-            ),
-            Effect.retry({
-              while: (e) =>
-                e._tag === "FunctionUpdateFailed" && e.reasonCode === "InsufficientRolePermissions",
-              schedule: Schedule.spaced("10 seconds"),
-              times: 6,
-            }),
-          );
-
-          const previousImage = output?.code.image;
-          const nextImage = "image" in prepared.attributes ? prepared.attributes.image : undefined;
-          if (
-            previousImage?.ownsRepository === true &&
-            previousImage.repositoryUri !== nextImage?.repositoryUri
-          ) {
-            // Lambda has adopted the new image; the previous managed
-            // repository is no longer referenced.
-            yield* functionImage.deleteRepository(previousImage.repositoryName);
-          }
-
-          const reservedConcurrentExecutions = yield* syncReservedConcurrentExecutions({
-            functionName,
-            reservedConcurrentExecutions: news.reservedConcurrentExecutions,
-          });
-
-          // With an alias, every consumer invokes the alias: publish the
-          // settled code as a version and advance the alias before the URL
-          // and async-invoke config are attached to it.
-          const alias = news.alias
-            ? yield* syncAlias({ functionName, functionArn, alias: news.alias })
-            : undefined;
-          const previousAlias = output?.aliasName;
-
-          if (capacityProviderArn !== undefined) {
-            // Lambda runs only published versions on a capacity provider.
-            // Without an alias the settled code is published to
-            // `$LATEST.PUBLISHED`, which unqualified invocations run.
-            const qualifier = alias?.version ?? (yield* publishLatest(functionName));
-            yield* waitForVersionActive(functionName, qualifier, session);
-            yield* syncFunctionScaling({
+            );
+            const {
+              env,
+              vpc: bindingVpc,
+              fileSystemConfigs: bindingFileSystemConfigs,
+            } = yield* attachBindings({
+              roleName,
+              policyName,
+              functionArn,
               functionName,
-              qualifier,
-              min: news.minExecutionEnvironments,
-              max: news.maxExecutionEnvironments,
+              bindings,
+              userEnv: news.env,
+              destinations: [
+                invokeConfig?.destinationConfig?.OnSuccess?.Destination,
+                invokeConfig?.destinationConfig?.OnFailure?.Destination,
+              ].filter((arn): arn is string => typeof arn === "string"),
             });
-            // The alias moved on: stop paying for the instances that served
-            // the previous version. It stays published for rollbacks.
-            if (alias && output?.version && output.version !== alias.version) {
-              yield* syncFunctionScaling({
-                functionName,
-                qualifier: output.version,
-                min: 0,
-                max: 0,
+
+            // Both VPC paths (the `vpc` prop and binding-channel requests)
+            // converge on one Lambda VPC config: set-union of subnets and
+            // security groups.
+            const vpc =
+              news.vpc || bindingVpc
+                ? {
+                    subnetIds: [
+                      ...new Set([
+                        ...(news.vpc?.subnetIds ?? []),
+                        ...(bindingVpc?.subnetIds ?? []),
+                      ]),
+                    ],
+                    securityGroupIds: [
+                      ...new Set([
+                        ...(news.vpc?.securityGroupIds ?? []),
+                        ...(bindingVpc?.securityGroupIds ?? []),
+                      ]),
+                    ],
+                  }
+                : undefined;
+
+            // The role may predate the VPC request (precreate stub, or a
+            // binding newly asking for attachment) — the ENI permissions must
+            // be on the role before the function config references the VPC.
+            // Attaching is idempotent.
+            if (vpc) {
+              yield* iam.attachRolePolicy({
+                RoleName: roleName,
+                PolicyArn: managedPolicyArn(
+                  partition,
+                  "service-role/AWSLambdaVPCAccessExecutionRole",
+                ),
               });
             }
-          }
 
-          yield* syncEventInvokeConfig({
-            functionName,
-            qualifier: news.alias,
-            config: invokeConfig,
-          });
-          if (news.alias) {
-            // The config moved to the alias; `$LATEST` falls back to defaults.
-            yield* syncEventInvokeConfig({ functionName, config: undefined });
-          }
+            yield* syncTracingPolicy({
+              roleName,
+              tracing: news.tracing,
+              // Routine update from Active, or adoption (output without olds)
+              // where the prior tracing mode is unknown.
+              mayHaveBeenActive:
+                olds?.tracing === "Active" || (olds === undefined && output !== undefined),
+            });
 
-          const functionUrl = yield* createOrUpdateFunctionUrl({
-            functionName,
-            qualifier: news.alias,
-            previousQualifier: previousAlias,
-            url: news.functionUrl,
-            oldUrl: olds?.functionUrl,
-            currentFunctionUrl: output?.functionUrl,
-          });
+            // Desired EFS mounts: the `fileSystemConfigs` prop (access-point
+            // references resolved to ARNs) merged with binding-channel
+            // requests (`EFS.Mount`), deduped by mount path.
+            const desiredFileSystemConfigs = [
+              ...new Map(
+                [
+                  ...(news.fileSystemConfigs ?? []).map((c) => {
+                    const arn = accessPointArnOf(c);
+                    if (arn === undefined) {
+                      throw new Error(
+                        `Function(${id}): fileSystemConfigs entry for ${c.localMountPath} needs an access point — set \`accessPoint\` (an AWS.EFS.AccessPoint resource or its ARN) or \`arn\``,
+                      );
+                    }
+                    return { Arn: arn, LocalMountPath: c.localMountPath };
+                  }),
+                  ...bindingFileSystemConfigs.map((c) => ({
+                    Arn: c.arn,
+                    LocalMountPath: c.localMountPath,
+                  })),
+                ].map((config) => [config.LocalMountPath, config] as const),
+              ).values(),
+            ];
 
-          // Consumers and the URL have moved off the previous alias.
-          if (previousAlias !== undefined && previousAlias !== news.alias) {
-            yield* deleteAlias(functionName, previousAlias);
-          }
+            // EFS mounts authenticate the execution role against the access
+            // point at sandbox start — grant client access before the function
+            // configuration references the file system. Attaching is
+            // idempotent; the policy is detached with the rest on delete.
+            if (desiredFileSystemConfigs.length > 0) {
+              yield* iam.attachRolePolicy({
+                RoleName: roleName,
+                PolicyArn: managedPolicyArn(
+                  partition,
+                  "AmazonElasticFileSystemClientReadWriteAccess",
+                ),
+              });
+            }
 
-          yield* session.note(summary(prepared.deployment));
+            const prepared = yield* prepareFunctionCode({
+              id,
+              props: news,
+              previousImage: output?.code?.image,
+              session,
+            });
+            const capacityProviderArn = capacityProviderArnOf(news.capacityProvider);
 
-          // Re-read rather than reuse the create/update response, which omits
-          // settings such as `DurableConfig` that `read` observes.
-          const observed = yield* observeFunctionConfiguration({
-            id,
-            configuration: yield* Lambda.getFunctionConfiguration({ FunctionName: functionName }),
-            qualifier: news.alias,
-            roleName,
-            logging: news.logging,
-          });
+            yield* createOrUpdateFunction({
+              id,
+              news,
+              roleArn,
+              code: prepared.deployment,
+              env: envStrings(yield* separateSecretEnv(functionName, env)),
+              functionName,
+              // On update an omitted VpcConfig means "leave as-is"; detach
+              // explicitly so a VPC attached out-of-band is removed. Managed
+              // instances take their VPC from the capacity provider instead.
+              vpc:
+                vpc ??
+                (output !== undefined && capacityProviderArn === undefined
+                  ? { subnetIds: [], securityGroupIds: [] }
+                  : undefined),
+              layers: news.layers ?? [],
+              preferUpdate: output !== undefined,
+              // `[]` (when the prop/bindings were removed on a function that
+              // previously had mounts) explicitly clears the file-system
+              // config; `undefined` when it never had any leaves it untouched.
+              fileSystemConfigs:
+                desiredFileSystemConfigs.length > 0
+                  ? desiredFileSystemConfigs
+                  : olds?.fileSystemConfigs || output !== undefined
+                    ? []
+                    : undefined,
+              session,
+            }).pipe(
+              Effect.andThen(
+                waitForFunctionUpdate(
+                  functionName,
+                  session,
+                  vpc !== undefined || capacityProviderArn !== undefined,
+                ),
+              ),
+              // The create/update call can succeed while Lambda's ASYNC
+              // provisioning (VPC ENIs, EFS mounts) still fails with
+              // `InsufficientRolePermissions` — "The function's execution role
+              // doesn't have permission to perform this operation." — because
+              // the just-attached AWSLambdaVPCAccessExecutionRole /
+              // EFS client policy has not propagated yet. That is IAM eventual
+              // consistency, not a misconfiguration: re-apply the function
+              // (the create path falls through to update on conflict, which
+              // re-triggers provisioning) and wait again, bounded.
+              Effect.tapError((e) =>
+                e._tag === "FunctionUpdateFailed" && e.reasonCode === "InsufficientRolePermissions"
+                  ? session.note(
+                      `Waiting for Lambda execution role permissions to propagate: ${functionName}`,
+                    )
+                  : Effect.void,
+              ),
+              Effect.retry({
+                while: (e) =>
+                  e._tag === "FunctionUpdateFailed" &&
+                  e.reasonCode === "InsufficientRolePermissions",
+                schedule: Schedule.spaced("10 seconds"),
+                times: 6,
+              }),
+            );
 
-          return {
-            ...output,
-            functionArn,
-            functionName,
-            qualifiedArn: alias?.qualifiedArn ?? functionArn,
-            aliasName: news.alias,
-            version: alias?.version,
-            functionUrl: functionUrl as any,
-            domainUrl: functionDomainUrl(news.domain),
-            roleName,
-            roleArn,
-            code: prepared.attributes,
-            reservedConcurrentExecutions,
-            ...observed,
-          };
-        }),
-        delete: Effect.fn(function* ({ output }) {
-          // The role may already be gone (e.g. deleted out-of-band or by a
-          // previous partial delete) — treat every step as idempotent.
-          yield* iam
-            .listRolePolicies({
-              RoleName: output.roleName,
-            })
-            .pipe(
-              Effect.flatMap((policies) =>
-                Effect.forEach(
-                  // The log-group guard stays until the function is deleted.
-                  (policies.PolicyNames ?? []).filter(
-                    (policyName) => policyName !== logGroupGuardPolicyName,
+            const previousImage = output?.code.image;
+            const nextImage =
+              "image" in prepared.attributes ? prepared.attributes.image : undefined;
+            if (
+              previousImage?.ownsRepository === true &&
+              previousImage.repositoryUri !== nextImage?.repositoryUri
+            ) {
+              // Lambda has adopted the new image; the previous managed
+              // repository is no longer referenced.
+              yield* functionImage.deleteRepository(previousImage.repositoryName);
+            }
+
+            const reservedConcurrentExecutions = yield* syncReservedConcurrentExecutions({
+              functionName,
+              reservedConcurrentExecutions: news.reservedConcurrentExecutions,
+            });
+
+            // With an alias, every consumer invokes the alias: publish the
+            // settled code as a version and advance the alias before the URL
+            // and async-invoke config are attached to it.
+            const alias = news.alias
+              ? yield* syncAlias({ functionName, functionArn, alias: news.alias })
+              : undefined;
+            const previousAlias = output?.aliasName;
+
+            if (capacityProviderArn !== undefined) {
+              // Lambda runs only published versions on a capacity provider.
+              // Without an alias the settled code is published to
+              // `$LATEST.PUBLISHED`, which unqualified invocations run.
+              const qualifier = alias?.version ?? (yield* publishLatest(functionName));
+              yield* waitForVersionActive(functionName, qualifier, session);
+              yield* syncFunctionScaling({
+                functionName,
+                qualifier,
+                min: news.minExecutionEnvironments,
+                max: news.maxExecutionEnvironments,
+              });
+              // The alias moved on: stop paying for the instances that served
+              // the previous version. It stays published for rollbacks.
+              if (alias && output?.version && output.version !== alias.version) {
+                yield* syncFunctionScaling({
+                  functionName,
+                  qualifier: output.version,
+                  min: 0,
+                  max: 0,
+                });
+              }
+            }
+
+            yield* syncEventInvokeConfig({
+              functionName,
+              qualifier: news.alias,
+              config: invokeConfig,
+            });
+            if (news.alias) {
+              // The config moved to the alias; `$LATEST` falls back to defaults.
+              yield* syncEventInvokeConfig({ functionName, config: undefined });
+            }
+
+            const functionUrl = yield* createOrUpdateFunctionUrl({
+              functionName,
+              qualifier: news.alias,
+              previousQualifier: previousAlias,
+              url: news.functionUrl,
+              oldUrl: olds?.functionUrl,
+              currentFunctionUrl: output?.functionUrl,
+            });
+
+            // Consumers and the URL have moved off the previous alias.
+            if (previousAlias !== undefined && previousAlias !== news.alias) {
+              yield* deleteAlias(functionName, previousAlias);
+            }
+
+            yield* session.note(summary(prepared.deployment));
+
+            // Re-read rather than reuse the create/update response, which omits
+            // settings such as `DurableConfig` that `read` observes.
+            const observed = yield* observeFunctionConfiguration({
+              id,
+              configuration: yield* Lambda.getFunctionConfiguration({ FunctionName: functionName }),
+              qualifier: news.alias,
+              roleName,
+              logging: news.logging,
+            });
+
+            return {
+              ...output,
+              functionArn,
+              functionName,
+              qualifiedArn: alias?.qualifiedArn ?? functionArn,
+              aliasName: news.alias,
+              version: alias?.version,
+              functionUrl: functionUrl as any,
+              domainUrl: functionDomainUrl(news.domain),
+              roleName,
+              roleArn,
+              code: prepared.attributes,
+              reservedConcurrentExecutions,
+              ...observed,
+            };
+          },
+          // With no output this is a first create: one that fails before the
+          // function exists must not strand its role and log group.
+          (effect, { id, news, output }) =>
+            output === undefined
+              ? effect.pipe(
+                  Effect.onError(() =>
+                    releaseFailedCreate({ id, functionName: news.functionName }),
                   ),
-                  (policyName) =>
-                    iam
-                      .deleteRolePolicy({
-                        RoleName: output.roleName,
-                        PolicyName: policyName,
-                      })
-                      .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void)),
-                ),
-              ),
-              Effect.catchTag("NoSuchEntityException", () => Effect.void),
-            );
-
-          yield* iam
-            .listAttachedRolePolicies({
-              RoleName: output.roleName,
-            })
-            .pipe(
-              Effect.flatMap((policies) =>
-                Effect.forEach(policies.AttachedPolicies ?? [], (policy) =>
-                  iam
-                    .detachRolePolicy({
-                      RoleName: output.roleName,
-                      PolicyArn: policy.PolicyArn!,
-                    })
-                    .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void)),
-                ),
-              ),
-              Effect.catchTag("NoSuchEntityException", () => Effect.void),
-            );
+                )
+              : effect,
+        ),
+        delete: Effect.fn(function* ({ output }) {
+          // The managed policies go before the function, so it can no longer
+          // create a log group once it is deleted.
+          yield* stripExecutionRole(output.roleName);
 
           yield* Lambda.deleteFunction({
             FunctionName: output.functionName,
@@ -4009,23 +4080,7 @@ export const FunctionProvider = () =>
             yield* functionImage.deleteRepository(output.code.image.repositoryName);
           }
 
-          // The managed policies were detached before deleteFunction, so the
-          // role no longer allows logs:CreateLogGroup and the guard can go with
-          // it. IAM can briefly report a just-detached role as still in use, so
-          // retry those eventual-consistency conflicts on a bounded schedule.
-          yield* iam
-            .deleteRolePolicy({ RoleName: output.roleName, PolicyName: logGroupGuardPolicyName })
-            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
-          yield* iam.deleteRole({ RoleName: output.roleName }).pipe(
-            Effect.catchTag("NoSuchEntityException", () => Effect.void),
-            Effect.retry({
-              while: (error) =>
-                error._tag === "DeleteConflictException" ||
-                error._tag === "ConcurrentModificationException",
-              schedule: Schedule.spaced("2 seconds"),
-              times: 10,
-            }),
-          );
+          yield* deleteExecutionRole(output.roleName);
 
           // Alchemy created /aws/lambda/<name> and the role could never
           // create it (see `syncLogGroupGuard`), so a late log flush after

@@ -1647,55 +1647,54 @@ const failedCreateFunction = (options: { cyclic: boolean; valid: boolean }) =>
         ? { RetentionPeriodInDays: 14, ExecutionTimeout: 60 }
         : { RetentionPeriodInDays: 14 },
     });
-    // A function that binds itself is precreated.
-    if (options.cyclic) yield* fn.bind`Self`({ env: { SELF_NAME: fn.functionName } });
+    if (options.cyclic) {
+      // A function in a cycle is precreated. Its peer needs the function to
+      // exist, so a retry must still create it before the peer reconciles.
+      const permission = yield* AWS.Lambda.Permission("FailedCreatePermission", {
+        action: "lambda:InvokeFunction",
+        functionName: fn.functionName,
+        principal: "events.amazonaws.com",
+      });
+      yield* fn.bind`Peer`({ env: { PERMISSION: permission.statementId } });
+    }
     return fn;
   });
 
 for (const cyclic of [false, true]) {
   test.provider(
-    `a failed ${cyclic ? "precreate" : "create"} leaves a role and log group that destroy deletes and a retry reuses`,
+    `a failed ${cyclic ? "precreate" : "create"} releases its role and log group, and a retry creates the function`,
     (stack) =>
       Effect.gen(function* () {
         yield* stack.destroy();
 
-        // The role and the function share the name the engine generates.
-        const failDeploy = Effect.gen(function* () {
-          const error = yield* stack
-            .deploy(failedCreateFunction({ cyclic, valid: false }))
-            .pipe(Effect.flip);
-          expect(error).toMatchObject({ _tag: "InvalidParameterValueException" });
-          const row = yield* Effect.gen(function* () {
-            const state = yield* yield* State;
-            return yield* state.get({
-              stack: stack.name,
-              stage: stack.stage,
-              fqn: "FailedCreate",
-            });
-          }).pipe(Effect.provide(stack.state));
-          if (row === undefined || !("instanceId" in row)) {
-            return yield* Effect.die("Missing the failed create's checkpoint");
-          }
-          const name = yield* createPhysicalName({
-            id: "FailedCreate",
-            instanceId: row.instanceId,
-            maxLength: 64,
+        const error = yield* stack
+          .deploy(failedCreateFunction({ cyclic, valid: false }))
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "InvalidParameterValueException" });
+        const row = yield* Effect.gen(function* () {
+          const state = yield* yield* State;
+          return yield* state.get({
+            stack: stack.name,
+            stage: stack.stage,
+            fqn: "FailedCreate",
           });
-          yield* assertFunctionDeleted(name);
-          const role = yield* iam.getRole({ RoleName: name });
-          expect(role.Role.RoleName).toBe(name);
-          return name;
+        }).pipe(Effect.provide(stack.state));
+        if (row === undefined || !("instanceId" in row)) {
+          return yield* Effect.die("Missing the failed create's checkpoint");
+        }
+        // The role and the function share the name the engine generates.
+        const name = yield* createPhysicalName({
+          id: "FailedCreate",
+          instanceId: row.instanceId,
+          maxLength: 64,
         });
+        yield* assertFunctionDeleted(name);
+        yield* assertRoleDeleted(name);
+        yield* assertLogGroupDeleted(name);
 
-        const abandoned = yield* failDeploy;
-        yield* stack.destroy();
-        yield* assertRoleDeleted(abandoned);
-        yield* assertLogGroupDeleted(abandoned);
-
-        const retried = yield* failDeploy;
         const fn = yield* stack.deploy(failedCreateFunction({ cyclic, valid: true }));
-        expect(fn.functionName).toBe(retried);
-        expect(fn.roleName).toBe(retried);
+        expect(fn.functionName).toBe(name);
+        expect(fn.roleName).toBe(name);
         const configuration = yield* Lambda.getFunctionConfiguration({
           FunctionName: fn.functionName,
         });
@@ -1703,9 +1702,9 @@ for (const cyclic of [false, true]) {
         expect(configuration.DurableConfig?.ExecutionTimeout).toBe(60);
 
         yield* stack.destroy();
-        yield* assertFunctionDeleted(retried);
-        yield* assertRoleDeleted(retried);
-        yield* assertLogGroupDeleted(retried);
+        yield* assertFunctionDeleted(name);
+        yield* assertRoleDeleted(name);
+        yield* assertLogGroupDeleted(name);
       }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
     {
       tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "live"],
