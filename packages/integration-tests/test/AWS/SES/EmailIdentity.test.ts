@@ -65,6 +65,12 @@ test.provider(
       });
       expect(observed.IdentityType).toBe("DOMAIN");
       expect(identity.dkimSigningHostedZone).toBe(observed.DkimAttributes?.SigningHostedZone);
+      expect(identity.dkimRecords).toEqual(
+        (observed.DkimAttributes?.Tokens ?? []).map((token) => ({
+          name: `${token}._domainkey.${TEST_DOMAIN}`,
+          value: `${token}.${observed.DkimAttributes?.SigningHostedZone}`,
+        })),
+      );
       const tags = Object.fromEntries((observed.Tags ?? []).map((t) => [t.Key, t.Value]));
       expect(tags.Environment).toBe("test");
       expect(tags["alchemy::id"]).toBe("DomainIdentity");
@@ -119,6 +125,8 @@ test.provider(
       );
 
       expect(identity.identityType).toBe("EMAIL_ADDRESS");
+      expect(identity.dkimSigningHostedZone).toBeUndefined();
+      expect(identity.dkimRecords).toEqual([]);
       // sandbox: verification email goes out; the identity exists but is
       // not verified for sending — assert pending, never wait for SUCCESS.
       expect(identity.verifiedForSendingStatus).toBe(false);

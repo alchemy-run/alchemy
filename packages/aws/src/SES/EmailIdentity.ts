@@ -95,6 +95,13 @@ export interface EmailIdentity extends Resource<
      */
     dkimSigningHostedZone: string | undefined;
     /**
+     * The Easy DKIM CNAME records to publish for a domain identity, one per
+     * token: `name` is `{token}._domainkey.{domain}` and `value` is
+     * `{token}.{dkimSigningHostedZone}`. Empty for email-address identities
+     * and for domains signed with your own DKIM key (BYODKIM).
+     */
+    dkimRecords: EmailIdentityDkimRecord[];
+    /**
      * Default configuration set, the declared DKIM, feedback-forwarding and
      * MAIL FROM settings, and the tags, as observed. Lets `alchemy drift`
      * detect out-of-band changes.
@@ -115,6 +122,16 @@ export interface EmailIdentity extends Resource<
 > {}
 
 /**
+ * An Easy DKIM CNAME record that verifies a domain identity.
+ */
+export interface EmailIdentityDkimRecord {
+  /** The record name, `{token}._domainkey.{domain}`. */
+  name: string;
+  /** The CNAME target, `{token}.{dkimSigningHostedZone}`. */
+  value: string;
+}
+
+/**
  * Props for {@link EmailIdentity.lookup}: find an email identity this stack doesn't
  * manage, in the ambient account and region.
  */
@@ -130,8 +147,8 @@ export interface EmailIdentityLookup {
  * Creating the identity starts verification: email-address identities receive
  * a verification email, and domain identities get Easy DKIM tokens (exposed
  * as the `dkimTokens` attribute) to publish as CNAME records pointing into
- * `dkimSigningHostedZone`. The identity is usable for sending once
- * `verificationStatus` is `SUCCESS`.
+ * `dkimSigningHostedZone`; `dkimRecords` has each record ready to publish.
+ * The identity is usable for sending once `verificationStatus` is `SUCCESS`.
  * ### Creating Identities
  * **Example:** Domain Identity
  * ```typescript
@@ -148,22 +165,27 @@ export interface EmailIdentityLookup {
  * import * as Cloudflare from "@alchemy.run/cloudflare";
  * import * as Output from "alchemy/Output";
  *
- * const domain = "mail.example.com";
  * const identity = yield* SES.EmailIdentity("Sender", {
- *   emailIdentity: domain,
+ *   emailIdentity: "mail.example.com",
  * });
- * // The target zone differs by region and partition, so read it from
- * // dkimSigningHostedZone instead of hardcoding dkim.amazonses.com.
- * const dkim = Output.all(identity.dkimTokens, identity.dkimSigningHostedZone);
  * // SES always issues three Easy DKIM tokens.
- * for (const index of [0, 1, 2]) {
- *   yield* Cloudflare.DNS.Record(`Dkim${index}`, {
+ * for (const i of [0, 1, 2]) {
+ *   yield* Cloudflare.DNS.Record(`Dkim${i}`, {
  *     zoneId,
  *     type: "CNAME",
- *     name: dkim.pipe(Output.map(([tokens]) => `${tokens[index]}._domainkey.${domain}`)),
- *     content: dkim.pipe(Output.map(([tokens, zone]) => `${tokens[index]}.${zone}`)),
+ *     name: identity.dkimRecords.pipe(Output.map((records) => records[i]!.name)),
+ *     content: identity.dkimRecords.pipe(Output.map((records) => records[i]!.value)),
  *   });
  * }
+ * ```
+ *
+ * **Example:** Build the Records from Tokens
+ * ```typescript
+ * // The target zone differs by region and partition, so read it from
+ * // dkimSigningHostedZone instead of hardcoding dkim.amazonses.com.
+ * const targets = Output.all(identity.dkimTokens, identity.dkimSigningHostedZone).pipe(
+ *   Output.map(([tokens, zone]) => tokens.map((token) => `${token}.${zone}`)),
+ * );
  * ```
  *
  * **Example:** Email Address Identity
@@ -261,6 +283,18 @@ const toTagRecord = (
 const identityArnOf = (region: string, accountId: string, name: string) =>
   `arn:${partitionOf(region)}:ses:${region}:${accountId}:identity/${name}`;
 
+const dkimRecordsOf = (
+  name: string,
+  identity: sesv2.GetEmailIdentityResponse,
+): EmailIdentityDkimRecord[] => {
+  const zone = identity.DkimAttributes?.SigningHostedZone;
+  if (zone === undefined) return [];
+  return (identity.DkimAttributes?.Tokens ?? []).map((token) => ({
+    name: `${token}._domainkey.${name}`,
+    value: `${token}.${zone}`,
+  }));
+};
+
 const toAttributes = (
   name: string,
   identityArn: string,
@@ -274,6 +308,7 @@ const toAttributes = (
   dkimTokens: [...(identity.DkimAttributes?.Tokens ?? [])],
   dkimStatus: identity.DkimAttributes?.Status,
   dkimSigningHostedZone: identity.DkimAttributes?.SigningHostedZone,
+  dkimRecords: dkimRecordsOf(name, identity),
 });
 
 /**
