@@ -2912,6 +2912,7 @@ lifecycle(6, process.env.FAST ? undefined : "1")(
         withSource?: boolean;
         adoptedSource?: "arn" | "none";
         sourceDbName?: string;
+        replicas?: false;
       }) =>
         Effect.gen(function* () {
           const network = yield* Network("ReplicaNet", { cidrBlock: "10.57.0.0/16" });
@@ -2933,7 +2934,7 @@ lifecycle(6, process.env.FAST ? undefined : "1")(
             dbSubnetGroupName: subnetGroup.dbSubnetGroupName,
             vpcSecurityGroupIds: [group.groupId],
           });
-          if (replicas === undefined) {
+          if (replicas === undefined || replicas.replicas === false) {
             return { source, replica: undefined, adopted: undefined };
           }
           const replica = yield* DBInstance("Replica", {
@@ -3042,12 +3043,34 @@ lifecycle(6, process.env.FAST ? undefined : "1")(
       expect(promoted.adopted!.readReplicaSourceDBInstanceIdentifier).toBeUndefined();
       expect(sourceWrites(sourceId)).toEqual([]);
 
+      // Replacing the source replaces its replica with one of the new source.
+      requests.length = 0;
+      const moved = yield* deploy({
+        replicaClass: "db.t4g.small",
+        adoptedSource: "none",
+        sourceDbName: "app2",
+      });
+      const movedSourceId = moved.source.dbInstanceIdentifier;
+      expect(moved.source.dbiResourceId).not.toBe(first.source.dbiResourceId);
+      expect(moved.replica!.dbiResourceId).not.toBe(added.replica!.dbiResourceId);
+      expect(moved.replica!.readReplicaSourceDBInstanceIdentifier).toBe(movedSourceId);
+      expect(moved.adopted!.dbiResourceId).toBe(outOfBand.DBInstance!.DbiResourceId);
+      expect(sourceWrites(movedSourceId).map((request) => request.action)).toEqual([
+        "CreateDBInstance",
+      ]);
+      for (const id of [sourceId, added.replica!.dbInstanceIdentifier]) {
+        const gone = yield* rds
+          .describeDBInstances({ DBInstanceIdentifier: id })
+          .pipe(Effect.result);
+        expect(Result.isFailure(gone) && gone.failure._tag).toBe("DBInstanceNotFoundFault");
+      }
+
       // Removing the replicas deletes only them.
       requests.length = 0;
-      const removed = yield* deploy();
-      expect(removed.source.dbiResourceId).toBe(first.source.dbiResourceId);
-      expect(sourceWrites(sourceId)).toEqual([]);
-      for (const id of [added.replica!.dbInstanceIdentifier, adoptedId]) {
+      const removed = yield* deploy({ sourceDbName: "app2", replicas: false });
+      expect(removed.source.dbiResourceId).toBe(moved.source.dbiResourceId);
+      expect(sourceWrites(movedSourceId)).toEqual([]);
+      for (const id of [moved.replica!.dbInstanceIdentifier, adoptedId]) {
         const gone = yield* rds
           .describeDBInstances({ DBInstanceIdentifier: id })
           .pipe(Effect.result);
@@ -3058,7 +3081,7 @@ lifecycle(6, process.env.FAST ? undefined : "1")(
     }),
   {
     tags: ["provider:aws", "provider:aws:ec2", "provider:aws:rds", "live"],
-    timeout: 3_600_000,
+    timeout: 5_400_000,
   },
 );
 
