@@ -94,6 +94,7 @@
     "bench:corpus": "node --experimental-transform-types --disable-warning=ExperimentalWarning bench/corpus/run.ts",
     "build": "pnpm -r --filter \"{.}...\" run build:package",
     "build:package": "node scripts/build.ts",
+    "compat": "node --experimental-transform-types --disable-warning=ExperimentalWarning scripts/compat.ts",
     "test": "vitest run"
   },
   "dependencies": {
