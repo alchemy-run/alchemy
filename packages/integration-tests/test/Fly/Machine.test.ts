@@ -746,14 +746,13 @@ describe.concurrent("Machine", () => {
           options: {
             includeObsolete?: boolean;
             reorderedHealthChecks?: boolean;
-            region?: string;
           } = {},
         ) =>
           Effect.gen(function* () {
             const app = yield* Fly.App("MultiContainerSite");
             return yield* Fly.Machine("Group", {
               app,
-              ...(options.region === undefined ? {} : { region: options.region }),
+              region: "fra",
               guest: { cpus: 1, memoryMb: 256 },
               env: { COMMON: "machine", ROLE: "machine" },
               containers: workload(
@@ -769,14 +768,13 @@ describe.concurrent("Machine", () => {
           options: {
             includeObsolete?: boolean;
             reorderedHealthChecks?: boolean;
-            region?: string;
             force?: boolean;
           } = {},
         ) =>
           options.force
             ? stack.deploy(program(version, options), { force: true })
             : stack.deploy(program(version, options));
-        const first = yield* deploy("one", { region: "fra" });
+        const first = yield* deploy("one");
         expect(first.state).toEqual("started");
         const target = { app_name: first.appName, machine_id: first.machineId };
         const observed = yield* machines.getMachine(target);
@@ -838,22 +836,13 @@ describe.concurrent("Machine", () => {
         expect(written.stdout).toContain("persistent");
 
         // Reordering container healthChecks must neither plan an update nor restart the Machine.
-        const reorderedPlan = yield* stack.plan(
-          program("one", { region: "fra", reorderedHealthChecks: true }),
-        );
+        const reorderedPlan = yield* stack.plan(program("one", { reorderedHealthChecks: true }));
         expect(reorderedPlan.resources.Group?.action).toEqual("noop");
-        const unchanged = yield* deploy("one", {
-          region: "fra",
-          reorderedHealthChecks: true,
-          force: true,
-        });
+        const unchanged = yield* deploy("one", { reorderedHealthChecks: true, force: true });
         expect(unchanged.machineId).toEqual(first.machineId);
         const same = yield* machines.getMachine(target);
         expect(same.instance_id).toEqual(observed.instance_id);
 
-        // Omitting region on a subsequent update keeps the deployed "fra" region and volume in place.
-        const omittedRegionPlan = yield* stack.plan(program("one"));
-        expect(omittedRegionPlan.resources.Group?.action).toEqual("noop");
         const updated = yield* deploy("two", { includeObsolete: false });
         expect(updated.machineId).toEqual(first.machineId);
         expect(updated.region).toEqual("fra");
@@ -1157,7 +1146,7 @@ describe.concurrent("Machine", () => {
   );
 
   test.provider(
-    "keeps region when omitted and plans field-wise replacements with safe deleteFirst",
+    "omitted region means the default and plans field-wise replacements with safe deleteFirst",
     (stack) =>
       Effect.gen(function* () {
         yield* stack.destroy();
@@ -1175,7 +1164,7 @@ describe.concurrent("Machine", () => {
         );
         expect(created.region).toEqual("fra");
 
-        // Omitting region on update preserves the deployed region instead of forcing replace.
+        // Omitting region means the default "iad", whatever region is deployed.
         const omittedPlan = yield* stack.plan(
           Effect.gen(function* () {
             const app = yield* Fly.App("RegionSite");
@@ -1186,7 +1175,10 @@ describe.concurrent("Machine", () => {
             });
           }),
         );
-        expect(omittedPlan.resources.RegionWeb?.action).toEqual("noop");
+        expect(omittedPlan.resources.RegionWeb).toMatchObject({
+          action: "replace",
+          deleteFirst: false,
+        });
 
         // An in-place App update keeps appName stable; the Machine stays noop.
         const appUpdatePlan = yield* stack.plan(

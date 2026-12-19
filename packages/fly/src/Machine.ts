@@ -263,9 +263,8 @@ export interface MachinePropsBase {
    */
   name?: string;
   /**
-   * Region to start the Machine in (`iad`, `fra`, `sjc`, …). Defaults to
-   * `"iad"` on create and keeps the existing Machine's region if omitted on
-   * update. Changing it replaces the Machine.
+   * Region to start the Machine in (`iad`, `fra`, `sjc`, …). Changing it,
+   * including removing it from a Machine outside `iad`, replaces the Machine.
    *
    * @default "iad"
    */
@@ -496,8 +495,7 @@ export interface MachineLookup {
  * :::
  *
  * ### Region
- * Fly Machines live in a region. Default is `iad` on create; omitting `region`
- * on update keeps the deployed region. See
+ * Fly Machines live in a region. Default is `iad`. See
  * [Regions](/fly/compute/regions) for the list of codes.
  *
  * **Example:** Pin a region
@@ -1055,10 +1053,10 @@ const canonicalFiles = (files: FlyFile[] | undefined) =>
 const sameFiles = (observed: FlyFile[] | undefined, desired: FlyFile[] | undefined) =>
   deepEqual(canonicalFiles(observed), canonicalFiles(desired), { stripNullish: true });
 
-const canonicalMachineProps = (props: MachineProps, fallbackRegion: string) => ({
+const canonicalMachineProps = (props: MachineProps) => ({
   ...props,
   app: appNameOf(props.app),
-  region: props.region ?? fallbackRegion,
+  region: props.region ?? DEFAULT_REGION,
   files: props.files === undefined ? undefined : canonicalFiles(toFlyFiles(props.files)),
   containers:
     props.containers === undefined
@@ -1228,8 +1226,10 @@ export const MachineProvider = () =>
       const resolvedRegion =
         fields.region !== undefined && isResolved(fields.region) ? fields.region : undefined;
       const regionResolved = fields.region === undefined || resolvedRegion !== undefined;
-      const regionChanged =
-        !regionResolved || (resolvedRegion !== undefined && resolvedRegion !== output.region);
+      // An omitted region means the default, never the deployed one: the
+      // desired state comes from props alone.
+      const desiredRegion = fields.region === undefined ? DEFAULT_REGION : resolvedRegion;
+      const regionChanged = !regionResolved || desiredRegion !== output.region;
       if (appChanged || nameChanged || regionChanged) {
         return {
           action: "replace" as const,
@@ -1244,10 +1244,7 @@ export const MachineProvider = () =>
         olds !== undefined &&
         isResolved(news) &&
         isResolved(newBindings) &&
-        deepEqual(
-          canonicalMachineProps(olds, output.region),
-          canonicalMachineProps(news, output.region),
-        ) &&
+        deepEqual(canonicalMachineProps(olds), canonicalMachineProps(news)) &&
         diffBindings(oldBindings ?? [], newBindings ?? []).every(
           (binding) => binding.action === "noop",
         )
@@ -1294,7 +1291,7 @@ export const MachineProvider = () =>
         });
       }
       const name = yield* resolveMachineName(id, props.name, output?.baseName ?? output?.name);
-      const region = props.region ?? output?.region ?? DEFAULT_REGION;
+      const region = props.region ?? DEFAULT_REGION;
       const count = resolveCount(props.count);
       const skipLaunch = props.skipLaunch === true;
       const bound = mergeBindings(bindings ?? []);
