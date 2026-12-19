@@ -3,9 +3,28 @@
  * bound AI secret, which lets the proxy use that provider key. Lives in
  * `internal/`, so the published package doesn't expose it.
  */
+import type * as Output from "alchemy/Output";
+import * as Effect from "effect/Effect";
 import type { AiSecret } from "../AiSecret.ts";
-import type { Grant } from "../BraintrustBindings.ts";
+import { type BraintrustAuth, type Grant, makeHttpBinding } from "../BraintrustBindings.ts";
 
 export const aiSecretId = (secret: AiSecret) => secret.aiSecretId;
 
 export const AI_SECRET_READ: Grant = { objectType: "ai_secret", permission: "read" };
+
+/**
+ * A proxy binding that sends the bound secret's name as `endpoint_name`, so
+ * the proxy uses that secret even when the host can read another one for the
+ * same model.
+ */
+export const makePinnedProxyBinding =
+  <Client>(client: (auth: BraintrustAuth, endpointName: Effect.Effect<string>) => Client) =>
+  (secret: AiSecret) =>
+    Effect.gen(function* () {
+      const endpointName = yield* (secret.name as Output.Output<string, never>).asEffect();
+      return yield* makeHttpBinding({
+        id: aiSecretId,
+        grants: [AI_SECRET_READ],
+        client: (auth) => client(auth, endpointName),
+      })(secret);
+    });

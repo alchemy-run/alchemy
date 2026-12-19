@@ -23,9 +23,8 @@ export type ProxyRequestClient = (
  * body.
  *
  * The host gets its own Braintrust service account and token, with `read` on
- * this AI secret. The proxy uses only AI secrets the host's token can read,
- * and picks among them by `model`, so bind one secret per provider: a host
- * can't choose between two secrets that serve the same model.
+ * this AI secret. Each call names the bound secret, so the proxy uses its key
+ * even when the host can read another secret for the same model.
  * Braintrust has no workload identity, so the token is created at deploy and
  * bound into the host as a secret; destroying the host revokes it.
  *

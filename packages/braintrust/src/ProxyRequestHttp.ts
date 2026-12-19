@@ -1,7 +1,7 @@
 import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { makeHttpBinding } from "./BraintrustBindings.ts";
-import { AI_SECRET_READ, aiSecretId } from "./internal/ProxyHttp.ts";
+import { makePinnedProxyBinding } from "./internal/ProxyHttp.ts";
 import { ProxyRequest, type ProxyRequestClient } from "./ProxyRequest.ts";
 
 /**
@@ -30,12 +30,11 @@ import { ProxyRequest, type ProxyRequestClient } from "./ProxyRequest.ts";
  */
 export const ProxyRequestHttp = Layer.succeed(
   ProxyRequest,
-  makeHttpBinding({
-    id: aiSecretId,
-    grants: [AI_SECRET_READ],
-    client:
-      (auth): ProxyRequestClient =>
+  makePinnedProxyBinding(
+    (auth, endpointName): ProxyRequestClient =>
       (request) =>
-        auth.authorize(braintrust.createProxy(request)),
-  }),
+        Effect.flatMap(endpointName, (endpoint_name) =>
+          auth.authorize(braintrust.createProxy({ ...request, endpoint_name })),
+        ),
+  ),
 );
