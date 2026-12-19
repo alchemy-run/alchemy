@@ -14,6 +14,49 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 const FILE = "conformance/kept.txt";
 
 /**
+ * Do one action for the sandbox of `key`, and answer what the cases read.
+ * `undefined` for an action there is none of. A fixture whose sandboxes sit
+ * behind a call of its own (a Durable Object) runs this there.
+ */
+export const workspaceAction = (
+  sandboxes: AI.Sandboxes["Service"],
+  action: string,
+  key: string,
+): Effect.Effect<Record<string, unknown> | undefined, unknown, RuntimeContext> =>
+  Effect.gen(function* () {
+    if (action === "write") {
+      const sandbox = sandboxOf(yield* sandboxes.open(key));
+      yield* sandbox.writeFile(FILE, `kept by ${key}\n`);
+      return { wrote: true };
+    }
+    if (action === "read") {
+      const sandbox = sandboxOf(yield* sandboxes.open(key));
+      const found = yield* sandbox.exec(`cat ${FILE}`);
+      return { text: found.exitCode === 0 ? (found.stdout ?? "") : null };
+    }
+    if (action === "suspend") {
+      yield* sandboxes.suspend(key);
+      return { suspended: true };
+    }
+    if (action === "remove") {
+      yield* sandboxes.remove(key);
+      // Removing what is gone does nothing.
+      yield* sandboxes.remove(key);
+      return { removed: true };
+    }
+    return undefined;
+  });
+
+/** The action and key of a `/workspace/<action>?key=<key>` request, or `undefined` for any other path. */
+export const workspaceRequest = (url: URL): { action: string; key: string } | undefined =>
+  url.pathname.startsWith("/workspace/")
+    ? {
+        action: url.pathname.slice("/workspace/".length),
+        key: url.searchParams.get("key") ?? "",
+      }
+    : undefined;
+
+/**
  * Answer a `/workspace/<action>?key=<key>` request, or `undefined` for any
  * other path.
  */
@@ -21,32 +64,11 @@ export const workspaceRoutes = (
   sandboxes: AI.Sandboxes["Service"],
   url: URL,
 ): Effect.Effect<HttpServerResponse.HttpServerResponse, unknown, RuntimeContext> | undefined => {
-  if (!url.pathname.startsWith("/workspace/")) return undefined;
-  const action = url.pathname.slice("/workspace/".length);
-  const key = url.searchParams.get("key") ?? "";
-  return Effect.gen(function* () {
-    if (action === "write") {
-      const sandbox = sandboxOf(yield* sandboxes.open(key));
-      yield* sandbox.writeFile(FILE, `kept by ${key}\n`);
-      return yield* HttpServerResponse.json({ wrote: true });
-    }
-    if (action === "read") {
-      const sandbox = sandboxOf(yield* sandboxes.open(key));
-      const found = yield* sandbox.exec(`cat ${FILE}`);
-      return yield* HttpServerResponse.json({
-        text: found.exitCode === 0 ? (found.stdout ?? "") : null,
-      });
-    }
-    if (action === "suspend") {
-      yield* sandboxes.suspend(key);
-      return yield* HttpServerResponse.json({ suspended: true });
-    }
-    if (action === "remove") {
-      yield* sandboxes.remove(key);
-      // Removing what is gone does nothing.
-      yield* sandboxes.remove(key);
-      return yield* HttpServerResponse.json({ removed: true });
-    }
-    return HttpServerResponse.text("not found", { status: 404 });
-  });
+  const request = workspaceRequest(url);
+  if (request === undefined) return undefined;
+  return Effect.flatMap(workspaceAction(sandboxes, request.action, request.key), (answer) =>
+    answer === undefined
+      ? Effect.succeed(HttpServerResponse.text("not found", { status: 404 }))
+      : HttpServerResponse.json(answer),
+  );
 };
