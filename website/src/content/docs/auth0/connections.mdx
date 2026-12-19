@@ -118,9 +118,35 @@ yield* createUser({ email: "ada@example.com", password: newPassword });
 
 See [Bindings and scopes](/auth0/bindings-and-scopes).
 
+An account your Stack needs itself, for a test or a demo, is a resource: `Auth0.User` creates it with its email marked verified, and sets its password again when the value changes. Auth0 creates a user only on a connection enabled for the application the deploy authenticates as:
+
+```typescript title="alchemy.run.ts"
+const users = yield* Auth0.Connection("Users", {
+  strategy: "auth0",
+  enabledClients: [yield* Config.String("AUTH0_CLIENT_ID")],
+});
+const tester = yield* Auth0.User("Tester", {
+  connection: users.name,
+  email: "tester@example.com",
+  password: yield* Config.Redacted("TESTER_PASSWORD"),
+});
+```
+
+Alchemy marks its users in their `app_metadata`. Every prop is in the [API reference](/providers/auth0/reference/user-management#user).
+
 ## The tenant's own connections
 
-A new tenant comes with a database connection called `Username-Password-Authentication` and Google login (`google-oauth2`). Alchemy never deletes them. To enable one on something your Stack declares, look it up:
+A new tenant comes with a database connection called `Username-Password-Authentication` and Google login (`google-oauth2`). Alchemy never changes or deletes them unless your Stack takes one over: declare a connection with its name and deploy with `--adopt`. Google login on your own OAuth client keeps the name `google-oauth2`:
+
+```typescript title="alchemy.run.ts"
+const google = yield* Auth0.Connection("Google", {
+  name: "google-oauth2",
+  strategy: "google-oauth2",
+  options: { client_id: googleClientId, client_secret: googleClientSecret },
+});
+```
+
+From then on the connection is the Stack's, and destroying the Stack deletes it. To enable a default connection on something your Stack declares without taking it over, look it up:
 
 ```typescript title="alchemy.run.ts"
 const database = Auth0.Connection.lookup({ name: "Username-Password-Authentication" });
@@ -131,6 +157,6 @@ const acme = yield* Auth0.Organization("Acme", {
 
 ## Names and replacement
 
-Changing `name` or `strategy` replaces the connection, which deletes its users with it. Leave `name` out and Alchemy generates one from your app, stage and id. Alchemy marks its connections with three `alchemy::` keys in their `metadata`, leaving 7 of Auth0's 10 for yours.
+Changing `name` or `strategy` replaces the connection, which deletes its users with it. A new strategy under the same name deletes the old connection before creating the new one, since Auth0 names are unique. Leave `name` out and Alchemy generates one from your app, stage and id. Alchemy marks its connections with three `alchemy::` keys in their `metadata`, leaving 7 of Auth0's 10 for yours.
 
 Every prop is in the [API reference](/providers/auth0/reference/authentication#connection).

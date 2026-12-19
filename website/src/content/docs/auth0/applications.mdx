@@ -137,6 +137,14 @@ yield* Auth0.ClientGrant("WorkerForCustomers", {
 
 Alchemy marks the applications it creates in their `client_metadata` (three `alchemy::` keys), so the 10 metadata keys Auth0 allows leave 7 for your own `metadata`. APIs carry no metadata, so Alchemy knows its own by the name it generated. A client grant belongs to Alchemy when its application or its API does. The application your deploy authenticates as, the tenant's "All Applications" entry and the Auth0 Management API are never changed or deleted.
 
+A new tenant's "Default App" carries no markers. To take it over instead of creating a second application, give its name and deploy with `--adopt`:
+
+```typescript title="alchemy.run.ts"
+const web = yield* Auth0.Client("Web", { name: "Default App", appType: "spa" });
+```
+
+Changes made in the dashboard show in `alchemy drift`: each application, API, grant and connection has an `outOfSync` attribute listing the settings your props declare that Auth0 no longer holds, and `alchemy drift --repair` writes them back.
+
 To reference an application or API the Stack doesn't manage, look it up. It's read on every deploy and never changed:
 
 ```typescript title="alchemy.run.ts"
