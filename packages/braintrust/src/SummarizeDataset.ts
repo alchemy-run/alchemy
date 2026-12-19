@@ -1,12 +1,12 @@
-import type * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import type * as datasetsApi from "@distilled.cloud/braintrust/datasets";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { Dataset } from "./Dataset.ts";
 
-/** Braintrust's `summarizeDataset` request, without `dataset_id`. */
+/** Braintrust's `getDatasetSummarize` request, without `dataset_id`. */
 export interface SummarizeDatasetRequest extends Omit<
-  braintrust.SummarizeDatasetRequest,
+  datasetsApi.GetDatasetSummarizeRequest,
   "dataset_id"
 > {}
 
@@ -14,8 +14,8 @@ export interface SummarizeDatasetRequest extends Omit<
 export type SummarizeDatasetClient = (
   request?: SummarizeDatasetRequest,
 ) => Effect.Effect<
-  braintrust.SummarizeDatasetResponse,
-  braintrust.SummarizeDatasetError,
+  datasetsApi.SummarizeDatasetResponse,
+  datasetsApi.GetDatasetSummarizeError,
   RuntimeContext
 >;
 

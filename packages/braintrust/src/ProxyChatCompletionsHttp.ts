@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as proxyApi from "@distilled.cloud/braintrust/proxy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { makePinnedProxyBinding } from "./internal/ProxyHttp.ts";
@@ -34,7 +34,7 @@ export const ProxyChatCompletionsHttp = Layer.succeed(
     (auth, endpointName): ProxyChatCompletionsClient =>
       (request) =>
         Effect.flatMap(endpointName, (endpoint_name) =>
-          auth.authorize(braintrust.createProxyChatCompletion({ ...request, endpoint_name })),
+          auth.authorize(proxyApi.proxyChatCompletions({ body: request, endpoint_name })),
         ),
   ),
 );

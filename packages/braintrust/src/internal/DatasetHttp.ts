@@ -3,7 +3,7 @@
  * client methods each `<Op>Http.ts` and `Read`/`Write`/`ReadWrite` layer
  * picks from. Lives in `internal/`, so the published package doesn't expose it.
  */
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as datasetsApi from "@distilled.cloud/braintrust/datasets";
 import * as Effect from "effect/Effect";
 import type { BraintrustAuth, Grant } from "../BraintrustBindings.ts";
 import type { Dataset } from "../Dataset.ts";
@@ -24,26 +24,26 @@ export const DATASET_DELETE: Grant = { objectType: "dataset", permission: "delet
 export const datasetClients = (auth: BraintrustAuth, id: Effect.Effect<string>) => ({
   insert: ((request) =>
     Effect.flatMap(id, (dataset_id) =>
-      auth.authorize(braintrust.insertDatasetEvents({ ...request, dataset_id })),
+      auth.authorize(datasetsApi.createDatasetInsert({ ...request, dataset_id })),
     )) satisfies InsertDatasetEventsClient,
   fetch: ((request = {}) =>
     Effect.flatMap(id, (dataset_id) =>
-      auth.authorize(braintrust.fetchDatasetEvents({ ...request, dataset_id })),
+      auth.authorize(datasetsApi.createDatasetFetch({ ...request, dataset_id })),
     )) satisfies FetchDatasetEventsClient,
   feedback: ((request) =>
     Effect.flatMap(id, (dataset_id) =>
-      auth.authorize(braintrust.createDatasetFeedback({ ...request, dataset_id })),
+      auth.authorize(datasetsApi.createDatasetFeedback({ ...request, dataset_id })),
     )) satisfies DatasetFeedbackClient,
   summarize: ((request = {}) =>
     Effect.flatMap(id, (dataset_id) =>
-      auth.authorize(braintrust.summarizeDataset({ ...request, dataset_id })),
+      auth.authorize(datasetsApi.getDatasetSummarize({ ...request, dataset_id })),
     )) satisfies SummarizeDatasetClient,
   previewRestore: ((request) =>
     Effect.flatMap(id, (dataset_id) =>
-      auth.authorize(braintrust.previewDatasetRestore({ ...request, dataset_id })),
+      auth.authorize(datasetsApi.createDatasetRestorePreview({ ...request, dataset_id })),
     )) satisfies PreviewDatasetRestoreClient,
   restore: ((request) =>
     Effect.flatMap(id, (dataset_id) =>
-      auth.authorize(braintrust.restoreDataset({ ...request, dataset_id })),
+      auth.authorize(datasetsApi.createDatasetRestore({ ...request, dataset_id })),
     )) satisfies RestoreDatasetClient,
 });

@@ -1,7 +1,7 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as projectScoresApi from "@distilled.cloud/braintrust/project_scores";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -14,13 +14,13 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 const tags = ["provider:braintrust", "provider:braintrust:project-score", "live"];
 
 const getScore = (projectScoreId: string) =>
-  braintrust.getProjectScore({ project_score_id: projectScoreId });
+  projectScoresApi.getProjectScoreByProjectScoreId({ project_score_id: projectScoreId });
 
 const expectScoreGone = (projectScoreId: string) =>
   Effect.gen(function* () {
     const exists = yield* getScore(projectScoreId).pipe(
       Effect.map(() => true),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(false)),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed(false)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
@@ -209,7 +209,7 @@ test.provider(
       const name = testName("alchemy-test-bt-foreign-score");
 
       const project = yield* stack.deploy(Braintrust.Project("Project", {}));
-      const foreign = yield* braintrust.createProjectScore({
+      const foreign = yield* projectScoresApi.createProjectScore({
         project_id: project.projectId,
         name,
         score_type: "slider",

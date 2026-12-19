@@ -1,12 +1,12 @@
-import type * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import type * as logsApi from "@distilled.cloud/braintrust/logs";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { Project } from "./Project.ts";
 
-/** Braintrust's `fetchProjectLogEvents` request, without `project_id`. */
+/** Braintrust's `createProjectLogFetch` request, without `project_id`. */
 export interface FetchProjectLogsRequest extends Omit<
-  braintrust.FetchProjectLogEventsRequest,
+  logsApi.CreateProjectLogFetchRequest,
   "project_id"
 > {}
 
@@ -14,8 +14,8 @@ export interface FetchProjectLogsRequest extends Omit<
 export type FetchProjectLogsClient = (
   request?: FetchProjectLogsRequest,
 ) => Effect.Effect<
-  braintrust.FetchProjectLogsEventsResponse,
-  braintrust.FetchProjectLogEventsError,
+  logsApi.FetchProjectLogsEventsResponse,
+  logsApi.CreateProjectLogFetchError,
   RuntimeContext
 >;
 

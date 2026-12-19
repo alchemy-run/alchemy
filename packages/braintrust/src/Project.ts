@@ -1,4 +1,5 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as projectGroupsApi from "@distilled.cloud/braintrust/project_groups";
+import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -31,9 +32,9 @@ export interface ProjectSettings {
    * Order and layout (`full` or `two_column`) of the fields in the trace
    * view.
    */
-  spanFieldOrder?: braintrust.ProjectSettingsSpanFieldOrderList;
+  spanFieldOrder?: projectsApi.ProjectSettingsSpanFieldOrderList;
   /** Remote eval sources (`url`, optional `name` and `description`) the playground can run. */
-  remoteEvalSources?: braintrust.ProjectSettingsRemoteEvalSourcesList;
+  remoteEvalSources?: projectsApi.ProjectSettingsRemoteEvalSourcesList;
   /**
    * Disable real-time queries for this project. This can improve query
    * performance for high-volume logs.
@@ -66,31 +67,31 @@ export interface ProjectSettings {
    * Paths to your application's end-user id in `metadata` or
    * `span_attributes`, e.g. `[["metadata", "customer_id"]]`.
    */
-  userIdFields?: braintrust.ProjectSettingsUserIdFieldsList;
+  userIdFields?: projectsApi.ProjectSettingsUserIdFieldsList;
   /**
    * Paths to your application's session or conversation id, e.g.
    * `[["metadata", "conversation_id"]]`. Links the turns of one
    * conversation across traces.
    */
-  sessionIdFields?: braintrust.ProjectSettingsSessionIdFieldsList;
+  sessionIdFields?: projectsApi.ProjectSettingsSessionIdFieldsList;
   /**
    * Webhook, Slack and PagerDuty destinations for new and reactivated
    * Pattern alerts. An empty list disables alerts.
    */
-  patternAlertDestinations?: braintrust.ProjectSettingsPatternAlertDestinationsList;
+  patternAlertDestinations?: projectsApi.ProjectSettingsPatternAlertDestinationsList;
   /**
    * Slack user or agent (`mention_user_id`, e.g. `U0123ABCD`) mentioned in
    * the thread of a Pattern alert sent to Slack workspace `workspace_id`,
    * with an optional `mention_prompt` that contains `{{pattern}}`.
    */
-  patternAlertMention?: braintrust.ProjectSettingsPatternAlertMention;
+  patternAlertMention?: projectsApi.ProjectSettingsPatternAlertMention;
   /**
    * Preprocessor that functions using one run instead of their built-in
    * default: `{ type: "function", id }` for a preprocessor function in
    * the project, or `{ type: "global", name }` for a built-in one such as
    * `thread`. A global one is sent as a `preprocessor`.
    */
-  defaultPreprocessor?: braintrust.NullableSavedFunctionId;
+  defaultPreprocessor?: projectsApi.NullableSavedFunctionId;
 }
 
 export interface ProjectProps {
@@ -255,7 +256,7 @@ export const Project = Resource<Project>("Braintrust.Project");
 
 // Braintrust stores a global preprocessor sent without `function_type` as
 // a `scorer`, then refuses that value on every later settings write.
-const preprocessorOf = (preprocessor: braintrust.NullableSavedFunctionId | undefined) =>
+const preprocessorOf = (preprocessor: projectsApi.NullableSavedFunctionId | undefined) =>
   preprocessor?.type === "global" && preprocessor.function_type === undefined
     ? { ...preprocessor, function_type: "preprocessor" }
     : preprocessor;
@@ -284,7 +285,7 @@ type ManagedSettings = ReturnType<typeof settingsOf>;
  * (`owned`), so drift ignores the ones left to the Braintrust UI.
  */
 const toAttributes = (
-  project: braintrust.Project,
+  project: projectsApi.Project,
   owned: { settings?: boolean; projectGroupIds?: string[] } = {},
 ): ProjectAttributes => {
   const settings = project.settings ?? {};
@@ -318,7 +319,7 @@ const toAttributes = (
 
 // Membership is stored on each group, so every group is listed.
 const projectGroupIdsOf = (projectId: string) =>
-  Stream.runCollect(braintrust.listProjectGroups.items({})).pipe(
+  Stream.runCollect(projectGroupsApi.getProjectGroup.items({})).pipe(
     Effect.map((groups) =>
       groups
         .filter((group) => !group.deleted_at && group.member_projects.includes(projectId))
@@ -327,7 +328,7 @@ const projectGroupIdsOf = (projectId: string) =>
     ),
   );
 
-const observe = (project: braintrust.Project, props: ProjectProps | undefined) =>
+const observe = (project: projectsApi.Project, props: ProjectProps | undefined) =>
   Effect.gen(function* () {
     return toAttributes(project, {
       settings: props?.settings !== undefined,
@@ -337,13 +338,13 @@ const observe = (project: braintrust.Project, props: ProjectProps | undefined) =
   });
 
 const getById = (projectId: string) =>
-  braintrust.getProject({ project_id: projectId }).pipe(
+  projectsApi.getProjectByProjectId({ project_id: projectId }).pipe(
     Effect.map(unlessDeleted),
-    Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
+    Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 const findByName = (name: string) =>
-  braintrust.listProjects.items({ project_name: name }).pipe(
+  projectsApi.getProject.items({ project_name: name }).pipe(
     Stream.filter((project) => project.name === name && !project.deleted_at),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -384,14 +385,14 @@ export const ProjectProvider = () =>
           // unchanged, so a concurrent create converges on one project.
           if (!project) {
             yield* session.note(`Creating project ${name}...`);
-            project = yield* braintrust.createProject({
+            project = yield* projectsApi.createProject({
               name,
               description: news.description,
             });
           }
 
           // Sync — PATCH only the fields that differ from what is deployed.
-          const update: Omit<braintrust.UpdateProjectRequest, "project_id"> = {};
+          const update: Omit<projectsApi.UpdateProjectRequest, "project_id"> = {};
           if (project.name !== name) update.name = name;
           if ((project.description ?? undefined) !== news.description) {
             update.description = news.description ?? null;
@@ -408,7 +409,7 @@ export const ProjectProvider = () =>
           }
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating project ${name}...`);
-            project = yield* braintrust.updateProject({ project_id: project.id, ...update });
+            project = yield* projectsApi.updateProject({ project_id: project.id, ...update });
           }
 
           // Project groups — untouched until the props first set them, so
@@ -419,19 +420,19 @@ export const ProjectProvider = () =>
             const observed = yield* projectGroupIdsOf(projectId);
             for (const groupId of desired.filter((g) => !observed.includes(g))) {
               yield* session.note(`Adding project ${name} to project group ${groupId}...`);
-              yield* braintrust.updateProjectGroup({
+              yield* projectGroupsApi.updateProjectGroup({
                 project_group_id: groupId,
                 add_member_projects: [projectId],
               });
             }
             for (const groupId of observed.filter((g) => !desired.includes(g))) {
               yield* session.note(`Removing project ${name} from project group ${groupId}...`);
-              yield* braintrust
+              yield* projectGroupsApi
                 .updateProjectGroup({
                   project_group_id: groupId,
                   remove_member_projects: [projectId],
                 })
-                .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.void));
+                .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.void));
             }
           }
 
@@ -444,16 +445,16 @@ export const ProjectProvider = () =>
           });
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
+          yield* projectsApi
             .deleteProject({ project_id: output.projectId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("project", output.projectId, getById(output.projectId)),
               ),
             );
         }),
         list: Effect.fn(function* () {
-          const projects = yield* Stream.runCollect(braintrust.listProjects.items({}));
+          const projects = yield* Stream.runCollect(projectsApi.getProject.items({}));
           return projects
             .filter((project) => !project.deleted_at && isGeneratedName(project.name))
             .map((project) => toAttributes(project));

@@ -25,12 +25,12 @@
  * grants lists the organization's ACLs, which needs the deployer to hold
  * `read_acls` on the organization.
  */
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as aclsApi from "@distilled.cloud/braintrust/acls";
 import {
   check,
   Credentials,
   CredentialsFromEnv,
-  DEFAULT_API_URL,
+  DEFAULT_API_BASE_URL,
 } from "@distilled.cloud/braintrust/Credentials";
 import { orDieCredentialsUnavailable } from "alchemy/Auth/Resolve";
 import * as Binding from "alchemy/Binding";
@@ -58,10 +58,10 @@ const noStack = {};
 
 /** One permission a binding needs on the object it binds. */
 export interface Grant {
-  readonly objectType: braintrust.AclObjectType;
-  readonly permission: braintrust.Permission;
+  readonly objectType: aclsApi.AclObjectType;
+  readonly permission: aclsApi.Permission;
   /** Limits the grant to objects of this type inside the bound object. */
-  readonly restrictObjectType?: braintrust.AclObjectType;
+  readonly restrictObjectType?: aclsApi.AclObjectType;
 }
 
 export interface BraintrustAuth {
@@ -85,7 +85,7 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
   grants: ReadonlyArray<Grant>,
 ) {
   let apiKey = output(Redacted.make(""));
-  let apiUrl = DEFAULT_API_URL;
+  let apiBaseUrl = DEFAULT_API_BASE_URL;
   if (!globalThis.__ALCHEMY_RUNTIME__) {
     const credentials = yield* Effect.serviceOption(Credentials);
     const host = yield* Binding.Host;
@@ -147,16 +147,18 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
     );
     apiKey = token.key as Output.Output<Redacted.Redacted<string>, never>;
     if (Option.isSome(credentials)) {
-      apiUrl = (yield* credentials.value).apiUrl;
+      apiBaseUrl = (yield* credentials.value).apiBaseUrl;
     }
   }
   const key = yield* Output.named(apiKey, "BRAINTRUST_API_KEY").asEffect();
-  const url = yield* Output.named(output(apiUrl), "BRAINTRUST_API_URL").asEffect();
+  const url = yield* Output.named(output(apiBaseUrl), "BRAINTRUST_API_URL").asEffect();
   const services = Layer.mergeAll(
     Layer.succeed(
       Credentials,
       Effect.all([key, url]).pipe(
-        Effect.flatMap(([apiKey, apiUrl]) => check({ apiKey, apiUrl: apiUrl || DEFAULT_API_URL })),
+        Effect.flatMap(([apiKey, apiBaseUrl]) =>
+          check({ apiKey, apiBaseUrl: apiBaseUrl || undefined }),
+        ),
         // `Credentials` has no error channel. The deploy already checked the
         // bound URL, so in the host this dies only if a bound value is missing.
         orDieCredentialsUnavailable("Braintrust"),

@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as evalsApi from "@distilled.cloud/braintrust/evals";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -36,13 +36,13 @@ export const LaunchEvalHttp = Layer.succeed(
       Object.assign(
         (request: LaunchEvalRequest) =>
           Effect.flatMap(id, (project_id) =>
-            auth.authorize(braintrust.createEval({ ...request, project_id })),
+            auth.authorize(evalsApi.evalLaunch({ ...request, project_id })),
           ),
         {
           stream: (request: LaunchEvalRequest) =>
             Stream.unwrap(
               Effect.map(id, (project_id) =>
-                auth.authorizeStream(braintrust.createEval.stream({ ...request, project_id })),
+                auth.authorizeStream(evalsApi.evalLaunch.stream({ ...request, project_id })),
               ),
             ),
         },

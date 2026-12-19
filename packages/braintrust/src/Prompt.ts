@@ -1,4 +1,5 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as environmentsApi from "@distilled.cloud/braintrust/environments";
+import * as promptsApi from "@distilled.cloud/braintrust/prompts";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -36,7 +37,7 @@ export interface PromptProps {
    * model may call, `template_format` and `mcp` servers. Written as a
    * whole: a field removed here is removed from the next version.
    */
-  promptData: braintrust.PromptDataNullish;
+  promptData: promptsApi.PromptDataNullish;
   /** Tags for the prompt. Removing them clears the tags. */
   tags?: string[];
   /**
@@ -45,7 +46,7 @@ export interface PromptProps {
    * `promptData`), `tool` (callable by other prompts), `task`,
    * `classifier`, and so on.
    */
-  functionType?: braintrust.FunctionTypeEnumNullish;
+  functionType?: promptsApi.FunctionTypeEnumNullish;
   /**
    * Slugs of the environments that serve this prompt, e.g.
    * `[production.slug]`. Each serves the current version, so they follow
@@ -67,11 +68,11 @@ export interface PromptAttributes {
   /** Textual description of the prompt. */
   description: string | undefined;
   /** The prompt block, model, parameters, parser and tools. */
-  promptData: braintrust.PromptDataNullish | undefined;
+  promptData: promptsApi.PromptDataNullish | undefined;
   /** Tags for the prompt. */
   tags: string[];
   /** What the prompt is used as when invoked as a function. */
-  functionType: braintrust.FunctionTypeEnumNullish | undefined;
+  functionType: promptsApi.FunctionTypeEnumNullish | undefined;
   /**
    * Slugs of the environments that serve the current version, when the
    * props set `environments`.
@@ -264,7 +265,7 @@ export interface PromptLookup {
  */
 export const Prompt = Resource<Prompt>("Braintrust.Prompt");
 
-const toAttributes = (prompt: braintrust.Prompt, environments?: string[]): PromptAttributes => ({
+const toAttributes = (prompt: promptsApi.Prompt, environments?: string[]): PromptAttributes => ({
   promptId: prompt.id,
   projectId: prompt.project_id,
   slug: prompt.slug,
@@ -279,12 +280,12 @@ const toAttributes = (prompt: braintrust.Prompt, environments?: string[]): Promp
 });
 
 const getById = (promptId: string) =>
-  braintrust
-    .getPrompt({ prompt_id: promptId })
-    .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined));
+  promptsApi
+    .getPromptByPromptId({ prompt_id: promptId })
+    .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const findBySlug = (projectId: string, slug: string) =>
-  braintrust.listPrompts.items({ project_id: projectId, slug }).pipe(
+  promptsApi.getPrompt.items({ project_id: projectId, slug }).pipe(
     Stream.filter((prompt) => prompt.project_id === projectId && prompt.slug === slug),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -292,7 +293,7 @@ const findBySlug = (projectId: string, slug: string) =>
 
 /** The version each environment pins, by environment slug. */
 const assignmentsOf = (promptId: string) =>
-  braintrust
+  environmentsApi
     .listEnvironmentObjects({ object_type: "prompt", object_id: promptId })
     .pipe(
       Effect.map(
@@ -302,16 +303,16 @@ const assignmentsOf = (promptId: string) =>
     );
 
 const unassign = (promptId: string, environment: string) =>
-  braintrust
+  environmentsApi
     .deleteEnvironmentObject({
       object_type: "prompt",
       object_id: promptId,
       environment_slug: environment,
     })
     // Already unassigned, or the environment was deleted.
-    .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.void));
+    .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.void));
 
-const environmentsOf = (prompt: braintrust.Prompt) =>
+const environmentsOf = (prompt: promptsApi.Prompt) =>
   assignmentsOf(prompt.id).pipe(
     Effect.map((assigned) =>
       [...assigned]
@@ -321,7 +322,7 @@ const environmentsOf = (prompt: braintrust.Prompt) =>
   );
 
 /** Environments are reported only when the props manage them, so drift ignores the rest. */
-const observe = (prompt: braintrust.Prompt, props: PromptProps | undefined) =>
+const observe = (prompt: promptsApi.Prompt, props: PromptProps | undefined) =>
   Effect.gen(function* () {
     return toAttributes(
       prompt,
@@ -399,14 +400,14 @@ export const PromptProvider = () =>
           // instead of failing, so a concurrent create converges on one.
           if (!prompt) {
             yield* session.note(`Creating prompt ${slug}...`);
-            prompt = yield* braintrust.createPrompt(body);
+            prompt = yield* promptsApi.createPrompt(body);
           }
 
           // Sync — every write appends a version, so compare first. Only
           // PATCH changes the slug of an existing prompt.
           if (prompt.slug !== slug) {
             yield* session.note(`Changing prompt slug to ${slug}...`);
-            prompt = yield* braintrust.updatePrompt({ prompt_id: prompt.id, slug });
+            prompt = yield* promptsApi.updatePrompt({ prompt_id: prompt.id, slug });
           }
           // PATCH deep-merges `prompt_data` and can't remove a field, so a
           // content change PUTs the whole prompt: one version on this slug.
@@ -421,7 +422,7 @@ export const PromptProvider = () =>
             observed.functionType === news.functionType;
           if (!unchanged) {
             yield* session.note(`Writing a new version of prompt ${slug}...`);
-            prompt = yield* braintrust.replacePrompt(body);
+            prompt = yield* promptsApi.putPrompt(body);
           }
 
           // A new version leaves every environment on the one before, so
@@ -432,7 +433,7 @@ export const PromptProvider = () =>
             for (const environment of environments ?? []) {
               if (assigned.get(environment) === current._xact_id) continue;
               yield* session.note(`Assigning prompt ${slug} to ${environment}...`);
-              yield* braintrust.replaceEnvironmentObject({
+              yield* environmentsApi.putEnvironmentObject({
                 object_type: "prompt",
                 object_id: current.id,
                 environment_slug: environment,
@@ -451,21 +452,23 @@ export const PromptProvider = () =>
         delete: Effect.fn(function* ({ output }) {
           // Deleting a prompt leaves its environment assignments behind.
           const assigned = yield* assignmentsOf(output.promptId).pipe(
-            Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(new Map<string, string>())),
+            Effect.catchTag("ResourceInaccessible", () =>
+              Effect.succeed(new Map<string, string>()),
+            ),
           );
           yield* Effect.forEach(assigned.keys(), (environment) =>
             unassign(output.promptId, environment),
           );
-          yield* braintrust
+          yield* promptsApi
             .deletePrompt({ prompt_id: output.promptId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("prompt", output.promptId, getById(output.promptId)),
               ),
             );
         }),
         list: Effect.fn(function* () {
-          const prompts = yield* Stream.runCollect(braintrust.listPrompts.items({}));
+          const prompts = yield* Stream.runCollect(promptsApi.getPrompt.items({}));
           return prompts
             .filter((prompt) => isGeneratedName(prompt.slug))
             .map((prompt) => toAttributes(prompt));

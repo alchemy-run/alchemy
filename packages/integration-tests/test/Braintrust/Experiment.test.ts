@@ -1,7 +1,9 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as datasetsApi from "@distilled.cloud/braintrust/datasets";
+import * as experimentsApi from "@distilled.cloud/braintrust/experiments";
+import * as functionsApi from "@distilled.cloud/braintrust/functions";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import type { Input, InputProps } from "alchemy/Input";
 import * as Effect from "effect/Effect";
@@ -15,13 +17,13 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 const tags = ["provider:braintrust", "provider:braintrust:experiment", "live"];
 
 const getExperiment = (experimentId: string) =>
-  braintrust.getExperiment({ experiment_id: experimentId });
+  experimentsApi.getExperimentByExperimentId({ experiment_id: experimentId });
 
 const expectExperimentGone = (experimentId: string) =>
   Effect.gen(function* () {
     const exists = yield* getExperiment(experimentId).pipe(
       Effect.map(() => true),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(false)),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed(false)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
@@ -135,7 +137,7 @@ test.provider(
 
 /** Saved parameters, as `braintrust push` makes them. */
 const createParameters = (projectId: string, slug: string) =>
-  braintrust.createFunction({
+  functionsApi.createFunction({
     project_id: projectId,
     name: slug,
     slug,
@@ -265,7 +267,7 @@ test.provider(
 
       const linked = yield* stack.deploy(program("A", true));
       // The linked dataset is project A's, and Braintrust runs the experiment against it.
-      const dataset = yield* braintrust.getDataset({ dataset_id: linked.datasetId! });
+      const dataset = yield* datasetsApi.getDatasetByDatasetId({ dataset_id: linked.datasetId! });
       expect(dataset.project_id).toBe(linked.projectId);
       yield* eventually(getExperiment(linked.experimentId), (observed) => {
         expect(observed.dataset_id).toBe(linked.datasetId);
@@ -344,7 +346,7 @@ test.provider(
       const name = testName("alchemy-test-bt-foreign-experiment");
 
       const project = yield* stack.deploy(Braintrust.Project("Project", {}));
-      const foreign = yield* braintrust.createExperiment({
+      const foreign = yield* experimentsApi.createExperiment({
         project_id: project.projectId,
         name,
       });

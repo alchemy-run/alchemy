@@ -1,4 +1,4 @@
-import type * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import type * as evalsApi from "@distilled.cloud/braintrust/evals";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
@@ -6,11 +6,11 @@ import type * as Stream from "effect/Stream";
 import type { Project } from "./Project.ts";
 
 /**
- * Braintrust's `createEval` request, without `project_id`, and without
+ * Braintrust's `evalLaunch` request, without `project_id`, and without
  * `stream`: call `.stream` to stream.
  */
 export interface LaunchEvalRequest extends Omit<
-  braintrust.CreateEvalRequest,
+  evalsApi.EvalLaunchRequest,
   "project_id" | "stream"
 > {}
 
@@ -21,14 +21,14 @@ export interface LaunchEvalRequest extends Omit<
 export interface LaunchEvalClient {
   (
     request: LaunchEvalRequest,
-  ): Effect.Effect<braintrust.CreateEvalResponse, braintrust.CreateEvalError, RuntimeContext>;
+  ): Effect.Effect<evalsApi.SummarizeExperimentResponse, evalsApi.EvalLaunchError, RuntimeContext>;
   /**
    * Each event as `{ event, data }`, ending with `summary`, whose data is the
    * experiment's summary. An `error` event fails the stream.
    */
   readonly stream: (
     request: LaunchEvalRequest,
-  ) => Stream.Stream<braintrust.CreateEvalStreamEvent, braintrust.CreateEvalError, RuntimeContext>;
+  ) => Stream.Stream<evalsApi.EvalLaunchStreamEvent, evalsApi.EvalLaunchError, RuntimeContext>;
 }
 
 /**
