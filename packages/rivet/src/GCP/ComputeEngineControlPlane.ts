@@ -89,6 +89,13 @@ export interface ComputeEngineControlPlaneProps {
    * @default "10.44.16.0/28"
    */
   connectorCidrBlock?: string;
+  /**
+   * Replication of the Secret Manager secret that holds the admin token,
+   * such as `{ userManaged: { replicas: [{ location: "europe-west1" }] } }`
+   * to keep it in one region. Changing it replaces the secret.
+   * @default automatic replication
+   */
+  secretReplication?: SecretManager.Replication;
 }
 
 /**
@@ -235,6 +242,7 @@ export const ComputeEngineControlPlane = (id: string, props: ComputeEngineContro
       // own account: never in their metadata.
       const tokenSecret = yield* SecretManager.Secret(`${id}AdminTokenSecret`, {
         value: token.text,
+        replication: props.secretReplication,
       });
       const tokenGrant = yield* IAM.Member(`${id}TokenGrant`, {
         kind: "secretmanager.secret",

@@ -93,6 +93,14 @@ export interface ComputeEnginePoolOptions extends PoolSettings {
    * @default a service account of the pool's own
    */
   serviceAccount?: Input<string>;
+  /**
+   * Replication of the Secret Manager secrets the pool keeps (the control
+   * plane's token, and the secrets its classes read as config), such as
+   * `{ userManaged: { replicas: [{ location: "europe-west1" }] } }` to keep
+   * them in one region. Changing it replaces them.
+   * @default automatic replication
+   */
+  secretReplication?: SecretManager.Replication;
 }
 
 const asOutput = (value: Input<string>): Output.Output<string> =>
@@ -366,6 +374,7 @@ export const ComputeEnginePool = (id: string, options: ComputeEnginePoolOptions 
         options.secrets?.RIVET_TOKEN === undefined
           ? (yield* SecretManager.Secret(`${id}Token`, {
               value: nodes.environment.RIVET_TOKEN,
+              replication: options.secretReplication,
             })).version.pipe(Output.map((version) => version ?? ""))
           : undefined;
       // Nodes read each secret themselves: grant the secret, not the project.
@@ -374,6 +383,7 @@ export const ComputeEnginePool = (id: string, options: ComputeEnginePoolOptions 
       const split = splitNodeEnvironment(nodes);
       const secretEnvVersion = (yield* SecretManager.Secret(`${id}SecretEnv`, {
         value: split.pipe(Output.map(({ secrets }) => Redacted.make(JSON.stringify(secrets)))),
+        replication: options.secretReplication,
       })).version.pipe(Output.map((version) => version ?? ""));
       const secrets = Object.entries({
         ...(token === undefined ? {} : { RIVET_TOKEN: token }),
