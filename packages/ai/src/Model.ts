@@ -18,6 +18,8 @@ export interface ModelOptions {
   readonly maxTokens?: number;
   /** Whether the model accepts images. @default false */
   readonly images?: boolean;
+  /** Whether the model accepts PDF documents. @default false */
+  readonly pdfs?: boolean;
 }
 
 /**

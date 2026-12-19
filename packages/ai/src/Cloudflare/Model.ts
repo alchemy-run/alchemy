@@ -62,9 +62,9 @@ import { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
  */
 export const Model = <Self, E = never, R = never, const Ms extends List = List>(
   model: ModelClass<Self, string, Ms>,
-  { gateway, contextWindow, maxTokens, images, ...options }: ModelOptions<E, R>,
+  { gateway, contextWindow, maxTokens, images, pdfs, ...options }: ModelOptions<E, R>,
 ) => {
-  const harness: HarnessOptions = { contextWindow, maxTokens, images };
+  const harness: HarnessOptions = { contextWindow, maxTokens, images, pdfs };
   return gateway === undefined
     ? Layer.unwrap(
         Effect.gen(function* () {
