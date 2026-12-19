@@ -39,18 +39,20 @@ export const expectFound = Effect.fn(function* (
 });
 
 /**
- * Read until `check` passes, up to 10 times 500 ms apart, and return the
+ * Read until `check` passes, up to 20 times 1 s apart, and return the
  * last read. A Braintrust read can return an object as it was before the
  * latest write: in CI, a GET 200 ms after the PATCH that cleared a project's
  * description still returned the old one, though the PATCH response had it
- * cleared. The last attempt's assertion error is the test's failure.
+ * cleared, and under a full suite run a project's adopted description
+ * stayed stale for over 5 s. The last attempt's assertion error is the
+ * test's failure.
  */
 export const eventually = <A, E, R>(read: Effect.Effect<A, E, R>, check: (value: A) => void) =>
   read.pipe(
     Effect.repeat({
       until: (value) => passes(check, value),
-      schedule: Schedule.spaced("500 millis"),
-      times: 9,
+      schedule: Schedule.spaced("1 second"),
+      times: 19,
     }),
     Effect.tap((value) => Effect.sync(() => check(value))),
   );
