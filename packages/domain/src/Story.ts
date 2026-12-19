@@ -2175,11 +2175,12 @@ const make = <
         });
 
         // `hosted` satisfies the Domain, the platform and the stubbed external systems; what
-        // remains is whatever the policy Layers need from outside (`LR`'s rest).
+        // remains is whatever the policy Layers need from outside (`LR`'s rest). The recorder
+        // goes beneath it: policies run in the context the model was built in, not the step's.
         return yield* run.pipe(
           Effect.catchTag("StepFailed", report),
           Effect.provide(
-            Layer.mergeAll(hosted, Layer.succeed(ExternalSystem.CallRecorder, recorder)),
+            hosted.pipe(Layer.provideMerge(Layer.succeed(ExternalSystem.CallRecorder, recorder))),
           ),
         );
       }),

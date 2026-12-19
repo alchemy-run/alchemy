@@ -1,6 +1,7 @@
 import * as Domain from "@alchemy.run/domain";
 import * as InMemory from "@alchemy.run/domain/InMemory";
 import { describe, expect, it } from "@alchemy.run/test";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -174,4 +175,41 @@ describe("Domain InMemory: drain", { tags: ["unit", "local"] }, () => {
       { discard: true },
     ),
   );
+});
+
+/** Who is asking, as a request's middleware might set it. */
+const Caller = Context.Reference<string | undefined>("test/InMemory/Caller", {
+  defaultValue: () => undefined,
+});
+class Listen extends Domain.Policy("Listen", { from: Door, on: [Knocked] }) {}
+class Listening extends Domain.Model("ContextDoors", { aggregates: [Door], policies: [Listen] }) {}
+
+describe("Domain InMemory: a run's context", { tags: ["unit", "local"] }, () => {
+  for (const manual of [false, true]) {
+    it.live(`a policy runs in the host's context, not the request's (manual: ${manual})`, () => {
+      const hosted = InMemory.make({ manual });
+      const heard: Array<string | undefined> = [];
+      const ListenLive = Listen.toLayer(
+        Effect.succeed(
+          Effect.fn(function* () {
+            heard.push(yield* Caller);
+          }),
+        ),
+      );
+      return Effect.gen(function* () {
+        const doors = yield* Door;
+        // The request that sends the command, and in `manual` drains the
+        // queue, says who it is; the policy reacting to its event is not it.
+        yield* Effect.gen(function* () {
+          yield* doors.send(new Knock({ id: "d-1", step: "one" }));
+          if (manual) yield* hosted.control.drain;
+        }).pipe(Effect.provideService(Caller, "alice"));
+        yield* Effect.sleep("5 millis").pipe(
+          Effect.andThen(hosted.control.idle),
+          Effect.repeat({ until: (idle) => idle && heard.length > 0, times: 200 }),
+        );
+        expect(heard).toEqual([undefined]);
+      }).pipe(Effect.provide(Listening.layer(ListenLive).pipe(Layer.provide(hosted.layer))));
+    });
+  }
 });
