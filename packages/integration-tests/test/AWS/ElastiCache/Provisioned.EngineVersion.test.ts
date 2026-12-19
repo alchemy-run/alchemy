@@ -52,7 +52,6 @@ test.provider.skipIf(!!process.env.FAST)(
             subnetGroupName: net.subnetGroupName,
             securityGroupIds: [net.securityGroupId],
             replicasPerNodeGroup: 0,
-            transitEncryptionEnabled: true,
           });
           return { cache };
         });

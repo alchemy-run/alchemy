@@ -1,4 +1,5 @@
 import { reveal } from "alchemy/Util/Redaction";
+import { shellQuote } from "alchemy/Util/shell";
 import * as ByteSize from "effect/ByteSize";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -1751,5 +1752,3 @@ const stripJsonComments = (content: string) => {
 
   return result;
 };
-
-const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;

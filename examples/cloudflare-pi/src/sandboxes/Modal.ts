@@ -1,6 +1,8 @@
+import * as AI from "@alchemy.run/ai";
 import * as AIModal from "@alchemy.run/ai/Modal";
 import * as Modal from "@alchemy.run/modal";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 /**
  * Modal finds a sandbox by its name. It has no pause, so `suspend` does
@@ -12,4 +14,4 @@ export const ModalSandbox = AIModal.Sandboxes(
     const app = yield* Modal.App("ModalApp", {});
     return yield* Modal.Image("ModalBase", { app, image: "node:22-bookworm" });
   }),
-);
+).pipe(Layer.provide(AI.EphemeralWorkspaces));
