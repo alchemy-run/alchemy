@@ -65,7 +65,15 @@ export default class DrizzleWorkflowWorker extends Cloudflare.Worker<DrizzleWork
         }
 
         return HttpServerResponse.text("ok");
-      }),
+      }).pipe(
+        // A Workflow handle's expected failures, answered over HTTP.
+        Effect.catchTags({
+          WorkflowInstanceNotFound: (error) =>
+            HttpServerResponse.json({ error: error._tag }, { status: 404 }),
+          WorkflowCreationRateLimited: (error) =>
+            HttpServerResponse.json({ error: error._tag }, { status: 429 }),
+        }),
+      ),
     };
   }).pipe(Effect.provide(Cloudflare.Hyperdrive.ConnectBinding)),
 ) {}

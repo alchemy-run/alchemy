@@ -311,7 +311,11 @@ export default Cloudflare.Worker(
         }
 
         return HttpServerResponse.text("ok");
-      }),
+      }).pipe(
+        Effect.catchTag("WorkflowCreationRateLimited", () =>
+          HttpServerResponse.json({ error: "too many starts" }, { status: 429 }),
+        ),
+      ),
     };
   }),
 );
@@ -321,8 +325,21 @@ export default Cloudflare.Worker(
 `params`, an optional `id` pins a deterministic instance ID, and
 `retention` controls how long finished instances are kept. It
 returns the instance immediately — the workflow runs asynchronously
-on Cloudflare's side. `createBatch([...])` starts several instances
-in one call.
+on Cloudflare's side. Given an `id` another instance already has,
+`create` fails with `WorkflowInstanceAlreadyExists`:
+
+```typescript
+const instance = yield* workflow
+  .create({ id: orderId, params: { orderId } })
+  .pipe(Effect.catchTag("WorkflowInstanceAlreadyExists", () => workflow.get(orderId)));
+```
+
+`createBatch({ instances: [...] })` starts up to 100 instances in one
+call and reports the ones it couldn't start in `errors`, by their
+position, with Cloudflare's code (`10405` for an id already in use).
+Above 100 starts a second per Workflow, Cloudflare refuses more, and
+`create` and `createBatch` fail with `WorkflowCreationRateLimited`, which
+the route above answers with a 429. Local development has no such limit.
 
 ## Observe an instance
 
@@ -338,11 +355,26 @@ if (request.url.startsWith("/workflow/status/")) {
 }
 ```
 
+Both fail with `WorkflowInstanceNotFound` when there's no such
+instance. A route answers it at its end, as the one above answers the
+rate limit:
+
+```typescript
+Effect.catchTag("WorkflowInstanceNotFound", () =>
+  HttpServerResponse.json({ error: "no such instance" }, { status: 404 }),
+)
+```
+
 `status()` yields `{ status, output, error, rollback }` — `status`
 is one of `queued`, `running`, `paused`, `waiting`, `complete`,
 `errored`, or `terminated`, and `output` is what the body returned.
 Instances also expose `pause()`, `resume()`, `restart()`,
-`terminate()`, and `sendEvent()` — see the
+`terminate()`, and `sendEvent()`. On Cloudflare, `resume()` fails with
+`WorkflowInstanceCannotResume` unless the instance is paused, `terminate()`
+with `WorkflowInstanceCannotTerminate` once it has finished, and
+`sendEvent()` with `WorkflowInstanceFinished` once it has finished. Cloudflare
+reads also lag a `delete()`: a deleted instance can still answer for a while.
+See the
 [Workflow API reference](/providers/cloudflare/workflows/workflow).
 
 ## Poll to completion

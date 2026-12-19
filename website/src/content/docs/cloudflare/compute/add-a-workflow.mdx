@@ -401,6 +401,28 @@ the workflow runs asynchronously on Cloudflare's side.
 `"terminated"` along with the `output` (what the body Effect
 returned) or `error`.
 
+## Answer a missing instance and the rate limit
+
+```diff lang="typescript"
+// src/worker.ts
+        return HttpServerResponse.text("Hello from my Worker!");
+-      }),
++      }).pipe(
++        Effect.catchTags({
++          WorkflowInstanceNotFound: () =>
++            HttpServerResponse.json({ error: "no such instance" }, { status: 404 }),
++          WorkflowCreationRateLimited: () =>
++            HttpServerResponse.json({ error: "too many starts" }, { status: 429 }),
++        }),
++      ),
+```
+
+The handle's expected failures are typed, and a `fetch` handler may only
+fail with HTTP errors, so the route answers them: `get` and `status` fail
+with `WorkflowInstanceNotFound` for an id no instance has, and `create` fails
+with `WorkflowCreationRateLimited` when Cloudflare refuses more than 100
+starts a second.
+
 Deploy:
 
 <PackageManagers run="alchemy deploy" />

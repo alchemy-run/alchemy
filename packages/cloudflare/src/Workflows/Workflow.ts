@@ -11,11 +11,9 @@ import { isResourceOfType, Resource } from "alchemy/Resource";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { effectClass, taggedFunction } from "alchemy/Util/effect";
 import {
-  wrapWorkflowInstance as wrapInstance,
+  workflowInstances,
   type WorkflowEvent,
   type WorkflowHandle as SharedWorkflowHandle,
-  type WorkflowInstanceCreateOptions,
-  type WorkflowBatchDeleteResult,
   type WorkflowStep,
 } from "alchemy/Workers/Workerd/Workflow";
 import type { ConfigError } from "effect/Config";
@@ -43,9 +41,18 @@ export {
   task,
   waitForEvent,
   WorkflowEvent,
+  WorkflowCreationRateLimited,
+  WorkflowInstanceAlreadyExists,
+  WorkflowInstanceCannotResume,
+  WorkflowInstanceCannotTerminate,
+  WorkflowInstanceFinished,
+  WorkflowInstanceNotFound,
   WorkflowStep,
   WorkflowStepContext,
   type WorkflowBackoff,
+  type WorkflowBatchCreateError,
+  type WorkflowBatchCreateOptions,
+  type WorkflowBatchCreateResult,
   type WorkflowBatchDeleteResult,
   type WorkflowCronSchedule,
   type WorkflowInstance,
@@ -581,24 +588,31 @@ export class WorkflowScope extends Context.Service<WorkflowScope, WorkflowHandle
  *
  * **Example:** Creating an instance with id and retention
  * ```typescript
- * const instance = yield* workflow.create({
- *   id: "order-abc",
- *   params: { orderId: "abc" },
- *   retention: { successRetention: "1 day", errorRetention: "7 days" },
- * });
+ * // Given an id, `create` fails with `WorkflowInstanceAlreadyExists` if it's taken.
+ * const instance = yield* workflow
+ *   .create({
+ *     id: "order-abc",
+ *     params: { orderId: "abc" },
+ *     retention: { successRetention: "1 day", errorRetention: "7 days" },
+ *   })
+ *   .pipe(Effect.catchTag("WorkflowInstanceAlreadyExists", () => workflow.get("order-abc")));
  * ```
  *
  * **Example:** Creating a batch
  * ```typescript
- * const instances = yield* workflow.createBatch([
- *   { id: "order-a", params: { orderId: "a" } },
- *   { id: "order-b", params: { orderId: "b" } },
- * ]);
+ * // Up to 100 at once; an id already in use is reported in `errors` (code 10405).
+ * const { created, errors } = yield* workflow.createBatch({
+ *   instances: [
+ *     { id: "order-a", params: { orderId: "a" } },
+ *     { id: "order-b", params: { orderId: "b" } },
+ *   ],
+ * });
  * ```
  *
  * **Example:** Checking instance status
  * ```typescript
  * const workflow = yield* MyWorkflow;
+ * // Fails with `WorkflowInstanceNotFound` when there's no such instance.
  * const handle = yield* workflow.get(instanceId);
  * const status = yield* handle.status();
  * ```
@@ -636,7 +650,13 @@ export class WorkflowScope extends Context.Service<WorkflowScope, WorkflowHandle
  *     }
  *
  *     return HttpServerResponse.text("Not Found", { status: 404 });
- *   }),
+ *   }).pipe(
+ *     // The handle's expected failures are typed; answer them over HTTP.
+ *     Effect.catchTags({
+ *       WorkflowInstanceNotFound: () => HttpServerResponse.json({}, { status: 404 }),
+ *       WorkflowCreationRateLimited: () => HttpServerResponse.json({}, { status: 429 }),
+ *     }),
+ *   ),
  * };
  * ```
  *
@@ -916,25 +936,7 @@ export const Workflow: WorkflowClass = taggedFunction(WorkflowScope, ((
         Type: TypeId,
         name,
         workflowName: props?.workflowName ?? workflow.workflowName,
-        create: (options?: WorkflowInstanceCreateOptions<any>) =>
-          Effect.tryPromise(() => binding.create(options)).pipe(
-            Effect.map(wrapInstance),
-            Effect.orDie,
-          ),
-        createBatch: (batch: WorkflowInstanceCreateOptions<any>[]) =>
-          Effect.tryPromise(() => binding.createBatch(batch) as Promise<any[]>).pipe(
-            Effect.map((instances: any[]) => instances.map(wrapInstance)),
-            Effect.orDie,
-          ),
-        deleteBatch: (instanceIds) =>
-          Effect.tryPromise(
-            () => binding.deleteBatch(instanceIds) as Promise<WorkflowBatchDeleteResult>,
-          ).pipe(Effect.orDie),
-        get: (instanceId: string) =>
-          Effect.tryPromise(() => binding.get(instanceId)).pipe(
-            Effect.map(wrapInstance),
-            Effect.orDie,
-          ),
+        ...workflowInstances(binding),
       };
 
       const fn = yield* impl.pipe(Effect.provideService(WorkflowScope, self as any));
