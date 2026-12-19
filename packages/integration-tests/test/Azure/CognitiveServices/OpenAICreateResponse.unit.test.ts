@@ -26,7 +26,7 @@ const bound = (sent: HttpClientRequest[], scopes: string[], answer: () => Respon
                 }),
               subscriptionId: "",
               apiBaseUrl: "https://management.azure.com",
-            } as Effect.Success<Credentials["Service"]>),
+            } as unknown as Effect.Success<Credentials["Service"]>),
           ),
           Layer.succeed(
             HttpClient.HttpClient,

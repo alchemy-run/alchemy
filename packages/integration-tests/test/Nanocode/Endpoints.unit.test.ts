@@ -20,7 +20,10 @@ const messages = (model: string, beta?: string) => ({
     ],
   }),
 });
-const json = (body: BodyInit | undefined) => Effect.promise(() => new Response(body).json());
+const json = (body: BodyInit | undefined) =>
+  Effect.promise((): Promise<{ messages?: unknown[] } & Record<string, unknown>> =>
+    new Response(body).json(),
+  );
 
 describe("a model request as its backend takes it", { tags: ["unit", "provider:nanocode"] }, () => {
   test.effect("Bedrock takes the Messages request on its runtime host with the caller's key", () =>
@@ -139,7 +142,7 @@ describe("a model request as its backend takes it", { tags: ["unit", "provider:n
       expect(yield* json(compact?.body)).toEqual({ model: "gpt-6.1-sol" });
 
       // Another wire, another host or no body is not this backend's request.
-      for (const refused of [
+      for (const refused of <Promise<unknown>[]>[
         routed("claude", "azure", responses),
         routed("codex", "bedrock", responses),
         routed("codex", "azure", {

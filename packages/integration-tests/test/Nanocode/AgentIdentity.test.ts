@@ -65,7 +65,6 @@ test.skipIf(gated)(
           request_id: requestId,
           prompt: "Reply with the single word: hello",
           claude_orchestration: "direct",
-          max_tokens: 64,
         },
       });
       return yield* Api.getTurn({ session, requestId }).pipe(
