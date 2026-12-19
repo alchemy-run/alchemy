@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Baskets, BasketsApi } from "./fixtures/Basket.model.ts";
+import { Capped, CappedApi } from "./fixtures/Capped.model.ts";
 import { Tallies, TalliesApi } from "./fixtures/Counted.model.ts";
 import { Faces, FacesApi } from "./fixtures/Face.model.ts";
 import { Stalls, StallsApi } from "./fixtures/Stalls.model.ts";
@@ -294,6 +295,31 @@ it.effect(
       });
       expect(report.unread).toEqual([]);
       expect(said(report)).toEqual({ "Tally.ATallyIsNeverNegative": "proved" });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "a state its schema refuses, made from what a command lets through, is not proved",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Verify.model(Capped, {
+        source: fixture("Capped.model.ts"),
+        apis: [CappedApi],
+        depth: 1,
+      });
+      expect(report.unread).toEqual([]);
+      const standing = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+      expect(standing).toEqual({
+        // A text longer than its state's schema lets it be.
+        "Short.NeverNegative": "checked",
+        // A text its state's pattern refuses.
+        "Coding.NeverNegative": "checked",
+        // A number its state's `isMultipleOf` refuses.
+        "Even.NeverNegative": "checked",
+        // Held to the same pattern by the command: the state's lets it through.
+        "Keep.NeverNegative": "proved",
+      });
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

@@ -649,7 +649,7 @@ enum Shape {
 
 fn shape_of(ty: &Type) -> Option<Shape> {
     Some(match ty {
-        Type::String => Shape::Text,
+        Type::String { .. } => Shape::Text,
         Type::Bool => Shape::Truth,
         Type::Num { .. } => Shape::Number,
         Type::Lit { value } => match value {

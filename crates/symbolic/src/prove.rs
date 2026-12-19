@@ -429,6 +429,10 @@ struct Run<'m> {
     mapped: Vec<(String, Sym, S)>,
     /// What each thing in a part of a list is, by the name of the part, where a schema says.
     typed: Vec<(String, Type)>,
+    /// The checks a schema held each text and number to that a proof has no model for, by
+    /// the name the solver knows it by: a value fits a schema with such a check only where
+    /// it was held to the same one. See `Type::checks`.
+    passed: Vec<(String, Vec<String>)>,
     /// Where a step is being written out for `kept_by_what_is_found`: each way through a
     /// command that records, as what the instance held and what it was left holding.
     steps: Option<Vec<Stepped>>,
@@ -553,6 +557,83 @@ fn kept(ty: Option<&Type>, value: S, program: &Program) -> S {
     }
 }
 
+/// The condition and the two terms of `(ite c a b)`, as they are written.
+fn ite(term: &str) -> Option<[&str; 3]> {
+    let inner = term.strip_prefix("(ite ")?.strip_suffix(')')?;
+    let mut parts = Vec::with_capacity(3);
+    let (mut depth, mut quoted, mut start) = (0i32, false, None);
+    for (at, byte) in inner.bytes().enumerate() {
+        match byte {
+            // A quote inside a text is written twice: closing and opening again is the same.
+            b'"' => quoted = !quoted,
+            _ if quoted => {}
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b' ' | b'\n' | b'\t' if depth == 0 => {
+                if let Some(from) = start.take() {
+                    parts.push(&inner[from..at]);
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if depth < 0 {
+            return None;
+        }
+        start.get_or_insert(at);
+    }
+    if let Some(from) = start {
+        parts.push(&inner[from..]);
+    }
+    if depth != 0 || quoted {
+        return None;
+    }
+    parts.try_into().ok()
+}
+
+/// The type without the checks a proof has no model for: what a value that passed them
+/// already is held to.
+fn unchecked(ty: &Type) -> Type {
+    match ty {
+        Type::String { min, max, .. } => Type::String {
+            min: *min,
+            max: *max,
+            checks: Vec::new(),
+        },
+        Type::Num {
+            int,
+            finite,
+            min,
+            max,
+            xmin,
+            xmax,
+            ..
+        } => Type::Num {
+            int: *int,
+            finite: *finite,
+            min: *min,
+            max: *max,
+            xmin: *xmin,
+            xmax: *xmax,
+            checks: Vec::new(),
+        },
+        Type::Struct { fields, .. } => Type::Struct {
+            fields: fields
+                .iter()
+                .map(|(key, ty)| (key.clone(), unchecked(ty)))
+                .collect(),
+            names: std::sync::OnceLock::new(),
+        },
+        Type::Union { of } => Type::Union {
+            of: of.iter().map(unchecked).collect(),
+        },
+        Type::List { of } => Type::List {
+            of: Box::new(unchecked(of)),
+        },
+        other => other.clone(),
+    }
+}
+
 /// Whether every number a schema lets through is finite: a whole one, one held to be
 /// finite, or one held between a least and a most.
 fn finite(ty: &Type) -> bool {
@@ -564,6 +645,7 @@ fn finite(ty: &Type) -> bool {
             max,
             xmin,
             xmax,
+            ..
         } => *int || *finite || ((min.is_some() || xmin.is_some()) && (max.is_some() || xmax.is_some())),
         Type::Struct { fields, .. } => fields.values().all(finite),
         Type::Union { of } => of.iter().all(finite),
@@ -741,9 +823,19 @@ impl<'m> Run<'m> {
     /// number is known of it: a state is what `evolve` gave, which nothing held against one.
     fn any(&mut self, ty: &Type, hint: &str, checked: bool) -> P<S> {
         Ok(match ty {
-            Type::String => {
+            Type::String { min, max, checks } => {
                 let name = self.name(hint);
                 self.declared.push(format!("(declare-const {name} String)"));
+                if checked {
+                    for (bound, operator) in [(min, ">="), (max, "<=")] {
+                        if let Some((written, _)) = bound.and_then(number) {
+                            self.path.push(format!("({operator} (str.len {name}) {written})"));
+                        }
+                    }
+                    if !checks.is_empty() {
+                        self.passed.push((name.clone(), checks.clone()));
+                    }
+                }
                 S::Str(name)
             }
             Type::Bool => {
@@ -767,6 +859,7 @@ impl<'m> Run<'m> {
                 max,
                 xmin,
                 xmax,
+                checks,
             } => {
                 let _ = finite;
                 let name = self.name(hint);
@@ -784,6 +877,9 @@ impl<'m> Run<'m> {
                     // A whole number a schema lets through is one held exactly.
                     if whole {
                         self.path.push(format!("(<= (- {SAFE}) {name} {SAFE})"));
+                    }
+                    if !checks.is_empty() {
+                        self.passed.push((name.clone(), checks.clone()));
                     }
                 }
                 S::Num(name, whole)
@@ -1876,6 +1972,7 @@ impl<'m> Run<'m> {
         let base = self.path.len();
         let (declared, unknown) = (self.declared.len(), self.unknown.len());
         let (typed, mapped, began) = (self.typed.len(), self.mapped.len(), self.fresh);
+        let passed = self.passed.len();
         let noted = self.noted.as_ref().map(Vec::len);
         let generic = self.generic.len();
         let mut inner: Vec<(u32, u32)> = Vec::new();
@@ -1922,6 +2019,7 @@ impl<'m> Run<'m> {
             self.declared.truncate(declared);
             self.unknown.truncate(unknown);
             self.typed.truncate(typed);
+            self.passed.truncate(passed);
             self.mapped.truncate(mapped);
             // And any other instance they met, which is named by what is taken back.
             self.generic.truncate(generic);
@@ -3014,6 +3112,28 @@ impl<'m> Run<'m> {
         }
     }
 
+    /// Whether a value was held to each of these checks, which a proof has no model for:
+    /// only one a schema with them let through, untouched since, is shown to pass them.
+    fn passed_all(&self, value: &S, checks: &[String]) -> bool {
+        if checks.is_empty() {
+            return true;
+        }
+        let (S::Str(term) | S::Num(term, _)) = value else {
+            return false;
+        };
+        self.term_passed(term, checks)
+    }
+
+    /// The same of a term: a name held to them, or a choice between two terms that are.
+    fn term_passed(&self, term: &str, checks: &[String]) -> bool {
+        if let Some([_, then, other]) = ite(term) {
+            return self.term_passed(then, checks) && self.term_passed(other, checks);
+        }
+        self.passed
+            .iter()
+            .any(|(name, held)| name == term && checks.iter().all(|check| held.contains(check)))
+    }
+
     /// Whether a value is one a type allows: what the solver must agree to for it to be, or
     /// `None` where it is not, whatever the solver says.
     fn fits(&self, value: &S, ty: &Type) -> P<Option<Vec<String>>> {
@@ -3048,10 +3168,30 @@ impl<'m> Run<'m> {
                 }
                 Ok(Some(goals))
             }
-            Type::String => match value {
-                S::Str(_) | S::Val(Value::Str(_)) => yes,
-                _ => no,
-            },
+            Type::String { min, max, checks } => {
+                if !self.passed_all(value, checks) {
+                    return no;
+                }
+                match value {
+                    // A text that is known is as long as it is: nothing is asked.
+                    S::Val(Value::Str(text)) => {
+                        let length = text.encode_utf16().count() as f64;
+                        let within =
+                            min.is_none_or(|least| length >= least) && max.is_none_or(|most| length <= most);
+                        if within { yes } else { no }
+                    }
+                    S::Str(term) => {
+                        let mut goals = Vec::new();
+                        for (bound, operator) in [(min, ">="), (max, "<=")] {
+                            if let Some((written, _)) = bound.and_then(number) {
+                                goals.push(format!("({operator} (str.len {term}) {written})"));
+                            }
+                        }
+                        Ok(Some(goals))
+                    }
+                    _ => no,
+                }
+            }
             Type::Bool => match value {
                 S::Bool(_) | S::Val(Value::Bool(_)) => yes,
                 _ => no,
@@ -3104,8 +3244,12 @@ impl<'m> Run<'m> {
                 max,
                 xmin,
                 xmax,
+                checks,
                 ..
             } => {
+                if !self.passed_all(value, checks) {
+                    return no;
+                }
                 let Some((term, whole)) = self.numeric(value) else {
                     return match value {
                         // A number that is no number to the solver: not one to say anything of.
@@ -8985,6 +9129,7 @@ fn every(
         unknown: Vec::new(),
         mapped: Vec::new(),
         typed: Vec::new(),
+        passed: Vec::new(),
         steps: None,
     };
     let mut taken = 0usize;
@@ -8998,6 +9143,7 @@ fn every(
         run.unknown.clear();
         run.mapped.clear();
         run.typed.clear();
+        run.passed.clear();
         run.sends = None;
         run.started.clear();
         run.rewritten = None;
@@ -10036,6 +10182,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         unknown: Vec::new(),
         mapped: Vec::new(),
         typed: Vec::new(),
+        passed: Vec::new(),
         steps: None,
     };
     // Every instance starts in a state the schema allows, or no proof has a place to start.
@@ -10050,7 +10197,10 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                     "something the proof is not told of can record on {name}"
                 )),
                 None => Some(format!("{name} declares no schema for its state")),
-                Some(state) => match blank.fits(&S::Val(aggregate.initial.clone()), state) {
+                Some(state) => match blank.fits(
+                    &S::Val(aggregate.initial.clone()),
+                    &if aggregate.starts { unchecked(state) } else { state.clone() },
+                ) {
                     Ok(Some(goals)) if goals.is_empty() => None,
                     Ok(_) => Some(format!(
                         "where an instance of {name} starts is not a state its schema allows"
@@ -10983,7 +11133,7 @@ impl Run<'_> {
             for (key, ty) in fields {
                 let atom = format!("{at}.{}", if key == "_tag" { "tagOf" } else { key });
                 let value = match ty {
-                    Type::String => S::Str(atom),
+                    Type::String { .. } => S::Str(atom),
                     Type::Bool => S::Bool(atom),
                     Type::Num { .. } => S::Num(atom, true),
                     Type::Lit { value } => S::Val(match value {

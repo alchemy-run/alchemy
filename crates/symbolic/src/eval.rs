@@ -1493,12 +1493,13 @@ impl Program {
             max: None,
             xmin: None,
             xmax: None,
+            checks: Vec::new(),
         };
         match &**inner {
             Lib::Schema(described) => described.ty.clone(),
             Lib::Member(module, member) if self.names.text(*module) == "Schema" => {
                 match self.names.text(*member) {
-                    "String" => Type::String,
+                    "String" => Type::TEXT,
                     "Boolean" => Type::Bool,
                     "Null" => Type::Null,
                     "Undefined" => Type::Undef,
@@ -1558,6 +1559,7 @@ impl Program {
                     max,
                     xmin,
                     xmax,
+                    checks: Vec::new(),
                 }))
             }
             _ => None,
@@ -1640,6 +1642,7 @@ impl Program {
             mut max,
             mut xmin,
             mut xmax,
+            checks: known,
         } = self.described(schema)
         else {
             return None;
@@ -1679,6 +1682,7 @@ impl Program {
                 max,
                 xmin,
                 xmax,
+                checks: known,
             },
             tag: None,
             cases: Vec::new(),
@@ -2484,7 +2488,17 @@ fn day_of(millis: f64) -> String {
 pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
     Some(match (ty, value) {
         (Type::Any, _) => return None,
-        (Type::String, value) => matches!(value, Value::Str(_)),
+        (Type::String { min, max, checks }, value) => {
+            let Value::Str(text) = value else {
+                return Some(false);
+            };
+            let length = text.encode_utf16().count() as f64;
+            if min.is_some_and(|least| length < least) || max.is_some_and(|most| length > most) {
+                return Some(false);
+            }
+            // A check there is no model for is not known to let it through.
+            return if checks.is_empty() { Some(true) } else { None };
+        }
         (Type::Bool, value) => matches!(value, Value::Bool(_)),
         (Type::Null, value) => matches!(value, Value::Null),
         (Type::Undef, value) => matches!(value, Value::Undef),
@@ -2503,16 +2517,25 @@ pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
                 max,
                 xmin,
                 xmax,
+                checks,
             },
             Value::Num(held),
         ) => {
             // A whole number is one JavaScript holds exactly.
-            (!*int || (held.fract() == 0.0 && held.abs() <= 9_007_199_254_740_991.0))
+            let bounded = (!*int || (held.fract() == 0.0 && held.abs() <= 9_007_199_254_740_991.0))
                 && (!*finite || held.is_finite())
                 && min.is_none_or(|bound| *held >= bound)
                 && max.is_none_or(|bound| *held <= bound)
                 && xmin.is_none_or(|bound| *held > bound)
-                && xmax.is_none_or(|bound| *held < bound)
+                && xmax.is_none_or(|bound| *held < bound);
+            // A check there is no model for is not known to let it through.
+            return if !bounded {
+                Some(false)
+            } else if checks.is_empty() {
+                Some(true)
+            } else {
+                None
+            };
         }
         (Type::Num { .. }, _) => false,
         (Type::Struct { fields, .. }, Value::Obj(obj)) => {

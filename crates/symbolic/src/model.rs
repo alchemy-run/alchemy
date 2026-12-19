@@ -135,7 +135,20 @@ pub struct AnswerShapes {
 #[derive(Deserialize, Clone, PartialEq)]
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum Type {
-    String,
+    String {
+        /// The fewest and the most UTF-16 code units its schema lets it hold: what
+        /// JavaScript counts as its `length`.
+        #[serde(default)]
+        min: Option<f64>,
+        #[serde(default)]
+        max: Option<f64>,
+        /// The checks its schema holds it to that a proof has no model for: a pattern, a
+        /// filter of the model's own. Each is named so that two are the same name only where
+        /// they let the same values through. What a value holds that is not known is not
+        /// shown to pass one: only a value already held to it is.
+        #[serde(default)]
+        checks: Vec<String>,
+    },
     Bool,
     Null,
     Undef,
@@ -152,6 +165,10 @@ pub enum Type {
         max: Option<f64>,
         xmin: Option<f64>,
         xmax: Option<f64>,
+        /// The checks its schema holds it to that a proof has no model for, as a text's are:
+        /// `isMultipleOf`, a filter of the model's own.
+        #[serde(default)]
+        checks: Vec<String>,
     },
     Struct {
         fields: indexmap::IndexMap<String, Type>,
@@ -169,6 +186,15 @@ pub enum Type {
     },
     /// Something a proof does not read: nothing is proved of an aggregate that holds one.
     Any,
+}
+
+impl Type {
+    /// A text its schema says nothing more of.
+    pub const TEXT: Type = Type::String {
+        min: None,
+        max: None,
+        checks: Vec::new(),
+    };
 }
 
 /// The most things tried of one aggregate that nobody wrote: see where they are made.
@@ -272,6 +298,10 @@ pub struct AggregateRequest {
     /// A proof can speak for everything that records on it: no compaction does.
     #[serde(default)]
     pub closed: bool,
+    /// Where an instance starts is a state its schema allows, as the schema itself says,
+    /// checks and all: what a proof has no model for is not asked of it again.
+    #[serde(default)]
+    pub starts: bool,
     /// Each event it records: its class, and what its schema says it is.
     #[serde(default)]
     pub events: Vec<EventRequest>,
@@ -371,6 +401,8 @@ pub struct Aggregate {
     pub commands: Vec<Command>,
     pub state: Option<Type>,
     pub closed: bool,
+    /// See `AggregateRequest::starts`.
+    pub starts: bool,
     /// Each event it records: its class, its tag, and what its schema says it is.
     pub events: Vec<(Sym, Sym, Type)>,
 }
@@ -1163,6 +1195,7 @@ impl Model {
                 commands,
                 state: requested.state.clone(),
                 closed: requested.closed,
+                starts: requested.starts,
                 events: requested
                     .events
                     .iter()
