@@ -3,6 +3,7 @@ import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { defaultProviderMode } from "alchemy/ProviderMode";
 import type { ResourceBinding } from "alchemy/Resource";
+import { Stage } from "alchemy/Stage";
 import { isYieldableEffectLike, yieldDeclared } from "alchemy/Util/effect";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -95,6 +96,7 @@ export const bindWorkerAsyncBindings = Effect.fn(function* (
   props: InputProps<WorkerProps<WorkerBindingProps>>,
 ) {
   if (globalThis.__ALCHEMY_RUNTIME__) return;
+  const stage = yield* Stage;
 
   // Access enrollment (`access` prop): push this Worker's
   // `worker`/`preview_worker` destinations onto the application's binding
@@ -323,7 +325,8 @@ export const bindWorkerAsyncBindings = Effect.fn(function* (
           // stays pure.
           devRemote:
             ((isWorkerOnlyBinding(binding) || isSendEmail(binding)) && binding.devRemote) ||
-            isLookedUpWorker(binding)
+            isLookedUpWorker(binding) ||
+            isOtherStageWorkerRef(binding, stage)
               ? { [bindingName]: true }
               : undefined,
         });
@@ -383,6 +386,22 @@ const isLookedUpWorker = (binding: unknown): boolean =>
   (isWorkerEntrypoint(binding) &&
     binding.worker !== undefined &&
     Output.isLookupExpr(binding.worker));
+
+/**
+ * A service binding to a `Worker.ref(...)` pinned to another stage: that
+ * stage is deployed, not run by this `alchemy dev` session, so the dev worker
+ * reaches it remotely. A ref without a stage, or to the current stage, stays
+ * local so two `alchemy dev` processes keep calling each other (#3266).
+ */
+const isOtherStageWorkerRef = (binding: unknown, stage: string): boolean => {
+  const target = isWorkerEntrypoint(binding) ? binding.worker : binding;
+  return (
+    isWorker(target) &&
+    Output.isRefExpr(target) &&
+    target.stage !== undefined &&
+    target.stage !== stage
+  );
+};
 
 /**
  * Structural check for a `Cloudflare.Container` class declaration. Keyed on
