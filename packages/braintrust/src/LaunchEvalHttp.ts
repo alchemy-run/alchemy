@@ -1,8 +1,9 @@
 import * as braintrust from "@distilled.cloud/braintrust/braintrust";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import { makeHttpBinding } from "./BraintrustBindings.ts";
-import { LaunchEval, type LaunchEvalClient } from "./LaunchEval.ts";
+import { LaunchEval, type LaunchEvalClient, type LaunchEvalRequest } from "./LaunchEval.ts";
 import type { Project } from "./Project.ts";
 
 /**
@@ -31,12 +32,20 @@ export const LaunchEvalHttp = Layer.succeed(
       { objectType: "project", permission: "read" },
       { objectType: "project", permission: "create", restrictObjectType: "experiment" },
     ],
-    client:
-      (auth, id): LaunchEvalClient =>
-      (request) =>
-        Effect.flatMap(id, (project_id) =>
-          // A request variable can still carry `stream: true`; the response is read as JSON.
-          auth.authorize(braintrust.createEval({ ...request, project_id, stream: false })),
-        ),
+    client: (auth, id): LaunchEvalClient =>
+      Object.assign(
+        (request: LaunchEvalRequest) =>
+          Effect.flatMap(id, (project_id) =>
+            auth.authorize(braintrust.createEval({ ...request, project_id })),
+          ),
+        {
+          stream: (request: LaunchEvalRequest) =>
+            Stream.unwrap(
+              Effect.map(id, (project_id) =>
+                auth.authorizeStream(braintrust.createEval.stream({ ...request, project_id })),
+              ),
+            ),
+        },
+      ),
   }),
 );
