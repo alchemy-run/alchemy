@@ -241,6 +241,7 @@ describe("Nanocode by the host's identity", { tags: ["unit", "provider:nanocode"
         );
         const { dispatch } = new Native({ provider: "codex", model: "gpt-6.1-sol", egress });
         // The harness sends a refused request again, so this asks the dispatcher once.
+        const body = new TextEncoder().encode(JSON.stringify({ model: "gpt-6.1-sol" }));
         const response = yield* Effect.promise((signal) =>
           dispatch(
             {
@@ -248,10 +249,21 @@ describe("Nanocode by the host's identity", { tags: ["unit", "provider:nanocode"
               method: "POST",
               endpoint: "https://api.openai.com/v1/responses",
               headers: [["authorization", "Bearer placeholder"]],
-              body: new TextEncoder().encode(JSON.stringify({ model: "gpt-6.1-sol" })),
+              body,
+              length: body.length,
+              origin: null,
+              subagent: null,
             },
             signal,
-            { dispatch_id: 0, started_ms: 0, runtime_id: "test" },
+            {
+              dispatch_id: 0,
+              started_ms: 0,
+              body_read_wait_ms: 0,
+              body_reads: 0,
+              bytes: 0,
+              max_chunk_gap_ms: 0,
+              runtime_id: "test",
+            },
           ),
         );
         expect(response.status).toBe(400);
