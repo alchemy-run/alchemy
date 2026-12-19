@@ -88,7 +88,7 @@ export const createScenarioUser = (input: {
         connection: input.connection,
         user_id: scenarioUserKey(input.label, input.clientId),
         email: scenarioEmail(input.label, input.clientId),
-        password: scenarioPassword(input.clientId),
+        password: Redacted.make(scenarioPassword(input.clientId)),
         email_verified: true,
       })
       .pipe(

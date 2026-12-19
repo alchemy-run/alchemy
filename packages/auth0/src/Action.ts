@@ -19,6 +19,7 @@ import {
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import type { Stage } from "alchemy/Stage";
+import { reveal, toRedacted } from "alchemy/Util/Redaction";
 import { sha256 } from "alchemy/Util/sha256";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Data from "effect/Data";
@@ -913,9 +914,6 @@ const secretValue = (value: unknown): string | Redacted.Redacted<string> | undef
   return envString(value);
 };
 
-const plainValue = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /** The Action's secrets: what bindings attach, then the `env` prop. */
 const desiredSecrets = (
   env: Record<string, unknown> | undefined,
@@ -933,7 +931,7 @@ const desiredSecrets = (
   return Object.entries(merged)
     .flatMap(([name, value]) => {
       const secret = secretValue(value);
-      return secret === undefined ? [] : [{ name, value: secret }];
+      return secret === undefined ? [] : [{ name, value: toRedacted(secret) }];
     })
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 };
@@ -947,7 +945,7 @@ const hashSecrets = (
     JSON.stringify([
       "alchemy:auth0-action-secrets",
       name,
-      secrets.map((secret) => [secret.name, plainValue(secret.value)]),
+      secrets.map((secret) => [secret.name, reveal(secret.value)]),
     ]),
   );
 

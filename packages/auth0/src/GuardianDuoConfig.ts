@@ -126,7 +126,7 @@ export const GuardianDuoConfigProvider = () =>
       // never skip the write: reconcile runs only when the props changed.
       const written = yield* auth0.patchFactorDuoSettings({
         ikey: news.ikey,
-        skey: news.skey,
+        skey: Redacted.isRedacted(news.skey) ? news.skey : Redacted.make(news.skey),
         host: news.host,
       });
       return toAttrs(

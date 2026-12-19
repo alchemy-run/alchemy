@@ -276,11 +276,9 @@ export const FlowVaultConnectionProvider = () =>
       let fresh = false;
       if (connection === undefined) {
         connection = yield* auth0.createFlowsVaultConnection({
-          body: {
-            name,
-            app_id: news.appId,
-            ...(news.setup !== undefined ? { setup: wireSetup(news.setup) } : {}),
-          } as auth0.CreateFlowsVaultConnectionRequestContent,
+          name,
+          app_id: news.appId,
+          ...(news.setup !== undefined ? { setup: wireSetup(news.setup) } : {}),
         });
         fresh = true;
       }

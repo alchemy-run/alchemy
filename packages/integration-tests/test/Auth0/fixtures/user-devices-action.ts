@@ -1,6 +1,7 @@
 import * as Auth0 from "@alchemy.run/auth0";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import { dispatch } from "./scenario.ts";
 import { failure, isList, outcome } from "./user-batch.ts";
@@ -36,7 +37,7 @@ export default class UserDevicesAction extends Auth0.Action<UserDevicesAction>()
               createDeviceCredential({
                 device_name: "Alchemy test device",
                 type: "public_key",
-                value: "YWxjaGVteS10ZXN0LXB1YmxpYy1rZXk=",
+                value: Redacted.make("YWxjaGVteS10ZXN0LXB1YmxpYy1rZXk="),
                 // Auth0 takes only hex digits and dashes here.
                 device_id: "a1c4e3a1-0000-4000-8000-000000000001",
                 client_id: event.client.client_id,

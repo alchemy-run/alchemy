@@ -1,5 +1,6 @@
 import type * as Auth0 from "@alchemy.run/auth0";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 /**
  * Helpers shared by the user binding batches (`User*Bindings.test.ts`).
@@ -35,7 +36,7 @@ export const freshUser = (
     const created = yield* clients.createUser({
       user_id: raw,
       email: userEmail(label, event),
-      password: userPassword(event),
+      password: Redacted.make(userPassword(event)),
       email_verified: true,
     });
     return created.user_id ?? "";

@@ -444,7 +444,7 @@ export const ResourceServerProvider = () =>
             ...desired,
             name,
             identifier,
-            ...(signingSecret !== undefined ? { signing_secret: signingSecret } : {}),
+            ...(news.signingSecret !== undefined ? { signing_secret: news.signingSecret } : {}),
           })
           .pipe(
             Effect.catchTag("Conflict", (conflict) =>
@@ -467,7 +467,7 @@ export const ResourceServerProvider = () =>
         rs = yield* auth0.updateResourceServer({
           id: rs.id!,
           ...changed,
-          ...(secretChanged ? { signing_secret: signingSecret } : {}),
+          ...(secretChanged ? { signing_secret: news.signingSecret } : {}),
         });
       }
       return toAttrs(rs);

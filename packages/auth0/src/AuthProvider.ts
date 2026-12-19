@@ -3,9 +3,9 @@ import { getEnv, getEnvRedacted } from "alchemy/Auth/Env";
 import {
   makeStoredAuthProvider,
   storedSecret,
-  storedValueText,
   type StoredAuthConfig,
 } from "alchemy/Auth/StoredAuthProvider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -73,8 +73,8 @@ const auth0Auth = makeStoredAuthProvider<Auth0ResolvedCredentials>({
     },
   ],
   toResolved: (values, source) => ({
-    domain: (storedValueText(values.domain) ?? "").trim(),
-    clientId: storedValueText(values.clientId) ?? "",
+    domain: (reveal(values.domain) ?? "").trim(),
+    clientId: reveal(values.clientId) ?? "",
     clientSecret: storedSecret(values.clientSecret) ?? Redacted.make(""),
     source: { type: source },
   }),

@@ -293,7 +293,8 @@ const wireDestination = (destination: EventStreamDestination) => {
   const wire = publicDestination(destination);
   if (wire.type !== "webhook") return wire;
   const auth = wire.configuration.webhook_authorization;
-  const secret = secretOf(destination);
+  const plain = secretOf(destination);
+  const secret = plain === undefined ? undefined : Redacted.make(plain);
   const withSecret: WireAuthorization =
     auth.method === "basic"
       ? { ...auth, password: secret }

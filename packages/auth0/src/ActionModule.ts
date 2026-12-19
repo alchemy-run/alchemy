@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal, toRedacted } from "alchemy/Util/Redaction";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -193,13 +194,10 @@ const sameDependencies = (
   return have.length === want.length && have.every((key, i) => key === want[i]);
 };
 
-const plainValue = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /** The module's secrets as Auth0 takes them, sorted by name. */
 const desiredSecrets = (secrets: ActionModuleProps["secrets"]) =>
   Object.entries(secrets ?? {})
-    .map(([name, value]) => ({ name, value }))
+    .map(([name, value]) => ({ name, value: toRedacted(value) }))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
 /** A hash of the secrets' names and values, salted with the module's name. */
@@ -211,7 +209,7 @@ const hashSecrets = (
     JSON.stringify([
       "alchemy:auth0-action-module-secrets",
       name,
-      secrets.map((secret) => [secret.name, plainValue(secret.value)]),
+      secrets.map((secret) => [secret.name, reveal(secret.value)]),
     ]),
   );
 

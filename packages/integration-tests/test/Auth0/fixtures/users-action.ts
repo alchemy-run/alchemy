@@ -1,6 +1,7 @@
 import * as Auth0 from "@alchemy.run/auth0";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { dispatch } from "./scenario.ts";
 
 /**
@@ -46,7 +47,7 @@ export default class UsersAction extends Auth0.Action<UsersAction>()(
             }
             const created = yield* createUser({
               email,
-              password: `Alchemy-${event.client.client_id.slice(0, 8)}-9aZ!`,
+              password: Redacted.make(`Alchemy-${event.client.client_id.slice(0, 8)}-9aZ!`),
               email_verified: true,
             });
             const id = created.user_id ?? "";
