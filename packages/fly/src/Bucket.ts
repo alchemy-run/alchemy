@@ -116,8 +116,8 @@ export type Bucket = Resource<
     domainName: string | undefined;
     /** Tigris accelerate. */
     accelerate: boolean;
-    /** Tigris SSO dashboard URL, if the API returned one. */
-    ssoLink: string | undefined;
+    /** Tigris SSO dashboard URL, if the API returned one. It signs you in, so it is kept secret. */
+    ssoLink: Redacted.Redacted<string> | undefined;
     /** RFC3339 creation timestamp. */
     createdAt: string | undefined;
     /**
