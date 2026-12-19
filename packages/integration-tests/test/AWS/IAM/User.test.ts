@@ -1,14 +1,14 @@
 import * as AWS from "@alchemy.run/aws";
-import { User } from "@alchemy.run/aws/IAM";
+import { User, type PolicyDocument } from "@alchemy.run/aws/IAM";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as IAM from "@distilled.cloud/aws/iam";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import {
+  declaredPolicyDocument,
   decodeIamPolicyDocument,
-  equivalentPolicyDocument,
-  equivalentPolicyJson,
+  reformattedPolicyDocument,
 } from "./fixtures.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -52,45 +52,28 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const deploy = (action: "s3:ListBucket" | "s3:GetObject", env: string) =>
-        stack.deploy(
-          Effect.gen(function* () {
-            return yield* User("EquivalentInlineUser", {
-              inlinePolicies: {
-                Inline: {
-                  Version: "2012-10-17",
-                  Statement: [{ Effect: "Allow", Action: [action], Resource: "*" }],
-                },
-              },
-              tags: { env },
-            });
-          }),
-        );
+      const program = (document: PolicyDocument) =>
+        User("EquivalentInlineUser", { inlinePolicies: { Inline: document } });
 
-      const user = yield* deploy("s3:ListBucket", "before");
-      const subject = { UserName: user.userName };
-      const input = { ...subject, PolicyName: "Inline" };
-      const readDocument = IAM.getUserPolicy(input).pipe(
-        Effect.map(({ PolicyDocument }) => decodeIamPolicyDocument(PolicyDocument)),
-      );
-      // Verify IAM distinguishes the two stored shapes, so an unwanted
-      // rewrite cannot pass the readback assertion.
-      const declared = yield* readDocument;
-      expect(declared.Statement[0].Action).toEqual(["s3:ListBucket"]);
-      yield* IAM.putUserPolicy({ ...input, PolicyDocument: equivalentPolicyJson });
-      expect(yield* readDocument).toEqual(equivalentPolicyDocument);
+      const user = yield* stack.deploy(program(declaredPolicyDocument("s3:ListBucket")));
+      const readDocument = IAM.getUserPolicy({
+        UserName: user.userName,
+        PolicyName: "Inline",
+      }).pipe(Effect.map(({ PolicyDocument }) => decodeIamPolicyDocument(PolicyDocument)));
+      expect((yield* readDocument).Statement[0].Resource).toBe("*");
 
-      yield* deploy("s3:ListBucket", "after");
-      expect(yield* readDocument).toEqual(equivalentPolicyDocument);
-      const { Tags } = yield* IAM.listUserTags(subject);
-      expect(Tags).toContainEqual({ Key: "env", Value: "after" });
+      // Reordered keys and a one-item Resource list: the props changed, so the
+      // engine plans an update and reconcile runs, but IAM must not be written.
+      const plan = yield* stack.plan(program(reformattedPolicyDocument));
+      expect(plan.resources.EquivalentInlineUser?.action).toBe("update");
+      yield* stack.deploy(program(reformattedPolicyDocument));
+      expect((yield* readDocument).Statement[0].Resource).toBe("*");
 
-      yield* deploy("s3:GetObject", "after");
-      const changed = yield* readDocument;
-      expect(["s3:GetObject", ["s3:GetObject"]]).toContainEqual(changed.Statement[0].Action);
+      yield* stack.deploy(program(declaredPolicyDocument("s3:GetObject")));
+      expect((yield* readDocument).Statement[0].Action).toEqual(["s3:GetObject"]);
 
       yield* stack.destroy();
-      const deleted = yield* IAM.getUser(subject).pipe(
+      const deleted = yield* IAM.getUser({ UserName: user.userName }).pipe(
         Effect.catchTag("NoSuchEntityException", () => Effect.undefined),
       );
       expect(deleted).toBeUndefined();

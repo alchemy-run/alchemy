@@ -1,14 +1,14 @@
 import * as AWS from "@alchemy.run/aws";
-import { Policy } from "@alchemy.run/aws/IAM";
+import { Policy, type PolicyDocument } from "@alchemy.run/aws/IAM";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as IAM from "@distilled.cloud/aws/iam";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import {
+  declaredPolicyDocument,
   decodeIamPolicyDocument,
-  equivalentPolicyDocument,
-  equivalentPolicyJson,
+  reformattedPolicyDocument,
 } from "./fixtures.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -148,63 +148,34 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const deploy = (action: "s3:ListBucket" | "s3:GetObject", env: string) =>
-        stack.deploy(
-          Effect.gen(function* () {
-            return yield* Policy("EquivalentPolicy", {
-              policyDocument: {
-                Version: "2012-10-17",
-                Statement: [{ Effect: "Allow", Action: [action], Resource: "*" }],
-              },
-              tags: { env },
-            });
-          }),
-        );
+      const program = (policyDocument: PolicyDocument) =>
+        Policy("EquivalentPolicy", { policyDocument });
 
-      const policy = yield* deploy("s3:ListBucket", "before");
+      const policy = yield* stack.deploy(program(declaredPolicyDocument("s3:ListBucket")));
       const input = { PolicyArn: policy.policyArn };
-      const seeded = yield* IAM.createPolicyVersion({
-        ...input,
-        PolicyDocument: equivalentPolicyJson,
-        SetAsDefault: true,
-      });
-      const seededId = seeded.PolicyVersion?.VersionId;
-      expect(seededId).toBeDefined();
-      const { PolicyVersion: observedSeed } = yield* IAM.getPolicyVersion({
-        ...input,
-        VersionId: seededId!,
-      });
-      expect(decodeIamPolicyDocument(observedSeed?.Document ?? "")).toEqual(
-        equivalentPolicyDocument,
+      const listVersions = IAM.listPolicyVersions(input).pipe(
+        Effect.map(({ Versions }) => (Versions ?? []).map(({ VersionId }) => VersionId).sort()),
       );
+      const before = yield* listVersions;
+      expect(before).toHaveLength(1);
 
-      const getVersions = IAM.listPolicyVersions(input).pipe(
-        Effect.map((result) =>
-          (result.Versions ?? [])
-            .map(({ VersionId, IsDefaultVersion }) => ({
-              VersionId,
-              IsDefaultVersion,
-            }))
-            .sort((a, b) => (a.VersionId ?? "").localeCompare(b.VersionId ?? "")),
-        ),
-      );
-      const before = yield* getVersions;
-      expect(before).toContainEqual({ VersionId: seededId, IsDefaultVersion: true });
+      // Reordered keys and a one-item Resource list: the props changed, so the
+      // engine plans an update and reconcile runs, but no version is created.
+      const plan = yield* stack.plan(program(reformattedPolicyDocument));
+      expect(plan.resources.EquivalentPolicy?.action).toBe("update");
+      yield* stack.deploy(program(reformattedPolicyDocument));
+      expect(yield* listVersions).toEqual(before);
 
-      yield* deploy("s3:ListBucket", "after");
-      expect(yield* getVersions).toEqual(before);
-      const { Tags } = yield* IAM.listPolicyTags(input);
-      expect(Tags).toContainEqual({ Key: "env", Value: "after" });
-
-      yield* deploy("s3:GetObject", "after");
-      const after = yield* getVersions;
-      expect(after).toHaveLength(before.length + 1);
-      const changedId = after.find((version) => version.IsDefaultVersion)?.VersionId;
-      expect(changedId).toBeDefined();
-      expect(changedId).not.toBe(seededId);
-      const { PolicyVersion } = yield* IAM.getPolicyVersion({ ...input, VersionId: changedId! });
-      const changed = decodeIamPolicyDocument(PolicyVersion?.Document ?? "");
-      expect(["s3:GetObject", ["s3:GetObject"]]).toContainEqual(changed.Statement[0].Action);
+      yield* stack.deploy(program(declaredPolicyDocument("s3:GetObject")));
+      const { Policy: observed } = yield* IAM.getPolicy(input);
+      expect(observed?.DefaultVersionId).not.toBe(before[0]);
+      const { PolicyVersion } = yield* IAM.getPolicyVersion({
+        ...input,
+        VersionId: observed!.DefaultVersionId!,
+      });
+      expect(decodeIamPolicyDocument(PolicyVersion?.Document ?? "").Statement[0].Action).toEqual([
+        "s3:GetObject",
+      ]);
 
       yield* stack.destroy();
       const deleted = yield* IAM.getPolicy(input).pipe(

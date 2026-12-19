@@ -8,11 +8,7 @@ import {
 } from "@alchemy.run/aws/IAM/Policy";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Schema from "effect/Schema";
-import {
-  decodeIamPolicyDocument,
-  equivalentPolicyDocument,
-  equivalentPolicyJson,
-} from "./fixtures.ts";
+import { decodeIamPolicyDocument } from "./fixtures.ts";
 
 const jsonObject = Schema.Record(Schema.String, Schema.Json);
 const policyJson = Schema.fromJsonString(jsonObject);
@@ -43,12 +39,6 @@ describe(
       expect(
         decodeIamPolicyDocument(encodeUriComponent(stringifyPolicyDocument(document))),
       ).toEqual(document);
-    });
-
-    it("keeps the scalar action and other fields in the IAM fixture readback", () => {
-      expect(decodeIamPolicyDocument(encodeUriComponent(equivalentPolicyJson))).toEqual(
-        equivalentPolicyDocument,
-      );
     });
   },
 );
