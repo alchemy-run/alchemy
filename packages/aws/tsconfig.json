@@ -17,6 +17,7 @@
       "path": "../alchemy/tsconfig.json"
     },
     { "path": "../sql/tsconfig.json" },
+    { "path": "../symbolic/tsconfig.json" },
     { "path": "../docker/tsconfig.json" },
     { "path": "../kubernetes/tsconfig.json" },
     {

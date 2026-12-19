@@ -40,8 +40,11 @@ export {
   OutboundWebIdentityFederationProvider,
 } from "./OutboundWebIdentityFederation.ts";
 export {
+  compactPolicyStatements,
+  fitPolicyStatements,
   normalizePolicyDocument,
   Policy,
+  policyGrantsPreserved,
   PolicyProvider,
   stringifyPolicyDocument,
   type IamAction,
@@ -50,6 +53,7 @@ export {
   type ServiceControlPolicyDocument,
   type ServiceControlPolicyStatement,
 } from "./Policy.ts";
+export { RolePolicyTooLarge } from "../internal/RoleBindingPolicy.ts";
 export { Role, RoleProvider } from "./Role.ts";
 export { SAMLProvider, SAMLProviderProvider } from "./SAMLProvider.ts";
 export { ServerCertificate, ServerCertificateProvider } from "./ServerCertificate.ts";

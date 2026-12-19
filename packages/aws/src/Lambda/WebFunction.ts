@@ -33,6 +33,7 @@ import * as Stream from "effect/Stream";
 import { Assets, ensureLambdaWebCodeAccess } from "../Assets.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyDocument, PolicyStatement } from "../IAM/Policy.ts";
+import { syncRoleBindingPolicy } from "../internal/RoleBindingPolicy.ts";
 import { syncLogGroupRetention, type LogRetentionConfig } from "../Logs/LogRetention.ts";
 import { managedPolicyArn, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
@@ -772,11 +773,7 @@ export const WebFunctionProvider = () =>
           ...userEnv,
         };
         const policyStatements: PolicyStatement[] = active.flatMap(
-          (binding) =>
-            binding?.data?.policyStatements?.map((stmt: PolicyStatement) => ({
-              ...stmt,
-              Sid: stmt.Sid?.replace(/[^A-Za-z0-9]+/gi, ""),
-            })) ?? [],
+          (binding) => binding?.data?.policyStatements ?? [],
         );
         // A secret env value lives in the function's SSM parameter, which
         // its role reads at start.
@@ -786,20 +783,11 @@ export const WebFunctionProvider = () =>
         const vpcRequests = active.flatMap((binding) =>
           binding?.data?.vpc ? [binding.data.vpc] : [],
         );
-        if (policyStatements.length > 0) {
-          yield* iam.putRolePolicy({
-            RoleName: roleName,
-            PolicyName: policyName,
-            PolicyDocument: JSON.stringify({
-              Version: "2012-10-17",
-              Statement: policyStatements,
-            } satisfies PolicyDocument),
-          });
-        } else {
-          yield* iam
-            .deleteRolePolicy({ RoleName: roleName, PolicyName: policyName })
-            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
-        }
+        yield* syncRoleBindingPolicy({
+          roleName,
+          policyName: policyName,
+          statements: policyStatements,
+        });
         return { env, vpcRequests };
       });
 

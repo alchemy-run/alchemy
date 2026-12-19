@@ -46,8 +46,8 @@ import * as Stream from "effect/Stream";
 import type * as rolldown from "rolldown";
 import { Assets } from "../Assets.ts";
 import { AWSEnvironment } from "../Environment.ts";
-import * as IAM from "../IAM/index.ts";
 import type { PolicyDocument, PolicyStatement } from "../IAM/Policy.ts";
+import { fitRoleBindingPolicy, syncRoleBindingPolicy } from "../internal/RoleBindingPolicy.ts";
 import { syncLogGroupRetention, type LogRetentionConfig } from "../Logs/LogRetention.ts";
 import { managedPolicyArn, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
@@ -72,6 +72,7 @@ import {
   RESPONSE_STREAM_ENV,
   streamifyHandler,
 } from "./HttpServer.ts";
+import { functionLogGroupGuard, functionPolicyStatements } from "./internal/FunctionPolicy.ts";
 import {
   HandlerContext,
   InvocationDeadlineState,
@@ -1117,6 +1118,18 @@ export const normalizeFunctionUrl = (
  * execution role and applies bindings; image mode additionally owns the
  * private ECR repository and Lambda pull policy.
  *
+ * Every binding's IAM statements land in one inline policy on the execution
+ * role, which IAM caps at 10,240 bytes. Statements that fit are written as
+ * the bindings gave them. Past that they are compacted only as far as it
+ * takes, never granting anything a binding didn't ask for: first duplicates
+ * are dropped and grants of the same actions merged, which lists the same
+ * grants in fewer statements. As a last resort, grants a wildcard in the
+ * policy already covers are removed. A compacted policy is written only once
+ * it is proved to decide every request as the statements the bindings gave
+ * do, by the native engine of `@alchemy.run/symbolic` on the deploying
+ * machine. If nothing fits, or that isn't proved, the deploy fails with
+ * `RolePolicyTooLarge` before the role changes.
+ *
  * Zip-packaged functions can be defined in two ways:
  *
  * - **Async** — plain handler export, no Effect runtime in the bundle.
@@ -1814,32 +1827,6 @@ export const Function: Platform<
   },
 });
 
-/**
- * What the function's role needs to deliver async invocation records to a
- * destination: Lambda sends them as the role, so without these a configured
- * `OnFailure` queue silently receives nothing.
- */
-const destinationStatements = (arn: string): IAM.PolicyStatement[] => {
-  const service = arn.split(":")[2];
-  switch (service) {
-    case "sqs":
-      return [{ Effect: "Allow", Action: ["sqs:SendMessage"], Resource: [arn] }];
-    case "sns":
-      return [{ Effect: "Allow", Action: ["sns:Publish"], Resource: [arn] }];
-    case "lambda":
-      return [{ Effect: "Allow", Action: ["lambda:InvokeFunction"], Resource: [arn] }];
-    case "events":
-      return [{ Effect: "Allow", Action: ["events:PutEvents"], Resource: [arn] }];
-    case "s3":
-      return [
-        { Effect: "Allow", Action: ["s3:ListBucket"], Resource: [arn] },
-        { Effect: "Allow", Action: ["s3:PutObject"], Resource: [`${arn}/*`] },
-      ];
-    default:
-      return [];
-  }
-};
-
 export const FunctionProvider = () =>
   Provider.effect(
     Function,
@@ -1882,18 +1869,20 @@ export const FunctionProvider = () =>
           };
         });
 
-      const attachBindings = Effect.fn(function* ({
+      /**
+       * The function's env and its execution role's binding policy, checked
+       * against the role's inline-policy quota. Reconcile renders it before
+       * any IAM write, so grants that can't fit fail the deploy instead of
+       * leaving a half-updated role.
+       */
+      const renderBindings = Effect.fn(function* ({
         roleName,
-        policyName,
-        // functionArn,
         functionName,
         bindings,
         destinations,
         userEnv,
       }: {
         roleName: string;
-        policyName: string;
-        functionArn: string;
         functionName: string;
         /** The `env` prop, which joins the bindings' env. */
         userEnv: Record<string, unknown> | undefined;
@@ -1911,33 +1900,41 @@ export const FunctionProvider = () =>
             .reduce((acc, env) => ({ ...acc, ...env }), {}),
           ...userEnv,
         };
-        const policyStatements = activeBindings.flatMap(
-          (binding) =>
-            binding?.data?.policyStatements?.map((stmt: IAM.PolicyStatement) => ({
-              ...stmt,
-              Sid: stmt.Sid?.replace(/[^A-Za-z0-9]+/gi, ""),
-            })) ?? [],
-        );
-        // A secret env value lives in the function's SSM parameter, which
-        // its role reads at start.
-        if (Object.values(env).some(Redacted.isRedacted)) {
-          const { accountId, region } = yield* AWSEnvironment.current;
-          policyStatements.push(
-            secretEnvStatement(
-              parameterArn(
-                partitionOf(region),
-                region,
-                accountId,
-                secretEnvParameterName(functionName),
-              ),
-            ),
-          );
-        }
-        policyStatements.push(
-          ...destinations
-            .flatMap(destinationStatements)
-            .map((stmt) => ({ ...stmt, Sid: undefined })),
-        );
+        const { accountId, region } = yield* AWSEnvironment.current;
+        const policy = {
+          roleName,
+          statements: functionPolicyStatements(
+            activeBindings,
+            destinations,
+            // A secret env value lives in the function's SSM parameter, which
+            // its role reads at start.
+            Object.values(env).some(Redacted.isRedacted)
+              ? [
+                  secretEnvStatement(
+                    parameterArn(
+                      partitionOf(region),
+                      region,
+                      accountId,
+                      secretEnvParameterName(functionName),
+                    ),
+                  ),
+                ]
+              : [],
+          ),
+          // The log-group guard is on the same role, and shares its quota.
+          otherPolicies: [functionLogGroupGuard(region, accountId, functionName)],
+        };
+        const fitted = yield* fitRoleBindingPolicy(policy);
+        return { activeBindings, env, policy: { ...policy, fitted } };
+      });
+
+      const attachBindings = Effect.fn(function* ({
+        policyName,
+        rendered: { activeBindings, env, policy },
+      }: {
+        policyName: string;
+        rendered: Effect.Success<ReturnType<typeof renderBindings>>;
+      }) {
         // VPC attachments requested through the binding channel (DECISION
         // #5) — set-union across bindings; merged with the `vpc` prop in
         // `reconcile`.
@@ -1962,23 +1959,7 @@ export const FunctionProvider = () =>
           ).values(),
         ];
 
-        if (policyStatements.length > 0) {
-          yield* iam.putRolePolicy({
-            RoleName: roleName,
-            PolicyName: policyName,
-            PolicyDocument: JSON.stringify({
-              Version: "2012-10-17",
-              Statement: policyStatements,
-            } satisfies IAM.PolicyDocument),
-          });
-        } else {
-          yield* iam
-            .deleteRolePolicy({
-              RoleName: roleName,
-              PolicyName: policyName,
-            })
-            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
-        }
+        yield* syncRoleBindingPolicy({ ...policy, policyName });
 
         return { env, vpc, fileSystemConfigs };
       });
@@ -2137,16 +2118,7 @@ export const FunctionProvider = () =>
         functionName: string;
       }) {
         const { accountId, region } = yield* AWSEnvironment.current;
-        const document = JSON.stringify({
-          Version: "2012-10-17",
-          Statement: [
-            {
-              Effect: "Deny",
-              Action: "logs:CreateLogGroup",
-              Resource: `arn:${partitionOf(region)}:logs:${region}:${accountId}:log-group:/aws/lambda/${functionName}:*`,
-            },
-          ],
-        });
+        const document = functionLogGroupGuard(region, accountId, functionName);
         const observed = yield* iam
           .getRolePolicy({ RoleName: roleName, PolicyName: logGroupGuardPolicyName })
           .pipe(
@@ -3796,6 +3768,29 @@ export const FunctionProvider = () =>
             const functionArn = output?.functionArn ?? generated.functionArn;
             const policyName = generated.policyName;
 
+            // The prop and every binding's request converge on one config.
+            const invokeConfig = yield* mergeEventInvokeConfig(
+              news.eventInvokeConfig,
+              bindings.flatMap(
+                (binding: ResourceBinding<Function["Binding"]> & { action?: string }) =>
+                  binding.action !== "delete" && binding.data?.eventInvokeConfig
+                    ? [binding.data.eventInvokeConfig]
+                    : [],
+              ),
+            );
+            // Before any IAM write: an execution role policy over its size
+            // budget fails here rather than part-way through the update.
+            const rendered = yield* renderBindings({
+              roleName,
+              functionName,
+              bindings,
+              userEnv: news.env,
+              destinations: [
+                invokeConfig?.destinationConfig?.OnSuccess?.Destination,
+                invokeConfig?.destinationConfig?.OnFailure?.Destination,
+              ].filter((arn): arn is string => typeof arn === "string"),
+            });
+
             // State is only a cache: the execution role may have been removed
             // out-of-band (or by a previously interrupted cleanup) while the
             // function output remains persisted. Always observe/ensure the
@@ -3812,32 +3807,11 @@ export const FunctionProvider = () =>
             yield* syncLogGroupGuard({ roleName, functionName });
             yield* ensureLogGroup({ id, functionName, retention: news.logging?.retention });
 
-            // The prop and every binding's request converge on one config.
-            const invokeConfig = yield* mergeEventInvokeConfig(
-              news.eventInvokeConfig,
-              bindings.flatMap(
-                (binding: ResourceBinding<Function["Binding"]> & { action?: string }) =>
-                  binding.action !== "delete" && binding.data?.eventInvokeConfig
-                    ? [binding.data.eventInvokeConfig]
-                    : [],
-              ),
-            );
             const {
               env,
               vpc: bindingVpc,
               fileSystemConfigs: bindingFileSystemConfigs,
-            } = yield* attachBindings({
-              roleName,
-              policyName,
-              functionArn,
-              functionName,
-              bindings,
-              userEnv: news.env,
-              destinations: [
-                invokeConfig?.destinationConfig?.OnSuccess?.Destination,
-                invokeConfig?.destinationConfig?.OnFailure?.Destination,
-              ].filter((arn): arn is string => typeof arn === "string"),
-            });
+            } = yield* attachBindings({ policyName, rendered });
 
             // Both VPC paths (the `vpc` prop and binding-channel requests)
             // converge on one Lambda VPC config: set-union of subnets and
