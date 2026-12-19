@@ -10,11 +10,13 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import type * as rolldown from "rolldown";
+import type { AnyComponent } from "../../Component.ts";
 import { Functions } from "../../Functions.ts";
 import { FunctionSource, type ServedFunction } from "../../Serve.ts";
 import { type Server, type ServerProps, ServerTarget } from "../../ServerResource.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
 import { siteUrlOf } from "../deployment.ts";
+import type { DefinitionProps, Registration } from "./definition.ts";
 
 const NODE_FILE = /\.node\.[cm]?[jt]sx?$/;
 const LEFT_OUT = "\0convex-node-file:";
@@ -71,6 +73,7 @@ const RUNTIMES = [
 export const deploy = (
   id: string,
   props: ServerProps,
+  registration: Registration,
   env: Record<string, Output.Output<string | Redacted.Redacted<string>>>,
 ): Effect.Effect<void, never, any> =>
   Effect.gen(function* () {
@@ -79,36 +82,75 @@ export const deploy = (
       return yield* Effect.die(
         new InvalidConvexProject({
           path: "target",
-          message: `The Convex.Server "${id}" has nowhere to deploy. Yield it with \`.pipe(Convex.deployTo({ deployment }))\`.`,
+          message: `The Convex.Server "${id}" has nowhere to deploy. Use \`server.deploy({ deployment })\` or provide the target with \`Convex.deployTo\`.`,
         }),
       );
     }
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const main = fileURLToPath(props.main);
+    const source = registration.source;
+    if (!source?.main) return yield* Effect.die(new Error(`Missing main for "${id}".`));
+    const main = fileURLToPath(source.main);
     // The id names the folder only in part: it may hold any character, and two namespaces may share it.
     const folder = `${id.replace(/[^A-Za-z0-9_-]/g, "_")}-${createHash("sha256").update(main).digest("hex").slice(0, 8)}`;
     const dir = path.join(yield* packageRoot(path.dirname(main)), ".alchemy", "convex", folder);
     yield* fs.remove(dir, { recursive: true, force: true });
     yield* fs.makeDirectory(dir, { recursive: true });
 
-    const functions: ServedFunction[] = [];
+    // Each part has its own module paths and its own unbuilt handler Layer.
+    // Keep the declarations together in one bundle per runtime.
+    const parts: {
+      owner: DefinitionProps;
+      mount: string[];
+      live: Registration;
+      functions: ServedFunction[];
+    }[] = [];
+    const collect = (owner: DefinitionProps, live: Registration, mount: string[]) => {
+      const functions: ServedFunction[] = [];
+      parts.push({ owner, mount, live, functions });
+      const components: AnyComponent[] = [];
+      for (const child of owner.components ?? []) {
+        if ("from" in child) {
+          components.push(child);
+          continue;
+        }
+        const implementation = live.children.get(child.name);
+        if (!implementation) throw new Error(`Missing Layer for component "${child.name}".`);
+        const part = collect(child, implementation, [...mount, child.name]);
+        components.push({
+          name: child.name,
+          schema: child.schema,
+          crons: child.crons,
+          http: child.http,
+          httpPrefix: child.httpPrefix,
+          env: child.env,
+          ...part,
+        });
+      }
+      return { functions, components };
+    };
+    const { functions, components } = collect(props, registration, []);
     for (const { name, node } of RUNTIMES) {
-      const listed = props.functions.filter((fn) => (fn.runtime === "node") === node);
-      if (listed.length === 0) continue;
+      const lines = [
+        `import live, { ${JSON.stringify(source.exportName ?? id)} as server } from ${JSON.stringify(main)};`,
+        'import { serverFunctions } from "@alchemy.run/convex/ServerRuntime";',
+      ];
+      const listed = [];
+      for (const [index, part] of parts.entries()) {
+        const fns = part.owner.functions.filter((fn) => (fn.runtime === "node") === node);
+        if (!fns.length) continue;
+        lines.push(
+          `const register${index} = serverFunctions(server, live, ${JSON.stringify(part.mount)});`,
+        );
+        for (const fn of fns) {
+          const exportName: string = `f${listed.length}`;
+          listed.push({ part, fn, exportName });
+          lines.push(`export const ${exportName} = register${index}(${JSON.stringify(fn.path)});`);
+        }
+      }
+      if (!listed.length) continue;
       const entry = path.join(dir, `${name}.entry.ts`);
-      yield* fs.writeFileString(
-        entry,
-        [
-          `import server from ${JSON.stringify(main)};`,
-          `import { serverFunction } from "@alchemy.run/convex/ServerRuntime";`,
-          ...listed.map(
-            (fn, index) =>
-              `export const f${index} = serverFunction(server, ${JSON.stringify(fn.path)});`,
-          ),
-          "",
-        ].join("\n"),
-      );
+      yield* fs.writeFileString(entry, lines.join("\n"));
       const output = yield* Bundle.build(
         {
           input: entry,
@@ -126,16 +168,17 @@ export const deploy = (
       );
       const file = path.resolve(dir, output.files[0].path);
       // The push takes each function by its export, with the stack's own declaration.
-      functions.push(
-        ...listed.map((fn, index): ServedFunction => ({
+      for (const { part, fn, exportName } of listed) {
+        part.functions.push({
           [FunctionSource]: {
             main: file,
             runtime: node ? "node" : "default",
             fn,
-            exportName: `f${index}`,
+            exportName,
+            layer: part.live.handlers,
           },
-        })),
-      );
+        });
+      }
     }
 
     const pushed = yield* Functions(`${id}Functions`, {
@@ -144,7 +187,7 @@ export const deploy = (
       ...(props.schema === undefined ? {} : { schema: props.schema }),
       ...(props.crons === undefined ? {} : { crons: props.crons }),
       ...(props.http === undefined ? {} : { http: props.http }),
-      ...(props.components === undefined ? {} : { components: props.components }),
+      components,
       env: { ...props.env, ...env },
     });
     // The server's URLs depend on the push, so whatever reads them waits for it.

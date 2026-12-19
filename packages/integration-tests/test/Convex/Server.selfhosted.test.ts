@@ -9,8 +9,9 @@ import { ConvexHttpClient } from "convex/browser";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import Press from "./fixtures/server/Backend.ts";
-import TablesOnly from "./fixtures/server/TablesOnly.ts";
+import AlternateLive from "./fixtures/server/Alternate.ts";
+import PressLive, { Press } from "./fixtures/server/Backend.ts";
+import TablesLive, { TablesOnly } from "./fixtures/server/TablesOnly.ts";
 import { containerFor, makeSiteBackend, options, startBackend } from "./selfhosted.ts";
 
 const { test } = Test.make({
@@ -18,31 +19,32 @@ const { test } = Test.make({
 });
 
 test.provider(
-  "a Convex.Server file serves a query, a mutation and a Node.js action",
+  "Convex.Server serves nested components with separate configuration and a Node.js action",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const backend = yield* makeSiteBackend;
       yield* startBackend(stack, "server", backend);
-      const server = yield* stack.deploy(
-        Effect.gen(function* () {
-          const container = yield* containerFor("Backend-server", backend);
-          return yield* Press.pipe(
-            Convex.deployTo({
+      const deploy = (live: typeof PressLive) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const container = yield* containerFor("Backend-server", backend);
+            return yield* Press.deploy({
               backend: {
                 url: Output.map(container.id, () => backend.url),
                 adminKey: backend.adminKey,
               },
-            }),
-          );
-        }).pipe(
-          Effect.provideService(
-            ConfigProvider.ConfigProvider,
-            ConfigProvider.fromUnknown({ PRESS_TITLE: "Morning" }),
+            });
+          }).pipe(
+            Effect.provide(live),
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown({ PRESS_TITLE: "Morning", VAULT_SUFFIX: "!" }),
+            ),
           ),
-        ),
-      );
+        );
 
+      const server = yield* deploy(PressLive);
       const api = Convex.api<typeof Press>();
       // The server's own output, set by the push.
       expect(server.url).toBe(backend.url);
@@ -54,8 +56,14 @@ test.provider(
       const read = yield* Effect.tryPromise(() => client.query(api.press.read, {}));
       const printed = yield* Effect.tryPromise(() => client.action(api.print.edition, {}));
       expect(accepted).toBe(true);
-      expect(read).toEqual({ title: "Morning", headlines: ["From one file"] });
-      expect(printed).toBe(createHash("sha256").update("Morning\nFrom one file").digest("hex"));
+      expect(read).toEqual({ title: "Morning", headlines: ["From one file!"] });
+      expect(printed).toBe(createHash("sha256").update("Morning\nFrom one file!").digest("hex"));
+      // Keep the same app and data. The Layer selected by the stack changes
+      // only the archive's implementation, including the runtime entry point.
+      yield* deploy(AlternateLive);
+      yield* Effect.tryPromise(() => client.mutation(api.press.submit, { headline: "Second" }));
+      const updated = yield* Effect.tryPromise(() => client.query(api.press.read, {}));
+      expect(updated.headlines).toEqual(["From one file!", "Alternate: Second"]);
       yield* stack.destroy();
     }),
   options,
@@ -71,7 +79,10 @@ test.provider(
       const server = yield* stack.deploy(
         Effect.gen(function* () {
           const container = yield* containerFor("Backend-tables", backend);
-          return yield* TablesOnly.pipe(
+          return yield* Effect.gen(function* () {
+            return yield* TablesOnly;
+          }).pipe(
+            Effect.provide(TablesLive),
             Convex.deployTo({
               backend: {
                 url: Output.map(container.id, () => backend.url),

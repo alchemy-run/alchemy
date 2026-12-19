@@ -13,6 +13,8 @@ import type {
 const counter = Symbol.for("@alchemy.run/convex/FunctionId");
 const ids = ((globalThis as { [counter]?: { next: number } })[counter] ??= { next: 0 });
 
+export const nextDeclarationId = () => ++ids.next;
+
 /** The factory behind `Convex.Query`, `Convex.Mutation` and `Convex.Action`. */
 export const declare =
   <Kind extends FunctionKind>(kind: Kind) =>
@@ -29,7 +31,7 @@ export const declare =
   ) =>
     Object.assign(
       Context.Service<Self, Handler<Kind, Args, Returns, Error>>()(
-        `Convex.Function/${++ids.next}/${path}`,
+        `Convex.Function/${nextDeclarationId()}/${path}`,
       ),
       {
         kind,
