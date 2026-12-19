@@ -1,0 +1,153 @@
+---
+title: Connect
+description: Query a Bunny Database from an Edge Script or a Cloudflare Worker with Bunny.Database.Connect — a token per program, Effect SQL, Drizzle, @libsql/client and read-only access.
+---
+
+`Bunny.Database.Connect` connects one program to one database. Binding it creates a **database token** for that program and stores it there as a secret, next to the database's URL. Your account API key stays on the machine that deploys.
+
+Bunny Database speaks libSQL, so the connection works with every libSQL library: Effect SQL, Drizzle, and `@libsql/client` itself.
+
+## Bind the database
+
+Bind it in Construction and provide `ConnectHttp`. This Edge Script keeps notes in a database:
+
+```typescript
+// src/Api.ts
+// An Effect Edge Script that reads and writes a Bunny Database.
+import * as Bunny from "@alchemy.run/bunny";
+import { createClient, type InStatement } from "@libsql/client";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Redacted from "effect/Redacted";
+
+// Pending `.sql` files are applied on every deploy; the path is relative to
+// where the deploy runs.
+export const Db = Bunny.Database.Database("Db", { migrations: "./migrations" });
+
+// The script is served through a pull zone: nothing it answers is cached.
+const headers = { "cache-control": "no-store" };
+
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    // Construction: mints a token for this script and binds it as a secret.
+    const database = yield* Db;
+    const conn = yield* Bunny.Database.Connect(database);
+
+    /** Run one statement over libSQL's HTTP protocol. */
+    const execute = (statement: InStatement) =>
+      Effect.gen(function* () {
+        const url = yield* conn.url;
+        const authToken = yield* conn.authToken;
+        const client = createClient({ url, authToken: Redacted.value(authToken) });
+        return yield* Effect.promise(() => client.execute(statement)).pipe(
+          Effect.ensuring(Effect.sync(() => client.close())),
+        );
+      });
+
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const { pathname } = new URL(request.url, "http://script");
+        if (pathname !== "/notes") {
+          return HttpServerResponse.text("POST or GET /notes", { headers });
+        }
+
+        if (request.method === "POST") {
+          const body = yield* request.text;
+          const inserted = yield* execute({
+            sql: "INSERT INTO notes (body) VALUES (?) RETURNING id, body",
+            args: [body],
+          });
+          return yield* HttpServerResponse.json(inserted.rows[0], { status: 201, headers });
+        }
+
+        const notes = yield* execute("SELECT id, body FROM notes ORDER BY id");
+        return yield* HttpServerResponse.json(notes.rows, { headers });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Bunny.Database.ConnectHttp)),
+) {}
+```
+
+The token is `full-access` and works on this database only. `conn.url` and `conn.authToken` are read inside a handler, while the program runs.
+
+## Query with Effect SQL
+
+Pass the connection to `SQL.LibSQL` for a tagged-template client. It works the same in an Edge Script and in a Worker:
+
+```typescript
+// src/Api.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as SQL from "@alchemy.run/sql/SQLite";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Db = Bunny.Database.Database("Db", { migrations: "./migrations" });
+
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const db = yield* Db;
+    const conn = yield* Bunny.Database.Connect(db);
+    const sql = yield* SQL.LibSQL(conn);
+    return {
+      fetch: Effect.gen(function* () {
+        const users = yield* sql`SELECT id, name FROM users`;
+        return yield* HttpServerResponse.json(users);
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Bunny.Database.ConnectHttp)),
+) {}
+```
+
+See [Effect SQL on libSQL](/sql/effect-sql/libsql).
+
+## Query with Drizzle
+
+`Drizzle.LibSQL` comes from `@alchemy.run/drizzle/LibSQL`:
+
+```typescript
+const conn = yield* Bunny.Database.Connect(db);
+const drizzle = yield* Drizzle.LibSQL(conn);
+```
+
+See [Drizzle on libSQL](/sql/drizzle/libsql).
+
+## Use `@libsql/client` directly
+
+Create a client per request from the connection's URL and token:
+
+```typescript
+const conn = yield* Bunny.Database.Connect(db);
+// inside a handler
+const url = yield* conn.url;
+const authToken = yield* conn.authToken;
+const client = createClient({ url, authToken: Redacted.value(authToken) });
+```
+
+In an Edge Script, import `createClient` from `@libsql/client`: the script's bundle resolves it to the client's web build. In a Worker, import it from `@libsql/client/web`.
+
+## Give a program read-only access
+
+```typescript
+const conn = yield* Bunny.Database.Connect(db, { authorization: "read-only" });
+```
+
+The database refuses any write made with a `read-only` token.
+
+## How long a token lives
+
+The token is created on the first deploy and kept in state: a redeploy binds the same one. It never expires, so a program keeps working between deploys, and it ends when the database is deleted.
+
+bunny.net can't cancel one token. Destroying a program alone leaves its token valid. If that program's secret may have leaked, revoke every token of the database, under **Access** in the dashboard.
+
+## Where next
+
+- [Database](/bunny/data/database): regions, and tokens for programs Alchemy doesn't bind.
+- [Migrations](/bunny/data/migrations): create the tables these queries read.
+- The [`bunny-database`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-database) example.

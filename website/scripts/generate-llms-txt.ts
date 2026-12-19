@@ -491,6 +491,60 @@ const SECTIONS: Section[] = [
     pages: { directory: "fly/frontend" },
   },
   {
+    heading: "Bunny — start here",
+    intro:
+      "The bunny.net hub: overview, What is bunny.net? (the account and its API key, storage zones, pull zones, edge rules, Edge Scripts, Magic Containers, Bunny Database, DNS, Shield, Stream and how Alchemy models each), setup (account API key, profile, BUNNYNET_API_KEY), scoped API keys, and bindings from other clouds.",
+    pages: {
+      slugs: [
+        "bunny/index",
+        "bunny/what-is-bunny",
+        "bunny/accounts-and-keys",
+        "bunny/bindings",
+        "bunny/setup",
+      ],
+    },
+  },
+  {
+    heading: "Bunny — Tutorial",
+    pages: { directory: "bunny/tutorial" },
+  },
+  {
+    heading: "Bunny — Compute",
+    pages: { directory: "bunny/compute" },
+  },
+  {
+    heading: "Bunny — Storage & CDN",
+    pages: { directory: "bunny/storage" },
+  },
+  {
+    heading: "Bunny — Database",
+    pages: { directory: "bunny/data" },
+  },
+  {
+    heading: "Bunny — Networking",
+    pages: { directory: "bunny/networking" },
+  },
+  {
+    heading: "Bunny — Security",
+    pages: { directory: "bunny/security" },
+  },
+  {
+    heading: "Bunny — Media",
+    pages: { directory: "bunny/media" },
+  },
+  {
+    heading: "Bunny — Observability",
+    pages: { directory: "bunny/observability" },
+  },
+  {
+    heading: "Bunny — Frontend",
+    pages: { directory: "bunny/frontend" },
+  },
+  {
+    heading: "Bunny — APIs",
+    pages: { directory: "bunny/apis" },
+  },
+  {
     heading: "Hetzner — start here",
     intro:
       "The Hetzner hub: overview, What is Hetzner? (projects, locations, Servers, Services, Volumes, networks, firewalls, load balancers, DNS and how Alchemy models each), and setup (project, API token, profile).",

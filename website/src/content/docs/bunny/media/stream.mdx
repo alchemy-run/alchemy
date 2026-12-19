@@ -1,0 +1,211 @@
+---
+title: Stream
+description: Host video on bunny.net with Bunny.Stream.VideoLibrary — encoding, playback restrictions, the player, collections, and creating, uploading and listing videos from a running program.
+---
+
+import StateMachine from "../../../../components/diagrams/StateMachine.astro";
+
+A **video library** is the container videos are uploaded to. It carries the settings every video in it shares: the resolutions to encode, who may play, the player's look. bunny.net creates a pull zone and a storage zone for each library and deletes them with it.
+
+A **video** is a record first, then takes one upload. bunny.net encodes the file into the library's resolutions and serves it through the library's pull zone. Videos are content, created while your app runs, so they are not Resources: you work with them through bindings.
+
+<StateMachine
+  states={[
+    { id: "created", label: "0 created", col: 0, row: 0, start: true },
+    { id: "uploaded", label: "1 uploaded", col: 1, row: 0 },
+    { id: "processing", label: "2 processing", col: 2, row: 0 },
+    { id: "transcoding", label: "3 transcoding", col: 2, row: 1 },
+    { id: "finished", label: "4 finished", col: 1, row: 1, end: true, tone: "accent" },
+  ]}
+  transitions={[
+    { from: "created", to: "uploaded", label: "uploadVideo" },
+    { from: "uploaded", to: "processing" },
+    { from: "processing", to: "transcoding" },
+    { from: "transcoding", to: "finished" },
+  ]}
+  caption="A video's status, as getVideo reports it. createVideo makes the record, uploadVideo sends its one file, and bunny.net does the rest."
+/>
+
+## Create a video library
+
+```typescript
+const videos = yield* Bunny.Stream.VideoLibrary("Videos", {});
+```
+
+## Choose resolutions and replication
+
+```typescript
+const videos = yield* Bunny.Stream.VideoLibrary("Videos", {
+  replicationRegions: ["NY", "SG"],
+  enabledResolutions: ["360p", "720p", "1080p", "2160p"],
+});
+```
+
+Changing `replicationRegions` replaces the library. Everything else changes in place.
+
+## Restrict playback
+
+Let only your site embed the player, and require a signed token on every URL:
+
+```typescript
+const videos = yield* Bunny.Stream.VideoLibrary("Videos", {
+  allowedReferrers: ["example.com", "*.example.com"],
+  directPlay: false,
+  tokenAuthentication: true,
+  playerTokenAuthentication: true,
+});
+```
+
+## Style the player
+
+```typescript
+const videos = yield* Bunny.Stream.VideoLibrary("Videos", {
+  playerKeyColor: "#1e90ff",
+  controls: ["play", "progress", "volume", "fullscreen"],
+  playbackSpeeds: [1, 1.5, 2],
+  watermark: { left: 85, top: 5, width: 10, height: 10 },
+});
+```
+
+## Caption videos and get a webhook
+
+```typescript
+const videos = yield* Bunny.Stream.VideoLibrary("Videos", {
+  transcription: { languages: ["en", "de"], generateChapters: true },
+  webhookUrl: "https://example.com/hooks/bunny-stream",
+});
+// verify webhook requests with videos.webhookSigningSecret
+```
+
+## Group videos in a collection
+
+```typescript
+const videos = yield* Bunny.Stream.VideoLibrary("Videos", {});
+const trailers = yield* Bunny.Stream.Collection("Trailers", {
+  libraryId: videos.libraryId,
+  name: "Trailers",
+});
+```
+
+Deleting a collection deletes the videos in it.
+
+## Work with videos while the app runs
+
+Bind the library in a program. This Edge Script lists a library's videos and collections:
+
+```typescript
+// src/Api.ts
+// An Effect Edge Script that lists a Stream library's videos and collections.
+import * as Bunny from "@alchemy.run/bunny";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Stream from "effect/Stream";
+
+export const Videos = Bunny.Stream.VideoLibrary("Videos", {});
+
+/** A collection groups videos of the library. */
+export const Featured = Effect.gen(function* () {
+  const library = yield* Videos;
+  return yield* Bunny.Stream.Collection("Featured", { libraryId: library.libraryId });
+});
+
+// The script is served through a pull zone: nothing it answers is cached.
+const headers = { "cache-control": "no-store" };
+
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    // Construction: binds the library's read-only key into the script as a secret.
+    const library = yield* Videos;
+    const videos = yield* Bunny.Stream.ReadLibrary(library);
+
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const url = new URL(request.url, "http://script");
+        switch (url.pathname) {
+          case "/videos": {
+            // `?collection=<id>` keeps the videos of one collection.
+            const collection = url.searchParams.get("collection") ?? undefined;
+            const all = yield* Stream.runCollect(
+              videos.listVideos({ collection, orderBy: "date" }),
+            );
+            return yield* HttpServerResponse.json(
+              [...all].map((video) => ({ guid: video.guid, title: video.title })),
+              { headers },
+            );
+          }
+          case "/collections": {
+            const all = yield* Stream.runCollect(videos.listCollections());
+            return yield* HttpServerResponse.json(
+              [...all].map((collection) => ({ guid: collection.guid, name: collection.name })),
+              { headers },
+            );
+          }
+          default:
+            return HttpServerResponse.text("GET /videos or /collections", { headers });
+        }
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Bunny.Stream.ReadLibraryHttp)),
+) {}
+```
+
+`ReadLibrary` gives the program the library's read-only API key as a secret. It can't create, upload, change or delete a video, and it is not an account key.
+
+## Upload a video
+
+`ReadWriteLibrary` gives the program the library's API key. A video is created, then uploaded:
+
+```typescript
+// init
+const videos = yield* Bunny.Stream.ReadWriteLibrary(Videos);
+// runtime
+const created = yield* videos.createVideo({ title: "Launch trailer" });
+yield* videos.uploadVideo(created.guid, file);
+yield* videos.updateVideo(created.guid, { title: "Launch trailer (final)" });
+const video = yield* videos.getVideo(created.guid);
+// provide Bunny.Stream.ReadWriteLibraryHttp on the host
+```
+
+A video takes one upload: a second fails with `VideoAlreadyUploaded`. Send a stream with its length, because bunny.net refuses a chunked upload:
+
+```typescript
+// bunny.net refuses a chunked upload: a stream goes out with its length.
+const contentLength = Number(request.headers["content-length"]);
+yield* videos.uploadVideo(video.guid, request.stream, { contentLength });
+```
+
+## Get playback URLs
+
+```typescript
+const play = yield* videos.getVideoPlayData(videoId);
+const embed = yield* videos.getOEmbed(videoId, { maxWidth: 640 });
+return yield* HttpServerResponse.json({
+  playlist: play.videoPlaylistUrl,
+  thumbnail: play.thumbnailUrl,
+  html: embed.html,
+});
+```
+
+## Bind one operation
+
+A program that does one thing can bind just that:
+
+```typescript
+// init: this client can only delete videos
+const deleteVideo = yield* Bunny.Stream.DeleteVideo(Videos);
+// runtime
+yield* deleteVideo(videoId);
+// provide Bunny.Stream.DeleteVideoHttp on the host
+```
+
+`GetVideo` and `ListVideos` hold the read-only key. `CreateVideo`, `UploadVideo` and `DeleteVideo` hold the library's API key, because bunny.net has no narrower key that writes.
+
+## Where next
+
+- [Bindings from other clouds](/bunny/bindings): the same bindings on a Cloudflare Worker.
+- [VideoLibrary reference](/providers/bunny/stream/videolibrary): DRM, geo-blocking and every player setting.
+- The [`bunny-stream`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-stream) example.

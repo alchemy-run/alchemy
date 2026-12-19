@@ -1,0 +1,283 @@
+---
+title: "Part 5: Bindings from Another Cloud"
+description: Deploy a Cloudflare Worker in the same Stack and give it bunny.net bindings — it uploads to a storage zone and purges one pull zone, with credentials that work on nothing else.
+sidebar:
+  order: 5
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+In [Part 4](/bunny/tutorial/part-4) you put the site on your own domain. So far every program ran on bunny.net. Now a **Cloudflare Worker** publishes files to the `Files` zone and purges them from a pull zone: bunny.net bindings work on a host bunny.net does not run.
+
+## Install the Cloudflare provider
+
+<PackageManagers add="@alchemy.run/cloudflare@latest" />
+
+## Connect Cloudflare to your profile
+
+<PackageManagers run="alchemy profile edit --add Cloudflare" />
+
+See [Cloudflare setup](/cloudflare/setup) for the sign-in methods.
+
+## Add both providers to the Stack
+
+```diff lang="typescript"
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
++import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
+import Api from "./src/Api.ts";
+import Notes, { Db } from "./src/Notes.ts";
+
++const providers = () => Layer.mergeAll(Bunny.providers(), Cloudflare.providers());
++
+export default Alchemy.Stack(
+  "MyApp",
+-  { providers: Bunny.providers(), state: Alchemy.localState() },
++  { providers: providers(), state: Alchemy.localState() },
+```
+
+## Put a pull zone in front of `Files`
+
+The Worker publishes files for the public, so `Files` needs a CDN address. The pull zone takes the storage zone's id, so declare it in an Effect that yields `Files` first:
+
+```diff lang="typescript"
+// src/Files.ts
+import * as Bunny from "@alchemy.run/bunny";
++import * as Effect from "effect/Effect";
+
+export const Files = Bunny.Storage.StorageZone("Files", {});
++
++/** The CDN that serves the storage zone on `<name>.b-cdn.net`. */
++export const Cdn = Effect.gen(function* () {
++  const files = yield* Files;
++  return yield* Bunny.CDN.PullZone("Cdn", { storageZoneId: files.storageZoneId });
++});
+```
+
+## Write the Worker
+
+Create `src/Publisher.ts`. A Worker is declared the same way as an Edge Script:
+
+```typescript
+// src/Publisher.ts
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export default class Publisher extends Cloudflare.Worker<Publisher>()(
+  "Publisher",
+  { main: import.meta.url, compatibility: { flags: ["nodejs_compat"] } },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text("PUT /files/<name>");
+      }),
+    };
+  }),
+) {}
+```
+
+## Deploy it from the Stack
+
+```diff lang="typescript"
+// alchemy.run.ts
+import Api from "./src/Api.ts";
++import { Cdn } from "./src/Files.ts";
+import Notes, { Db } from "./src/Notes.ts";
++import Publisher from "./src/Publisher.ts";
+```
+
+```diff lang="typescript"
+// alchemy.run.ts
+    const db = yield* Db;
+    const notes = yield* Notes;
++    const filesCdn = yield* Cdn;
++    const publisher = yield* Publisher;
+```
+
+```diff lang="typescript"
+// alchemy.run.ts
+    return {
+      url: cdn.url,
++      filesUrl: filesCdn.url,
++      publisherUrl: publisher.url.as<string>(),
+      nameservers: zone.nameservers,
+```
+
+## Bind the storage zone for writing
+
+```diff lang="typescript"
+// src/Publisher.ts
++import * as Bunny from "@alchemy.run/bunny";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
++import { Files } from "./Files.ts";
+
+export default class Publisher extends Cloudflare.Worker<Publisher>()(
+  "Publisher",
+  { main: import.meta.url, compatibility: { flags: ["nodejs_compat"] } },
+  Effect.gen(function* () {
++    const zone = yield* Files;
++    const files = yield* Bunny.Storage.WriteZone(zone);
++
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text("PUT /files/<name>");
+      }),
+    };
+-  }),
++  }).pipe(Effect.provide(Bunny.Storage.WriteZoneHttp)),
+) {}
+```
+
+`Bunny.Storage.WriteZone(zone)` stores the zone's password on the Worker as a secret. The client it returns uploads and deletes. bunny.net has no write-only password, so the one the Worker holds could also read the zone.
+
+## Bind the pull zone for purging
+
+```diff lang="typescript"
+// src/Publisher.ts
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
++import * as Layer from "effect/Layer";
+-import { Files } from "./Files.ts";
++import { Cdn, Files } from "./Files.ts";
+```
+
+```diff lang="typescript"
+// src/Publisher.ts
+  Effect.gen(function* () {
+    const zone = yield* Files;
++    const cdn = yield* Cdn;
+    const files = yield* Bunny.Storage.WriteZone(zone);
++    const purgeUrl = yield* Bunny.CDN.PurgeUrl(cdn);
+
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text("PUT /files/<name>");
+      }),
+    };
+-  }).pipe(Effect.provide(Bunny.Storage.WriteZoneHttp)),
++  }).pipe(Effect.provide(Layer.mergeAll(Bunny.Storage.WriteZoneHttp, Bunny.CDN.PurgeUrlHttp))),
+) {}
+```
+
+`Bunny.CDN.PurgeUrl(cdn)` creates a scoped API key for the Worker with one permission, `PullZone.Purge`, on this one pull zone. A purge of a URL on any other zone fails with `Forbidden`.
+
+## Upload and purge on PUT
+
+```diff lang="typescript"
+// src/Publisher.ts
+import * as Effect from "effect/Effect";
++import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+```
+
+```diff lang="typescript"
+// src/Publisher.ts
+    const purgeUrl = yield* Bunny.CDN.PurgeUrl(cdn);
++    const cdnUrl = yield* cdn.url;
+
+    return {
+      fetch: Effect.gen(function* () {
+-        return HttpServerResponse.text("PUT /files/<name>");
++        const request = yield* HttpServerRequest;
++        const { pathname } = new URL(request.url, "http://worker");
++        if (request.method !== "PUT" || !pathname.startsWith("/files/") || pathname.endsWith("/")) {
++          return HttpServerResponse.text("PUT /files/<name>");
++        }
++        const path = pathname.slice("/files/".length);
++        const base = yield* cdnUrl;
++        const url = `${base}/${path}`;
++        const body = yield* request.text;
++
++        yield* files.uploadFile(path, body);
++        yield* purgeUrl({ url });
++        return yield* HttpServerResponse.json({ url }, { status: 201 });
+-      }),
++      }).pipe(Effect.orDie),
+    };
+```
+
+`cdn.url` is read in Construction and its value while the Worker runs. The purge takes the file's full URL, as visitors request it.
+
+## Deploy and publish a file
+
+<PackageManagers run="alchemy deploy" />
+
+```sh
+curl -X PUT "$PUBLISHER_URL/files/notes/hello.txt" -d "hello"
+# 201 {"url":"https://….b-cdn.net/notes/hello.txt"}
+curl "https://….b-cdn.net/notes/hello.txt"
+# hello
+```
+
+Publish a second version to the same path. The CDN serves it once the purge has gone through.
+
+## The whole Worker
+
+```typescript
+// src/Publisher.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
+import { Cdn, Files } from "./Files.ts";
+
+export default class Publisher extends Cloudflare.Worker<Publisher>()(
+  "Publisher",
+  { main: import.meta.url, compatibility: { flags: ["nodejs_compat"] } },
+  Effect.gen(function* () {
+    const zone = yield* Files;
+    const cdn = yield* Cdn;
+    const files = yield* Bunny.Storage.WriteZone(zone);
+    const purgeUrl = yield* Bunny.CDN.PurgeUrl(cdn);
+    const cdnUrl = yield* cdn.url;
+
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const { pathname } = new URL(request.url, "http://worker");
+        if (request.method !== "PUT" || !pathname.startsWith("/files/") || pathname.endsWith("/")) {
+          return HttpServerResponse.text("PUT /files/<name>");
+        }
+        const path = pathname.slice("/files/".length);
+        const base = yield* cdnUrl;
+        const url = `${base}/${path}`;
+        const body = yield* request.text;
+
+        yield* files.uploadFile(path, body);
+        yield* purgeUrl({ url });
+        return yield* HttpServerResponse.json({ url }, { status: 201 });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Layer.mergeAll(Bunny.Storage.WriteZoneHttp, Bunny.CDN.PurgeUrlHttp))),
+) {}
+```
+
+## Clean up
+
+<PackageManagers run="alchemy destroy" />
+
+This deletes everything the Stack created on both clouds, the database and the files in the storage zones included.
+
+## Recap
+
+Across five parts you built:
+
+- A site in a storage zone, served by a pull zone on your own domain
+- An Edge Script that stores files, and one that keeps notes in a database
+- A Cloudflare Worker that publishes to bunny.net with a zone password and a scoped key
+
+No program holds your account API key.
+
+## Where next
+
+- [Stages](/environments/stages): deploy `dev` and `prod` copies of this Stack.
+- [CI](/environments/ci): deploy from a pipeline with `BUNNYNET_API_KEY`.
+- [Testing a Stack](/testing/testing-a-stack): deploy it in a test and call its URLs.
+- [Websites](/bunny/frontend/websites): deploy a Vite, Astro or other framework site in one declaration.

@@ -1,0 +1,166 @@
+---
+title: What is bunny.net?
+description: The concepts behind bunny.net — the account and its API key, storage zones, pull zones, edge rules, Edge Scripts, Magic Containers, Bunny Database, DNS, Shield and Stream — and how @alchemy.run/bunny models each of them.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+bunny.net is a content delivery network with the pieces an app needs built around it. A **pull zone** is the centre: a hostname on bunny.net's edge servers that caches and serves an origin. Everything else is either an origin for a pull zone (a storage zone, an Edge Script, a container), sits in front of one (DNS, Shield), or stores data beside it (a database, a video library).
+
+Take one small app: a page and its images in a storage zone, a pull zone that serves them, an Edge Script that answers API requests, and a database for its rows. Your API key reaches one account. Inside it, the pull zone serves the storage zone's files, the script queries the database, and a DNS record points your domain at the pull zone.
+
+<Tree
+  nodes={[
+    {
+      id: "account", label: "acme", type: "account", colGap: 4.5,
+      areas: ["zone api db", "zone cdn files"],
+      phoneAreas: ["zone", "cdn", "files", "api", "db"],
+    },
+    { id: "zone", label: "example.com", type: "DNS zone", parent: "account", dashed: true, icon: "globe" },
+    { id: "record", label: "www", type: "PullZone record", parent: "zone", icon: "link" },
+    { id: "cdn", label: "Cdn", type: "pull zone", parent: "account", tone: "accent", icon: "radio-tower" },
+    { id: "files", label: "Files", type: "storage zone · DE", parent: "account", icon: "hard-drive" },
+    { id: "api", label: "Api", type: "Edge Script", parent: "account", icon: "square-function" },
+    { id: "db", label: "Db", type: "database · DE", parent: "account", icon: "database" },
+  ]}
+  links={[
+    { from: "record", to: "cdn", label: "points at" },
+    { from: "cdn", to: "files", label: "serves" },
+    { from: "api", to: "db", label: "connects" },
+  ]}
+  caption="An API key reaches one account. Nothing sits between the account and its resources: there are no projects or regions to pick first. A storage zone and a database each name the region that holds their data."
+/>
+
+## The account and its API key
+
+An **account** holds everything: zones, scripts, containers, databases, and the bill. There are no projects or folders inside it, and no roles. Access is a key sent with each request.
+
+The **account API key** can do anything in the account. Alchemy deploys with it. A **scoped API key** is limited to the permissions and resources you list, a storage zone has its own **password**, and a video library and a database have keys and tokens of their own.
+
+```typescript
+const key = yield* Bunny.Account.ApiKey("AssetsAdmin", {
+  permissions: ["StorageZone.Read", "StorageZone.Update"],
+  resources: { storagezone: [assets.storageZoneId] },
+});
+```
+
+See [Accounts & API keys](/bunny/accounts-and-keys).
+
+## Names, not tags
+
+bunny.net has no tags or labels on most resources, so a resource's **name** is the only mark Alchemy can leave on it. Leave `name` out and Alchemy generates one from the Stack, the resource's id and the stage, and knows the resource as its own by that name.
+
+A resource that already exists under a `name` you chose, with nothing in Alchemy's state, is treated as someone else's. Deploy with `--adopt` to take it over.
+
+## Regions
+
+A pull zone has no home region: it serves from bunny.net's edge servers. A **storage zone**, a **database** and a **Magic Containers application** each keep their data or their instances in regions you name with a short code, like `DE`, `NY` or `SG`.
+
+## Storage zones: files
+
+A **storage zone** is a bucket of files in one main region, optionally replicated to others. Its HTTP API takes the zone's password, not the account key.
+
+```typescript
+const assets = yield* Bunny.Storage.StorageZone("Assets", {});
+```
+
+See [Storage zones](/bunny/storage/storage-zones).
+
+## Pull zones: the CDN
+
+A **pull zone** is a CDN endpoint on `<name>.b-cdn.net`. On a request it has no copy of, an edge server fetches the file from the **origin**, an origin URL or a storage zone, and keeps it for the visitors that follow.
+
+```typescript
+const cdn = yield* Bunny.CDN.PullZone("AssetsCdn", {
+  storageZoneId: assets.storageZoneId,
+});
+```
+
+An **edge rule** changes what the zone does with requests that match its triggers: redirect, block, set a header, override the cache time. A **purge** removes cached files before they expire.
+
+See [Pull zones](/bunny/storage/pull-zones), [Edge rules](/bunny/storage/edge-rules) and [Purging the cache](/bunny/storage/purge).
+
+## Edge Scripts: code at the edge
+
+An **Edge Script** is JavaScript or TypeScript that runs on bunny.net's edge, on a Deno-based runtime. A **standalone** script answers requests itself from a `*.bunny.run` hostname. A **middleware** script changes requests and responses on their way through a pull zone.
+
+```typescript
+const api = yield* Bunny.Scripting.EdgeScript("Api", { main: "./src/api.ts" });
+```
+
+See [Edge Scripts](/bunny/compute/edge-scripts).
+
+## Magic Containers: images in regions
+
+A **Magic Containers application** runs one or more containers together in the regions you choose, scales them with CPU usage, and is reached through a CDN endpoint or an Anycast IP address.
+
+```typescript
+const api = yield* Bunny.Containers.Application("Api", {
+  image: "traefik/whoami:v1.10",
+  endpoints: { web: { port: 80 } },
+});
+```
+
+See [Magic Containers](/bunny/compute/magic-containers) and [Choosing a runtime](/bunny/compute/choosing-a-runtime).
+
+## Bunny Database
+
+A **Bunny Database** is a managed SQLite-compatible database that speaks libSQL, with one or more primary regions and optional read replicas. A program reaches it with a libSQL client and a **database token**.
+
+```typescript
+const db = yield* Bunny.Database.Database("Db", { migrations: "./migrations" });
+```
+
+See [Database](/bunny/data/database).
+
+## DNS
+
+A **DNS zone** is the authoritative DNS for one domain. Besides the usual record types, a zone has `PullZone` and `Script` records, which point a name at a pull zone or an Edge Script.
+
+```typescript
+const zone = yield* Bunny.DNS.Zone("Zone", { domain: "example.com" });
+```
+
+A pull zone serves your own domain once you add a **hostname** to it, with a free certificate from bunny.net or one you bring.
+
+See [DNS](/bunny/networking/dns) and [Custom domains & certificates](/bunny/networking/custom-domains).
+
+## Shield
+
+A **Shield zone** is the security layer in front of one pull zone: a web application firewall, DDoS mitigation, bot detection, rate limits and access lists.
+
+```typescript
+const shield = yield* Bunny.Shield.Zone("Shield", {
+  pullZoneId: cdn.pullZoneId,
+});
+```
+
+See [Shield](/bunny/security/shield).
+
+## Stream
+
+A **video library** is the container videos are uploaded to, with its encoding, player and security settings. bunny.net encodes each upload and serves it through a pull zone it creates for the library.
+
+```typescript
+const videos = yield* Bunny.Stream.VideoLibrary("Videos", {});
+```
+
+See [Stream](/bunny/media/stream).
+
+## Logs and statistics
+
+A pull zone keeps access logs, an Edge Script keeps what it wrote with `console.log`, and each product reports statistics as charts keyed by time. Read them from a running program through bindings, or have a pull zone or an application forward its logs to a syslog server.
+
+See [Logs](/bunny/observability/logs) and [Statistics](/bunny/observability/statistics).
+
+## State: where Alchemy keeps its record
+
+bunny.net has no storage for Alchemy's own record of what each Stack created. Keep it on disk with `Alchemy.localState()`, or share it with your team and CI through `Cloudflare.state()` or `AWS.state()`.
+
+## How @alchemy.run/bunny models these concepts
+
+Each of these concepts is something your Stack declares.
+
+Your API key picks the account, and `Bunny.providers()` deploys into it. Zones, rules, hostnames, records, libraries and databases are Resources. An Edge Script and a Magic Containers application are your programs, declared with the code they run. A **binding** gives a program access to one resource while it runs: `Bunny.Storage.ReadZone(assets)` gives it the zone's read-only password, and `Bunny.CDN.PurgeUrl(cdn)` a scoped API key that can purge that one pull zone. Bindings work on a Cloudflare Worker too, not only on bunny.net's own compute.
+
+Next, build one: the [tutorial](/bunny/tutorial/part-1) puts these ideas to work, one step at a time.

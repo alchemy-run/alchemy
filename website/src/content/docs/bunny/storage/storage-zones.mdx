@@ -1,0 +1,178 @@
+---
+title: Storage zones
+description: Store files on bunny.net with Bunny.Storage.StorageZone — regions and replication, serving a zone through a pull zone, uploading a directory on deploy, and reading and writing files from a running program.
+---
+
+import Records from "../../../../components/diagrams/Records.astro";
+
+A **storage zone** is a bucket of files in one main region, optionally replicated to others. Files live at paths inside the zone, in directories that are created as you upload.
+
+A zone has no public address. Its HTTP API takes the zone's own **password**, or a **read-only password** that can list and download but not change anything. To serve the files to visitors, put a [pull zone](/bunny/storage/pull-zones) in front.
+
+<Records
+  title="Assets · storage zone"
+  columns={["path", "what it is"]}
+  rows={[
+    ["images/hero.jpg", "file"],
+    ["images/logo.png", "file"],
+    ["index.html", "file"],
+    ["notes/hello.txt", "file"],
+  ]}
+  query={{ label: "listFiles('images/')", rows: [0, 1], prefix: "images/" }}
+  caption="A listing returns what is directly inside one directory. A download names one file by its whole path."
+/>
+
+## Create a storage zone
+
+```typescript
+const assets = yield* Bunny.Storage.StorageZone("Assets", {});
+```
+
+The zone gets a generated name and lives in the default region, `DE`.
+
+## Choose a region and a tier
+
+```typescript
+const assets = yield* Bunny.Storage.StorageZone("Assets", {
+  region: "NY",
+  replicationRegions: ["DE", "SG"],
+  tier: "edge",
+});
+```
+
+`tier: "edge"` stores the files on SSD, `"standard"` on HDD. Changing `region`, `tier` or `name` replaces the zone, and its files are deleted with it.
+
+You can add a replication region to a zone later. bunny.net can't remove one, so dropping a region from the list fails the deploy.
+
+## Serve the zone through the CDN
+
+```typescript
+const assets = yield* Bunny.Storage.StorageZone("Assets", {});
+const cdn = yield* Bunny.CDN.PullZone("AssetsCdn", {
+  storageZoneId: assets.storageZoneId,
+});
+```
+
+A storage zone behind a pull zone serves `about/index.html` at `/about` and `/about/`.
+
+## Serve a single-page app
+
+Answer every unknown path with the app's `index.html` and a 200:
+
+```typescript
+const site = yield* Bunny.Storage.StorageZone("Site", {
+  custom404FilePath: "/index.html",
+  rewrite404To200: true,
+});
+```
+
+Leave `rewrite404To200` out and the same file is served with a 404 status, which suits a `404.html`. [Websites](/bunny/frontend/websites) set this up for you.
+
+## Upload a directory on deploy
+
+`Bunny.Website.AssetDeployment` syncs a local directory into a zone:
+
+```typescript
+const zone = yield* Bunny.Storage.StorageZone("Files", {});
+const cdn = yield* Bunny.CDN.PullZone("Cdn", {
+  storageZoneId: zone.storageZoneId,
+});
+const files = yield* Bunny.Website.AssetDeployment("Assets", {
+  storageZone: zone,
+  sourcePath: "./dist",
+  pullZone: cdn,
+});
+```
+
+A deploy uploads the files whose SHA-256 differs from the one bunny.net stores, deletes the ones the directory no longer has, and purges what changed from the pull zone. The deployment owns every file in the zone, so don't point it at a zone your programs write to.
+
+## Read files from a program
+
+Bind the zone with `ReadZone` and provide `ReadZoneHttp`:
+
+```typescript
+// src/api.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Assets = Bunny.Storage.StorageZone("Assets", {});
+
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    // init: binds the zone's read-only password to the script
+    const zone = yield* Assets;
+    const assets = yield* Bunny.Storage.ReadZone(zone);
+    return {
+      // runtime
+      fetch: Effect.gen(function* () {
+        const file = yield* assets.downloadFile("images/logo.png").pipe(
+          Effect.catchTag("ObjectNotFound", () => Effect.succeed(undefined)),
+        );
+        if (file === undefined) return HttpServerResponse.empty({ status: 404 });
+        return HttpServerResponse.stream(file.body, { contentType: "image/png" });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Bunny.Storage.ReadZoneHttp)),
+) {}
+```
+
+The script gets the zone's read-only password as a secret. It can list and download the files of this one zone, and nothing else.
+
+List a directory:
+
+```typescript
+const files = yield* assets.listFiles("images/");
+```
+
+## Write files from a program
+
+`ReadWriteZone` adds `uploadFile` and `deleteFile`:
+
+```typescript
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const zone = yield* Assets;
+    const assets = yield* Bunny.Storage.ReadWriteZone(zone);
+    return {
+      fetch: Effect.gen(function* () {
+        yield* assets.uploadFile("notes/hello.txt", "hello");
+        const files = yield* assets.listFiles("notes/");
+        yield* assets.deleteFile("notes/hello.txt");
+        return yield* HttpServerResponse.json(files.map((file) => file.ObjectName));
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Bunny.Storage.ReadWriteZoneHttp)),
+) {}
+```
+
+The script gets the zone's password as a secret. `WriteZone` returns a client that only uploads and deletes, with the same password: bunny.net has no write-only credential.
+
+An upload replaces the file at the path and creates missing directories. A `deleteFile` of a path ending in `/` deletes the directory with everything in it.
+
+## Have bunny.net verify an upload
+
+```typescript
+// The body's SHA-256 in upper-case hex. A different body is refused.
+yield* uploads.uploadFile("notes/hello.txt", "Hello, World!", { checksum }).pipe(
+  Effect.catchTag("ChecksumMismatch", () => Effect.fail("corrupted in transit")),
+);
+```
+
+## Use a zone Alchemy doesn't manage
+
+```typescript
+const uploads = Bunny.Storage.StorageZone.lookup({ name: "uploads" });
+```
+
+`lookup` reads a zone created elsewhere. It is never created, updated or deleted by your Stack.
+
+## Where next
+
+- [Pull zones](/bunny/storage/pull-zones): the CDN in front of a zone.
+- [Bindings from other clouds](/bunny/bindings): the same bindings on a Cloudflare Worker.
+- [StorageZone reference](/providers/bunny/storage/storagezone): every prop.

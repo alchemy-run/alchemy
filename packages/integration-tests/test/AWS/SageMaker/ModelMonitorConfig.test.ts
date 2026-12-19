@@ -8,7 +8,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as bedrock from "@distilled.cloud/aws/bedrock";
 import * as sagemaker from "@distilled.cloud/aws/sagemaker";
-import * as preview from "@distilled.cloud/aws/unstable/sagemaker";
+import * as preview from "@distilled.cloud/aws/sagemaker";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

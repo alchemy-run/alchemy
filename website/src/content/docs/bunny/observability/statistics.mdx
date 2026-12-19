@@ -1,0 +1,151 @@
+---
+title: Statistics
+description: Read bunny.net statistics from a running program — a pull zone's traffic and cache hit rate, an Edge Script's requests and CPU time, a database's usage, a DNS zone's queries and a video's views.
+---
+
+Every product reports **statistics**: totals for a date range, and charts keyed by time. A program reads them through a binding, with a scoped API key that has one statistics permission on the one resource it bound.
+
+The pull zone and Edge Script calls take a date range, the last 30 days when you leave it out, and `hourly` for hourly points instead of daily ones.
+
+## Read a pull zone's traffic
+
+Bind the zone with `Bunny.CDN.GetStatistics` and provide `GetStatisticsHttp`:
+
+```typescript
+// src/Dashboard.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Site = Bunny.CDN.PullZone("Site", { originUrl: "https://example.com" });
+
+export default class Dashboard extends Cloudflare.Worker<Dashboard>()(
+  "Dashboard",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const site = yield* Site;
+    const getStatistics = yield* Bunny.CDN.GetStatistics(site);
+    return {
+      fetch: Effect.gen(function* () {
+        const stats = yield* getStatistics();
+        return yield* HttpServerResponse.json({
+          bandwidth: stats.TotalBandwidthUsed,
+          requests: stats.TotalRequestsServed,
+          cacheHitRate: stats.CacheHitRate,
+        });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Bunny.CDN.GetStatisticsHttp)),
+) {}
+```
+
+The host's scoped API key gets `PullZone.Statistics` on this zone only.
+
+## Ask for one day, by the hour
+
+```typescript
+const day = yield* getStatistics({
+  dateFrom: "2026-12-18",
+  dateTo: "2026-12-19",
+  hourly: true,
+  loadErrors: true,
+});
+// day.Error5xxChart: { "2026-12-18T00:00:00Z": 0, ... }
+```
+
+## Read what a zone feature did
+
+Three more bindings read one feature of a pull zone each, with the same permission and the same request:
+
+- `Bunny.CDN.GetOptimizerStatistics`: requests optimized and traffic saved. A zone with the optimizer off answers zeros.
+- `Bunny.CDN.GetOriginShieldQueueStatistics`: requests the origin shield sent at once and queued.
+- `Bunny.CDN.GetSafeHopStatistics`: origin requests bunny.net retried, and the ones a retry saved.
+
+```typescript
+// init
+const getSafeHopStatistics = yield* Bunny.CDN.GetSafeHopStatistics(site);
+// runtime
+const stats = yield* getSafeHopStatistics();
+// stats.TotalRequestsRetried, stats.TotalRequestsSaved
+// provide Bunny.CDN.GetSafeHopStatisticsHttp on the host
+```
+
+## Read an Edge Script's statistics
+
+```typescript
+// src/Dashboard.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Api = Bunny.Scripting.EdgeScript("Api", { main: "./src/api.ts" });
+
+export default class Dashboard extends Bunny.Scripting.EdgeScript<Dashboard>()(
+  "Dashboard",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    const getStatistics = yield* Bunny.Scripting.GetStatistics(api);
+    return {
+      fetch: Effect.gen(function* () {
+        const stats = yield* getStatistics();
+        return yield* HttpServerResponse.json({
+          requests: stats.TotalRequestsServed,
+          cpu: stats.TotalCpuUsed,
+          cost: stats.TotalMonthlyCost,
+        });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Bunny.Scripting.GetStatisticsHttp)),
+) {}
+```
+
+The host's key gets `EdgeScript.Statistics` on the bound script only. Bind another script, not the host itself.
+
+## Read a database's usage
+
+`Bunny.Database.GetUsage` returns rows read, rows written and average latency over a range:
+
+```typescript
+// init
+const getUsage = yield* Bunny.Database.GetUsage(db);
+// runtime
+const usage = yield* getUsage({
+  from: "2026-12-01T00:00:00Z",
+  to: "2026-12-31T00:00:00Z",
+});
+// usage.RowsRead, usage.RowsWritten
+// provide Bunny.Database.GetUsageHttp on the host
+```
+
+`Bunny.Database.GetStatistics` returns hourly charts of the same range: rows, queries, storage and latency by percentile. Both grant `Database.Statistics` on this database only. The key can't read the database's settings or create a token for it.
+
+## Read a DNS zone's queries
+
+`Bunny.DNS.ReadZone` includes the zone's query statistics:
+
+```typescript
+const statistics = yield* dns.getStatistics({
+  dateFrom: "2026-12-01",
+  dateTo: "2026-12-19",
+});
+yield* Effect.log(`${statistics.totalQueriesServed} queries served`);
+```
+
+## Read a video's views
+
+`Bunny.Stream.ReadLibrary` includes a video's statistics:
+
+```typescript
+const statistics = yield* videos.getVideoStatistics({ videoGuid: videoId });
+const views = Object.values(statistics.viewsChart ?? {}).reduce<number>(
+  (total, count) => total + (count ?? 0),
+  0,
+);
+```
+
+## Where next
+
+- [Logs](/bunny/observability/logs): single requests instead of totals.
+- [Bindings from other clouds](/bunny/bindings): every binding and what it grants.

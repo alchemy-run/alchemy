@@ -1,0 +1,136 @@
+---
+title: Load balancing
+description: Spread a pull zone's origin requests over several origins with Bunny.LoadBalancing — origin groups, failover by priority, weighted and geographic routing, sticky sessions and health checks.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+A **CDN Load Balancer** stands between a pull zone and several origins. It holds **origin groups**, and each group holds **origins**: servers, storage zones, Edge Scripts or Magic Containers endpoints. A pull zone sends its cache misses to the load balancer, which picks an origin.
+
+Groups are tried in **priority** order, lowest first. A group with a higher number serves only when every origin ahead of it is down. Groups of equal priority, and the origins inside a group, share traffic by the balancing method you pick.
+
+<Tree
+  nodes={[
+    { id: "lb", label: "Api", type: "load balancer" },
+    { id: "primary", label: "Primary", type: "group · priority 1", parent: "lb" },
+    { id: "fra", label: "Frankfurt", type: "origin · https", parent: "primary", tone: "accent" },
+    { id: "nyc", label: "NewYork", type: "origin · https", parent: "primary", tone: "accent" },
+    { id: "backup", label: "Backup", type: "group · priority 2", parent: "lb", dashed: true },
+    { id: "static", label: "Static", type: "origin · storage zone", parent: "backup", tone: "muted" },
+  ]}
+  caption="Frankfurt and NewYork share the traffic. Static serves only when both are down."
+/>
+
+A load balancer costs $9.50 a month from the moment it exists, with 50 million origin requests included. It holds up to 10 groups and 50 origins.
+
+## Create a load balancer with two origins
+
+```typescript
+const lb = yield* Bunny.LoadBalancing.LoadBalancer("Api", {});
+const group = yield* Bunny.LoadBalancing.OriginGroup("Primary", {
+  loadBalancerId: lb.loadBalancerId,
+});
+const frankfurt = yield* Bunny.LoadBalancing.Origin("Frankfurt", {
+  loadBalancerId: lb.loadBalancerId,
+  originGroupId: group.originGroupId,
+  url: "https://fra.api.example.com",
+});
+const newYork = yield* Bunny.LoadBalancing.Origin("NewYork", {
+  loadBalancerId: lb.loadBalancerId,
+  originGroupId: group.originGroupId,
+  url: "https://nyc.api.example.com",
+});
+```
+
+The two origins take turns: a group balances `round-robin` by default.
+
+## Fail over to a backup group
+
+```typescript
+const primary = yield* Bunny.LoadBalancing.OriginGroup("Primary", {
+  loadBalancerId: lb.loadBalancerId,
+  priority: 1,
+  healthCheckPath: "/health",
+});
+const backup = yield* Bunny.LoadBalancing.OriginGroup("Backup", {
+  loadBalancerId: lb.loadBalancerId,
+  priority: 2,
+});
+```
+
+Setting `healthCheckPath` turns active health checks on: bunny.net requests that path on each origin of the group.
+
+## Serve the backup from a storage zone
+
+An origin is a `url`, a `storageZoneId`, an `edgeScriptId` or a `magicContainers` endpoint. Set exactly one:
+
+```typescript
+const files = yield* Bunny.Storage.StorageZone("Fallback", {});
+const origin = yield* Bunny.LoadBalancing.Origin("Static", {
+  loadBalancerId: lb.loadBalancerId,
+  originGroupId: backup.originGroupId,
+  storageZoneId: files.storageZoneId,
+});
+```
+
+## Send a share of traffic to a canary
+
+```typescript
+const group = yield* Bunny.LoadBalancing.OriginGroup("Primary", {
+  loadBalancerId: lb.loadBalancerId,
+  originBalancing: "weighted-random",
+});
+const stable = yield* Bunny.LoadBalancing.Origin("Stable", {
+  loadBalancerId: lb.loadBalancerId,
+  originGroupId: group.originGroupId,
+  url: "https://stable.api.example.com",
+  weight: 90,
+});
+const canary = yield* Bunny.LoadBalancing.Origin("Canary", {
+  loadBalancerId: lb.loadBalancerId,
+  originGroupId: group.originGroupId,
+  url: "https://canary.api.example.com",
+  weight: 10,
+});
+```
+
+## Route to the nearest group
+
+```typescript
+const lb = yield* Bunny.LoadBalancing.LoadBalancer("Api", {
+  originGroupBalancing: "geolocation",
+});
+const europe = yield* Bunny.LoadBalancing.OriginGroup("Europe", {
+  loadBalancerId: lb.loadBalancerId,
+  latitude: 50.11,
+  longitude: 8.68,
+  originBalancing: "least-connections",
+});
+const america = yield* Bunny.LoadBalancing.OriginGroup("America", {
+  loadBalancerId: lb.loadBalancerId,
+  latitude: 40.71,
+  longitude: -74.01,
+});
+```
+
+## Keep a visitor on one origin
+
+```typescript
+const lb = yield* Bunny.LoadBalancing.LoadBalancer("Api", {
+  stickySession: "cookie",
+  originGroupBalancing: "geolocation",
+});
+```
+
+## Connect a pull zone
+
+`Bunny.CDN.PullZone` takes an origin URL or a storage zone. It has no prop for a load balancer origin, so a Stack can't connect the two yet: set the pull zone's origin to the load balancer outside Alchemy.
+
+## What a change costs
+
+Settings change in place. Changing a group's or an origin's `name` or parent replaces it, and deleting a load balancer deletes its groups and origins.
+
+## Where next
+
+- [Pull zones](/bunny/storage/pull-zones): the CDN in front of the load balancer.
+- [LoadBalancer reference](/providers/bunny/loadbalancing/loadbalancer), [OriginGroup reference](/providers/bunny/loadbalancing/origingroup) and [Origin reference](/providers/bunny/loadbalancing/origin).

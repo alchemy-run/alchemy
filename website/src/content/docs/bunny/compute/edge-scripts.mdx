@@ -1,0 +1,345 @@
+---
+title: Edge Scripts
+description: Run JavaScript and TypeScript on bunny.net's edge with Bunny.Scripting.EdgeScript — async and Effect forms, variables and secrets, storage bindings, middleware on a pull zone, and the runtime's limits.
+---
+
+import Sequence from "../../../../components/diagrams/Sequence.astro";
+
+An **Edge Script** is JavaScript or TypeScript that runs on bunny.net's edge, on a Deno-based runtime. It comes in two types. A **standalone** script answers requests itself, from a `*.bunny.run` hostname on a pull zone bunny.net creates for it. A **middleware** script has no address of its own: it changes requests and responses on their way through a pull zone you attach it to.
+
+A script is one bundled file plus its environment. Deploying it uploads the code, sets its variables and secrets, and publishes a **release**. A script's first deploy returns once its hostname answers with the script, so the first request you send reaches your handler. A later release takes about two more seconds to replace the previous one at the edge.
+
+You write a script in one of two forms. An **async** script is an ordinary handler file. An **Effect** script is a class whose file is both the declaration and the program.
+
+## Write an async script
+
+Declare the script in your Stack with `main` pointing at a handler file:
+
+```typescript
+// alchemy.run.ts
+export const Api = Bunny.Scripting.EdgeScript("Api", {
+  main: "./src/api.ts",
+  env: { GREETING: "hello" },
+});
+
+export type ApiEnv = Bunny.Scripting.InferEnv<typeof Api>;
+```
+
+The handler is the file's default export. Its `fetch` gets the request and the script's environment:
+
+```typescript
+// src/api.ts
+import type { ApiEnv } from "../alchemy.run.ts";
+
+export default {
+  async fetch(request: Request, env: ApiEnv) {
+    return new Response(`${env.GREETING} from ${new URL(request.url).pathname}`);
+  },
+};
+```
+
+`Bunny.Scripting.InferEnv` types `env` from the declaration, so a key you remove from `env` stops compiling in the handler.
+
+## Write an Effect script
+
+Declare the script as a class with `main: import.meta.url`:
+
+```typescript
+// src/api.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text("hello");
+      }),
+    };
+  }),
+) {}
+```
+
+The Effect passed last is **Construction**. It runs at deploy, to record what the script needs, and once per isolate at the edge. The `fetch` it returns handles each request.
+
+Yield the class in your Stack to deploy it:
+
+```typescript
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import Api from "./src/api.ts";
+
+export default Alchemy.Stack(
+  "App",
+  { providers: Bunny.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url };
+  }),
+);
+```
+
+`api.url` is the script's `https://<name>.bunny.run` address.
+
+## Set variables and secrets
+
+A plain `env` value is stored as an edge script **variable**, readable in the dashboard. A `Redacted` value is stored as an edge script **secret**, which bunny.net never shows again:
+
+```typescript
+const assets = yield* Bunny.Storage.StorageZone("Assets", {});
+
+const api = yield* Bunny.Scripting.EdgeScript("Api", {
+  main: "./src/api.ts",
+  env: {
+    GREETING: "hello",
+    MAX_ITEMS: 3,
+    API_KEY: Config.Redacted("API_KEY"),
+    STORAGE_ZONE: assets.name,
+    STORAGE_PASSWORD: assets.password,
+  },
+});
+```
+
+An async handler reads both from its `env` argument, `process.env` or `Deno.env.get`. Changing `env` updates the script in place and keeps its hostname.
+
+`Config.Redacted("API_KEY")` reads the value on the machine that deploys. For where it comes from, see [Secrets](/environments/secrets). `.env` is only the default: [Secret providers](/environments/secret-providers) read from Doppler, Infisical and others, per stage.
+
+## Read configuration in an Effect script
+
+An Effect script reads its own `env` with `Config`, inside `fetch`:
+
+```typescript
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  {
+    main: import.meta.url,
+    env: { GREETING: "hello", API_KEY: Config.Redacted("API_KEY") },
+  },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.gen(function* () {
+        const greeting = yield* Config.String("GREETING");
+        const apiKey = yield* Config.Redacted("API_KEY");
+        const authorized = Redacted.value(apiKey).length > 0;
+        return HttpServerResponse.text(authorized ? greeting : "no key");
+      }).pipe(Effect.orDie),
+    };
+  }),
+) {}
+```
+
+A `Config` read in Construction needs no `env` entry. The value is read on the deploying machine, stored as an edge script secret, and read back from it at the edge:
+
+```typescript
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    // init: read from the deploying machine's environment at deploy,
+    // stored as an edge script secret, and read from it at the edge
+    const mode = yield* Config.String("APP_MODE");
+    return {
+      // runtime
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text(mode);
+      }),
+    };
+  }),
+) {}
+```
+
+## Bind a storage zone
+
+An Effect script reads and writes an Edge Storage zone through a binding. Bind the zone in Construction and provide the binding's `*Http` layer:
+
+```typescript
+// src/api.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Assets = Bunny.Storage.StorageZone("Assets", {});
+
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    // init: binds the zone's read-only password to the script
+    const zone = yield* Assets;
+    const assets = yield* Bunny.Storage.ReadZone(zone);
+    return {
+      // runtime
+      fetch: Effect.gen(function* () {
+        const file = yield* assets.downloadFile("images/logo.png").pipe(
+          Effect.catchTag("ObjectNotFound", () => Effect.succeed(undefined)),
+        );
+        if (file === undefined) return HttpServerResponse.empty({ status: 404 });
+        return HttpServerResponse.stream(file.body, { contentType: "image/png" });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Bunny.Storage.ReadZoneHttp)),
+) {}
+```
+
+`ReadZone` stores the zone's name, region and read-only password on the script, the password as a secret. The script can read that one zone and nothing else. See [Storage zones](/bunny/storage/storage-zones) for the write bindings and [Bindings from other clouds](/bunny/bindings) for the rest.
+
+## Run a script as middleware
+
+A middleware script exports the hooks it implements, as an async script:
+
+```typescript
+// src/headers.ts
+export default {
+  async onOriginResponse({ response }: { request: Request; response: Response }) {
+    response.headers.set("x-served-by", "alchemy");
+    return response;
+  },
+};
+```
+
+Attach it to a pull zone with `middlewareScriptId`:
+
+```typescript
+const headers = yield* Bunny.Scripting.EdgeScript("Headers", {
+  scriptType: "middleware",
+  main: "./src/headers.ts",
+});
+
+const site = yield* Bunny.CDN.PullZone("Site", {
+  originUrl: "https://example.com",
+  middlewareScriptId: headers.scriptId,
+});
+```
+
+<Sequence
+  actors={[
+    { id: "visitor", label: "visitor" },
+    { id: "zone", label: "Site", type: "pull zone" },
+    { id: "script", label: "Headers", type: "middleware", tone: "accent" },
+    { id: "origin", label: "example.com", type: "origin" },
+  ]}
+  steps={[
+    { from: "visitor", to: "zone", label: "GET /pricing" },
+    { note: "not in the cache", over: "zone" },
+    { from: "zone", to: "script", label: "onOriginRequest" },
+    { from: "zone", to: "origin", label: "GET /pricing" },
+    { from: "origin", to: "zone", label: "200", dashed: true },
+    { from: "zone", to: "script", label: "onOriginResponse" },
+    { from: "script", to: "zone", label: "200 + header", dashed: true },
+    { note: "cached", over: "zone" },
+    { from: "zone", to: "visitor", label: "200", dashed: true },
+  ]}
+  caption="The hooks run between the pull zone and its origin. onOriginResponse sees the origin's answer before the edge caches it, so a cached copy already carries the header. An onOriginRequest that returns a response skips the origin."
+/>
+
+The Effect form serves `fetch` only: write a middleware in the async form.
+
+## Use the bunny.net SDK
+
+A script is one ESM file. Alchemy bundles `main` and everything it imports into it, except what the runtime resolves itself: `node:*`, `bunny.net:*`, `@bunny.net/edgescript-sdk`, and URL, `npm:` and `jsr:` specifiers stay imports. A package with several builds resolves to its web one, so `@libsql/client` talks HTTP instead of loading a native library.
+
+A file that registers its own handler needs no default export:
+
+```typescript
+// src/api.ts: a file that registers itself needs no default export
+import * as BunnySDK from "@bunny.net/edgescript-sdk";
+import process from "node:process";
+
+BunnySDK.net.http.serve(
+  async (request: Request) => new Response(`${process.env.GREETING} ${request.method}`),
+);
+```
+
+## Clean up after a request
+
+A finalizer added in `fetch` runs once the response has been handed to bunny.net:
+
+```typescript
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.gen(function* () {
+        // runs once the response has been written
+        yield* Effect.addFinalizer(() => Effect.log("request done"));
+        return HttpServerResponse.text("hello");
+      }),
+    };
+  }),
+) {}
+```
+
+Keep it short: bunny.net documents no way to keep a script running past its response. A finalizer added during Construction never runs, because a script has no shutdown hook.
+
+## Choose the name and the hostname
+
+Leave `name` out and Alchemy generates one. Set it to choose your own. Renaming later keeps the script and its hostname:
+
+```typescript
+// Renaming later keeps the script and its hostname.
+const api = yield* Bunny.Scripting.EdgeScript("Api", {
+  name: "storefront-api",
+  main: "./src/api.ts",
+});
+```
+
+A standalone script that is only an origin for something else doesn't need a `*.bunny.run` hostname:
+
+```typescript
+// bunny.net creates no pull zone: `url` and `pullZoneId` are undefined.
+const api = yield* Bunny.Scripting.EdgeScript("Api", {
+  main: "./src/api.ts",
+  linkedPullZone: false,
+});
+```
+
+Changing `scriptType` or `linkedPullZone` replaces the script, and a replaced standalone script gets a new hostname.
+
+## Work with a script Alchemy doesn't manage
+
+`EdgeScript.lookup` references a script created in the dashboard, by name or id, without managing it. Set a variable or a secret on it with their own resources:
+
+```typescript
+const legacy = Bunny.Scripting.EdgeScript.lookup({ name: "legacy-api" });
+
+yield* Bunny.Scripting.Variable("LegacyGreeting", {
+  scriptId: legacy.scriptId,
+  name: "GREETING",
+  value: "hello",
+});
+```
+
+Alchemy doesn't publish a release of a script it doesn't manage, so the change reaches the running script within about a minute.
+
+To manage the script itself, declare it under its name and adopt it, with `adopt` from `alchemy/AdoptPolicy`:
+
+```typescript
+const api = yield* Bunny.Scripting.EdgeScript("Api", {
+  name: "legacy-api",
+  main: "./src/api.ts",
+}).pipe(adopt(true));
+```
+
+## Limits
+
+A script holds at most 10 MB of code and 128 variables of 2 KB each. It runs 30 seconds of CPU per request in 128 MB and must start within 500 ms. A bundle over 10 MB fails the deploy with `ScriptTooLarge`.
+
+An Effect script's bundle carries the Effect runtime, about 0.9 MB for a script with no bindings. Each value it reads with `Config` in Construction, and each value a binding stores, takes one variable or secret.
+
+The runtime refuses fifteen of Node's built-ins, among them `child_process`, `worker_threads`, `vm` and `tty`. Alchemy bundles an import of one as a stub that fails when it is called, not when the script loads.
+
+## When a script fails to start
+
+A script that fails to start still deploys. An Effect script whose Construction fails answers every request with an empty 500, and a script that throws while it loads an empty 503. The cause is in the script's log: read it in the dashboard or with the [`ListLogs` binding](/bunny/observability/logs#read-an-edge-scripts-logs).
+
+## Where next
+
+- [Choosing a runtime](/bunny/compute/choosing-a-runtime): Edge Scripts next to Magic Containers.
+- [Logs](/bunny/observability/logs) and [Statistics](/bunny/observability/statistics): read a script's logs and request counts.
+- [EdgeScript reference](/providers/bunny/scripting/edgescript): every prop.

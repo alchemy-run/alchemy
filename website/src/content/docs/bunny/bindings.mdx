@@ -1,0 +1,180 @@
+---
+title: Bindings from other clouds
+description: Use bunny.net storage zones, pull zones, databases, DNS zones and video libraries from a Cloudflare Worker or any other host, with a credential that only works on the resource you bind.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+A **binding** gives a running program access to one bunny.net resource. It is not tied to bunny.net's own compute: the same `Bunny.Storage.WriteZone(zone)` runs in an Edge Script and in a Cloudflare Worker.
+
+bunny.net has no way to trust another platform's identity, so every host gets a key. What changes is how small that key is.
+
+<Tree
+  areas={["worker account"]}
+  phoneAreas={["worker", "account"]}
+  colGap={6}
+  nodes={[
+    { id: "worker", label: "Api", type: "Cloudflare Worker", icon: "square-function", specs: [["secret", "zone password"], ["secret", "scoped API key"]] },
+    { id: "account", label: "acme", type: "bunny.net account", areas: ["files", "cdn", "other"] },
+    { id: "files", label: "Files", type: "storage zone", parent: "account", icon: "hard-drive" },
+    { id: "cdn", label: "Cdn", type: "pull zone", parent: "account", tone: "accent", icon: "radio-tower" },
+    { id: "other", label: "Docs", type: "pull zone", parent: "account", tone: "muted", icon: "radio-tower" },
+  ]}
+  links={[
+    { from: "worker", to: "files", label: "uploads" },
+    { from: "worker", to: "cdn", label: "purges" },
+  ]}
+  caption="The Worker holds two secrets: the password of the one storage zone it writes to, and a scoped API key that can purge the one pull zone it bound. Neither works on Docs."
+/>
+
+## Add both providers to the Stack
+
+A Stack that spans two clouds merges their providers:
+
+```typescript
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import Api, { Cdn, Files } from "./src/Api.ts";
+
+const providers = () => Layer.mergeAll(Bunny.providers(), Cloudflare.providers());
+
+export default Alchemy.Stack(
+  "BunnyCloudflareWorkerExample",
+  { providers: providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const files = yield* Files;
+    const cdn = yield* Cdn;
+    const api = yield* Api;
+
+    return {
+      url: api.url.as<string>(),
+      cdnUrl: cdn.url,
+      pullZoneId: cdn.pullZoneId,
+      zoneName: files.name,
+      region: files.region,
+      password: files.password,
+    };
+  }),
+);
+```
+
+The profile you deploy with needs credentials for both: `BUNNYNET_API_KEY` or a stored key for bunny.net, and a [Cloudflare sign-in](/cloudflare/setup).
+
+## Bind bunny.net resources in a Worker
+
+Bind each resource in the Worker's Construction, and provide each binding's `*Http` layer once:
+
+```typescript
+// src/Api.ts
+// A Cloudflare Worker that publishes files to bunny.net: it uploads to an
+// Edge Storage zone and purges the file's URL from the CDN in front of it.
+// The Worker is a foreign host to bunny.net, so each binding's credential is
+// bound into the Worker as a secret.
+import * as Bunny from "@alchemy.run/bunny";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
+
+export const Files = Bunny.Storage.StorageZone("Files", {});
+
+/** The CDN that serves the storage zone on `<name>.b-cdn.net`. */
+export const Cdn = Effect.gen(function* () {
+  const files = yield* Files;
+  return yield* Bunny.CDN.PullZone("Cdn", { storageZoneId: files.storageZoneId });
+});
+
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
+  { main: import.meta.url, compatibility: { flags: ["nodejs_compat"] } },
+  Effect.gen(function* () {
+    // Construction: the zone's password, and an API key that may purge this
+    // one pull zone and nothing else.
+    const zone = yield* Files;
+    const cdn = yield* Cdn;
+    const files = yield* Bunny.Storage.WriteZone(zone);
+    const purgeUrl = yield* Bunny.CDN.PurgeUrl(cdn);
+    const cdnUrl = yield* cdn.url;
+
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const { pathname } = new URL(request.url, "http://worker");
+        if (request.method !== "PUT" || !pathname.startsWith("/files/") || pathname.endsWith("/")) {
+          return HttpServerResponse.text("PUT /files/<name>");
+        }
+        const path = pathname.slice("/files/".length);
+        const base = yield* cdnUrl;
+        const url = `${base}/${path}`;
+        const body = yield* request.text;
+
+        yield* files.uploadFile(path, body);
+        yield* purgeUrl({ url });
+        return yield* HttpServerResponse.json({ url }, { status: 201 });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Layer.mergeAll(Bunny.Storage.WriteZoneHttp, Bunny.CDN.PurgeUrlHttp))),
+) {}
+```
+
+Deploy, then publish a file through the Worker and read it from the CDN:
+
+```sh
+curl -X PUT "$URL/files/notes/hello.txt" -d "hello"
+# 201 {"url":"https://….b-cdn.net/notes/hello.txt"}
+curl "https://….b-cdn.net/notes/hello.txt"
+# hello
+```
+
+## What each binding gives the host
+
+A storage binding stores the zone's own password on the host, a Stream binding the library's own key, and `Database.Connect` a database token. Every other binding adds a permission, limited to the bound resource, to the host's scoped API key.
+
+| Binding | The host gets |
+| --- | --- |
+| `Storage.ReadZone` | the zone's read-only password |
+| `Storage.WriteZone`, `Storage.ReadWriteZone` | the zone's password |
+| `CDN.PurgeCache`, `CDN.PurgeUrl` | `PullZone.Purge` on the zone |
+| `CDN.GetStatistics`, `CDN.GetOptimizerStatistics`, `CDN.GetOriginShieldQueueStatistics`, `CDN.GetSafeHopStatistics` | `PullZone.Statistics` on the zone |
+| `Logging.ReadLogs` | `PullZone.Logs` on the zone |
+| `Logging.ReadOriginErrors` | `PullZone.Read` on the zone |
+| `DNS.ReadZone` | `DnsZone.Read` and `DnsZone.Statistics` on the DNS zone |
+| `DNS.WriteZone` | `DnsZone.Update` on the DNS zone |
+| `DNS.ReadWriteZone` | `DnsZone.Update` and `DnsZone.Statistics` on the DNS zone |
+| `Scripting.GetStatistics` | `EdgeScript.Statistics` on the script |
+| `Scripting.ListLogs` | `EdgeScript.Logs` on the script |
+| `Database.Connect` | the database's URL and a token of its own |
+| `Database.GetUsage`, `Database.GetStatistics` | `Database.Statistics` on the database |
+| `Stream.ReadLibrary`, `Stream.GetVideo`, `Stream.ListVideos` | the library's read-only API key |
+| `Stream.WriteLibrary`, `Stream.ReadWriteLibrary`, `Stream.CreateVideo`, `Stream.UploadVideo`, `Stream.DeleteVideo` | the library's API key |
+
+bunny.net has no write-only credential. A `WriteZone` client can't read, but the password it holds could.
+
+## One scoped key per host
+
+A host has one scoped API key, holding the permissions of all its bindings over all the resources they bind. A Worker that binds `DNS.ReadZone` on one zone and `DNS.WriteZone` on another holds a key that can write both. Put a reader on a host of its own when that matters.
+
+bunny.net can't change a key. A host's first binding, and every binding you add or remove later, issues a new key and redeploys the host with it.
+
+## Read-only access
+
+Bind the read service when the host only reads. Its credential can't write:
+
+```typescript
+const conn = yield* Bunny.Database.Connect(db, { authorization: "read-only" });
+```
+
+## Why every host holds a key
+
+On AWS and GCP, a binding can trust a token the host's platform signs, so no key moves. bunny.net's API accepts one kind of credential, a key in the `AccessKey` header, and has no OIDC provider, token exchange or roles. Its own Edge Scripts and Magic Containers get no identity token either. So an Edge Script is bound the same way as a Worker: with a key, stored as a secret.
+
+## Where next
+
+- [Accounts & API keys](/bunny/accounts-and-keys): scoped keys you declare yourself.
+- [Storage zones](/bunny/storage/storage-zones), [Purging the cache](/bunny/storage/purge), [Connect](/bunny/data/connect): each binding's calls.
+- The [`bunny-cloudflare-worker`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-cloudflare-worker) example.

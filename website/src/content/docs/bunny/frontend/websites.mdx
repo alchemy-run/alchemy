@@ -1,0 +1,213 @@
+---
+title: Websites
+description: Deploy Vite, Astro, Next.js, Nuxt, SvelteKit, React Router, TanStack Start, SolidStart, Waku, vinext, Octane, Foldkit, Effect UI, Vocs or any static build to bunny.net with Bunny.Website — files in a storage zone, server rendering in an Edge Script, both behind one pull zone.
+sidebar:
+  label: Overview
+  order: 1
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+export const devDeps = "@alchemy.run/frontend-frameworks";
+
+`Bunny.Website` deploys a frontend to bunny.net. Each resource runs your framework's build, uploads the static files to a storage zone, and serves the site through a pull zone. A server-rendered build also runs in an Edge Script, billed per request. Except for Next.js, there is no container and no server to keep running. Your framework's own config file loads as it is.
+
+```typescript
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "BunnyWebsiteViteExample",
+  {
+    providers: Bunny.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const web = yield* Bunny.Website.Vite("Web", {
+      memo: {
+        include: ["index.html", "src/**", "package.json", "vite.config.ts"],
+      },
+    });
+
+    return {
+      url: web.url,
+      pullZoneId: web.pullZone?.pullZoneId,
+      storageZoneId: web.storageZone?.storageZoneId,
+    };
+  }),
+);
+```
+
+Run `alchemy deploy`. `web.url` is the pull zone's address, `https://<name>.b-cdn.net`.
+
+## Install
+
+The build integration ships separately. It only runs at deploy time, so a dev dependency is enough:
+
+<PackageManagers dev={devDeps} />
+
+## The hosting model
+
+A site is one pull zone with a storage zone behind it. The pull zone is the only public address, so the CDN is always in front. A server build adds one **middleware Edge Script** on that pull zone: it sends requests for the client build's files on to the storage zone and renders every other path itself.
+
+<Tree
+  areas={["visitor account"]}
+  phoneAreas={["visitor", "account"]}
+  colGap={4}
+  nodes={[
+    { id: "visitor", label: "visitor", icon: "user" },
+    { id: "account", label: "acme", type: "bunny.net account", colGap: 6, areas: ["cdn storage", "cdn server"], phoneAreas: ["cdn", "storage", "server"] },
+    { id: "cdn", label: "Cdn", type: "pull zone", parent: "account", tone: "accent", icon: "radio-tower" },
+    { id: "storage", label: "Storage", type: "storage zone", parent: "account", icon: "hard-drive" },
+    { id: "server", label: "Server", type: "Edge Script · middleware", parent: "account", icon: "square-function" },
+  ]}
+  links={[
+    { from: "visitor", to: "cdn", label: "GET" },
+    { from: "cdn", to: "storage", label: "/_astro/*" },
+    { from: "cdn", to: "server", label: "other paths" },
+  ]}
+  caption="An Astro site. The pull zone serves the client build's files from the storage zone and renders every other path in the Edge Script. An assets-only site has no Server."
+/>
+
+| Path | Served from |
+| --- | --- |
+| The client build's files (`/assets/*`, `/favicon.ico`, prerendered pages) | the storage zone |
+| Every other path, for a server build | the Edge Script |
+| Every other path, for an assets-only build | the storage zone: the index page with a 200 for a single-page app, or your 404 page |
+
+## Pick your framework
+
+| Framework | Resource | Build | Guide |
+| --- | --- | --- | --- |
+| Any Vite app | `Vite` | files only | [Vite](/bunny/frontend/vite) |
+| Hugo, Zola, any static generator | `StaticSite` | files only | [Static sites](/bunny/frontend/static-site) |
+| Vocs | `Vocs` | files only | [Vocs](/bunny/frontend/vocs) |
+| Foldkit | `Foldkit` | files only, or server | [Foldkit](/bunny/frontend/foldkit) |
+| Effect UI | `EffectUI` | files only, or server | [Effect UI](/bunny/frontend/effect-ui) |
+| Astro | `Astro` | server, or files only | [Astro](/bunny/frontend/astro) |
+| Nuxt | `Nuxt` | server | [Nuxt](/bunny/frontend/nuxt) |
+| SvelteKit | `SvelteKit` | server | [SvelteKit](/bunny/frontend/sveltekit) |
+| React Router | `ReactRouter` | server | [React Router](/bunny/frontend/react-router) |
+| TanStack Start | `TanStackStart` | server | [TanStack Start](/bunny/frontend/tanstack-start) |
+| SolidStart | `SolidStart` | server | [SolidStart](/bunny/frontend/solidstart) |
+| Waku | `Waku` | server | [Waku](/bunny/frontend/waku) |
+| vinext | `Vinext` | server | [Vinext](/bunny/frontend/vinext) |
+| Next.js | `Nextjs` | server, in a container | [Next.js](/bunny/frontend/nextjs) |
+| Octane | `Octane` | server | [Octane](/bunny/frontend/octane) |
+
+Use the resource named after your framework.
+
+Next.js is the exception to the model above: its server can't be one file, so `Nextjs` runs it in a [Magic Containers](/bunny/compute/magic-containers) application, and an edge rule makes that container the origin of every path that isn't a stored file. That site needs Docker and a registry to push to, and its container bills while it runs.
+
+## Pass environment variables
+
+`env` reaches the build, the local dev server, and a server build's Edge Script. A plain value becomes a script variable and a `Redacted` one a script secret:
+
+```typescript
+const apiKey = yield* Config.Redacted("API_KEY");
+const site = yield* Bunny.Website.Astro("Web", {
+  // API_BASE becomes a script variable, API_KEY a script secret
+  env: { API_BASE: "https://api.example.com", API_KEY: apiKey },
+});
+```
+
+## Serve the site on your own domain
+
+With the domain's DNS on bunny.net, pass the name and `Bunny.DNS.Adapter()`:
+
+```typescript
+const site = yield* Bunny.Website.StaticSite("Blog", {
+  command: "hugo --minify",
+  outdir: "public",
+  domain: { name: "blog.example.com", dns: Bunny.DNS.Adapter() },
+});
+// site.url → "https://blog.example.com"
+```
+
+The site adds the name to its pull zone as a hostname, publishes a `CNAME` to the pull zone in the zone, and asks bunny.net for a free certificate. The certificate request is retried for about 70 seconds while the new record starts resolving.
+
+`dns` takes any [DNS adapter](/infrastructure-as-code/dns-adapters), so the record can live on another platform. A Cloudflare record must be DNS-only.
+
+With DNS you manage by hand, pass the hostname alone:
+
+```typescript
+const site = yield* Bunny.Website.StaticSite("Blog", {
+  command: "hugo --minify",
+  outdir: "public",
+  domain: "blog.example.com",
+});
+// publish a CNAME from blog.example.com to site.pullZone.hostname
+```
+
+No certificate is requested then. Set `domain: { name, certificate: true }` once the record resolves.
+
+## Choose where the files are stored
+
+```typescript
+const site = yield* Bunny.Website.StaticSite("Blog", {
+  command: "hugo --minify",
+  outdir: "public",
+  storage: { region: "NY", replicationRegions: ["SG"] },
+});
+```
+
+The default is `DE`. The pull zone caches the files at the edge, so the region decides only how far a cache miss travels.
+
+## Caching
+
+A deploy uploads only the files whose content changed and deletes the ones that are gone. It then purges what changed from the pull zone: single URLs for a few files, the whole zone when an HTML file changed.
+
+The edge keeps every stored file until a deploy purges it. Browsers keep the files in the framework's content-hashed directory for a year and revalidate everything else on each visit. A page a server build renders is not cached unless it sets its own `Cache-Control`.
+
+## Skip unchanged builds
+
+Alchemy hashes your project's files and skips the build and the upload when nothing changed. Limit the hash to the files that matter:
+
+```typescript
+const site = yield* Bunny.Website.Astro("Astro", {
+  // Only hash the files that affect the build, so unchanged sources
+  // skip the Astro build (and the deploy) entirely.
+  memo: {
+    include: ["src/**", "public/**", "package.json", "astro.config.ts"],
+  },
+  env: {
+    GREETING: "Hello from Astro on bunny.net!",
+  },
+});
+```
+
+## Use the pieces a site created
+
+A site returns the resources it is made of: `site.pullZone`, `site.storageZone`, `site.assets`, `site.server` for a server build and `site.domain` with a custom domain. Return their ids from the Stack, or pass them to other resources:
+
+```typescript
+return {
+  url: site.url,
+  pullZoneId: site.pullZone?.pullZoneId,
+  storageZoneId: site.storageZone?.storageZoneId,
+  scriptId: site.server?.scriptId,
+};
+```
+
+## Local development
+
+`alchemy dev` runs your framework's own dev server with hot reload and creates nothing on bunny.net. `site.url` is the local address, and the other outputs are `undefined`. Wrap the site in `Alchemy.remote()` to deploy it for real during dev.
+
+## Limits of a server build
+
+A server build is one bundled file in an Edge Script: at most 10 MB, started within 500 ms, on Deno's Node compatibility layer. A dependency with a native addon, such as `sharp`, doesn't load, and one that calls `node:vm`, `node:child_process` or `node:worker_threads` throws. See [Edge Scripts](/bunny/compute/edge-scripts#limits).
+
+## Examples
+
+- [`examples/bunny-website-vite`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-website-vite): a client-only Vite app.
+- [`examples/bunny-static-site`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-static-site): any build command's output.
+- [`examples/bunny-website-astro`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-website-astro) and [`examples/bunny-website-react-router`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-website-react-router): server-rendered sites.
+
+## Where next
+
+- [Vite](/bunny/frontend/vite) and [Static sites](/bunny/frontend/static-site): the simplest sites to start with.
+- [Edge Scripts](/bunny/compute/edge-scripts): the runtime behind a server build.
+- [Custom domains & certificates](/bunny/networking/custom-domains): the hostname a site's `domain` creates.

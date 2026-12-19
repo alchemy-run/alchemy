@@ -1,0 +1,177 @@
+---
+title: Shield
+description: Protect a bunny.net pull zone with Bunny.Shield — a web application firewall, DDoS mitigation, bot rules, rate limits, access lists and custom WAF rules, and what each plan allows.
+---
+
+import Boundaries from "../../../../components/diagrams/Boundaries.astro";
+
+A **Shield zone** is the security layer in front of one pull zone. Every request to the pull zone passes through it first: a **web application firewall** (WAF) checks it against managed rules, **DDoS mitigation** watches the traffic's volume, and your own **rate limits**, **access lists** and **custom WAF rules** decide the rest. A request Shield stops never reaches the cache or your origin.
+
+<Boundaries
+  nodes={[
+    { id: "client", label: "script", type: "100 logins in 10 s", col: 0, row: 0 },
+    { id: "visitor", label: "visitor", col: 0, row: 1 },
+    { id: "site", label: "Site", type: "pull zone", col: 1, row: 1, tone: "accent" },
+    { id: "origin", label: "example.com", type: "origin", col: 2, row: 1 },
+  ]}
+  zones={[{ id: "shield", label: "Shield zone", nodes: ["site"], tone: "warn" }]}
+  links={[
+    { from: "visitor", to: "site", label: "GET /" },
+    { from: "site", to: "origin", label: "miss" },
+    { from: "client", to: "shield", kind: "blocked", label: "rate limit" },
+  ]}
+  caption="Shield sits in front of the pull zone. A client over the Login rate limit is stopped there, before the cache and the origin."
+/>
+
+## Protect a pull zone
+
+```typescript
+const cdn = yield* Bunny.CDN.PullZone("Site", {
+  originUrl: "https://example.com",
+});
+const shield = yield* Bunny.Shield.Zone("Shield", {
+  pullZoneId: cdn.pullZoneId,
+});
+```
+
+The zone is created on the free Basic plan with the WAF on. bunny.net starts a new zone in **learning mode** for a week, in which Shield records what it would do without acting.
+
+A setting you leave out keeps the value the zone has. Alchemy writes only what you declare.
+
+## Tune the firewall
+
+```typescript
+const shield = yield* Bunny.Shield.Zone("Shield", {
+  pullZoneId: cdn.pullZoneId,
+  learningMode: false,
+  waf: {
+    executionMode: "block",
+    profileId: 1,
+    disabledRules: ["941180"],
+    logOnlyRules: ["933150"],
+    ignoredRequestHeaders: ["Authorization", "Cookie"],
+    engineConfig: { blocking_paranoia_level: "2" },
+  },
+});
+```
+
+`executionMode: "block"` stops matching requests, `"log"` only records them. `disabledRules` and `logOnlyRules` take the ids of managed rules that are too noisy for your site.
+
+## Raise DDoS sensitivity
+
+```typescript
+const shield = yield* Bunny.Shield.Zone("Shield", {
+  pullZoneId: cdn.pullZoneId,
+  ddos: { sensitivity: "challenge", challengeWindow: 1800 },
+});
+```
+
+`"challenge"` puts a challenge in front of every visitor, for a site under attack.
+
+## Decide what verified bots may do
+
+```typescript
+const shield = yield* Bunny.Shield.Zone("Shield", {
+  pullZoneId: cdn.pullZoneId,
+  verifiedBots: {
+    categories: { seo: "allow", aiScraper: "block" },
+    bots: { ahrefsbot: "block" },
+  },
+});
+```
+
+## Limit request rates
+
+A **rate limit** counts the requests that match its conditions, per client. A client that sends more than `requestCount` within `timeframe` seconds is limited for `blockTime` seconds:
+
+```typescript
+const login = yield* Bunny.Shield.RateLimit("Login", {
+  shieldZoneId: shield.shieldZoneId,
+  conditions: [{ variable: "requestUri", operator: "beginsWith", value: "/login" }],
+  requestCount: 10,
+  timeframe: 10,
+  blockTime: 60,
+});
+```
+
+Set `action: "log"` to record the clients that exceed a limit without limiting them, before you enforce it.
+
+## Block or allow by address
+
+A custom **access list** is a set of IP addresses, CIDR ranges, AS numbers, countries, organizations or JA4 fingerprints, and what Shield does with a request from one of them:
+
+```typescript
+const blocked = yield* Bunny.Shield.AccessList("Blocked", {
+  shieldZoneId: shield.shieldZoneId,
+  type: "ip",
+  entries: ["192.0.2.1", "192.0.2.7"],
+  action: "block",
+});
+```
+
+Let your office network past every Shield check:
+
+```typescript
+const office = yield* Bunny.Shield.AccessList("Office", {
+  shieldZoneId: shield.shieldZoneId,
+  name: "office",
+  type: "cidr",
+  entries: ["203.0.113.0/24"],
+  action: "bypass",
+});
+```
+
+## Write a custom WAF rule
+
+```typescript
+const admin = yield* Bunny.Shield.WafRule("AdminFromOffice", {
+  shieldZoneId: shield.shieldZoneId,
+  description: "The admin area is reachable from the office only",
+  action: "block",
+  severity: "critical",
+  transformations: ["lowercase", "normalizePath"],
+  conditions: [
+    { variable: "requestUri", operator: "beginsWith", value: "/admin" },
+    { variable: "remoteAddr", operator: "ipMatch", value: "203.0.113.0/24", negate: true },
+  ],
+});
+```
+
+Custom WAF rules need the Advanced plan.
+
+## What each plan allows
+
+A zone stays on the free **Basic** plan unless you declare a `plan`. Declaring another one starts bunny.net's monthly charge for the zone.
+
+| | Basic | Advanced and up |
+| --- | --- | --- |
+| WAF, DDoS mitigation, verified bots, learning mode | yes | yes |
+| Rate limits | 2 per zone, `timeframe` up to 10 s, `blockTime` up to 60 s | more |
+| Custom access lists | 1 per zone, 1000 entries | more |
+| Custom WAF rules | none | yes |
+| Bot detection, curated access lists, API Guardian | no | yes |
+
+A resource over the plan's limit fails the deploy with a typed error, such as `AccessListLimitReached` or `CustomWafRuleLimitReached`. bunny.net silently ignores a zone setting the plan doesn't include, and the deploy then fails with `ShieldZoneSettingNotApplied`.
+
+```typescript
+const shield = yield* Bunny.Shield.Zone("Shield", {
+  pullZoneId: cdn.pullZoneId,
+  plan: "advanced",
+  accessLists: {
+    "TOR Exit Nodes": { action: "challenge" },
+    "FireHOL L1": { action: "block" },
+  },
+});
+```
+
+## Destroying a Shield zone
+
+bunny.net has no call that deletes a Shield zone: it lives as long as its pull zone. Destroying the resource switches off what it manages and puts a paid zone back on the Basic plan. The zone itself goes away when the pull zone is deleted.
+
+A pull zone that already has a Shield zone, such as one enabled in the dashboard, is taken over as it is.
+
+## Where next
+
+- [Edge rules](/bunny/storage/edge-rules): rules about caching and headers, on the pull zone itself.
+- [Zone reference](/providers/bunny/shield/zone): bot detection, upload scanning and API Guardian.
+- [RateLimit reference](/providers/bunny/shield/ratelimit), [AccessList reference](/providers/bunny/shield/accesslist) and [WafRule reference](/providers/bunny/shield/wafrule).

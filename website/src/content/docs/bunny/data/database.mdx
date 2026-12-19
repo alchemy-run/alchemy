@@ -1,0 +1,102 @@
+---
+title: Database
+description: Create a Bunny Database with Bunny.Database.Database — a managed libSQL database with primary and replica regions, migrations applied on deploy, tokens, and a connection for your programs.
+---
+
+import WorldMap from "../../../../components/diagrams/WorldMap.astro";
+
+A **Bunny Database** is a managed SQLite-compatible database that speaks **libSQL**. You query it with a libSQL client or over HTTP, with a **database token**. There is no server to size and no connection string with a password.
+
+A database has one or more **primary regions**, which accept writes, and optional **replica regions**, which serve reads from a copy closer to the reader.
+
+<WorldMap
+  places={[
+    { id: "ny", label: "NY", type: "primary", lat: 40.7, lon: -74, tone: "accent", place: "left" },
+    { id: "de", label: "DE", type: "replica", lat: 50.1, lon: 8.7 },
+    { id: "sg", label: "SG", type: "replica", lat: 1.35, lon: 103.8, place: "below" },
+  ]}
+  links={[
+    { from: "ny", to: "de", dashed: true },
+    { from: "ny", to: "sg", dashed: true },
+  ]}
+  crop={{ west: -130, east: 140, north: 70, south: -20 }}
+  caption="Writes go to the primary region. Each replica region serves reads from its own copy."
+/>
+
+## Create a database
+
+```typescript
+const db = yield* Bunny.Database.Database("Db", {});
+```
+
+The database gets a generated name and one primary region, `DE`. `db.url` is its `libsql://` address and `db.httpUrl` the same host over HTTPS.
+
+## Choose regions
+
+```typescript
+const db = yield* Bunny.Database.Database("Db", {
+  name: "app",
+  primaryRegions: ["NY"],
+  replicaRegions: ["DE", "SG"],
+});
+```
+
+Primary and replica regions change in place, and the data stays. `name` and `storageRegion`, where the data is kept at rest, are fixed: changing one replaces the database, and its data is deleted with it. A name is at most 16 characters.
+
+## Apply migrations on deploy
+
+Point `migrations` at a folder of `.sql` files:
+
+```typescript
+const db = yield* Bunny.Database.Database("Db", {
+  migrations: "./migrations",
+});
+```
+
+Each deploy applies the files the database hasn't seen. See [Migrations](/bunny/data/migrations).
+
+## Connect a program
+
+`Bunny.Database.Connect` gives an Edge Script or a Worker the database's URL and a token of its own:
+
+```typescript
+// init
+const database = yield* Db;
+const conn = yield* Bunny.Database.Connect(database);
+```
+
+See [Connect](/bunny/data/connect).
+
+## Create a token for anything else
+
+A container or a CI job that Alchemy doesn't bind takes a `DatabaseToken`:
+
+```typescript
+const db = yield* Bunny.Database.Database("Db", {});
+const token = yield* Bunny.Database.DatabaseToken("ReadOnly", {
+  database: db.databaseId,
+  authorization: "read-only",
+  expiration: "30 days",
+});
+```
+
+`token.token` is sent as `Authorization: Bearer <token>`. A `read-only` token is refused on any write. Leave `expiration` out for a token that never expires.
+
+The token is created once and kept in state, so a redeploy hands out the same one. Changing a prop creates a new token, and the old one keeps working until it expires: bunny.net can't cancel a single token. Deleting the database ends all of them.
+
+## Use a database Alchemy doesn't manage
+
+```typescript
+const db = Bunny.Database.Database.lookup({ name: "app" });
+```
+
+## Limits
+
+Bunny Database is in public preview. An account holds up to 50 databases, of 1 GB each.
+
+## Where next
+
+- [Migrations](/bunny/data/migrations): how the schema follows your `.sql` files.
+- [Connect](/bunny/data/connect): Effect SQL, Drizzle and `@libsql/client` over a connection.
+- [Statistics](/bunny/observability/statistics#read-a-databases-usage): rows read and written.
+- [Database reference](/providers/bunny/database/database): every prop.

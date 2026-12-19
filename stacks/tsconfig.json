@@ -17,6 +17,7 @@
     { "path": "../packages/azure/tsconfig.json" },
     { "path": "../packages/github/tsconfig.json" },
     { "path": "../packages/hetzner/tsconfig.json" },
+    { "path": "../packages/bunny/tsconfig.json" },
     { "path": "../packages/neon/tsconfig.json" },
     { "path": "../packages/pkg/tsconfig.json" },
     { "path": "../packages/planetscale/tsconfig.json" },

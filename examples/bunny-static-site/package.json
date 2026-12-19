@@ -1,0 +1,31 @@
+{
+  "name": "bunny-static-site",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alchemy-run/alchemy.git",
+    "directory": "examples/bunny-static-site"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev:site": "vite --host 127.0.0.1",
+    "deploy": "alchemy deploy",
+    "dev": "alchemy dev",
+    "destroy": "alchemy destroy",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@alchemy.run/bunny": "workspace:*",
+    "@alchemy.run/test": "workspace:*",
+    "@distilled.cloud/bunny": "workspace:*",
+    "alchemy": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

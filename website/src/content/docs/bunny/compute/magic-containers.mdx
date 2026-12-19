@@ -1,0 +1,259 @@
+---
+title: Magic Containers
+description: Run container images on bunny.net with Bunny.Containers.Application — a registry image, your own Dockerfile or a bundled program, with endpoints, regions, autoscaling, volumes and sidecars.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+A **Magic Containers application** is one or more containers that run together, in the regions you choose. Each region holds **instances** of the application, and bunny.net adds or removes instances with CPU usage, between a minimum and a maximum you set. CPU and memory are billed for what the containers use, per second.
+
+An application is reached through **endpoints**. A CDN endpoint puts a container's port behind a pull zone on `mc-….bunny.run`. An Anycast endpoint gives it an IP address of its own, for TCP services. A **volume** is a disk that keeps a container's files across restarts.
+
+<Tree
+  nodes={[
+    { id: "app", label: "Api", type: "application" },
+    { id: "de", label: "DE", type: "region", parent: "app", dashed: true },
+    { id: "de1", label: "instance 1", type: "app + cache", parent: "de", tone: "accent" },
+    { id: "de2", label: "instance 2", type: "app + cache", parent: "de", tone: "accent" },
+    { id: "ny", label: "NY", type: "region", parent: "app", dashed: true },
+    { id: "ny1", label: "instance 1", type: "app + cache", parent: "ny", tone: "accent" },
+  ]}
+  caption="An application runs in every region it names. Each instance holds all of its containers, here the main one and a cache sidecar, and DE has scaled to two instances."
+/>
+
+The main container's image comes from one of three sources: a registry **image**, a **Dockerfile** you build, or a **program** Alchemy bundles.
+
+## Run a registry image
+
+```typescript
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "BunnyMagicContainerExample",
+  { providers: Bunny.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    // A public image from Docker Hub, pinned to a tag. bunny.net pulls it
+    // and serves port 80 through a CDN endpoint on `mc-….bunny.run`.
+    const api = yield* Bunny.Containers.Application("Api", {
+      image: "traefik/whoami:v1.10",
+      env: { WHOAMI_NAME: "alchemy" },
+      endpoints: { web: { port: 80 } },
+    });
+
+    return {
+      url: api.url,
+      applicationId: api.applicationId,
+    };
+  }),
+);
+```
+
+Run `alchemy deploy`. The deploy returns once the application reports `active`, and `api.url` is its `https://mc-….bunny.run` address.
+
+Magic Containers runs `linux/amd64` images only, so the image you name must have an amd64 variant.
+
+## Pull a private image
+
+Public images on Docker Hub and GitHub Container Registry need nothing more. For a private one, store the registry's credentials in a `Registry` and pass its id:
+
+```typescript
+const ghcr = yield* Bunny.Containers.Registry("Ghcr", {
+  type: "gitHub",
+  userName: "acme",
+  password: yield* Config.Redacted("GHCR_TOKEN"),
+});
+
+const api = yield* Bunny.Containers.Application("Api", {
+  image: "ghcr.io/acme/api:1.4.2",
+  registry: ghcr.registryId,
+  endpoints: { web: { port: 8080 } },
+});
+```
+
+bunny.net checks the credentials against the registry before it saves them.
+
+## Build your own Dockerfile
+
+`context` is the build context, relative to where the deploy runs. Alchemy builds the image with your local Docker CLI and pushes it to the repository you name in `push`:
+
+```typescript
+const web = yield* Bunny.Containers.Application("Web", {
+  context: "./web",
+  push: {
+    repository: "ghcr.io/acme/web",
+    username: "acme",
+    password: yield* Config.Redacted("GHCR_TOKEN"),
+  },
+  endpoints: { web: { port: 8080 } },
+});
+```
+
+`push` is required for every image Alchemy builds. bunny.net's own registry doesn't accept an account API key, so the image goes to a registry you choose and bunny.net pulls it from there. Without `username` and `password`, the push uses your machine's own `docker login`.
+
+Editing a file of the context plans an update. Alchemy owns neither the repository nor the images in it: they stay when the application is destroyed.
+
+## Bundle an async program
+
+Called as a plain function, `main` points at an ordinary server file. Alchemy bundles it as it is and runs it on Node.js:
+
+```typescript
+// alchemy.run.ts
+export const Api = Bunny.Containers.Application("Api", {
+  main: "./src/server.ts",
+  env: { GREETING: "hello", API_KEY: Config.Redacted("API_KEY") },
+  push: { repository: "ghcr.io/acme/api" },
+});
+export type ApiEnv = Bunny.Containers.InferEnv<typeof Api>;
+```
+
+The server listens on `PORT` and reads `env` from `process.env`:
+
+```typescript
+// src/server.ts
+import { createServer } from "node:http";
+import type { ApiEnv } from "../alchemy.run.ts";
+
+const env = process.env as Partial<ApiEnv>;
+
+createServer((_request, response) => {
+  response.end(env.GREETING);
+}).listen(Number(process.env.PORT ?? 8080), "0.0.0.0");
+```
+
+Without `endpoints`, the program gets a CDN endpoint named `web` on its port.
+
+## Write an Effect program
+
+Declared as a class, the file is both the bundle entry and the program:
+
+```typescript
+// src/Api.ts
+export default class Api extends Bunny.Containers.Application<Api>()(
+  "Api",
+  { main: import.meta.url, push: { repository: "ghcr.io/acme/api" } },
+  Effect.gen(function* () {
+    // init: runs once per container
+    return {
+      fetch: Effect.gen(function* () {
+        // runtime: runs per request
+        return yield* HttpServerResponse.json({ ok: true });
+      }),
+    };
+  }),
+) {}
+```
+
+The outer Effect runs once when the container starts. The `fetch` it returns runs per request, served on `PORT`. When bunny.net stops the container, requests in flight finish and the program's scope closes.
+
+## Set environment variables
+
+```typescript
+const api = yield* Bunny.Containers.Application("Api", {
+  image: "ghcr.io/acme/api:1.4.2",
+  command: ["/app/server"],
+  args: ["--port", "8080"],
+  env: {
+    LOG_LEVEL: "info",
+    DATABASE_URL: yield* Config.Redacted("DATABASE_URL"),
+  },
+  probes: {
+    readiness: { type: "http", port: 8080, path: "/health" },
+  },
+  endpoints: { web: { port: 8080 } },
+});
+```
+
+bunny.net stores every environment variable as plain text, also the ones you pass as `Redacted`. Those are kept secret in Alchemy's state and plan only. The `readiness` probe is an HTTP GET of `/health` that must succeed.
+
+## Choose regions and scale
+
+```typescript
+const api = yield* Bunny.Containers.Application("Api", {
+  image: "traefik/whoami:v1.10",
+  endpoints: { web: { port: 80 } },
+  regions: ["DE", "NY"],
+  autoscaling: { min: 1, max: 5 },
+});
+```
+
+The application runs in both regions, with one to five instances in each. The defaults are `["DE"]` and one instance. Scaling and region changes apply at once, with no rollout.
+
+Let bunny.net add regions as traffic grows:
+
+```typescript
+const api = yield* Bunny.Containers.Application("Api", {
+  image: "traefik/whoami:v1.10",
+  endpoints: { web: { port: 80 } },
+  regions: ["DE"],
+  additionalRegions: ["NY", "SG"],
+  maxRegions: 2,
+});
+```
+
+## Expose a TCP service
+
+An Anycast endpoint gives the application an IP address:
+
+```typescript
+const redis = yield* Bunny.Containers.Application("Redis", {
+  image: "redis:7.4",
+  endpoints: {
+    redis: { type: "anycast", ports: [{ containerPort: 6379 }] },
+  },
+});
+// redis.anycastIps is ["194.…"]
+```
+
+## Keep files on a volume
+
+```typescript
+const db = yield* Bunny.Containers.Application("Db", {
+  image: "postgres:17",
+  env: { POSTGRES_PASSWORD: yield* Config.Redacted("POSTGRES_PASSWORD") },
+  volumes: { data: { size: 10 } },
+  volumeMounts: { data: "/var/lib/postgresql/data" },
+});
+```
+
+`size` is in GB. Removing a volume from `volumes` deletes its data, and the plan lists it as a deletion before you apply.
+
+## Add a sidecar
+
+```typescript
+const api = yield* Bunny.Containers.Application("Api", {
+  image: "ghcr.io/acme/api:1.4.2",
+  env: { REDIS_URL: "redis://localhost:6379" },
+  endpoints: { web: { port: 8080 } },
+  containers: {
+    cache: { image: "redis:7.4" },
+  },
+});
+```
+
+Containers of one application share a network, so the main container reaches the sidecar on `localhost`. A sidecar runs a registry image.
+
+## Stop an application
+
+```typescript
+const api = yield* Bunny.Containers.Application("Api", {
+  image: "traefik/whoami:v1.10",
+  endpoints: { web: { port: 80 } },
+  deploy: false,
+});
+```
+
+`deploy: false` stops the instances and keeps the configuration.
+
+## What a change costs
+
+Changing a container's image, environment, command, probes or mounts starts a **rolling update**, which takes a minute or two. Changing `name` replaces the application.
+
+## Where next
+
+- [Choosing a runtime](/bunny/compute/choosing-a-runtime): Magic Containers next to Edge Scripts.
+- [Logs](/bunny/observability/logs#forward-an-applications-logs): forward an application's logs to a syslog server.
+- [Application reference](/providers/bunny/containers/application): every prop.
+- The [`bunny-magic-container`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-magic-container) example.
