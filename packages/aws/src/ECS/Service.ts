@@ -1474,25 +1474,19 @@ export const Service: Platform<Service, ServiceServices, ServiceShape, ServiceRu
 
 /** The BYO task reference, when the props use the `task:` form. */
 /**
- * The service settings reconcile converges, as observed on `service`.
- * `read` and `reconcile` share it so a converged service reads unchanged.
- * Settings whose prop is unset are left unchanged by `updateService`, so
- * they are only observed when declared; the desired count is not observed
- * while autoscaling owns it.
- */
-/**
  * Whether an update must force a new deployment for the desired state to
  * reach the running tasks. ECS starts a deployment by itself when the task
  * definition, networking, load balancers, registries or platform version
  * change. It does not for the settings below, which only tasks launched
- * later would pick up, for a task reference without a revision, where the
- * ARN can't show that a newer revision exists, or to retry a failed rollout.
+ * later would pick up, for a task reference without a revision, or to retry
+ * a failed rollout of the same revision.
  */
 const needsForcedDeployment = (
   observed: ecs.Service,
   news: ServiceProps,
   task: { taskDefinitionArn: string },
 ) =>
+  // A reference without a revision can't show that its image changed.
   !/:\d+$/.test(task.taskDefinitionArn) ||
   // A failed rollout of the same revision is retried, not left failed.
   observed.deployments?.find((deployment) => deployment.status === "PRIMARY")?.rolloutState ===
@@ -1507,6 +1501,13 @@ const needsForcedDeployment = (
     ] as const
   ).some((key) => news[key] !== undefined && !deepEqual(news[key], observed[key]));
 
+/**
+ * The service settings reconcile converges, as observed on `service`.
+ * `read` and `reconcile` share it so a converged service reads unchanged.
+ * Settings whose prop is unset are left unchanged by `updateService`, so
+ * they are only observed when declared; the desired count is not observed
+ * while autoscaling owns it.
+ */
 const observeServiceConfiguration = (
   service: ecs.Service,
   props: ServiceProps | undefined,

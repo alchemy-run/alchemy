@@ -508,7 +508,6 @@ test.provider(
         declaration({ taskDefinitionArn: first, rollout: "manual", generation: "one" }),
       );
       expect(created.taskDefinitionArn).toBe(first);
-      expect(created.latestTaskDefinitionArn).toBe(first);
       const observe = ecs
         .describeServices({
           cluster: created.clusterArn,
@@ -525,11 +524,11 @@ test.provider(
       const next = declaration({ taskDefinitionArn: second, rollout: "manual", generation: "two" });
       const held = yield* stack.deploy(next);
       expect(held.serviceArn).toBe(created.serviceArn);
-      expect(held.taskDefinitionArn).toBe(first);
-      expect(held.latestTaskDefinitionArn).toBe(second);
       const heldService = yield* observe;
       expect(heldService?.taskDefinition).toBe(first);
       expect(primaryOf(heldService)?.id).toBe(createdDeploymentId);
+      expect(held.taskDefinitionArn).toBe(first);
+      expect(held.latestTaskDefinitionArn).toBe(second);
       // ...while the rest of the update still applied.
       expect(heldService?.tags?.find((t) => t.key === "generation")?.value).toBe("two");
       expect((yield* stack.plan(next)).resources.ManualRolloutService?.action).toBe("noop");
@@ -593,17 +592,17 @@ test.provider(
           .pipe(Effect.map((r) => r.taskDefinition?.status));
 
       const created = yield* deployService("one");
-      expect(created.latestTaskDefinitionArn).toBe(created.taskDefinitionArn);
 
       const updated = yield* deployService("two");
-      expect(updated.taskDefinitionArn).toBe(created.taskDefinitionArn);
-      expect(updated.latestTaskDefinitionArn).not.toBe(created.taskDefinitionArn);
       const services = yield* ecs.describeServices({
         cluster: updated.clusterArn,
         services: [updated.serviceName],
       });
       expect(services.services?.[0]?.taskDefinition).toBe(created.taskDefinitionArn);
       expect(yield* statusOf(created.taskDefinitionArn)).toBe("ACTIVE");
+      expect(updated.taskDefinitionArn).toBe(created.taskDefinitionArn);
+      expect(created.latestTaskDefinitionArn).toBe(created.taskDefinitionArn);
+      expect(updated.latestTaskDefinitionArn).not.toBe(created.taskDefinitionArn);
       expect(yield* statusOf(updated.latestTaskDefinitionArn!)).toBe("ACTIVE");
 
       yield* stack.destroy();
