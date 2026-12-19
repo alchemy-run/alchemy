@@ -2,12 +2,14 @@ import * as AWS from "@alchemy.run/aws";
 import { Resource as CloudControlResource } from "@alchemy.run/aws/CloudControl";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as autoscaling from "@distilled.cloud/aws/auto-scaling";
 import * as CloudControl from "@distilled.cloud/aws/cloudcontrol";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { getAutoScalingTestSubnetId, getTestAmiId } from "../AutoScaling/TestNetwork.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -158,5 +160,64 @@ test.provider(
   {
     tags: ["provider:aws", "provider:aws:cloudcontrol", "live"],
     timeout: 240_000,
+  },
+);
+
+// Cloud Control reads an Auto Scaling group back with a `SuspendedProcesses: []`
+// that is not in the type's schema, and rejects every update whose model still
+// carries it ("Setting SuspendedProcesses is currently not available"). The
+// provider removes observed properties the schema doesn't declare in the same
+// patch. Cloud Control names both resources; the group is sized to zero.
+const asgDef = (imageId: string, subnetId: string, maxSize: string) =>
+  Effect.gen(function* () {
+    const template = yield* CloudControlResource("CcLaunchTemplate", {
+      typeName: "AWS::EC2::LaunchTemplate",
+      desiredState: {
+        LaunchTemplateData: { ImageId: imageId, InstanceType: "t3.micro" },
+      },
+    });
+    const group = yield* CloudControlResource("CcAsg", {
+      typeName: "AWS::AutoScaling::AutoScalingGroup",
+      desiredState: {
+        MinSize: "0",
+        MaxSize: maxSize,
+        VPCZoneIdentifier: [subnetId],
+        LaunchTemplate: {
+          LaunchTemplateId: template.identifier,
+          Version: "1",
+        },
+      },
+    });
+    return { template, group };
+  });
+
+const describeMaxSize = (name: string) =>
+  autoscaling
+    .describeAutoScalingGroups({ AutoScalingGroupNames: [name] })
+    .pipe(Effect.map((r) => r.AutoScalingGroups?.[0]?.MaxSize));
+
+test.provider(
+  "update an Auto Scaling group whose read state has properties outside its schema",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const imageId = yield* getTestAmiId;
+      const subnetId = yield* getAutoScalingTestSubnetId;
+
+      const { group: created } = yield* stack.deploy(asgDef(imageId, subnetId, "0"));
+      expect(created.properties.SuspendedProcesses).toEqual([]);
+      expect(yield* describeMaxSize(created.identifier)).toBe(0);
+
+      const { group: updated, template } = yield* stack.deploy(asgDef(imageId, subnetId, "1"));
+      expect(updated.identifier).toBe(created.identifier);
+      expect(yield* describeMaxSize(updated.identifier)).toBe(1);
+
+      yield* stack.destroy();
+      yield* assertDeleted(updated.identifier, "AWS::AutoScaling::AutoScalingGroup");
+      yield* assertDeleted(template.identifier, "AWS::EC2::LaunchTemplate");
+    }).pipe(logLevel),
+  {
+    tags: ["provider:aws", "provider:aws:cloudcontrol", "provider:aws:autoscaling", "live"],
+    timeout: 360_000,
   },
 );
