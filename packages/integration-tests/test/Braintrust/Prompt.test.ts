@@ -102,7 +102,7 @@ test.provider(
       yield* stack.destroy();
       yield* expectPromptGone(prompt.promptId);
     }),
-  { tags, timeout: 180_000 },
+  { tags },
 );
 
 test.provider(
@@ -266,7 +266,7 @@ test.provider(
       yield* stack.destroy();
       yield* expectPromptGone(prompt.promptId);
     }),
-  { tags, timeout: 180_000 },
+  { tags },
 );
 
 test.provider(
@@ -311,7 +311,7 @@ test.provider(
       yield* stack.destroy();
       yield* expectPromptGone(foreign.id);
     }),
-  { tags, timeout: 180_000 },
+  { tags },
 );
 
 test.provider(

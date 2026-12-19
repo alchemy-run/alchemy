@@ -89,7 +89,6 @@ describe(
         expectOk(body);
         expect(hasEvent("worker-log")(body.result)).toBe(true);
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -99,7 +98,6 @@ describe(
         expectOk(body);
         expect(body.result.row_ids).toEqual(["worker-log"]);
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -111,7 +109,6 @@ describe(
         expect(hasEvent("worker-result")(body.result.page)).toBe(true);
         expect(body.result.summary.experiment_url).toContain("/experiments/");
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -129,7 +126,6 @@ describe(
         expect(hasEvent("worker-summarized")(body.result.page)).toBe(true);
         expect(body.result.summary.data_summary.total_records).toBe(body.result.page.events.length);
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -139,7 +135,6 @@ describe(
         expectOk(body);
         expect(body.result.row_ids).toEqual(["worker-record"]);
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -163,7 +158,6 @@ describe(
         expect(ids).toContain("restore-kept");
         expect(ids).not.toContain("restore-dropped");
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -174,7 +168,6 @@ describe(
         expect(body.result.inserted.row_ids).toEqual(["worker-write-log"]);
         expect(body.result.feedback.status).toBe("success");
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -185,7 +178,6 @@ describe(
         expect(body.result.inserted.row_ids).toEqual(["worker-result"]);
         expect(body.result.feedback.status).toBe("success");
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -195,7 +187,6 @@ describe(
         expectOk(body);
         expect(body.result).toEqual({ echo: "hi" });
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -205,7 +196,6 @@ describe(
         expectOk(body);
         expect(body.result.experimentUrl).toContain("/experiments/");
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -217,7 +207,6 @@ describe(
         // The proxy's own 401 (no usable secret) says "Braintrust gateway error".
         expect(body.result.message).not.toContain("Braintrust gateway error");
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -238,7 +227,6 @@ describe(
         expectOk(body);
         expect(hasEvent("worker-fetch-log")(body.result)).toBe(true);
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -249,7 +237,6 @@ describe(
         expectOk(body);
         expect(hasEvent("worker-read-log")(body.result)).toBe(true);
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -260,7 +247,6 @@ describe(
         expectOk(body);
         expect(body.result.status).toBe("success");
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -281,7 +267,6 @@ describe(
         expectOk(body);
         expect(hasEvent("worker-fetch-result")(body.result)).toBe(true);
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -292,7 +277,6 @@ describe(
         expectOk(body);
         expect(body.result.status).toBe("success");
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -337,7 +321,6 @@ describe(
         expectOk(body);
         expect(hasEvent("worker-fetch-record")(body.result)).toBe(true);
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -348,7 +331,6 @@ describe(
         expectOk(body);
         expect(body.result.status).toBe("success");
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -366,7 +348,6 @@ describe(
         expectOk(body);
         expect(body.result.data_summary.total_records).toBe(records);
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -383,7 +364,6 @@ describe(
         expect(hasEvent("worker-read-record")(body.result.page)).toBe(true);
         expect(body.result.summary.data_summary.total_records).toBe(body.result.page.events.length);
       }),
-      { timeout: 240_000 },
     );
 
     test(
@@ -412,7 +392,6 @@ describe(
         expectOk(body);
         expect(body.result).toEqual({ rows_to_restore: 0, rows_to_delete: 1 });
       }),
-      { timeout: 240_000 },
     );
 
     for (const [binding, route] of [

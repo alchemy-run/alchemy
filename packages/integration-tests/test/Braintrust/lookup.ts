@@ -65,17 +65,6 @@ const passes = <A>(check: (value: A) => void, value: A) => {
 };
 
 /**
- * Budget for a test that makes several group, role, ACL or member writes.
- * Braintrust holds every such write org-wide while it mints a service token
- * and after it removes a service account (measured 2026-11-19: a group PATCH
- * waited 16.7 s on a token create and 28.8 s after an account removal that
- * itself returned in 0.5 s). Most live files mint tokens or remove accounts,
- * and other runs can share the org, so one write can wait minutes: a group
- * test took 235 s in one local run.
- */
-export const permissionWritesTimeout = 300_000;
-
-/**
  * Turn a deployed resource's state row back into the checkpoint a create
  * leaves when its reply never arrives: `creating`, with no attributes. The
  * next deploy then creates it again without knowing what the lost create made.
