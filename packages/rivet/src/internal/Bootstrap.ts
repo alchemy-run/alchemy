@@ -12,6 +12,7 @@ import {
   runProcess,
   stackFromEnv,
 } from "alchemy/Runtime/Bootstrap";
+import { provideProcessTelemetry } from "alchemy/Telemetry";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -91,7 +92,20 @@ export const bootstrap = (
       }
       yield* host(built);
     }
-    return yield* runDurableObjects(yield* Ref.get(hosted), options);
+    const all = yield* Ref.get(hosted);
+    // The node's own telemetry: built once for the life of the process,
+    // with the destinations its classes bound and the Layers they
+    // registered, flushed when it stops. Each actor call exports its own
+    // too, through the Durable Object bridge.
+    const custom = [
+      ...new Set(all.flatMap(({ runtime }) => (runtime.telemetry ? [runtime.telemetry] : []))),
+    ];
+    return yield* runDurableObjects(all, options).pipe(
+      provideProcessTelemetry({
+        telemetry:
+          custom.length === 0 ? undefined : Layer.mergeAll(...(custom as [Layer.Layer<never>])),
+      }),
+    );
   }).pipe(Effect.provide(platform), Effect.scoped);
 
   // Before the platform's Layers read the environment.
