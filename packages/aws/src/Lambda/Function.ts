@@ -2991,65 +2991,102 @@ export const FunctionProvider = () =>
       const publicUrlAccessStatementId = "FunctionURLAllowPublicAccess";
       const publicUrlInvokeStatementId = "FunctionURLAllowPublicInvoke";
 
+      interface ResourcePolicyStatement {
+        Sid?: string;
+        Effect?: string;
+        Principal?: unknown;
+        Action?: unknown;
+        Condition?: Record<string, Record<string, unknown>>;
+      }
+
+      /** The statements of the function's resource policy, keyed by statement ID. */
+      const observePolicyStatements = Effect.fn(function* (
+        functionName: string,
+        qualifier: string | undefined,
+      ) {
+        const { Policy } = yield* Lambda.getPolicy({
+          FunctionName: functionName,
+          Qualifier: qualifier,
+        }).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed({ Policy: "" })));
+        const statements = yield* Effect.try(
+          () =>
+            (JSON.parse(Policy || "{}") as { Statement?: ResourcePolicyStatement[] }).Statement ??
+            [],
+        ).pipe(Effect.orElseSucceed((): ResourcePolicyStatement[] => []));
+        return new Map(statements.map((statement) => [statement.Sid, statement]));
+      });
+
+      const publicUrlPermissions = (functionName: string, qualifier: string | undefined) => [
+        {
+          request: {
+            FunctionName: functionName,
+            Qualifier: qualifier,
+            StatementId: publicUrlAccessStatementId,
+            Action: "lambda:InvokeFunctionUrl",
+            Principal: "*",
+            FunctionUrlAuthType: "NONE",
+          } satisfies Lambda.AddPermissionRequest,
+          condition: ["StringEquals", "lambda:FunctionUrlAuthType", "NONE"] as const,
+        },
+        {
+          request: {
+            FunctionName: functionName,
+            Qualifier: qualifier,
+            StatementId: publicUrlInvokeStatementId,
+            Action: "lambda:InvokeFunction",
+            Principal: "*",
+            InvokedViaFunctionUrl: true,
+          } satisfies Lambda.AddPermissionRequest,
+          condition: ["Bool", "lambda:InvokedViaFunctionUrl", "true"] as const,
+        },
+      ];
+
+      const removePermission = (permission: Lambda.AddPermissionRequest) =>
+        Lambda.removePermission({
+          FunctionName: permission.FunctionName,
+          Qualifier: permission.Qualifier,
+          StatementId: permission.StatementId,
+        }).pipe(
+          retryFunctionMutation,
+          Effect.catchTag("ResourceNotFoundException", () => Effect.void),
+        );
+
+      // Lambda rejects concurrent writes to one function's policy, and a
+      // failed write must not leave the other statement removed, so the two
+      // statements are written one at a time and only when they differ.
       const removePublicFunctionUrlPermissions = Effect.fn(function* (
         functionName: string,
         qualifier: string | undefined,
       ) {
-        const removePermission = (StatementId: string) =>
-          Lambda.removePermission({
-            FunctionName: functionName,
-            Qualifier: qualifier,
-            StatementId,
-          }).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void));
-        yield* Effect.all(
-          [
-            removePermission(publicUrlAccessStatementId),
-            removePermission(publicUrlInvokeStatementId),
-          ],
-          { concurrency: "unbounded" },
-        );
+        const observed = yield* observePolicyStatements(functionName, qualifier);
+        for (const { request } of publicUrlPermissions(functionName, qualifier)) {
+          if (observed.has(request.StatementId)) yield* removePermission(request);
+        }
       });
-
-      const upsertPermission = (permission: Lambda.AddPermissionRequest) =>
-        Lambda.addPermission(permission).pipe(
-          Effect.catchTag("ResourceConflictException", () =>
-            Effect.gen(function* () {
-              yield* Lambda.removePermission({
-                FunctionName: permission.FunctionName,
-                Qualifier: permission.Qualifier,
-                StatementId: permission.StatementId,
-              }).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void));
-              yield* Lambda.addPermission(permission);
-            }),
-          ),
-          retryFunctionMutation,
-        );
 
       const upsertPublicFunctionUrlPermissions = Effect.fn(function* (
         functionName: string,
         qualifier: string | undefined,
       ) {
-        yield* Effect.all(
-          [
-            upsertPermission({
-              FunctionName: functionName,
-              Qualifier: qualifier,
-              StatementId: publicUrlAccessStatementId,
-              Action: "lambda:InvokeFunctionUrl",
-              Principal: "*",
-              FunctionUrlAuthType: "NONE",
-            }),
-            upsertPermission({
-              FunctionName: functionName,
-              Qualifier: qualifier,
-              StatementId: publicUrlInvokeStatementId,
-              Action: "lambda:InvokeFunction",
-              Principal: "*",
-              InvokedViaFunctionUrl: true,
-            }),
-          ],
-          { concurrency: "unbounded" },
-        );
+        const observed = yield* observePolicyStatements(functionName, qualifier);
+        for (const { request, condition } of publicUrlPermissions(functionName, qualifier)) {
+          const statement = observed.get(request.StatementId);
+          const [operator, key, value] = condition;
+          if (
+            statement?.Effect === "Allow" &&
+            statement.Principal === request.Principal &&
+            statement.Action === request.Action &&
+            statement.Condition?.[operator]?.[key] === value
+          ) {
+            continue;
+          }
+          if (statement) yield* removePermission(request);
+          yield* Lambda.addPermission(request).pipe(
+            retryFunctionMutation,
+            // Added by a concurrent reconcile of the same function.
+            Effect.catchTag("ResourceConflictException", () => Effect.void),
+          );
+        }
       });
 
       const deleteFunctionUrl = Effect.fn(function* (
