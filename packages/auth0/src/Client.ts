@@ -1,6 +1,8 @@
 import * as auth0 from "@distilled.cloud/auth0";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
+import type { InputProps } from "alchemy/Input";
+import { isExpr } from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -407,13 +409,18 @@ export const ClientProvider = () =>
     stables: ["clientId", "domain"],
 
     diff: Effect.fn(function* ({ news, olds }) {
-      if (!isResolved(news)) return undefined;
+      // Compared even while another prop is unknown at plan time. An API's
+      // identifier is unknown then only when that API is created or
+      // replaced, so the application must be replaced too.
+      if (olds === undefined || isExpr(news)) return undefined;
+      const { resourceServerIdentifier } = news as InputProps<ClientProps>;
       if (
-        olds !== undefined &&
-        (news.resourceServerIdentifier ?? undefined) !==
-          (olds.resourceServerIdentifier ?? undefined)
+        !isResolved(resourceServerIdentifier) ||
+        (resourceServerIdentifier ?? undefined) !== (olds.resourceServerIdentifier ?? undefined)
       ) {
-        return { action: "replace" } as const;
+        // The replacement carries the old application's markers, so
+        // reconcile would find the old one and take it: delete it first.
+        return { action: "replace", deleteFirst: true } as const;
       }
       return undefined;
     }),
@@ -467,6 +474,14 @@ export const ClientProvider = () =>
         });
       } else {
         yield* refuseProtected(client);
+        // Auth0 cannot move an application to another API: never pass the
+        // one being replaced off as its replacement.
+        const held = client.resource_server_identifier;
+        if (held !== undefined && held !== news.resourceServerIdentifier) {
+          return yield* new ProtectedAuth0Object({
+            message: `Auth0 client ${client.client_id} belongs to the API ${String(held)}, not ${news.resourceServerIdentifier ?? "none"}, and Auth0 cannot change it: delete it, then deploy again.`,
+          });
+        }
       }
 
       // Sync: PATCH only the settings and metadata keys that differ from

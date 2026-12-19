@@ -1,6 +1,8 @@
 import * as auth0 from "@distilled.cloud/auth0";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
+import type { InputProps } from "alchemy/Input";
+import { isExpr } from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
@@ -433,6 +435,14 @@ const waitUntilGone = (connectionId: string) =>
       until: (connection) => connection === undefined,
       times: 10,
     }),
+    // A replacement created under the same name would find this one and take it.
+    Effect.flatMap((connection) =>
+      connection === undefined
+        ? Effect.void
+        : new ProtectedAuth0Object({
+            message: `Auth0 is still deleting connection ${connectionId}: run the command again in a minute.`,
+          }),
+    ),
   );
 
 export const ConnectionProvider = () =>
@@ -440,16 +450,23 @@ export const ConnectionProvider = () =>
     stables: ["connectionId", "name", "strategy"],
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news)) return undefined;
-      if (olds === undefined) return undefined;
+      // Strategy and name are compared even while another prop (a new
+      // application's ID) is unknown at plan time.
+      if (olds === undefined || isExpr(news)) return undefined;
+      const props = news as InputProps<ConnectionProps>;
       // Name and strategy are set on create only.
-      if (news.strategy !== olds.strategy) return { action: "replace" } as const;
       const current = output?.name ?? olds.name;
+      if (isResolved(props.strategy) && props.strategy !== olds.strategy) {
+        // Reconcile finds a connection by its name, so under the same name
+        // the replacement would take the old one: delete it first.
+        return { action: "replace", deleteFirst: props.name === current } as const;
+      }
       const renamed =
-        news.name !== undefined
-          ? news.name !== current
+        isResolved(props.name) &&
+        (props.name !== undefined
+          ? props.name !== current
           : // Back to the generated name from an explicit one.
-            olds.name !== undefined;
+            olds.name !== undefined);
       if (renamed) return { action: "replace" } as const;
       return undefined;
     }),
@@ -522,6 +539,13 @@ export const ConnectionProvider = () =>
                 ),
               ),
             ),
+            // A 409 with no connection of that name: Auth0 is still deleting
+            // one (a replacement under the same name). Wait for it.
+            Effect.retry({
+              while: (error) => error._tag === "Conflict",
+              schedule: Schedule.spaced("3 seconds"),
+              times: 15,
+            }),
           );
         connection = created.connection;
         // A connection this call created is enabled for no application yet.
@@ -530,6 +554,13 @@ export const ConnectionProvider = () =>
         yield* refuseProtected(connection);
       }
       const connectionId = connection.id!;
+      // Auth0 cannot change a connection's strategy: never pass the one
+      // being replaced off as its replacement.
+      if (connection.strategy !== undefined && connection.strategy !== news.strategy) {
+        return yield* new ProtectedAuth0Object({
+          message: `Auth0 connection ${connectionId} (${name}) has the strategy ${connection.strategy}, not ${news.strategy}, and Auth0 cannot change it: delete it, then deploy again.`,
+        });
+      }
 
       // Sync settings: PATCH only what differs from what Auth0 holds.
       const update: Omit<auth0.UpdateConnectionRequest, "id"> = {};

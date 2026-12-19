@@ -176,3 +176,36 @@ test.provider(
     }),
   { tags, exclusive: auth0Applications, timeout: 120_000 },
 );
+
+test.provider(
+  "moving an API's client to another API replaces the client",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // Both APIs stay deployed in every step.
+      const deployFor = (owner: "First" | "Second") =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const first = yield* Auth0.ResourceServer("FirstApi", {});
+            const second = yield* Auth0.ResourceServer("SecondApi", {});
+            const client = yield* Auth0.Client("ApiClient", {
+              appType: "resource_server",
+              resourceServerIdentifier: (owner === "First" ? first : second).identifier,
+            });
+            return { first, second, client };
+          }),
+        );
+
+      const before = yield* deployFor("First");
+      const after = yield* deployFor("Second");
+      expect(after.client.clientId).not.toEqual(before.client.clientId);
+      const fetched = yield* auth0.getClient({ id: after.client.clientId });
+      expect(fetched.resource_server_identifier).toEqual(after.second.identifier);
+      expect(yield* waitUntilGone(before.client.clientId)).toEqual("gone");
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(after.client.clientId)).toEqual("gone");
+    }),
+  { tags, exclusive: auth0Applications, timeout: 120_000 },
+);

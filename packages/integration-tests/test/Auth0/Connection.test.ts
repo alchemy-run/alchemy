@@ -197,3 +197,45 @@ test.provider(
     }),
   { tags, timeout: 120_000 },
 );
+
+test.provider(
+  "a strategy change under the same name replaces the connection",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // An explicit name kept across the change: the replacement must not
+      // find the old connection by that name and take it.
+      const name = `alchemy-strategy-${stack.stage.replace(/[^a-zA-Z0-9]+/g, "-")}`.slice(0, 60);
+      const deployWith = (strategy: "auth0" | "google-oauth2") =>
+        stack.deploy(
+          Auth0.Connection("Strategy", {
+            name,
+            strategy,
+            ...(strategy === "google-oauth2"
+              ? {
+                  options: {
+                    client_id: "alchemy-test.apps.googleusercontent.com",
+                    client_secret: Redacted.make("alchemy-test-not-a-real-secret"),
+                  } as Auth0.ConnectionOptions,
+                }
+              : {}),
+          }),
+        );
+
+      const database = yield* deployWith("auth0");
+      expect(database.strategy).toEqual("auth0");
+
+      const google = yield* deployWith("google-oauth2");
+      expect(google.connectionId).not.toEqual(database.connectionId);
+      expect(google.name).toEqual(name);
+      expect(google.strategy).toEqual("google-oauth2");
+      const fetched = yield* auth0.getConnection({ id: google.connectionId });
+      expect(fetched.strategy).toEqual("google-oauth2");
+      expect(yield* waitUntilGone(database.connectionId)).toEqual("gone");
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(google.connectionId)).toEqual("gone");
+    }),
+  { tags, timeout: 120_000 },
+);
