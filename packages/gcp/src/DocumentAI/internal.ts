@@ -14,7 +14,7 @@ import {
 } from "../Labels.ts";
 
 // Document AI is only served from the `us` / `eu` multi-region deployments, so the
-// default stays `us` rather than following `GCP.Region`.
+// default stays `us` rather than following `GCP.region`.
 export const DEFAULT_LOCATION = "us";
 /**
  * The distilled Document AI client talks to `documentai.googleapis.com`

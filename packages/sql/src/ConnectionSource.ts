@@ -8,7 +8,7 @@ import * as Redacted from "effect/Redacted";
  * A database connection-string source, in every shape alchemy hands them
  * out:
  *
- * - a literal / `Redacted` string
+ * - a `Redacted` string
  * - a resource Output (Neon `project.connectionUri`, PlanetScale
  *   `role.connectionUrl`, Prisma `connection.databaseUrl`, ...) — bound
  *   into the host environment at deploy and read back at runtime
@@ -16,9 +16,7 @@ import * as Redacted from "effect/Redacted";
  *   `connectionString`)
  */
 export type ConnectionSource =
-  | string
   | Redacted.Redacted<string>
-  | Output.Output<string>
   | Output.Output<Redacted.Redacted<string>>
   | Effect.Effect<Redacted.Redacted<string>, never, RuntimeContext>;
 
@@ -32,9 +30,6 @@ export type StaticConnectionSource = Exclude<
   ConnectionSource,
   Effect.Effect<Redacted.Redacted<string>, never, RuntimeContext>
 >;
-
-const toRedacted = (value: string | Redacted.Redacted<string>): Redacted.Redacted<string> =>
-  typeof value === "string" ? Redacted.make(value) : value;
 
 /**
  * Resolve a {@link ConnectionSource} to its runtime accessor effect.
@@ -50,14 +45,13 @@ export const resolveConnectionSource = (
   Effect.gen(function* () {
     if (Output.isOutput(source)) {
       // Output values resolve against the host env, without requirements.
-      const accessor = yield* source as Output.Output<string | Redacted.Redacted<string>, never>;
-      return Effect.map(accessor as Effect.Effect<string | Redacted.Redacted<string>>, toRedacted);
+      return yield* source as Output.Output<Redacted.Redacted<string>, never>;
     }
     if (Effect.isEffect(source)) {
       // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- RuntimeContext is satisfied by the host at runtime
       return source as Effect.Effect<Redacted.Redacted<string>>;
     }
-    return Effect.succeed(toRedacted(source));
+    return Effect.succeed(source);
   }) as Effect.Effect<Effect.Effect<Redacted.Redacted<string>>>;
 
 /**
@@ -86,11 +80,8 @@ export const staticConnectionSource = (
  * connection string itself must never be stored.
  */
 export const connectionSourceDigest = (source: StaticConnectionSource): Output.Output<string> => {
-  const digest = (value: string | Redacted.Redacted<string>) =>
-    sha256(typeof value === "string" ? value : Redacted.value(value));
+  const digest = (value: Redacted.Redacted<string>) => value.pipe(Redacted.value, sha256);
   return Output.isOutput(source)
-    ? (Output.mapEffect(digest)(
-        source as Output.Output<string | Redacted.Redacted<string>>,
-      ) as Output.Output<string>)
-    : (Output.fromEffect(digest(source)) as Output.Output<string>);
+    ? (Output.mapEffect(digest)(source) as Output.Output<string>)
+    : (source.pipe(digest, Output.fromEffect) as Output.Output<string>);
 };

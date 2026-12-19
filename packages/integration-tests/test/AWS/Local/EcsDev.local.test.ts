@@ -356,6 +356,38 @@ describe.sequential("EcsDev", { tags: ["provider:aws", "provider:aws:ecs", "loca
   );
 
   test.provider(
+    "dev mode plans no update for an unchanged registry-image task (#3565)",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        // A registry image has nothing local to watch. Its watch loop must
+        // stay parked rather than end, or each plan counts it as dead.
+        const program = Effect.gen(function* () {
+          return yield* AWS.ECS.Task("EcsDevRegistryTask", {
+            image: "busybox:stable",
+            command: ["true"],
+            cpu: 256,
+            memory: 512,
+            networkMode: "bridge",
+            requiresCompatibilities: ["EC2"],
+            runtimePlatform: hostRuntimePlatform,
+          });
+        });
+
+        yield* stack.deploy(program);
+        const plan = yield* stack.plan(program);
+        const action = (Object.values(plan.resources) as any[]).find(
+          (node: any) => node.resource.LogicalId === "EcsDevRegistryTask",
+        )?.action;
+        expect(action).toBe("noop");
+
+        yield* stack.destroy();
+      }),
+    { timeout: 300_000 },
+  );
+
+  test.provider(
     "dev mode applies logging.retention to the task's log group",
     (stack) =>
       Effect.gen(function* () {
@@ -616,10 +648,9 @@ describe.sequential("EcsDev", { tags: ["provider:aws", "provider:aws:ecs", "loca
         const program = Effect.gen(function* () {
           const cluster = yield* AWS.ECS.Cluster("EcsReloadMainCluster");
           // Declared WITHOUT an inline impl — the platform marks it
-          // external and the bundle runs as-is (a plain Bun server).
+          // external and the bundle runs as-is (a plain Node.js server).
           const task = yield* AWS.ECS.Task("EcsReloadMainTask", {
             main: mainPath,
-            image: "oven/bun:1",
             port: MAIN_RELOAD_PORT,
             cpu: 256,
             memory: 512,
@@ -781,7 +812,6 @@ describe.sequential("EcsDev", { tags: ["provider:aws", "provider:aws:ecs", "loca
           const service = yield* AWS.ECS.Service("EcsSvcMainService", {
             cluster,
             main: path.join(clone, "server.ts"),
-            image: "oven/bun:1",
             port: MAIN_RELOAD_PORT,
             cpu: 256,
             memory: 512,

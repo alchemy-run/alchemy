@@ -35,6 +35,31 @@ describe(
         }),
       { timeout: 300_000 },
     );
+
+    // #4216: a store is usable (associable with a Function, writable) only
+    // once it leaves PROVISIONING, so the deploy must not return before then.
+    test.provider(
+      "deploy returns once the key value store is provisioned",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
+          const deployed = yield* stack.deploy(
+            Effect.gen(function* () {
+              return yield* KeyValueStore("ProvisionedKeyValueStore", { comment: "ready" });
+            }),
+          );
+
+          const observed = yield* cloudfront.describeKeyValueStore({
+            Name: deployed.keyValueStoreName,
+          });
+          expect(observed.KeyValueStore?.Status).not.toBe("PROVISIONING");
+
+          yield* stack.destroy();
+          yield* assertKeyValueStoreDeleted(deployed.keyValueStoreName);
+        }),
+      { timeout: 300_000 },
+    );
   },
 );
 

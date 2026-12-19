@@ -386,6 +386,20 @@ describe("Ignore rules (in-memory trees)", { tags: ["unit", "local"] }, () => {
       }),
     );
 
+    it.effect("keeps a pruned directory that the rules only empty", () =>
+      Effect.gen(function* () {
+        // `cache/**` excludes everything below `cache`, not `cache` itself:
+        // Docker sends it as an empty directory.
+        const { kept, reads } = yield* walkTree(
+          tree("cache/x", "cache/sub/y", "app.ts"),
+          "cache/**\n",
+          "dockerignore",
+        );
+        expect(kept).toEqual(["app.ts", "cache/"]);
+        expect(reads).not.toContain("cache");
+      }),
+    );
+
     it.effect("forced paths are kept and their parents are never pruned", () =>
       Effect.gen(function* () {
         const { files } = yield* walkTree(
@@ -417,6 +431,33 @@ describe("Ignore rules (in-memory trees)", { tags: ["unit", "local"] }, () => {
             ),
         });
         expect(entries.map((entry) => entry.path)).toEqual(["src", "src/index.ts"]);
+      }),
+    );
+
+    // Git reads a deeper `.gitignore` after an outer one, so its rules win
+    // for the paths they match (#4525).
+    it.effect("a deeper rule set overrides an outer one, as git does", () =>
+      Effect.gen(function* () {
+        const rules = combineIgnoreRules("gitignore", [
+          parseIgnoreRules("dist/\n*.log\n!debug.log\n", "gitignore", { prefix: "app" }),
+          parseIgnoreRules("!keep.log\n!dist/out.js\ndebug.log\n", "gitignore"),
+        ]);
+        // A deeper `!` re-includes what the outer file excludes.
+        expect(rules.ignores("keep.log")).toBe(false);
+        expect(rules.ignores("other.log")).toBe(true);
+        // A deeper exclusion wins over the outer `!`.
+        expect(rules.ignores("debug.log")).toBe(true);
+        // Nothing below an excluded directory comes back.
+        expect(rules.ignores("dist/out.js")).toBe(true);
+        expect(rules.prunes("dist")).toBe(true);
+
+        // Combined again (as a nested walk would be), the order still holds.
+        const nested = combineIgnoreRules("gitignore", [
+          rules,
+          parseIgnoreRules("keep.log\n", "gitignore", { prefix: "" }),
+        ]);
+        expect(nested.ignores("keep.log")).toBe(true);
+        expect(nested.ignores("other.log")).toBe(true);
       }),
     );
 

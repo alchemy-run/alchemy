@@ -58,7 +58,7 @@ export type StudySpec = {
 export type StudyProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the Study.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -295,13 +295,7 @@ export const StudyProvider = () =>
 
       if (current === undefined) {
         const created = yield* aiplatform
-          .createProjectsLocationsStudies({
-            parent,
-            body: {
-              displayName,
-              studySpec,
-            },
-          })
+          .createProjectsLocationsStudies({ displayName, studySpec, parent })
           .pipe(Effect.catchTag("Conflict", () => lookupByDisplayName(parent, displayName)));
         current = created ?? undefined;
       }

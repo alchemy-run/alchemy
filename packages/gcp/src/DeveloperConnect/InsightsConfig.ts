@@ -68,7 +68,7 @@ export type InsightsConfigProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the config. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -394,9 +394,9 @@ export const InsightsConfigProvider = () =>
       if (current === undefined) {
         const created = yield* developerconnect
           .createProjectsLocationsInsightsConfigs({
+            ...body,
             parent: parentOf(env.project, location),
             insightsConfigId,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -422,20 +422,20 @@ export const InsightsConfigProvider = () =>
       if (changed) {
         const operation = yield* developerconnect
           .patchProjectsLocationsInsightsConfigs({
-            name: current.name ?? name,
-            body: compact({
+            ...compact({
               ...body,
               appHubApplication: undefined,
               projects: undefined,
             }),
+            name: current.name ?? name,
           })
           .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
         if (operation === undefined) {
           const created = yield* developerconnect
             .createProjectsLocationsInsightsConfigs({
+              ...body,
               parent: parentOf(env.project, location),
               insightsConfigId,
-              body,
             })
             .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
           if (created !== undefined) {

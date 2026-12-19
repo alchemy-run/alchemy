@@ -30,7 +30,7 @@ export type LocationsNoteProps = NoteProps & {
    * Location (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the note. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
 };
@@ -222,9 +222,9 @@ export const LocationsNoteProvider = () =>
           create: (request) =>
             retryTransient(
               containeranalysis.createProjectsLocationsNotes({
+                ...request.body,
                 parent: request.parent,
                 noteId: request.noteId,
-                body: request.body,
               }),
             ).pipe(
               Effect.catchTag("Conflict", () =>
@@ -234,9 +234,9 @@ export const LocationsNoteProvider = () =>
           patch: (request) =>
             retryTransient(
               containeranalysis.patchProjectsLocationsNotes({
+                ...request.body,
                 name: request.name,
                 updateMask: request.updateMask,
-                body: request.body,
               }),
             ),
         },

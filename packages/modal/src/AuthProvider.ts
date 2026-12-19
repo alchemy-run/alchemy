@@ -12,11 +12,11 @@ import { getEnv, getEnvRedacted, mapPromptCancellation } from "alchemy/Auth/Env"
 import {
   collectFieldValues,
   storedSecret,
-  storedValueText,
   validateFieldValues,
   type StoredValues,
 } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
@@ -89,7 +89,7 @@ const tokenFields: ReadonlyArray<ConfigureField> = [
 
 const storedConfig = (values: StoredValues): ModalAuthConfig => ({
   method: "stored",
-  tokenId: (storedValueText(values.tokenId) ?? "").trim(),
+  tokenId: (reveal(values.tokenId) ?? "").trim(),
   tokenSecret: Redacted.value(storedSecret(values.tokenSecret) ?? Redacted.make("")).trim(),
 });
 
@@ -150,9 +150,7 @@ const browserLogin = Effect.gen(function* () {
           )
         : Effect.succeed({
             tokenId: result.tokenId,
-            tokenSecret: Redacted.isRedacted(result.tokenSecret)
-              ? Redacted.value(result.tokenSecret)
-              : result.tokenSecret,
+            tokenSecret: reveal(result.tokenSecret),
             workspace: result.workspaceUsername || undefined,
           }),
     ),

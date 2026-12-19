@@ -1,0 +1,207 @@
+---
+title: Container Instances
+description: Run your program or any image as an Azure Container Instances container group, billed per second, with sidecars, run-to-completion jobs, Spot capacity, a private subnet and bindings.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+**Azure Container Instances** runs a **container group**: one or more
+containers scheduled together on one host, sharing a network, an IP
+address and volumes. There's no cluster, no environment and no plan to
+create first. You pay per second for the CPU and memory the group asks
+for, while it runs. A group doesn't scale: it's the containers you list,
+until you stop or change it.
+
+<Tree
+  nodes={[
+    {
+      id: "group", label: "Api", type: "container group · public IP", icon: "box",
+      areas: ["api cache"], phoneAreas: ["api", "cache"], colGap: 6,
+    },
+    { id: "api", label: "Api", type: "your program · :3000", parent: "group", tone: "accent", icon: "server", specs: [["cpu", "1"], ["memory", "1.5 GB"]] },
+    { id: "cache", label: "cache", type: "redis · :6379", parent: "group", icon: "database", specs: [["cpu", "0.5"], ["memory", "0.5 GB"]] },
+  ]}
+  links={[{ from: "api", to: "cache", label: "localhost" }]}
+  caption="The containers in a group share one network namespace, so the program reaches its sidecar on localhost. The group has one public address, and you pay for the sum of its containers' CPU and memory."
+/>
+
+## Run your program
+
+A container group is a class. Alchemy bundles the program, layers it onto
+a public Node.js image, pushes it to a registry it creates for the group,
+and runs it with a public IP and a managed identity. No Docker is needed:
+
+```typescript title="src/api.ts"
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export default class Api extends Azure.ContainerInstance.ContainerGroup<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.succeed(HttpServerResponse.text("hello from a container")),
+    };
+  }),
+) {}
+```
+
+Yield it from your Stack and return `api.url`. A deploy waits until the
+group is running.
+
+:::caution[A change restarts the containers]
+Azure re-creates the containers on every change, so in-memory state is
+lost and the IP can change. Use `api.url` or `api.fqdn`, never `api.ip`.
+:::
+
+## Run a loop beside `fetch`
+
+`run` runs next to the HTTP handler for as long as the group does:
+
+```typescript
+import * as Schedule from "effect/Schedule";
+
+Effect.gen(function* () {
+  return {
+    run: Effect.log("tick").pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.asVoid),
+    fetch: Effect.succeed(HttpServerResponse.text("ok")),
+  };
+});
+```
+
+Container Instances has no triggers. To work through a queue, receive from
+it in `run`:
+
+```typescript
+const orders = yield* Azure.ServiceBus.QueueRead(Orders);
+return {
+  run: Effect.gen(function* () {
+    const message = yield* orders.receive({ timeoutSeconds: 30 });
+    if (message !== undefined) {
+      yield* Effect.log(message.text);
+      yield* orders.complete(message);
+    }
+  }).pipe(Effect.orDie, Effect.forever),
+};
+```
+
+Provide `Azure.ServiceBus.QueueReadHttp`. For consumers that scale with
+the queue, use [Container Apps](/azure/compute/container-apps).
+
+## Size it
+
+```typescript
+export default class Api extends Azure.ContainerInstance.ContainerGroup<Api>()(
+  "Api",
+  { main: import.meta.url, cpu: 2, memoryInGB: 4, port: 8080, location: "westeurope" },
+  program,
+) {}
+```
+
+Changing `cpu` or `memoryInGB` replaces the group.
+
+## Add a sidecar
+
+List more containers beside the program. They share its network:
+
+```typescript
+export default class Api extends Azure.ContainerInstance.ContainerGroup<Api>()(
+  "Api",
+  {
+    main: import.meta.url,
+    containers: [
+      { name: "cache", image: "mcr.microsoft.com/cbl-mariner/base/redis:6.2", cpu: 0.5, memoryInGB: 0.5 },
+    ],
+  },
+  program, // reaches the cache on localhost:6379
+) {}
+```
+
+## Run an image
+
+Without `main`, the group runs the images you list:
+
+```typescript
+const web = yield* Azure.ContainerInstance.ContainerGroup("Web", {
+  containers: [
+    {
+      name: "web",
+      image: "mcr.microsoft.com/azuredocs/aci-helloworld",
+      cpu: 0.5,
+      memoryInGB: 0.5,
+      ports: [{ port: 80 }],
+    },
+  ],
+  ipAddress: { type: "Public", ports: [{ port: 80, protocol: "TCP" }] },
+});
+```
+
+## Run to completion
+
+With `restartPolicy: "Never"`, the group runs once and stops. You pay
+only while it runs:
+
+```typescript
+yield* Azure.ContainerInstance.ContainerGroup("WordCount", {
+  restartPolicy: "Never",
+  containers: [
+    { name: "job", image: "mcr.microsoft.com/azuredocs/aci-wordcount", cpu: 1, memoryInGB: 1 },
+  ],
+});
+```
+
+Add `priority: "Spot"` to run on spare capacity at a discount. Azure can
+evict a Spot group, and it can't have a public IP.
+
+## Bind Azure resources
+
+Bindings assign the group's managed identity the smallest data role on
+one resource. `BlobContainerReadWrite` assigns **Storage Blob Data
+Contributor** on the container:
+
+```typescript
+const files = yield* Azure.Storage.BlobContainerReadWrite(Files);
+// …provided with Effect.provide(Azure.Storage.BlobContainerReadWriteHttp)
+```
+
+See [Managed identity & bindings](/azure/security/identity).
+
+## Send logs to a workspace
+
+```typescript
+import type * as Redacted from "effect/Redacted";
+
+const logs = yield* Azure.LogAnalytics.Workspace("Logs");
+yield* Azure.ContainerInstance.ContainerGroup("Api", {
+  main: "./src/api.ts",
+  logAnalytics: {
+    workspaceId: logs.customerId,
+    workspaceKey: logs.primarySharedKey.as<Redacted.Redacted<string>>(),
+  },
+});
+```
+
+## Start and stop it from another runtime
+
+`StartContainerGroup`, `StopContainerGroup` and `RestartContainerGroup`
+each assign a custom role with only their one action, on this group only.
+A stopped group costs nothing:
+
+```typescript
+// init
+const restart = yield* Azure.ContainerInstance.RestartContainerGroup(worker);
+// runtime
+yield* restart();
+```
+
+Provide `Azure.ContainerInstance.RestartContainerGroupHttp`.
+
+## Where next
+
+- [Choosing a runtime](/azure/compute/choosing-a-runtime) — Container
+  Instances next to Container Apps and AKS.
+- [Container Registry](/azure/compute/container-registry) — where your
+  images live.
+- [ContainerInstance reference](/providers/azure/containerinstance) —
+  every prop.

@@ -27,7 +27,7 @@ export type NetworkEdgeSecurityServiceProps = {
   /**
    * Region the service lives in. Immutable — changing it replaces the
    * service. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -402,13 +402,11 @@ export const NetworkEdgeSecurityServiceProvider = () =>
       if (current === undefined) {
         yield* compute
           .insertNetworkEdgeSecurityServices({
+            name: networkEdgeSecurityServiceName,
+            description: desiredDescription,
+            securityPolicy: news.securityPolicy,
             project: env.project,
             region,
-            body: {
-              name: networkEdgeSecurityServiceName,
-              description: desiredDescription,
-              securityPolicy: news.securityPolicy,
-            },
           })
           .pipe(
             Effect.flatMap((operation) =>
@@ -434,14 +432,12 @@ export const NetworkEdgeSecurityServiceProvider = () =>
           region,
           networkEdgeSecurityServiceName,
           compute.patchNetworkEdgeSecurityServices({
+            fingerprint: latest.fingerprint,
+            description: desiredDescription,
+            securityPolicy: news.securityPolicy ?? current.securityPolicy,
             project: env.project,
             region,
             networkEdgeSecurityService: networkEdgeSecurityServiceName,
-            body: {
-              fingerprint: latest.fingerprint,
-              description: desiredDescription,
-              securityPolicy: news.securityPolicy ?? current.securityPolicy,
-            },
           }),
         );
         current =

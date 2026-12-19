@@ -1,5 +1,6 @@
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import type { Bucket } from "./Bucket.ts";
 
@@ -35,7 +36,9 @@ export interface RestoreObject extends Binding.Service<
   (
     bucket: Bucket,
   ) => Effect.Effect<
-    (request: RestoreObjectRequest) => Effect.Effect<S3.RestoreObjectOutput, S3.RestoreObjectError>
+    (
+      request: RestoreObjectRequest,
+    ) => Effect.Effect<S3.RestoreObjectOutput, S3.RestoreObjectError, RuntimeContext>
   >
 > {}
 export const RestoreObject = Binding.Service<RestoreObject>("AWS.S3.RestoreObject");

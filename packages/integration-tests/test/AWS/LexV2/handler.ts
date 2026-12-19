@@ -13,13 +13,6 @@ const main = path.resolve(import.meta.dirname, "handler.ts");
 
 export class LexTestFunction extends Lambda.Function<Lambda.Function>()("LexTestFunction") {}
 
-const contentOf = (content: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  content === undefined
-    ? undefined
-    : typeof content === "string"
-      ? content
-      : Redacted.value(content);
-
 /**
  * Surface a typed failure as JSON. Only `AccessDeniedException` (fresh IAM
  * policy propagation) maps to a retryable 502 — any other tag is terminal
@@ -128,12 +121,14 @@ export default LexTestFunction.make(
             recognizeText({
               localeId: "en_US",
               sessionId: body.sessionId,
-              text: body.text,
+              text: Redacted.make(body.text),
             }),
             (reply) => ({
               intent: reply.sessionState?.intent?.name ?? null,
               state: reply.sessionState?.intent?.state ?? null,
-              messages: (reply.messages ?? []).map((message) => contentOf(message.content)),
+              messages: (reply.messages ?? []).map((message) =>
+                message.content?.pipe(Redacted.value),
+              ),
               interpretations: (reply.interpretations ?? []).map(
                 (interpretation) => interpretation.intent?.name,
               ),
@@ -176,7 +171,7 @@ export default LexTestFunction.make(
                 sessionAttributes: body.attributes,
               },
               // ElicitIntent requires a message to relay to the user.
-              messages: [{ contentType: "PlainText", content: "How can I help?" }],
+              messages: [{ contentType: "PlainText", content: Redacted.make("How can I help?") }],
               // Default is speech — the test locale has no voice configured.
               responseContentType: "text/plain; charset=utf-8",
             }),

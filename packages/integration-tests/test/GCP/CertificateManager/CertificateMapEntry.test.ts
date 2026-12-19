@@ -2,7 +2,9 @@ import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as certificatemanager from "@distilled.cloud/gcp/certificatemanager_v1";
+import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
@@ -93,7 +95,7 @@ test.provider(
           const certA = yield* GCP.CertificateManager.Certificate("TlsA", {
             location: "global",
             pemCertificate: CERT_A,
-            pemPrivateKey: KEY_A,
+            pemPrivateKey: Redacted.make(KEY_A),
           });
           const entry = yield* GCP.CertificateManager.CertificateMapEntry("Www", {
             certificateMap: map.name,
@@ -123,6 +125,19 @@ test.provider(
       expect(created.entry.hostname).toEqual("alchemy-ssl-a.test");
       expect(created.entry.certificates).toContain(created.certA.name);
       expect(created.entry.createTime).toEqual(expect.any(String));
+      // `state` and `updateTime` change asynchronously on Google's side.
+      expect(created.entry).not.toHaveProperty("state");
+      expect(created.entry).not.toHaveProperty("updateTime");
+      expect(created.certA).not.toHaveProperty("usedBy");
+
+      // Attaching the entry populates `usedBy` on the certificate and transitions
+      // entry `state`; drift detection must still report all resources unchanged.
+      const drift = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+      );
+      expect(drift.resources.FrontendMap?.action).toEqual("unchanged");
+      expect(drift.resources.TlsA?.action).toEqual("unchanged");
+      expect(drift.resources.Www?.action).toEqual("unchanged");
 
       const fetched =
         yield* certificatemanager.getProjectsLocationsCertificateMapsCertificateMapEntries({
@@ -148,7 +163,7 @@ test.provider(
             certificateId: created.certA.certificateId,
             location: "global",
             pemCertificate: CERT_A,
-            pemPrivateKey: KEY_A,
+            pemPrivateKey: Redacted.make(KEY_A),
           });
           const entry = yield* GCP.CertificateManager.CertificateMapEntry("Www", {
             certificateMap: map.name,

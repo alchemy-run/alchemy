@@ -77,7 +77,7 @@ export type CaPoolProps = {
    * Certificate Authority Service location (`us-central1`, `us-east1`,
    * …). Immutable — changing it replaces the pool. `US-CENTRAL1` is
    * accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -528,9 +528,9 @@ export const CaPoolProvider = () =>
       if (current === undefined) {
         const created = yield* privateca
           .createProjectsLocationsCaPools({
+            ...toCreateBody(news, desiredLabels),
             parent: `projects/${env.project}/locations/${location}`,
             caPoolId,
-            body: toCreateBody(news, desiredLabels),
           })
           .pipe(
             Effect.retry({
@@ -573,14 +573,11 @@ export const CaPoolProvider = () =>
         ].filter((field): field is string => field !== undefined);
 
         const operation = yield* privateca.patchProjectsLocationsCaPools({
+          labels: desiredLabels,
+          publishingOptions: desiredPublishing,
+          issuancePolicy: desiredIssuance,
           name,
           updateMask: updateMask.join(","),
-          body: {
-            name,
-            labels: desiredLabels,
-            publishingOptions: desiredPublishing,
-            issuancePolicy: desiredIssuance,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(name);

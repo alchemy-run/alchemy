@@ -63,7 +63,7 @@ export type ConnectionProfileProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * profile. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -276,7 +276,7 @@ export interface ConnectionProfileLookup {
  *     hostname: "10.0.0.8",
  *     port: 3306,
  *     username: "datastream",
- *     password: process.env.MYSQL_PASSWORD,
+ *     password: yield* Config.redacted("MYSQL_PASSWORD"),
  *   },
  *   staticServiceIpConnectivity: {},
  *   force: true,
@@ -799,11 +799,11 @@ export const ConnectionProfileProvider = () =>
       if (current === undefined) {
         yield* ds
           .createProjectsLocationsConnectionProfiles({
+            ...body,
             parent: locationParent(env.project, location),
             connectionProfileId,
             force: news.force,
             validateOnly: news.validateOnly,
-            body,
           })
           .pipe(
             Effect.catchTag("Conflict", () => Effect.undefined),
@@ -956,11 +956,11 @@ export const ConnectionProfileProvider = () =>
           patch.privateConnectivity = connectivity.privateConnectivity;
         }
         const operation = yield* ds.patchProjectsLocationsConnectionProfiles({
+          ...patch,
           name: current.name ?? name,
           updateMask: mask,
           force: news.force,
           validateOnly: news.validateOnly,
-          body: patch,
         });
         yield* settleOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

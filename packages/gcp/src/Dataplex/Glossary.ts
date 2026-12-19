@@ -41,7 +41,7 @@ export type GlossaryProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the glossary. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -271,13 +271,11 @@ export const GlossaryProvider = () =>
       if (current === undefined) {
         const created = yield* dataplex
           .createProjectsLocationsGlossaries({
+            description: news.description,
+            displayName: news.displayName,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             glossaryId,
-            body: {
-              description: news.description,
-              displayName: news.displayName,
-              labels: desiredLabels,
-            },
           })
           .pipe(
             retryQuota,
@@ -302,6 +300,10 @@ export const GlossaryProvider = () =>
       if (labelsChanged || descriptionChanged || displayNameChanged) {
         const operation = yield* retryQuota(
           dataplex.patchProjectsLocationsGlossaries({
+            etag: current.etag,
+            labels: desiredLabels,
+            description: news.description,
+            displayName: news.displayName,
             name: current.name ?? name,
             updateMask: [
               labelsChanged ? "labels" : undefined,
@@ -310,13 +312,6 @@ export const GlossaryProvider = () =>
             ]
               .filter((field): field is string => field !== undefined)
               .join(","),
-            body: {
-              name: current.name ?? name,
-              etag: current.etag,
-              labels: desiredLabels,
-              description: news.description,
-              displayName: news.displayName,
-            },
           }),
         );
         yield* waitForOperation(operation);

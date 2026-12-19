@@ -495,7 +495,7 @@ export const StreamProvider = () =>
       // 3. Sync — http and workerBinding are the only mutable aspects.
       //    Diff observed cloud state against the declared desired state
       //    and PATCH only the delta; skip the API entirely on a no-op.
-      const patch: pipelines.PatchStreamRequest = {
+      const patch: pipelines.UpdateStreamRequest = {
         accountId,
         streamId: observed.id,
       };
@@ -518,7 +518,7 @@ export const StreamProvider = () =>
         dirty = true;
       }
       if (dirty) {
-        observed = yield* pipelines.patchStream(patch);
+        observed = yield* pipelines.updateStream(patch);
       }
 
       return toAttributes(observed, accountId);

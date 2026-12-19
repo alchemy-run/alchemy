@@ -55,6 +55,13 @@ export default EcrPublicTestFunction.make(
     const describeRegistries = yield* ECRPublic.DescribeRegistries();
     const getRegistryCatalogData = yield* ECRPublic.GetRegistryCatalogData();
 
+    // --- premium: publisher reports and Marketplace entitlements ---
+    const listPublisherReports = yield* ECRPublic.ListPublisherReports();
+    const getDownloadUrlForPublisherReport = yield* ECRPublic.GetDownloadUrlForPublisherReport();
+    const describeEntitledRepositories = yield* ECRPublic.DescribeEntitledRepositories();
+    const describeEntitledImages = yield* ECRPublic.DescribeEntitledImages();
+    const describeEntitledImageTags = yield* ECRPublic.DescribeEntitledImageTags();
+
     const bound = {
       describeImages,
       describeImageTags,
@@ -68,6 +75,11 @@ export default EcrPublicTestFunction.make(
       getAuthorizationToken,
       describeRegistries,
       getRegistryCatalogData,
+      listPublisherReports,
+      getDownloadUrlForPublisherReport,
+      describeEntitledRepositories,
+      describeEntitledImages,
+      describeEntitledImageTags,
     };
 
     /**
@@ -124,9 +136,7 @@ export default EcrPublicTestFunction.make(
           const result = yield* getAuthorizationToken();
           const token = result.authorizationData?.authorizationToken;
           // The token is Redacted in the distilled response — never echo it.
-          const hasToken =
-            token !== undefined &&
-            (typeof token === "string" ? token.length > 0 : Redacted.value(token).length > 0);
+          const hasToken = token !== undefined && Redacted.value(token).length > 0;
           return yield* HttpServerResponse.json({ hasToken });
         }
 
@@ -171,6 +181,50 @@ export default EcrPublicTestFunction.make(
           return yield* HttpServerResponse.json({
             failureCode: result.failures?.[0]?.failureCode ?? null,
           });
+        }
+
+        if (request.method === "GET" && pathname === "/publisher-reports") {
+          const result = yield* listPublisherReports({ reportType: "SUMMARY" });
+          return yield* HttpServerResponse.json({ count: result.reports.length });
+        }
+
+        if (request.method === "GET" && pathname === "/publisher-report-url") {
+          // No report has this ID — the typed not-found proves the grant.
+          const tag = yield* getDownloadUrlForPublisherReport({
+            reportId: "alchemymissingreport",
+          }).pipe(
+            Effect.map(() => "Ok"),
+            Effect.catchTag("PublisherReportNotFoundException", (e) => Effect.succeed(e._tag)),
+          );
+          return yield* HttpServerResponse.json({ tag });
+        }
+
+        if (request.method === "GET" && pathname === "/entitled-repositories") {
+          const result = yield* describeEntitledRepositories();
+          return yield* HttpServerResponse.json({ count: result.repositories.length });
+        }
+
+        if (request.method === "GET" && pathname === "/entitled-images") {
+          // The account bought nothing — the typed refusal proves the grant.
+          const tag = yield* describeEntitledImages({
+            registryAlias: "docker",
+            repositoryName: "library",
+          }).pipe(
+            Effect.map(() => "Ok"),
+            Effect.catchTag("EntitlementNotFoundException", (e) => Effect.succeed(e._tag)),
+          );
+          return yield* HttpServerResponse.json({ tag });
+        }
+
+        if (request.method === "GET" && pathname === "/entitled-image-tags") {
+          const tag = yield* describeEntitledImageTags({
+            registryAlias: "docker",
+            repositoryName: "library",
+          }).pipe(
+            Effect.map(() => "Ok"),
+            Effect.catchTag("EntitlementNotFoundException", (e) => Effect.succeed(e._tag)),
+          );
+          return yield* HttpServerResponse.json({ tag });
         }
 
         if (request.method === "GET" && pathname === "/push-flow") {
@@ -243,6 +297,11 @@ export default EcrPublicTestFunction.make(
         ECRPublic.GetAuthorizationTokenHttp,
         ECRPublic.DescribeRegistriesHttp,
         ECRPublic.GetRegistryCatalogDataHttp,
+        ECRPublic.ListPublisherReportsHttp,
+        ECRPublic.GetDownloadUrlForPublisherReportHttp,
+        ECRPublic.DescribeEntitledRepositoriesHttp,
+        ECRPublic.DescribeEntitledImagesHttp,
+        ECRPublic.DescribeEntitledImageTagsHttp,
       ),
     ),
   ),

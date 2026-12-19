@@ -14,7 +14,7 @@ import {
   toLabels,
 } from "../Labels.ts";
 
-/** Locations `list` scans: the pre-`GCP.Region` default plus the stack region. */
+/** Locations `list` scans: the pre-`GCP.region` default plus the stack region. */
 export const listLocations = (region: string): string[] => [...new Set(["us-central1", region])];
 export const MAX_ID_LENGTH = 63;
 

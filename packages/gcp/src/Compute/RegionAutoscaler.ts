@@ -76,7 +76,7 @@ export type RegionAutoscalerProps = {
    * Region of the managed instance group (e.g. `us-central1`). Immutable —
    * changing it replaces the autoscaler. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -559,14 +559,12 @@ export const RegionAutoscalerProvider = () =>
       if (current === undefined) {
         yield* compute
           .insertRegionAutoscalers({
+            name: autoscalerName,
+            target,
+            description,
+            autoscalingPolicy: policy,
             project: env.project,
             region,
-            body: {
-              name: autoscalerName,
-              target,
-              description,
-              autoscalingPolicy: policy,
-            },
           })
           .pipe(
             Effect.catchTag("Conflict", () => Effect.undefined),
@@ -596,15 +594,13 @@ export const RegionAutoscalerProvider = () =>
       if (descriptionChanged || policyChanged || targetChanged) {
         yield* compute
           .patchRegionAutoscalers({
+            name: autoscalerName,
+            target,
+            description,
+            autoscalingPolicy: policy,
             project: env.project,
             region,
             autoscaler: autoscalerName,
-            body: {
-              name: autoscalerName,
-              target,
-              description,
-              autoscalingPolicy: policy,
-            },
           })
           .pipe(
             Effect.flatMap((operation) => waitRegionOperation(env.project, region, operation)),

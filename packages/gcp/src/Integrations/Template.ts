@@ -70,7 +70,7 @@ export type TemplateProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * template. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -365,7 +365,7 @@ export const TemplateProvider = () =>
         const created = yield* integrations
           .createProjectsLocationsTemplates({
             parent,
-            body,
+            ...body,
           })
           .pipe(Effect.catchTag("Conflict", () => findTemplateByDescription(parent, description)));
         current = created ?? undefined;
@@ -402,6 +402,7 @@ export const TemplateProvider = () =>
         sharedChanged
       ) {
         current = yield* integrations.patchProjectsLocationsTemplates({
+          ...body,
           name: currentName,
           updateMask: updateMaskOf(
             displayChanged ? "displayName" : undefined,
@@ -416,7 +417,6 @@ export const TemplateProvider = () =>
             visibilityChanged ? "visibility" : undefined,
             sharedChanged ? "sharedWith" : undefined,
           ),
-          body: { ...body, name: currentName },
         });
       }
 

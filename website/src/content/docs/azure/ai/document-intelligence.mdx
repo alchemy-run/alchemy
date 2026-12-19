@@ -1,0 +1,123 @@
+---
+title: Document Intelligence
+description: Extract text, tables and fields from PDFs and images with Azure AI Document Intelligence — start an analysis from a Function with a prebuilt model, then read the result, with Entra roles on the account.
+---
+
+import Sequence from "../../../../components/diagrams/Sequence.astro";
+
+**Azure AI Document Intelligence** reads documents: PDFs, scans, photos
+and Office files. A **model** decides what it extracts. Prebuilt models
+cover common cases: `prebuilt-read` for text, `prebuilt-layout` for
+tables and structure, `prebuilt-invoice` and `prebuilt-receipt` for their
+fields. You can also train your own. Analysis is asynchronous: you start
+it, then fetch the result when it's done.
+
+<Sequence
+  actors={[
+    { id: "api", label: "Api", type: "Azure Function", tone: "accent" },
+    { id: "di", label: "Ai", type: "Document Intelligence" },
+  ]}
+  steps={[
+    { from: "api", to: "di", label: "AnalyzeDocument" },
+    { from: "di", to: "api", label: "202 · resultId", dashed: true },
+    { note: "reading the document", over: "di" },
+    { from: "api", to: "di", label: "GetDocumentAnalyzeResult" },
+    { from: "di", to: "api", label: "running", dashed: true },
+    { from: "api", to: "di", label: "GetDocumentAnalyzeResult" },
+    { from: "di", to: "api", label: "succeeded · content", dashed: true },
+  ]}
+  caption="Starting an analysis returns at once with an id. Ask for the result until its status is succeeded."
+/>
+
+## Create an account
+
+Document Intelligence runs on the same Azure AI services account as
+[Azure OpenAI](/azure/ai/openai):
+
+```typescript
+// src/ai.ts
+import * as Azure from "@alchemy.run/azure";
+
+export const Ai = Azure.CognitiveServices.Account("Ai");
+```
+
+You get an `AIServices` account on the `S0` tier, billed per page and $0
+while idle.
+
+## Analyze a document
+
+`AnalyzeDocument` starts the analysis. `GetDocumentAnalyzeResult` reads
+it. Each assigns a custom role with one data action, on this account
+only:
+
+```typescript title="src/api.ts"
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Ai } from "./ai.ts";
+
+export default class Api extends Azure.Functions.Function<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const account = yield* Ai;
+    const analyzeDocument = yield* Azure.CognitiveServices.AnalyzeDocument(account);
+    const getResult = yield* Azure.CognitiveServices.GetDocumentAnalyzeResult(account);
+
+    return {
+      fetch: Effect.gen(function* () {
+        const { operationLocation } = yield* analyzeDocument({
+          modelId: "prebuilt-read",
+          urlSource: "https://example.com/receipt.png",
+        });
+        const resultId = operationLocation?.split("/analyzeResults/")[1]?.split("?")[0] ?? "";
+
+        const result = yield* getResult({ modelId: "prebuilt-read", resultId }).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("1 second"),
+            until: (r) => r.status !== "notStarted" && r.status !== "running",
+            times: 30,
+          }),
+        );
+        return HttpServerResponse.text(result.analyzeResult?.content ?? "");
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Azure.CognitiveServices.AnalyzeDocumentHttp,
+        Azure.CognitiveServices.GetDocumentAnalyzeResultHttp,
+      ),
+    ),
+  ),
+) {}
+```
+
+`urlSource` must be reachable by Azure. To send the bytes instead, use
+`AnalyzeDocumentFromStream`.
+
+## Pick a model
+
+`prebuilt-layout` adds tables, selection marks and paragraphs to the
+text. The field models (`prebuilt-invoice`, `prebuilt-receipt`,
+`prebuilt-idDocument`, …) return `analyzeResult.documents`, each with
+typed `fields` such as `VendorName` and `InvoiceTotal`. Change only the
+`modelId`.
+
+## Train your own
+
+`BuildDocumentModel` trains a custom model from labeled documents in a
+Blob container, and `ClassifyDocument` with a classifier from
+`BuildDocumentClassifier` routes mixed documents to the right model.
+
+## Where next
+
+- [Storage](/azure/data/storage) — where incoming documents land, with a
+  blob trigger to analyze each one.
+- [Content Safety](/azure/ai/content-safety) and
+  [Language, speech & vision](/azure/ai/language-speech-vision) — the
+  other services on the same account.
+- [CognitiveServices reference](/providers/azure/cognitiveservices) — every
+  binding.

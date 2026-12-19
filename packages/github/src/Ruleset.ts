@@ -6,9 +6,17 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { withBaseUrl, gitHubBaseUrlChanged } from "./BaseUrl.ts";
+import {
+  bypassActorsOf,
+  rulesetAttrsOf as attrsOf,
+  rulesetDrifted,
+  rulesOf,
+  type RulesetBypassActor,
+  type RulesetRules,
+} from "./internal/Rules.ts";
 import type * as GitHub from "./Providers.ts";
 
-export interface RulesetProps {
+export interface RulesetProps extends RulesetRules {
   /**
    * Repository owner — a user or organization login.
    */
@@ -58,172 +66,7 @@ export interface RulesetProps {
   /**
    * Actors allowed to bypass the ruleset. Omit to allow no bypasses.
    */
-  bypassActors?: Array<{
-    /**
-     * The type of actor that can bypass the ruleset.
-     */
-    actorType: "RepositoryRole" | "Team" | "Integration" | "OrganizationAdmin";
-
-    /**
-     * The ID of the actor (role ID, team ID, or integration ID).
-     * RepositoryRole IDs are 2 for write, 4 for maintain, and 5 for admin.
-     */
-    actorId?: number;
-
-    /**
-     * Whether the actor can always bypass or only through pull requests.
-     * @default "always"
-     */
-    bypassMode?: "always" | "pull_request";
-  }>;
-
-  /**
-   * Require status checks to pass before merging.
-   */
-  requiredStatusChecks?: {
-    /**
-     * Status checks that must pass. Each entry is a context name or
-     * integration ID.
-     */
-    checks: Array<{
-      /**
-       * The status check context name.
-       */
-      context: string;
-
-      /**
-       * Optional integration ID.
-       */
-      integrationId?: number;
-    }>;
-
-    /**
-     * Whether to require branches to be up to date before merging.
-     * @default false
-     */
-    strictRequiredStatusChecksPolicy?: boolean;
-  };
-
-  /**
-   * Require commits to be signed.
-   */
-  requiredSignatures?: boolean;
-
-  /**
-   * Require pull request before merging.
-   */
-  pullRequest?: {
-    /**
-     * Number of required approving reviews.
-     */
-    requiredApprovingReviewCount?: number;
-
-    /**
-     * Dismiss stale reviews when new commits are pushed.
-     */
-    dismissStaleReviewsOnPush?: boolean;
-
-    /**
-     * Require review from code owners.
-     */
-    requireCodeOwnerReview?: boolean;
-
-    /**
-     * Require approval of the most recent reviewable push.
-     */
-    requireLastPushApproval?: boolean;
-
-    /**
-     * Required review thread resolution.
-     */
-    requiredReviewThreadResolution?: boolean;
-
-    /**
-     * Merge methods allowed for pull requests. GitHub allows all three when omitted.
-     */
-    allowedMergeMethods?: Array<"merge" | "squash" | "rebase">;
-
-    /**
-     * Require another approval for changes pushed by someone other than the commit author.
-     * @default true
-     */
-    requireExtraApprovalForUnattributedChanges?: boolean;
-  };
-
-  /**
-   * Prevent creation of matching refs.
-   */
-  creation?: boolean;
-
-  /**
-   * Prevent updates to matching refs.
-   */
-  update?: boolean;
-
-  /**
-   * Prevent deletion of matching refs.
-   */
-  deletion?: boolean;
-
-  /**
-   * Require linear history.
-   */
-  requiredLinearHistory?: boolean;
-
-  /**
-   * Prevent force pushes.
-   */
-  nonFastForward?: boolean;
-
-  /**
-   * Require pull requests to merge through a merge queue. Only applies to
-   * branch rulesets in organization-owned repositories.
-   */
-  mergeQueue?: {
-    /**
-     * Method used to merge the queued pull requests.
-     * @default "MERGE"
-     */
-    mergeMethod?: "MERGE" | "SQUASH" | "REBASE";
-
-    /**
-     * `ALLGREEN` requires every entry's checks to pass; `HEADGREEN` only
-     * requires the checks of the group's head commit.
-     * @default "ALLGREEN"
-     */
-    groupingStrategy?: "ALLGREEN" | "HEADGREEN";
-
-    /**
-     * Maximum number of queued pull requests building at the same time.
-     * @default 5
-     */
-    maxEntriesToBuild?: number;
-
-    /**
-     * Minimum number of pull requests merged together in a group.
-     * @default 1
-     */
-    minEntriesToMerge?: number;
-
-    /**
-     * Maximum number of pull requests merged together in a group.
-     * @default 5
-     */
-    maxEntriesToMerge?: number;
-
-    /**
-     * Minutes to wait for `minEntriesToMerge` pull requests after the first
-     * one is queued before merging a smaller group.
-     * @default 5
-     */
-    minEntriesToMergeWaitMinutes?: number;
-
-    /**
-     * Minutes to wait for a required status check before treating it as failed.
-     * @default 60
-     */
-    checkResponseTimeoutMinutes?: number;
-  };
+  bypassActors?: RulesetBypassActor[];
 
   /**
    * Override the GitHub host or API base URL for this resource only (e.g.
@@ -411,6 +254,26 @@ export interface RulesetLookup {
  * })
  * ```
  *
+ * ### Copilot Code Review
+ * Request a Copilot review on every pull request into matching branches.
+ * Tune how Copilot reviews with {@link CopilotCodeReview}.
+ *
+ * **Example:** Review Every Push to Main
+ * ```typescript
+ * yield* GitHub.Ruleset("copilot-review", {
+ *   owner: "my-org",
+ *   repository: "my-repo",
+ *   name: "Copilot review",
+ *   conditions: {
+ *     include: ["~DEFAULT_BRANCH"],
+ *   },
+ *   copilotCodeReview: {
+ *     reviewOnPush: true,
+ *     reviewDraftPullRequests: false,
+ *   },
+ * })
+ * ```
+ *
  * ### Bypass Actors
  * **Example:** Allow Admins to Bypass
  * ```typescript
@@ -501,77 +364,7 @@ export const RulesetProvider = () =>
       function* ({ news, output }) {
         let observed = output === undefined ? undefined : yield* getRuleset(news, output.rulesetId);
 
-        const rules: NonNullable<Repos.CreateRepoRulesetRequest["rules"]> = [];
-
-        if (news.creation) {
-          rules.push({ type: "creation" });
-        }
-        if (news.update) {
-          rules.push({
-            type: "update",
-            parameters: { update_allows_fetch_and_merge: false },
-          });
-        }
-        if (news.deletion) {
-          rules.push({ type: "deletion" });
-        }
-        if (news.nonFastForward) {
-          rules.push({ type: "non_fast_forward" });
-        }
-        if (news.requiredLinearHistory) {
-          rules.push({ type: "required_linear_history" });
-        }
-        if (news.requiredSignatures) {
-          rules.push({ type: "required_signatures" });
-        }
-        if (news.pullRequest) {
-          const pullRequest = news.pullRequest;
-          // `require_extra_approval_for_unattributed_changes` is accepted by the API but missing
-          // from its OpenAPI description, so it is added outside the typed literal.
-          const parameters = {
-            required_approving_review_count: pullRequest.requiredApprovingReviewCount ?? 0,
-            dismiss_stale_reviews_on_push: pullRequest.dismissStaleReviewsOnPush ?? false,
-            require_code_owner_review: pullRequest.requireCodeOwnerReview ?? false,
-            require_last_push_approval: pullRequest.requireLastPushApproval ?? false,
-            required_review_thread_resolution: pullRequest.requiredReviewThreadResolution ?? false,
-            ...(pullRequest.allowedMergeMethods !== undefined && {
-              allowed_merge_methods: pullRequest.allowedMergeMethods,
-            }),
-            ...(pullRequest.requireExtraApprovalForUnattributedChanges !== undefined && {
-              require_extra_approval_for_unattributed_changes:
-                pullRequest.requireExtraApprovalForUnattributedChanges,
-            }),
-          };
-          rules.push({ type: "pull_request", parameters });
-        }
-        if (news.mergeQueue) {
-          const mergeQueue = news.mergeQueue;
-          rules.push({
-            type: "merge_queue",
-            parameters: {
-              merge_method: mergeQueue.mergeMethod ?? "MERGE",
-              grouping_strategy: mergeQueue.groupingStrategy ?? "ALLGREEN",
-              max_entries_to_build: mergeQueue.maxEntriesToBuild ?? 5,
-              min_entries_to_merge: mergeQueue.minEntriesToMerge ?? 1,
-              max_entries_to_merge: mergeQueue.maxEntriesToMerge ?? 5,
-              min_entries_to_merge_wait_minutes: mergeQueue.minEntriesToMergeWaitMinutes ?? 5,
-              check_response_timeout_minutes: mergeQueue.checkResponseTimeoutMinutes ?? 60,
-            },
-          });
-        }
-        if (news.requiredStatusChecks) {
-          rules.push({
-            type: "required_status_checks",
-            parameters: {
-              required_status_checks: news.requiredStatusChecks.checks.map((check) => ({
-                context: check.context,
-                integration_id: check.integrationId,
-              })),
-              strict_required_status_checks_policy:
-                news.requiredStatusChecks.strictRequiredStatusChecksPolicy ?? false,
-            },
-          });
-        }
+        const rules = rulesOf(news);
 
         const conditions = {
           ref_name: {
@@ -580,18 +373,11 @@ export const RulesetProvider = () =>
           },
         };
 
-        // Build the bypass actors payload
-        const bypassActors = news.bypassActors?.map((actor) => ({
-          actor_type: actor.actorType,
-          actor_id: actor.actorId,
-          bypass_mode: actor.bypassMode ?? "always",
-        }));
-
         const desired = {
           name: news.name,
           target: news.target ?? "branch",
           enforcement: news.enforcement ?? "active",
-          bypass_actors: bypassActors ?? [],
+          bypass_actors: bypassActorsOf(news.bypassActors),
           conditions,
           rules,
         } satisfies Omit<Repos.CreateRepoRulesetRequest, "owner" | "repo">;
@@ -604,19 +390,7 @@ export const RulesetProvider = () =>
           });
         }
 
-        if (
-          !deepEqual(
-            {
-              name: observed.name,
-              target: observed.target,
-              enforcement: observed.enforcement,
-              bypass_actors: observed.bypass_actors ?? [],
-              conditions: observed.conditions,
-              rules: observed.rules ?? [],
-            },
-            desired,
-          )
-        ) {
+        if (rulesetDrifted(observed, desired)) {
           const rulesetId = observed.id;
           observed = yield* Repos.updateRepoRuleset({
             owner: news.owner,
@@ -699,17 +473,3 @@ const getRuleset = Effect.fn(
   },
   (effect, props) => effect.pipe(withBaseUrl(props.baseUrl)),
 );
-
-const attrsOf = (ruleset: {
-  id: number;
-  node_id?: string;
-  name: string;
-  created_at?: string;
-  updated_at?: string;
-}) => ({
-  rulesetId: ruleset.id,
-  nodeId: ruleset.node_id,
-  name: ruleset.name,
-  createdAt: ruleset.created_at,
-  updatedAt: ruleset.updated_at,
-});

@@ -26,7 +26,7 @@ import { listLocations } from "./names.ts";
 export type TuningJobProps = {
   /**
    * Vertex AI location. Immutable — changing it replaces the job.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -277,18 +277,16 @@ export const TuningJobProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsTuningJobs({
+            description: news.description,
+            tunedModelDisplayName,
+            baseModel: news.baseModel,
+            supervisedTuningSpec: news.supervisedTuningSpec,
+            preferenceOptimizationSpec: news.preferenceOptimizationSpec,
+            preTunedModel: news.preTunedModel,
+            serviceAccount: news.serviceAccount,
+            labels: desiredLabels,
+            encryptionSpec: news.encryptionSpec,
             parent: parentOf(env.project, location),
-            body: {
-              description: news.description,
-              tunedModelDisplayName,
-              baseModel: news.baseModel,
-              supervisedTuningSpec: news.supervisedTuningSpec,
-              preferenceOptimizationSpec: news.preferenceOptimizationSpec,
-              preTunedModel: news.preTunedModel,
-              serviceAccount: news.serviceAccount,
-              labels: desiredLabels,
-              encryptionSpec: news.encryptionSpec,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(id, env.project, env.region)));
         current = created ?? undefined;
