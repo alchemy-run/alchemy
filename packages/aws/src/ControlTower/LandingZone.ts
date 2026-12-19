@@ -3,12 +3,13 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { canonicalJson, observeControlTowerTags, syncControlTowerTags } from "./internal.ts";
+import { observeControlTowerTags, syncControlTowerTags } from "./internal.ts";
 
 export interface LandingZoneProps {
   /**
@@ -255,12 +256,11 @@ export const LandingZoneProvider = () =>
             //    in place; diff observed cloud state against desired and
             //    skip the (very slow) update API on a no-op.
             const versionChanged = detail.version !== news.version;
-            const manifestChanged =
-              canonicalJson(detail.manifest ?? {}) !== canonicalJson(news.manifest);
+            const manifestChanged = stableJson(detail.manifest ?? {}) !== stableJson(news.manifest);
             const remediationChanged =
               news.remediationTypes !== undefined &&
-              canonicalJson([...(detail.remediationTypes ?? [])].sort()) !==
-                canonicalJson([...news.remediationTypes].sort());
+              stableJson([...(detail.remediationTypes ?? [])].sort()) !==
+                stableJson([...news.remediationTypes].sort());
             if (versionChanged || manifestChanged || remediationChanged) {
               const updated = yield* controltower.updateLandingZone({
                 landingZoneIdentifier: arn!,

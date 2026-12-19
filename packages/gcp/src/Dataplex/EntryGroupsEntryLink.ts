@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -11,7 +12,6 @@ import {
   RELATED_ENTRY_LINK_TYPE,
   collectPages,
   expandParent,
-  fingerprint,
   hasAlchemyLabelMap,
   lastSegment,
   listAtLocation,
@@ -183,7 +183,7 @@ const refsOf = (
   );
 
 const refsKey = (refs: readonly EntryLinkReference[] | undefined) =>
-  fingerprint(
+  stablePrunedJson(
     refsOf(refs)
       .map((ref) => ({
         name: ref.name,
@@ -382,7 +382,8 @@ export const EntryGroupsEntryLinkProvider = () =>
       }
 
       const aspectsChanged =
-        news.aspects !== undefined && fingerprint(news.aspects) !== fingerprint(current.aspects);
+        news.aspects !== undefined &&
+        stablePrunedJson(news.aspects) !== stablePrunedJson(current.aspects);
 
       if (aspectsChanged) {
         current = yield* retryQuota(

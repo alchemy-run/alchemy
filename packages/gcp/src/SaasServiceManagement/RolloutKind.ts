@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -15,7 +16,6 @@ import {
   collectPages,
   expandName,
   fieldMask,
-  fingerprint,
   hasAlchemyLabelKeys,
   lastSegment,
   normalizeLocation,
@@ -378,7 +378,7 @@ export const RolloutKindProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const annotationsChanged =
         annotations !== undefined &&
-        fingerprint(userAnnotations(current.annotations)) !== fingerprint(annotations);
+        stablePrunedJson(userAnnotations(current.annotations)) !== stablePrunedJson(annotations);
       const strategyChanged =
         news.rolloutOrchestrationStrategy !== undefined &&
         (current.rolloutOrchestrationStrategy ?? "") !== news.rolloutOrchestrationStrategy;
@@ -387,12 +387,12 @@ export const RolloutKindProvider = () =>
         (current.updateUnitKindStrategy ?? "") !== news.updateUnitKindStrategy;
       const budgetChanged =
         news.errorBudget !== undefined &&
-        fingerprint(current.errorBudget) !== fingerprint(news.errorBudget);
+        stablePrunedJson(current.errorBudget) !== stablePrunedJson(news.errorBudget);
       const filterChanged =
         news.unitFilter !== undefined && (current.unitFilter ?? "") !== news.unitFilter;
       const pacingChanged =
         news.unitUpdatePacing !== undefined &&
-        fingerprint(current.unitUpdatePacing) !== fingerprint(news.unitUpdatePacing);
+        stablePrunedJson(current.unitUpdatePacing) !== stablePrunedJson(news.unitUpdatePacing);
       const mask = fieldMask([
         labelsChanged && "labels",
         annotationsChanged && "annotations",

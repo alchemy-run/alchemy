@@ -1,6 +1,7 @@
 import { Region as AwsRegion } from "@distilled.cloud/aws/Region";
 import * as workspaces from "@distilled.cloud/aws/workspaces";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { stableJsonDocument } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -35,30 +36,9 @@ export const regionOf = Effect.fn(function* (region: string | undefined) {
 export const policyText = (policy: object | string): string =>
   typeof policy === "string" ? policy : JSON.stringify(policy);
 
-/** A policy's JSON with object keys sorted, so key order and spacing don't count. */
-const canonicalPolicy = (policy: object | string): string => {
-  const sortKeys = (value: unknown): unknown =>
-    Array.isArray(value)
-      ? value.map(sortKeys)
-      : typeof value === "object" && value !== null
-        ? Object.fromEntries(
-            Object.entries(value)
-              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-              .map(([key, inner]) => [key, sortKeys(inner)]),
-          )
-        : value;
-  if (typeof policy !== "string") return JSON.stringify(sortKeys(policy));
-  try {
-    return JSON.stringify(sortKeys(JSON.parse(policy)));
-  } catch {
-    // Not JSON: the service rejects it on create. Compare it as written.
-    return policy;
-  }
-};
-
 /** Whether two policies are the same JSON document. */
 export const samePolicy = (a: object | string, b: object | string): boolean =>
-  canonicalPolicy(a) === canonicalPolicy(b);
+  stableJsonDocument(a) === stableJsonDocument(b);
 
 /** Whether two optional ID lists hold the same IDs, in any order. */
 export const sameIds = (a: readonly string[] | undefined, b: readonly string[] | undefined) =>

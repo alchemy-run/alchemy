@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   ContactCenterNotResolved,
   DEFAULT_INSTANCE_SIZE,
-  fingerprint,
   isTerminated,
   listOwnedContactCenters,
   locationParent,
@@ -370,7 +370,7 @@ export const ContactCenterProvider = () =>
           (previousKms !== undefined && news.kmsKey !== undefined && previousKms !== news.kmsKey) ||
           (olds?.instanceConfig !== undefined &&
             news.instanceConfig !== undefined &&
-            fingerprint(olds.instanceConfig) !== fingerprint(news.instanceConfig)),
+            stablePrunedJson(olds.instanceConfig) !== stablePrunedJson(news.instanceConfig)),
       });
     }),
 
