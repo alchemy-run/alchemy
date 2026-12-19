@@ -10,13 +10,13 @@
  *
  * @internal
  */
-import type * as Context from "effect/Context";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { buildEventTelemetry } from "../TelemetryRuntime.ts";
+import { buildEventTelemetry, hasCachedEmptyTelemetry } from "../TelemetryRuntime.ts";
 import { EventLifetime, makeEventLifetime } from "./EventLifetime.ts";
 import type { Pin, WorkerBuild } from "./Worker.ts";
 
@@ -33,7 +33,7 @@ export interface ProcessEventOptions<T, Build extends WorkerBuild<any, any>> {
    * instance context — e.g. the real per-event execution context, which
    * must win over the *deferred* one the instance context carries.
    */
-  readonly services?: ((built: Build) => Layer.Layer<never>) | undefined;
+  readonly services?: ((built: Build) => Context.Context<never> | Layer.Layer<never>) | undefined;
   /**
    * Keep the event alive until `promise` settles (`ctx.waitUntil`). Used
    * to pin the in-flight build and to close the request scope after the
@@ -68,33 +68,43 @@ export const processEvent = <T, Build extends WorkerBuild<any, any>>(
     .then(
       (built) => {
         const [eff, captured] = makeEffect(built);
-        return Effect.andThen(event.holdExporters, eff).pipe(
-          // Per-event services take precedence over the captured services
-          // and the built isolate context: the real per-event execution
-          // context (init only ever sees the reference's deferred default),
-          // and the fresh request `Scope` so `Effect.addFinalizer` in a
-          // handler attaches to the request scope (closed into `waitUntil`
-          // below).
-          Effect.provide(
-            Layer.mergeAll(
-              services?.(built) ?? Layer.empty,
-              Layer.succeed(Scope.Scope, scope),
-              Layer.succeed(EventLifetime, event.lifetime),
-              // The configured telemetry exporters. Constructed as part of
-              // this per-event layer, but `buildEventTelemetry` attaches
-              // their batching fibers and flush finalizers to the request
-              // `scope` (not this build's transient scope), so buffered
-              // telemetry flushes when the scope closes into `waitUntil`
-              // below — never on the instance scope, which workerd never
-              // finalizes.
-              Layer.effectContext(buildEventTelemetry(built.context, scope, built.telemetry())),
-            ).pipe(
-              Layer.provideMerge(Layer.succeedContext(captured)),
-              Layer.provideMerge(Layer.succeedContext(built.context)),
-            ),
-          ),
-          Effect.runPromiseExit,
+        const override = built.telemetry();
+        const extra = services?.(built);
+        // Per-event services take precedence over the captured services
+        // and the built isolate context: the real per-event execution
+        // context (init only ever sees the reference's deferred default),
+        // and the fresh request `Scope` so `Effect.addFinalizer` in a
+        // handler attaches to the request scope (closed into `waitUntil`
+        // below).
+        let baseContext =
+          captured.mapUnsafe.size === 0 ? built.context : Context.merge(built.context, captured);
+        let extraLayer: Layer.Layer<never> | undefined;
+        if (extra !== undefined) {
+          if (Context.isContext(extra)) {
+            baseContext = Context.merge(baseContext, extra);
+          } else {
+            extraLayer = extra;
+          }
+        }
+        const eventContext = Context.add(
+          Context.add(baseContext, Scope.Scope, scope),
+          EventLifetime,
+          event.lifetime,
         );
+        const body = Effect.andThen(event.holdExporters, eff);
+        const withExtra = extraLayer === undefined ? body : Effect.provide(body, extraLayer);
+        // The configured telemetry exporters attach their batching fibers
+        // and flush finalizers to the request `scope`, so buffered telemetry
+        // flushes when the scope closes into `waitUntil` below — never on
+        // the instance scope, which workerd never finalizes.
+        const eventEffect = hasCachedEmptyTelemetry(built.context, override)
+          ? withExtra
+          : Effect.flatMap(buildEventTelemetry(built.context, scope, override), (telemetry) =>
+              telemetry.mapUnsafe.size === 0
+                ? withExtra
+                : Effect.provideContext(withExtra, telemetry),
+            );
+        return Effect.runPromiseExitWith(eventContext)(eventEffect);
       },
       // A failed instance build reaches callers as a defect exit so the RPC
       // path can envelope-encode it like any other handler defect.

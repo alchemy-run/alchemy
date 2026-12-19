@@ -27,6 +27,7 @@ import {
   buildEventTelemetry,
   buildInstanceTelemetry,
   handOffAfterEvent,
+  hasCachedEmptyTelemetry,
   type InstanceTelemetry,
 } from "../TelemetryRuntime.ts";
 import type { DurableObjectExport, DurableObjectShape } from "./DurableObject.ts";
@@ -56,6 +57,8 @@ export interface BuiltDurableObject {
   readonly instance: DurableObjectInstanceShape;
   readonly services: Context.Context<never>;
   readonly context: Context.Context<any>;
+  /** Pre-merged static call context (isolate context + captured services + engine services + runtime). */
+  readonly baseContext: Context.Context<any>;
   /** The instance's decorated runtime context. */
   readonly runtime: RuntimeContext["Service"];
   readonly telemetry: () => Layer.Layer<never, any, any> | undefined;
@@ -208,10 +211,20 @@ export const makeDurableObjectInstance = ({
         // What construction recorded goes out now, not with the first event.
         const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
         waitUntil(runPromise(instanceTelemetry.flush));
+        const mergedServices = Context.add(services, RuntimeContext, instanceRuntimeContext);
+        const baseContext = Context.add(
+          Context.merge(
+            mergedServices.mapUnsafe.size === 0 ? context : Context.merge(context, mergedServices),
+            engineServices,
+          ),
+          RuntimeContext,
+          instanceRuntimeContext,
+        );
         return {
           instance: built as DurableObjectInstanceShape,
-          services: Context.add(services, RuntimeContext, instanceRuntimeContext),
+          services: mergedServices,
           context,
+          baseContext,
           runtime: instanceRuntimeContext,
           telemetry,
           instanceTelemetry,
@@ -229,47 +242,33 @@ export const makeDurableObjectInstance = ({
     // context: the call's scope waits for it before closing.
     const event = makeEventLifetime(scope);
 
-    const {
-      instance: shape,
-      services,
-      context,
-      runtime,
-      telemetry,
-      instanceTelemetry,
-    } = await instance;
+    const { instance: shape, context, baseContext, telemetry, instanceTelemetry } = await instance;
     // Set once the call's scope has closed and its exporters have flushed.
     let ended = false;
 
+    const eventContext = Context.add(
+      Context.add(baseContext, EventLifetime, event.lifetime),
+      Scope.Scope,
+      scope,
+    );
+    const override = telemetry();
     // A class given the `InputGate` Layer has a gate; the call runs
     // through it so storage can't interleave between calls.
-    return Effect.andThen(event.holdExporters, gateCall(Effect.suspend(() => fn(shape))))
-      .pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.succeedContext(engineServices),
-            Layer.succeed(EventLifetime, event.lifetime),
-            Layer.succeed(Scope.Scope, scope),
-            // The instance's decorated runtime context (its durable callback
-            // factory) wins over any the engine services carry.
-            Layer.succeed(RuntimeContext, runtime),
-            // The configured telemetry exporters, attached to the *call*
-            // scope by `buildEventTelemetry` so buffered telemetry flushes
-            // when the scope closes into `waitUntil` below (the instance
-            // scope never finalizes on workerd).
-            Layer.effectContext(
-              buildEventTelemetry(context, scope, telemetry()).pipe(
-                Effect.map((event) =>
-                  handOffAfterEvent(event, instanceTelemetry.context, () => ended),
-                ),
-              ),
-            ),
-          ).pipe(
-            Layer.provideMerge(Layer.succeedContext(services)),
-            Layer.provideMerge(Layer.succeedContext(context)),
-          ),
-        ),
-        Effect.runPromiseExit,
-      )
+    const body = Effect.andThen(event.holdExporters, gateCall(Effect.suspend(() => fn(shape))));
+    // The configured telemetry exporters attach to the *call* scope by
+    // `buildEventTelemetry` so buffered telemetry flushes when the scope
+    // closes into `waitUntil` below (the instance scope never finalizes).
+    const eventEffect = hasCachedEmptyTelemetry(context, override)
+      ? body
+      : Effect.flatMap(buildEventTelemetry(context, scope, override), (eventTelemetry) => {
+          const merged =
+            eventTelemetry.mapUnsafe.size === 0
+              ? eventTelemetry
+              : handOffAfterEvent(eventTelemetry, instanceTelemetry.context, () => ended);
+          return merged.mapUnsafe.size === 0 ? body : Effect.provideContext(body, merged);
+        });
+
+    return Effect.runPromiseExitWith(eventContext)(eventEffect)
       .then((exit) => {
         event.holdScope();
         return onExit
