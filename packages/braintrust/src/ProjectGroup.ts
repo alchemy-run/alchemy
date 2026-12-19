@@ -147,11 +147,14 @@ const isOwnersGroup = (group: braintrust.Group) => {
 
 /**
  * The owners groups Braintrust made for a project group: those holding the
- * Owner role on it and named the way Braintrust names them, so a group
- * someone granted ownership by hand is never one of them. Read while the
- * project group exists: Braintrust hides a deleted object's ACLs.
+ * Owner role on it, named the way Braintrust names them, and created in the
+ * same write as it. Another project group's owners group granted Owner here
+ * matches the name but not the timestamp, so it is never one of them. Read
+ * while the project group exists: Braintrust hides a deleted object's ACLs.
  */
 const findOwnersGroups = Effect.fn(function* (projectGroupId: string) {
+  const projectGroup = yield* getById(projectGroupId);
+  if (!projectGroup?.created) return [];
   const acls = yield* Stream.runCollect(
     braintrust.listAcls.items({
       object_type: "project_group",
@@ -164,7 +167,8 @@ const findOwnersGroups = Effect.fn(function* (projectGroupId: string) {
   );
   const groups = yield* Effect.forEach([...groupIds], getGroup);
   return groups.filter(
-    (group): group is braintrust.Group => group !== undefined && isOwnersGroup(group),
+    (group): group is braintrust.Group =>
+      group !== undefined && group.created === projectGroup.created && isOwnersGroup(group),
   );
 });
 
