@@ -104,6 +104,10 @@ export default {
  * one fails the whole script ("disallowed module reference") and every
  * request answers 503, even when nothing calls it: Astro's server bundle
  * imports `node:child_process` that way.
+ *
+ * `@alchemy.run/bunny`'s `Scripting/ScriptBundle.ts` keeps the same list
+ * (`REFUSED_NODE_MODULES`) for the scripts it bundles; this package can't
+ * depend on that one: change both together.
  */
 const REFUSED_MODULES = [
   "child_process",
@@ -194,6 +198,30 @@ const manifestOf = Effect.fn(function* (clientDirectory: string | undefined) {
   return { directories, files } satisfies BunnyAssetManifest;
 });
 
+/**
+ * Copy every `name.html` of the client directory to `name/index.html`. A
+ * storage zone serves a directory's `index.html` at `/name` and `/name/`
+ * but never `name.html` at `/name`, which is where SvelteKit and Effect UI
+ * write a prerendered `/name` (`htmlHandling: "drop-trailing-slash"`).
+ */
+export const mirrorHtmlPages = Effect.fn(function* (clientDirectory: string | undefined) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (clientDirectory === undefined || !(yield* fs.exists(clientDirectory))) return;
+  const files = yield* fs.readDirectory(clientDirectory, { recursive: true });
+  for (const file of files) {
+    const base = path.basename(file);
+    if (!base.endsWith(".html") || base === "index.html") continue;
+    const source = path.join(clientDirectory, file);
+    if ((yield* fs.stat(source)).type !== "File") continue;
+    const directory = source.slice(0, -".html".length);
+    const index = path.join(directory, "index.html");
+    if (yield* fs.exists(index)) continue;
+    yield* fs.makeDirectory(directory, { recursive: true });
+    yield* fs.copyFile(source, index);
+  }
+});
+
 /** Replace a Node target's listening wrapper with the Edge Scripting middleware entry, keeping its framework build. */
 export const finishBunnyOutput = (output: BuildOutput) =>
   Effect.gen(function* () {
@@ -201,6 +229,9 @@ export const finishBunnyOutput = (output: BuildOutput) =>
     const path = yield* Path.Path;
     const entry = output.serverModules?.[0];
     if (entry?.name.endsWith(BUNNY_SERVE_ENTRY_FILE_NAME)) return output;
+    if (output.nodeServe?.htmlHandling === "drop-trailing-slash") {
+      yield* mirrorHtmlPages(output.clientDirectory);
+    }
     if (!output.distDirectory || !entry || !output.nodeServe) {
       return yield* new DeployTargetError({
         platform: "bunny",
@@ -258,22 +289,78 @@ export const finishBunnyOutput = (output: BuildOutput) =>
   );
 
 /**
+ * Fill in the content-hashed directory of a framework whose Node target
+ * names none (Nitro's `_nuxt` and `_build`, Vite's `assets`).
+ */
+const withImmutableDirectory = (output: BuildOutput, directory: string | undefined): BuildOutput =>
+  directory === undefined || output.nodeServe === undefined
+    ? output
+    : {
+        ...output,
+        nodeServe: {
+          ...output.nodeServe,
+          immutableDirectory: output.nodeServe.immutableDirectory ?? directory,
+        },
+      };
+
+/**
  * Reuse a framework's Node target (its build and configuration hooks) and
  * emit an Edge Scripting middleware entry instead of a listening server. A
- * framework's `bunny.ts` is `makeBunnyTarget(makeNodeTarget(config))`.
+ * framework's `bunny.ts` is `makeBunnyTarget(makeNodeTarget(config))`, with
+ * `{ immutableDirectory }` when the Node target does not say which client
+ * directory holds the content-hashed files.
  */
-export const makeBunnyTarget = <T extends DeployTarget>(node: T): T => ({
-  ...node,
-  platform: "bunny",
-  ...(node.build
-    ? {
-        build: (context) => node.build!(context).pipe(Effect.flatMap(finishBunnyOutput)),
-      }
-    : {}),
-  ...(node.finish
-    ? {
-        finish: (output, context) =>
-          node.finish!(output, context).pipe(Effect.flatMap(finishBunnyOutput)),
-      }
-    : {}),
-});
+export const makeBunnyTarget = <T extends DeployTarget>(
+  node: T,
+  defaults: { readonly immutableDirectory?: string | undefined } = {},
+): T => {
+  const finish = (output: BuildOutput) =>
+    finishBunnyOutput(withImmutableDirectory(output, defaults.immutableDirectory));
+  return {
+    ...node,
+    platform: "bunny",
+    ...(node.build
+      ? {
+          build: (context) => node.build!(context).pipe(Effect.flatMap(finish)),
+        }
+      : {}),
+    ...(node.finish
+      ? {
+          finish: (output, context) => node.finish!(output, context).pipe(Effect.flatMap(finish)),
+        }
+      : {}),
+  };
+};
+
+/**
+ * The middleware module of a pull zone whose pages are rendered by a server
+ * in a container. The pull zone itself routes each request: its origin is
+ * the storage zone, and an edge rule sends every path that is not a stored
+ * file to the container, so this module renders nothing and imports
+ * nothing. It only sets what the edge and browsers keep:
+ *
+ * - a stored file (the origin request's URL names the storage host) gets
+ *   the same policy as in {@link makeBunnyServeEntrySource}: immutable
+ *   under the content-hashed directory, revalidated elsewhere;
+ * - a rendered response keeps its own `Cache-Control`, and one without is
+ *   marked uncacheable: the edge keeps such a response for 30 days
+ *   otherwise (measured 2026-12-19 on a route handler's JSON).
+ */
+export const makeBunnyOriginPolicySource = (
+  options: { readonly immutableDirectory?: string | undefined } = {},
+): string => {
+  const immutable = (options.immutableDirectory ?? "").replace(/^\/+|\/+$/g, "");
+  return `const IMMUTABLE = ${JSON.stringify(immutable === "" ? "" : `/${immutable}/`)};
+export default {
+  async onOriginResponse({ request, response }) {
+    const url = new URL(request.url);
+    if (url.hostname.endsWith("storage.bunnycdn.com")) {
+      if (response.ok) response.headers.set("cache-control", IMMUTABLE !== "" && url.pathname.startsWith(IMMUTABLE) ? "public, max-age=31536000, immutable" : "public, max-age=0, s-maxage=31536000, must-revalidate");
+    } else if (!response.headers.has("cache-control")) {
+      response.headers.set("cache-control", "private, no-cache, no-store, max-age=0, must-revalidate");
+    }
+    return response;
+  },
+};
+`;
+};

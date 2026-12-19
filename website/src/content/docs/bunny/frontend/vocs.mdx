@@ -1,0 +1,84 @@
+---
+title: Vocs
+description: "Deploy a Vocs documentation site to bunny.net with Bunny.Website.Vocs — prerendered pages in a storage zone behind a pull zone."
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+export const devDeps = "@alchemy.run/frontend-frameworks";
+
+`Bunny.Website.Vocs` deploys a [Vocs](https://vocs.dev) documentation site to bunny.net. The prerendered pages are uploaded to a storage zone and served by a pull zone. No Edge Script, no container and no server run.
+
+## Install
+
+The build integration ships separately. It only runs at deploy time, so a dev dependency is enough:
+
+<PackageManagers dev={devDeps} />
+
+## Configure Vocs
+
+Set `renderStrategy: "full-static"` in your `vocs.config.*`, so the build prerenders every page. The deploy fails with that instruction otherwise.
+
+## Deploy the site
+
+```typescript
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "BunnyWebsiteVocsExample",
+  {
+    providers: Bunny.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const site = yield* Bunny.Website.Vocs("VocsDocs", {
+      memo: {
+        include: ["src/**", "public/**", "package.json", "vocs.config.ts"],
+      },
+    });
+
+    return {
+      url: site.url,
+      pullZoneId: site.pullZone?.pullZoneId,
+      storageZoneId: site.storageZone?.storageZoneId,
+    };
+  }),
+);
+```
+
+Run `alchemy deploy`. `site.url` is the pull zone's address, `https://<name>.b-cdn.net`. A path that matches no page gets Vocs' `404.html` with a 404.
+
+## Change the output directory
+
+```typescript
+const docs = yield* Bunny.Website.Vocs("Docs", {
+  outDir: "build",
+});
+```
+
+## Redeploy
+
+A redeploy uploads only the files that changed, deletes the ones that are gone and purges them. Browsers keep the content-hashed files under `assets/` for a year and revalidate everything else.
+
+## Add a custom domain
+
+```typescript
+const docs = yield* Bunny.Website.Vocs("Docs", {
+  domain: { name: "docs.example.com", dns: Bunny.DNS.Adapter() },
+});
+```
+
+`Bunny.DNS.Adapter()` publishes the `CNAME` in your bunny.net DNS zone, and bunny.net issues a free certificate for the name. See [Websites](/bunny/frontend/websites#serve-the-site-on-your-own-domain) for DNS hosted elsewhere.
+
+## Local development
+
+`alchemy dev` runs Vocs' own dev server with hot reload and creates nothing on bunny.net. `site.url` is the local address. Wrap the site in `Alchemy.remote()` to deploy it for real during dev.
+
+## Where next
+
+- [Websites](/bunny/frontend/websites): the hosting model and the settings every site shares.
+- [`Vocs` reference](/providers/bunny/website/vocs): every prop.
+- The [`bunny-website-vocs`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-website-vocs) example.

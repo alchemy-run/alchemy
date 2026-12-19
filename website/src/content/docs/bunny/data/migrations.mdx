@@ -1,0 +1,68 @@
+---
+title: Migrations
+description: Keep a Bunny Database's schema in .sql files — Bunny.Database.Database applies the pending ones on every deploy and records them in a history table.
+---
+
+import Log from "../../../../components/diagrams/Log.astro";
+
+A **migration** is a `.sql` file that changes the schema: it creates a table, adds a column, builds an index. The files are ordered by name, and each one runs once. The database remembers which files it has applied in a history table, `__alchemy_migrations`.
+
+<Log
+  lanes={[
+    { id: "files", label: "migrations/", records: ["0001_notes.sql", "0002_tags.sql", "0003_index.sql"] },
+  ]}
+  cursors={[{ lane: "files", at: 2, label: "applied so far" }]}
+  caption="The next deploy runs 0003_index.sql and nothing before it."
+/>
+
+## Point the database at a folder
+
+```typescript
+const db = yield* Bunny.Database.Database("Db", {
+  migrations: "./migrations",
+});
+```
+
+The path is relative to where the deploy runs. There are no credentials to set up: the deploy creates a short-lived token of its own and runs the files over the database's SQL API.
+
+## Write the first migration
+
+```sql
+CREATE TABLE notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  body TEXT NOT NULL
+);
+```
+
+Save it as `migrations/0001_notes.sql` and run `alchemy deploy`. The deploy creates the database, runs the file, and records it.
+
+## Change the schema
+
+Add a file with the next number:
+
+```sql
+CREATE TABLE tags (id INTEGER PRIMARY KEY);
+```
+
+Save it as `migrations/0002_tags.sql` and deploy. Only that file runs, the database is updated in place, and its rows stay. A deploy with no new file plans nothing.
+
+## Never edit an applied file
+
+Alchemy keeps a hash of every file it applied. Editing or removing one fails the next deploy with `RewrittenMigrationHistoryError`. Fix a mistake with a new file.
+
+## Keep history in a table of your own
+
+```typescript
+const db = yield* Bunny.Database.Database("Db", {
+  migrations: { dir: "./migrations", table: "schema_migrations" },
+});
+```
+
+## Use files from drizzle-kit or Prisma
+
+`migrations` reads a flat folder of `.sql` files, a drizzle-kit folder and a Prisma folder. It also takes a `Drizzle.Schema` in place of a path. See [SQL](/sql) for the tools on the other side.
+
+## Where next
+
+- [Database](/bunny/data/database): the database itself.
+- [Connect](/bunny/data/connect): query the tables from a program.

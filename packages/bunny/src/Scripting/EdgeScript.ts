@@ -11,6 +11,7 @@ import { Stack } from "alchemy/Stack";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -38,6 +39,21 @@ export class EdgeScriptReleaseNotLive extends Data.TaggedError("EdgeScriptReleas
 }> {
   override get message() {
     return `The release published for Edge Script ${this.scriptId} is not its live release yet.`;
+  }
+}
+
+/** The script's `*.bunny.run` hostname did not start serving its release in time. */
+export class EdgeScriptNotServing extends Data.TaggedError("EdgeScriptNotServing")<{
+  readonly name: string;
+  readonly scriptId: number;
+  readonly url: string;
+  /** Status of the last answer; 0 when the hostname did not answer. */
+  readonly status: number;
+}> {
+  override get message() {
+    return `Edge Script "${this.name}" (${this.scriptId}) is published, but ${this.url} still ${
+      this.status === 0 ? "does not answer" : `answers bunny.net's placeholder (${this.status})`
+    }. The release may only need longer to reach the edge: deploy again.`;
   }
 }
 
@@ -191,9 +207,12 @@ export type EdgeScript<Env extends Record<string, any> = Record<string, any>> = 
  *
  * Alchemy bundles the script into one file, creates it, keeps its variables
  * and secrets in step with `env`, and publishes a release whenever the code
- * or the environment changed; the deploy returns once that release is the
- * live one. bunny.net creates the pull zone a standalone script is served
- * from, and Alchemy deletes it with the script. A pull zone you attach a
+ * or the environment changed. A script's first deploy returns once its
+ * `*.bunny.run` hostname answers with the script instead of bunny.net's
+ * placeholder, so the first request you send reaches your handler. A later
+ * release takes about two more seconds to replace the previous one at the
+ * edge, which keeps answering until then. bunny.net creates the pull zone a
+ * standalone script is served from, and Alchemy deletes it with the script. A pull zone you attach a
  * middleware to, and a hostname of your own, are separate resources
  * (`Bunny.CDN.PullZone`, `Bunny.CDN.Hostname`).
  *
@@ -226,6 +245,14 @@ export type EdgeScript<Env extends Record<string, any> = Record<string, any>> = 
  * :::
  *
  * :::caution
+ * A script that fails to start still deploys: an Effect script whose
+ * Construction fails answers every request with an empty 500, and a script
+ * that throws while it loads an empty 503. The cause is in the script's
+ * log: read it in the dashboard or with the `Bunny.Scripting.ListLogs`
+ * binding.
+ * :::
+ *
+ * :::caution
  * Changing `scriptType` or `linkedPullZone` replaces the script. A
  * replaced standalone script gets a new `*.bunny.run` hostname.
  * :::
@@ -246,6 +273,26 @@ export type EdgeScript<Env extends Record<string, any> = Record<string, any>> = 
  *   env: { GREETING: "hello" },
  * });
  *
+ * // { readonly GREETING: string }
+ * export type ApiEnv = Bunny.Scripting.InferEnv<typeof Api>;
+ * ```
+ *
+ * **Example:** Declaring a script whose environment reads another resource
+ * ```typescript
+ * // alchemy.run.ts
+ * export const Assets = Bunny.Storage.StorageZone("Assets", {});
+ *
+ * // The zone's name exists once the zone is declared, so the script is
+ * // declared inside an Effect, after it. Yield `Api` in your stack.
+ * export const Api = Effect.gen(function* () {
+ *   const assets = yield* Assets;
+ *   return yield* Bunny.Scripting.EdgeScript("Api", {
+ *     main: "./src/api.ts",
+ *     env: { GREETING: "hello", STORAGE_ZONE: assets.name },
+ *   });
+ * });
+ *
+ * // { readonly GREETING: string; readonly STORAGE_ZONE: string }
  * export type ApiEnv = Bunny.Scripting.InferEnv<typeof Api>;
  * ```
  *
@@ -475,6 +522,14 @@ export type EdgeScript<Env extends Record<string, any> = Record<string, any>> = 
  * `jsr:` specifiers stay imports. A bundle over 10 MB fails the deploy with
  * `ScriptTooLarge`.
  *
+ * A package with several builds resolves to its web one (the `edge-light`,
+ * `worker` and `browser` export conditions, then `default`), so
+ * `@libsql/client` and the `SQL.LibSQL` and `Drizzle.LibSQL` clients built
+ * on it talk HTTP and WebSocket instead of loading a native library. The
+ * runtime refuses fifteen of Node's built-ins, among them `child_process`,
+ * `worker_threads`, `vm` and `tty`: an import of one is bundled as a stub
+ * that fails when it is called, not when the script loads.
+ *
  * **Example:** A handler written with the bunny.net SDK
  * ```typescript
  * // src/api.ts: a file that registers itself needs no default export
@@ -561,6 +616,9 @@ export const EdgeScript: {
   createRuntimeContext: makeEdgeScriptRuntimeContext("Bunny.Scripting.EdgeScript"),
 });
 
+/** The path the readiness probe asks for: the placeholder echoes it. */
+const READY_PATH = "/__alchemy_ready__";
+
 const scriptName = (id: string, name: string | undefined) =>
   name
     ? Effect.succeed(name)
@@ -606,6 +664,39 @@ export const EdgeScriptProvider = () =>
       const listSecrets = yield* scripting.listEdgeScriptSecrets;
       const upsertSecret = yield* scripting.upsertEdgeScriptSecret;
       const deleteSecret = yield* scripting.deleteEdgeScriptSecret;
+      const http = yield* HttpClient.HttpClient;
+
+      /**
+       * Whether the script's hostname answers with a published release.
+       *
+       * bunny.net reports a release live the moment it is published, and
+       * carries no release id on a response, so the only signal is a
+       * request (probed 2026-12-19). For 1.4 to 4.7 seconds after a
+       * script's first release the hostname still answers what it did
+       * before one existed: the pull zone's own 403 or 500 page while the
+       * zone is new, then the Edge Scripting placeholder, `200 Hello from
+       * <path>`. Every answer of the scripting service, the placeholder
+       * included, carries `cdn-bess-version`; any other body or status
+       * with it is the script's own, whatever its handler does (a script
+       * that fails to start answers 503 there, and is served all the same).
+       *
+       * This is a raw request rather than a distilled call because its
+       * target is the user's own deployed endpoint, not bunny.net's API.
+       */
+      const probe = (url: string) =>
+        http.get(`${url}${READY_PATH}`).pipe(
+          Effect.flatMap((response) =>
+            Effect.map(response.text, (body) => ({
+              status: response.status,
+              served:
+                response.headers["cdn-bess-version"] !== undefined &&
+                !(response.status === 200 && body === `Hello from ${READY_PATH}`),
+            })),
+          ),
+          Effect.timeout("5 seconds"),
+          // A hostname that doesn't resolve or answer yet is not serving.
+          Effect.catch(() => Effect.succeed({ status: 0, served: false })),
+        );
 
       const toAttrs = Effect.fn(function* (
         script: scripting.EdgeScriptModel,
@@ -824,7 +915,30 @@ export const EdgeScriptProvider = () =>
           }
 
           const final = yield* get({ id: scriptId });
-          return yield* toAttrs(final, { codeHash: bundle.hash, secretHashes });
+          const attrs = yield* toAttrs(final, { codeHash: bundle.hash, secretHashes });
+
+          // Wait until the edge serves a release. A middleware, and a script
+          // without a linked pull zone, have no address to ask: for those
+          // the live release above is all bunny.net reports. Up to 20
+          // seconds, four times the longest wait measured.
+          if (attrs.url !== undefined) {
+            const last = yield* probe(attrs.url).pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("2 seconds"),
+                until: (answer) => answer.served,
+                times: 10,
+              }),
+            );
+            if (!last.served) {
+              return yield* new EdgeScriptNotServing({
+                name,
+                scriptId,
+                url: attrs.url,
+                status: last.status,
+              });
+            }
+          }
+          return attrs;
         }),
 
         // The linked pull zone only serves this script: it goes with it.

@@ -1,0 +1,140 @@
+---
+title: Choosing a runtime
+description: How Edge Scripts and Magic Containers differ in how they run your code, scale, bill and deploy, and how to choose one for each part of an app.
+---
+
+import Responsibility from "../../../../components/Responsibility.astro";
+import Timeline from "../../../../components/diagrams/Timeline.astro";
+
+bunny.net has two places to run code. An **Edge Script** runs a JavaScript or TypeScript handler on bunny.net's edge. A **Magic Containers application** runs container images in the regions you choose. Both take the same kind of Alchemy program.
+
+<Responsibility
+  platform="bunny.net"
+  columns={[
+    { label: "Edge Script", type: "per request" },
+    { label: "Magic Containers", type: "instances" },
+  ]}
+  rows={[
+    { label: "your program", you: [true, true] },
+    { label: "image & runtime", you: [false, true] },
+    { label: "scaling", you: [false, true] },
+    { label: "orchestration", you: [false, false] },
+    { label: "OS & patching", you: [false, false] },
+    { label: "hardware", you: [false, false] },
+  ]}
+  caption="From left to right, bunny.net manages less and you decide more."
+/>
+
+| | Edge Script | Magic Containers |
+| --- | --- | --- |
+| Entry point | a `fetch` handler, or a pull zone's middleware hooks | a server listening on a port |
+| Reached through | a `*.bunny.run` hostname, or the pull zone it is attached to | a CDN endpoint on `mc-….bunny.run`, or an Anycast IP for TCP |
+| Billing | per request and CPU time | CPU and memory the containers use, per second |
+| Packaging | one bundled ESM file, up to 10 MB | a `linux/amd64` image |
+| A change goes live in | a few seconds | a rolling update of a minute or two |
+
+## The same program on every runtime
+
+Whichever you pick, the Effect form is a class with an id, its configuration and an Effect. Construction binds what the program uses, and the `fetch` it returns answers requests. Here it is as an Edge Script:
+
+```typescript
+// src/api.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text("hello");
+      }),
+    };
+  }),
+) {}
+```
+
+As a Magic Containers application, the class extends `Bunny.Containers.Application` and its props name where the built image is pushed:
+
+```typescript
+// src/Api.ts
+export default class Api extends Bunny.Containers.Application<Api>()(
+  "Api",
+  { main: import.meta.url, push: { repository: "ghcr.io/acme/api" } },
+  Effect.gen(function* () {
+    // init: runs once per container
+    return {
+      fetch: Effect.gen(function* () {
+        // runtime: runs per request
+        return yield* HttpServerResponse.json({ ok: true });
+      }),
+    };
+  }),
+) {}
+```
+
+Both also take an **async** form: an ordinary handler or server file, bundled as written.
+
+## Edge Scripts: run per request
+
+An [Edge Script](/bunny/compute/edge-scripts) runs when a request arrives, on a Deno-based runtime. There is no instance to size and nothing to pay for while it is idle. A deploy bundles the script into one file and publishes a release.
+
+Its limits come from the same model: 10 MB of code, 30 seconds of CPU per request, 128 MB of memory, and 500 ms to start. A dependency with a native addon doesn't load.
+
+<Timeline
+  end={10}
+  lanes={[{ id: "i1", label: "isolate 1" }, { id: "i2", label: "isolate 2" }]}
+  bars={[
+    { lane: "i1", start: 0, end: 0.9, tone: "warn" },
+    { lane: "i1", start: 0.9, end: 2.6, label: "request" },
+    { lane: "i1", start: 3.6, end: 5.3, label: "request" },
+    { lane: "i1", start: 7, end: 8.7, label: "request" },
+    { lane: "i2", start: 4.2, end: 5.1, tone: "warn" },
+    { lane: "i2", start: 5.1, end: 6.8, label: "request" },
+  ]}
+  legend={[{ tone: "accent", label: "request" }, { tone: "warn", label: "program built" }]}
+  caption="An Effect script builds its program on the first request an isolate serves. The requests that follow on that isolate reuse it."
+/>
+
+Choose it for APIs, request and response rewriting in front of an origin, and the server side of a website.
+
+## Magic Containers: instances in regions
+
+A [Magic Containers application](/bunny/compute/magic-containers) keeps instances of your image running in each region you name, and adds or removes instances with CPU usage between the `min` and `max` you set. It starts with one instance per region.
+
+You get a whole Linux process: any language, any native dependency, long requests, TCP services on an Anycast IP, and volumes that keep files across restarts. In exchange you own the image. Magic Containers runs `linux/amd64` only, and an image Alchemy builds has to be pushed to a registry you name.
+
+<Timeline
+  end={10}
+  lanes={[{ id: "de", label: "DE · instance 1" }, { id: "ny", label: "NY · instance 1" }]}
+  bars={[
+    { lane: "de", start: 0, end: 10, tone: "muted" },
+    { lane: "de", start: 1, end: 2.8, label: "request" },
+    { lane: "de", start: 2, end: 4.2, label: "request" },
+    { lane: "ny", start: 0, end: 10, tone: "muted" },
+    { lane: "ny", start: 6, end: 8, label: "request" },
+  ]}
+  legend={[{ tone: "accent", label: "request" }, { tone: "muted", label: "instance running" }]}
+  caption="An instance runs in each region whether or not requests arrive, and serves several at once."
+/>
+
+Choose it for servers that don't fit a script: a program that needs child processes or worker threads, a database or cache you run yourself, a TCP service.
+
+## Mix runtimes in one app
+
+A Stack can hold both. A common split puts request handling at the edge and the heavy or stateful part in a container:
+
+```typescript
+const api = yield* Bunny.Scripting.EdgeScript("Api", { main: "./src/api.ts" });
+
+const cache = yield* Bunny.Containers.Application("Redis", {
+  image: "redis:7.4",
+  endpoints: {
+    redis: { type: "anycast", ports: [{ containerPort: 6379 }] },
+  },
+});
+```
+
+Moving an Effect program from one runtime to the other changes its declaration, not its `fetch`.

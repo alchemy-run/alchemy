@@ -1,0 +1,105 @@
+---
+title: SvelteKit
+description: "Deploy a SvelteKit app to bunny.net with Bunny.Website.SvelteKit — the client build in a storage zone, server rendering in a middleware Edge Script, both behind one pull zone."
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+export const devDeps = "@alchemy.run/frontend-frameworks";
+
+`Bunny.Website.SvelteKit` deploys a [SvelteKit](https://svelte.dev/docs/kit) application to bunny.net, with no container. A pull zone serves the site: the client directory (`/_app/immutable/*`, `static/` files, prerendered pages) comes from a storage zone, and every other path (server `load` functions, form actions, `+server` endpoints) runs in a middleware Edge Script on that pull zone, billed per request.
+
+## Install
+
+The build integration ships separately. It only runs at deploy time, so a dev dependency is enough:
+
+<PackageManagers dev={devDeps} />
+
+## Configure SvelteKit
+
+Your `svelte.config.js` needs no adapter.
+
+## Deploy the site
+
+```typescript
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "BunnyWebsiteSvelteKitExample",
+  {
+    providers: Bunny.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const site = yield* Bunny.Website.SvelteKit("SvelteKitSite", {
+      // Only hash the files that affect the build, so unchanged sources
+      // skip the SvelteKit build (and the deploy) entirely.
+      memo: {
+        include: ["src/**", "static/**", "package.json", "vite.config.ts", "tsconfig.json"],
+      },
+      env: {
+        GREETING: "Hello from SvelteKit on bunny.net!",
+      },
+    });
+
+    return {
+      url: site.url,
+      pullZoneId: site.pullZone?.pullZoneId,
+      storageZoneId: site.storageZone?.storageZoneId,
+      scriptId: site.server?.scriptId,
+    };
+  }),
+);
+```
+
+Run `alchemy deploy`. `site.url` is the pull zone's address, `https://<name>.b-cdn.net`. `memo.include` limits the files that are hashed to decide whether the build runs again.
+
+## Pass environment variables
+
+```typescript
+const apiKey = yield* Config.redacted("API_KEY");
+const site = yield* Bunny.Website.SvelteKit("Web", {
+  // API_BASE becomes a script variable, API_KEY a script secret;
+  // read them with `$env/dynamic/private`
+  env: { API_BASE: "https://api.example.com", API_KEY: apiKey },
+});
+```
+
+A plain value becomes a variable of the Edge Script and a `Redacted` one a secret. `env` also reaches the build and the local dev server. Read them with `$env/dynamic/private`.
+
+## Override kit options at deploy time
+
+```typescript
+const site = yield* Bunny.Website.SvelteKit("Web", {
+  kit: { paths: { relative: false } },
+});
+```
+
+`kit` is merged over the `kit` options of your `svelte.config.js`, and a value here wins. `adapter` belongs to the deploy.
+
+## Add a custom domain
+
+```typescript
+const site = yield* Bunny.Website.SvelteKit("Web", {
+  domain: { name: "www.example.com", dns: Bunny.DNS.Adapter() },
+});
+```
+
+`Bunny.DNS.Adapter()` publishes the `CNAME` in your bunny.net DNS zone, and bunny.net issues a free certificate for the name. See [Websites](/bunny/frontend/websites#serve-the-site-on-your-own-domain) for DNS hosted elsewhere.
+
+## Local development
+
+`alchemy dev` runs SvelteKit's own dev server with hot reload and creates nothing on bunny.net. `site.url` is the local address. Wrap the site in `Alchemy.remote()` to deploy it for real during dev.
+
+## Limits of the server build
+
+The server build is one bundled file in an Edge Script. It must stay under 10 MB and start within 500 ms. It runs on Deno's Node compatibility layer, so a dependency with a native addon doesn't load. See [Edge Scripts](/bunny/compute/edge-scripts#limits).
+
+## Where next
+
+- [Websites](/bunny/frontend/websites): the hosting model and the settings every site shares.
+- [`SvelteKit` reference](/providers/bunny/website/sveltekit): every prop.
+- The [`bunny-website-sveltekit`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-website-sveltekit) example.

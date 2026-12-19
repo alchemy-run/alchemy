@@ -85,6 +85,7 @@ export const DOCS_TABS: DocsTab[] = [
     "/providers/azure",
   ]),
   hub("Hetzner", "hetzner", "Clouds", "servers · networks · volumes", ["/providers/hetzner"]),
+  hub("Bunny", "bunny", "Clouds", "CDN · edge scripts · storage · DNS", ["/providers/bunny"]),
   hub("Fly", "fly", "Clouds", "apps · machines · volumes", ["/providers/fly"]),
   hub("Railway", "railway", "Clouds", "services · environments · volumes", ["/providers/railway"]),
   hub("DigitalOcean", "digitalocean", "Clouds", "droplets · ssh keys · firewalls", [

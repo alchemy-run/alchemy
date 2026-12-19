@@ -1,0 +1,108 @@
+---
+title: Astro
+description: "Deploy a Astro app to bunny.net with Bunny.Website.Astro — the client build in a storage zone, server rendering in a middleware Edge Script, both behind one pull zone."
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+export const devDeps = "@alchemy.run/frontend-frameworks";
+
+`Bunny.Website.Astro` deploys an [Astro](https://astro.build) project to bunny.net, with no container. A pull zone serves the site: the client directory (`/_astro/*`, `public/` files, prerendered pages) comes from a storage zone, and every other path renders on demand in a middleware Edge Script on that pull zone, billed per request.
+
+## Install
+
+The build integration ships separately. It only runs at deploy time, so a dev dependency is enough:
+
+<PackageManagers dev={devDeps} />
+
+## Configure Astro
+
+Your `astro.config.*` loads as it is: integrations and Vite plugins work as they do outside Alchemy. Don't declare an `adapter`. The deploy sets its own.
+
+## Deploy the site
+
+```typescript
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "BunnyWebsiteAstroExample",
+  {
+    providers: Bunny.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const site = yield* Bunny.Website.Astro("Astro", {
+      // Only hash the files that affect the build, so unchanged sources
+      // skip the Astro build (and the deploy) entirely.
+      memo: {
+        include: ["src/**", "public/**", "package.json", "astro.config.ts"],
+      },
+      env: {
+        GREETING: "Hello from Astro on bunny.net!",
+      },
+    });
+
+    return {
+      url: site.url,
+      pullZoneId: site.pullZone?.pullZoneId,
+      storageZoneId: site.storageZone?.storageZoneId,
+      scriptId: site.server?.scriptId,
+    };
+  }),
+);
+```
+
+Run `alchemy deploy`. `site.url` is the pull zone's address, `https://<name>.b-cdn.net`. `memo.include` limits the files that are hashed to decide whether the build runs again.
+
+Pages render on demand by default. A page with `export const prerender = true` is built into the client directory and served from the storage zone.
+
+## Pass environment variables
+
+```typescript
+const apiKey = yield* Config.redacted("API_KEY");
+const site = yield* Bunny.Website.Astro("Web", {
+  // API_BASE becomes a script variable, API_KEY a script secret
+  env: { API_BASE: "https://api.example.com", API_KEY: apiKey },
+});
+```
+
+A plain value becomes a variable of the Edge Script and a `Redacted` one a secret. `env` also reaches the build and the local dev server. An on-demand page reads them from `process.env`.
+
+## Build a static site
+
+```typescript
+const site = yield* Bunny.Website.Astro("Docs", {
+  rootDir: "./docs",
+  astro: { output: "static" },
+  assets: { notFoundHandling: "404-page" },
+});
+```
+
+`output: "static"` prerenders every page and uploads the client directory only. No Edge Script is created. `notFoundHandling: "404-page"` answers an unknown path with your `404.html` and a 404.
+
+## Add a custom domain
+
+```typescript
+const site = yield* Bunny.Website.Astro("Web", {
+  domain: { name: "www.example.com", dns: Bunny.DNS.Adapter() },
+});
+```
+
+`Bunny.DNS.Adapter()` publishes the `CNAME` in your bunny.net DNS zone, and bunny.net issues a free certificate for the name. See [Websites](/bunny/frontend/websites#serve-the-site-on-your-own-domain) for DNS hosted elsewhere.
+
+## Local development
+
+`alchemy dev` runs Astro's own dev server with hot reload and creates nothing on bunny.net. `site.url` is the local address. Wrap the site in `Alchemy.remote()` to deploy it for real during dev.
+
+## Limits of the server build
+
+The server build is one bundled file in an Edge Script. It must stay under 10 MB and start within 500 ms. It runs on Deno's Node compatibility layer, so a dependency with a native addon doesn't load. See [Edge Scripts](/bunny/compute/edge-scripts#limits).
+
+## Where next
+
+- [Websites](/bunny/frontend/websites): the hosting model and the settings every site shares.
+- [`Astro` reference](/providers/bunny/website/astro): every prop.
+- The [`bunny-website-astro`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-website-astro) example.

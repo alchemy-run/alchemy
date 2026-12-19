@@ -1,0 +1,178 @@
+---
+title: Logs
+description: Read bunny.net logs from a running program and forward them elsewhere — a pull zone's access logs and origin errors, an Edge Script's console output, a Magic Containers application's logs and DNS query logs.
+---
+
+import Records from "../../../../components/diagrams/Records.astro";
+
+Each product keeps its own log. A **pull zone** records every request it serves, and separately the requests it could not fetch from the origin. An **Edge Script** keeps what it wrote with `console.log`. A **Magic Containers application** and a pull zone can forward their logs to a syslog server as they are written.
+
+A program reads a log through a binding, with a scoped API key that works on that one zone or script.
+
+<Records
+  title="Site · access log"
+  columns={["time", "status", "cache", "url"]}
+  rows={[
+    ["10:00:01", "200", "HIT", "/index.html"],
+    ["10:00:02", "502", "MISS", "/api/orders"],
+    ["10:00:02", "200", "HIT", "/assets/app.js"],
+    ["10:00:04", "503", "MISS", "/api/orders"],
+  ]}
+  keys={0}
+  query={{ label: "listLogs({ status: '5xx' })", rows: [1, 3] }}
+  caption="A query filters the zone's recent requests. Here it returns the two server errors."
+/>
+
+## Read a pull zone's access logs
+
+Bind the zone with `Bunny.Logging.ReadLogs` and provide `ReadLogsHttp`:
+
+```typescript
+// src/Monitor.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Site = Bunny.CDN.PullZone("Site", { originUrl: "https://example.com" });
+
+export default class Monitor extends Cloudflare.Worker<Monitor>()(
+  "Monitor",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const site = yield* Site;
+    const logs = yield* Bunny.Logging.ReadLogs(site);
+    return {
+      fetch: Effect.gen(function* () {
+        const errors = yield* logs.listLogs({ status: "5xx", limit: 20 });
+        return yield* HttpServerResponse.json(
+          (errors.data ?? []).map((entry) => ({ url: entry.url, status: entry.statusCode })),
+        );
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Bunny.Logging.ReadLogsHttp)),
+) {}
+```
+
+The host's scoped API key gets `PullZone.Logs` on this zone only. `listLogs` queries the last three days. The zone must have `logging` on, which is the default, and client addresses come back anonymized unless the zone turns `logIpAnonymization` off.
+
+## Page through a time range
+
+```typescript
+const page = yield* logs.listLogs({
+  from: "2026-12-19T10:00:00Z",
+  to: "2026-12-19T11:00:00Z",
+  cacheStatus: "MISS",
+  order: "asc",
+  limit: 1000,
+  offset: 0,
+});
+// page.pagination.hasMore: ask again with offset + 1000
+```
+
+## Download a whole day
+
+```typescript
+// one line per request, fields separated by `|`
+const log = yield* logs.getLog({ date: "12-19-26" }).pipe(
+  Effect.catchTag("PullZoneLogsNotFound", () => Effect.succeed(undefined)),
+);
+if (log === undefined) return HttpServerResponse.empty({ status: 404 });
+return HttpServerResponse.stream(log.body, { contentType: "text/plain" });
+```
+
+## Read origin errors
+
+`Bunny.Logging.ReadOriginErrors` returns the requests of a day that bunny.net could not fetch from the origin:
+
+```typescript
+// init
+const readOriginErrors = yield* Bunny.Logging.ReadOriginErrors(site);
+// runtime
+const day = yield* readOriginErrors({ dateTime: "12-19-2026" });
+const errors = day.logs ?? [];
+// provide Bunny.Logging.ReadOriginErrorsHttp on the host
+```
+
+This binding grants more than it uses. The origin error API checks the key for `PullZone.Read`, so the host's key can also read the bound zone's configuration, its `securityKey` included. It reaches no other zone and changes nothing.
+
+## Forward a pull zone's logs
+
+```typescript
+const cdn = yield* Bunny.CDN.PullZone("Site", {
+  originUrl: "https://example.com",
+  logFormat: "plain",
+  logForwarding: { hostname: "logs.example.com", port: 6514, protocol: "tcpEncrypted" },
+});
+```
+
+## Read an Edge Script's logs
+
+`Bunny.Scripting.ListLogs` reads what another script wrote with `console.log`, one UTC day at a time:
+
+```typescript
+// src/Dashboard.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Api = Bunny.Scripting.EdgeScript("Api", { main: "./src/api.ts" });
+
+export default class Dashboard extends Bunny.Scripting.EdgeScript<Dashboard>()(
+  "Dashboard",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    const listLogs = yield* Bunny.Scripting.ListLogs(api);
+    return {
+      fetch: Effect.gen(function* () {
+        const page = yield* listLogs({ logsToReturn: 20 });
+        return yield* HttpServerResponse.json(
+          (page.logs ?? []).map((entry) => ({
+            at: entry.timestamp,
+            message: JSON.parse(entry.log ?? "{}").message,
+          })),
+        );
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Bunny.Scripting.ListLogsHttp)),
+) {}
+```
+
+The host's key gets `EdgeScript.Logs` on the bound script only. An entry shows up a few seconds after the script wrote it. Each entry's `log` is a JSON line, and its `message` is what was logged.
+
+Bind another script, not the host itself: a script that binds itself never finishes planning.
+
+## Forward an application's logs
+
+`Bunny.Containers.LogForwarding` sends a Magic Containers application's logs to a syslog server as they are written:
+
+```typescript
+const api = yield* Bunny.Containers.Application("Api", {
+  image: "traefik/whoami:v1.10",
+  endpoints: { web: { port: 80 } },
+});
+
+const logs = yield* Bunny.Containers.LogForwarding("ApiLogs", {
+  application: api.applicationId,
+  endpoint: "logs.example.com",
+  port: 514,
+});
+```
+
+It sends RFC 5424 messages over UDP by default. An application has one log forwarding configuration. Set `protocol: "tcp"`, `format: "rfc3164"` or a `token` to match your server.
+
+## Log DNS queries
+
+```typescript
+const zone = yield* Bunny.DNS.Zone("Zone", {
+  domain: "example.com",
+  logging: true,
+  logAnonymizationType: "drop",
+});
+```
+
+## Where next
+
+- [Statistics](/bunny/observability/statistics): totals and charts instead of single requests.
+- [Bindings from other clouds](/bunny/bindings): what each binding's key can do.

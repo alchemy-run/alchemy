@@ -1,0 +1,133 @@
+---
+title: Pull zones
+description: Put bunny.net's CDN in front of an origin with Bunny.CDN.PullZone — an origin URL or a storage zone, cache times, query strings, hotlink protection, signed URLs and pricing zones.
+---
+
+import Timeline from "../../../../components/diagrams/Timeline.astro";
+
+A **pull zone** is a CDN endpoint on `<name>.b-cdn.net`. It has an **origin**: a URL of your own server, or a storage zone. When a visitor asks an edge server for a file it doesn't hold, the server fetches the file from the origin, answers, and keeps a copy. The visitors that follow get the copy, until it expires or you purge it.
+
+<Timeline
+  end={10}
+  lanes={[{ id: "edge", label: "edge server" }, { id: "origin", label: "origin" }]}
+  bars={[
+    { lane: "edge", start: 0, end: 1.5, label: "miss", tone: "warn" },
+    { lane: "origin", start: 0.3, end: 1.2, label: "fetch" },
+    { lane: "edge", start: 2.4, end: 3.2, label: "hit" },
+    { lane: "edge", start: 4.2, end: 5, label: "hit" },
+    { lane: "edge", start: 7.3, end: 8.8, label: "miss", tone: "warn" },
+    { lane: "origin", start: 7.6, end: 8.5, label: "fetch" },
+  ]}
+  marks={[{ at: 6.6, label: "purge" }]}
+  caption="Only a miss reaches the origin. A purge drops the copy, so the next request fetches the file again."
+/>
+
+## Cache a website
+
+```typescript
+const cdn = yield* Bunny.CDN.PullZone("Site", {
+  originUrl: "https://example.com",
+});
+```
+
+`cdn.url` is `https://<name>.b-cdn.net`, and `cdn.hostname` the name alone. The name is generated and unique across bunny.net. Changing `name` replaces the zone.
+
+## Serve a storage zone
+
+```typescript
+const assets = yield* Bunny.Storage.StorageZone("Assets", {});
+const cdn = yield* Bunny.CDN.PullZone("AssetsCdn", {
+  storageZoneId: assets.storageZoneId,
+});
+```
+
+Set exactly one of `originUrl` and `storageZoneId`. You can switch between them in place.
+
+## Set cache times
+
+```typescript
+const cdn = yield* Bunny.CDN.PullZone("Site", {
+  originUrl: "https://example.com",
+  cacheMaxAge: 86400,
+  browserCacheMaxAge: 3600,
+  useStaleWhileOffline: true,
+});
+```
+
+`cacheMaxAge` is how long the edge keeps a file, in seconds, and `browserCacheMaxAge` how long browsers do. Leave `cacheMaxAge` out and the origin's own `Cache-Control` decides; `0` turns caching off. `useStaleWhileOffline` serves the stale file while the origin is unreachable.
+
+## Cache per query string
+
+A pull zone ignores query strings by default, so `/logo.png?v=1` and `/logo.png?v=2` share one copy. Cache per `v` instead:
+
+```typescript
+const cdn = yield* Bunny.CDN.PullZone("Site", {
+  originUrl: "https://example.com",
+  ignoreQueryStrings: false,
+  queryStringVaryParameters: ["v"],
+});
+```
+
+## Restrict who can fetch
+
+Allow hotlinking only from your own site, and block an address and a country:
+
+```typescript
+const cdn = yield* Bunny.CDN.PullZone("Images", {
+  originUrl: "https://example.com",
+  allowedReferrers: ["example.com", "*.example.com"],
+  blockedIps: ["203.0.113.7"],
+  blockedCountries: ["KP"],
+});
+```
+
+Require signed URLs:
+
+```typescript
+const cdn = yield* Bunny.CDN.PullZone("Private", {
+  originUrl: "https://example.com",
+  tokenAuthentication: true,
+});
+// cdn.securityKey signs the URL tokens
+```
+
+For a firewall, rate limits and bot rules, add a [Shield zone](/bunny/security/shield).
+
+## Choose where and how it serves
+
+```typescript
+const downloads = yield* Bunny.CDN.PullZone("Downloads", {
+  originUrl: "https://downloads.example.com",
+  tier: "volume",
+  geoZones: ["eu", "us"],
+});
+```
+
+`geoZones` are the pricing regions the zone serves from: a request from a region you left out goes to the nearest one you kept. `tier: "volume"` serves from fewer regions at a lower price, for large files.
+
+## Leave a setting out to reset it
+
+Every setting you leave out is set to bunny.net's default. Removing a prop from the declaration restores the default on the next deploy.
+
+## Tag a pull zone
+
+```typescript
+const cdn = yield* Bunny.CDN.PullZone("Site", {
+  originUrl: "https://example.com",
+  tags: { team: "web", env: "prod" },
+});
+```
+
+## Use a zone Alchemy doesn't manage
+
+```typescript
+const cdn = Bunny.CDN.PullZone.lookup({ name: "my-site" });
+```
+
+## Where next
+
+- [Edge rules](/bunny/storage/edge-rules): change what the zone does per request.
+- [Purging the cache](/bunny/storage/purge): drop cached files before they expire.
+- [Custom domains & certificates](/bunny/networking/custom-domains): serve the zone on your own hostname.
+- [Edge Scripts](/bunny/compute/edge-scripts#run-a-script-as-middleware): run a middleware script on a zone.
+- [PullZone reference](/providers/bunny/cdn/pullzone): every prop, including origin shield, the optimizer and logging.

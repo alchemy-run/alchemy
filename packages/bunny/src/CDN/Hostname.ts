@@ -6,6 +6,7 @@ import { bytesToBase64 } from "alchemy/Util/base64";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import type { Providers } from "../Providers.ts";
 import { withPullZoneLock } from "./internal.ts";
 
@@ -50,8 +51,9 @@ export interface HostnameProps {
   hostname: string;
   /**
    * The hostname's TLS certificate: `"free"` has bunny.net issue and renew
-   * one (the hostname's DNS must already point at the pull zone), or supply
-   * your own. Omit for no certificate.
+   * one (the hostname's DNS must point at the pull zone; the request is
+   * retried for about 70 seconds while a new record starts resolving), or
+   * supply your own. Omit for no certificate.
    */
   certificate?: "free" | HostnameCustomCertificate;
   /**
@@ -253,7 +255,15 @@ export const HostnameProvider = () =>
               if (hasCertificate) yield* removeCertificate({ id, Hostname: hostname });
             } else if (certificate === "free") {
               if (!hasCertificate || host.CertificateProvisionType === PROVISION_CUSTOM) {
-                yield* loadFreeCertificate({ hostname });
+                // bunny.net validates over DNS: a record published in this
+                // same deploy may not resolve yet (8 s × 9, about 70 s).
+                yield* loadFreeCertificate({ hostname }).pipe(
+                  Effect.retry({
+                    while: (error) => error._tag === "PullZoneCertificateRequestFailed",
+                    schedule: Schedule.spaced("8 seconds"),
+                    times: 9,
+                  }),
+                );
               }
             } else {
               const encoded = encodePem(certificate.certificate);

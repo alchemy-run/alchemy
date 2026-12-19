@@ -1,0 +1,212 @@
+---
+title: "Part 1: Your First Stack"
+description: Install Alchemy, create a Stack with a bunny.net storage zone, put a pull zone in front of it, and upload a directory of files on every deploy.
+sidebar:
+  order: 1
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+export const pkgs = `alchemy@latest @alchemy.run/bunny@latest effect @effect/platform-bun @effect/platform-node`;
+
+Over five parts you build one small app on bunny.net: a site served from the CDN, an Edge Script that stores files, a database, your own domain, and a Cloudflare Worker that publishes to it. This part puts files on the CDN.
+
+## Prerequisites
+
+- [Node.js](https://nodejs.org) 24.11.1+ or [Bun](https://bun.sh)
+- A bunny.net account and its API key. See [Setup](/bunny/setup).
+
+## Create a project
+
+Start with an empty directory:
+
+<PackageManagers init dir="my-app" />
+
+## Install dependencies
+
+<PackageManagers add={pkgs} />
+
+## Create the Stack
+
+A **Stack** is a set of Resources deployed together. Create `alchemy.run.ts` with one resource in it, a storage zone:
+
+```typescript
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "MyApp",
+  { providers: Bunny.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const site = yield* Bunny.Storage.StorageZone("Site", {});
+
+    return {
+      storageZoneId: site.storageZoneId,
+    };
+  }),
+);
+```
+
+`Bunny.providers()` deploys to the account your API key belongs to. `Alchemy.localState()` keeps Alchemy's record of what it created in `.alchemy/`, next to your code.
+
+## Deploy
+
+<PackageManagers run="alchemy deploy" />
+
+The plan lists one storage zone to create. Confirm it. The zone gets a generated name made of the Stack, `Site` and your stage, in the default region, `DE`.
+
+## Put a pull zone in front
+
+A storage zone has no public address. A pull zone gives it one:
+
+```diff lang="typescript"
+// alchemy.run.ts
+  Effect.gen(function* () {
+    const site = yield* Bunny.Storage.StorageZone("Site", {});
+
++    const cdn = yield* Bunny.CDN.PullZone("SiteCdn", {
++      storageZoneId: site.storageZoneId,
++    });
++
+    return {
++      url: cdn.url,
+      storageZoneId: site.storageZoneId,
+    };
+  }),
+```
+
+`cdn.url` is `https://<name>.b-cdn.net`. Passing `site.storageZoneId` makes the pull zone wait for the storage zone.
+
+## Add a file
+
+Create a directory for the site's files, with one file in it:
+
+```sh
+mkdir public
+echo "Hello from the storage zone." > public/hello.txt
+```
+
+## Upload the directory on deploy
+
+An `AssetDeployment` syncs a local directory into a storage zone:
+
+```diff lang="typescript"
+// alchemy.run.ts
+    const cdn = yield* Bunny.CDN.PullZone("SiteCdn", {
+      storageZoneId: site.storageZoneId,
+    });
+
++    const assets = yield* Bunny.Website.AssetDeployment("Assets", {
++      storageZone: site,
++      sourcePath: "./public",
++      pullZone: cdn,
++    });
++
+    return {
+      url: cdn.url,
+      storageZoneId: site.storageZoneId,
++      fileCount: assets.fileCount,
+    };
+```
+
+It owns every file in the zone: a file that is no longer in `./public` is deleted from the zone on the next deploy. Passing `pullZone` purges what changed from the CDN's cache.
+
+## Deploy and fetch the file
+
+<PackageManagers run="alchemy deploy" />
+
+The deploy prints the Stack's outputs. Fetch the file through `url`:
+
+```sh
+curl https://<name>.b-cdn.net/hello.txt
+# Hello from the storage zone.
+```
+
+## Change a file
+
+Edit `public/hello.txt` and deploy again. Only that file is uploaded, and only its URL is purged from the pull zone.
+
+## Add an edge rule
+
+An edge rule changes what the pull zone does with the requests its triggers match. Let browsers keep text files for an hour:
+
+```diff lang="typescript"
+// alchemy.run.ts
+    const cdn = yield* Bunny.CDN.PullZone("SiteCdn", {
+      storageZoneId: site.storageZoneId,
+    });
+
++    const rule = yield* Bunny.CDN.EdgeRule("TextCache", {
++      pullZoneId: cdn.pullZoneId,
++      actionType: "setResponseHeader",
++      actionParameter1: "Cache-Control",
++      actionParameter2: "public, max-age=3600",
++      triggers: [{ type: "urlExtension", patternMatches: ["txt"] }],
++      description: "Browser cache for text files",
++    });
++
+    const assets = yield* Bunny.Website.AssetDeployment("Assets", {
+```
+
+Deploy, then look at the response headers:
+
+```sh
+curl -I https://<name>.b-cdn.net/hello.txt
+# cache-control: public, max-age=3600
+```
+
+## The whole file
+
+```typescript
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "MyApp",
+  { providers: Bunny.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const site = yield* Bunny.Storage.StorageZone("Site", {});
+
+    const cdn = yield* Bunny.CDN.PullZone("SiteCdn", {
+      storageZoneId: site.storageZoneId,
+    });
+
+    const rule = yield* Bunny.CDN.EdgeRule("TextCache", {
+      pullZoneId: cdn.pullZoneId,
+      actionType: "setResponseHeader",
+      actionParameter1: "Cache-Control",
+      actionParameter2: "public, max-age=3600",
+      triggers: [{ type: "urlExtension", patternMatches: ["txt"] }],
+      description: "Browser cache for text files",
+    });
+
+    const assets = yield* Bunny.Website.AssetDeployment("Assets", {
+      storageZone: site,
+      sourcePath: "./public",
+      pullZone: cdn,
+    });
+
+    return {
+      url: cdn.url,
+      storageZoneId: site.storageZoneId,
+      edgeRuleId: rule.edgeRuleId,
+      fileCount: assets.fileCount,
+    };
+  }),
+);
+```
+
+## Recap
+
+You now have:
+
+- A storage zone holding the files of `./public`
+- A pull zone serving them on `https://<name>.b-cdn.net`
+- An edge rule that sets a browser cache time on `.txt` files
+- A deploy that uploads only what changed and purges it from the cache
+
+In [Part 2](/bunny/tutorial/part-2), you add an Edge Script that stores and serves files while it runs.

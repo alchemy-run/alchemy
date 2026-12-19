@@ -10,13 +10,16 @@ import {
   type WebsiteAssetsProps,
   type WebsiteNotFoundHandling,
 } from "alchemy/Website/assets";
+import { packSiteExtraFiles } from "alchemy/Website/packExtraFiles";
 import { Server as FrameworkServer, type ServerDevProps } from "alchemy/Website/Server";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import { EdgeRule } from "../CDN/EdgeRule.ts";
 import { Hostname } from "../CDN/Hostname.ts";
 import { PullZone } from "../CDN/PullZone.ts";
+import { Application, type ApplicationProps } from "../Containers/Application.ts";
 import type { Providers } from "../Providers.ts";
 import { EdgeScript } from "../Scripting/EdgeScript.ts";
 import { StorageZone, type StorageZoneProps } from "../Storage/StorageZone.ts";
@@ -46,8 +49,8 @@ export type WebsiteDomain =
        * Have bunny.net issue and renew a free certificate for the hostname
        * and redirect HTTP to HTTPS. bunny.net validates over DNS, so the
        * `CNAME` must resolve first: with a `dns` adapter the record and the
-       * certificate are requested in the same deploy, and a deploy that
-       * outran the record succeeds when run again.
+       * certificate are requested in the same deploy, and the request is
+       * retried for about 70 seconds until the record resolves.
        * @default true with `dns`, false without
        */
       certificate?: boolean;
@@ -108,6 +111,36 @@ export interface FrameworkSiteProps {
   storage?: Pick<StorageZoneProps, "region" | "replicationRegions" | "tier">;
 }
 
+/**
+ * Props of a website whose server runs in a Magic Containers application
+ * (see {@link FrameworkSiteConfig.container}).
+ */
+export interface ContainerSiteProps {
+  /**
+   * Where the server's image is pushed and bunny.net pulls it from. Alchemy
+   * builds the image, and bunny.net's own registry does not accept an
+   * account API key, so a deploy needs a repository of yours:
+   * `{ repository: "ghcr.io/acme/web" }`. Not needed under `alchemy dev`.
+   */
+  push?: ApplicationProps["push"];
+  /**
+   * Registry bunny.net pulls the image through: a
+   * `Bunny.Containers.Registry`, or its `registryId`. Needed when `push`
+   * names a private repository, or a host other than Docker Hub and GitHub
+   * Container Registry.
+   * @default public Docker Hub and GitHub Container Registry
+   */
+  registry?: ApplicationProps["registry"];
+  /**
+   * Where the container runs and how many instances it has.
+   * @default one instance in `DE`
+   */
+  container?: Pick<
+    ApplicationProps,
+    "regions" | "additionalRegions" | "maxRegions" | "autoscaling"
+  >;
+}
+
 /** Per-framework wiring for {@link makeFrameworkSite}. */
 export interface FrameworkSiteConfig {
   /** Display name used in error messages (e.g. `"SvelteKit"`). */
@@ -147,6 +180,27 @@ export interface FrameworkSiteConfig {
    * reads it from the build instead.
    */
   immutableDirectory?: string | undefined;
+  /**
+   * Run the server in a Magic Containers application instead of an Edge
+   * Script, for a framework whose server cannot be one module on Deno. The
+   * target is then the framework's Node server plus two things of its
+   * own: the directory of static files as the build's client directory,
+   * and the pull zone's middleware module.
+   */
+  container?:
+    | {
+        /** The pull zone's middleware module the target writes, relative to the build's dist directory. */
+        middleware: string;
+        /**
+         * What the image holds next to the serve entry: the dist directory
+         * (`"client"`), or a Next.js app's `.next`, `public/` and config
+         * (`"next"`).
+         */
+        files: "client" | "next";
+        /** Packages `npm install`ed into the image instead of bundled, at the versions the project resolves. */
+        install?: string[] | undefined;
+      }
+    | undefined;
 }
 
 /** Outputs of a bunny.net framework or static website. */
@@ -162,8 +216,14 @@ export interface Website {
   readonly pullZone: PullZone | undefined;
   /** The uploaded static files. `undefined` during `alchemy dev`. */
   readonly assets: AssetDeployment | undefined;
-  /** Middleware Edge Script that renders a server build's pages. `undefined` for an assets-only site. */
+  /**
+   * Middleware Edge Script on the pull zone: it renders a server build's
+   * pages, or sets the cache policy of the ones {@link application}
+   * renders. `undefined` for an assets-only site.
+   */
   readonly server: EdgeScript | undefined;
+  /** Magic Containers application that renders the pages of a container-hosted site. */
+  readonly application?: Application | undefined;
   /** Custom hostname on the pull zone. `undefined` without `domain`. */
   readonly domain: Hostname | undefined;
 }
@@ -186,6 +246,40 @@ const IMMUTABLE_SECONDS = "31536000";
 
 type SiteProps = Pick<FrameworkSiteProps, "env" | "domain" | "storage">;
 
+/** bunny.net's limit on one edge rule: 5 triggers of 5 patterns each (probed 2026-12-19). */
+const RULE_TRIGGERS = 5;
+const TRIGGER_PATTERNS = 5;
+
+/**
+ * URL paths of the files in `clientDir`, as edge rule patterns: `/name` for
+ * a top-level file, `/dir/*` for a directory. A directory holding nothing
+ * but one directory is narrowed to it, so a Next.js build's `_next/static`
+ * claims `/_next/static/*` and leaves `/_next/image` to the server.
+ * Directories come first: when a site has more than the 25 an edge rule
+ * can name, the files left out are the single ones.
+ */
+const storedPaths = Effect.fn(function* (clientDir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directories: string[] = [];
+  const files: string[] = [];
+  for (const name of (yield* fs.readDirectory(clientDir)).sort()) {
+    let relative = name;
+    let stat = yield* fs.stat(path.join(clientDir, relative));
+    while (stat.type === "Directory") {
+      const children = yield* fs.readDirectory(path.join(clientDir, relative));
+      if (children.length !== 1) break;
+      const child = yield* fs.stat(path.join(clientDir, relative, children[0]!));
+      if (child.type !== "Directory") break;
+      relative = `${relative}/${children[0]!}`;
+      stat = child;
+    }
+    if (stat.type === "Directory") directories.push(`/${relative}/*`);
+    else if (stat.type === "File" && !NOT_ASSETS.includes(name)) files.push(`/${name}`);
+  }
+  return [...directories, ...files];
+});
+
 /**
  * Host the site: storage zone → (Edge Script) → pull zone → upload and
  * purge → custom hostname.
@@ -199,6 +293,21 @@ type SiteProps = Pick<FrameworkSiteProps, "env" | "domain" | "storage">;
  * renders every request that is not for a stored file and sets the cache
  * policy of the stored ones, so the pull zone respects what it is given:
  * query strings and cookies are part of a rendered request.
+ *
+ * A container-hosted site keeps the storage zone as the pull zone's
+ * origin and adds one edge rule: a request for anything but a stored file
+ * has its origin switched to a Magic Containers application running the
+ * framework's Node server. bunny.net connects to the container itself, so
+ * a static file never reaches it and a page makes no extra hop: measured
+ * 2026-12-19, a rendered page took 50 to 85 ms this way, against 105 to
+ * 480 ms when the middleware fetched the container's own CDN endpoint
+ * (45 ms when called directly). The middleware only sets cache policy, and
+ * the site's `env` goes to the container.
+ *
+ * The rule names the stored paths, and an edge rule holds 25 patterns: a
+ * site with more top-level files than that (or with a custom domain, which
+ * doubles them) has the rest served by the container, which holds the same
+ * files.
  */
 export const deploySite = Effect.fn(function* (props: {
   readonly site: SiteProps;
@@ -209,6 +318,16 @@ export const deploySite = Effect.fn(function* (props: {
   readonly spa: boolean;
   readonly errorPage: string | undefined;
   readonly immutableDirectory: string | undefined;
+  /** The server program and image of a container-hosted site. */
+  readonly container?:
+    | (ContainerSiteProps &
+        Pick<ApplicationProps, "extraFiles" | "packages"> & {
+          /** The Node serve entry the container runs. */
+          readonly main: Input<string>;
+          /** The directory of static files, once built: its listing names the stored paths. */
+          readonly clientDir: Output.Output<string>;
+        })
+    | undefined;
 }): Effect.fn.Return<Website, never, Providers> {
   const { site } = props;
   const storageZone = yield* StorageZone("Storage", {
@@ -221,12 +340,26 @@ export const deploySite = Effect.fn(function* (props: {
     rewrite404To200: props.spa,
   });
 
+  const container = props.container;
+  const application =
+    container !== undefined
+      ? yield* Application("Container", {
+          ...container.container,
+          main: container.main,
+          extraFiles: container.extraFiles,
+          packages: container.packages,
+          push: container.push,
+          registry: container.registry,
+          env: site.env ?? {},
+        })
+      : undefined;
+
   const server: EdgeScript | undefined =
     props.serverEntry !== undefined
       ? yield* EdgeScript("Server", {
           scriptType: "middleware",
           main: props.serverEntry,
-          env: site.env ?? {},
+          env: application !== undefined ? {} : (site.env ?? {}),
         })
       : undefined;
 
@@ -256,11 +389,56 @@ export const deploySite = Effect.fn(function* (props: {
     });
   }
 
+  if (application !== undefined && container !== undefined) {
+    const custom = websiteDomainName(site.domain);
+    yield* EdgeRule("Render", {
+      pullZoneId: pullZone.pullZoneId,
+      description: "Everything but the stored files is rendered by the container",
+      actionType: "originMagicContainers",
+      actionParameter1: application.applicationId,
+      actionParameter2: Output.map(application.endpoints, (endpoints) => endpoints.web?.endpointId),
+      // The rule applies when the URL is none of the stored ones.
+      triggerMatchingType: "all",
+      triggers: Output.mapEffect(([clientDir, hostname]: [string, string]) =>
+        Effect.map(Effect.orDie(storedPaths(clientDir)), (paths) => {
+          const hosts = custom === undefined ? [hostname] : [hostname, custom];
+          const patterns = paths
+            .flatMap((stored) => hosts.map((host) => `https://${host}${stored}`))
+            .slice(0, RULE_TRIGGERS * TRIGGER_PATTERNS);
+          // No stored file at all: a pattern no URL has, so every request is rendered.
+          if (patterns.length === 0) patterns.push(`https://${hostname}/.alchemy-no-stored-files`);
+          return Array.from(
+            { length: Math.ceil(patterns.length / TRIGGER_PATTERNS) },
+            (_, index) => ({
+              type: "url" as const,
+              patternMatches: patterns.slice(
+                index * TRIGGER_PATTERNS,
+                (index + 1) * TRIGGER_PATTERNS,
+              ),
+              patternMatchingType: "none" as const,
+            }),
+          );
+        }),
+      )(Output.all(container.clientDir, pullZone.hostname)),
+    });
+  }
+
   const assets = yield* AssetDeployment("Assets", {
     storageZone,
     sourcePath: props.clientDir,
     exclude: NOT_ASSETS,
     pullZone,
+    // A new release, or a new image, renders other pages than the ones the
+    // edge kept. The image's hash is known only once its rollout is over.
+    purgeKey:
+      server === undefined
+        ? undefined
+        : application === undefined
+          ? Output.map(server.releaseId, (release) => String(release ?? ""))
+          : Output.map(
+              Output.all(server.releaseId, application.codeHash),
+              ([release, image]) => `${release ?? ""}:${image ?? ""}`,
+            ),
   });
 
   const name = websiteDomainName(site.domain);
@@ -291,6 +469,7 @@ export const deploySite = Effect.fn(function* (props: {
     pullZone,
     assets,
     server,
+    application,
     domain,
   } satisfies Website;
 });
@@ -313,7 +492,7 @@ export const deploySite = Effect.fn(function* (props: {
  */
 export const makeFrameworkSite = Effect.fn("Bunny.Website.FrameworkSite")(function* (
   _id: string,
-  props: FrameworkSiteProps,
+  props: FrameworkSiteProps & ContainerSiteProps,
   config: FrameworkSiteConfig,
 ) {
   const ctx = yield* AlchemyContext;
@@ -356,6 +535,34 @@ export const makeFrameworkSite = Effect.fn("Bunny.Website.FrameworkSite")(functi
       spa: config.static.spa === true,
       errorPage: config.static.errorPage,
       immutableDirectory: config.immutableDirectory,
+    });
+  }
+  if (config.container !== undefined) {
+    const { middleware, files, install } = config.container;
+    const distDir = built("output directory")(build.distDir);
+    return yield* deploySite({
+      site: props,
+      clientDir,
+      serverEntry: Output.map(distDir, (dir) => path.join(dir, middleware)),
+      spa: false,
+      errorPage: undefined,
+      immutableDirectory: undefined,
+      container: {
+        push: props.push,
+        registry: props.registry,
+        container: props.container,
+        main: built("Node serve entry")(build.serverEntry),
+        clientDir,
+        extraFiles: Output.mapEffect((dir: string) =>
+          packSiteExtraFiles(dir, files).pipe(
+            Effect.map((found) =>
+              (found ?? []).map((file) => ({ source: file.source, dest: file.dest })),
+            ),
+          ),
+        )(distDir),
+        // Installed at the versions the project's lockfile resolves.
+        packages: install,
+      },
     });
   }
   return yield* deploySite({

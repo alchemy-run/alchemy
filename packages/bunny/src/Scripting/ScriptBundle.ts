@@ -27,12 +27,117 @@ export class ScriptTooLarge extends Data.TaggedError("ScriptTooLarge")<{
 }
 
 /**
+ * Node built-ins the Edge Scripting runtime (Deno 2.7 with Node 24
+ * compatibility) refuses to load, probed 2026-12-19: a script that imports
+ * one, even without calling it, fails to start ("disallowed module
+ * reference") and answers every request with an empty 503. The bundle
+ * replaces each with a stub, so the script loads and only a call fails.
+ *
+ * `@alchemy.run/frontend-frameworks`' `core/BunnyServe.ts` keeps the same
+ * list for the esbuild pass of a framework's server build (that package
+ * can't depend on this one): change both together.
+ */
+export const REFUSED_NODE_MODULES: ReadonlyArray<string> = [
+  "child_process",
+  "cluster",
+  "constants",
+  "dgram",
+  "inspector",
+  "repl",
+  "sqlite",
+  "sys",
+  "test",
+  "trace_events",
+  "tty",
+  "v8",
+  "vm",
+  "wasi",
+  "worker_threads",
+];
+
+const refusedModule = new RegExp(`^(?:node:)?(${REFUSED_NODE_MODULES.join("|")})$`);
+
+/** What a refused module's stub answers without throwing, for code that asks while it loads. */
+const STUB_VALUES: Record<string, string> = {
+  tty: "{ isatty: () => false }",
+  worker_threads: "{ isMainThread: true, parentPort: null, workerData: null, threadId: 0 }",
+};
+
+/**
+ * A refused module as CommonJS marked `__esModule`, so a named, default or
+ * namespace import all bind to the proxy: each member is a function that
+ * throws when called, naming the module.
+ */
+const stubSource = (module: string) => `const known = ${STUB_VALUES[module] ?? "{}"};
+module.exports = new Proxy(known, {
+  get(target, key, proxy) {
+    if (key === "__esModule") return true;
+    if (key === "default") return proxy;
+    if (typeof key !== "string" || key === "then") return undefined;
+    if (key in target) return target[key];
+    return function unavailable() {
+      throw new Error("node:${module}." + key + " is not available on bunny.net Edge Scripting");
+    };
+  },
+});
+`;
+
+/**
+ * Node built-ins the runtime loads (probed 2026-12-19), each also under
+ * `node:` and with its subpaths (`fs/promises`, `stream/web`). The list is
+ * spelled out rather than read from the deploying runtime's
+ * `builtinModules`: Bun counts `ws` and `undici` among its own.
+ */
+const loadedModule =
+  /^(?:assert|async_hooks|buffer|console|crypto|diagnostics_channel|dns|domain|events|fs|http|http2|https|module|net|os|path|perf_hooks|process|punycode|querystring|readline|stream|string_decoder|timers|tls|url|util|zlib)(?:\/[a-z_/]+)?$/;
+
+const STUB_PREFIX = "\0bunny-refused-module:";
+
+/**
+ * Resolution for the Edge Scripting runtime: a refused built-in becomes a
+ * stub, and every other built-in gets the `node:` prefix Deno needs.
+ */
+const edgeScriptingModules = {
+  name: "bunny-edge-scripting-modules",
+  resolveId(id: string) {
+    const refused = refusedModule.exec(id);
+    if (refused) return `${STUB_PREFIX}${refused[1]}`;
+    if (loadedModule.test(id)) return { id: `node:${id}`, external: true };
+    return undefined;
+  },
+  load(id: string) {
+    return id.startsWith(STUB_PREFIX) ? stubSource(id.slice(STUB_PREFIX.length)) : undefined;
+  },
+};
+
+/**
+ * Export conditions an Edge Script's imports resolve with. The runtime is
+ * Deno with web APIs (`fetch`, `WebSocket`, Web Crypto) and most of Node's
+ * built-ins, but no subprocesses, native add-ons or DOM, so a package's web
+ * build is the one that runs:
+ *
+ * - `edge-light` and `worker` name exactly that kind of runtime;
+ * - `browser` is the web build of packages that declare nothing narrower
+ *   (the Cloudflare Worker bundler falls back to it for the same reason);
+ * - `deno` is left out: it selects builds for a full Deno, such as
+ *   `@libsql/client`'s native SQLite client, which imports `child_process`;
+ * - `workerd` is left out: those builds import `cloudflare:*` modules;
+ * - `node` is left out: with it `@libsql/isomorphic-ws` picks the `ws`
+ *   package over the runtime's own `WebSocket`. A package with no web build
+ *   still resolves to its Node one through `default`.
+ *
+ * Never `import` or `require` here: rolldown adds the one that applies (see
+ * `NODE_CONDITION_NAMES` in `alchemy/Bundle/Bundle`).
+ */
+const CONDITION_NAMES = ["edge-light", "worker", "browser", "module", "default"];
+
+/**
  * Modules the Edge Scripting runtime resolves itself, so they stay imports
- * in the bundle: Node built-ins, bunny.net's own modules, the SDK (with or
- * without a pinned version) and URL, `npm:` and `jsr:` specifiers.
+ * in the bundle: Node built-ins it loads, bunny.net's own modules, the SDK
+ * (with or without a pinned version) and URL, `npm:` and `jsr:` specifiers.
  */
 const isRuntimeModule = (id: string) =>
-  /^(?:node:|bunny\.net:|https?:|npm:|jsr:)/.test(id) ||
+  (/^(?:node:|bunny\.net:|https?:|npm:|jsr:)/.test(id) && !refusedModule.test(id)) ||
   id === "@bunny.net/edgescript-sdk" ||
   id.startsWith("@bunny.net/edgescript-sdk@") ||
   id.startsWith("@bunny.net/edgescript-sdk/");
@@ -108,11 +213,11 @@ const buildSingleFile = Effect.fn(function* (
     {
       input: realMain,
       cwd,
-      // The runtime is Deno with Node compatibility.
+      // The runtime is Deno with Node compatibility: built-ins stay imports.
       platform: "node",
       external: (id) => isRuntimeModule(id),
-      resolve: { conditionNames: ["deno", "worker", "import", "module", "default"] },
-      plugins: [virtualEntryPlugin(entry)],
+      resolve: { conditionNames: CONDITION_NAMES },
+      plugins: [edgeScriptingModules, virtualEntryPlugin(entry)],
     },
     {
       format: "esm",

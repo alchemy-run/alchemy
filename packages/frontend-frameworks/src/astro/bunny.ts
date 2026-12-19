@@ -62,7 +62,16 @@ export const makeBunnyTarget = (config: AstroNodeConfig = {}): AstroNodeTarget =
     build: (context) =>
       node.build!(context).pipe(
         Effect.flatMap((output) =>
-          isStaticOutput(output) ? finishStaticOutput(output) : finishBunnyOutput(output),
+          isStaticOutput(output)
+            ? finishStaticOutput(output)
+            : finishBunnyOutput({
+                ...output,
+                // Astro's content-hashed client files (`build.assets`).
+                nodeServe: output.nodeServe && {
+                  ...output.nodeServe,
+                  immutableDirectory: output.nodeServe.immutableDirectory ?? "_astro",
+                },
+              }),
         ),
       ),
   };

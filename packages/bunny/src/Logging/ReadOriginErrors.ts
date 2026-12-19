@@ -56,7 +56,7 @@ import type { PullZone } from "../CDN/PullZone.ts";
  * ```
  *
  * @binding
- * @product CDN
+ * @product Logging
  */
 export interface ReadOriginErrors extends Binding.Service<
   ReadOriginErrors,

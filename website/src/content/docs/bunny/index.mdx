@@ -1,0 +1,84 @@
+---
+title: bunny.net
+description: Build on bunny.net with Alchemy. Declare storage zones, pull zones, Edge Scripts, Magic Containers, databases, DNS, Shield and Stream libraries in one TypeScript program.
+---
+
+import HubMap from "../../../components/HubMap.astro";
+
+bunny.net is an edge platform built around a content delivery network. A pull zone caches an origin on bunny.net's edge servers and serves it from the one nearest each visitor. The origin can be your own server or a storage zone, bunny.net's file storage.
+
+Compute runs on the same network: Edge Scripts run JavaScript and TypeScript at the edge, and Magic Containers run container images in the regions you choose. Around them sit a libSQL database, DNS, the Shield firewall and Stream video hosting.
+
+**New to bunny.net?** Start with [What is bunny.net?](/bunny/what-is-bunny).
+
+## A quick example
+
+A storage zone behind the CDN is two declarations:
+
+```typescript
+const assets = yield* Bunny.Storage.StorageZone("Assets", {});
+const cdn = yield* Bunny.CDN.PullZone("AssetsCdn", {
+  storageZoneId: assets.storageZoneId,
+});
+```
+
+An Edge Script is a class whose file is both the declaration and the program:
+
+```typescript
+// src/api.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text("hello");
+      }),
+    };
+  }),
+) {}
+```
+
+And the Stack deploys it to your account:
+
+```typescript
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import Api from "./src/api.ts";
+
+export default Alchemy.Stack(
+  "App",
+  { providers: Bunny.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url };
+  }),
+);
+```
+
+## Where to start
+
+**Want to build?** The [tutorial](/bunny/tutorial/part-1) goes from an empty directory to files on the CDN, an Edge Script, a database, a custom domain and a Cloudflare Worker that publishes to bunny.net, one step at a time. Start with [Setup](/bunny/setup) to connect your account.
+
+**Looking for something specific?** Every section of these docs is listed below, and every resource is in the generated [API reference](/providers).
+
+## Out of scope
+
+`@alchemy.run/bunny` manages what an app is built from. It leaves these parts of bunny.net alone:
+
+- **Billing and payment objects**: invoices, payment methods, credit and plans other than a Shield zone's.
+- **The affiliate program** and its payouts.
+- **Closing an account.**
+- **The partner portal API**, which manages other customers' accounts.
+- **Videos as resources.** A video is content your users upload while your app runs, so you create, upload and delete videos through [bindings](/bunny/media/stream#work-with-videos-while-the-app-runs), not in a Stack.
+- **Durable workflows.** bunny.net has no durable execution engine, so there is no Effect workflow engine for it. Run workflows on [Cloudflare](/cloudflare/compute/effect-workflows) or [AWS](/aws/compute/effect-workflows).
+
+## The docs
+
+<HubMap />

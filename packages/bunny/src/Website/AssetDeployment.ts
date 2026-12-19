@@ -47,6 +47,13 @@ export interface AssetDeploymentProps {
     /** Hostname of the pull zone, `<name>.b-cdn.net`. */
     hostname: string;
   };
+  /**
+   * Any value that identifies what renders the site's pages (an Edge
+   * Script's release, a container image). When it changes, the whole pull
+   * zone is purged: the edge may hold rendered pages (`s-maxage`) that no
+   * uploaded file accounts for.
+   */
+  purgeKey?: string;
 }
 
 export interface AssetDeploymentAttributes {
@@ -64,6 +71,8 @@ export interface AssetDeploymentAttributes {
   deleted: string[];
   /** What the last deploy purged from the pull zone: `"all"`, or the purged URLs. */
   purged: "all" | string[];
+  /** The `purgeKey` of the last deploy. */
+  purgeKey?: string | undefined;
 }
 
 export type AssetDeployment = Resource<
@@ -207,7 +216,7 @@ export const AssetDeploymentProvider = () =>
           return { ...output, files, fileCount: Object.keys(files).length };
         }),
 
-        reconcile: Effect.fn(function* ({ news, session }) {
+        reconcile: Effect.fn(function* ({ news, output, session }) {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const zone = accessOf(news.storageZone);
@@ -279,7 +288,12 @@ export const AssetDeploymentProvider = () =>
           let purged: AssetDeploymentAttributes["purged"] = [];
           if (news.pullZone !== undefined && observed.files.size > 0) {
             const { pullZoneId, hostname } = news.pullZone;
-            if ([...uploaded, ...deleted].some(isHtml) || stale.length > MAX_URL_PURGES) {
+            if (
+              [...uploaded, ...deleted].some(isHtml) ||
+              stale.length > MAX_URL_PURGES ||
+              // Another renderer: every page the edge kept is stale.
+              (output !== undefined && output.purgeKey !== news.purgeKey)
+            ) {
               yield* purgeZone({ id: pullZoneId });
               purged = "all";
             } else {
@@ -305,6 +319,7 @@ export const AssetDeploymentProvider = () =>
             uploaded,
             deleted,
             purged,
+            purgeKey: news.purgeKey,
           } satisfies AssetDeploymentAttributes;
         }),
 

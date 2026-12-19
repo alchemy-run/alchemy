@@ -56,10 +56,60 @@ describe(
           // @ts-expect-error a static site has no framework root
           rootDir: "./app",
         }),
+      () =>
+        Bunny.Website.SolidStart("S", {
+          rootDir: "./app",
+          env: { GREETING: "Hello" },
+          nitro: { prerender: { routes: ["/about"] } },
+        }),
+      () => Bunny.Website.TanStackStart("T", { rootDir: "./app", domain: "app.example.com" }),
+      () =>
+        Bunny.Website.TanStackStart("T", {
+          // @ts-expect-error TanStack Start has no Nitro option block
+          nitro: {},
+        }),
+      () =>
+        Bunny.Website.Nuxt("N", {
+          nuxt: { runtimeConfig: { public: { apiBase: "https://api.example.com" } } },
+          storage: { region: "NY" },
+        }),
+      () => Bunny.Website.Waku("W", { waku: { srcDir: "app", distDir: "out", basePath: "/" } }),
+      () =>
+        Bunny.Website.Waku("W", {
+          // @ts-expect-error not a waku config key the composite forwards
+          waku: { adapter: "node" },
+        }),
+      () => Bunny.Website.Octane("O", { rootDir: "./app", memo: false, dev: {} }),
+      () => Bunny.Website.SvelteKit("K", { rootDir: "./app", kit: { paths: { relative: false } } }),
+      () =>
+        Bunny.Website.SvelteKit("K", {
+          // @ts-expect-error maps would not describe the one bundled Edge Script
+          sourcemap: true,
+        }),
+      () =>
+        Bunny.Website.ReactRouter("R", { env: { GREETING: "Hello" }, storage: { region: "NY" } }),
+      () => Bunny.Website.Vocs("D", { outDir: "build", domain: "docs.example.com" }),
+      () =>
+        Bunny.Website.Foldkit("F", {
+          output: "server",
+          vite: { outDir: "build" },
+          assets: { notFoundHandling: "404-page" },
+        }),
+      () =>
+        Bunny.Website.Foldkit("F", {
+          // @ts-expect-error a browser-only build is the default, not an output
+          output: "spa",
+        }),
+      () => Bunny.Website.EffectUI("E", { output: "static", vite: { base: "/docs/" } }),
+      () =>
+        Bunny.Website.EffectUI("E", {
+          // @ts-expect-error spa sugar replaced by assets.notFoundHandling
+          spa: true,
+        }),
     ];
 
     it("pins the shared website props at the type level", () => {
-      expect(_pins.length).toBe(8);
+      expect(_pins.length).toBe(23);
     });
   },
 );

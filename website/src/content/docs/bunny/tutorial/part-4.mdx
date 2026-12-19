@@ -1,0 +1,127 @@
+---
+title: "Part 4: A Custom Domain"
+description: Create a bunny.net DNS zone for your domain, point a name at the pull zone, and add it to the pull zone as a hostname with a free certificate.
+sidebar:
+  order: 4
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+In [Part 3](/bunny/tutorial/part-3) you added a database. The site is still on `<name>.b-cdn.net`. Now you serve it from `www` on a domain you own, with DNS on bunny.net.
+
+You need a domain whose nameservers you can change. The steps use `example.com`: put your own domain in its place.
+
+## Create a DNS zone
+
+A **DNS zone** is the authoritative DNS for one domain:
+
+```diff lang="typescript"
+// alchemy.run.ts
+    const cdn = yield* Bunny.CDN.PullZone("SiteCdn", {
+      storageZoneId: site.storageZoneId,
+    });
+
++    const zone = yield* Bunny.DNS.Zone("Zone", { domain: "example.com" });
++
+```
+
+Return its nameservers:
+
+```diff lang="typescript"
+// alchemy.run.ts
+    return {
+      url: cdn.url,
++      nameservers: zone.nameservers,
+      apiUrl: api.url.as<string>(),
+```
+
+## Deploy and delegate the domain
+
+<PackageManagers run="alchemy deploy" />
+
+bunny.net creates the zone at once, for any domain no other account has added. It answers for your domain only after you **delegate** it: at your registrar, replace the domain's nameservers with the two in the `nameservers` output.
+
+A change of nameservers takes a while to reach resolvers. Wait until this names bunny.net's servers before you go on:
+
+```sh
+dig +short NS example.com
+```
+
+## Point `www` at the pull zone
+
+```diff lang="typescript"
+// alchemy.run.ts
+    const zone = yield* Bunny.DNS.Zone("Zone", { domain: "example.com" });
+
++    const www = yield* Bunny.DNS.Record("Www", {
++      zoneId: zone.zoneId,
++      type: "CNAME",
++      name: "www",
++      value: cdn.hostname,
++    });
++
+```
+
+`cdn.hostname` is the pull zone's own `<name>.b-cdn.net` name. `name` is relative to the zone, so this record is `www.example.com`.
+
+## Add the hostname to the pull zone
+
+The pull zone only answers for hostnames it knows. Add yours:
+
+```diff lang="typescript"
+// alchemy.run.ts
+      value: cdn.hostname,
+    });
+
++    const hostname = yield* Bunny.CDN.Hostname("SiteHostname", {
++      pullZoneId: cdn.pullZoneId,
++      hostname: "www.example.com",
++    });
++
+```
+
+## Ask for a free certificate
+
+```diff lang="typescript"
+// alchemy.run.ts
+    const hostname = yield* Bunny.CDN.Hostname("SiteHostname", {
+      pullZoneId: cdn.pullZoneId,
+      hostname: "www.example.com",
++      certificate: "free",
+    });
+```
+
+bunny.net issues and renews the certificate. It first checks that `www.example.com` points at the pull zone, so the `Www` record must resolve. The request is retried for about 70 seconds while a new record starts resolving. If the deploy still fails with `PullZoneCertificateRequestFailed`, the name doesn't resolve to the pull zone yet: wait and deploy again.
+
+## Redirect HTTP to HTTPS
+
+```diff lang="typescript"
+// alchemy.run.ts
+    const hostname = yield* Bunny.CDN.Hostname("SiteHostname", {
+      pullZoneId: cdn.pullZoneId,
+      hostname: "www.example.com",
+      certificate: "free",
++      forceSsl: true,
+    });
+```
+
+`forceSsl` needs a certificate on the hostname.
+
+## Deploy and open the site
+
+<PackageManagers run="alchemy deploy" />
+
+```sh
+curl https://www.example.com/hello.txt
+# Hello from the storage zone.
+```
+
+## Recap
+
+You now have:
+
+- A DNS zone on bunny.net for your domain
+- A `www` record that points at the pull zone
+- The hostname on the pull zone, with a certificate bunny.net renews
+
+In [Part 5](/bunny/tutorial/part-5), a Cloudflare Worker publishes files to bunny.net.

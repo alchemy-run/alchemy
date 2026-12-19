@@ -1,0 +1,110 @@
+---
+title: Edge rules
+description: Change what a bunny.net pull zone does with matching requests using Bunny.CDN.EdgeRule — set headers, block, redirect, override cache times, combine triggers and actions, and order rules.
+---
+
+import Fanout from "../../../../components/diagrams/Fanout.astro";
+
+An **edge rule** belongs to one pull zone. It has **triggers**, conditions on a request such as its URL, method or country, and **actions** the CDN runs when they match: set a header, block the request, redirect, override the cache time. Every request to the zone is tested against each of its rules, in order.
+
+<Fanout
+  item={{ title: "request", lines: ["GET https://example.com/api/orders", "country: DE"] }}
+  group="Site · edge rules"
+  routes={[
+    { label: "ApiCache", condition: ["url matches /api/*", "method is not POST"], target: { label: "cache 60s", type: "overrideCacheTime" }, match: true },
+    { label: "AssetsCors", condition: ["url matches /assets/*"], target: { label: "add header", type: "setResponseHeader" }, match: false },
+    { label: "BlockCountry", condition: ["country is KP"], target: { label: "block", type: "blockRequest" }, match: false },
+  ]}
+  caption="One request against three rules. Only ApiCache's triggers all match, so only its action runs."
+/>
+
+## Add a response header
+
+```typescript
+const cdn = yield* Bunny.CDN.PullZone("Site", {
+  originUrl: "https://example.com",
+});
+const rule = yield* Bunny.CDN.EdgeRule("AssetsCors", {
+  pullZoneId: cdn.pullZoneId,
+  actionType: "setResponseHeader",
+  actionParameter1: "Access-Control-Allow-Origin",
+  actionParameter2: "*",
+  triggers: [{ type: "url", patternMatches: ["https://example.com/assets/*"] }],
+});
+```
+
+An action has a type and up to three parameters. For `setResponseHeader` they are the header's name and value.
+
+## Match by file extension
+
+```typescript
+const rule = yield* Bunny.CDN.EdgeRule("TextCache", {
+  pullZoneId: cdn.pullZoneId,
+  actionType: "setResponseHeader",
+  actionParameter1: "Cache-Control",
+  actionParameter2: "public, max-age=3600",
+  triggers: [{ type: "urlExtension", patternMatches: ["txt"] }],
+  description: "Browser cache for text files",
+});
+```
+
+## Block a country
+
+```typescript
+const rule = yield* Bunny.CDN.EdgeRule("BlockCountry", {
+  pullZoneId: cdn.pullZoneId,
+  actionType: "blockRequest",
+  triggers: [{ type: "countryCode", patternMatches: ["KP"] }],
+  description: "Sanctions",
+});
+```
+
+## Combine triggers and actions
+
+A rule runs when `any` of its triggers match, unless you set `triggerMatchingType`. Cache API responses for a minute, except for `POST` requests:
+
+```typescript
+const rule = yield* Bunny.CDN.EdgeRule("ApiCache", {
+  pullZoneId: cdn.pullZoneId,
+  actionType: "overrideCacheTime",
+  actionParameter1: "60",
+  extraActions: [
+    { actionType: "setResponseHeader", actionParameter1: "X-Cache-Rule", actionParameter2: "api" },
+  ],
+  triggerMatchingType: "all",
+  triggers: [
+    { type: "url", patternMatches: ["https://example.com/api/*"] },
+    { type: "requestMethod", patternMatches: ["POST"], patternMatchingType: "none" },
+  ],
+});
+```
+
+`patternMatchingType: "none"` turns a trigger around: it matches when none of its patterns do. `extraActions` run after the first action.
+
+## Keep a rule without running it
+
+```typescript
+const rule = yield* Bunny.CDN.EdgeRule("Maintenance", {
+  pullZoneId: cdn.pullZoneId,
+  actionType: "setStatusCode",
+  actionParameter1: "503",
+  triggers: [{ type: "url", patternMatches: ["*"] }],
+  enabled: false,
+});
+```
+
+Set `enabled: true` and deploy to answer every request with a 503.
+
+## Order rules
+
+A new rule goes last. Set `orderIndex` to give it a position in the zone's order.
+
+## What a change costs
+
+A rule is updated in place. Changing `pullZoneId` replaces it, and deleting the pull zone deletes its rules.
+
+## Where next
+
+- [Pull zones](/bunny/storage/pull-zones): the zone-wide settings a rule overrides.
+- [Shield](/bunny/security/shield): a firewall with rate limits, for rules about attackers rather than caching.
+- [EdgeRule reference](/providers/bunny/cdn/edgerule): every trigger and action type.

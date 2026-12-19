@@ -80,7 +80,7 @@ Stages, credential profiles, auth providers, secrets and config, local developme
 - [Auth Providers](https://alchemy.run/environments/auth-providers) — An Auth Provider produces the credentials for a cloud's API calls — resolved lazily as Effects, so tokens and role sessions can refresh instead of pinning one static key.
 - [Custom Auth Provider](https://alchemy.run/environments/custom-auth-provider) — Add profile and CI credentials for a third-party API with a generated AuthProvider.
 - [Secrets & Config](https://alchemy.run/environments/secrets) — Use effect/Config to read env vars at Construction time and have Alchemy automatically bind them onto the deploy target.
-- [Secret providers](https://alchemy.run/environments/secret-providers) — Configure a stack with dotenv files, environment variables, Doppler, or Infisical.
+- [Secret providers](https://alchemy.run/environments/secret-providers) — Configure a stack with dotenv files, environment variables, AWS Secrets Manager, Doppler, or Infisical.
 - [Doppler](https://alchemy.run/environments/doppler) — Load a Doppler config into your Stack — log in with the browser on your machine, use a service token in CI.
 - [Infisical](https://alchemy.run/environments/infisical) — Load an Infisical environment into your Stack — a machine identity on your machine, the platform's own OIDC token in CI.
 - [1Password](https://alchemy.run/environments/1password) — Read 1Password Environments and op:// vault references into Effect Config using desktop authorization or a service account token.
@@ -479,7 +479,7 @@ Google Cloud as Stack resources — Cloud Run services and jobs, Firestore, Pub/
 
 - [BigQuery](https://alchemy.run/gcp/data/bigquery) — Create BigQuery datasets and tables, stream rows in, and run parameterized queries from Cloud Run with ReadTable and WriteTable bindings.
 - [Cloud SQL](https://alchemy.run/gcp/data/cloud-sql) — Run Postgres on Cloud SQL, connect Cloud Run to it over the Cloud SQL socket with GCP.SQL.Connect, and query it with Drizzle.
-- [Cloud Storage](https://alchemy.run/gcp/data/storage) — Create Cloud Storage buckets, read and write objects from Cloud Run with Read, Write, and ReadWrite bindings, and hand out signed download URLs.
+- [Cloud Storage](https://alchemy.run/gcp/data/storage) — Create Cloud Storage buckets, read and write objects from Cloud Run with Read, Write, and ReadWrite bindings, and hand out signed download and upload URLs.
 - [Firestore](https://alchemy.run/gcp/data/firestore) — Create a Firestore database and read and write documents from Cloud Run with typed Read, Write, and ReadWrite bindings.
 - [Memorystore](https://alchemy.run/gcp/data/memorystore) — Create a Memorystore for Redis instance and reach it from Cloud Run over Direct VPC egress with the ReadWriteRedis binding.
 
@@ -683,6 +683,81 @@ The Fly hub: overview, What is Fly? (organizations, Apps, Machines, regions, the
 - [SvelteKit](https://alchemy.run/fly/frontend/sveltekit) — Deploy a SvelteKit app to Fly with Fly.Website.SvelteKit — kit SSR on a Machine, prerendered assets baked into the image, and Kit's own dev server under alchemy dev.
 - [Waku](https://alchemy.run/fly/frontend/waku) — Deploy a Waku app to Fly with Fly.Website.Waku — RSC server on a Machine, SSG pages baked into the image, and Waku's own dev server under alchemy dev.
 - [Octane](https://alchemy.run/fly/frontend/octane) — Deploy an OctaneJS app to Fly with Fly.Website.Octane — SSR on a Machine, client assets baked into the image, and Octane's own Vite dev server under alchemy dev.
+
+## Bunny — start here
+
+The bunny.net hub: overview, What is bunny.net? (the account and its API key, storage zones, pull zones, edge rules, Edge Scripts, Magic Containers, Bunny Database, DNS, Shield, Stream and how Alchemy models each), setup (account API key, profile, BUNNYNET_API_KEY), scoped API keys, and bindings from other clouds.
+
+- [bunny.net](https://alchemy.run/bunny) — Build on bunny.net with Alchemy. Declare storage zones, pull zones, Edge Scripts, Magic Containers, databases, DNS, Shield and Stream libraries in one TypeScript program.
+- [What is bunny.net?](https://alchemy.run/bunny/what-is-bunny) — The concepts behind bunny.net — the account and its API key, storage zones, pull zones, edge rules, Edge Scripts, Magic Containers, Bunny Database, DNS, Shield and Stream — and how @alchemy.run/bunny models each of them.
+- [Accounts & API keys](https://alchemy.run/bunny/accounts-and-keys) — How a bunny.net account holds your resources, how its API key decides where Alchemy deploys, and how scoped keys, zone passwords and tokens give each program only the access it needs.
+- [Bindings from other clouds](https://alchemy.run/bunny/bindings) — Use bunny.net storage zones, pull zones, databases, DNS zones and video libraries from a Cloudflare Worker or any other host, with a credential that only works on the resource you bind.
+- [Setup](https://alchemy.run/bunny/setup) — Install Alchemy and connect it to bunny.net — find your account API key and store it in a profile, or set BUNNYNET_API_KEY in CI.
+
+## Bunny — Tutorial
+
+- [Part 1: Your First Stack](https://alchemy.run/bunny/tutorial/part-1) — Install Alchemy, create a Stack with a bunny.net storage zone, put a pull zone in front of it, and upload a directory of files on every deploy.
+- [Part 2: Add an Edge Script](https://alchemy.run/bunny/tutorial/part-2) — Write an Effect Edge Script, deploy it on a bunny.run hostname, bind a storage zone to it, and implement PUT and GET routes that store and serve files.
+- [Part 3: Add a Database](https://alchemy.run/bunny/tutorial/part-3) — Create a Bunny Database, apply SQL migrations on deploy, and read and write rows from an Edge Script through a token of its own.
+- [Part 4: A Custom Domain](https://alchemy.run/bunny/tutorial/part-4) — Create a bunny.net DNS zone for your domain, point a name at the pull zone, and add it to the pull zone as a hostname with a free certificate.
+- [Part 5: Bindings from Another Cloud](https://alchemy.run/bunny/tutorial/part-5) — Deploy a Cloudflare Worker in the same Stack and give it bunny.net bindings — it uploads to a storage zone and purges one pull zone, with credentials that work on nothing else.
+
+## Bunny — Compute
+
+- [Choosing a runtime](https://alchemy.run/bunny/compute/choosing-a-runtime) — How Edge Scripts and Magic Containers differ in how they run your code, scale, bill and deploy, and how to choose one for each part of an app.
+- [Edge Scripts](https://alchemy.run/bunny/compute/edge-scripts) — Run JavaScript and TypeScript on bunny.net's edge with Bunny.Scripting.EdgeScript — async and Effect forms, variables and secrets, storage bindings, middleware on a pull zone, and the runtime's limits.
+- [Magic Containers](https://alchemy.run/bunny/compute/magic-containers) — Run container images on bunny.net with Bunny.Containers.Application — a registry image, your own Dockerfile or a bundled program, with endpoints, regions, autoscaling, volumes and sidecars.
+
+## Bunny — Storage & CDN
+
+- [Edge rules](https://alchemy.run/bunny/storage/edge-rules) — Change what a bunny.net pull zone does with matching requests using Bunny.CDN.EdgeRule — set headers, block, redirect, override cache times, combine triggers and actions, and order rules.
+- [Pull zones](https://alchemy.run/bunny/storage/pull-zones) — Put bunny.net's CDN in front of an origin with Bunny.CDN.PullZone — an origin URL or a storage zone, cache times, query strings, hotlink protection, signed URLs and pricing zones.
+- [Purging the cache](https://alchemy.run/bunny/storage/purge) — Drop cached files from a bunny.net pull zone before they expire — on deploy with an AssetDeployment, or from a running program with the PurgeUrl and PurgeCache bindings.
+- [Storage zones](https://alchemy.run/bunny/storage/storage-zones) — Store files on bunny.net with Bunny.Storage.StorageZone — regions and replication, serving a zone through a pull zone, uploading a directory on deploy, and reading and writing files from a running program.
+
+## Bunny — Database
+
+- [Connect](https://alchemy.run/bunny/data/connect) — Query a Bunny Database from an Edge Script or a Cloudflare Worker with Bunny.Database.Connect — a token per program, Effect SQL, Drizzle, @libsql/client and read-only access.
+- [Database](https://alchemy.run/bunny/data/database) — Create a Bunny Database with Bunny.Database.Database — a managed libSQL database with primary and replica regions, migrations applied on deploy, tokens, and a connection for your programs.
+- [Migrations](https://alchemy.run/bunny/data/migrations) — Keep a Bunny Database's schema in .sql files — Bunny.Database.Database applies the pending ones on every deploy and records them in a history table.
+
+## Bunny — Networking
+
+- [Custom domains & certificates](https://alchemy.run/bunny/networking/custom-domains) — Serve a bunny.net pull zone on your own hostname with Bunny.CDN.Hostname — point DNS at the zone, get a free certificate or bring your own, and redirect HTTP to HTTPS.
+- [DNS](https://alchemy.run/bunny/networking/dns) — Host a domain's DNS on bunny.net with Bunny.DNS.Zone and Bunny.DNS.Record — delegation, record types, pull zone records, smart routing, DNSSEC, and the DNS adapter for custom domains on other platforms.
+- [Load balancing](https://alchemy.run/bunny/networking/load-balancing) — Spread a pull zone's origin requests over several origins with Bunny.LoadBalancing — origin groups, failover by priority, weighted and geographic routing, sticky sessions and health checks.
+
+## Bunny — Security
+
+- [Shield](https://alchemy.run/bunny/security/shield) — Protect a bunny.net pull zone with Bunny.Shield — a web application firewall, DDoS mitigation, bot rules, rate limits, access lists and custom WAF rules, and what each plan allows.
+
+## Bunny — Media
+
+- [Stream](https://alchemy.run/bunny/media/stream) — Host video on bunny.net with Bunny.Stream.VideoLibrary — encoding, playback restrictions, the player, collections, and creating, uploading and listing videos from a running program.
+
+## Bunny — Observability
+
+- [Logs](https://alchemy.run/bunny/observability/logs) — Read bunny.net logs from a running program and forward them elsewhere — a pull zone's access logs and origin errors, an Edge Script's console output, a Magic Containers application's logs and DNS query logs.
+- [Statistics](https://alchemy.run/bunny/observability/statistics) — Read bunny.net statistics from a running program — a pull zone's traffic and cache hit rate, an Edge Script's requests and CPU time, a database's usage, a DNS zone's queries and a video's views.
+
+## Bunny — Frontend
+
+- [Websites](https://alchemy.run/bunny/frontend/websites) — Deploy Vite, Astro, Next.js, Nuxt, SvelteKit, React Router, TanStack Start, SolidStart, Waku, vinext, Octane, Foldkit, Effect UI, Vocs or any static build to bunny.net with Bunny.Website — files in a storage zone, server rendering in an Edge Script, both behind one pull zone.
+- [Astro](https://alchemy.run/bunny/frontend/astro) — Deploy a Astro app to bunny.net with Bunny.Website.Astro — the client build in a storage zone, server rendering in a middleware Edge Script, both behind one pull zone.
+- [Effect UI](https://alchemy.run/bunny/frontend/effect-ui) — Deploy a Effect UI app to bunny.net with Bunny.Website.EffectUI — a browser-only or prerendered build in a storage zone behind a pull zone, or server rendering in an Edge Script.
+- [Foldkit](https://alchemy.run/bunny/frontend/foldkit) — Deploy a Foldkit app to bunny.net with Bunny.Website.Foldkit — a browser-only or prerendered build in a storage zone behind a pull zone, or server rendering in an Edge Script.
+- [Next.js](https://alchemy.run/bunny/frontend/nextjs) — Deploy a Next.js app to bunny.net with Bunny.Website.Nextjs — static files in a storage zone, the Next.js server in a Magic Containers application, both behind one pull zone.
+- [Nuxt](https://alchemy.run/bunny/frontend/nuxt) — Deploy a Nuxt app to bunny.net with Bunny.Website.Nuxt — the client build in a storage zone, server rendering in a middleware Edge Script, both behind one pull zone.
+- [Octane](https://alchemy.run/bunny/frontend/octane) — Deploy a Octane app to bunny.net with Bunny.Website.Octane — the client build in a storage zone, server rendering in a middleware Edge Script, both behind one pull zone.
+- [React Router](https://alchemy.run/bunny/frontend/react-router) — Deploy a React Router app to bunny.net with Bunny.Website.ReactRouter — the client build in a storage zone, server rendering in a middleware Edge Script, both behind one pull zone.
+- [SolidStart](https://alchemy.run/bunny/frontend/solidstart) — Deploy a SolidStart app to bunny.net with Bunny.Website.SolidStart — the client build in a storage zone, server rendering in a middleware Edge Script, both behind one pull zone.
+- [Static sites](https://alchemy.run/bunny/frontend/static-site) — Deploy any static build to bunny.net with Bunny.Website.StaticSite — run a build command, upload its output to a storage zone, and serve it through a pull zone.
+- [SvelteKit](https://alchemy.run/bunny/frontend/sveltekit) — Deploy a SvelteKit app to bunny.net with Bunny.Website.SvelteKit — the client build in a storage zone, server rendering in a middleware Edge Script, both behind one pull zone.
+- [TanStack Start](https://alchemy.run/bunny/frontend/tanstack-start) — Deploy a TanStack Start app to bunny.net with Bunny.Website.TanStackStart — the client build in a storage zone, server rendering in a middleware Edge Script, both behind one pull zone.
+- [Vinext](https://alchemy.run/bunny/frontend/vinext) — Deploy a Vinext app to bunny.net with Bunny.Website.Vinext — the client build in a storage zone, server rendering in a middleware Edge Script, both behind one pull zone.
+- [Vite](https://alchemy.run/bunny/frontend/vite) — Deploy a Vite app to bunny.net with Bunny.Website.Vite — the build output in a storage zone behind a pull zone, with no Edge Script and no server.
+- [Vocs](https://alchemy.run/bunny/frontend/vocs) — Deploy a Vocs documentation site to bunny.net with Bunny.Website.Vocs — prerendered pages in a storage zone behind a pull zone.
+- [Waku](https://alchemy.run/bunny/frontend/waku) — Deploy a Waku app to bunny.net with Bunny.Website.Waku — the client build in a storage zone, server rendering in a middleware Edge Script, both behind one pull zone.
 
 ## Hetzner — start here
 
@@ -1069,10 +1144,10 @@ Work described as processes that run on any agent harness: prose that mentions t
 - [In memory](https://alchemy.run/ai/in-memory) — Host a process in one program's memory with AI.MemorySessions, and play it with AI.scripted in place of a model, for tests and single-process apps.
 - [Boat](https://alchemy.run/ai/boat) — Run a harness's sandboxes on Boat with AIBoat.Sandboxes, each started from a Boat snapshot, found by a key label and stopped with its disk kept.
 - [E2B](https://alchemy.run/ai/e2b) — Run a harness's sandboxes on E2B with AIE2B.Sandboxes, each started from an E2B template, found by its key metadata and paused with its memory and files kept.
-- [Daytona](https://alchemy.run/ai/daytona) — Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, each started from a Daytona snapshot, named by its key and stopped with its disk kept. AIDaytona.VolumeWorkspaces keeps their files on a volume.
-- [Modal](https://alchemy.run/ai/modal) — Run a harness's sandboxes on Modal with AIModal.Sandboxes, each started from a Modal image and named by its key. Modal has no pause, so an idle sandbox ends; AIModal.VolumeWorkspaces keeps its files on a Volume.
+- [Daytona](https://alchemy.run/ai/daytona) — Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, each started from a Daytona snapshot, named by its key and stopped with its disk kept.
+- [Modal](https://alchemy.run/ai/modal) — Run a harness's sandboxes on Modal with AIModal.Sandboxes, each started from a Modal image and named by its key. Modal has no pause, so an idle sandbox ends.
 - [Archil](https://alchemy.run/ai/archil) — Run a harness's sandboxes on Archil with AIArchil.Sandboxes, each started from an Archil image, named by its key and paused with its memory and files kept.
-- [Cloudflare Containers](https://alchemy.run/ai/cloudflare-containers) — Run a harness's sandboxes on Cloudflare Containers with AICloudflare.Sandboxes, each a container of its own Durable Object, and keep their files in a disk snapshot or in Durable Object storage.
+- [Cloudflare Containers](https://alchemy.run/ai/cloudflare-containers) — Run a harness's sandboxes on Cloudflare Containers with AICloudflare.Sandboxes, each a container of its own Durable Object, saved in a snapshot when idle and optionally kept in Durable Object storage.
 - [Sandbox gateways](https://alchemy.run/ai/sandbox-gateway) — A sandbox runs code you don't trust. A gateway runs the sandbox's bindings outside it, so the program calls GitHub, S3 or any other binding without holding a credential.
 - [Build your own](https://alchemy.run/ai/custom-sandboxes) — Write an AI.Sandboxes Layer for a sandbox platform of your own, or one that finds, creates and suspends sandboxes differently from the Layers @alchemy.run/ai ships.
 - [Processes and Domain models](https://alchemy.run/ai/domain) — Mention a Domain model's commands and views in a process's prose, say who each session acts as, and let a policy hand it work. A process belongs to no model, can work with several, and reports by sending their commands.
@@ -1649,4 +1724,4 @@ Say what the words of a business mean: classes and properties defined over a Dom
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~371 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~385 KB) — only fetch it when you need to locate a specific resource's reference page.

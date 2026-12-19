@@ -9,6 +9,7 @@ import * as Provider from "alchemy/Provider";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
@@ -35,6 +36,7 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
 const asyncMain = pathe.resolve(import.meta.dirname, "fixtures/async-script.ts");
 const sdkMain = pathe.resolve(import.meta.dirname, "fixtures/sdk-script.ts");
 const middlewareMain = pathe.resolve(import.meta.dirname, "fixtures/middleware-script.ts");
+const zoneMain = pathe.resolve(import.meta.dirname, "fixtures/zone-script.ts");
 
 /** The async script every step of the lifecycle test deploys. */
 const asyncScript = (main: string, apiKey: string) =>
@@ -45,6 +47,23 @@ const asyncScript = (main: string, apiKey: string) =>
 
 /** The environment `fixtures/async-script.ts` is typed with. */
 export type AsyncEnv = Bunny.Scripting.InferEnv<ReturnType<typeof asyncScript>>;
+
+const Assets = Bunny.Storage.StorageZone("Assets", {});
+
+/**
+ * An async script whose environment takes another resource's output: it is
+ * declared inside an Effect, after that resource.
+ */
+const ZoneApi = Effect.gen(function* () {
+  const assets = yield* Assets;
+  return yield* Bunny.Scripting.EdgeScript("ZoneApi", {
+    main: zoneMain,
+    env: { GREETING: "hello", STORAGE_ZONE: assets.name },
+  });
+});
+
+/** The environment `fixtures/zone-script.ts` is typed with. */
+export type ZoneEnv = Bunny.Scripting.InferEnv<typeof ZoneApi>;
 
 interface AsyncBody {
   version: string;
@@ -207,6 +226,37 @@ test.provider(
       expect(yield* waitUntilPullZoneGone(created.pullZoneId ?? 0)).toEqual("gone");
     }),
   { tags, timeout: 120_000 },
+);
+
+test.provider(
+  "the first request after a first deploy is served by the script, with another resource's output in its env",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { assets, api } = yield* stack.deploy(
+        Effect.gen(function* () {
+          const assets = yield* Assets;
+          const api = yield* ZoneApi;
+          return { assets, api };
+        }),
+      );
+
+      // One request, no retry: the deploy returned once the edge stopped
+      // answering bunny.net's placeholder (`200 Hello from <path>`).
+      const client = yield* HttpClient.HttpClient;
+      const response = yield* client.get(`${api.url}/first`);
+      expect(response.status).toEqual(200);
+      expect(yield* response.json).toEqual({ greeting: "hello", storageZone: assets.name });
+      expect(yield* variablesOf(api.scriptId)).toEqual({
+        GREETING: "hello",
+        STORAGE_ZONE: assets.name,
+      });
+
+      yield* stack.destroy();
+      expect(yield* waitUntilScriptGone(api.scriptId)).toEqual("gone");
+    }),
+  { tags: [...tags, "provider:bunny:storage"], timeout: 120_000 },
 );
 
 test.provider(

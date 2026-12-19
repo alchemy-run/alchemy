@@ -1,0 +1,86 @@
+---
+title: Setup
+description: Install Alchemy and connect it to bunny.net — find your account API key and store it in a profile, or set BUNNYNET_API_KEY in CI.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+export const pkgs = `alchemy@latest @alchemy.run/bunny@latest effect @effect/platform-bun @effect/platform-node`;
+
+## Prerequisites
+
+- [Node.js](https://nodejs.org) 24.11.1+ or [Bun](https://bun.sh)
+- A [bunny.net](https://bunny.net) account
+
+## Create a project directory
+
+<PackageManagers init dir="my-app" />
+
+## Install
+
+<PackageManagers add={pkgs} />
+
+## Find your account API key
+
+Sign in to the bunny.net dashboard and go to **Account** → **API key**. Copy the key.
+
+This is the **account API key**: it can read and change everything in the account. Alchemy deploys with it: it creates resources of every kind and issues the scoped keys your programs run with.
+
+## Connect a profile
+
+Add bunny.net to your `default` [profile](/environments/profiles) and paste the key when asked:
+
+<PackageManagers run="alchemy profile edit --add Bunny" />
+
+The key is saved under `~/.alchemy/credentials/<profile>/` and used by every later command. You can also skip this step: the first `alchemy deploy` of a Stack that uses `Bunny.providers()` asks for the key.
+
+In a script, pass the key from an environment variable instead of typing it:
+
+<PackageManagers run="alchemy profile edit --add Bunny --method stored --set apiKey=env:BUNNYNET_API_KEY" />
+
+Check what is stored. Secrets are hidden:
+
+<PackageManagers run="alchemy profile show" />
+
+## Use an environment variable instead
+
+Set `BUNNYNET_API_KEY` and Alchemy uses it, whichever profile is selected:
+
+```sh
+export BUNNYNET_API_KEY=your-account-api-key
+```
+
+A `.env` file works the same way. `BUNNYNET_API_BASE_URL` is optional: it replaces the origin of the management API, for a proxy or a test server.
+
+## In CI
+
+With `CI=true` there are no profiles. Set `BUNNYNET_API_KEY` as a secret of the pipeline:
+
+```yaml
+# .github/workflows/deploy.yml (the deploy step)
+- run: pnpm alchemy deploy --stage prod
+  env:
+    BUNNYNET_API_KEY: ${{ secrets.BUNNYNET_API_KEY }}
+```
+
+See [CI](/environments/ci) for the whole workflow.
+
+## Why there is no keyless sign-in
+
+On AWS, GCP and Azure a CI job signs in with a short-lived OIDC token and no stored secret. bunny.net's API accepts one kind of credential: a key in the `AccessKey` header. It has no OIDC provider to register, no token exchange and no roles, so the key is the only way to deploy.
+
+Keep the account key out of everything that isn't a deploy. A program that runs on bunny.net, or on another cloud, gets a credential that only works on what it binds. See [Accounts & API keys](/bunny/accounts-and-keys).
+
+## Choose where state is kept
+
+bunny.net has no state store of its own. Pick one:
+
+- **`Alchemy.localState()`** keeps state on disk under `.alchemy/`, next to your code. It needs no setup and suits a solo project.
+- **`Cloudflare.state()` or `AWS.state()`** shares state with your team and CI, if you also use one of those clouds. See [State Store](/state-store).
+
+State for a bunny.net Stack holds the passwords of its storage zones and the keys and tokens its bindings created. For a shared or production Stack, use a remote state store.
+
+## Next steps
+
+- [Tutorial part 1](/bunny/tutorial/part-1): put your first files on the CDN.
+- [What is bunny.net?](/bunny/what-is-bunny): the platform's concepts, once each.
