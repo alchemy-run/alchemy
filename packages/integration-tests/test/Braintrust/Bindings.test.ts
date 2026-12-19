@@ -1112,10 +1112,10 @@ describe("Braintrust bindings", { tags }, () => {
             Effect.map((error) => ({ tag: error._tag, message: String(error.message ?? "") })),
           );
           expectReachedProvider(deployer);
-          // ...but not for the host, whose token can read only the bound secret.
+          // ...but not for the host, whose calls name the bound OpenAI secret.
           const other = yield* reachedOpenAi(({ chat }) => chat(claude));
           expect(other.tag).toBe("NotFound");
-          expect(other.message).toContain("No provider found");
+          expect(other.message).toContain("requested via x-bt-endpoint-name");
         }),
       { tags, timeout: 120_000, exclusive: true },
     );
