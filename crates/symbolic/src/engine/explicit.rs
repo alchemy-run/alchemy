@@ -790,10 +790,10 @@ fn routes(
         }
         // The source is the key: an input goes to the key of the instance it came from.
         _ => {
-            if own.contains(&origin) {
-                if let Some(id) = id_of(model, source) {
-                    made.push((None, id));
-                }
+            if own.contains(&origin)
+                && let Some(id) = id_of(model, source)
+            {
+                made.push((None, id));
             }
         }
     }
@@ -1165,7 +1165,7 @@ fn apply(
         Ok(_) => {
             return Err(no(
                 "decide gives something that is no list of events and no rejection",
-            ))
+            ));
         }
     };
     if !events.is_empty() {
@@ -1173,14 +1173,13 @@ fn apply(
         for event in events.iter() {
             came(model, Some(aggregate), tag, Kind::Records, event);
         }
-        if !model.checks.is_empty() {
-            if let Ok(at) = state
+        if !model.checks.is_empty()
+            && let Ok(at) = state
                 .instances
                 .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &*id)))
-            {
-                let after = state.instances[at].state.clone();
-                look(model, aggregate, &current, &after, command, &events, contexts);
-            }
+        {
+            let after = state.instances[at].state.clone();
+            look(model, aggregate, &current, &after, command, &events, contexts);
         }
     }
     Ok(Outcome::Accepted)
@@ -1248,7 +1247,7 @@ fn apply_decision(
         Ok(_) => {
             return Err(no(
                 "a decision gives something that is no list of what it records and no rejection",
-            ))
+            ));
         }
     };
     // What it recorded on each instance, in the order it recorded: all of it, or none.

@@ -18,14 +18,14 @@
 //! reaction that reads a view, and any other rule, is said to be left out:
 //! nothing is reported of what was not checked.
 
-use super::explicit::{callers, commands, To};
 use super::Engine;
+use super::explicit::{To, callers, commands};
 use crate::eval::{Host, Res, Stop};
 use crate::ir::*;
 use crate::lower::Kind;
 use crate::model::{Aggregate, Model, Report, RuleReport, Type};
 use crate::prove::{
-    folded, gated, holds, joint, lists_read, moves, relates, said, writable, Joint, Move, Sent, Tree, Way,
+    Joint, Move, Sent, Tree, Way, folded, gated, holds, joint, lists_read, moves, relates, said, writable,
 };
 use std::collections::BTreeMap;
 use std::process::Command as Process;
@@ -321,10 +321,10 @@ impl Reactions {
                     let at = self.given(saga, &key, &name);
                     let mut values: Vec<std::sync::Arc<str>> = Vec::new();
                     for way in &ways {
-                        if let Some(Did::Await(_, value)) = way.first() {
-                            if !values.contains(value) {
-                                values.push(value.clone());
-                            }
+                        if let Some(Did::Await(_, value)) = way.first()
+                            && !values.contains(value)
+                        {
+                            values.push(value.clone());
                         }
                     }
                     let mut firsts = Vec::with_capacity(values.len());
@@ -751,7 +751,7 @@ fn term(text: &str) -> Option<String> {
                     if other.contains('.')
                         && other.chars().next().is_some_and(|first| first.is_ascii_digit()) =>
                 {
-                    return None
+                    return None;
                 }
                 other => other.to_string(),
             });
@@ -1105,10 +1105,9 @@ impl Engine for Tla {
                 model
                     .program
                     .call(&aggregate.key_of, vec![command.clone()], 0, &mut None)
+                && !held[place].ids.iter().any(|known| **known == *id)
             {
-                if !held[place].ids.iter().any(|known| **known == *id) {
-                    held[place].ids.push(id.to_string());
-                }
+                held[place].ids.push(id.to_string());
             }
             tried.map(|made| made.into_iter().map(Step::from).collect())
         };
@@ -1140,10 +1139,9 @@ impl Engine for Tla {
                 for one in made {
                     for (aggregate, id) in &one.slots {
                         if let Some(known) = held.iter_mut().find(|known| known.aggregate.name == *aggregate)
+                            && !known.ids.iter().any(|other| **other == **id)
                         {
-                            if !known.ids.iter().any(|other| **other == **id) {
-                                known.ids.push(id.to_string());
-                            }
+                            known.ids.push(id.to_string());
                         }
                     }
                     acts.push(Act {

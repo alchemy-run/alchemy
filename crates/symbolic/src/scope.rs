@@ -11,10 +11,10 @@
 use crate::engine::Engine;
 use crate::ir::{Sym, Value};
 use crate::model::{AnswersRequest, Faults, Model, Request};
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What marks a text as standing for one field: no model writes it.
 const MARK: char = '\u{a7}';
@@ -72,31 +72,31 @@ pub fn reacting(by: Option<Sym>) {
 
 /// The reaction being run read an aggregate's instance, or a view.
 pub fn read(of: Sym) {
-    if WATCH.load(Ordering::Relaxed) {
-        if let Some(by) = REACTING.with(|held| held.get()) {
-            watched(|held| {
-                held.leads.insert((of, by));
-            });
-        }
+    if WATCH.load(Ordering::Relaxed)
+        && let Some(by) = REACTING.with(|held| held.get())
+    {
+        watched(|held| {
+            held.leads.insert((of, by));
+        });
     }
 }
 
 /// The reaction being run sent an aggregate a command, or started a saga.
 pub fn sent(to: Sym) {
-    if WATCH.load(Ordering::Relaxed) {
-        if let Some(by) = REACTING.with(|held| held.get()) {
-            watched(|held| {
-                held.leads.insert((by, to));
-            });
-        }
+    if WATCH.load(Ordering::Relaxed)
+        && let Some(by) = REACTING.with(|held| held.get())
+    {
+        watched(|held| {
+            held.leads.insert((by, to));
+        });
     }
 }
 
 fn watched(note: impl FnOnce(&mut Watched<Sym>)) {
-    if let Ok(mut held) = WATCHED.lock() {
-        if let Some(held) = held.as_mut() {
-            note(held);
-        }
+    if let Ok(mut held) = WATCHED.lock()
+        && let Some(held) = held.as_mut()
+    {
+        note(held);
     }
 }
 
@@ -126,12 +126,13 @@ pub fn compared(left: &Value, right: &Value) {
     if let (Value::Num(left), Value::Num(right)) = (left, right) {
         weighed(*left, *right, None);
     }
-    if let (Value::Str(left), Value::Str(right)) = (left, right) {
-        if left != right && (marked(left).is_some() || marked(right).is_some()) {
-            watched(|held| {
-                held.compared.insert((left.to_string(), right.to_string()));
-            });
-        }
+    if let (Value::Str(left), Value::Str(right)) = (left, right)
+        && left != right
+        && (marked(left).is_some() || marked(right).is_some())
+    {
+        watched(|held| {
+            held.compared.insert((left.to_string(), right.to_string()));
+        });
     }
 }
 
@@ -849,11 +850,11 @@ fn parts(term: &Term, fields: &mut Vec<String>, numbers: &mut Vec<f64>) {
         }
         Term::List(items) => {
             // `(- 5)` is a number below nothing.
-            if let [Term::Atom(minus), Term::Atom(number)] = items.as_slice() {
-                if let (true, Ok(number)) = (minus == "-", number.parse::<f64>()) {
-                    numbers.push(-number);
-                    return;
-                }
+            if let [Term::Atom(minus), Term::Atom(number)] = items.as_slice()
+                && let (true, Ok(number)) = (minus == "-", number.parse::<f64>())
+            {
+                numbers.push(-number);
+                return;
             }
             for item in items {
                 parts(item, fields, numbers);
@@ -865,42 +866,42 @@ fn parts(term: &Term, fields: &mut Vec<String>, numbers: &mut Vec<f64>) {
 /// The numbers each side of what a guard holds a command's field against, by the field.
 fn turns(term: &Term, found: &mut BTreeMap<String, Vec<f64>>) {
     let Term::List(items) = term else { return };
-    if let [Term::Atom(operator), left, right] = items.as_slice() {
-        if matches!(operator.as_str(), ">" | ">=" | "<" | "<=" | "=") {
-            let (mut left_fields, mut left_numbers) = (Vec::new(), Vec::new());
-            let (mut right_fields, mut right_numbers) = (Vec::new(), Vec::new());
-            parts(left, &mut left_fields, &mut left_numbers);
-            parts(right, &mut right_fields, &mut right_numbers);
-            let mut add = |fields: &[String], numbers: &[f64], above: Option<bool>| {
-                for field in fields {
-                    let held = found.entry(field.clone()).or_default();
-                    for number in numbers {
-                        // The last a field is on one side at, and the first on the other.
-                        let each = match above {
-                            Some(true) => vec![*number, number + 1.0],
-                            Some(false) => vec![number - 1.0, *number],
-                            None => vec![*number],
-                        };
-                        for value in each {
-                            if !held.contains(&value) {
-                                held.push(value);
-                            }
+    if let [Term::Atom(operator), left, right] = items.as_slice()
+        && matches!(operator.as_str(), ">" | ">=" | "<" | "<=" | "=")
+    {
+        let (mut left_fields, mut left_numbers) = (Vec::new(), Vec::new());
+        let (mut right_fields, mut right_numbers) = (Vec::new(), Vec::new());
+        parts(left, &mut left_fields, &mut left_numbers);
+        parts(right, &mut right_fields, &mut right_numbers);
+        let mut add = |fields: &[String], numbers: &[f64], above: Option<bool>| {
+            for field in fields {
+                let held = found.entry(field.clone()).or_default();
+                for number in numbers {
+                    // The last a field is on one side at, and the first on the other.
+                    let each = match above {
+                        Some(true) => vec![*number, number + 1.0],
+                        Some(false) => vec![number - 1.0, *number],
+                        None => vec![*number],
+                    };
+                    for value in each {
+                        if !held.contains(&value) {
+                            held.push(value);
                         }
                     }
                 }
-            };
-            // `(> field n)` and `(<= field n)` turn between n and the next: the others before.
-            let above = match operator.as_str() {
-                ">" | "<=" => Some(true),
-                ">=" | "<" => Some(false),
-                _ => None,
-            };
-            add(&left_fields, &right_numbers, above);
-            add(&right_fields, &left_numbers, above.map(|above| !above));
-            add(&left_fields, &left_numbers, None);
-            add(&right_fields, &right_numbers, None);
-            return;
-        }
+            }
+        };
+        // `(> field n)` and `(<= field n)` turn between n and the next: the others before.
+        let above = match operator.as_str() {
+            ">" | "<=" => Some(true),
+            ">=" | "<" => Some(false),
+            _ => None,
+        };
+        add(&left_fields, &right_numbers, above);
+        add(&right_fields, &left_numbers, above.map(|above| !above));
+        add(&left_fields, &left_numbers, None);
+        add(&right_fields, &right_numbers, None);
+        return;
     }
     for item in items {
         turns(item, found);

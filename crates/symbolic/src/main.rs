@@ -59,10 +59,10 @@ fn main() {
         }
     };
     let mut request = request;
-    if request.derive {
-        if let Err(error) = scope::derive(&mut request) {
-            fail(&error);
-        }
+    if request.derive
+        && let Err(error) = scope::derive(&mut request)
+    {
+        fail(&error);
     }
     lap("values made");
     // What a search sends, for whoever would send the same to the real model.
@@ -209,12 +209,12 @@ fn main() {
                     let found = engine.check(&model);
                     lap("searched");
                     for at in rules {
-                        if let (Some(into), Some(from)) = (whole.rules.get_mut(at), found.rules.get(at)) {
-                            if matches!(from.standing, "broken" | "reached") {
-                                into.standing = from.standing;
-                                into.trace = from.trace.clone();
-                                left.retain(|other| *other != at);
-                            }
+                        if let (Some(into), Some(from)) = (whole.rules.get_mut(at), found.rules.get(at))
+                            && matches!(from.standing, "broken" | "reached")
+                        {
+                            into.standing = from.standing;
+                            into.trace = from.trace.clone();
+                            left.retain(|other| *other != at);
                         }
                     }
                     whole.millis += found.millis;
@@ -328,10 +328,10 @@ fn main() {
             })
             .collect();
         for (at, why) in prove::unproved(&model, solver, &open).into_iter().enumerate() {
-            if let (Some(why), Some(rule)) = (why, report.rules.get_mut(place(at))) {
-                if rule.unproved.is_none() {
-                    rule.unproved = Some(why);
-                }
+            if let (Some(why), Some(rule)) = (why, report.rules.get_mut(place(at)))
+                && rule.unproved.is_none()
+            {
+                rule.unproved = Some(why);
             }
         }
     }
@@ -518,10 +518,12 @@ fn try_what_proofs_found(
     }
     // Which of what was tried a solver named: another solver names other numbers.
     if !added.is_empty() {
-        tried["named"] = serde_json::json!(added
-            .iter()
-            .map(|(command, field, _)| format!("{command}.{field}"))
-            .collect::<std::collections::BTreeSet<_>>());
+        tried["named"] = serde_json::json!(
+            added
+                .iter()
+                .map(|(command, field, _)| format!("{command}.{field}"))
+                .collect::<std::collections::BTreeSet<_>>()
+        );
     }
     let Some(list) = tried
         .get_mut("commands")

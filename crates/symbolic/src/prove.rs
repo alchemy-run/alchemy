@@ -10,7 +10,7 @@
 //! does not know of, a solver that is not there or does not answer: each
 //! leaves the rule as the search left it.
 
-use crate::eval::{binary, Program};
+use crate::eval::{Program, binary};
 use crate::ir::*;
 use crate::lower::Kind;
 use crate::model::{Aggregate, Model, Type};
@@ -1763,10 +1763,10 @@ impl<'m> Run<'m> {
             return self.held_once(rule, args);
         }
         // One way, taken on nothing: what it came to, as it is.
-        if let [(taken, held)] = ways.as_slice() {
-            if taken.is_empty() {
-                return Ok(held.clone());
-            }
+        if let [(taken, held)] = ways.as_slice()
+            && taken.is_empty()
+        {
+            return Ok(held.clone());
         }
         let mut terms: Vec<String> = Vec::new();
         for (mut taken, held) in ways {
@@ -2131,7 +2131,7 @@ impl<'m> Run<'m> {
                     return Ok(Flow::Return(match expr {
                         Some(expr) => self.expr(expr, scope)?,
                         None => S::Val(Value::Undef),
-                    }))
+                    }));
                 }
                 Stmt::If(test, then, otherwise) => {
                     let tested = self.expr(test, scope)?;
@@ -2466,25 +2466,24 @@ impl<'m> Run<'m> {
                             _ => {}
                         }
                     }
-                    if let S::Eff(effect) = &object {
-                        if let (SEff::Handle(saga, key), "signal") =
+                    if let S::Eff(effect) = &object
+                        && let (SEff::Handle(saga, key), "signal") =
                             (&**effect, self.program.names.text(*name))
-                        {
-                            let mut values = values.into_iter();
-                            let Some(S::Val(Value::Lib(deferred))) = values.next() else {
-                                return Err(gave_up());
-                            };
-                            let Lib::Deferred(deferred) = &*deferred else {
-                                return Err(gave_up());
-                            };
-                            let value = values.next().unwrap_or(S::Val(Value::Undef));
-                            return Ok(S::Eff(Arc::new(SEff::Signal(
-                                *saga,
-                                key.clone(),
-                                deferred.clone(),
-                                value,
-                            ))));
-                        }
+                    {
+                        let mut values = values.into_iter();
+                        let Some(S::Val(Value::Lib(deferred))) = values.next() else {
+                            return Err(gave_up());
+                        };
+                        let Lib::Deferred(deferred) = &*deferred else {
+                            return Err(gave_up());
+                        };
+                        let value = values.next().unwrap_or(S::Val(Value::Undef));
+                        return Ok(S::Eff(Arc::new(SEff::Signal(
+                            *saga,
+                            key.clone(),
+                            deferred.clone(),
+                            value,
+                        ))));
                     }
                     // An effect piped through steps: one a reaction makes, or one made of values
                     // known whole.
@@ -2520,12 +2519,10 @@ impl<'m> Run<'m> {
                 // thousand ways.
                 if let (Truth::Term(term), true) =
                     (self.truth(&tested), self.plain(then) && self.plain(otherwise))
+                    && let (Some(a), Some(b)) = (self.quietly(then, scope), self.quietly(otherwise, scope))
+                    && let Some(made) = self.either(&term, &a, &b)
                 {
-                    if let (Some(a), Some(b)) = (self.quietly(then, scope), self.quietly(otherwise, scope)) {
-                        if let Some(made) = self.either(&term, &a, &b) {
-                            return Ok(made);
-                        }
-                    }
+                    return Ok(made);
                 }
                 if self.test(&tested) {
                     self.expr(then, scope)
@@ -2907,11 +2904,7 @@ impl<'m> Run<'m> {
                     }
                 }
                 (S::Val(Value::Num(held)), serde_json::Value::Number(wanted)) => {
-                    if Some(*held) == wanted.as_f64() {
-                        yes
-                    } else {
-                        no
-                    }
+                    if Some(*held) == wanted.as_f64() { yes } else { no }
                 }
                 (S::Val(Value::Bool(held)), serde_json::Value::Bool(wanted)) => {
                     if held == wanted {
@@ -3850,10 +3843,10 @@ impl Run<'_> {
                         // What is left of a part is of the things the part was of.
                         for (from, to) in list.rests.iter().zip(&rests) {
                             let known = self.typed.iter().find(|(name, _)| name == from).cloned();
-                            if let Some((_, ty)) = known {
-                                if !self.typed.iter().any(|(name, _)| name == to) {
-                                    self.typed.push((to.clone(), ty));
-                                }
+                            if let Some((_, ty)) = known
+                                && !self.typed.iter().any(|(name, _)| name == to)
+                            {
+                                self.typed.push((to.clone(), ty));
                             }
                         }
                         Ok(S::List(Arc::new(SList { items, rests })))
@@ -4013,10 +4006,11 @@ impl Run<'_> {
                     // Numbers none of which is below nothing come to no less than nothing.
                     if fresh {
                         let made = self.mapped.iter().find(|(named, ..)| named == rest).cloned();
-                        if let Some((_, of, function)) = made {
-                            if !self.loose && none_below(self.model, &self.given, rest, of, &function) {
-                                self.path.push(format!("(>= {name} 0)"));
-                            }
+                        if let Some((_, of, function)) = made
+                            && !self.loose
+                            && none_below(self.model, &self.given, rest, of, &function)
+                        {
+                            self.path.push(format!("(>= {name} 0)"));
                         }
                     }
                     sum = self.binary(Binary::Add, sum, S::Num(name, whole))?;
@@ -4152,10 +4146,10 @@ impl Run<'_> {
                     Keyed::One(_) => Vec::new(),
                     _ => parts.iter().map(|part| format!("{name} rows{part}")).collect(),
                 };
-                if let ([rest], [""]) = (rests.as_slice(), parts) {
-                    if !self.others.iter().any(|(known, _)| known == rest) {
-                        self.others.push((rest.clone(), Other::Row(place, keys)));
-                    }
+                if let ([rest], [""]) = (rests.as_slice(), parts)
+                    && !self.others.iter().any(|(known, _)| known == rest)
+                {
+                    self.others.push((rest.clone(), Other::Row(place, keys)));
                 }
                 fields.push((view.name, S::List(Arc::new(SList { items, rests }))));
             }
@@ -5352,19 +5346,19 @@ impl Run<'_> {
                 let input = other.input.as_ref().ok_or_else(gave_up)?;
                 let given = self.outside(input, "other")?;
                 let sent = self.construct(other.class, Some(given))?;
-                if self.lands(aggregate, &state, &sent)?.is_ok() {
-                    if let Some(chain) = self.chain.as_mut() {
-                        chain.broke = true;
-                    }
+                if self.lands(aggregate, &state, &sent)?.is_ok()
+                    && let Some(chain) = self.chain.as_mut()
+                {
+                    chain.broke = true;
                 }
                 return Err(No::Stop);
             }
             let landed = self.lands(aggregate, &state, &command)?;
-            if let Ok((after, events)) = &landed {
-                if let Some(chain) = self.chain.as_mut() {
-                    chain.hand[0].state = after.clone();
-                    chain.hand[0].events.extend(events.iter().cloned());
-                }
+            if let Ok((after, events)) = &landed
+                && let Some(chain) = self.chain.as_mut()
+            {
+                chain.hand[0].state = after.clone();
+                chain.hand[0].events.extend(events.iter().cloned());
             }
             landed
         } else {
@@ -5378,17 +5372,17 @@ impl Run<'_> {
                 S::Val(aggregate.initial.clone())
             };
             let landed = self.lands(aggregate, &before, &command)?;
-            if let Ok((after, events)) = &landed {
-                if let Some(chain) = self.chain.as_mut() {
-                    chain.hand.push(Met {
-                        aggregate: to,
-                        id: key.clone(),
-                        before: existed.then_some(before),
-                        state: after.clone(),
-                        existed,
-                        events: events.clone(),
-                    });
-                }
+            if let Ok((after, events)) = &landed
+                && let Some(chain) = self.chain.as_mut()
+            {
+                chain.hand.push(Met {
+                    aggregate: to,
+                    id: key.clone(),
+                    before: existed.then_some(before),
+                    state: after.clone(),
+                    existed,
+                    events: events.clone(),
+                });
             }
             landed
         };
@@ -6357,10 +6351,10 @@ fn settled(model: &Model, provable: &[bool], assumed: &[usize], solver: &str, sk
                 for refused in [false, true] {
                     ran &= ways(model, &given, &mut queries, |run, queries| {
                         let (last, saga) = run.reacted(aggregate, policy, *class, event)?;
-                        if let Some(saga) = saga {
-                            if !sagas.contains(&saga) {
-                                sagas.push(saga);
-                            }
+                        if let Some(saga) = saga
+                            && !sagas.contains(&saga)
+                        {
+                            sagas.push(saga);
                         }
                         let Some(command) = last else {
                             // It ends without a word to the instance: the rule is left as it was.
@@ -7079,13 +7073,12 @@ fn settled_by_kind(
             // Each value the saga is given, with where it goes on to from its wait.
             let mut given_values: Vec<(Arc<str>, Arc<str>)> = Vec::new();
             for edge in &edges {
-                if let Wakes::Signal(name, value) = &edge.wakes {
-                    if !given_values
+                if let Wakes::Signal(name, value) = &edge.wakes
+                    && !given_values
                         .iter()
                         .any(|(of, known)| of == name && known == value)
-                    {
-                        given_values.push((name.clone(), value.clone()));
-                    }
+                {
+                    given_values.push((name.clone(), value.clone()));
                 }
             }
             let mut resumed: Vec<Vec<(Ends, usize)>> = Vec::new();
@@ -7157,10 +7150,10 @@ fn settled_by_kind(
             // The one thing the saga waits for.
             let mut waited: Vec<Arc<str>> = Vec::new();
             for edge in &edges {
-                if let (true, Wakes::Start(Err(name))) = (before.contains(&edge.pre), &edge.wakes) {
-                    if !waited.contains(name) {
-                        waited.push(name.clone());
-                    }
+                if let (true, Wakes::Start(Err(name))) = (before.contains(&edge.pre), &edge.wakes)
+                    && !waited.contains(name)
+                {
+                    waited.push(name.clone());
                 }
             }
             if waited.len() > 1 {
@@ -7730,19 +7723,18 @@ fn kept_each(
             ));
             if let Some(Type::Union { of }) = &aggregate.state {
                 for kind in of {
-                    if let Type::Struct { fields, .. } = kind {
-                        if let Some(Type::Lit {
+                    if let Type::Struct { fields, .. } = kind
+                        && let Some(Type::Lit {
                             value: serde_json::Value::String(tag),
                         }) = fields.get("_tag")
-                        {
-                            tried.push((
-                                tried.len(),
-                                Alone {
-                                    aggregate: place,
-                                    strict: Some(tag.clone()),
-                                },
-                            ));
-                        }
+                    {
+                        tried.push((
+                            tried.len(),
+                            Alone {
+                                aggregate: place,
+                                strict: Some(tag.clone()),
+                            },
+                        ));
                     }
                 }
             }
@@ -9017,10 +9009,10 @@ fn written(value: &str) -> String {
             .split_whitespace()
             .filter_map(|part| part.parse().ok())
             .collect();
-        if let [over, under] = parts[..] {
-            if under != 0.0 {
-                return format!("{}", over / under);
-            }
+        if let [over, under] = parts[..]
+            && under != 0.0
+        {
+            return format!("{}", over / under);
         }
         return value.to_string();
     }
@@ -11956,10 +11948,11 @@ fn signalled(model: &Model) -> Vec<Arc<str>> {
                 given(index, names, out);
             }
             Expr::Call(callee, args, _) => {
-                if let (Expr::Member(_, name), Some(Expr::Lit(Value::Str(text)))) = (&**callee, args.get(1)) {
-                    if names.text(*name) == "signal" && !out.contains(text) {
-                        out.push(text.clone());
-                    }
+                if let (Expr::Member(_, name), Some(Expr::Lit(Value::Str(text)))) = (&**callee, args.get(1))
+                    && names.text(*name) == "signal"
+                    && !out.contains(text)
+                {
+                    out.push(text.clone());
                 }
                 given(callee, names, out);
                 args.iter().for_each(|arg| given(arg, names, out));

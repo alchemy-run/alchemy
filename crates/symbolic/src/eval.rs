@@ -340,12 +340,12 @@ impl Program {
                     taken.push(key);
                     let field = match &value {
                         Value::Obj(obj) if obj.class == Some(self.given) && obj.get(key).is_none() => {
-                            return self.ungiven(key)
+                            return self.ungiven(key);
                         }
                         Value::Obj(obj) => obj.get(key).cloned().unwrap_or(Value::Undef),
                         // JavaScript throws where there is nothing to take apart.
                         Value::Undef | Value::Null => {
-                            return unread(0, "null or undefined taken apart, which throws")
+                            return unread(0, "null or undefined taken apart, which throws");
                         }
                         _ => Value::Undef,
                     };
@@ -448,7 +448,7 @@ impl Program {
                                     "{} given another value, which no function here declares",
                                     self.names.text(*name)
                                 ),
-                            )
+                            );
                         }
                     }
                 }
@@ -526,7 +526,10 @@ impl Program {
                         if let Some(test) = test {
                             let test = self.eval(test, env, host)?;
                             let Some(same) = test.same(&on) else {
-                                return unread(0, "a case that is something made: whether it is the one switched on is not followed");
+                                return unread(
+                                    0,
+                                    "a case that is something made: whether it is the one switched on is not followed",
+                                );
                             };
                             if same {
                                 from = Some(at);
@@ -772,7 +775,7 @@ impl Program {
                                     return unread(
                                         line,
                                         "Math.max or Math.min of something that is no number",
-                                    )
+                                    );
                                 }
                             }
                         }
@@ -1096,53 +1099,51 @@ impl Program {
             }
         }
         // A stream is the values it gives: each step takes them, and running it is an effect.
-        if let (Value::Lib(inner), "pipe") = (receiver, name) {
-            if let Lib::Stream(items) = &**inner {
-                let mut items = items.as_ref().clone();
-                for (at, arg) in args.iter().enumerate() {
-                    let Value::Lib(step) = arg else {
-                        return unread(line, "a step of a stream the engine has no model for");
-                    };
-                    match &**step {
-                        Lib::StreamOp(filter, function) => {
-                            let mut out = Vec::with_capacity(items.len());
-                            for item in items {
-                                let made = self.call(function, vec![item.clone()], line, host)?;
-                                if !*filter {
-                                    out.push(made);
-                                } else if made.truthy() {
-                                    out.push(item);
-                                }
+        if let (Value::Lib(inner), "pipe") = (receiver, name)
+            && let Lib::Stream(items) = &**inner
+        {
+            let mut items = items.as_ref().clone();
+            for (at, arg) in args.iter().enumerate() {
+                let Value::Lib(step) = arg else {
+                    return unread(line, "a step of a stream the engine has no model for");
+                };
+                match &**step {
+                    Lib::StreamOp(filter, function) => {
+                        let mut out = Vec::with_capacity(items.len());
+                        for item in items {
+                            let made = self.call(function, vec![item.clone()], line, host)?;
+                            if !*filter {
+                                out.push(made);
+                            } else if made.truthy() {
+                                out.push(item);
                             }
-                            items = out;
                         }
-                        Lib::Member(_, run) => {
-                            let ran = match self.names.text(*run) {
-                                "runHead" => lib(Lib::Effect(Effect::Succeed(match items.first() {
-                                    Some(value) => self.some(value.clone()),
-                                    None => self.tagged("None", "value", Value::Undef),
-                                }))),
-                                "runCollect" => {
-                                    lib(Lib::Effect(Effect::Succeed(Value::Arr(Arc::new(items)))))
-                                }
-                                "runDrain" => lib(Lib::Effect(Effect::Succeed(Value::Undef))),
-                                _ => {
-                                    return unread(line, "a way to run a stream the engine has no model for")
-                                }
-                            };
-                            // Run, a stream is an effect: the steps after it are steps of that.
-                            let after = args[at + 1..].to_vec();
-                            return if after.is_empty() {
-                                Ok(ran)
-                            } else {
-                                self.method(&ran, self.pipe, after, line, host)
-                            };
-                        }
-                        _ => return unread(line, "a step of a stream the engine has no model for"),
+                        items = out;
                     }
+                    Lib::Member(_, run) => {
+                        let ran = match self.names.text(*run) {
+                            "runHead" => lib(Lib::Effect(Effect::Succeed(match items.first() {
+                                Some(value) => self.some(value.clone()),
+                                None => self.tagged("None", "value", Value::Undef),
+                            }))),
+                            "runCollect" => lib(Lib::Effect(Effect::Succeed(Value::Arr(Arc::new(items))))),
+                            "runDrain" => lib(Lib::Effect(Effect::Succeed(Value::Undef))),
+                            _ => {
+                                return unread(line, "a way to run a stream the engine has no model for");
+                            }
+                        };
+                        // Run, a stream is an effect: the steps after it are steps of that.
+                        let after = args[at + 1..].to_vec();
+                        return if after.is_empty() {
+                            Ok(ran)
+                        } else {
+                            self.method(&ran, self.pipe, after, line, host)
+                        };
+                    }
+                    _ => return unread(line, "a step of a stream the engine has no model for"),
                 }
-                return Ok(lib(Lib::Stream(Arc::new(items))));
             }
+            return Ok(lib(Lib::Stream(Arc::new(items))));
         }
         if name == "pipe" {
             let mut ops = Vec::with_capacity(args.len());
@@ -1195,7 +1196,7 @@ impl Program {
                     return unread(
                         line,
                         format!(".{name} of a text, which the engine has no model for"),
-                    )
+                    );
                 }
             });
         }
@@ -1291,10 +1292,12 @@ impl Program {
                         (Value::Num(a), Value::Num(b)) => a == b || (a.is_nan() && b.is_nan()),
                         (a, b) => match a.same(b) {
                             Some(same) => same,
-                            None => return unread(
-                                line,
-                                ".includes of something made: whether it is one of the items is not followed",
-                            ),
+                            None => {
+                                return unread(
+                                    line,
+                                    ".includes of something made: whether it is one of the items is not followed",
+                                );
+                            }
                         },
                     };
                     if found {
@@ -1452,10 +1455,10 @@ impl Program {
     /// Run an effect: what it gives, with what it does to the model asked of the host.
     pub fn perform(&self, value: &Value, line: u32, host: &mut Option<&mut dyn Host>) -> Res<Value> {
         // `yield* rejection`: a rejection is the failure it names.
-        if let Value::Obj(obj) = value {
-            if obj.class.is_some_and(|class| self.kind(class) == Kind::Rejection) {
-                return Err(Stop::Reject(value.clone()));
-            }
+        if let Value::Obj(obj) = value
+            && obj.class.is_some_and(|class| self.kind(class) == Kind::Rejection)
+        {
+            return Err(Stop::Reject(value.clone()));
         }
         let Value::Lib(inner) = value else {
             return unread(line, "yield* of something that is no effect");
@@ -1811,7 +1814,7 @@ impl Program {
                                     "undefined"
                                 },
                             ),
-                        )
+                        );
                     }
                     _ => Value::Undef,
                 })
@@ -1967,7 +1970,7 @@ impl Program {
                                 return unread(
                                     0,
                                     "a template that writes out something that is no text or number",
-                                )
+                                );
                             }
                         }
                     }

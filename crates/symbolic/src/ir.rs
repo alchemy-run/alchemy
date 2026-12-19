@@ -505,11 +505,7 @@ pub fn written(number: f64) -> String {
             format!("{}.{}e{sign}{}", &digits[..1], &digits[1..], power.abs())
         }
     };
-    if number < 0.0 {
-        format!("-{body}")
-    } else {
-        body
-    }
+    if number < 0.0 { format!("-{body}") } else { body }
 }
 
 /// Text as JavaScript orders it: by its halves of sixteen bits, not by its letters.

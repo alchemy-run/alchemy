@@ -175,10 +175,10 @@ fn declared(pattern: &Json, out: &mut std::collections::HashSet<String>) {
 fn named(node: &Json, out: &mut std::collections::HashSet<String>) {
     match node {
         Json::Object(fields) => {
-            if fields.get("type").and_then(Json::as_str) == Some("Identifier") {
-                if let Some(name) = fields.get("name").and_then(Json::as_str) {
-                    out.insert(name.to_string());
-                }
+            if fields.get("type").and_then(Json::as_str) == Some("Identifier")
+                && let Some(name) = fields.get("name").and_then(Json::as_str)
+            {
+                out.insert(name.to_string());
             }
             for value in fields.values() {
                 named(value, out);

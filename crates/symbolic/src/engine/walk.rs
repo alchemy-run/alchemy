@@ -6,8 +6,8 @@
 //! finds broken is broken, by the sequence it shows. What it does not find
 //! says only that these walks did not come across it.
 
-use super::explicit::{Search, State};
 use super::Engine;
+use super::explicit::{Search, State};
 use crate::model::{Model, Report};
 use rayon::prelude::*;
 use std::sync::Arc;
