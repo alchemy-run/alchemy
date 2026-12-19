@@ -2455,7 +2455,6 @@ lifecycle(2, process.env.RDS_TEST_LIFECYCLE)(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const identifier = stageIdentifier(stack.stage, "rds-fingerprint");
       const startedAt = yield* Effect.sync(() => new Date());
 
       // The testing account has no default VPC/subnets — provision a network
@@ -2475,8 +2474,9 @@ lifecycle(2, process.env.RDS_TEST_LIFECYCLE)(
         stack.deploy(
           Effect.gen(function* () {
             const { dbSubnetGroupName } = yield* network;
+            // A generated identifier keeps the logical id's case, which RDS
+            // lowercases: the fingerprint must match across that.
             return yield* DBInstance("FingerprintInstance", {
-              dbInstanceIdentifier: identifier,
               engine: "postgres",
               dbInstanceClass: "db.t3.micro",
               allocatedStorage: 20,
@@ -2493,19 +2493,20 @@ lifecycle(2, process.env.RDS_TEST_LIFECYCLE)(
           }),
         );
 
-      const resetEvents = rds
-        .describeEvents({
-          SourceIdentifier: identifier,
-          SourceType: "db-instance",
-          StartTime: startedAt,
-        })
-        .pipe(
-          Effect.map((response) =>
-            (response.Events ?? []).filter((event) =>
-              /reset master credentials/i.test(event.Message ?? ""),
+      const resetEvents = (identifier: string) =>
+        rds
+          .describeEvents({
+            SourceIdentifier: identifier,
+            SourceType: "db-instance",
+            StartTime: startedAt,
+          })
+          .pipe(
+            Effect.map((response) =>
+              (response.Events ?? []).filter((event) =>
+                /reset master credentials/i.test(event.Message ?? ""),
+              ),
             ),
-          ),
-        );
+          );
 
       const created = yield* deployInstance("FingerprintPass1", "one");
       const createdFingerprint = created.masterUserPasswordFingerprint;
@@ -2532,7 +2533,7 @@ lifecycle(2, process.env.RDS_TEST_LIFECYCLE)(
       // The reset event lands when the modify applies; poll bounded for it,
       // then assert the count over the whole run is exactly 1 — proving
       // round "two" (unchanged password) never triggered a reset.
-      const events = yield* resetEvents.pipe(
+      const events = yield* resetEvents(created.dbInstanceIdentifier).pipe(
         Effect.repeat({
           schedule: Schedule.min([Schedule.exponential("5 seconds"), Schedule.spaced("1 minute")]),
           until: (found) => found.length > 0,
