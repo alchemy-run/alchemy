@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -15,7 +16,6 @@ import {
   connectionProfileOf,
   emptyMessage,
   fieldMask,
-  fingerprint,
   hasAlchemyLabelMap,
   lastSegment,
   listAtLocation,
@@ -458,21 +458,22 @@ export const StreamProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const displayNameChanged = (current.displayName ?? "") !== displayName;
       const sourceChanged =
-        fingerprint(sourceConfigWithoutProfile(current.sourceConfig)) !==
-        fingerprint(sourceConfigWithoutProfile(sourceConfig));
+        stablePrunedJson(sourceConfigWithoutProfile(current.sourceConfig)) !==
+        stablePrunedJson(sourceConfigWithoutProfile(sourceConfig));
       const destinationChanged =
-        fingerprint(destinationConfigWithoutProfile(current.destinationConfig)) !==
-        fingerprint(destinationConfigWithoutProfile(destinationConfig));
+        stablePrunedJson(destinationConfigWithoutProfile(current.destinationConfig)) !==
+        stablePrunedJson(destinationConfigWithoutProfile(destinationConfig));
       const backfillChanged =
-        fingerprint({
+        stablePrunedJson({
           backfillAll: current.backfillAll,
           backfillNone: emptyMessage(current.backfillNone),
         }) !==
-        fingerprint({
+        stablePrunedJson({
           backfillAll,
           backfillNone: backfillAll === undefined ? backfillNone : undefined,
         });
-      const ruleSetsChanged = fingerprint(current.ruleSets) !== fingerprint(news.ruleSets);
+      const ruleSetsChanged =
+        stablePrunedJson(current.ruleSets) !== stablePrunedJson(news.ruleSets);
       const stateChanged = news.state !== undefined && (current.state ?? "") !== news.state;
       const mask = fieldMask([
         labelsChanged && "labels",

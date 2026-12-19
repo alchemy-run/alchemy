@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -14,7 +15,6 @@ import type { Providers } from "../Providers.ts";
 import {
   connectionProfileOf,
   fieldMask,
-  fingerprint,
   hasAlchemyLabelMap,
   lastSegment,
   locationParent,
@@ -577,21 +577,25 @@ export const MigrationJobProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const displayNameChanged = (current.displayName ?? "") !== displayName;
-      const dumpFlagsChanged = fingerprint(current.dumpFlags) !== fingerprint(news.dumpFlags);
+      const dumpFlagsChanged =
+        stablePrunedJson(current.dumpFlags) !== stablePrunedJson(news.dumpFlags);
       const dumpPathChanged = (current.dumpPath ?? "") !== (news.dumpPath ?? "");
       const dumpTypeChanged =
         news.dumpType !== undefined && (current.dumpType ?? "") !== news.dumpType;
       const performanceChanged =
-        fingerprint(current.performanceConfig) !== fingerprint(news.performanceConfig);
+        stablePrunedJson(current.performanceConfig) !== stablePrunedJson(news.performanceConfig);
       const filterChanged = (current.filter ?? "") !== (news.filter ?? "");
-      const objectsChanged = fingerprint(current.objectsConfig) !== fingerprint(news.objectsConfig);
+      const objectsChanged =
+        stablePrunedJson(current.objectsConfig) !== stablePrunedJson(news.objectsConfig);
       const conversionChanged =
-        fingerprint(current.conversionWorkspace) !== fingerprint(news.conversionWorkspace);
+        stablePrunedJson(current.conversionWorkspace) !==
+        stablePrunedJson(news.conversionWorkspace);
       const vpcChanged =
-        fingerprint(current.vpcPeeringConnectivity) !== fingerprint(news.vpcPeeringConnectivity);
+        stablePrunedJson(current.vpcPeeringConnectivity) !==
+        stablePrunedJson(news.vpcPeeringConnectivity);
       const sshChanged =
-        fingerprint(publicReverseSsh(current.reverseSshConnectivity)) !==
-        fingerprint(publicReverseSsh(news.reverseSshConnectivity));
+        stablePrunedJson(publicReverseSsh(current.reverseSshConnectivity)) !==
+        stablePrunedJson(publicReverseSsh(news.reverseSshConnectivity));
       const nextKind = connectivityKind({
         staticIpConnectivity,
         vpcPeeringConnectivity: news.vpcPeeringConnectivity,
@@ -600,16 +604,18 @@ export const MigrationJobProvider = () =>
       const previousKind = connectivityKind(current);
       const staticChanged = nextKind === "static" && previousKind !== "static";
       const homogeneousChanged =
-        fingerprint(current.mysqlHomogeneousConfig) !== fingerprint(news.mysqlHomogeneousConfig) ||
-        fingerprint(current.postgresHomogeneousConfig) !==
-          fingerprint(news.postgresHomogeneousConfig) ||
-        fingerprint(current.sqlserverHomogeneousMigrationJobConfig) !==
-          fingerprint(news.sqlserverHomogeneousMigrationJobConfig) ||
-        fingerprint(current.sqlserverToPostgresConfig) !==
-          fingerprint(news.sqlserverToPostgresConfig) ||
-        fingerprint(current.oracleToPostgresConfig) !== fingerprint(news.oracleToPostgresConfig) ||
-        fingerprint(current.postgresToSqlserverConfig) !==
-          fingerprint(news.postgresToSqlserverConfig);
+        stablePrunedJson(current.mysqlHomogeneousConfig) !==
+          stablePrunedJson(news.mysqlHomogeneousConfig) ||
+        stablePrunedJson(current.postgresHomogeneousConfig) !==
+          stablePrunedJson(news.postgresHomogeneousConfig) ||
+        stablePrunedJson(current.sqlserverHomogeneousMigrationJobConfig) !==
+          stablePrunedJson(news.sqlserverHomogeneousMigrationJobConfig) ||
+        stablePrunedJson(current.sqlserverToPostgresConfig) !==
+          stablePrunedJson(news.sqlserverToPostgresConfig) ||
+        stablePrunedJson(current.oracleToPostgresConfig) !==
+          stablePrunedJson(news.oracleToPostgresConfig) ||
+        stablePrunedJson(current.postgresToSqlserverConfig) !==
+          stablePrunedJson(news.postgresToSqlserverConfig);
       const mask = fieldMask([
         labelsChanged && "labels",
         displayNameChanged && "displayName",

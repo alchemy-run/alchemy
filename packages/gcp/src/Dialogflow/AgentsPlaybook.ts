@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -13,7 +14,6 @@ import {
   DEFAULT_LOCATION,
   encodeOwnershipLine,
   expandAgent,
-  fingerprint,
   hasOwnershipMarker,
   internalLabels,
   lastSegment,
@@ -373,24 +373,26 @@ export const AgentsPlaybookProvider = () =>
       const displayChanged = (current.displayName ?? "") !== displayName;
       const goalChanged = !sameText(current.goal, goal);
       const instructionChanged =
-        fingerprint(instructionOf(current.instruction)) !== fingerprint(news.instruction);
+        stablePrunedJson(instructionOf(current.instruction)) !== stablePrunedJson(news.instruction);
       const typeChanged = (current.playbookType ?? DEFAULT_TYPE) !== playbookType;
       const toolsChanged =
-        fingerprint([...(current.referencedTools ?? [])]) !== fingerprint(news.referencedTools);
+        stablePrunedJson([...(current.referencedTools ?? [])]) !==
+        stablePrunedJson(news.referencedTools);
       const playbooksChanged =
-        fingerprint([...(current.referencedPlaybooks ?? [])]) !==
-        fingerprint(news.referencedPlaybooks);
+        stablePrunedJson([...(current.referencedPlaybooks ?? [])]) !==
+        stablePrunedJson(news.referencedPlaybooks);
       const flowsChanged =
-        fingerprint([...(current.referencedFlows ?? [])]) !== fingerprint(news.referencedFlows);
+        stablePrunedJson([...(current.referencedFlows ?? [])]) !==
+        stablePrunedJson(news.referencedFlows);
       const llmChanged =
-        fingerprint(current.llmModelSettings) !== fingerprint(news.llmModelSettings);
-      const codeChanged = fingerprint(current.codeBlock) !== fingerprint(news.codeBlock);
+        stablePrunedJson(current.llmModelSettings) !== stablePrunedJson(news.llmModelSettings);
+      const codeChanged = stablePrunedJson(current.codeBlock) !== stablePrunedJson(news.codeBlock);
       const inputChanged =
-        fingerprint(current.inputParameterDefinitions) !==
-        fingerprint(news.inputParameterDefinitions);
+        stablePrunedJson(current.inputParameterDefinitions) !==
+        stablePrunedJson(news.inputParameterDefinitions);
       const outputChanged =
-        fingerprint(current.outputParameterDefinitions) !==
-        fingerprint(news.outputParameterDefinitions);
+        stablePrunedJson(current.outputParameterDefinitions) !==
+        stablePrunedJson(news.outputParameterDefinitions);
 
       if (
         displayChanged ||

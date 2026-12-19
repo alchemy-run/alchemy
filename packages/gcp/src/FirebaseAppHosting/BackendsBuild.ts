@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -12,7 +13,6 @@ import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
   expandParent,
-  fingerprint,
   listAtNested,
   listLabeledPages,
   MAX_BACKEND_ID_LENGTH,
@@ -423,8 +423,8 @@ export const BackendsBuildProvider = () =>
         previousParent,
         nextParent,
         extra:
-          fingerprint(olds?.source ?? output?.source) !== fingerprint(news.source) ||
-          fingerprint(olds?.config ?? output?.config) !== fingerprint(news.config),
+          stablePrunedJson(olds?.source ?? output?.source) !== stablePrunedJson(news.source) ||
+          stablePrunedJson(olds?.config ?? output?.config) !== stablePrunedJson(news.config),
       });
     }),
 

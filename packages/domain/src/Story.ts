@@ -228,10 +228,10 @@ export interface Probed {
   /** The instances that have committed so far, read again: a probe that sends commands makes more. */
   readonly committed: () => ReadonlyArray<{ readonly aggregate: string; readonly id: string }>;
   /**
-   * Set the clock, in epoch milliseconds, for the commands the probe sends next. Nothing that
-   * comes due fires: the probe runs what reacts itself.
+   * Move the clock forward by `millis`: later commands are stamped with it. Nothing is run
+   * for it: what reacts runs when the probe drives it.
    */
-  readonly clock: (at: number) => void;
+  readonly advance: (millis: number) => void;
 }
 
 /** The step with this `_tag`. */
@@ -1605,8 +1605,8 @@ const make = <
                     instances: committed(),
                     control: platform.control,
                     committed,
-                    clock: (at) => {
-                      clockState.now = at;
+                    advance: (millis) => {
+                      clockState.now += millis;
                     },
                   })
                   .pipe(Effect.result);

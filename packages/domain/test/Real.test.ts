@@ -12,6 +12,7 @@ import {
   Stalled,
   StalledApi,
 } from "./fixtures/Errands.model.ts";
+import { LaterVisits, LaterVisitsApi, Visits, VisitsApi } from "./fixtures/Guestbook.model.ts";
 import { Kiosk, KioskApi } from "./fixtures/Kiosk.model.ts";
 import { AwardLive, BonusLive, Tally, TallyApi } from "./fixtures/Tally.model.ts";
 
@@ -149,39 +150,59 @@ it.effect(
 );
 
 it.effect(
-  "a sequence that reads the clock runs on the real model at the times the engine ran it",
+  "a sequence the engine starts at a later first time runs on the real model at that time",
   () =>
     Effect.gen(function* () {
-      // A page turned holds the day the clock gave it. The engine runs each sequence from the
-      // first of the times it is given, and moves on to the next at any point.
-      const at = (times: ReadonlyArray<string>) =>
-        Verify.report(Calendar, {
-          source: fixture("Calendar.days.ts"),
-          apis: [CalendarApi],
-          depth: 1,
-          scope: { ids: ["a"], times: times as never },
-          real: { walks: { count: 0 }, histories: { count: 0 } },
-        }).pipe(
-          Effect.map((report) =>
-            Object.fromEntries(
-              report.rules
-                .filter((rule) =>
-                  ["Calendar.Turns20260101", "Calendar.Turns20260301"].includes(rule.name),
-                )
-                .map((rule) => [rule.name, [rule.standing, rule.real]]),
-            ),
-          ),
-        );
-      // A turn at the first time, and one after a step of time passing.
-      expect(yield* at(["0 millis", "59 days"])).toEqual({
-        "Calendar.Turns20260101": ["reached", { outcome: "confirmed" }],
-        "Calendar.Turns20260301": ["reached", { outcome: "confirmed" }],
+      // A page turned holds the day the clock gave it. The engine starts each sequence at the
+      // first of the times it is given, which need not be where a story's clock starts.
+      const report = yield* Verify.report(Calendar, {
+        source: fixture("Calendar.days.ts"),
+        apis: [CalendarApi],
+        depth: 1,
+        scope: { ids: ["a"], times: ["59 days"] },
+        real: { walks: { count: 0 }, histories: { count: 0 } },
       });
-      // The first time need not be nothing: a turn at it lands on that day, and no other.
-      expect(yield* at(["59 days"])).toEqual({
+      expect(
+        Object.fromEntries(
+          report.rules
+            .filter((rule) =>
+              ["Calendar.Turns20260101", "Calendar.Turns20260301"].includes(rule.name),
+            )
+            .map((rule) => [rule.name, [rule.standing, rule.real]]),
+        ),
+      ).toEqual({
         "Calendar.Turns20260101": ["unreached", undefined],
         "Calendar.Turns20260301": ["reached", { outcome: "confirmed" }],
       });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "an event that keeps the time decide was given is the event the real model records",
+  () =>
+    Effect.gen(function* () {
+      const source = fixture("Guestbook.model.ts");
+      // The engine's clock starts where a story's does: what it reads is what a run records.
+      const plain = yield* Verify.model(Visits, { source, apis: [VisitsApi], depth: 1 });
+      expect(plain.rules.map((rule) => [rule.name, rule.standing])).toEqual([
+        ["Visits.SignedTheDayItOpened", "reached"],
+      ]);
+      const real = yield* Verify.model(Visits, { source, apis: [VisitsApi], depth: 1, real: {} });
+      expect(real.rules.map((rule) => rule.real)).toEqual([{ outcome: "confirmed" }]);
+      // A sequence where time passes moves the real model's clock as far.
+      const later = yield* Verify.model(LaterVisits, {
+        source,
+        apis: [LaterVisitsApi],
+        depth: 1,
+        real: {},
+      });
+      const next = later.rules.find((rule) => rule.name === "LaterVisits.SignedTheNextDay")!;
+      expect(next.trace.map((line) => line.trim())).toEqual([
+        "⏲ a day passes",
+        'Sign {"_tag":"Sign","id":"guestbook-1"}',
+      ]);
+      expect(next.real).toEqual({ outcome: "confirmed" });
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
