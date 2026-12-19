@@ -29,6 +29,23 @@ jobs:
             | sh -s -- -y --default-toolchain none
           "$HOME/.elan/bin/lean" Method.lean
 
+  # The engine's source as rustfmt writes it, with nothing clippy would say of it.
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # `crates/rust-toolchain.toml` names the Rust, with rustfmt and clippy.
+      - name: Format
+        working-directory: crates
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        working-directory: crates
+        run: cargo clippy --locked --all-targets -- -D warnings
+
   build:
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}

@@ -10496,7 +10496,8 @@ fn kept_by_what_is_found(
         }
         for at in open {
             // The rule, of any state the schema allows and what is proved holds of.
-            let mut goals: Vec<(Vec<String>, Vec<String>, Vec<(String, &'static str)>, Truth)> = Vec::new();
+            type Goal = (Vec<String>, Vec<String>, Vec<(String, &'static str)>, Truth);
+            let mut goals: Vec<Goal> = Vec::new();
             let mut none = Vec::new();
             let ran = ways(model, &given, &mut none, |run, _| {
                 run.fold = true;
