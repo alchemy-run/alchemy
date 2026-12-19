@@ -1,6 +1,7 @@
 import * as braintrust from "@distilled.cloud/braintrust/braintrust";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import { makeHttpBinding } from "./BraintrustBindings.ts";
 import type { Function } from "./Function.ts";
 import { InvokeFunction, type InvokeFunctionClient } from "./InvokeFunction.ts";
@@ -42,11 +43,20 @@ export const InvokeFunctionHttp = Layer.succeed(
     id: (fn: Function | Prompt) => (fn.Type === "Braintrust.Prompt" ? fn.promptId : fn.functionId),
     // Braintrust's ACLs know functions as prompts.
     grants: [{ objectType: "prompt", permission: "read" }],
-    client:
-      (auth, id): InvokeFunctionClient =>
-      (request = {}) =>
-        Effect.flatMap(id, (function_id) =>
-          auth.authorize(braintrust.invokeFunction({ ...request, function_id })),
-        ),
+    client: (auth, id): InvokeFunctionClient =>
+      Object.assign(
+        (request = {}) =>
+          Effect.flatMap(id, (function_id) =>
+            auth.authorize(braintrust.invokeFunction({ ...request, function_id })),
+          ),
+        {
+          stream: (request = {}) =>
+            Stream.unwrap(
+              Effect.map(id, (function_id) =>
+                auth.authorizeStream(braintrust.invokeFunction.stream({ ...request, function_id })),
+              ),
+            ),
+        },
+      ),
   }),
 );

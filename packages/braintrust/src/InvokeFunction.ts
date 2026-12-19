@@ -2,26 +2,40 @@ import type * as braintrust from "@distilled.cloud/braintrust/braintrust";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
+import type * as Stream from "effect/Stream";
 import type { Function } from "./Function.ts";
 import type { Prompt } from "./Prompt.ts";
 
 /**
  * Braintrust's `invokeFunction` request, without `function_id`, and without
- * `stream`: responses are parsed as JSON.
+ * `stream`: call `.stream` to stream.
  */
 export interface InvokeFunctionRequest extends Omit<
   braintrust.InvokeFunctionRequest,
   "function_id" | "stream"
 > {}
 
-/** Run the bound function or prompt and return its result. */
-export type InvokeFunctionClient = (
-  request?: InvokeFunctionRequest,
-) => Effect.Effect<
-  braintrust.InvokeFunctionResponse,
-  braintrust.InvokeFunctionError,
-  RuntimeContext
->;
+/**
+ * Run the bound function or prompt and return its result, or call `.stream`
+ * to receive its Server-Sent Events as they arrive.
+ */
+export interface InvokeFunctionClient {
+  (
+    request?: InvokeFunctionRequest,
+  ): Effect.Effect<
+    braintrust.InvokeFunctionResponse,
+    braintrust.InvokeFunctionError,
+    RuntimeContext
+  >;
+  /** Each event as `{ event, data }`. An `error` event fails the stream. */
+  readonly stream: (
+    request?: InvokeFunctionRequest,
+  ) => Stream.Stream<
+    braintrust.InvokeFunctionStreamEvent,
+    braintrust.InvokeFunctionError,
+    RuntimeContext
+  >;
+}
 
 /**
  * Run a Braintrust function (a tool, scorer or task) or prompt and return
@@ -37,7 +51,9 @@ export type InvokeFunctionClient = (
  * deploy and bound into the host as a secret; destroying the host revokes
  * it.
  *
- * `stream: true` isn't supported; responses are parsed as JSON.
+ * `invoke(request)` returns the whole result. `invoke.stream(request)`
+ * streams it instead, one `{ event, data }` per Server-Sent Event; a
+ * `json_delta` event's `data` is a raw text fragment.
  *
  * ### Running a function
  * **Example:** InvokeFunction from a Worker
