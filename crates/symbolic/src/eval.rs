@@ -9,6 +9,7 @@
 
 use crate::ir::*;
 use crate::lower::{Kind, Module};
+use crate::model::Type;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
@@ -110,6 +111,9 @@ pub struct Program {
     /// modules run whole.
     library: rustc_hash::FxHashSet<(Sym, Sym)>,
     modules: rustc_hash::FxHashSet<Sym>,
+    /// The values of the module the engine could not make, each with why: code that reads
+    /// one is stopped there, and says this.
+    unmade: FxHashMap<Sym, Unread>,
 }
 
 /// The class of what the engine itself hands a handler, for code that has no program at hand.
@@ -174,9 +178,16 @@ impl Program {
             "Array",
             "Stream",
             "DurableClock",
+            "Predicate",
         ] {
             let sym = names.of(name);
             globals.insert(sym, lib(Lib::Module(sym)));
+        }
+        // A module of the library under another name is that module.
+        for (alias, module) in &module.aliases {
+            if let Some(known) = globals.get(module).cloned() {
+                globals.insert(*alias, known);
+            }
         }
         for sym in module.classes.keys() {
             globals.insert(*sym, lib(Lib::Class(*sym)));
@@ -214,6 +225,7 @@ impl Program {
             given,
             library,
             modules,
+            unmade: FxHashMap::default(),
         };
         // The module's own functions see each other, whatever order they are written in.
         let consts: Vec<(Sym, Value)> = program
@@ -237,21 +249,25 @@ impl Program {
         // it: a limit, a list of names. One it does not run is left out, and code that
         // reads it is stopped there. Twice over, so that one may read another written after it.
         for _ in 0..2 {
-            let made: Vec<(Sym, Value)> = program
-                .module
-                .consts
-                .iter()
-                .filter(|(name, expr)| {
-                    !matches!(expr, Expr::Function(_) | Expr::Lit(_)) && !program.globals.contains_key(name)
-                })
-                .filter_map(|(name, expr)| {
-                    program
-                        .eval(expr, &Env::default(), &mut None)
-                        .ok()
-                        .map(|value| (*name, value))
-                })
-                .collect();
+            let mut made = Vec::new();
+            let mut unmade = Vec::new();
+            for (name, expr) in &program.module.consts {
+                if matches!(expr, Expr::Function(_) | Expr::Lit(_)) || program.globals.contains_key(name) {
+                    continue;
+                }
+                match program.eval(expr, &Env::default(), &mut None) {
+                    Ok(value) => made.push((*name, value)),
+                    Err(Stop::Unread(why)) => unmade.push((*name, why)),
+                    Err(_) => {}
+                }
+            }
+            for (name, _) in &made {
+                program.unmade.remove(name);
+            }
             program.globals.extend(made);
+            // What stopped it the last time is what stands: one that reads another written
+            // after it is tried again, and what stops it then is its own.
+            program.unmade.extend(unmade);
         }
         program
     }
@@ -727,6 +743,47 @@ impl Program {
                         }
                         _ => self.tagged("None", "value", Value::Undef),
                     }),
+                    // `Array.contains(list, value)`: by what the values are, as `Equal.equals` has it.
+                    ("Array", "contains") if args.len() == 2 => match first(&mut args) {
+                        Value::Arr(items) => {
+                            let value = first(&mut args);
+                            Ok(Value::Bool(items.iter().any(|item| equal(item, &value))))
+                        }
+                        _ => unread(line, "Array.contains of something that is no list"),
+                    },
+                    ("Array", "append") if args.len() == 2 => match first(&mut args) {
+                        Value::Arr(items) => {
+                            let mut items = items.as_ref().clone();
+                            items.push(first(&mut args));
+                            Ok(Value::Arr(Arc::new(items)))
+                        }
+                        _ => unread(line, "Array.append to something that is no list"),
+                    },
+                    // The last so many: none for a count below one or that is no number.
+                    ("Array", "takeRight") if args.len() == 2 => match (first(&mut args), first(&mut args)) {
+                        (Value::Arr(items), Value::Num(count)) => {
+                            let count = if count.is_nan() { 0.0 } else { count.floor() };
+                            let kept = count.clamp(0.0, items.len() as f64) as usize;
+                            Ok(Value::Arr(Arc::new(items[items.len() - kept..].to_vec())))
+                        }
+                        _ => unread(
+                            line,
+                            "Array.takeRight of something that is no list, or by no number",
+                        ),
+                    },
+                    // Each value once, the first of each kept where it was.
+                    ("Array", "dedupe") => match first(&mut args) {
+                        Value::Arr(items) => {
+                            let mut kept: Vec<Value> = Vec::with_capacity(items.len());
+                            for item in items.iter() {
+                                if !kept.iter().any(|held| equal(held, item)) {
+                                    kept.push(item.clone());
+                                }
+                            }
+                            Ok(Value::Arr(Arc::new(kept)))
+                        }
+                        _ => unread(line, "Array.dedupe of something that is no list"),
+                    },
                     // A function of a list, called with the list first, is the list's own.
                     // What a list is asked, with the list first: the ones the library
                     // takes the same way a list does.
@@ -920,7 +977,18 @@ impl Program {
                     },
                     // What a schema is made of is never run by a handler: it stays a schema,
                     // whatever is called on it.
-                    ("Schema", _) => Ok(Value::Lib(callee.clone())),
+                    ("Schema", member) => Ok(match self.declared(member, &args) {
+                        Some(described) => lib(Lib::Schema(Arc::new(described))),
+                        None => Value::Lib(callee.clone()),
+                    }),
+                    // `Predicate.isTagged(value, tag)`, or with the tag alone, what asks it.
+                    ("Predicate", "isTagged") => match (args.len(), first(&mut args), first(&mut args)) {
+                        (1, Value::Str(tag), _) => Ok(lib(Lib::Tagged(vec![tag], false))),
+                        (2.., value, Value::Str(tag)) => {
+                            Ok(Value::Bool(self.tag_of(&value).is_some_and(|held| held == tag)))
+                        }
+                        _ => unread(line, "Predicate.isTagged of something that is no tag"),
+                    },
                     // A relation is what it is declared with: what it is over, and when it holds.
                     ("Domain", "Relation") => Ok(first(&mut args)),
                     ("Domain" | "Layer", _) => Ok(Value::Undef),
@@ -959,6 +1027,20 @@ impl Program {
                     self.call(change, vec![part], line, &mut None)
                 })
             }
+            Lib::Is(described) => match allows(&described.ty, &first(&mut args), &self.names) {
+                Some(is) => Ok(Value::Bool(is)),
+                None => unread(line, "a guard of a schema the engine does not read whole"),
+            },
+            Lib::Tagged(tags, strict) => match first(&mut args) {
+                Value::Undef | Value::Null if *strict => unread(
+                    line,
+                    "isAnyOf of nothing, which throws: it reads the tag of what it is given",
+                ),
+                value => Ok(Value::Bool(
+                    self.tag_of(&value).is_some_and(|held| tags.contains(&held)),
+                )),
+            },
+            Lib::Match(cases, other) => self.matched(&first(&mut args), cases, other.as_ref(), line, host),
             _ => unread(
                 line,
                 "a call of something of the library the engine has no model for",
@@ -982,8 +1064,57 @@ impl Program {
                 Lib::Member(module, _) if self.names.text(*module) == "Schema" => {
                     return Ok(match name {
                         "make" | "makeUnsafe" => args.first().cloned().unwrap_or(Value::Undef),
+                        "check" => match self.checked(receiver, &args) {
+                            Some(described) => lib(Lib::Schema(Arc::new(described))),
+                            None => receiver.clone(),
+                        },
                         _ => receiver.clone(),
                     });
+                }
+                Lib::Schema(described) => {
+                    if matches!(name, "isAnyOf" | "match" | "matchOrElse") && described.cases.is_empty() {
+                        return unread(line, format!(".{name} of a schema that is no tagged union"));
+                    }
+                    return match (name, args.len()) {
+                        ("make" | "makeUnsafe", _) => {
+                            Ok(self.made(described, args.first().cloned().unwrap_or(Value::Undef)))
+                        }
+                        ("annotate" | "annotateKey", _) => Ok(receiver.clone()),
+                        // Held to something more: a number to its bounds, and anything else to
+                        // what is not read, so whether a value is one is no longer said. Its
+                        // tag and its cases are what they were.
+                        ("check", _) => Ok(lib(Lib::Schema(Arc::new(
+                            self.checked(receiver, &args).unwrap_or_else(|| Described {
+                                ty: Type::Any,
+                                tag: described.tag.clone(),
+                                cases: described.cases.clone(),
+                            }),
+                        )))),
+                        ("isAnyOf", _) => match args.first() {
+                            Some(Value::Arr(tags)) => Ok(lib(Lib::Tagged(
+                                tags.iter()
+                                    .filter_map(|tag| match tag {
+                                        Value::Str(tag) => Some(tag.clone()),
+                                        _ => None,
+                                    })
+                                    .collect(),
+                                true,
+                            ))),
+                            _ => unread(line, "isAnyOf of something that is no list of tags"),
+                        },
+                        ("match", 1) => Ok(lib(Lib::Match(args.remove(0), None))),
+                        ("matchOrElse", 2) => {
+                            let other = args.pop();
+                            Ok(lib(Lib::Match(args.remove(0), other)))
+                        }
+                        ("match", 2) | ("matchOrElse", 3) => {
+                            let other = (args.len() == 3).then(|| args.remove(2));
+                            self.matched(&args[0], &args[1], other.as_ref(), line, host)
+                        }
+                        // Made into another schema some way that is not read: what its values
+                        // are is no longer said.
+                        _ => Ok(lib(Lib::Member(self.names.met("Schema"), self.names.met(name)))),
+                    };
                 }
                 // An operation of an external system: what it answers is not the model's to say.
                 Lib::System(system) => {
@@ -1350,6 +1481,276 @@ impl Program {
         Value::Obj(Arc::new(Obj { class: None, fields }))
     }
 
+    /// What the code says a schema is: one it made, or one the library names.
+    pub fn described(&self, value: &Value) -> Type {
+        let Value::Lib(inner) = value else {
+            return Type::Any;
+        };
+        let number = |int, finite| Type::Num {
+            int,
+            finite,
+            min: None,
+            max: None,
+            xmin: None,
+            xmax: None,
+        };
+        match &**inner {
+            Lib::Schema(described) => described.ty.clone(),
+            Lib::Member(module, member) if self.names.text(*module) == "Schema" => {
+                match self.names.text(*member) {
+                    "String" => Type::String,
+                    "Boolean" => Type::Bool,
+                    "Null" => Type::Null,
+                    "Undefined" => Type::Undef,
+                    "Number" => number(false, false),
+                    "Finite" => number(false, true),
+                    "Int" => number(true, true),
+                    _ => Type::Any,
+                }
+            }
+            _ => Type::Any,
+        }
+    }
+
+    /// `Schema.member(...args)`, where what it makes is read: the rest stay what they were,
+    /// schemas nothing is asked of.
+    fn declared(&self, member: &str, args: &[Value]) -> Option<Described> {
+        let plain = |ty| Described {
+            ty,
+            tag: None,
+            cases: Vec::new(),
+        };
+        let literal = |value: &Value| {
+            Some(Type::Lit {
+                value: match value {
+                    Value::Str(text) => serde_json::Value::String(text.to_string()),
+                    Value::Num(number) => serde_json::Number::from_f64(*number)?.into(),
+                    Value::Bool(truth) => serde_json::Value::Bool(*truth),
+                    Value::Null => serde_json::Value::Null,
+                    _ => return None,
+                },
+            })
+        };
+        let fields = |given: &Value, tag: Option<&Value>| {
+            let Value::Obj(given) = given else {
+                return None;
+            };
+            let mut fields = indexmap::IndexMap::new();
+            if let Some(tag) = tag {
+                fields.insert("_tag".to_string(), literal(tag)?);
+            }
+            for (name, schema) in &given.fields {
+                fields.insert(self.names.text(*name).to_string(), self.described(schema));
+            }
+            Some(Type::Struct {
+                fields,
+                names: std::sync::OnceLock::new(),
+            })
+        };
+        type Bounds = (Option<f64>, Option<f64>, Option<f64>, Option<f64>);
+        let bound = |at: fn(f64) -> Bounds| match args.first() {
+            Some(Value::Num(limit)) if limit.is_finite() => {
+                let (min, max, xmin, xmax) = at(*limit);
+                Some(plain(Type::Num {
+                    int: false,
+                    finite: false,
+                    min,
+                    max,
+                    xmin,
+                    xmax,
+                }))
+            }
+            _ => None,
+        };
+        match member {
+            "Struct" => Some(plain(fields(args.first()?, None)?)),
+            "TaggedStruct" => {
+                let Some(Value::Str(tag)) = args.first() else {
+                    return None;
+                };
+                Some(Described {
+                    ty: fields(args.get(1)?, args.first())?,
+                    tag: Some(tag.clone()),
+                    cases: Vec::new(),
+                })
+            }
+            "TaggedUnion" => {
+                let Some(Value::Obj(given)) = args.first() else {
+                    return None;
+                };
+                let mut cases = Vec::with_capacity(given.fields.len());
+                for (name, of) in &given.fields {
+                    let tag: Arc<str> = Arc::from(self.names.text(*name));
+                    cases.push((
+                        tag.clone(),
+                        Arc::new(Described {
+                            ty: fields(of, Some(&Value::Str(tag.clone())))?,
+                            tag: Some(tag),
+                            cases: Vec::new(),
+                        }),
+                    ));
+                }
+                Some(Described {
+                    ty: Type::Union {
+                        of: cases.iter().map(|(_, case)| case.ty.clone()).collect(),
+                    },
+                    tag: None,
+                    cases,
+                })
+            }
+            "Union" => match args.first() {
+                Some(Value::Arr(members)) => Some(plain(Type::Union {
+                    of: members.iter().map(|member| self.described(member)).collect(),
+                })),
+                _ => None,
+            },
+            "Literal" | "tag" => Some(plain(literal(args.first()?)?)),
+            "Literals" => match args.first() {
+                Some(Value::Arr(values)) => Some(plain(Type::Union {
+                    of: values.iter().map(literal).collect::<Option<_>>()?,
+                })),
+                _ => None,
+            },
+            "Array" => Some(plain(Type::List {
+                of: Box::new(self.described(args.first()?)),
+            })),
+            "NullOr" => Some(plain(Type::Union {
+                of: vec![self.described(args.first()?), Type::Null],
+            })),
+            // The field may be left out, or hold nothing: either way it reads as nothing.
+            "optional" => Some(plain(Type::Union {
+                of: vec![self.described(args.first()?), Type::Undef],
+            })),
+            // A check on a number: what `schema.check(...)` holds its values to.
+            "isGreaterThan" => bound(|limit| (None, None, Some(limit), None)),
+            "isGreaterThanOrEqualTo" => bound(|limit| (Some(limit), None, None, None)),
+            "isLessThan" => bound(|limit| (None, None, None, Some(limit))),
+            "isLessThanOrEqualTo" => bound(|limit| (None, Some(limit), None, None)),
+            _ => None,
+        }
+    }
+
+    /// `schema.check(...checks)`: a number held to each bound. Nothing where the schema is
+    /// no number or a check is not one of those: what its values are is then not said.
+    fn checked(&self, schema: &Value, checks: &[Value]) -> Option<Described> {
+        let Type::Num {
+            int,
+            finite,
+            mut min,
+            mut max,
+            mut xmin,
+            mut xmax,
+        } = self.described(schema)
+        else {
+            return None;
+        };
+        let tighter = |held: &mut Option<f64>, with: Option<f64>, pick: fn(f64, f64) -> f64| {
+            if let Some(with) = with {
+                *held = Some(held.map_or(with, |held| pick(held, with)));
+            }
+        };
+        for check in checks {
+            let Value::Lib(inner) = check else {
+                return None;
+            };
+            let Lib::Schema(check) = &**inner else {
+                return None;
+            };
+            let Type::Num {
+                min: least,
+                max: most,
+                xmin: above,
+                xmax: below,
+                ..
+            } = check.ty
+            else {
+                return None;
+            };
+            tighter(&mut min, least, f64::max);
+            tighter(&mut xmin, above, f64::max);
+            tighter(&mut max, most, f64::min);
+            tighter(&mut xmax, below, f64::min);
+        }
+        Some(Described {
+            ty: Type::Num {
+                int,
+                finite,
+                min,
+                max,
+                xmin,
+                xmax,
+            },
+            tag: None,
+            cases: Vec::new(),
+        })
+    }
+
+    /// `schema.make(given)`: a struct's fields in the order it declares them, with the tag
+    /// its schema gives where none was given. What the schema is not read to hold is kept
+    /// as it was given.
+    fn made(&self, described: &Described, given: Value) -> Value {
+        let Value::Obj(obj) = &given else {
+            return given;
+        };
+        let tagged = |made: &mut Vec<(Sym, Value)>| {
+            if let Some(tag) = &described.tag {
+                made.push((self.tag, Value::Str(tag.clone())));
+            }
+        };
+        let mut made = Vec::with_capacity(obj.fields.len() + 1);
+        match &described.ty {
+            Type::Struct { fields, .. } => {
+                for name in fields.keys() {
+                    let key = self.names.met(name);
+                    match obj.get(key) {
+                        Some(held) => made.push((key, held.clone())),
+                        None if key == self.tag => tagged(&mut made),
+                        None => {}
+                    }
+                }
+            }
+            _ if described.tag.is_some() && obj.get(self.tag).is_none() => {
+                tagged(&mut made);
+                made.extend(obj.fields.iter().cloned());
+            }
+            _ => return given,
+        }
+        Value::Obj(Arc::new(Obj {
+            class: None,
+            fields: made,
+        }))
+    }
+
+    /// `union.match(value, cases)` and `union.matchOrElse(value, cases, other)`: the case
+    /// the value's tag names, called with it.
+    fn matched(
+        &self,
+        value: &Value,
+        cases: &Value,
+        other: Option<&Value>,
+        line: u32,
+        host: &mut Option<&mut dyn Host>,
+    ) -> Res<Value> {
+        if matches!(value, Value::Undef | Value::Null) {
+            return unread(
+                line,
+                "a match of nothing, which throws: it reads the tag of what it is given",
+            );
+        }
+        let case = match (self.tag_of(value), cases) {
+            (Some(tag), Value::Obj(cases)) => self
+                .names
+                .find(&tag)
+                .and_then(|key| cases.get(key))
+                .filter(|case| !matches!(case, Value::Undef | Value::Null)),
+            _ => None,
+        };
+        match case.or(other) {
+            Some(case) => self.call(case, vec![value.clone()], line, host),
+            None => unread(line, "a match of a value no case is written for, which throws"),
+        }
+    }
+
     pub(crate) fn make(&self, class: Sym, given: Option<&Value>) -> Value {
         let fields: Vec<(Sym, Value)> = match given {
             Some(Value::Obj(obj)) => obj.fields.clone(),
@@ -1708,13 +2109,23 @@ impl Program {
             Expr::Lit(value) => Ok(value.clone()),
             Expr::Var(name, line) => match env.get(*name).or_else(|| self.globals.get(name)) {
                 Some(value) => Ok(value.clone()),
-                None => unread(
-                    *line,
-                    format!(
-                        "{}, which is not declared in the model's file",
-                        self.names.text(*name)
+                None => match self.unmade.get(name) {
+                    Some(why) => unread(
+                        *line,
+                        format!(
+                            "{}, which the engine did not make: {}",
+                            self.names.text(*name),
+                            self.place(why)
+                        ),
                     ),
-                ),
+                    None => unread(
+                        *line,
+                        format!(
+                            "{}, which is not declared in the model's file",
+                            self.names.text(*name)
+                        ),
+                    ),
+                },
             },
             Expr::Array(items) => {
                 let mut out = Vec::with_capacity(items.len());
@@ -1793,6 +2204,28 @@ impl Program {
                         Lib::Member(module, _) if self.names.text(*module) == "Schema" => {
                             lib(Lib::Method(object.clone(), *key))
                         }
+                        // The cases of a tagged union, and what asks whether a value is one.
+                        Lib::Schema(described)
+                            if !described.cases.is_empty()
+                                && matches!(self.names.text(*key), "cases" | "guards") =>
+                        {
+                            let guards = self.names.text(*key) == "guards";
+                            Value::Obj(Arc::new(Obj {
+                                class: None,
+                                fields: described
+                                    .cases
+                                    .iter()
+                                    .map(|(tag, case)| {
+                                        let case = case.clone();
+                                        (
+                                            self.names.met(tag),
+                                            lib(if guards { Lib::Is(case) } else { Lib::Schema(case) }),
+                                        )
+                                    })
+                                    .collect(),
+                            }))
+                        }
+                        Lib::Schema(_) => lib(Lib::Method(object.clone(), *key)),
                         Lib::Class(_) | Lib::Optic(_) | Lib::System(_) | Lib::Handle(..) => {
                             lib(Lib::Method(object.clone(), *key))
                         }
@@ -2044,4 +2477,107 @@ fn day_of(millis: f64) -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
     format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// Whether a value is what a schema says, where the schema is read whole: nothing where a
+/// part the answer turns on is not.
+pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
+    Some(match (ty, value) {
+        (Type::Any, _) => return None,
+        (Type::String, value) => matches!(value, Value::Str(_)),
+        (Type::Bool, value) => matches!(value, Value::Bool(_)),
+        (Type::Null, value) => matches!(value, Value::Null),
+        (Type::Undef, value) => matches!(value, Value::Undef),
+        (Type::Lit { value: wanted }, value) => match (wanted, value) {
+            (serde_json::Value::String(wanted), Value::Str(held)) => **wanted == **held,
+            (serde_json::Value::Number(wanted), Value::Num(held)) => wanted.as_f64() == Some(*held),
+            (serde_json::Value::Bool(wanted), Value::Bool(held)) => wanted == held,
+            (serde_json::Value::Null, Value::Null) => true,
+            _ => false,
+        },
+        (
+            Type::Num {
+                int,
+                finite,
+                min,
+                max,
+                xmin,
+                xmax,
+            },
+            Value::Num(held),
+        ) => {
+            // A whole number is one JavaScript holds exactly.
+            (!*int || (held.fract() == 0.0 && held.abs() <= 9_007_199_254_740_991.0))
+                && (!*finite || held.is_finite())
+                && min.is_none_or(|bound| *held >= bound)
+                && max.is_none_or(|bound| *held <= bound)
+                && xmin.is_none_or(|bound| *held > bound)
+                && xmax.is_none_or(|bound| *held < bound)
+        }
+        (Type::Num { .. }, _) => false,
+        (Type::Struct { fields, .. }, Value::Obj(obj)) => {
+            let mut is = Some(true);
+            for (name, inner) in fields {
+                match names.find(name).and_then(|key| obj.get(key)) {
+                    Some(held) => match allows(inner, held, names) {
+                        Some(true) => {}
+                        Some(false) => return Some(false),
+                        None => is = None,
+                    },
+                    // A field that is not there: refused, unless it may hold nothing, where
+                    // whether it may also be left out is not read.
+                    None => match allows(inner, &Value::Undef, names) {
+                        Some(false) => return Some(false),
+                        _ => is = None,
+                    },
+                }
+            }
+            return is;
+        }
+        // A list is an object too: it is a struct that asks for no field.
+        (Type::Struct { fields, .. }, Value::Arr(_)) if fields.is_empty() => true,
+        (Type::Struct { .. }, _) => false,
+        (Type::Union { of }, value) => {
+            let mut is = Some(false);
+            for inner in of {
+                match allows(inner, value, names) {
+                    Some(true) => return Some(true),
+                    Some(false) => {}
+                    None => is = None,
+                }
+            }
+            return is;
+        }
+        (Type::List { of }, Value::Arr(items)) => {
+            let mut is = Some(true);
+            for item in items.iter() {
+                match allows(of, item, names) {
+                    Some(true) => {}
+                    Some(false) => return Some(false),
+                    None => is = None,
+                }
+            }
+            return is;
+        }
+        (Type::List { .. }, _) => false,
+    })
+}
+
+/// Whether two values are the same as `Equal.equals` has it: by what they hold, whatever
+/// order an object's fields were written in. `NaN` is itself, and `-0` is `0`.
+pub fn equal(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Num(a), Value::Num(b)) => a == b || (a.is_nan() && b.is_nan()),
+        (Value::Arr(a), Value::Arr(b)) => {
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| equal(a, b))
+        }
+        (Value::Obj(a), Value::Obj(b)) => {
+            a.class == b.class
+                && a.fields.len() == b.fields.len()
+                && a.fields
+                    .iter()
+                    .all(|(name, held)| b.get(*name).is_some_and(|other| equal(held, other)))
+        }
+        _ => left == right,
+    }
 }

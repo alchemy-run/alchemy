@@ -92,6 +92,9 @@ pub struct Module {
     pub files: Vec<String>,
     /// The files it imports by a path of its own: `./Account.aggregate.ts`.
     pub imports: Vec<String>,
+    /// A module of the library under a name of the file's own, with the name the library
+    /// gives it: `import * as Arr from "effect/Array"`.
+    pub aliases: Vec<(Sym, Sym)>,
 }
 
 impl Module {
@@ -106,6 +109,11 @@ impl Module {
         for (name, expr) in other.consts {
             if !self.consts.iter().any(|(known, _)| *known == name) {
                 self.consts.push((name, expr));
+            }
+        }
+        for alias in other.aliases {
+            if !self.aliases.iter().any(|(known, _)| *known == alias.0) {
+                self.aliases.push(alias);
             }
         }
         self.unread.extend(other.unread);
@@ -311,9 +319,25 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
         unread: Vec::new(),
         files: Vec::new(),
         imports: Vec::new(),
+        aliases: Vec::new(),
     };
     for statement in tree["body"].as_array().into_iter().flatten() {
         if statement["type"] == "ImportDeclaration" && statement["importKind"] != "type" {
+            // `import * as Arr from "effect/Array"` and `import { Array as Arr } from "effect"`.
+            let from = statement["source"]["value"].as_str().unwrap_or("");
+            for specifier in statement["specifiers"].as_array().into_iter().flatten() {
+                let named = match specifier["type"].as_str() {
+                    Some("ImportNamespaceSpecifier") => from.strip_prefix("effect/"),
+                    Some("ImportSpecifier") if from == "effect" => specifier["imported"]["name"].as_str(),
+                    _ => None,
+                };
+                if let (Some(named), Some(local)) = (named, specifier["local"]["name"].as_str())
+                    && named != local
+                {
+                    let alias = (lowering.names.of(local), lowering.names.of(named));
+                    module.aliases.push(alias);
+                }
+            }
             if let Some(from) = statement["source"]["value"]
                 .as_str()
                 .filter(|from| from.starts_with('.'))

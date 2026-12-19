@@ -171,7 +171,9 @@
   "Gate.Gates": {
     "NoGateFires": "checked: the proof is not followed through Arm: line 34, `LATE` is something only a search runs",
     "models reached": 4,
-    "not run": ["Gate.model.ts:34: LATE, which is not declared in the model's file"]
+    "not run": [
+      "Gate.model.ts:34: LATE, which the engine did not make: Gate.model.ts:23: DateTime.makeUnsafe, which the engine has no model for"
+    ]
   },
   "Hold.Wallets": {
     "Wallet.NeverOverdrawn": "proved",
