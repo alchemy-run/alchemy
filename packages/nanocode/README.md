@@ -94,6 +94,22 @@ files, blobs, hands, side questions and subagent management. Provide a credentia
 The [deployment examples](../../examples/nanocode) cover a multi-account API,
 an E2B coding sandbox and a PostgreSQL-backed Effect Cluster.
 
+To call an `Agent` from another Worker, bind its runner with `ReadSessions` or
+`ReadWriteSessions` from `@alchemy.run/nanocode/Cloudflare`. The client has
+the Distilled operations, inputs and typed errors. `ReadSessions` exposes only
+the requests a read-only token may send.
+
+```ts
+const sessions = yield* Nanocode.ReadWriteSessions(
+  Cloudflare.Worker.ref("Assistant"),
+  yield* Config.Redacted("ASSISTANT_TOKEN"),
+);
+const report = yield* sessions.getTurn({ session: "demo", requestId: "first" });
+```
+
+Provide `ReadWriteSessionsBinding` to reach the runner over a service binding,
+or `ReadWriteSessionsHttp` to call its public URL from any host.
+
 For a separate API Worker that uses the same Alchemy sessions, bind
 `AICloudflare.RemoteDurableObjectSessions(Process, Worker.ref("Host"))`.
 The private host keeps the full process API, model credentials and WebAssembly.

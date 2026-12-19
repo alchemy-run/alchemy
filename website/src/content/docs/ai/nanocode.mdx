@@ -187,6 +187,30 @@ Use `listEvents` for history and `streamEvents` to follow a session. Resume from
 
 Use `Nanocode.Api.askSideQuestion({ session, question })` to ask about an existing conversation. For a runner with subagents enabled, call `listSubagents({ session, limit: 10 })`. Pass `next_after_agent_id` as `after` until it returns `null`. Address a child with `{ session, agentId: agent.agent_id }`. Use `getSubagent` for its status and `listSubagentEvents` for its history. Event pages use `next_cursor` instead of the directory cursor.
 
+### Bind an Agent to another Worker
+
+Bind the Agent's runner with `ReadWriteSessions` from `@alchemy.run/nanocode/Cloudflare`. Pass the bearer token the runner accepts. A `Config` read in the Worker's initialization binds the secret into its environment.
+
+```typescript
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Nanocode from "@alchemy.run/nanocode/Cloudflare";
+import * as Config from "effect/Config";
+
+Effect.gen(function* () {
+  const sessions = yield* Nanocode.ReadWriteSessions(
+    Cloudflare.Worker.ref("Assistant"),
+    yield* Config.Redacted("ASSISTANT_TOKEN"),
+  );
+  return {
+    fetch: sessions.getTurn({ session: "demo", requestId: "first" }).pipe(
+      Effect.flatMap((report) => HttpServerResponse.json(report)),
+    ),
+  };
+}).pipe(Effect.provide(Nanocode.ReadWriteSessionsBinding));
+```
+
+The client has the same operations, inputs and typed errors as `Nanocode.Api`. `ReadWriteSessionsBinding` reaches the runner over a service binding, so the runner needs no public URL. From a Lambda or another platform, provide `ReadWriteSessionsHttp` and enable `workersDev` or a `domain` on the Agent. Use `ReadSessions` for a client that exposes only the requests a read-only token may send.
+
 To enable Python in a private shell, import `Python` from `@alchemy.run/nanocode/Cloudflare`, create a Worker with `const python = yield* Python("Python")`, and pass `workspace: { python }` to `Agent`. The Worker serves the SDK's matching data file through its private assets binding.
 
 ## Use the native runtime

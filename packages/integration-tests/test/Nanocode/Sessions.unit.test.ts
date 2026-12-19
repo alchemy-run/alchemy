@@ -1,0 +1,135 @@
+import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
+import {
+  ReadSessions,
+  ReadSessionsHttp,
+  ReadWriteSessions,
+  ReadWriteSessionsBinding,
+  ReadWriteSessionsHttp,
+} from "@alchemy.run/nanocode/Cloudflare";
+import { describe, expect, test } from "@alchemy.run/test";
+import * as Output from "alchemy/Output";
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import { memoryRunner } from "./fixtures/MemoryRunner.ts";
+
+const owner = Redacted.make("owner");
+const reader = Redacted.make("reader");
+const turn = (prompt: string) => ({
+  request_id: "first",
+  prompt,
+  provider: "claude",
+  model: "claude-haiku-5-5",
+});
+const runnerAt = (url?: string) =>
+  ({
+    LogicalId: "Assistant",
+    workerName: Output.literal("assistant-runner"),
+    url: Output.literal(url),
+  }) as unknown as Worker;
+
+/** A Worker host that records what its bindings register and reaches the runner by name. */
+function workerHost(runner: ReturnType<typeof memoryRunner>) {
+  const bound: unknown[] = [];
+  const host = {
+    bind: () => (binding: unknown) => Effect.sync(() => bound.push(binding)),
+  };
+  const layer = Layer.mergeAll(
+    Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host),
+    Layer.succeed(WorkerEnvironment, { NanocodeAssistant: { fetch: runner.fetch } }),
+    RuntimeContext.phantom,
+  );
+  return { bound, layer };
+}
+
+/** A host on any platform: the runner's URL comes from its environment. */
+const anyHost = (url: string | undefined) =>
+  Layer.succeed(RuntimeContext, {
+    Type: "Test.Host",
+    id: "host",
+    env: {},
+    get: <T>() => Effect.succeed(url as T),
+    set: (id: string) => Effect.succeed(id),
+  });
+
+describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, () => {
+  test.effect("a Worker bound to the runner submits a turn and reads it back", () => {
+    const runner = memoryRunner();
+    const { bound, layer } = workerHost(runner);
+    const target = runnerAt();
+    return Effect.gen(function* () {
+      const sessions = yield* ReadWriteSessions(target, owner);
+      expect(bound).toEqual([
+        { bindings: [{ type: "service", name: "NanocodeAssistant", service: target.workerName }] },
+      ]);
+      const report = yield* sessions.createTurn({ session: "demo", body: turn("hello") });
+      expect(report).toMatchObject({ request_id: "first", ok: { message: "echo: hello" } });
+      expect(yield* sessions.getTurn({ session: "demo", requestId: "first" })).toEqual(report);
+      const page = yield* sessions.listEvents({ session: "demo" });
+      expect(page.events.map((event) => event.seq)).toEqual([1, 2]);
+      expect(runner.requests).toEqual([
+        "POST /sessions/demo/turns",
+        "GET /sessions/demo/turns/first",
+        "GET /sessions/demo/events",
+      ]);
+    }).pipe(Effect.provide(ReadWriteSessionsBinding), Effect.provide(layer));
+  });
+
+  test.effect("runner failures arrive as Distilled's typed errors", () => {
+    const { layer } = workerHost(memoryRunner());
+    return Effect.gen(function* () {
+      const sessions = yield* ReadWriteSessions(runnerAt(), owner);
+      const moved = yield* sessions
+        .createTurn({ session: "moved", body: turn("hello") })
+        .pipe(Effect.flip);
+      expect(moved._tag).toBe("RunnerLeaseMoved");
+      const missing = yield* sessions
+        .getTurn({ session: "demo", requestId: "never" })
+        .pipe(Effect.catchTag("NotFound", () => Effect.succeed("missing")));
+      expect(missing).toBe("missing");
+    }).pipe(Effect.provide(ReadWriteSessionsBinding), Effect.provide(layer));
+  });
+
+  test.live("a read-only token reads over the runner's public URL and cannot write", () =>
+    Effect.gen(function* () {
+      const runner = memoryRunner();
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() => Bun.serve({ port: 0, fetch: runner.fetch })),
+        (server) => Effect.promise(() => server.stop(true)),
+      );
+      const url = server.url.href;
+      const host = anyHost(url);
+      const write = yield* ReadWriteSessions(runnerAt(url), owner).pipe(
+        Effect.provide([ReadWriteSessionsHttp, host]),
+      );
+      yield* write.createTurn({ session: "demo", body: turn("hello") });
+
+      const read = yield* ReadSessions(runnerAt(url), reader).pipe(
+        Effect.provide([ReadSessionsHttp, host]),
+      );
+      // @ts-expect-error a read client has no write operations
+      expect(read.createTurn).toBeUndefined();
+      const report = yield* read.getTurn({ session: "demo", requestId: "first" });
+      expect(report.ok?.message).toBe("echo: hello");
+
+      const denied = yield* ReadWriteSessions(runnerAt(url), reader).pipe(
+        Effect.provide([ReadWriteSessionsHttp, host]),
+        Effect.flatMap((sessions) => sessions.cancelTurn({ session: "demo", requestId: "first" })),
+        Effect.flip,
+      );
+      expect(denied._tag).toBe("Unauthorized");
+    }).pipe(Effect.scoped, Effect.provide(anyHost(undefined))),
+  );
+
+  test.effect("a runner without a public URL fails the call, not the bind", () =>
+    Effect.gen(function* () {
+      const sessions = yield* ReadSessions(runnerAt(), owner).pipe(
+        Effect.provide(ReadSessionsHttp),
+      );
+      const error = yield* sessions.listEvents({ session: "demo" }).pipe(Effect.flip);
+      expect(error._tag).toBe("NanocodeProtocolError");
+    }).pipe(Effect.provide(anyHost(undefined))),
+  );
+});
