@@ -1,7 +1,7 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as viewsApi from "@distilled.cloud/braintrust/views";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -14,13 +14,17 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 const tags = ["provider:braintrust", "provider:braintrust:view", "live"];
 
 const getView = (view: { viewId: string; objectId: string }) =>
-  braintrust.getView({ view_id: view.viewId, object_type: "project", object_id: view.objectId });
+  viewsApi.getViewByViewId({
+    view_id: view.viewId,
+    object_type: "project",
+    object_id: view.objectId,
+  });
 
 const expectViewGone = (view: { viewId: string; objectId: string }) =>
   Effect.gen(function* () {
     const exists = yield* getView(view).pipe(
       Effect.map(() => true),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(false)),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed(false)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
@@ -177,7 +181,7 @@ test.provider(
       const name = testName("alchemy-test-bt-foreign-view");
 
       const project = yield* stack.deploy(Braintrust.Project("Project", {}));
-      const foreign = yield* braintrust.createView({
+      const foreign = yield* viewsApi.createView({
         object_type: "project",
         object_id: project.projectId,
         view_type: "logs",

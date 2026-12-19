@@ -1,4 +1,4 @@
-import type * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import type * as experimentsApi from "@distilled.cloud/braintrust/experiments";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
@@ -6,7 +6,7 @@ import type { Experiment } from "./Experiment.ts";
 
 /** Braintrust's `createExperimentFeedback` request, without `experiment_id`. */
 export interface ExperimentFeedbackRequest extends Omit<
-  braintrust.CreateExperimentFeedbackRequest,
+  experimentsApi.CreateExperimentFeedbackRequest,
   "experiment_id"
 > {}
 
@@ -14,8 +14,8 @@ export interface ExperimentFeedbackRequest extends Omit<
 export type ExperimentFeedbackClient = (
   request: ExperimentFeedbackRequest,
 ) => Effect.Effect<
-  braintrust.FeedbackResponseSchema,
-  braintrust.CreateExperimentFeedbackError,
+  experimentsApi.FeedbackResponseSchema,
+  experimentsApi.CreateExperimentFeedbackError,
   RuntimeContext
 >;
 

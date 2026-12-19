@@ -1,7 +1,7 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as organizationsApi from "@distilled.cloud/braintrust/organizations";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -11,16 +11,18 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:organization-settings", "live"];
 
-const currentOrg = braintrust.listOrganizations.items({}).pipe(
+const currentOrg = organizationsApi.getOrganization.items({}).pipe(
   Stream.runHead,
   Effect.map(Option.getOrUndefined),
   Effect.flatMap((org) =>
-    org ? braintrust.getOrganization({ organization_id: org.id }) : Effect.die("no organization"),
+    org
+      ? organizationsApi.getOrganizationByOrganizationId({ organization_id: org.id })
+      : Effect.die("no organization"),
   ),
 );
 
 /** Every field the organization has; data plane URLs must never move. */
-const snapshot = (org: braintrust.Organization) => ({
+const snapshot = (org: organizationsApi.Organization) => ({
   name: org.name,
   api_url: org.api_url ?? null,
   proxy_url: org.proxy_url ?? null,
@@ -84,7 +86,7 @@ test.provider(
       expect(settings.original).toEqual({});
 
       // Changed in the UI after the deploy: not this stack's to undo.
-      yield* braintrust
+      yield* organizationsApi
         .updateOrganization({ organization_id: before.id, image_rendering_mode: changed })
         .pipe(
           Effect.andThen(stack.destroy()),
@@ -95,7 +97,7 @@ test.provider(
           ),
           // The test changed the organization by hand, so it puts it back.
           Effect.ensuring(
-            braintrust
+            organizationsApi
               .updateOrganization({ organization_id: before.id, image_rendering_mode: beforeMode })
               .pipe(Effect.orDie),
           ),

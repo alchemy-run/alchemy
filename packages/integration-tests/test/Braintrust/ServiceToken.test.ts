@@ -1,7 +1,8 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as projectsApi from "@distilled.cloud/braintrust/projects";
+import * as serviceTokensApi from "@distilled.cloud/braintrust/service_tokens";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -15,13 +16,13 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 const tags = ["provider:braintrust", "provider:braintrust:service-token", "live"];
 
 const getServiceToken = (serviceTokenId: string) =>
-  braintrust.getServiceToken({ service_token_id: serviceTokenId });
+  serviceTokensApi.getServiceTokenByServiceTokenId({ service_token_id: serviceTokenId });
 
 const expectTokenGone = (serviceTokenId: string) =>
   Effect.gen(function* () {
     const exists = yield* getServiceToken(serviceTokenId).pipe(
       Effect.map(() => true),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(false)),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed(false)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
@@ -33,7 +34,7 @@ const expectTokenGone = (serviceTokenId: string) =>
  * counts as rejection; any other failure fails the test.
  */
 const accepts = (key: Redacted.Redacted<string>) =>
-  braintrust.listProjects.items({ limit: 1 }).pipe(
+  projectsApi.getProject.items({ limit: 1 }).pipe(
     Stream.runHead,
     Effect.provide(Braintrust.fromApiKey({ apiKey: key })),
     Effect.as(true),
@@ -144,7 +145,7 @@ test.provider(
 
       const lost = yield* stack.deploy(program(3600));
       // A retried create leaves a second token under the same name.
-      const retried = yield* braintrust.createServiceToken({
+      const retried = yield* serviceTokensApi.createServiceToken({
         name: lost.name,
         service_account_id: lost.serviceAccountId,
         expires_in_seconds: 3600,
@@ -156,7 +157,7 @@ test.provider(
       expect([lost.serviceTokenId, retried.id]).not.toContain(token.serviceTokenId);
       yield* expectTokenGone(lost.serviceTokenId);
       yield* expectTokenGone(retried.id);
-      const named = yield* Stream.runCollect(braintrust.listServiceTokens.items({})).pipe(
+      const named = yield* Stream.runCollect(serviceTokensApi.getServiceToken.items({})).pipe(
         Effect.map((tokens) => tokens.filter((t) => t.name === token.name).map((t) => t.id)),
       );
       expect(named).toEqual([token.serviceTokenId]);

@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as projectAutomationsApi from "@distilled.cloud/braintrust/project_automations";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -31,7 +31,7 @@ export interface ProjectAutomationProps {
    * `topic`, `topic_digest` or `async_query`. Replaced as a whole on every
    * change; changing `event_type` updates the automation in place.
    */
-  config: braintrust.CreateProjectAutomationRequestConfig;
+  config: projectAutomationsApi.CreateProjectAutomationRequestConfig;
 }
 
 export interface ProjectAutomationAttributes {
@@ -44,7 +44,7 @@ export interface ProjectAutomationAttributes {
   /** Textual description of the automation. */
   description: string | undefined;
   /** What the automation does. */
-  config: braintrust.ProjectAutomationConfig;
+  config: projectAutomationsApi.ProjectAutomationConfig;
   /** When the automation was created (ISO 8601). */
   created: string | undefined;
 }
@@ -128,7 +128,9 @@ export interface ProjectAutomationLookup {
  */
 export const ProjectAutomation = Resource<ProjectAutomation>("Braintrust.ProjectAutomation");
 
-const toAttributes = (automation: braintrust.ProjectAutomation): ProjectAutomationAttributes => ({
+const toAttributes = (
+  automation: projectAutomationsApi.ProjectAutomation,
+): ProjectAutomationAttributes => ({
   projectAutomationId: automation.id,
   projectId: automation.project_id,
   name: automation.name,
@@ -139,12 +141,12 @@ const toAttributes = (automation: braintrust.ProjectAutomation): ProjectAutomati
 });
 
 const getById = (projectAutomationId: string) =>
-  braintrust
-    .getProjectAutomation({ project_automation_id: projectAutomationId })
-    .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined));
+  projectAutomationsApi
+    .getProjectAutomationByProjectAutomationId({ project_automation_id: projectAutomationId })
+    .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const findByName = (projectId: string, name: string) =>
-  braintrust.listProjectAutomations
+  projectAutomationsApi.getProjectAutomation
     .items({ project_id: projectId, project_automation_name: name })
     .pipe(
       Stream.filter(
@@ -205,7 +207,7 @@ export const ProjectAutomationProvider = () =>
           // unchanged, so a concurrent create converges on one.
           if (!automation) {
             yield* session.note(`Creating project automation ${name}...`);
-            automation = yield* braintrust.createProjectAutomation({
+            automation = yield* projectAutomationsApi.createProjectAutomation({
               project_id: news.projectId,
               name,
               description: news.description,
@@ -216,8 +218,10 @@ export const ProjectAutomationProvider = () =>
           // Sync — PATCH only the fields that differ from what is deployed.
           // The API ignores `null`; an empty string clears the description.
           // The config is validated and replaced as a whole.
-          const update: Omit<braintrust.UpdateProjectAutomationRequest, "project_automation_id"> =
-            {};
+          const update: Omit<
+            projectAutomationsApi.UpdateProjectAutomationRequest,
+            "project_automation_id"
+          > = {};
           if (automation.name !== name) update.name = name;
           if ((automation.description || undefined) !== (news.description || undefined)) {
             update.description = news.description ?? "";
@@ -225,7 +229,7 @@ export const ProjectAutomationProvider = () =>
           if (!deepEqual(automation.config, news.config)) update.config = news.config;
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating project automation ${name}...`);
-            automation = yield* braintrust.updateProjectAutomation({
+            automation = yield* projectAutomationsApi.updateProjectAutomation({
               project_automation_id: automation.id,
               ...update,
             });
@@ -234,10 +238,10 @@ export const ProjectAutomationProvider = () =>
           return toAttributes(automation);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
+          yield* projectAutomationsApi
             .deleteProjectAutomation({ project_automation_id: output.projectAutomationId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted(
                   "project automation",
                   output.projectAutomationId,
@@ -247,7 +251,9 @@ export const ProjectAutomationProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const automations = yield* Stream.runCollect(braintrust.listProjectAutomations.items({}));
+          const automations = yield* Stream.runCollect(
+            projectAutomationsApi.getProjectAutomation.items({}),
+          );
           return automations
             .filter((automation) => isGeneratedName(automation.name))
             .map(toAttributes);

@@ -2,7 +2,7 @@ import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as functionsApi from "@distilled.cloud/braintrust/functions";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
@@ -17,13 +17,14 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:function", "live"];
 
-const getFunction = (functionId: string) => braintrust.getFunction({ function_id: functionId });
+const getFunction = (functionId: string) =>
+  functionsApi.getFunctionByFunctionId({ function_id: functionId });
 
 const expectFunctionGone = (functionId: string) =>
   Effect.gen(function* () {
     const exists = yield* getFunction(functionId).pipe(
       Effect.map(() => true),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(false)),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed(false)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
@@ -226,7 +227,7 @@ test.provider(
         expect(observed.slug).toBe(after);
       });
       const underOldSlug = yield* Stream.runCollect(
-        braintrust.listFunctions.items({ project_id: fn.projectId, slug: before }),
+        functionsApi.getFunction.items({ project_id: fn.projectId, slug: before }),
       );
       expect(underOldSlug.length).toBe(0);
 
@@ -244,7 +245,7 @@ test.provider(
       const slug = testName("alchemy-test-bt-foreign-fn");
 
       const project = yield* stack.deploy(Braintrust.Project("Project", {}));
-      const foreign = yield* braintrust.createFunction({
+      const foreign = yield* functionsApi.createFunction({
         project_id: project.projectId,
         name: slug,
         slug,

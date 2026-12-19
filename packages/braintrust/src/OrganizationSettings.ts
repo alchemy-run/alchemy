@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as organizationsApi from "@distilled.cloud/braintrust/organizations";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
@@ -12,12 +12,12 @@ export interface OrganizationSettingsProps {
    * loads them, `click_to_load` shows a placeholder until clicked, and
    * `blocked` never loads them. Left unset, the setting is not managed.
    */
-  imageRenderingMode?: braintrust.ImageRenderingMode;
+  imageRenderingMode?: organizationsApi.ImageRenderingMode;
 }
 
 /** Only the settings the props have managed are captured. */
 interface Captured {
-  imageRenderingMode?: braintrust.ImageRenderingMode;
+  imageRenderingMode?: organizationsApi.ImageRenderingMode;
 }
 
 export interface OrganizationSettingsAttributes {
@@ -26,7 +26,7 @@ export interface OrganizationSettingsAttributes {
   /** Organization name. */
   name: string;
   /** How the UI renders images. */
-  imageRenderingMode: braintrust.ImageRenderingMode;
+  imageRenderingMode: organizationsApi.ImageRenderingMode;
   /** URL of the organization's data plane API; `undefined` for Braintrust-hosted. */
   apiUrl: string | undefined;
   /** URL of the organization's AI proxy. */
@@ -109,11 +109,11 @@ export class OrganizationNotFound extends Data.TaggedError("OrganizationNotFound
 
 // An organization that never set it shows `null`, which renders like `auto`;
 // PATCH can't send `null` back, so `auto` is the value to compare and restore.
-const imageModeOf = (org: braintrust.Organization): braintrust.ImageRenderingMode =>
+const imageModeOf = (org: organizationsApi.Organization): organizationsApi.ImageRenderingMode =>
   org.image_rendering_mode ?? "auto";
 
 const toAttributes = (
-  org: braintrust.Organization,
+  org: organizationsApi.Organization,
   original: Captured,
 ): OrganizationSettingsAttributes => ({
   orgId: org.id,
@@ -137,12 +137,12 @@ export class AmbiguousOrganization extends Data.TaggedError("AmbiguousOrganizati
  * exactly one; a user's API key can belong to several, and the credentials
  * name none, so that is refused rather than guessed.
  */
-const currentOrganization = braintrust.listOrganizations.items({}).pipe(
+const currentOrganization = organizationsApi.getOrganization.items({}).pipe(
   Stream.take(2),
   Stream.runCollect,
   Effect.flatMap(
     ([org, other]): Effect.Effect<
-      braintrust.Organization,
+      organizationsApi.Organization,
       OrganizationNotFound | AmbiguousOrganization
     > =>
       !org
@@ -155,19 +155,19 @@ const currentOrganization = braintrust.listOrganizations.items({}).pipe(
 
 const observe = (orgId: string | undefined) =>
   orgId
-    ? braintrust
-        .getOrganization({ organization_id: orgId })
-        .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined))
+    ? organizationsApi
+        .getOrganizationByOrganizationId({ organization_id: orgId })
+        .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined))
     : currentOrganization;
 
 const apply = Effect.fn(function* (
-  org: braintrust.Organization,
-  want: { imageRenderingMode?: braintrust.ImageRenderingMode },
+  org: organizationsApi.Organization,
+  want: { imageRenderingMode?: organizationsApi.ImageRenderingMode },
 ) {
   if (want.imageRenderingMode === undefined || want.imageRenderingMode === imageModeOf(org)) {
     return org;
   }
-  return yield* braintrust.updateOrganization({
+  return yield* organizationsApi.updateOrganization({
     organization_id: org.id,
     image_rendering_mode: want.imageRenderingMode,
   });

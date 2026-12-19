@@ -1,4 +1,5 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as evalsApi from "@distilled.cloud/braintrust/evals";
+import * as experimentsApi from "@distilled.cloud/braintrust/experiments";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -76,7 +77,7 @@ export interface ExperimentProps {
    * `git_diff`. Braintrust merges it key by key, so a key removed here is
    * kept on the experiment with a `null` value.
    */
-  repoInfo?: braintrust.CreateEvalRequestRepoInfo;
+  repoInfo?: evalsApi.EvalLaunchRequestRepoInfo;
 }
 
 export interface ExperimentAttributes {
@@ -105,7 +106,7 @@ export interface ExperimentAttributes {
   /** Version of the linked saved parameters. */
   parametersVersion: string | undefined;
   /** The state of the repository the experiment ran from, without keys whose value is `null`. */
-  repoInfo: braintrust.CreateEvalRequestRepoInfo | undefined;
+  repoInfo: evalsApi.EvalLaunchRequestRepoInfo | undefined;
   /** When the experiment was created (ISO 8601). */
   created: string | undefined;
 }
@@ -266,7 +267,7 @@ const withoutNulls = (value: Record<string, unknown>): Record<string, unknown> =
       .map(([key, child]) => [key, isPlainObject(child) ? withoutNulls(child) : child]),
   );
 
-const toAttributes = (experiment: braintrust.Experiment): ExperimentAttributes => {
+const toAttributes = (experiment: experimentsApi.Experiment): ExperimentAttributes => {
   const metadata = withoutNulls(experiment.metadata ?? {});
   const repoInfo = withoutNulls({ ...experiment.repo_info });
   return {
@@ -284,20 +285,20 @@ const toAttributes = (experiment: braintrust.Experiment): ExperimentAttributes =
     parametersVersion: experiment.parameters_version || undefined,
     repoInfo:
       Object.keys(repoInfo).length > 0
-        ? (repoInfo as braintrust.CreateEvalRequestRepoInfo)
+        ? (repoInfo as evalsApi.EvalLaunchRequestRepoInfo)
         : undefined,
     created: experiment.created ?? undefined,
   };
 };
 
 const getById = (experimentId: string) =>
-  braintrust.getExperiment({ experiment_id: experimentId }).pipe(
+  experimentsApi.getExperimentByExperimentId({ experiment_id: experimentId }).pipe(
     Effect.map(unlessDeleted),
-    Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
+    Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 const findByName = (projectId: string, name: string) =>
-  braintrust.listExperiments.items({ project_id: projectId, experiment_name: name }).pipe(
+  experimentsApi.getExperiment.items({ project_id: projectId, experiment_name: name }).pipe(
     Stream.filter(
       (experiment) =>
         experiment.project_id === projectId && experiment.name === name && !experiment.deleted_at,
@@ -370,7 +371,7 @@ export const ExperimentProvider = () =>
           // converges on one experiment.
           if (!experiment) {
             yield* session.note(`Creating experiment ${name}...`);
-            experiment = yield* braintrust.createExperiment({
+            experiment = yield* experimentsApi.createExperiment({
               project_id: news.projectId,
               name,
               description: news.description,
@@ -389,7 +390,7 @@ export const ExperimentProvider = () =>
           // Sync — PATCH only the fields that differ from what is deployed.
           // Experiments ignore `null` for most fields: an empty string
           // clears the description and versions, and `[]` the tags.
-          const update: Omit<braintrust.UpdateExperimentRequest, "experiment_id"> = {};
+          const update: Omit<experimentsApi.UpdateExperimentRequest, "experiment_id"> = {};
           if (experiment.name !== name) update.name = name;
           if ((experiment.description || undefined) !== (news.description || undefined)) {
             update.description = news.description ?? "";
@@ -417,10 +418,10 @@ export const ExperimentProvider = () =>
           }
           // Repo info merges like metadata.
           const repoInfo = metadataPatch({ ...experiment.repo_info }, { ...news.repoInfo });
-          if (repoInfo) update.repo_info = repoInfo as braintrust.CreateEvalRequestRepoInfo;
+          if (repoInfo) update.repo_info = repoInfo as evalsApi.EvalLaunchRequestRepoInfo;
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating experiment ${name}...`);
-            experiment = yield* braintrust.updateExperiment({
+            experiment = yield* experimentsApi.updateExperiment({
               experiment_id: experiment.id,
               ...update,
             });
@@ -429,16 +430,16 @@ export const ExperimentProvider = () =>
           return toAttributes(experiment);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
+          yield* experimentsApi
             .deleteExperiment({ experiment_id: output.experimentId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("experiment", output.experimentId, getById(output.experimentId)),
               ),
             );
         }),
         list: Effect.fn(function* () {
-          const experiments = yield* Stream.runCollect(braintrust.listExperiments.items({}));
+          const experiments = yield* Stream.runCollect(experimentsApi.getExperiment.items({}));
           return experiments
             .filter((experiment) => !experiment.deleted_at && isGeneratedName(experiment.name))
             .map(toAttributes);

@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as functionsApi from "@distilled.cloud/braintrust/functions";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -47,13 +47,15 @@ export const InvokeFunctionHttp = Layer.succeed(
       Object.assign(
         (request = {}) =>
           Effect.flatMap(id, (function_id) =>
-            auth.authorize(braintrust.invokeFunction({ ...request, function_id })),
+            auth.authorize(functionsApi.createFunctionInvoke({ ...request, function_id })),
           ),
         {
           stream: (request = {}) =>
             Stream.unwrap(
               Effect.map(id, (function_id) =>
-                auth.authorizeStream(braintrust.invokeFunction.stream({ ...request, function_id })),
+                auth.authorizeStream(
+                  functionsApi.createFunctionInvoke.stream({ ...request, function_id }),
+                ),
               ),
             ),
         },

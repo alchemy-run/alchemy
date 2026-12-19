@@ -1,4 +1,6 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as aclsApi from "@distilled.cloud/braintrust/acls";
+import * as groupsApi from "@distilled.cloud/braintrust/groups";
+import * as projectGroupsApi from "@distilled.cloud/braintrust/project_groups";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -111,7 +113,7 @@ export interface ProjectGroupLookup {
  */
 export const ProjectGroup = Resource<ProjectGroup>("Braintrust.ProjectGroup");
 
-const toAttributes = (group: braintrust.ProjectGroup): ProjectGroupAttributes => ({
+const toAttributes = (group: projectGroupsApi.ProjectGroup): ProjectGroupAttributes => ({
   projectGroupId: group.id,
   name: group.name,
   orgId: group.org_id,
@@ -120,18 +122,18 @@ const toAttributes = (group: braintrust.ProjectGroup): ProjectGroupAttributes =>
 });
 
 const getById = (projectGroupId: string) =>
-  braintrust.getProjectGroup({ project_group_id: projectGroupId }).pipe(
+  projectGroupsApi.getProjectGroupByProjectGroupId({ project_group_id: projectGroupId }).pipe(
     Effect.map(unlessDeleted),
-    Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
+    Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 /** Braintrust's built-in Owner role, the same id in every organization. */
 const OWNER_ROLE_ID = "7c1a37d9-00ac-4e61-b19a-499f4f4b30df";
 
 const getGroup = (groupId: string) =>
-  braintrust.getGroup({ group_id: groupId }).pipe(
+  groupsApi.getGroupByGroupId({ group_id: groupId }).pipe(
     Effect.map(unlessDeleted),
-    Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
+    Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 /**
@@ -140,7 +142,7 @@ const getGroup = (groupId: string) =>
  * when that name is taken. The name is the project group's at creation: it
  * doesn't follow a rename.
  */
-const isOwnersGroup = (group: braintrust.Group) => {
+const isOwnersGroup = (group: groupsApi.Group) => {
   const name = /^(.+) owners(?: \(\d+\))?$/.exec(group.name)?.[1];
   return name !== undefined && group.description === `Owners of the ${name} project group`;
 };
@@ -156,7 +158,7 @@ const findOwnersGroups = Effect.fn(function* (projectGroupId: string) {
   const projectGroup = yield* getById(projectGroupId);
   if (!projectGroup?.created) return [];
   const acls = yield* Stream.runCollect(
-    braintrust.listAcls.items({
+    aclsApi.getAcl.items({
       object_type: "project_group",
       object_id: projectGroupId,
       role_id: OWNER_ROLE_ID,
@@ -167,13 +169,13 @@ const findOwnersGroups = Effect.fn(function* (projectGroupId: string) {
   );
   const groups = yield* Effect.forEach([...groupIds], getGroup);
   return groups.filter(
-    (group): group is braintrust.Group =>
+    (group): group is groupsApi.Group =>
       group !== undefined && group.created === projectGroup.created && isOwnersGroup(group),
   );
 });
 
 const findByName = (name: string) =>
-  braintrust.listProjectGroups.items({ project_group_name: name }).pipe(
+  projectGroupsApi.getProjectGroup.items({ project_group_name: name }).pipe(
     Stream.filter((group) => group.name === name && !group.deleted_at),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -215,19 +217,22 @@ export const ProjectGroupProvider = () =>
           // unchanged, so a concurrent create converges on one group.
           if (!group) {
             yield* session.note(`Creating project group ${name}...`);
-            group = yield* braintrust.createProjectGroup({ name, description: news.description });
+            group = yield* projectGroupsApi.createProjectGroup({
+              name,
+              description: news.description,
+            });
           }
 
           // Sync — PATCH only what differs. `null` leaves a description as
           // it is; `""` clears it. Membership belongs to each Project.
-          const update: Omit<braintrust.UpdateProjectGroupRequest, "project_group_id"> = {};
+          const update: Omit<projectGroupsApi.UpdateProjectGroupRequest, "project_group_id"> = {};
           if (group.name !== name) update.name = name;
           if ((group.description || undefined) !== (news.description || undefined)) {
             update.description = news.description ?? "";
           }
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating project group ${name}...`);
-            group = yield* braintrust.updateProjectGroup({
+            group = yield* projectGroupsApi.updateProjectGroup({
               project_group_id: group.id,
               ...update,
             });
@@ -242,18 +247,18 @@ export const ProjectGroupProvider = () =>
           // deletes could not find it.
           for (const group of yield* findOwnersGroups(output.projectGroupId)) {
             yield* session.note(`Deleting owners group ${group.name}...`);
-            yield* braintrust
+            yield* groupsApi
               .deleteGroup({ group_id: group.id })
               .pipe(
-                Effect.catchTag("NotFoundOrForbidden", () =>
+                Effect.catchTag("ResourceInaccessible", () =>
                   confirmDeleted("group", group.id, getGroup(group.id)),
                 ),
               );
           }
-          yield* braintrust
+          yield* projectGroupsApi
             .deleteProjectGroup({ project_group_id: output.projectGroupId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted(
                   "project group",
                   output.projectGroupId,
@@ -263,7 +268,7 @@ export const ProjectGroupProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const groups = yield* Stream.runCollect(braintrust.listProjectGroups.items({}));
+          const groups = yield* Stream.runCollect(projectGroupsApi.getProjectGroup.items({}));
           return groups
             .filter((group) => !group.deleted_at && isGeneratedName(group.name))
             .map(toAttributes);

@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as aiSecretsApi from "@distilled.cloud/braintrust/ai_secrets";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -122,7 +122,7 @@ export interface AiSecretLookup {
  */
 export const AiSecret = Resource<AiSecret>("Braintrust.AiSecret");
 
-const toAttributes = (secret: braintrust.AISecret): AiSecretAttributes => ({
+const toAttributes = (secret: aiSecretsApi.AISecret): AiSecretAttributes => ({
   aiSecretId: secret.id,
   orgId: secret.org_id,
   name: secret.name,
@@ -134,12 +134,12 @@ const toAttributes = (secret: braintrust.AISecret): AiSecretAttributes => ({
 });
 
 const getById = (aiSecretId: string) =>
-  braintrust
-    .getAiSecret({ ai_secret_id: aiSecretId })
-    .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined));
+  aiSecretsApi
+    .getAiSecretByAiSecretId({ ai_secret_id: aiSecretId })
+    .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const findByName = (name: string) =>
-  braintrust.listAiSecrets.items({ ai_secret_name: name }).pipe(
+  aiSecretsApi.getAiSecret.items({ ai_secret_name: name }).pipe(
     Stream.filter((secret) => secret.name === name),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -181,7 +181,7 @@ export const AiSecretProvider = () =>
           // secret.
           if (!secret) {
             yield* session.note(`Creating AI secret ${name}...`);
-            secret = yield* braintrust.createAiSecret({
+            secret = yield* aiSecretsApi.createAiSecret({
               name,
               type: news.type,
               metadata: news.metadata,
@@ -194,7 +194,7 @@ export const AiSecretProvider = () =>
           // adoption, or a drift repair after it was rotated elsewhere (which
           // `read` reports through the changed update time). After a create
           // too: a POST that found an existing secret didn't write it.
-          secret = yield* braintrust.updateAiSecret({
+          secret = yield* aiSecretsApi.updateAiSecret({
             ai_secret_id: secret.id,
             name,
             secret: news.secret,
@@ -209,7 +209,7 @@ export const AiSecretProvider = () =>
             !deepEqual(secret.metadata ?? undefined, news.metadata)
           ) {
             yield* session.note(`Updating AI secret ${name}...`);
-            secret = yield* braintrust.replaceAiSecret({
+            secret = yield* aiSecretsApi.putAiSecret({
               name,
               type: news.type ?? null,
               metadata: news.metadata ?? null,
@@ -219,16 +219,16 @@ export const AiSecretProvider = () =>
           return toAttributes(secret);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
-            .deleteAiSecret({ ai_secret_id: output.aiSecretId })
+          yield* aiSecretsApi
+            .deleteAiSecretByAiSecretId({ ai_secret_id: output.aiSecretId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("AI secret", output.aiSecretId, getById(output.aiSecretId)),
               ),
             );
         }),
         list: Effect.fn(function* () {
-          const secrets = yield* Stream.runCollect(braintrust.listAiSecrets.items({}));
+          const secrets = yield* Stream.runCollect(aiSecretsApi.getAiSecret.items({}));
           return secrets.filter((secret) => isGeneratedName(secret.name)).map(toAttributes);
         }),
       };

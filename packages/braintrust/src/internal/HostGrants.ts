@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as aclsApi from "@distilled.cloud/braintrust/acls";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -20,11 +20,11 @@ export interface HostGrantsAttributes {
 
 /** One permission a binding needs on one object. */
 export interface HostGrant {
-  objectType: braintrust.AclObjectType;
+  objectType: aclsApi.AclObjectType;
   objectId: string;
-  permission: braintrust.Permission;
+  permission: aclsApi.Permission;
   /** Limits the grant to objects of this type inside the object. */
-  restrictObjectType?: braintrust.AclObjectType;
+  restrictObjectType?: aclsApi.AclObjectType;
 }
 
 export interface HostGrantsBinding {
@@ -66,9 +66,7 @@ const grantKeys = (bindings: ReadonlyArray<{ data: HostGrantsBinding }>) =>
 
 /** The account's direct-permission ACLs (bindings never grant roles), by grant. */
 const held = Effect.fn(function* (serviceAccountId: string) {
-  const acls = yield* Stream.runCollect(
-    braintrust.listOrgAcls.items({ user_id: serviceAccountId }),
-  );
+  const acls = yield* Stream.runCollect(aclsApi.aclListOrg.items({ user_id: serviceAccountId }));
   const byKey = new Map<string, string>();
   for (const acl of acls) {
     if (acl.user_id !== serviceAccountId || !acl.permission || acl.role_id) continue;
@@ -100,9 +98,9 @@ const revoke = Effect.fn(function* (serviceAccountId: string, aclIds: ReadonlyAr
   yield* Effect.forEach(
     aclIds,
     (aclId) =>
-      braintrust
-        .deleteAcl({ acl_id: aclId })
-        .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.void)),
+      aclsApi
+        .deleteAclByAclId({ acl_id: aclId })
+        .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.void)),
     { discard: true },
   );
   // Braintrust refuses a delete with the same error as one of an ACL that is
@@ -149,7 +147,7 @@ export const HostGrantsProvider = () =>
           const observed = yield* held(serviceAccountId);
           for (const [key, grant] of desired) {
             if (observed.has(key)) continue;
-            yield* braintrust.createAcl({
+            yield* aclsApi.createAcl({
               object_type: grant.objectType,
               object_id: grant.objectId,
               user_id: serviceAccountId,

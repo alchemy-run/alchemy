@@ -8,14 +8,15 @@ import * as Effect from "effect/Effect";
 import type { AiSecret } from "../AiSecret.ts";
 import { type BraintrustAuth, type Grant, makeHttpBinding } from "../BraintrustBindings.ts";
 
-export const aiSecretId = (secret: AiSecret) => secret.aiSecretId;
+const aiSecretId = (secret: AiSecret) => secret.aiSecretId;
 
-export const AI_SECRET_READ: Grant = { objectType: "ai_secret", permission: "read" };
+const AI_SECRET_READ: Grant = { objectType: "ai_secret", permission: "read" };
 
 /**
  * A proxy binding that sends the bound secret's name as `endpoint_name`, so
  * the proxy uses that secret even when the host can read another one for the
- * same model.
+ * same model. Braintrust ignores it on embeddings and completions (seen
+ * 2026-12-19), which pick among the readable secrets by `model`.
  */
 export const makePinnedProxyBinding =
   <Client>(client: (auth: BraintrustAuth, endpointName: Effect.Effect<string>) => Client) =>

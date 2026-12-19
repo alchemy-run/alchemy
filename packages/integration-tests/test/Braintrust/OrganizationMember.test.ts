@@ -1,7 +1,8 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as organizationsApi from "@distilled.cloud/braintrust/organizations";
+import * as usersApi from "@distilled.cloud/braintrust/users";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
@@ -20,7 +21,7 @@ const tags = ["provider:braintrust", "provider:braintrust:organization-member", 
 const email = (base: string) => `${testName(base)}@example.com`;
 
 const membersWithEmail = (address: string) =>
-  Stream.runCollect(braintrust.listUsers.items({ email: address })).pipe(
+  Stream.runCollect(usersApi.getUser.items({ email: address })).pipe(
     Effect.map((users) => users.map((user) => user.id)),
   );
 
@@ -47,7 +48,7 @@ test.provider(
       const member = yield* stack.deploy(Braintrust.OrganizationMember("Member", { email: first }));
       expect(member.email).toBe(first);
       expect(yield* membersWithEmail(first)).toEqual([member.userId]);
-      expect((yield* braintrust.getUser({ user_id: member.userId })).email).toBe(first);
+      expect((yield* usersApi.getUserByUserId({ user_id: member.userId })).email).toBe(first);
       yield* expectFound(Braintrust.OrganizationMember.lookup({ email: first }), member);
 
       const plan = yield* stack.plan(Braintrust.OrganizationMember("Member", { email: first }));
@@ -70,7 +71,7 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
       const address = email("alchemy-test-bt-foreign-member");
-      yield* braintrust.updateOrganizationMembers({
+      yield* organizationsApi.updateOrganizationMembers({
         invite_users: { emails: [address], send_invite_emails: false },
       });
       const [foreignId] = yield* membersWithEmail(address);
@@ -104,7 +105,7 @@ test.provider(
         Braintrust.OrganizationMember("Member", { email: managed }),
       );
 
-      yield* braintrust.updateOrganizationMembers({
+      yield* organizationsApi.updateOrganizationMembers({
         invite_users: { emails: [address], send_invite_emails: false },
       });
       const [joinedId] = yield* membersWithEmail(address);

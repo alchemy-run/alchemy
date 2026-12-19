@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as datasetSnapshotsApi from "@distilled.cloud/braintrust/dataset_snapshots";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -115,7 +115,9 @@ export interface DatasetSnapshotLookup {
  */
 export const DatasetSnapshot = Resource<DatasetSnapshot>("Braintrust.DatasetSnapshot");
 
-const toAttributes = (snapshot: braintrust.DatasetSnapshot): DatasetSnapshotAttributes => ({
+const toAttributes = (
+  snapshot: datasetSnapshotsApi.DatasetSnapshot,
+): DatasetSnapshotAttributes => ({
   datasetSnapshotId: snapshot.id,
   datasetId: snapshot.dataset_id,
   xactId: snapshot.xact_id,
@@ -125,13 +127,13 @@ const toAttributes = (snapshot: braintrust.DatasetSnapshot): DatasetSnapshotAttr
 });
 
 const getById = (datasetSnapshotId: string) =>
-  braintrust
-    .getDatasetSnapshot({ dataset_snapshot_id: datasetSnapshotId })
-    .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined));
+  datasetSnapshotsApi
+    .getDatasetSnapshotByDatasetSnapshotId({ dataset_snapshot_id: datasetSnapshotId })
+    .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 // The list takes no dataset filter; filter by dataset client-side.
 const findByName = (datasetId: string, name: string) =>
-  braintrust.listDatasetSnapshots.items({ dataset_snapshot_name: name }).pipe(
+  datasetSnapshotsApi.getDatasetSnapshot.items({ dataset_snapshot_name: name }).pipe(
     Stream.filter((snapshot) => snapshot.dataset_id === datasetId && snapshot.name === name),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -201,7 +203,7 @@ export const DatasetSnapshotProvider = () =>
           // version unchanged, so a concurrent create converges on one.
           if (!snapshot) {
             yield* session.note(`Creating dataset snapshot ${name}...`);
-            snapshot = yield* braintrust.createDatasetSnapshot({
+            snapshot = yield* datasetSnapshotsApi.createDatasetSnapshot({
               dataset_id: news.datasetId,
               name,
               xact_id: news.xactId,
@@ -211,14 +213,17 @@ export const DatasetSnapshotProvider = () =>
 
           // Sync — PATCH only the fields that differ from what is deployed.
           // `null` clears the description.
-          const update: Omit<braintrust.UpdateDatasetSnapshotRequest, "dataset_snapshot_id"> = {};
+          const update: Omit<
+            datasetSnapshotsApi.UpdateDatasetSnapshotRequest,
+            "dataset_snapshot_id"
+          > = {};
           if (snapshot.name !== name) update.name = name;
           if ((snapshot.description ?? undefined) !== news.description) {
             update.description = news.description ?? null;
           }
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating dataset snapshot ${name}...`);
-            snapshot = yield* braintrust.updateDatasetSnapshot({
+            snapshot = yield* datasetSnapshotsApi.updateDatasetSnapshot({
               dataset_snapshot_id: snapshot.id,
               ...update,
             });
@@ -227,10 +232,10 @@ export const DatasetSnapshotProvider = () =>
           return toAttributes(snapshot);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
+          yield* datasetSnapshotsApi
             .deleteDatasetSnapshot({ dataset_snapshot_id: output.datasetSnapshotId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted(
                   "dataset snapshot",
                   output.datasetSnapshotId,
@@ -240,7 +245,9 @@ export const DatasetSnapshotProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const snapshots = yield* Stream.runCollect(braintrust.listDatasetSnapshots.items({}));
+          const snapshots = yield* Stream.runCollect(
+            datasetSnapshotsApi.getDatasetSnapshot.items({}),
+          );
           return snapshots.filter((snapshot) => isGeneratedName(snapshot.name)).map(toAttributes);
         }),
       };

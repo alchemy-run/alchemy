@@ -1,4 +1,5 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as envVarsApi from "@distilled.cloud/braintrust/env_vars";
+import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -160,7 +161,7 @@ export interface EnvVarLookup {
  */
 export const EnvVar = Resource<EnvVar>("Braintrust.EnvVar");
 
-const toAttributes = (envVar: braintrust.EnvVar): EnvVarAttributes => ({
+const toAttributes = (envVar: envVarsApi.EnvVar): EnvVarAttributes => ({
   envVarId: envVar.id,
   objectType: envVar.object_type,
   objectId: envVar.object_id,
@@ -174,12 +175,12 @@ const toAttributes = (envVar: braintrust.EnvVar): EnvVarAttributes => ({
 });
 
 const getById = (envVarId: string) =>
-  braintrust
-    .getEnvVar({ env_var_id: envVarId })
-    .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined));
+  envVarsApi
+    .getEnvVarByEnvVarId({ env_var_id: envVarId })
+    .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const findByName = (objectType: EnvVarObjectType, objectId: string, name: string) =>
-  braintrust.listEnvVars({ object_type: objectType, object_id: objectId, env_var_name: name }).pipe(
+  envVarsApi.getEnvVar({ object_type: objectType, object_id: objectId, env_var_name: name }).pipe(
     Effect.map(({ objects }) =>
       objects.find(
         (envVar) =>
@@ -189,7 +190,7 @@ const findByName = (objectType: EnvVarObjectType, objectId: string, name: string
       ),
     ),
     // A scope that is gone (or was never there) has no variables.
-    Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
+    Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 export const EnvVarProvider = () =>
@@ -234,7 +235,7 @@ export const EnvVarProvider = () =>
             : undefined;
         }),
         reconcile: Effect.fn(function* ({ news, output, session }) {
-          const inScope = (envVar: braintrust.EnvVar | undefined) =>
+          const inScope = (envVar: envVarsApi.EnvVar | undefined) =>
             envVar?.object_type === news.objectType && envVar.object_id === news.objectId
               ? envVar
               : undefined;
@@ -249,7 +250,7 @@ export const EnvVarProvider = () =>
           // one variable.
           if (!envVar) {
             yield* session.note(`Creating environment variable ${news.name}...`);
-            envVar = yield* braintrust.createEnvVar({
+            envVar = yield* envVarsApi.createEnvVar({
               object_type: news.objectType,
               object_id: news.objectId,
               name: news.name,
@@ -264,7 +265,7 @@ export const EnvVarProvider = () =>
           // after it was rotated elsewhere (which `read` reports through the
           // changed update time). After a create too: a POST that found an
           // existing variable didn't write it.
-          const update: Omit<braintrust.UpdateEnvVarRequest, "env_var_id" | "name"> = {
+          const update: Omit<envVarsApi.UpdateEnvVarRequest, "env_var_id" | "name"> = {
             value: news.value,
           };
           // `null` clears metadata and the classification; metadata is
@@ -276,7 +277,7 @@ export const EnvVarProvider = () =>
             update.secret_type = news.secretType ?? null;
           }
           // PATCH requires the name on every call.
-          envVar = yield* braintrust.updateEnvVar({
+          envVar = yield* envVarsApi.updateEnvVar({
             env_var_id: envVar.id,
             name: news.name,
             ...update,
@@ -290,10 +291,10 @@ export const EnvVarProvider = () =>
           return toAttributes(envVar);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
+          yield* envVarsApi
             .deleteEnvVar({ env_var_id: output.envVarId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("environment variable", output.envVarId, getById(output.envVarId)),
               ),
             );
@@ -301,20 +302,20 @@ export const EnvVarProvider = () =>
         list: Effect.fn(function* () {
           // Names are user-chosen, so only variables inside Alchemy-owned
           // projects can be told apart from hand-made ones.
-          const projects = yield* Stream.runCollect(braintrust.listProjects.items({}));
+          const projects = yield* Stream.runCollect(projectsApi.getProject.items({}));
           const owned = projects.filter(
             (project) => !project.deleted_at && isGeneratedName(project.name),
           );
           const lists = yield* Effect.forEach(
             owned,
             (project) =>
-              braintrust.listEnvVars({ object_type: "project", object_id: project.id }).pipe(
+              envVarsApi.getEnvVar({ object_type: "project", object_id: project.id }).pipe(
                 // The same 403 means a denied scope or one that no longer
                 // exists. Only a project that is gone from the list was
                 // deleted since it was listed; anything else fails loudly.
-                Effect.catchTag("NotFoundOrForbidden", (error) =>
-                  braintrust
-                    .listProjects({ ids: [project.id] })
+                Effect.catchTag("ResourceInaccessible", (error) =>
+                  projectsApi
+                    .getProject({ ids: [project.id] })
                     .pipe(
                       Effect.flatMap(({ objects }) =>
                         objects.some((found) => !found.deleted_at)

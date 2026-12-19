@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as mcpServersApi from "@distilled.cloud/braintrust/mcp_servers";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -137,7 +137,7 @@ export const McpServer = Resource<McpServer>("Braintrust.McpServer");
 const originOf = (url: string) => (URL.canParse(url) ? new URL(url).origin : url);
 
 /** `redact`: keep the observed URL `Redacted` when the props passed it that way. */
-const toAttributes = (server: braintrust.MCPServer, redact: boolean): McpServerAttributes => ({
+const toAttributes = (server: mcpServersApi.MCPServer, redact: boolean): McpServerAttributes => ({
   mcpServerId: server.id,
   projectId: server.project_id,
   name: server.name,
@@ -148,13 +148,13 @@ const toAttributes = (server: braintrust.MCPServer, redact: boolean): McpServerA
 });
 
 const getById = (mcpServerId: string) =>
-  braintrust.getMcpServer({ mcp_server_id: mcpServerId }).pipe(
+  mcpServersApi.getMcpServerByMcpServerId({ mcp_server_id: mcpServerId }).pipe(
     Effect.map(unlessDeleted),
-    Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
+    Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 const findByName = (projectId: string, name: string) =>
-  braintrust.listMcpServers.items({ project_id: projectId, mcp_server_name: name }).pipe(
+  mcpServersApi.getMcpServer.items({ project_id: projectId, mcp_server_name: name }).pipe(
     Stream.filter(
       (server) => server.project_id === projectId && server.name === name && !server.deleted_at,
     ),
@@ -226,7 +226,7 @@ export const McpServerProvider = () =>
           // unchanged, so a concurrent create converges on one server.
           if (!server) {
             yield* session.note(`Creating MCP server ${name}...`);
-            server = yield* braintrust.createMcpServer({
+            server = yield* mcpServersApi.createMcpServer({
               project_id: news.projectId,
               name,
               url,
@@ -236,7 +236,7 @@ export const McpServerProvider = () =>
 
           // Sync — PATCH only the fields that differ. PATCH ignores `null`,
           // so an empty string clears the description.
-          const update: Omit<braintrust.UpdateMcpServerRequest, "mcp_server_id"> = {};
+          const update: Omit<mcpServersApi.UpdateMcpServerRequest, "mcp_server_id"> = {};
           if (server.name !== name) update.name = name;
           if (server.url !== url) update.url = url;
           if ((server.description || undefined) !== (news.description || undefined)) {
@@ -244,22 +244,22 @@ export const McpServerProvider = () =>
           }
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating MCP server ${name}...`);
-            server = yield* braintrust.updateMcpServer({ mcp_server_id: server.id, ...update });
+            server = yield* mcpServersApi.updateMcpServer({ mcp_server_id: server.id, ...update });
           }
 
           return toAttributes(server, Redacted.isRedacted(news.url));
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
+          yield* mcpServersApi
             .deleteMcpServer({ mcp_server_id: output.mcpServerId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("MCP server", output.mcpServerId, getById(output.mcpServerId)),
               ),
             );
         }),
         list: Effect.fn(function* () {
-          const servers = yield* Stream.runCollect(braintrust.listMcpServers.items({}));
+          const servers = yield* Stream.runCollect(mcpServersApi.getMcpServer.items({}));
           return (
             servers
               .filter((server) => !server.deleted_at && isGeneratedName(server.name))

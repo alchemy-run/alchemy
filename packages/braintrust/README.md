@@ -34,7 +34,7 @@ export default Alchemy.Stack(
 );
 ```
 
-Set `BRAINTRUST_API_KEY` (and `BRAINTRUST_API_URL`, an origin with no path, for a self-hosted data plane), or store a key in a profile with `alchemy profile edit --add Braintrust`.
+Set `BRAINTRUST_API_KEY` (and `BRAINTRUST_API_URL`, an `https://` origin with no path, for EU Cloud or a self-hosted data plane), or store a key in a profile with `alchemy profile edit --add Braintrust`.
 
 ## Resources
 

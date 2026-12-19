@@ -68,7 +68,7 @@ export const strays = <A extends { readonly id: string; readonly created?: strin
 
 /**
  * `undefined` for an object Braintrust has soft-deleted. Reads by id of a
- * deleted object fail with `NotFoundOrForbidden`, which callers catch; this
+ * deleted object fail with `ResourceInaccessible`, which callers catch; this
  * covers a list or read that still returns it with `deleted_at` set.
  */
 export const unlessDeleted = <A extends { readonly deleted_at?: string | null }>(
@@ -86,7 +86,7 @@ export class BraintrustObjectNotDeleted extends Data.TaggedError("BraintrustObje
 }
 
 /**
- * The handler for a delete's `NotFoundOrForbidden`. Braintrust refuses a
+ * The handler for a delete's `ResourceInaccessible`. Braintrust refuses a
  * delete with the same error it gives for an object that is gone, so only a
  * fresh `observe` tells them apart: absent or soft-deleted is gone, anything
  * else fails instead of dropping the object from state while it lives on.

@@ -1,4 +1,4 @@
-import type * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import type * as datasetsApi from "@distilled.cloud/braintrust/datasets";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
@@ -6,7 +6,7 @@ import type { Dataset } from "./Dataset.ts";
 
 /** Braintrust's `createDatasetFeedback` request, without `dataset_id`. */
 export interface DatasetFeedbackRequest extends Omit<
-  braintrust.CreateDatasetFeedbackRequest,
+  datasetsApi.CreateDatasetFeedbackRequest,
   "dataset_id"
 > {}
 
@@ -14,8 +14,8 @@ export interface DatasetFeedbackRequest extends Omit<
 export type DatasetFeedbackClient = (
   request: DatasetFeedbackRequest,
 ) => Effect.Effect<
-  braintrust.FeedbackResponseSchema,
-  braintrust.CreateDatasetFeedbackError,
+  datasetsApi.FeedbackResponseSchema,
+  datasetsApi.CreateDatasetFeedbackError,
   RuntimeContext
 >;
 

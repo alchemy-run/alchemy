@@ -10,14 +10,14 @@ import {
 export {
   Credentials,
   CredentialsFromEnv,
-  DEFAULT_API_URL,
+  DEFAULT_API_BASE_URL,
   fromApiKey,
 } from "@distilled.cloud/braintrust/Credentials";
 
 /**
  * Build a `Credentials` layer that resolves Braintrust credentials through
  * the Alchemy AuthProvider: `BRAINTRUST_API_KEY` (and `BRAINTRUST_API_URL`,
- * an origin such as `https://api.example.com`) when set, otherwise the
+ * an `https://` origin such as `https://api-eu.braintrust.dev`) when set, otherwise the
  * selected profile. Resolution is deferred until the first API call, so
  * building the provider layers never needs a profile.
  */
@@ -26,7 +26,7 @@ export const fromAuthProvider = () =>
     Credentials,
     lazyCredentials<BraintrustResolvedCredentials>()(
       BRAINTRUST_AUTH_PROVIDER_NAME,
-      (creds): Config => ({ apiKey: creds.apiKey, apiUrl: creds.apiUrl }),
+      (creds): Config => ({ apiKey: creds.apiKey, apiBaseUrl: creds.apiBaseUrl }),
     ).pipe(
       Effect.map((resolve) =>
         resolve.pipe(

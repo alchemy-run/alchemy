@@ -1,12 +1,12 @@
-import type * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import type * as experimentsApi from "@distilled.cloud/braintrust/experiments";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { Experiment } from "./Experiment.ts";
 
-/** Braintrust's `summarizeExperiment` request, without `experiment_id`. */
+/** Braintrust's `getExperimentSummarize` request, without `experiment_id`. */
 export interface SummarizeExperimentRequest extends Omit<
-  braintrust.SummarizeExperimentRequest,
+  experimentsApi.GetExperimentSummarizeRequest,
   "experiment_id"
 > {}
 
@@ -14,8 +14,8 @@ export interface SummarizeExperimentRequest extends Omit<
 export type SummarizeExperimentClient = (
   request?: SummarizeExperimentRequest,
 ) => Effect.Effect<
-  braintrust.SummarizeExperimentResponse,
-  braintrust.SummarizeExperimentError,
+  experimentsApi.SummarizeExperimentResponse,
+  experimentsApi.GetExperimentSummarizeError,
   RuntimeContext
 >;
 

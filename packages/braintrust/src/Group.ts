@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as groupsApi from "@distilled.cloud/braintrust/groups";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -126,7 +126,7 @@ export interface GroupLookup {
  */
 export const Group = Resource<Group>("Braintrust.Group");
 
-const toAttributes = (group: braintrust.Group): GroupAttributes => ({
+const toAttributes = (group: groupsApi.Group): GroupAttributes => ({
   groupId: group.id,
   name: group.name,
   orgId: group.org_id,
@@ -137,13 +137,13 @@ const toAttributes = (group: braintrust.Group): GroupAttributes => ({
 });
 
 const getById = (groupId: string) =>
-  braintrust.getGroup({ group_id: groupId }).pipe(
+  groupsApi.getGroupByGroupId({ group_id: groupId }).pipe(
     Effect.map(unlessDeleted),
-    Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
+    Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 const findByName = (name: string) =>
-  braintrust.listGroups.items({ group_name: name }).pipe(
+  groupsApi.getGroup.items({ group_name: name }).pipe(
     Stream.filter((group) => group.name === name && !group.deleted_at),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -189,7 +189,7 @@ export const GroupProvider = () =>
           // unchanged, so a concurrent create converges on one group.
           if (!group) {
             yield* session.note(`Creating group ${name}...`);
-            group = yield* braintrust.createGroup({
+            group = yield* groupsApi.createGroup({
               name,
               description: news.description,
               member_users: news.memberUserIds,
@@ -201,7 +201,7 @@ export const GroupProvider = () =>
           // remove members against the observed sets. `null` leaves a
           // description as it is; `""` clears it. Members are untouched until
           // the props first set them, so members added in the UI survive.
-          const update: Omit<braintrust.UpdateGroupRequest, "group_id"> = {};
+          const update: Omit<groupsApi.UpdateGroupRequest, "group_id"> = {};
           if (group.name !== name) update.name = name;
           if ((group.description || undefined) !== (news.description || undefined)) {
             update.description = news.description ?? "";
@@ -218,22 +218,22 @@ export const GroupProvider = () =>
           }
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating group ${name}...`);
-            group = yield* braintrust.updateGroup({ group_id: group.id, ...update });
+            group = yield* groupsApi.updateGroup({ group_id: group.id, ...update });
           }
 
           return toAttributes(group);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
+          yield* groupsApi
             .deleteGroup({ group_id: output.groupId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("group", output.groupId, getById(output.groupId)),
               ),
             );
         }),
         list: Effect.fn(function* () {
-          const groups = yield* Stream.runCollect(braintrust.listGroups.items({}));
+          const groups = yield* Stream.runCollect(groupsApi.getGroup.items({}));
           return groups
             .filter((group) => !group.deleted_at && isGeneratedName(group.name))
             .map(toAttributes);

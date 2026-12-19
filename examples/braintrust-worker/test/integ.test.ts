@@ -2,7 +2,9 @@ import { expect } from "bun:test";
 import * as Braintrust from "@alchemy.run/braintrust";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as datasetsApi from "@distilled.cloud/braintrust/datasets";
+import * as logsApi from "@distilled.cloud/braintrust/logs";
+import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -33,9 +35,9 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
     const { projectId } = yield* stack;
     yield* destroy(Stack);
     // Deleting the project deletes its dataset, function and logs with it.
-    const project = yield* braintrust.getProject({ project_id: projectId }).pipe(
+    const project = yield* projectsApi.getProjectByProjectId({ project_id: projectId }).pipe(
       Effect.map((project) => project.deleted_at ?? "found"),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed("gone")),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed("gone")),
       Effect.provide(BraintrustHttp),
     );
     expect(project).not.toBe("found");
@@ -101,16 +103,16 @@ test(
 
     // Both writes are real Braintrust rows, read back with the deployer's key.
     const log = yield* readBack(
-      braintrust
-        .fetchProjectLogEvents({ project_id: projectId })
-        .pipe(Effect.provide(BraintrustHttp)),
+      logsApi.createProjectLogFetch({ project_id: projectId }).pipe(Effect.provide(BraintrustHttp)),
       billing.logId,
     );
     expect(log.input).toBe("I was charged twice on my last invoice");
     expect(log.output).toBe("billing");
 
     const record = yield* readBack(
-      braintrust.fetchDatasetEvents({ dataset_id: datasetId }).pipe(Effect.provide(BraintrustHttp)),
+      datasetsApi
+        .createDatasetFetch({ dataset_id: datasetId })
+        .pipe(Effect.provide(BraintrustHttp)),
       general.recordId,
     );
     expect(record.input).toBe("How do I reset my password?");

@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as projectTagsApi from "@distilled.cloud/braintrust/project_tags";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -104,7 +104,7 @@ export interface ProjectTagLookup {
  */
 export const ProjectTag = Resource<ProjectTag>("Braintrust.ProjectTag");
 
-const toAttributes = (tag: braintrust.ProjectTag): ProjectTagAttributes => ({
+const toAttributes = (tag: projectTagsApi.ProjectTag): ProjectTagAttributes => ({
   projectTagId: tag.id,
   projectId: tag.project_id,
   name: tag.name,
@@ -115,12 +115,12 @@ const toAttributes = (tag: braintrust.ProjectTag): ProjectTagAttributes => ({
 });
 
 const getById = (projectTagId: string) =>
-  braintrust
-    .getProjectTag({ project_tag_id: projectTagId })
-    .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined));
+  projectTagsApi
+    .getProjectTagByProjectTagId({ project_tag_id: projectTagId })
+    .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const findByName = (projectId: string, name: string) =>
-  braintrust.listProjectTags.items({ project_id: projectId, project_tag_name: name }).pipe(
+  projectTagsApi.getProjectTag.items({ project_id: projectId, project_tag_name: name }).pipe(
     Stream.filter((tag) => tag.project_id === projectId && tag.name === name),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -177,7 +177,7 @@ export const ProjectTagProvider = () =>
           // unchanged, so a concurrent create converges on one tag.
           if (!tag) {
             yield* session.note(`Creating project tag ${name}...`);
-            tag = yield* braintrust.createProjectTag({
+            tag = yield* projectTagsApi.createProjectTag({
               project_id: news.projectId,
               name,
               description: news.description,
@@ -187,7 +187,7 @@ export const ProjectTagProvider = () =>
 
           // Sync — PATCH only the fields that differ from what is deployed.
           // The API ignores `null`; an empty string clears a field.
-          const update: Omit<braintrust.UpdateProjectTagRequest, "project_tag_id"> = {};
+          const update: Omit<projectTagsApi.UpdateProjectTagRequest, "project_tag_id"> = {};
           if (tag.name !== name) update.name = name;
           if ((tag.description || undefined) !== (news.description || undefined)) {
             update.description = news.description ?? "";
@@ -197,22 +197,22 @@ export const ProjectTagProvider = () =>
           }
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating project tag ${name}...`);
-            tag = yield* braintrust.updateProjectTag({ project_tag_id: tag.id, ...update });
+            tag = yield* projectTagsApi.updateProjectTag({ project_tag_id: tag.id, ...update });
           }
 
           return toAttributes(tag);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
+          yield* projectTagsApi
             .deleteProjectTag({ project_tag_id: output.projectTagId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("project tag", output.projectTagId, getById(output.projectTagId)),
               ),
             );
         }),
         list: Effect.fn(function* () {
-          const tags = yield* Stream.runCollect(braintrust.listProjectTags.items({}));
+          const tags = yield* Stream.runCollect(projectTagsApi.getProjectTag.items({}));
           return tags.filter((tag) => isGeneratedName(tag.name)).map(toAttributes);
         }),
       };

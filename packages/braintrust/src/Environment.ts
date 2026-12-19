@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as environmentsApi from "@distilled.cloud/braintrust/environments";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -97,7 +97,7 @@ export interface EnvironmentLookup {
  */
 export const Environment = Resource<Environment>("Braintrust.Environment");
 
-const toAttributes = (environment: braintrust.Environment): EnvironmentAttributes => ({
+const toAttributes = (environment: environmentsApi.Environment): EnvironmentAttributes => ({
   environmentId: environment.id,
   orgId: environment.org_id,
   slug: environment.slug,
@@ -107,13 +107,13 @@ const toAttributes = (environment: braintrust.Environment): EnvironmentAttribute
 });
 
 const getById = (environmentId: string) =>
-  braintrust.getEnvironment({ environment_id: environmentId }).pipe(
+  environmentsApi.getEnvironment({ environment_id: environmentId }).pipe(
     Effect.map(unlessDeleted),
-    Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
+    Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 // The list has no slug filter and no pagination: it returns every environment.
-const listLive = braintrust
+const listLive = environmentsApi
   .listEnvironments({})
   .pipe(Effect.map(({ objects }) => objects.filter((environment) => !environment.deleted_at)));
 
@@ -159,7 +159,7 @@ export const EnvironmentProvider = () =>
           // lag it by a few seconds, so observe it again.
           if (!environment) {
             yield* session.note(`Creating environment ${slug}...`);
-            environment = yield* braintrust
+            environment = yield* environmentsApi
               .createEnvironment({ slug, name, description: news.description })
               .pipe(
                 Effect.catchTag("EnvironmentSlugAlreadyExists", (error) =>
@@ -176,7 +176,7 @@ export const EnvironmentProvider = () =>
           }
 
           // Sync — PATCH only the fields that differ; `null` clears the description.
-          const update: Omit<braintrust.UpdateEnvironmentRequest, "environment_id"> = {};
+          const update: Omit<environmentsApi.UpdateEnvironmentRequest, "environment_id"> = {};
           if (environment.slug !== slug) update.slug = slug;
           if (environment.name !== name) update.name = name;
           if ((environment.description ?? undefined) !== news.description) {
@@ -184,7 +184,7 @@ export const EnvironmentProvider = () =>
           }
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating environment ${slug}...`);
-            environment = yield* braintrust.updateEnvironment({
+            environment = yield* environmentsApi.updateEnvironment({
               environment_id: environment.id,
               ...update,
             });
@@ -193,10 +193,10 @@ export const EnvironmentProvider = () =>
           return toAttributes(environment);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
+          yield* environmentsApi
             .deleteEnvironment({ environment_id: output.environmentId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("environment", output.environmentId, getById(output.environmentId)),
               ),
             );

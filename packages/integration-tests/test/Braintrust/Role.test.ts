@@ -1,7 +1,7 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as rolesApi from "@distilled.cloud/braintrust/roles";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -15,26 +15,26 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:role", "live"];
 
-const getRole = (roleId: string) => braintrust.getRole({ role_id: roleId });
+const getRole = (roleId: string) => rolesApi.getRoleByRoleId({ role_id: roleId });
 
 const expectRoleGone = (roleId: string) =>
   Effect.gen(function* () {
     const exists = yield* getRole(roleId).pipe(
       Effect.map(() => true),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(false)),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed(false)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
   });
 
-const permissionsOf = (role: braintrust.Role) =>
+const permissionsOf = (role: rolesApi.Role) =>
   (role.member_permissions ?? [])
     .map((p) => `${p.permission}:${p.restrict_object_type ?? ""}`)
     .sort();
 
 /** Id of a system role, read straight from Braintrust. */
 const systemRoleId = (name: string) =>
-  braintrust.listRoles.items({ role_name: name }).pipe(
+  rolesApi.getRole.items({ role_name: name }).pipe(
     Stream.filter((role) => role.name === name && !role.org_id),
     Stream.runHead,
     Effect.map((role) => Option.getOrUndefined(role)?.id),
@@ -147,7 +147,7 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
       const name = testName("alchemy-test-bt-foreign-role");
-      const foreign = yield* braintrust.createRole({ name });
+      const foreign = yield* rolesApi.createRole({ name });
 
       const app = (allow: boolean) =>
         Braintrust.Role("Role", { name, description: "adopted" }).pipe(adopt(allow));

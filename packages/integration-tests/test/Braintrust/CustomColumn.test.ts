@@ -1,7 +1,7 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as customColumnsApi from "@distilled.cloud/braintrust/custom_columns";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -17,8 +17,8 @@ const tags = ["provider:braintrust", "provider:braintrust:custom-column", "live"
 // list refuses a deleted project, so each case checks deletion with the
 // project still deployed.
 const findColumn = (column: Braintrust.CustomColumnAttributes) =>
-  braintrust
-    .listColumns({
+  customColumnsApi
+    .getCustomColumn({
       object_type: column.objectType,
       object_id: column.objectId,
       subtype: column.subtype,
@@ -165,7 +165,7 @@ test.provider(
       const name = testName("alchemy-test-bt-foreign-column");
 
       const project = yield* stack.deploy(Braintrust.Project("Project", {}));
-      const foreign = yield* braintrust.createColumn({
+      const foreign = yield* customColumnsApi.postCustomColumn({
         object_type: "project",
         object_id: project.projectId,
         subtype: "project_log",

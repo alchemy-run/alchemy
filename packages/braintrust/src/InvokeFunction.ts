@@ -1,4 +1,4 @@
-import type * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import type * as functionsApi from "@distilled.cloud/braintrust/functions";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
@@ -7,11 +7,11 @@ import type { Function } from "./Function.ts";
 import type { Prompt } from "./Prompt.ts";
 
 /**
- * Braintrust's `invokeFunction` request, without `function_id`, and without
+ * Braintrust's `createFunctionInvoke` request, without `function_id`, and without
  * `stream`: call `.stream` to stream.
  */
 export interface InvokeFunctionRequest extends Omit<
-  braintrust.InvokeFunctionRequest,
+  functionsApi.CreateFunctionInvokeRequest,
   "function_id" | "stream"
 > {}
 
@@ -23,16 +23,16 @@ export interface InvokeFunctionClient {
   (
     request?: InvokeFunctionRequest,
   ): Effect.Effect<
-    braintrust.InvokeFunctionResponse,
-    braintrust.InvokeFunctionError,
+    functionsApi.CreateFunctionInvokeResponse,
+    functionsApi.CreateFunctionInvokeError,
     RuntimeContext
   >;
   /** Each event as `{ event, data }`. An `error` event fails the stream. */
   readonly stream: (
     request?: InvokeFunctionRequest,
   ) => Stream.Stream<
-    braintrust.InvokeFunctionStreamEvent,
-    braintrust.InvokeFunctionError,
+    functionsApi.CreateFunctionInvokeStreamEvent,
+    functionsApi.CreateFunctionInvokeError,
     RuntimeContext
   >;
 }

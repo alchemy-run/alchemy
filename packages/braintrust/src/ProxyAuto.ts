@@ -1,4 +1,4 @@
-import type * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import type * as proxyApi from "@distilled.cloud/braintrust/proxy";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
@@ -15,7 +15,7 @@ export interface ProxyAutoRequest {
 /** Call any model through Braintrust's AI proxy, which sends the body as a chat completion or a completion depending on the model. Returns the provider's response body. */
 export type ProxyAutoClient = (
   request: ProxyAutoRequest,
-) => Effect.Effect<unknown, braintrust.CreateProxyAutoError, RuntimeContext>;
+) => Effect.Effect<unknown, proxyApi.ProxyAutoError, RuntimeContext>;
 
 /**
  * Call any model through Braintrust's AI proxy, which sends the body as a

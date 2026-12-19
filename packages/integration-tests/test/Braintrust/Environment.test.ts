@@ -1,7 +1,7 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as environmentsApi from "@distilled.cloud/braintrust/environments";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -14,13 +14,13 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 const tags = ["provider:braintrust", "provider:braintrust:environment", "live"];
 
 const getEnvironment = (environmentId: string) =>
-  braintrust.getEnvironment({ environment_id: environmentId });
+  environmentsApi.getEnvironment({ environment_id: environmentId });
 
 const expectEnvironmentGone = (environmentId: string) =>
   Effect.gen(function* () {
     const exists = yield* getEnvironment(environmentId).pipe(
       Effect.map((environment) => !environment.deleted_at),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(false)),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed(false)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
@@ -100,7 +100,7 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
       const slug = testName("alchemy-test-bt-foreign-env");
-      const foreign = yield* braintrust.createEnvironment({ name: "Foreign", slug });
+      const foreign = yield* environmentsApi.createEnvironment({ name: "Foreign", slug });
 
       const app = (allow: boolean) =>
         Braintrust.Environment("Foreign", { slug, description: "adopted" }).pipe(adopt(allow));

@@ -1,4 +1,5 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as aclsApi from "@distilled.cloud/braintrust/acls";
+import * as groupsApi from "@distilled.cloud/braintrust/groups";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -15,7 +16,7 @@ export interface AclProps {
    * `experiment`, `dataset`, `prompt`, `group`, `role`, `project_group`,
    * `project_group_projects`, and so on. Changing it replaces the ACL.
    */
-  objectType: braintrust.AclObjectType;
+  objectType: aclsApi.AclObjectType;
   /**
    * Id of the object the grant applies to, e.g. `project.projectId`. For
    * `organization`, the organization id (`project.orgId`). Changing it replaces the ACL.
@@ -32,7 +33,7 @@ export interface AclProps {
    */
   groupId?: string;
   /** Permission granted. Set this or `roleId`. Changing it replaces the ACL. */
-  permission?: braintrust.Permission;
+  permission?: aclsApi.Permission;
   /**
    * Id of the role granted, e.g. `role.roleId`. Set this or `permission`.
    * Changing it replaces the ACL.
@@ -43,14 +44,14 @@ export interface AclProps {
    * e.g. `dataset` to grant on a project's datasets only. Can't be used with
    * `roleId`. Changing it replaces the ACL.
    */
-  restrictObjectType?: braintrust.AclObjectType;
+  restrictObjectType?: aclsApi.AclObjectType;
 }
 
 export interface AclAttributes {
   /** Unique identifier of the ACL. */
   aclId: string;
   /** Type of the object the grant applies to. */
-  objectType: braintrust.AclObjectType;
+  objectType: aclsApi.AclObjectType;
   /** Id of the object the grant applies to. */
   objectId: string;
   /** Id of the user or service account granted access. */
@@ -58,11 +59,11 @@ export interface AclAttributes {
   /** Id of the group granted access. */
   groupId: string | undefined;
   /** Permission granted. */
-  permission: braintrust.Permission | undefined;
+  permission: aclsApi.Permission | undefined;
   /** Id of the role granted. */
   roleId: string | undefined;
   /** Object type the permission is limited to. */
-  restrictObjectType: braintrust.AclObjectType | undefined;
+  restrictObjectType: aclsApi.AclObjectType | undefined;
   /** Id of the organization the object belongs to. */
   orgId: string;
   /** When the ACL was created (ISO 8601). */
@@ -142,7 +143,7 @@ export type AclLookup = AclProps;
  */
 export const Acl = Resource<Acl>("Braintrust.Acl");
 
-const toAttributes = (acl: braintrust.Acl): AclAttributes => ({
+const toAttributes = (acl: aclsApi.Acl): AclAttributes => ({
   aclId: acl.id,
   objectType: acl.object_type,
   objectId: acl.object_id,
@@ -156,11 +157,11 @@ const toAttributes = (acl: braintrust.Acl): AclAttributes => ({
 });
 
 const getById = (aclId: string) =>
-  braintrust
-    .getAcl({ acl_id: aclId })
-    .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined));
+  aclsApi
+    .getAclByAclId({ acl_id: aclId })
+    .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
-const matches = (acl: braintrust.Acl, props: AclProps) =>
+const matches = (acl: aclsApi.Acl, props: AclProps) =>
   acl.object_type === props.objectType &&
   acl.object_id === props.objectId &&
   (acl.user_id ?? undefined) === props.userId &&
@@ -170,7 +171,7 @@ const matches = (acl: braintrust.Acl, props: AclProps) =>
   (acl.restrict_object_type ?? undefined) === props.restrictObjectType;
 
 const findByContent = (props: AclProps) =>
-  braintrust.listAcls
+  aclsApi.getAcl
     .items({
       object_type: props.objectType,
       object_id: props.objectId,
@@ -228,7 +229,7 @@ export const AclProvider = () =>
           // create converges on one grant. There is nothing to sync.
           if (!acl) {
             yield* session.note(`Granting ${news.objectType} ${news.objectId}...`);
-            acl = yield* braintrust.createAcl({
+            acl = yield* aclsApi.createAcl({
               object_type: news.objectType,
               object_id: news.objectId,
               user_id: news.userId,
@@ -244,10 +245,10 @@ export const AclProvider = () =>
         delete: Effect.fn(function* ({ output }) {
           // Gone also when the object or principal was deleted first: the
           // grant then can no longer be read or revoked.
-          yield* braintrust
-            .deleteAcl({ acl_id: output.aclId })
+          yield* aclsApi
+            .deleteAclByAclId({ acl_id: output.aclId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("acl", output.aclId, getById(output.aclId)),
               ),
             );
@@ -255,10 +256,10 @@ export const AclProvider = () =>
         list: Effect.fn(function* () {
           // ACLs have no name. Report the grants to groups Alchemy named, so
           // `alchemy unsafe nuke` never revokes access people set up.
-          const groups = yield* Stream.runCollect(braintrust.listGroups.items({}));
+          const groups = yield* Stream.runCollect(groupsApi.getGroup.items({}));
           const owned = groups.filter((group) => !group.deleted_at && isGeneratedName(group.name));
           const acls = yield* Effect.forEach(owned, (group) =>
-            Stream.runCollect(braintrust.listOrgAcls.items({ group_id: group.id })),
+            Stream.runCollect(aclsApi.aclListOrg.items({ group_id: group.id })),
           );
           return acls.flat().map(toAttributes);
         }),

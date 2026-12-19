@@ -1,7 +1,9 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as experimentsApi from "@distilled.cloud/braintrust/experiments";
+import * as projectGroupsApi from "@distilled.cloud/braintrust/project_groups";
+import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
@@ -14,13 +16,14 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:project", "live"];
 
-const getProject = (projectId: string) => braintrust.getProject({ project_id: projectId });
+const getProject = (projectId: string) =>
+  projectsApi.getProjectByProjectId({ project_id: projectId });
 
 const expectProjectGone = (projectId: string) =>
   Effect.gen(function* () {
     const exists = yield* getProject(projectId).pipe(
       Effect.map(() => true),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(false)),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed(false)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
@@ -83,7 +86,7 @@ test.provider(
 
       const project = yield* stack.deploy(Braintrust.Project("Project", {}));
       // Deleted with the project on destroy.
-      const baseline = yield* braintrust.createExperiment({
+      const baseline = yield* experimentsApi.createExperiment({
         project_id: project.projectId,
         name: testName("alchemy-test-bt-settings-baseline"),
       });
@@ -175,8 +178,8 @@ test.provider(
       expect((yield* detect()).resources.Project?.action).toBe("unchanged");
 
       // Out of band, as someone would in the Braintrust UI.
-      yield* braintrust.updateProject({ project_id: project.projectId, settings: {} });
-      yield* braintrust.updateProjectGroup({
+      yield* projectsApi.updateProject({ project_id: project.projectId, settings: {} });
+      yield* projectGroupsApi.updateProjectGroup({
         project_group_id: groupId,
         remove_member_projects: [project.projectId],
       });
@@ -190,7 +193,8 @@ test.provider(
         expect(observed.settings?.blind_reviews).toBe(true);
       });
       expect(
-        (yield* braintrust.getProjectGroup({ project_group_id: groupId })).member_projects,
+        (yield* projectGroupsApi.getProjectGroupByProjectGroupId({ project_group_id: groupId }))
+          .member_projects,
       ).toEqual([project.projectId]);
 
       yield* stack.destroy();
@@ -232,7 +236,7 @@ test.provider(
       const name = testName("alchemy-test-bt-foreign-project");
       // POST returns the existing project of that name, so a leftover from
       // an interrupted run is reused rather than duplicated.
-      const foreign = yield* braintrust.createProject({ name });
+      const foreign = yield* projectsApi.createProject({ name });
 
       const app = (allow: boolean) =>
         Braintrust.Project("Foreign", { name, description: "adopted" }).pipe(adopt(allow));

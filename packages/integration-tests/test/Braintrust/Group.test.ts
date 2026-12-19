@@ -1,7 +1,7 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as groupsApi from "@distilled.cloud/braintrust/groups";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -13,13 +13,13 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:group", "live"];
 
-const getGroup = (groupId: string) => braintrust.getGroup({ group_id: groupId });
+const getGroup = (groupId: string) => groupsApi.getGroupByGroupId({ group_id: groupId });
 
 const expectGroupGone = (groupId: string) =>
   Effect.gen(function* () {
     const exists = yield* getGroup(groupId).pipe(
       Effect.map(() => true),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(false)),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed(false)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
@@ -125,7 +125,7 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
       const name = testName("alchemy-test-bt-foreign-group");
-      const foreign = yield* braintrust.createGroup({ name });
+      const foreign = yield* groupsApi.createGroup({ name });
 
       const app = (allow: boolean) =>
         Braintrust.Group("Group", { name, description: "adopted" }).pipe(adopt(allow));
@@ -164,7 +164,7 @@ test.provider(
         });
 
       const { group, userId, innerId } = yield* stack.deploy(app("first"));
-      yield* braintrust.updateGroup({
+      yield* groupsApi.updateGroup({
         group_id: group.groupId,
         add_member_users: [userId],
         add_member_groups: [innerId],

@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as customColumnsApi from "@distilled.cloud/braintrust/custom_columns";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -13,7 +13,7 @@ export interface CustomColumnProps {
    * logs, experiment spans and the experiments list, `"dataset"` for
    * dataset rows. Changing it replaces the column.
    */
-  objectType: braintrust.AclObjectType;
+  objectType: customColumnsApi.AclObjectType;
   /**
    * Id of the object the column is scoped to, e.g. `project.projectId` or
    * `dataset.datasetId`. Changing it replaces the column.
@@ -24,7 +24,7 @@ export interface CustomColumnProps {
    * `"experiment"`; `""` for the object's own table, such as a dataset's
    * rows. Changing it replaces the column.
    */
-  subtype: braintrust.CustomColumnSubtype;
+  subtype: customColumnsApi.CustomColumnSubtype;
   /**
    * The table variant, for objects with more than one table of the same
    * rows. Set `"experiment_list"` with subtype `"experiment"` to target the
@@ -32,7 +32,7 @@ export interface CustomColumnProps {
    * the column.
    * @default subtype, or objectType when subtype is ""
    */
-  variant?: braintrust.CustomColumnVariant;
+  variant?: customColumnsApi.CustomColumnVariant;
   /**
    * Column name, unique within its table. If omitted, a unique name is
    * generated from the stack, stage and logical ID. Renaming updates the
@@ -47,13 +47,13 @@ export interface CustomColumnAttributes {
   /** Unique identifier of the custom column. */
   customColumnId: string;
   /** Type of the object the column is scoped to. */
-  objectType: braintrust.AclObjectType;
+  objectType: customColumnsApi.AclObjectType;
   /** Id of the object the column is scoped to. */
   objectId: string;
   /** The child table the column applies to. */
-  subtype: braintrust.CustomColumnSubtype;
+  subtype: customColumnsApi.CustomColumnSubtype;
   /** The table variant the column applies to. */
-  variant: braintrust.CustomColumnVariant;
+  variant: customColumnsApi.CustomColumnVariant;
   /** Column name. */
   name: string;
   /** Expression that computes the column's value. */
@@ -77,16 +77,16 @@ export type CustomColumn = Resource<
  */
 export interface CustomColumnLookup {
   /** Type of the object the column is scoped to. */
-  objectType: braintrust.AclObjectType;
+  objectType: customColumnsApi.AclObjectType;
   /** Id of the object the column is scoped to. */
   objectId: string;
   /** The child table the column applies to. */
-  subtype: braintrust.CustomColumnSubtype;
+  subtype: customColumnsApi.CustomColumnSubtype;
   /**
    * The table variant the column applies to.
    * @default subtype, or objectType when subtype is ""
    */
-  variant?: braintrust.CustomColumnVariant;
+  variant?: customColumnsApi.CustomColumnVariant;
   /** Column name. */
   name: string;
 }
@@ -164,7 +164,7 @@ export interface CustomColumnLookup {
  */
 export const CustomColumn = Resource<CustomColumn>("Braintrust.CustomColumn");
 
-const toAttributes = (column: braintrust.CustomColumn): CustomColumnAttributes => ({
+const toAttributes = (column: customColumnsApi.CustomColumn): CustomColumnAttributes => ({
   customColumnId: column.id,
   objectType: column.object_type,
   objectId: column.object_id,
@@ -176,17 +176,17 @@ const toAttributes = (column: braintrust.CustomColumn): CustomColumnAttributes =
 });
 
 interface Table {
-  objectType: braintrust.AclObjectType;
+  objectType: customColumnsApi.AclObjectType;
   objectId: string;
-  subtype: braintrust.CustomColumnSubtype;
-  variant?: braintrust.CustomColumnVariant;
+  subtype: customColumnsApi.CustomColumnSubtype;
+  variant?: customColumnsApi.CustomColumnVariant;
 }
 
 // There is no get by id: columns are read from their table's list, which
 // returns every column in one response.
 const listTable = (table: Table) =>
-  braintrust
-    .listColumns({
+  customColumnsApi
+    .getCustomColumn({
       object_type: table.objectType,
       object_id: table.objectId,
       subtype: table.subtype,
@@ -198,13 +198,13 @@ const listTable = (table: Table) =>
 const findById = (table: Table, customColumnId: string) =>
   listTable(table).pipe(
     Effect.map((columns) => columns.find((column) => column.id === customColumnId)),
-    Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
+    Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 const findByName = (table: Table, name: string) =>
   listTable(table).pipe(
     Effect.map((columns) => columns.find((column) => column.name === name)),
-    Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
+    Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 export const CustomColumnProvider = () =>
@@ -274,7 +274,7 @@ export const CustomColumnProvider = () =>
           // table unchanged, so a concurrent create converges on one column.
           if (!column) {
             yield* session.note(`Creating custom column ${name}...`);
-            column = yield* braintrust.createColumn({
+            column = yield* customColumnsApi.postCustomColumn({
               object_type: news.objectType,
               object_id: news.objectId,
               subtype: news.subtype,
@@ -285,21 +285,24 @@ export const CustomColumnProvider = () =>
           }
 
           // Sync — PATCH only the fields that differ from what is deployed.
-          const update: Omit<braintrust.UpdateColumnRequest, "column_id"> = {};
+          const update: Omit<customColumnsApi.PatchCustomColumnIdRequest, "column_id"> = {};
           if (column.name !== name) update.name = name;
           if (column.expr !== news.expr) update.expr = news.expr;
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating custom column ${name}...`);
-            column = yield* braintrust.updateColumn({ column_id: column.id, ...update });
+            column = yield* customColumnsApi.patchCustomColumnId({
+              column_id: column.id,
+              ...update,
+            });
           }
 
           return toAttributes(column);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
-            .deleteColumn({ column_id: output.customColumnId })
+          yield* customColumnsApi
+            .deleteCustomColumnId({ column_id: output.customColumnId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted(
                   "custom column",
                   output.customColumnId,

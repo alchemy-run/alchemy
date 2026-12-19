@@ -1,12 +1,12 @@
-import type * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import type * as datasetsApi from "@distilled.cloud/braintrust/datasets";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { Dataset } from "./Dataset.ts";
 
-/** Braintrust's `restoreDataset` request, without `dataset_id`. */
+/** Braintrust's `createDatasetRestore` request, without `dataset_id`. */
 export interface RestoreDatasetRequest extends Omit<
-  braintrust.RestoreDatasetRequest,
+  datasetsApi.CreateDatasetRestoreRequest,
   "dataset_id"
 > {}
 
@@ -14,8 +14,8 @@ export interface RestoreDatasetRequest extends Omit<
 export type RestoreDatasetClient = (
   request: RestoreDatasetRequest,
 ) => Effect.Effect<
-  braintrust.DatasetRestoreResponse,
-  braintrust.RestoreDatasetError,
+  datasetsApi.DatasetRestoreResponse,
+  datasetsApi.CreateDatasetRestoreError,
   RuntimeContext
 >;
 

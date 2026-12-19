@@ -1,7 +1,7 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as ingestKeysApi from "@distilled.cloud/braintrust/ingest_keys";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import type { InputProps } from "alchemy/Input";
 import * as Effect from "effect/Effect";
@@ -18,12 +18,12 @@ const tags = ["provider:braintrust", "provider:braintrust:ingest-key", "live"];
 
 // There is no get by id; a key exists while its project lists it.
 const listedIds = (projectId: string) =>
-  Stream.runCollect(braintrust.listIngestKeys.items({ project_id: projectId })).pipe(
+  Stream.runCollect(ingestKeysApi.listIngestKeys.items({ project_id: projectId })).pipe(
     Effect.map((keys) => keys.map((key) => key.id)),
   );
 
 const listedKey = (projectId: string, ingestKeyId: string) =>
-  Stream.runCollect(braintrust.listIngestKeys.items({ project_id: projectId })).pipe(
+  Stream.runCollect(ingestKeysApi.listIngestKeys.items({ project_id: projectId })).pipe(
     Effect.map((keys) => keys.find((key) => key.id === ingestKeyId)),
   );
 
@@ -92,7 +92,7 @@ test.provider(
 
       const lost = yield* stack.deploy(inProject({}));
       // A retried create leaves a second key under the same name.
-      const retried = yield* braintrust.createIngestKey({
+      const retried = yield* ingestKeysApi.createIngestKey({
         project_id: lost.projectId,
         name: lost.name,
       });
@@ -101,7 +101,7 @@ test.provider(
       const key = yield* stack.deploy(inProject({}));
       expect([lost.ingestKeyId, retried.id]).toContain(key.ingestKeyId);
       const named = yield* eventually(
-        Stream.runCollect(braintrust.listIngestKeys.items({ project_id: key.projectId })).pipe(
+        Stream.runCollect(ingestKeysApi.listIngestKeys.items({ project_id: key.projectId })).pipe(
           Effect.map((keys) => keys.filter((k) => k.name === key.name).map((k) => k.id)),
         ),
         (ids) => expect(ids).toEqual([key.ingestKeyId]),
@@ -163,7 +163,7 @@ test.provider(
       const name = testName("alchemy-test-bt-foreign-ik");
 
       const project = yield* stack.deploy(Braintrust.Project("Project", {}));
-      const foreign = yield* braintrust.createIngestKey({ project_id: project.projectId, name });
+      const foreign = yield* ingestKeysApi.createIngestKey({ project_id: project.projectId, name });
 
       const app = (allow: boolean) => inProject({ name }).pipe(adopt(allow));
 

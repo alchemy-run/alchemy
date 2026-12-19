@@ -1,4 +1,5 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as ingestKeysApi from "@distilled.cloud/braintrust/ingest_keys";
+import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -117,8 +118,8 @@ export interface IngestKeyLookup {
 export const IngestKey = Resource<IngestKey>("Braintrust.IngestKey");
 
 type IngestKeyObject =
-  | braintrust.CreateIngestKeyResponse
-  | braintrust.ListIngestKeysResponseObjectsItem;
+  | ingestKeysApi.CreateIngestKeyResponse
+  | ingestKeysApi.ListIngestKeysResponseObjectsItem;
 
 const toAttributes = (key: IngestKeyObject): IngestKeyAttributes => ({
   ingestKeyId: key.id,
@@ -134,9 +135,9 @@ const toAttributes = (key: IngestKeyObject): IngestKeyAttributes => ({
 // deleted project is no longer listed, which is gone for us too.
 const find = (
   projectId: string,
-  predicate: (key: braintrust.ListIngestKeysResponseObjectsItem) => boolean,
+  predicate: (key: ingestKeysApi.ListIngestKeysResponseObjectsItem) => boolean,
 ) =>
-  braintrust.listIngestKeys
+  ingestKeysApi.listIngestKeys
     .items({ project_id: projectId })
     .pipe(Stream.filter(predicate), Stream.runHead, Effect.map(Option.getOrUndefined));
 
@@ -146,10 +147,10 @@ const findById = (projectId: string, ingestKeyId: string) =>
 const findByName = (projectId: string, name: string) => find(projectId, (key) => key.name === name);
 
 const revoke = (ingestKeyId: string, projectId: string) =>
-  braintrust
+  ingestKeysApi
     .deleteIngestKey({ id: ingestKeyId })
     .pipe(
-      Effect.catchTag("NotFoundOrForbidden", () =>
+      Effect.catchTag("ResourceInaccessible", () =>
         confirmDeleted("ingest key", ingestKeyId, findById(projectId, ingestKeyId)),
       ),
     );
@@ -198,7 +199,7 @@ export const IngestKeyProvider = () =>
           const name = yield* braintrustName(id, news.name);
           const generated = news.name === undefined;
           const named = Stream.runCollect(
-            braintrust.listIngestKeys
+            ingestKeysApi.listIngestKeys
               .items({ project_id: news.projectId })
               .pipe(Stream.filter((key) => key.name === name)),
           );
@@ -218,7 +219,7 @@ export const IngestKeyProvider = () =>
           if (!key) {
             // Ensure — every POST issues a new key, even under a name in use.
             yield* session.note(`Creating ingest key ${name}...`);
-            key = yield* braintrust.createIngestKey({ project_id: news.projectId, name });
+            key = yield* ingestKeysApi.createIngestKey({ project_id: news.projectId, name });
           }
 
           // A retried create whose reply was lost issues a second key; revoke
@@ -234,14 +235,14 @@ export const IngestKeyProvider = () =>
         }),
         list: Effect.fn(function* () {
           // Keys are listed per project; only Alchemy-owned projects are walked.
-          const projects = yield* Stream.runCollect(braintrust.listProjects.items({}));
+          const projects = yield* Stream.runCollect(projectsApi.getProject.items({}));
           const owned = projects.filter(
             (project) => !project.deleted_at && isGeneratedName(project.name),
           );
           const keys = yield* Effect.forEach(
             owned,
             (project) =>
-              Stream.runCollect(braintrust.listIngestKeys.items({ project_id: project.id })),
+              Stream.runCollect(ingestKeysApi.listIngestKeys.items({ project_id: project.id })),
             { concurrency: 4 },
           );
           return keys

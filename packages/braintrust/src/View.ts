@@ -1,4 +1,5 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as projectsApi from "@distilled.cloud/braintrust/projects";
+import * as viewsApi from "@distilled.cloud/braintrust/views";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -20,7 +21,7 @@ export interface ViewProps {
    * Type of the object the view is saved on, usually `"project"`. Changing
    * it replaces the view.
    */
-  objectType: braintrust.AclObjectType;
+  objectType: viewsApi.AclObjectType;
   /**
    * Id of the object the view is saved on, e.g. `project.projectId`.
    * Changing it replaces the view.
@@ -30,7 +31,7 @@ export interface ViewProps {
    * The page the view applies to, such as `logs`, `experiments`,
    * `datasets` or `monitor`. Changing it updates the view in place.
    */
-  viewType: braintrust.ViewViewType;
+  viewType: viewsApi.ViewViewType;
   /**
    * View name, unique per object and view type. If omitted, a unique name
    * is generated from the stack, stage and logical ID. Renaming updates the
@@ -44,32 +45,32 @@ export interface ViewProps {
    * custom charts. Replaced as a whole on every change; removing it clears
    * the view data.
    */
-  viewData?: braintrust.ViewData;
+  viewData?: viewsApi.ViewData;
   /**
    * Table options (column visibility, order and sizing, grouping, row
    * height, chart axes) or, for `monitor` views, the monitor options.
    * Replaced as a whole on every change; removing it clears the options.
    */
-  options?: braintrust.ViewOptions;
+  options?: viewsApi.ViewOptions;
 }
 
 export interface ViewAttributes {
   /** Unique identifier of the view. */
   viewId: string;
   /** Type of the object the view is saved on. */
-  objectType: braintrust.AclObjectType;
+  objectType: viewsApi.AclObjectType;
   /** Id of the object the view is saved on. */
   objectId: string;
   /** The page the view applies to. */
-  viewType: braintrust.ViewViewType;
+  viewType: viewsApi.ViewViewType;
   /** View name. */
   name: string;
   /** Textual description of the view. */
   description: string | undefined;
   /** The saved search and custom charts. */
-  viewData: braintrust.ViewData | undefined;
+  viewData: viewsApi.ViewData | undefined;
   /** Table or monitor options. */
-  options: braintrust.ViewOptions | undefined;
+  options: viewsApi.ViewOptions | undefined;
   /** When the view was created (ISO 8601). */
   created: string | undefined;
 }
@@ -89,11 +90,11 @@ export type View = Resource<
  */
 export interface ViewLookup {
   /** Type of the object the view is saved on, usually `"project"`. */
-  objectType: braintrust.AclObjectType;
+  objectType: viewsApi.AclObjectType;
   /** Id of the object the view is saved on. */
   objectId: string;
   /** The page the view applies to. */
-  viewType: braintrust.ViewViewType;
+  viewType: viewsApi.ViewViewType;
   /** View name. */
   name: string;
 }
@@ -146,7 +147,7 @@ export const View = Resource<View>("Braintrust.View");
 const isEmpty = (value: object | null | undefined) =>
   value == null || Object.keys(value).length === 0;
 
-const toAttributes = (view: braintrust.View): ViewAttributes => ({
+const toAttributes = (view: viewsApi.View): ViewAttributes => ({
   viewId: view.id,
   objectType: view.object_type,
   objectId: view.object_id,
@@ -160,21 +161,21 @@ const toAttributes = (view: braintrust.View): ViewAttributes => ({
 });
 
 interface Scope {
-  objectType: braintrust.AclObjectType;
+  objectType: viewsApi.AclObjectType;
   objectId: string;
 }
 
 const getById = (scope: Scope, viewId: string) =>
-  braintrust
-    .getView({ view_id: viewId, object_type: scope.objectType, object_id: scope.objectId })
+  viewsApi
+    .getViewByViewId({ view_id: viewId, object_type: scope.objectType, object_id: scope.objectId })
     .pipe(
       Effect.map(unlessDeleted),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
+      Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
     );
 
 // Names are unique per object and view type, not per object.
-const findByName = (scope: Scope, viewType: braintrust.ViewViewType, name: string) =>
-  braintrust.listViews
+const findByName = (scope: Scope, viewType: viewsApi.ViewViewType, name: string) =>
+  viewsApi.getView
     .items({
       object_type: scope.objectType,
       object_id: scope.objectId,
@@ -244,7 +245,7 @@ export const ViewProvider = () =>
           // type unchanged, so a concurrent create converges on one view.
           if (!view) {
             yield* session.note(`Creating view ${name}...`);
-            view = yield* braintrust.createView({
+            view = yield* viewsApi.createView({
               ...scope,
               view_type: news.viewType,
               name,
@@ -258,7 +259,7 @@ export const ViewProvider = () =>
           // The API ignores `null`: an empty string clears the description
           // and `{}` the view data or options, which are replaced as a whole.
           const observed = toAttributes(view);
-          const update: Omit<braintrust.UpdateViewRequest, "view_id" | keyof typeof scope> = {};
+          const update: Omit<viewsApi.UpdateViewRequest, "view_id" | keyof typeof scope> = {};
           if (observed.name !== name) update.name = name;
           if (observed.viewType !== news.viewType) update.view_type = news.viewType;
           if (observed.description !== (news.description || undefined)) {
@@ -272,20 +273,20 @@ export const ViewProvider = () =>
           }
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating view ${name}...`);
-            view = yield* braintrust.updateView({ view_id: view.id, ...scope, ...update });
+            view = yield* viewsApi.updateView({ view_id: view.id, ...scope, ...update });
           }
 
           return toAttributes(view);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
+          yield* viewsApi
             .deleteView({
               view_id: output.viewId,
               object_type: output.objectType,
               object_id: output.objectId,
             })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("view", output.viewId, getById(output, output.viewId)),
               ),
             );
@@ -293,13 +294,13 @@ export const ViewProvider = () =>
         // Views can only be listed per object, so list those saved on
         // projects Alchemy generated.
         list: Effect.fn(function* () {
-          const projects = yield* Stream.runCollect(braintrust.listProjects.items({}));
+          const projects = yield* Stream.runCollect(projectsApi.getProject.items({}));
           const views = yield* Stream.runCollect(
             Stream.fromIterable(
               projects.filter((project) => !project.deleted_at && isGeneratedName(project.name)),
             ).pipe(
               Stream.flatMap((project) =>
-                braintrust.listViews.items({ object_type: "project", object_id: project.id }),
+                viewsApi.getView.items({ object_type: "project", object_id: project.id }),
               ),
             ),
           );

@@ -4,7 +4,7 @@ export * from "./AuthProvider.ts";
 export {
   Credentials,
   CredentialsFromEnv,
-  DEFAULT_API_URL,
+  DEFAULT_API_BASE_URL,
   fromApiKey,
   fromAuthProvider,
 } from "./Credentials.ts";

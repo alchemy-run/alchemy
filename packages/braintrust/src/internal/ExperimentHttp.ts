@@ -3,7 +3,7 @@
  * client methods each `<Op>Http.ts` and `Read`/`Write`/`ReadWrite` layer
  * picks from. Lives in `internal/`, so the published package doesn't expose it.
  */
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as experimentsApi from "@distilled.cloud/braintrust/experiments";
 import * as Effect from "effect/Effect";
 import type { BraintrustAuth, Grant } from "../BraintrustBindings.ts";
 import type { Experiment } from "../Experiment.ts";
@@ -21,18 +21,18 @@ export const EXPERIMENT_UPDATE: Grant = { objectType: "experiment", permission: 
 export const experimentClients = (auth: BraintrustAuth, id: Effect.Effect<string>) => ({
   insert: ((request) =>
     Effect.flatMap(id, (experiment_id) =>
-      auth.authorize(braintrust.insertExperimentEvents({ ...request, experiment_id })),
+      auth.authorize(experimentsApi.createExperimentInsert({ ...request, experiment_id })),
     )) satisfies InsertExperimentEventsClient,
   fetch: ((request = {}) =>
     Effect.flatMap(id, (experiment_id) =>
-      auth.authorize(braintrust.fetchExperimentEvents({ ...request, experiment_id })),
+      auth.authorize(experimentsApi.createExperimentFetch({ ...request, experiment_id })),
     )) satisfies FetchExperimentEventsClient,
   feedback: ((request) =>
     Effect.flatMap(id, (experiment_id) =>
-      auth.authorize(braintrust.createExperimentFeedback({ ...request, experiment_id })),
+      auth.authorize(experimentsApi.createExperimentFeedback({ ...request, experiment_id })),
     )) satisfies ExperimentFeedbackClient,
   summarize: ((request = {}) =>
     Effect.flatMap(id, (experiment_id) =>
-      auth.authorize(braintrust.summarizeExperiment({ ...request, experiment_id })),
+      auth.authorize(experimentsApi.getExperimentSummarize({ ...request, experiment_id })),
     )) satisfies SummarizeExperimentClient,
 });
