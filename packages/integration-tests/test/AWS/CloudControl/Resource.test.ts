@@ -15,6 +15,12 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 
 class ResourceStillExists extends Data.TaggedError("ResourceStillExists") {}
 
+/** The `Value` of an SSM parameter's Cloud Control properties document. */
+const valueOf = (properties: Redacted.Redacted<string> | undefined) =>
+  properties === undefined
+    ? undefined
+    : (JSON.parse(Redacted.value(properties)) as { Value?: string }).Value;
+
 const assertDeleted = Effect.fn(function* (name: string, typeName = "AWS::SSM::Parameter") {
   yield* CloudControl.getResource({
     TypeName: typeName,
@@ -60,7 +66,7 @@ test.provider(
         TypeName: "AWS::SSM::Parameter",
         Identifier: paramName,
       });
-      expect(described.ResourceDescription?.Properties?.pipe(Redacted.value)).toBe("hello");
+      expect(valueOf(described.ResourceDescription?.Properties)).toBe("hello");
 
       // Update the value — a JSON Patch is computed over just the Value key.
       const { param: updated } = yield* stack.deploy(resourceDef(paramName, "world"));
@@ -71,7 +77,7 @@ test.provider(
         TypeName: "AWS::SSM::Parameter",
         Identifier: paramName,
       });
-      expect(reDescribed.ResourceDescription?.Properties?.pipe(Redacted.value)).toBe("world");
+      expect(valueOf(reDescribed.ResourceDescription?.Properties)).toBe("world");
 
       // Delete + wait gone.
       yield* stack.destroy();
