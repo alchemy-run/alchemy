@@ -1,0 +1,112 @@
+---
+title: Accounts & API keys
+description: How a bunny.net account holds your resources, how its API key decides where Alchemy deploys, and how scoped keys, zone passwords and tokens give each program only the access it needs.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+import Tree from "../../../components/diagrams/Tree.astro";
+
+Everything you create on bunny.net lives in one **account**: pull zones, storage zones, scripts, containers, databases, DNS zones and video libraries. The account is the isolation and billing boundary. It has no projects, folders or roles inside it, so what a caller can do depends only on the key it sends.
+
+<Tree
+  nodes={[
+    { id: "account", label: "acme", type: "account" },
+    { id: "cdn", label: "Cdn", type: "pull zone", parent: "account", tone: "accent" },
+    { id: "host", label: "www.example.com", type: "hostname", parent: "cdn" },
+    { id: "rule", label: "TextCache", type: "edge rule", parent: "cdn" },
+    { id: "files", label: "Files", type: "storage zone", parent: "account", side: true },
+    { id: "api", label: "Api", type: "Edge Script", parent: "account", side: true },
+    { id: "db", label: "Db", type: "database", parent: "account", side: true },
+  ]}
+  scopes={[
+    { on: "account", label: "account API key" },
+    { on: "cdn", label: "scoped key: PullZone.Purge" },
+  ]}
+  caption="The account API key reaches everything in the account. A scoped key reaches only the resources it lists, like this one that can purge one pull zone."
+/>
+
+## Sign in with a profile
+
+Alchemy reaches an account through a [profile](/environments/profiles). Add bunny.net to your `default` profile and paste the **account API key** from **Account** → **API key** in the dashboard:
+
+<PackageManagers run="alchemy profile edit --add Bunny" />
+
+The key picks the account: a deploy goes to the account the key belongs to. There is nothing else to choose. See [Setup](/bunny/setup) for the details.
+
+## One profile per account
+
+A key reaches one whole account, so separate accounts are the only hard wall between environments. Give production an account of its own, with its own key and profile:
+
+<PackageManagers script={`{run} alchemy profile create prod
+{run} alchemy profile edit --profile prod --add Bunny
+{run} alchemy deploy --stage prod --profile prod`} />
+
+The [stage](/environments/stages) decides what is deployed, and the profile decides which account it goes to. Many stages can share one development account: each stage's resources get their own generated names.
+
+## Access narrower than yours
+
+The account key is for deploys. Everything else gets less.
+
+A **scoped API key** is limited to a list of permissions and the resources they apply to. A permission such as `PullZone.Purge` only works on the pull zones listed for its type, by id or `*` for all of them:
+
+```typescript
+const assets = yield* Bunny.Storage.StorageZone("Assets", {});
+const key = yield* Bunny.Account.ApiKey("AssetsAdmin", {
+  permissions: ["StorageZone.Read", "StorageZone.Update"],
+  resources: { storagezone: [assets.storageZoneId] },
+});
+```
+
+Limit a key to source addresses and give it an end date:
+
+```typescript
+const purger = yield* Bunny.Account.ApiKey("Purger", {
+  description: "CI cache purge",
+  permissions: ["PullZone.Purge"],
+  validIps: ["203.0.113.0/24"],
+  expiry: "2030-01-01T00:00:00Z",
+});
+```
+
+`key.key` is the key's value. bunny.net returns it only when the key is created and has no call that changes a key, so changing any prop replaces the key and its value.
+
+## Credentials that belong to one resource
+
+Three products have credentials of their own for their data:
+
+- A **storage zone** has a `password` and a `readOnlyPassword`. Its file API refuses the account key and scoped keys.
+- A **video library** has an `apiKey` and a `readOnlyApiKey` for its videos.
+- A **database** is queried with a **database token**, which is `full-access` or `read-only`.
+
+```typescript
+const db = yield* Bunny.Database.Database("Db", {});
+const token = yield* Bunny.Database.DatabaseToken("ReadOnly", {
+  database: db.databaseId,
+  authorization: "read-only",
+  expiration: "30 days",
+});
+```
+
+bunny.net can't list a database's tokens or cancel one of them. Deleting the database ends all of its tokens.
+
+## What your programs get
+
+You rarely create these keys by hand. A **binding** in an Edge Script or in a Worker on another cloud creates the credential for that one program and stores it there as a secret:
+
+```typescript
+// init
+const purgeUrl = yield* Bunny.CDN.PurgeUrl(cdn);
+const files = yield* Bunny.Storage.ReadZone(assets);
+```
+
+`PurgeUrl` gives the program a scoped key with `PullZone.Purge` on that pull zone only. `ReadZone` gives it the zone's read-only password. The account key stays on the machine that deploys.
+
+A program has one scoped key, holding the permissions of all its bindings. See [Bindings from other clouds](/bunny/bindings).
+
+## In CI
+
+With `CI=true`, Alchemy skips the profile and reads `BUNNYNET_API_KEY` from the environment. bunny.net has no OIDC or workload identity, so CI holds the account key as a secret. See [CI](/environments/ci).
+
+## Secrets in your programs
+
+A `Redacted` value in an Edge Script's `env` is stored as an edge script secret. See [Edge Scripts](/bunny/compute/edge-scripts#set-variables-and-secrets) and, for where the values come from, [Secrets](/environments/secrets) and [Secret providers](/environments/secret-providers).

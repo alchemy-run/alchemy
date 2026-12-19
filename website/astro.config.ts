@@ -38,6 +38,7 @@ function providersSidebarEntry() {
       { label: "Azure", link: "/azure" },
       { label: "Cloudflare", link: "/cloudflare" },
       { label: "Hetzner", link: "/hetzner" },
+      { label: "Bunny", link: "/bunny" },
       { label: "Fly", link: "/fly" },
       { label: "Railway", link: "/railway" },
       { label: "DigitalOcean", link: "/digitalocean" },
@@ -1204,6 +1205,105 @@ export default defineConfig({
               ]),
             },
             providerResourcesEntry("Hetzner"),
+          ],
+        },
+        {
+          label: "Bunny",
+          items: [
+            { label: "Overview", link: "/bunny" },
+            { label: "What is bunny.net?", link: "/bunny/what-is-bunny" },
+            { label: "Setup", link: "/bunny/setup" },
+            {
+              label: "Tutorial",
+              items: [{ autogenerate: { directory: "bunny/tutorial" } }],
+            },
+            {
+              label: "Accounts & access",
+              items: [
+                { label: "Accounts & API keys", link: "/bunny/accounts-and-keys" },
+                { label: "Bindings from other clouds", link: "/bunny/bindings" },
+              ],
+            },
+            {
+              label: "Compute",
+              items: [
+                { label: "Choosing a runtime", link: "/bunny/compute/choosing-a-runtime" },
+                { label: "Edge Scripts", link: "/bunny/compute/edge-scripts" },
+                { label: "Magic Containers", link: "/bunny/compute/magic-containers" },
+              ],
+            },
+            {
+              label: "Storage & CDN",
+              items: [
+                { label: "Storage zones", link: "/bunny/storage/storage-zones" },
+                { label: "Pull zones", link: "/bunny/storage/pull-zones" },
+                { label: "Edge rules", link: "/bunny/storage/edge-rules" },
+                { label: "Purging the cache", link: "/bunny/storage/purge" },
+              ],
+            },
+            {
+              label: "Database",
+              items: [
+                { label: "Database", link: "/bunny/data/database" },
+                { label: "Migrations", link: "/bunny/data/migrations" },
+                { label: "Connect", link: "/bunny/data/connect" },
+              ],
+            },
+            {
+              label: "Networking",
+              items: [
+                { label: "DNS", link: "/bunny/networking/dns" },
+                {
+                  label: "Custom domains & certificates",
+                  link: "/bunny/networking/custom-domains",
+                },
+                { label: "Load balancing", link: "/bunny/networking/load-balancing" },
+              ],
+            },
+            {
+              label: "Security",
+              items: [{ label: "Shield", link: "/bunny/security/shield" }],
+            },
+            {
+              label: "Media",
+              items: [{ label: "Stream", link: "/bunny/media/stream" }],
+            },
+            {
+              label: "Observability",
+              items: [
+                { label: "Logs", link: "/bunny/observability/logs" },
+                { label: "Statistics", link: "/bunny/observability/statistics" },
+              ],
+            },
+            {
+              label: "Frontend",
+              items: sortFrontendItems([
+                { label: "Overview", link: "/bunny/frontend/websites" },
+                { label: "Astro", link: "/bunny/frontend/astro" },
+                { label: "Effect UI", link: "/bunny/frontend/effect-ui" },
+                { label: "Foldkit", link: "/bunny/frontend/foldkit" },
+                { label: "Next.js", link: "/bunny/frontend/nextjs" },
+                { label: "Nuxt", link: "/bunny/frontend/nuxt" },
+                { label: "Octane", link: "/bunny/frontend/octane" },
+                { label: "React Router", link: "/bunny/frontend/react-router" },
+                { label: "SolidStart", link: "/bunny/frontend/solidstart" },
+                { label: "Static sites", link: "/bunny/frontend/static-site" },
+                { label: "SvelteKit", link: "/bunny/frontend/sveltekit" },
+                { label: "TanStack Start", link: "/bunny/frontend/tanstack-start" },
+                { label: "Vinext", link: "/bunny/frontend/vinext" },
+                { label: "Vite", link: "/bunny/frontend/vite" },
+                { label: "Vocs", link: "/bunny/frontend/vocs" },
+                { label: "Waku", link: "/bunny/frontend/waku" },
+              ]),
+            },
+            {
+              label: "APIs",
+              items: [
+                { label: "Effect HTTP", link: "/bunny/apis/effect-http-api" },
+                { label: "Effect RPC", link: "/bunny/apis/effect-rpc" },
+              ],
+            },
+            providerResourcesEntry("Bunny"),
           ],
         },
         {

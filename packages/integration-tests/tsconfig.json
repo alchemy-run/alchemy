@@ -136,6 +136,7 @@
     { "path": "../neon/tsconfig.json" },
     { "path": "../prisma/tsconfig.json" },
     { "path": "../hetzner/tsconfig.json" },
+    { "path": "../bunny/tsconfig.json" },
     { "path": "../digitalocean/tsconfig.json" },
     { "path": "../infisical/tsconfig.json" },
     { "path": "../railway/tsconfig.json" },

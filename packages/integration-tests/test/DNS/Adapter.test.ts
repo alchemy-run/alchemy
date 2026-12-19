@@ -1,17 +1,18 @@
 import { resolve4, Resolver } from "node:dns/promises";
 /**
- * The DNS adapter contract (`alchemy/DNS`) against its five built-in hosts.
+ * The DNS adapter contract (`alchemy/DNS`) against its six built-in hosts.
  *
  * Every test deploys a real stack whose program resolves an adapter with
  * `DNS.resolve(config)` and calls its functions (`alias`, `aliasSet`,
  * `records`), then verifies the published records out-of-band through the
  * host's distilled SDK and — for the Route 53 sub-zone (delegated from the
- * Cloudflare test zone), the Hetzner zone, the Cloud DNS zone, and the
- * Azure DNS zone — by
+ * Cloudflare test zone), the Hetzner zone, the bunny.net zone, the Cloud DNS
+ * zone, and the Azure DNS zone — by
  * querying the zone's authoritative nameservers directly.
  */
 import * as AWS from "@alchemy.run/aws";
 import * as Azure from "@alchemy.run/azure";
+import * as Bunny from "@alchemy.run/bunny";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
@@ -21,6 +22,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as route53 from "@distilled.cloud/aws/route-53";
 import * as azuredns from "@distilled.cloud/azure/dns";
+import * as bunnycore from "@distilled.cloud/bunny/core";
 import * as cfdns from "@distilled.cloud/cloudflare/dns";
 import * as gcpdns from "@distilled.cloud/gcp/dns_v1";
 import * as HetznerErrors from "@distilled.cloud/hetzner";
@@ -41,6 +43,7 @@ const { test } = Test.make({
     Cloudflare.providers(),
     AWS.providers(),
     Hetzner.providers(),
+    Bunny.providers(),
     GCP.providers(),
     Azure.providers(),
   ),
@@ -768,6 +771,133 @@ const waitUntilGcpZoneGone = (project: string, managedZone: string) =>
       times: 10,
     }),
   );
+
+// ---------------------------------------------------------------------------
+// bunny.net — takes a zone for any domain no other account has added, so the
+// zone is a made-up registrable domain, not delegated from the Cloudflare
+// test zone. bunny.net's nameservers answer for every zone they host,
+// delegated or not, so the records are verified against them directly.
+// ---------------------------------------------------------------------------
+
+const BUNNY_ZONE = `${testName("dns-adapter-bunny")}.dev`;
+const BN = {
+  cname: `cname.${BUNNY_ZONE}`,
+  addresses: `addr.${BUNNY_ZONE}`,
+  setA: `set-a.${BUNNY_ZONE}`,
+  setB: `set-b.${BUNNY_ZONE}`,
+  txt: `txt.${BUNNY_ZONE}`,
+  recordCname: `rec-cname.${BUNNY_ZONE}`,
+};
+
+const bunnyProgram = (version: 1 | 2) =>
+  Effect.gen(function* () {
+    const zone = yield* Bunny.DNS.Zone("Zone", { domain: BUNNY_ZONE });
+    const dns = yield* DNS.resolve(Bunny.DNS.Adapter({ zone }));
+    const target = version === 1 ? TARGET_1 : TARGET_2;
+
+    yield* dns.alias("Cname", { name: BN.cname, target: { hostname: target } });
+    yield* dns.alias("Addresses", {
+      name: BN.addresses,
+      target:
+        version === 1 ? { ipv4: ["192.0.2.50"], ipv6: ["2001:db8::50"] } : { ipv4: ["192.0.2.51"] },
+    });
+    const set = yield* dns.aliasSet("Set", {
+      names: version === 1 ? [BN.setA] : [],
+      target: { hostname: target },
+    });
+    yield* set.bind`BoundSite`({ names: [BN.setB] });
+    yield* dns.records("Records", {
+      records:
+        version === 1
+          ? [
+              { name: BN.txt, type: "TXT", value: TXT_1 },
+              { name: BN.recordCname, type: "CNAME", value: TARGET_1 },
+            ]
+          : [{ name: BN.txt, type: "TXT", value: TXT_2 }],
+    });
+    return zone;
+  });
+
+// bunny.net's numeric record types.
+const BUNNY_TYPES = { A: 0, AAAA: 1, CNAME: 2, TXT: 3 } as const;
+
+/** Live values of the zone's records at `(name, type)`, normalized and sorted. */
+const bunnyValues = (zoneId: number, name: string, type: RecordType) =>
+  bunnycore
+    .getDnsZone({ id: zoneId })
+    .pipe(
+      Effect.map((zone) =>
+        sorted(
+          (zone.Records ?? [])
+            .filter(
+              (record) =>
+                record.Type === BUNNY_TYPES[type] &&
+                record.Name === name.slice(0, -(BUNNY_ZONE.length + 1)),
+            )
+            .map((record) => record.Value ?? ""),
+        ),
+      ),
+    );
+
+const waitUntilBunnyZoneGone = (zoneId: number) =>
+  bunnycore.getDnsZone({ id: zoneId, view: 1 }).pipe(
+    Effect.as("found" as const),
+    Effect.catchTag("DnsZoneNotFound", () => Effect.succeed("gone" as const)),
+    Effect.repeat({
+      schedule: Schedule.spaced("1 second"),
+      until: (status) => status === "gone",
+      times: 10,
+    }),
+  );
+
+describe("Bunny.DNS adapter", () => {
+  test.provider(
+    "alias, aliasSet (+ bound names) and records converge in a bunny.net zone",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const zone = yield* stack.deploy(bunnyProgram(1));
+        const zoneId = zone.zoneId;
+
+        expect(yield* bunnyValues(zoneId, BN.cname, "CNAME")).toEqual([TARGET_1]);
+        expect(yield* bunnyValues(zoneId, BN.addresses, "A")).toEqual(["192.0.2.50"]);
+        expect(yield* bunnyValues(zoneId, BN.addresses, "AAAA")).toEqual(["2001:db8::50"]);
+        for (const name of [BN.setA, BN.setB, BN.recordCname]) {
+          expect(yield* bunnyValues(zoneId, name, "CNAME")).toEqual([TARGET_1]);
+        }
+        expect(yield* bunnyValues(zoneId, BN.txt, "TXT")).toEqual([TXT_1]);
+
+        const servers = yield* nameServerAddresses(zone.nameservers);
+        yield* waitForAuthoritative(servers, BN.cname, "CNAME", [TARGET_1]);
+        yield* waitForAuthoritative(servers, BN.addresses, "A", ["192.0.2.50"]);
+        yield* waitForAuthoritative(servers, BN.setB, "CNAME", [TARGET_1]);
+        yield* waitForAuthoritative(servers, BN.txt, "TXT", [TXT_1]);
+
+        yield* stack.deploy(bunnyProgram(2));
+
+        expect(yield* bunnyValues(zoneId, BN.cname, "CNAME")).toEqual([TARGET_2]);
+        expect(yield* bunnyValues(zoneId, BN.addresses, "A")).toEqual(["192.0.2.51"]);
+        expect(yield* bunnyValues(zoneId, BN.addresses, "AAAA")).toEqual([]);
+        expect(yield* bunnyValues(zoneId, BN.setA, "CNAME")).toEqual([]);
+        expect(yield* bunnyValues(zoneId, BN.setB, "CNAME")).toEqual([TARGET_2]);
+        expect(yield* bunnyValues(zoneId, BN.txt, "TXT")).toEqual([TXT_2]);
+        expect(yield* bunnyValues(zoneId, BN.recordCname, "CNAME")).toEqual([]);
+        yield* waitForAuthoritative(servers, BN.cname, "CNAME", [TARGET_2]);
+        yield* waitForAuthoritative(servers, BN.addresses, "A", ["192.0.2.51"]);
+        yield* waitForAuthoritative(servers, BN.setA, "CNAME", []);
+        yield* waitForAuthoritative(servers, BN.txt, "TXT", [TXT_2]);
+
+        yield* stack.destroy();
+
+        expect(yield* waitUntilBunnyZoneGone(zoneId)).toBe("gone");
+      }),
+    {
+      tags: ["provider:dns", "provider:bunny:dns", "live"],
+      timeout: 300_000,
+    },
+  );
+});
 
 describe("GCP.DNS adapter", () => {
   test.provider(

@@ -1,0 +1,106 @@
+---
+title: Nuxt
+description: "Deploy a Nuxt app to bunny.net with Bunny.Website.Nuxt — the client build in a storage zone, server rendering in a middleware Edge Script, both behind one pull zone."
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+export const devDeps = "@alchemy.run/frontend-frameworks";
+
+`Bunny.Website.Nuxt` deploys a [Nuxt](https://nuxt.com) application to bunny.net, with no container. A pull zone serves the site: the client directory (`/_nuxt/*`, `public/` files, prerendered pages) comes from a storage zone, and every other path renders on demand in a middleware Edge Script on that pull zone, billed per request.
+
+## Install
+
+The build integration ships separately. It only runs at deploy time, so a dev dependency is enough:
+
+<PackageManagers dev={devDeps} />
+
+## Deploy the site
+
+```typescript
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "BunnyWebsiteNuxtExample",
+  {
+    providers: Bunny.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const site = yield* Bunny.Website.Nuxt("NuxtSite", {
+      // Only hash the files that affect the build, so unchanged sources
+      // skip the Nuxt build (and the deploy) entirely.
+      memo: {
+        include: [
+          "app/**",
+          "server/**",
+          "public/**",
+          "package.json",
+          "nuxt.config.ts",
+          "tsconfig.json",
+        ],
+      },
+      env: {
+        GREETING: "Hello from Nuxt on bunny.net!",
+      },
+    });
+
+    return {
+      url: site.url,
+      pullZoneId: site.pullZone?.pullZoneId,
+      scriptId: site.server?.scriptId,
+    };
+  }),
+);
+```
+
+Run `alchemy deploy`. `site.url` is the pull zone's address, `https://<name>.b-cdn.net`. `memo.include` limits the files that are hashed to decide whether the build runs again.
+
+## Pass environment variables
+
+```typescript
+const apiKey = yield* Config.Redacted("API_KEY");
+const site = yield* Bunny.Website.Nuxt("Web", {
+  // API_BASE becomes a script variable, API_KEY a script secret
+  env: { API_BASE: "https://api.example.com", API_KEY: apiKey },
+});
+```
+
+A plain value becomes a variable of the Edge Script and a `Redacted` one a secret. `env` also reaches the build and the local dev server. Server code reads them from the Edge Script's environment.
+
+## Override Nuxt config at deploy time
+
+```typescript
+const site = yield* Bunny.Website.Nuxt("Web", {
+  nuxt: { runtimeConfig: { public: { apiBase: "https://api.example.com" } } },
+});
+```
+
+`nuxt` is merged over your `nuxt.config.ts`, and a value here wins. Use it for values that differ per stage. `nitro.preset` belongs to the deploy.
+
+## Add a custom domain
+
+```typescript
+const site = yield* Bunny.Website.Nuxt("Web", {
+  domain: { name: "www.example.com", dns: Bunny.DNS.Adapter() },
+});
+```
+
+`Bunny.DNS.Adapter()` publishes the `CNAME` in your bunny.net DNS zone, and bunny.net issues a free certificate for the name. See [Websites](/bunny/frontend/websites#serve-the-site-on-your-own-domain) for DNS hosted elsewhere.
+
+## Local development
+
+`alchemy dev` runs Nuxt's own dev server with hot reload and creates nothing on bunny.net. `site.url` is the local address. Wrap the site in `Alchemy.remote()` to deploy it for real during dev.
+
+## Limits of the server build
+
+The server build is one bundled file in an Edge Script. It must stay under 10 MB and start within 500 ms. It runs on Deno's Node compatibility layer, so a dependency with a native addon doesn't load. See [Edge Scripts](/bunny/compute/edge-scripts#limits).
+
+## Where next
+
+- [Websites](/bunny/frontend/websites): the hosting model and the settings every site shares.
+- [`Nuxt` reference](/providers/bunny/website/nuxt): every prop.
+- The [`bunny-website-nuxt`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-website-nuxt) example.

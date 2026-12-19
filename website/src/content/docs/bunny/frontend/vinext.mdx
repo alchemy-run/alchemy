@@ -1,0 +1,93 @@
+---
+title: Vinext
+description: "Deploy a Vinext app to bunny.net with Bunny.Website.Vinext — the client build in a storage zone, server rendering in a middleware Edge Script, both behind one pull zone."
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+export const devDeps = "@alchemy.run/frontend-frameworks";
+
+`Bunny.Website.Vinext` deploys a [vinext](https://vinext.dev) App Router application to bunny.net, with no container. A pull zone serves the site: the client directory (`/_next/static/*`, `public/` files) comes from a storage zone, and every other path (pages, route handlers, `/_next/image`) renders in a middleware Edge Script on that pull zone, billed per request. The edge keeps what vinext marks cacheable, a static page or an ISR page for its `revalidate` window, and a deploy purges it.
+
+## Install
+
+The build integration ships separately. It only runs at deploy time, so a dev dependency is enough:
+
+<PackageManagers dev={devDeps} />
+
+Your project also needs `vinext`, `react`, `react-dom`, `react-server-dom-webpack` and `vite`.
+
+## Configure Vinext
+
+Keep ordinary `vinext()` configuration in your `vite.config.ts`. Only App Router builds are supported: a Pages Router build fails the deploy.
+
+## Deploy the site
+
+```typescript
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "BunnyWebsiteVinextExample",
+  {
+    providers: Bunny.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const site = yield* Bunny.Website.Vinext("Web", {
+      env: { GREETING: "Hello from vinext on an Edge Script!" },
+      // Only hash the files that affect the build, so unchanged sources
+      // skip the vinext build (and the deploy) entirely.
+      memo: {
+        include: ["app/**", "public/**", "package.json", "vite.config.ts", "tsconfig.json"],
+      },
+    });
+
+    return { url: site.url };
+  }),
+);
+```
+
+Run `alchemy deploy`. `site.url` is the pull zone's address, `https://<name>.b-cdn.net`. `memo.include` limits the files that are hashed to decide whether the build runs again.
+
+## Pass environment variables
+
+```typescript
+const apiKey = yield* Config.Redacted("API_KEY");
+const site = yield* Bunny.Website.Vinext("Web", {
+  // GREETING becomes a script variable, API_KEY a script secret
+  env: { GREETING: "Hello from vinext!", API_KEY: apiKey },
+});
+// app/api/hello/route.ts
+// export const GET = () => Response.json({ greeting: process.env.GREETING });
+```
+
+A plain value becomes a variable of the Edge Script and a `Redacted` one a secret. `env` also reaches the build and the local dev server. A route handler reads them from `process.env`.
+
+## Add a custom domain
+
+```typescript
+const site = yield* Bunny.Website.Vinext("Web", {
+  domain: { name: "www.example.com", dns: Bunny.DNS.Adapter() },
+});
+```
+
+`Bunny.DNS.Adapter()` publishes the `CNAME` in your bunny.net DNS zone, and bunny.net issues a free certificate for the name. See [Websites](/bunny/frontend/websites#serve-the-site-on-your-own-domain) for DNS hosted elsewhere.
+
+## Local development
+
+`alchemy dev` runs `vinext dev` with hot reload and creates nothing on bunny.net. `site.url` is the local address. Wrap the site in `Alchemy.remote()` to deploy it for real during dev.
+
+## Limits of the server build
+
+The server build is one bundled file in an Edge Script, with React bundled in. It must stay under 10 MB and start within 500 ms.
+
+The runtime refuses `node:vm`, `node:child_process` and `node:worker_threads`: a dependency that calls one while handling a request throws. There is no image optimizer: `/_next/image` redirects to the source image. ISR and `"use cache"` keep their data in the script's memory, which bunny.net discards whenever it starts a new instance.
+
+## Where next
+
+- [Websites](/bunny/frontend/websites): the hosting model and the settings every site shares.
+- [`Vinext` reference](/providers/bunny/website/vinext): every prop.
+- The [`bunny-website-vinext`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-website-vinext) example.

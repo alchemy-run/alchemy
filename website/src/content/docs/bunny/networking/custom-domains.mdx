@@ -1,0 +1,109 @@
+---
+title: Custom domains & certificates
+description: Serve a bunny.net pull zone on your own hostname with Bunny.CDN.Hostname — point DNS at the zone, get a free certificate or bring your own, and redirect HTTP to HTTPS.
+---
+
+import StateMachine from "../../../../components/diagrams/StateMachine.astro";
+
+A pull zone answers on `<name>.b-cdn.net`. To serve it on a name of your own, add the name to the zone as a **hostname** and point the name's DNS at the zone. bunny.net then issues a free TLS certificate for it and renews it, or you upload your own.
+
+The order matters. bunny.net accepts a hostname before its DNS exists, but it issues a certificate only once the name resolves to the pull zone.
+
+<StateMachine
+  states={[
+    { id: "added", label: "added", type: "no DNS yet", col: 0, row: 0, start: true },
+    { id: "pointed", label: "pointed", type: "HTTP only", col: 1, row: 0 },
+    { id: "secured", label: "secured", type: "HTTPS", col: 2, row: 0, end: true, tone: "accent" },
+  ]}
+  transitions={[
+    { from: "added", to: "pointed", label: "CNAME resolves" },
+    { from: "pointed", to: "secured", label: "certificate" },
+  ]}
+  caption="A hostname serves traffic once its DNS points at the pull zone, and HTTPS once it has a certificate."
+/>
+
+## Add a hostname
+
+```typescript
+const cdn = yield* Bunny.CDN.PullZone("Site", {
+  originUrl: "https://example.com",
+});
+const hostname = yield* Bunny.CDN.Hostname("SiteHostname", {
+  pullZoneId: cdn.pullZoneId,
+  hostname: "cdn.example.com",
+});
+// point the DNS record at hostname.cnameTarget
+```
+
+`hostname.cnameTarget` is the pull zone's `b-cdn.net` name. Changing `hostname` or `pullZoneId` replaces the hostname.
+
+## Point the name at the zone
+
+With the domain's DNS on bunny.net, declare the record next to the hostname:
+
+```typescript
+const zone = Bunny.DNS.Zone.lookup({ domain: "example.com" });
+const record = yield* Bunny.DNS.Record("Cdn", {
+  zoneId: zone.zoneId,
+  type: "CNAME",
+  name: "cdn",
+  value: cdn.hostname,
+});
+```
+
+With DNS elsewhere, create a `CNAME` from `cdn.example.com` to `hostname.cnameTarget` there.
+
+## Get a free certificate
+
+```typescript
+const cdn = yield* Bunny.CDN.PullZone("Site", {
+  originUrl: "https://example.com",
+});
+// cdn.example.com must already be a CNAME to cdn.hostname
+const hostname = yield* Bunny.CDN.Hostname("SiteHostname", {
+  pullZoneId: cdn.pullZoneId,
+  hostname: "cdn.example.com",
+  certificate: "free",
+  forceSsl: true,
+});
+```
+
+bunny.net issues the certificate and renews it. The request is retried for about 70 seconds while a new record starts resolving. A name that still doesn't point at the zone fails the deploy with `PullZoneCertificateRequestFailed`: fix the record and deploy again.
+
+`forceSsl` redirects HTTP to HTTPS. It needs a certificate on the hostname.
+
+## Bring your own certificate
+
+```typescript
+const certificate = yield* Config.string("CDN_CERTIFICATE");
+const privateKey = yield* Config.Redacted("CDN_PRIVATE_KEY");
+const cdn = yield* Bunny.CDN.PullZone("Site", {
+  originUrl: "https://example.com",
+});
+const hostname = yield* Bunny.CDN.Hostname("SiteHostname", {
+  pullZoneId: cdn.pullZoneId,
+  hostname: "cdn.example.com",
+  certificate: { certificate, privateKey },
+  forceSsl: true,
+});
+```
+
+Both are PEM text. An uploaded certificate needs no DNS check, so you can upload it before the name points at the zone.
+
+## A website's domain in one prop
+
+A [website](/bunny/frontend/websites) does all of this from its `domain` prop: the hostname, the `CNAME` through a DNS adapter, and the free certificate.
+
+```typescript
+const site = yield* Bunny.Website.StaticSite("Blog", {
+  command: "hugo --minify",
+  outdir: "public",
+  domain: { name: "blog.example.com", dns: Bunny.DNS.Adapter() },
+});
+// site.url → "https://blog.example.com"
+```
+
+## Where next
+
+- [DNS](/bunny/networking/dns): zones and records on bunny.net.
+- [Hostname reference](/providers/bunny/cdn/hostname): the certificate key type and every attribute.

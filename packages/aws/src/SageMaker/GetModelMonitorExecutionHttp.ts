@@ -1,4 +1,4 @@
-import * as preview from "@distilled.cloud/aws/unstable/sagemaker";
+import * as preview from "@distilled.cloud/aws/sagemaker";
 import * as Layer from "effect/Layer";
 import { makeModelMonitorConfigHttpBinding } from "./BindingHttp.ts";
 import {

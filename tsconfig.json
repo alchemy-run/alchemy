@@ -60,6 +60,9 @@
       "path": "./submodules/distilled/packages/hetzner/tsconfig.json"
     },
     {
+      "path": "./submodules/distilled/packages/bunny/tsconfig.json"
+    },
+    {
       "path": "./submodules/distilled/packages/digitalocean/tsconfig.json"
     },
     {
@@ -200,6 +203,9 @@
     },
     {
       "path": "./packages/hetzner/tsconfig.json"
+    },
+    {
+      "path": "./packages/bunny/tsconfig.json"
     },
     {
       "path": "./packages/digitalocean/tsconfig.json"
@@ -744,6 +750,84 @@
     },
     {
       "path": "./examples/fly-service/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-edge-script/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-edge-script-async/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-edge-script-httpapi/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-edge-script-rpc/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-service-to-service/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-cdn-storage/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-database/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-magic-container/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-dns/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-stream/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-cloudflare-worker/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-effect-ui/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-sveltekit/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-react-router/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-vocs/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-foldkit/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-static-site/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-vite/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-astro/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-solidstart/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-tanstack-start/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-nuxt/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-waku/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-octane/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-vinext/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-nextjs/tsconfig.json"
     },
     {
       "path": "./examples/fly-website-vite/tsconfig.json"

@@ -1,0 +1,303 @@
+---
+title: "Part 2: Add an Edge Script"
+description: Write an Effect Edge Script, deploy it on a bunny.run hostname, bind a storage zone to it, and implement PUT and GET routes that store and serve files.
+sidebar:
+  order: 2
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+In [Part 1](/bunny/tutorial/part-1) you put a directory of files on the CDN. Now you add an **Edge Script**: a program that runs on bunny.net's edge and stores files people send it.
+
+## Write the script
+
+An Effect Edge Script is a class. Its file is both the declaration your Stack deploys and the program that runs at the edge. Create `src/Api.ts`:
+
+```typescript
+// src/Api.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text("hello");
+      }),
+    };
+  }),
+) {}
+```
+
+`main: import.meta.url` makes this file the script's entry. The outer Effect is **Construction**: it runs at deploy and once per isolate at the edge. The `fetch` it returns runs for each request.
+
+## Deploy it from the Stack
+
+```diff lang="typescript"
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
++import Api from "./src/Api.ts";
+
+export default Alchemy.Stack(
+  "MyApp",
+  { providers: Bunny.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const site = yield* Bunny.Storage.StorageZone("Site", {});
++    const api = yield* Api;
+```
+
+Return its address with the other outputs:
+
+```diff lang="typescript"
+// alchemy.run.ts
+    return {
+      url: cdn.url,
++      apiUrl: api.url.as<string>(),
+      storageZoneId: site.storageZoneId,
+      edgeRuleId: rule.edgeRuleId,
+      fileCount: assets.fileCount,
+    };
+```
+
+## Deploy and call it
+
+<PackageManagers run="alchemy deploy" />
+
+Alchemy bundles the script into one file, creates it and publishes a release. `apiUrl` is a `*.bunny.run` hostname. Put it in a shell variable and call it:
+
+```sh
+API_URL=https://<name>.bunny.run
+curl "$API_URL/"
+# hello
+```
+
+## Declare a storage zone for uploads
+
+The `Site` zone belongs to the `Assets` deployment, which deletes any file that isn't in `./public`. Give the script a zone of its own. Create `src/Files.ts`:
+
+```typescript
+// src/Files.ts
+import * as Bunny from "@alchemy.run/bunny";
+
+export const Files = Bunny.Storage.StorageZone("Files", {});
+```
+
+## Bind the zone to the script
+
+```diff lang="typescript"
+// src/Api.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
++import { Files } from "./Files.ts";
+
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
++    // Construction: binds the zone's password into the script as a secret.
++    const zone = yield* Files;
++    const files = yield* Bunny.Storage.ReadWriteZone(zone);
++
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text("hello");
+      }),
+    };
+-  }),
++  }).pipe(Effect.provide(Bunny.Storage.ReadWriteZoneHttp)),
+) {}
+```
+
+`Bunny.Storage.ReadWriteZone(zone)` stores the zone's name, region and password on the script, the password as a secret, and returns a client for that one zone. `ReadWriteZoneHttp` is the layer that implements it.
+
+## Read the request
+
+```diff lang="typescript"
+// src/Api.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Effect from "effect/Effect";
++import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Files } from "./Files.ts";
+
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    // Construction: binds the zone's password into the script as a secret.
+    const zone = yield* Files;
+    const files = yield* Bunny.Storage.ReadWriteZone(zone);
+
+    return {
+      fetch: Effect.gen(function* () {
+-        return HttpServerResponse.text("hello");
++        const request = yield* HttpServerRequest;
++        const { pathname } = new URL(request.url, "http://script");
++        if (!pathname.startsWith("/files/") || pathname.endsWith("/")) {
++          return HttpServerResponse.text("PUT or GET /files/<name>");
++        }
++        const path = pathname.slice("/files/".length);
++        return HttpServerResponse.text(path);
+      }),
+    };
+  }).pipe(Effect.provide(Bunny.Storage.ReadWriteZoneHttp)),
+) {}
+```
+
+The second argument gives `new URL` a base to parse `request.url` against. Everything after `/files/` is the file's path in the zone.
+
+## Turn caching off for the script's answers
+
+A standalone script is served through a pull zone that bunny.net creates for it, and a pull zone caches what it serves. Send `cache-control: no-store` with every answer:
+
+```diff lang="typescript"
+// src/Api.ts
+import { Files } from "./Files.ts";
+
++// The script is served through a pull zone: nothing it answers is cached.
++const headers = { "cache-control": "no-store" };
++
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+```
+
+```diff lang="typescript"
+// src/Api.ts
+        if (!pathname.startsWith("/files/") || pathname.endsWith("/")) {
+-          return HttpServerResponse.text("PUT or GET /files/<name>");
++          return HttpServerResponse.text("PUT or GET /files/<name>", { headers });
+        }
+        const path = pathname.slice("/files/".length);
+-        return HttpServerResponse.text(path);
++        return HttpServerResponse.text(path, { headers });
+```
+
+## Store a file on PUT
+
+```diff lang="typescript"
+// src/Api.ts
+        const path = pathname.slice("/files/".length);
++
++        if (request.method === "PUT") {
++          const body = yield* request.text;
++          yield* files.uploadFile(path, body);
++          return yield* HttpServerResponse.json(
++            { path, bytes: body.length },
++            { status: 201, headers },
++          );
++        }
+        return HttpServerResponse.text(path, { headers });
+-      }),
++      }).pipe(Effect.orDie),
+```
+
+`uploadFile` can fail, and `fetch` can't have a failure in its type. `Effect.orDie` turns one into a defect.
+
+## Serve a file on GET
+
+```diff lang="typescript"
+// src/Api.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
++import * as Stream from "effect/Stream";
+import { Files } from "./Files.ts";
+```
+
+```diff lang="typescript"
+// src/Api.ts
+-        return HttpServerResponse.text(path, { headers });
++
++        return yield* files.downloadFile(path).pipe(
++          Effect.flatMap((file) => Stream.mkString(Stream.decodeText(file.body))),
++          Effect.map((text) => HttpServerResponse.text(text, { headers })),
++          Effect.catchTag("ObjectNotFound", () =>
++            Effect.succeed(HttpServerResponse.text("not found", { status: 404, headers })),
++          ),
++        );
+      }).pipe(Effect.orDie),
+```
+
+`downloadFile` fails with `ObjectNotFound` when the zone has no such file. Catching that tag answers a 404.
+
+## Deploy and try it
+
+<PackageManagers run="alchemy deploy" />
+
+```sh
+curl -X PUT "$API_URL/files/notes/hello.txt" -d "hello"
+# 201 {"path":"notes/hello.txt","bytes":5}
+curl "$API_URL/files/notes/hello.txt"
+# hello
+```
+
+## The whole script
+
+```typescript
+// src/Api.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Stream from "effect/Stream";
+import { Files } from "./Files.ts";
+
+// The script is served through a pull zone: nothing it answers is cached.
+const headers = { "cache-control": "no-store" };
+
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    // Construction: binds the zone's password into the script as a secret.
+    const zone = yield* Files;
+    const files = yield* Bunny.Storage.ReadWriteZone(zone);
+
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const { pathname } = new URL(request.url, "http://script");
+        if (!pathname.startsWith("/files/") || pathname.endsWith("/")) {
+          return HttpServerResponse.text("PUT or GET /files/<name>", { headers });
+        }
+        const path = pathname.slice("/files/".length);
+
+        if (request.method === "PUT") {
+          const body = yield* request.text;
+          yield* files.uploadFile(path, body);
+          return yield* HttpServerResponse.json(
+            { path, bytes: body.length },
+            { status: 201, headers },
+          );
+        }
+
+        return yield* files.downloadFile(path).pipe(
+          Effect.flatMap((file) => Stream.mkString(Stream.decodeText(file.body))),
+          Effect.map((text) => HttpServerResponse.text(text, { headers })),
+          Effect.catchTag("ObjectNotFound", () =>
+            Effect.succeed(HttpServerResponse.text("not found", { status: 404, headers })),
+          ),
+        );
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Bunny.Storage.ReadWriteZoneHttp)),
+) {}
+```
+
+## Recap
+
+You now have:
+
+- An Edge Script on a `*.bunny.run` hostname
+- A second storage zone, `Files`, bound to it with `ReadWriteZone`
+- `PUT /files/<name>` and `GET /files/<name>` routes, with a 404 for a missing file
+
+The script holds the password of `Files` and nothing else: it can't touch `Site`, and it has no account key.
+
+In [Part 3](/bunny/tutorial/part-3), you add a database with migrations.

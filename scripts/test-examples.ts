@@ -183,6 +183,35 @@ const examples = [
   "./examples/fly-redis",
   "./examples/fly-bucket",
   "./examples/fly-postgres",
+  "./examples/bunny-edge-script",
+  "./examples/bunny-edge-script-async",
+  "./examples/bunny-edge-script-httpapi",
+  "./examples/bunny-edge-script-rpc",
+  "./examples/bunny-service-to-service",
+  "./examples/bunny-cdn-storage",
+  "./examples/bunny-database",
+  "./examples/bunny-magic-container",
+  "./examples/bunny-dns",
+  "./examples/bunny-stream",
+  "./examples/bunny-cloudflare-worker",
+  // The other bunny.net framework sites, commented like the Fly and Hetzner
+  // ones so a run does not provision every site; run one from its
+  // directory with `bun test`.
+  // "./examples/bunny-website-effect-ui",
+  // "./examples/bunny-website-sveltekit",
+  // "./examples/bunny-website-react-router",
+  // "./examples/bunny-website-vocs",
+  // "./examples/bunny-website-foldkit",
+  "./examples/bunny-static-site",
+  "./examples/bunny-website-vite",
+  // "./examples/bunny-website-astro",
+  // "./examples/bunny-website-solidstart",
+  // "./examples/bunny-website-tanstack-start",
+  // "./examples/bunny-website-nuxt",
+  // "./examples/bunny-website-waku",
+  // "./examples/bunny-website-octane",
+  // "./examples/bunny-website-vinext",
+  // "./examples/bunny-website-nextjs",
 ] as const;
 
 // The AWS examples share one floci emulator container (`alchemy-floci`):

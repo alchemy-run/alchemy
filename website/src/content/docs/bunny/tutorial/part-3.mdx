@@ -1,0 +1,298 @@
+---
+title: "Part 3: Add a Database"
+description: Create a Bunny Database, apply SQL migrations on deploy, and read and write rows from an Edge Script through a token of its own.
+sidebar:
+  order: 3
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+In [Part 2](/bunny/tutorial/part-2) an Edge Script stored files. Now you add a **Bunny Database**, a libSQL database, and a second script that keeps notes in it.
+
+## Install the libSQL client
+
+The script talks to the database with libSQL's own client:
+
+<PackageManagers add="@libsql/client" />
+
+## Write a migration
+
+A migration is a `.sql` file. Create `migrations/0001_notes.sql`:
+
+```sql
+CREATE TABLE notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  body TEXT NOT NULL
+);
+```
+
+## Declare the database and a script
+
+Create `src/Notes.ts` with the database and a script that only says what it serves:
+
+```typescript
+// src/Notes.ts
+// An Effect Edge Script that reads and writes a Bunny Database.
+import * as Bunny from "@alchemy.run/bunny";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+// Pending `.sql` files are applied on every deploy; the path is relative to
+// where the deploy runs.
+export const Db = Bunny.Database.Database("Db", { migrations: "./migrations" });
+
+// The script is served through a pull zone: nothing it answers is cached.
+const headers = { "cache-control": "no-store" };
+
+export default class Notes extends Bunny.Scripting.EdgeScript<Notes>()(
+  "Notes",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text("POST or GET /notes", { headers });
+      }),
+    };
+  }),
+) {}
+```
+
+`migrations: "./migrations"` applies every `.sql` file the database hasn't seen yet, in order, on each deploy.
+
+## Deploy them from the Stack
+
+```diff lang="typescript"
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import Api from "./src/Api.ts";
++import Notes, { Db } from "./src/Notes.ts";
+
+export default Alchemy.Stack(
+  "MyApp",
+  { providers: Bunny.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const site = yield* Bunny.Storage.StorageZone("Site", {});
+    const api = yield* Api;
++    const db = yield* Db;
++    const notes = yield* Notes;
+```
+
+```diff lang="typescript"
+// alchemy.run.ts
+    return {
+      url: cdn.url,
+      apiUrl: api.url.as<string>(),
++      notesUrl: notes.url.as<string>(),
++      databaseId: db.databaseId,
+      storageZoneId: site.storageZoneId,
+      edgeRuleId: rule.edgeRuleId,
+      fileCount: assets.fileCount,
+    };
+```
+
+<PackageManagers run="alchemy deploy" />
+
+The deploy creates the database, creates the `notes` table, and records the migration in a table named `__alchemy_migrations`.
+
+## Connect the script to the database
+
+```diff lang="typescript"
+// src/Notes.ts
+export default class Notes extends Bunny.Scripting.EdgeScript<Notes>()(
+  "Notes",
+  { main: import.meta.url },
+  Effect.gen(function* () {
++    // Construction: mints a token for this script and binds it as a secret.
++    const database = yield* Db;
++    const conn = yield* Bunny.Database.Connect(database);
++
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text("POST or GET /notes", { headers });
+      }),
+    };
+-  }),
++  }).pipe(Effect.provide(Bunny.Database.ConnectHttp)),
+) {}
+```
+
+`Bunny.Database.Connect(database)` creates a database token for this script and stores it there as a secret, with the database's URL. The token is `full-access` and only works on this database. Your account API key stays on your machine.
+
+## Run a statement
+
+`conn.url` and `conn.authToken` are read while the script runs. Hand them to the libSQL client:
+
+```diff lang="typescript"
+// src/Notes.ts
+// An Effect Edge Script that reads and writes a Bunny Database.
+import * as Bunny from "@alchemy.run/bunny";
++import { createClient, type InStatement } from "@libsql/client";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
++import * as Redacted from "effect/Redacted";
+```
+
+```diff lang="typescript"
+// src/Notes.ts
+    const database = yield* Db;
+    const conn = yield* Bunny.Database.Connect(database);
+
++    /** Run one statement over libSQL's HTTP protocol. */
++    const execute = (statement: InStatement) =>
++      Effect.gen(function* () {
++        const url = yield* conn.url;
++        const authToken = yield* conn.authToken;
++        const client = createClient({ url, authToken: Redacted.value(authToken) });
++        return yield* Effect.promise(() => client.execute(statement)).pipe(
++          Effect.ensuring(Effect.sync(() => client.close())),
++        );
++      });
++
+    return {
+```
+
+The script's bundle resolves `@libsql/client` to its web build, the one that speaks HTTP.
+
+## List the notes
+
+```diff lang="typescript"
+// src/Notes.ts
+import * as Effect from "effect/Effect";
++import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+```
+
+```diff lang="typescript"
+// src/Notes.ts
+    return {
+      fetch: Effect.gen(function* () {
+-        return HttpServerResponse.text("POST or GET /notes", { headers });
++        const request = yield* HttpServerRequest;
++        const { pathname } = new URL(request.url, "http://script");
++        if (pathname !== "/notes") {
++          return HttpServerResponse.text("POST or GET /notes", { headers });
++        }
++
++        const notes = yield* execute("SELECT id, body FROM notes ORDER BY id");
++        return yield* HttpServerResponse.json(notes.rows, { headers });
+-      }),
++      }).pipe(Effect.orDie),
+    };
+```
+
+## Insert a note on POST
+
+```diff lang="typescript"
+// src/Notes.ts
+          return HttpServerResponse.text("POST or GET /notes", { headers });
+        }
+
++        if (request.method === "POST") {
++          const body = yield* request.text;
++          const inserted = yield* execute({
++            sql: "INSERT INTO notes (body) VALUES (?) RETURNING id, body",
++            args: [body],
++          });
++          return yield* HttpServerResponse.json(inserted.rows[0], { status: 201, headers });
++        }
++
+        const notes = yield* execute("SELECT id, body FROM notes ORDER BY id");
+```
+
+The `?` placeholder keeps the request body out of the SQL text.
+
+## Deploy and try it
+
+<PackageManagers run="alchemy deploy" />
+
+```sh
+curl -X POST "$NOTES_URL/notes" -d "remember the milk"
+# 201 {"id":1,"body":"remember the milk"}
+curl "$NOTES_URL/notes"
+# [{"id":1,"body":"remember the milk"}]
+```
+
+## Change the schema
+
+Add a file. Never edit one that has been applied. Create `migrations/0002_tags.sql`:
+
+```sql
+CREATE TABLE tags (id INTEGER PRIMARY KEY);
+```
+
+Deploy again. Only `0002_tags.sql` runs, and the rows in `notes` stay.
+
+## The whole script
+
+```typescript
+// src/Notes.ts
+// An Effect Edge Script that reads and writes a Bunny Database.
+import * as Bunny from "@alchemy.run/bunny";
+import { createClient, type InStatement } from "@libsql/client";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Redacted from "effect/Redacted";
+
+// Pending `.sql` files are applied on every deploy; the path is relative to
+// where the deploy runs.
+export const Db = Bunny.Database.Database("Db", { migrations: "./migrations" });
+
+// The script is served through a pull zone: nothing it answers is cached.
+const headers = { "cache-control": "no-store" };
+
+export default class Notes extends Bunny.Scripting.EdgeScript<Notes>()(
+  "Notes",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    // Construction: mints a token for this script and binds it as a secret.
+    const database = yield* Db;
+    const conn = yield* Bunny.Database.Connect(database);
+
+    /** Run one statement over libSQL's HTTP protocol. */
+    const execute = (statement: InStatement) =>
+      Effect.gen(function* () {
+        const url = yield* conn.url;
+        const authToken = yield* conn.authToken;
+        const client = createClient({ url, authToken: Redacted.value(authToken) });
+        return yield* Effect.promise(() => client.execute(statement)).pipe(
+          Effect.ensuring(Effect.sync(() => client.close())),
+        );
+      });
+
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const { pathname } = new URL(request.url, "http://script");
+        if (pathname !== "/notes") {
+          return HttpServerResponse.text("POST or GET /notes", { headers });
+        }
+
+        if (request.method === "POST") {
+          const body = yield* request.text;
+          const inserted = yield* execute({
+            sql: "INSERT INTO notes (body) VALUES (?) RETURNING id, body",
+            args: [body],
+          });
+          return yield* HttpServerResponse.json(inserted.rows[0], { status: 201, headers });
+        }
+
+        const notes = yield* execute("SELECT id, body FROM notes ORDER BY id");
+        return yield* HttpServerResponse.json(notes.rows, { headers });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Bunny.Database.ConnectHttp)),
+) {}
+```
+
+## Recap
+
+You now have:
+
+- A Bunny Database whose schema is the `.sql` files in `migrations/`
+- A `Notes` script with a database token of its own
+- `POST /notes` and `GET /notes` routes
+
+In [Part 4](/bunny/tutorial/part-4), you serve the site from your own domain.

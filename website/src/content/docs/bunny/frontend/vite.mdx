@@ -1,0 +1,104 @@
+---
+title: Vite
+description: "Deploy a Vite app to bunny.net with Bunny.Website.Vite — the build output in a storage zone behind a pull zone, with no Edge Script and no server."
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+export const devDeps = "@alchemy.run/frontend-frameworks";
+
+`Bunny.Website.Vite` deploys a plain [Vite](https://vite.dev) project to bunny.net. It runs `vite build`, uploads the output to a storage zone and serves it through a pull zone. No Edge Script, no container and no server run. Use it for client-only projects: a React, Vue or Solid single-page app, or an `index.html` multi-page app.
+
+## Install
+
+The build integration ships separately. It only runs at deploy time, so a dev dependency is enough:
+
+<PackageManagers dev={devDeps} />
+
+## Deploy the site
+
+```typescript
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "BunnyWebsiteViteExample",
+  {
+    providers: Bunny.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const web = yield* Bunny.Website.Vite("Web", {
+      memo: {
+        include: ["index.html", "src/**", "package.json", "vite.config.ts"],
+      },
+    });
+
+    return {
+      url: web.url,
+      pullZoneId: web.pullZone?.pullZoneId,
+      storageZoneId: web.storageZone?.storageZoneId,
+    };
+  }),
+);
+```
+
+Run `alchemy deploy`. `web.url` is the pull zone's address, `https://<name>.b-cdn.net`.
+
+A path that matches no file gets the index page with status 200, so client-side routes deep-link.
+
+## Pass build-time environment
+
+```typescript
+const site = yield* Bunny.Website.Vite("Web", {
+  env: { VITE_API_URL: "https://api.example.com" },
+});
+```
+
+`env` reaches `vite build` and the dev server. There is no server to read it later: a `VITE_` value ends up in the bundle, so don't pass a secret.
+
+## Deploy a multi-page site
+
+```typescript
+const site = yield* Bunny.Website.Vite("Docs", {
+  assets: { notFoundHandling: "404-page" },
+});
+```
+
+An unknown path then gets your `404.html` with a 404, in place of the index page.
+
+## Change the output directory or the base path
+
+```typescript
+const site = yield* Bunny.Website.Vite("Docs", {
+  vite: { outDir: "build", base: "/docs/" },
+});
+```
+
+`vite` is merged over your `vite.config.*`.
+
+## Redeploy
+
+A redeploy uploads only the files that changed, deletes the ones that are gone and purges them from the pull zone. Browsers keep the content-hashed files under `assets/` for a year and revalidate everything else.
+
+## Add a custom domain
+
+```typescript
+const site = yield* Bunny.Website.Vite("Web", {
+  domain: { name: "www.example.com", dns: Bunny.DNS.Adapter() },
+});
+```
+
+`Bunny.DNS.Adapter()` publishes the `CNAME` in your bunny.net DNS zone, and bunny.net issues a free certificate for the name. See [Websites](/bunny/frontend/websites#serve-the-site-on-your-own-domain) for DNS hosted elsewhere.
+
+## Local development
+
+`alchemy dev` runs Vite's own dev server with hot reload and creates nothing on bunny.net. `web.url` is the local address. Wrap the site in `Alchemy.remote()` to deploy it for real during dev.
+
+## Where next
+
+- [Websites](/bunny/frontend/websites): the hosting model and the settings every site shares.
+- [`Vite` reference](/providers/bunny/website/vite): every prop.
+- The [`bunny-website-vite`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-website-vite) example.

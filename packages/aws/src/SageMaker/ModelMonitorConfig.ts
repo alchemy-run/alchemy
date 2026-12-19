@@ -1,5 +1,5 @@
 import * as sagemaker from "@distilled.cloud/aws/sagemaker";
-import * as preview from "@distilled.cloud/aws/unstable/sagemaker";
+import * as preview from "@distilled.cloud/aws/sagemaker";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";

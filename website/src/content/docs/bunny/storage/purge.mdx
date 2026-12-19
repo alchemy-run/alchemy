@@ -1,0 +1,125 @@
+---
+title: Purging the cache
+description: Drop cached files from a bunny.net pull zone before they expire — on deploy with an AssetDeployment, or from a running program with the PurgeUrl and PurgeCache bindings.
+---
+
+import Records from "../../../../components/diagrams/Records.astro";
+
+A pull zone keeps a copy of each file until its cache time runs out. A **purge** drops copies early, so the next request fetches the file from the origin again. You can purge one URL, everything under a path, the files carrying a cache tag, or the whole zone.
+
+<Records
+  title="Site · cached at the edge"
+  columns={["URL", "cache tag"]}
+  rows={[
+    ["https://site.b-cdn.net/images/hero.jpg", ""],
+    ["https://site.b-cdn.net/images/logo.png", ""],
+    ["https://site.b-cdn.net/index.html", ""],
+    ["https://site.b-cdn.net/products/42", "product-42"],
+  ]}
+  query={{ label: "purgeUrl({ url: 'https://site.b-cdn.net/images/*' })", rows: [0, 1], prefix: "https://site.b-cdn.net/images/" }}
+  caption="A URL ending in * purges everything under that path. The other copies stay."
+/>
+
+## Purge on deploy
+
+An `AssetDeployment` with a `pullZone` purges what a deploy changed:
+
+```typescript
+const zone = yield* Bunny.Storage.StorageZone("Files", {});
+const cdn = yield* Bunny.CDN.PullZone("Cdn", {
+  storageZoneId: zone.storageZoneId,
+});
+const files = yield* Bunny.Website.AssetDeployment("Assets", {
+  storageZone: zone,
+  sourcePath: "./dist",
+  pullZone: cdn,
+});
+```
+
+It purges the URL of each changed or deleted file. A change to an HTML file purges the whole zone, because a page is cached under several URLs. `files.purged` says what the last deploy purged: `"all"`, or the URLs.
+
+## Purge a URL from a program
+
+Bind the pull zone with `PurgeUrl` and provide `PurgeUrlHttp`:
+
+```typescript
+// src/Publisher.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Site = Bunny.CDN.PullZone("Site", { originUrl: "https://example.com" });
+
+export default class Publisher extends Cloudflare.Worker<Publisher>()(
+  "Publisher",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const site = yield* Site;
+    const purgeUrl = yield* Bunny.CDN.PurgeUrl(site);
+    const hostname = yield* site.hostname;
+    return {
+      fetch: Effect.gen(function* () {
+        const host = yield* hostname;
+        yield* purgeUrl({ url: `https://${host}/index.html` });
+        return HttpServerResponse.text("purged");
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Bunny.CDN.PurgeUrlHttp)),
+) {}
+```
+
+The host's scoped API key gets `PullZone.Purge` on this pull zone only. `url` is the full URL as visitors request it, on any hostname of the zone. A URL of another zone fails with `Forbidden`.
+
+## Purge everything under a path
+
+End the URL with `*`:
+
+```typescript
+yield* purgeUrl({ url: `https://${host}/images/*` });
+```
+
+## Purge the whole zone
+
+Bind `PurgeCache` and provide `PurgeCacheHttp`:
+
+```typescript
+// src/Publisher.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Site = Bunny.CDN.PullZone("Site", { originUrl: "https://example.com" });
+
+export default class Publisher extends Cloudflare.Worker<Publisher>()(
+  "Publisher",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const site = yield* Site;
+    const purgeCache = yield* Bunny.CDN.PurgeCache(site);
+    return {
+      fetch: Effect.gen(function* () {
+        yield* purgeCache();
+        return HttpServerResponse.text("purged");
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Bunny.CDN.PurgeCacheHttp)),
+) {}
+```
+
+It grants the same permission, `PullZone.Purge` on this zone only. bunny.net answers before the purge has reached every edge server: a whole-zone purge takes a few seconds to show.
+
+## Purge by cache tag
+
+Have the origin tag related files with a `CDN-Tag` response header, then purge them together:
+
+```typescript
+// the origin answered these files with `CDN-Tag: product-42`
+yield* purgeCache({ cacheTag: "product-42" });
+```
+
+## Where next
+
+- [Pull zones](/bunny/storage/pull-zones): cache times, so fewer things need purging.
+- [Bindings from other clouds](/bunny/bindings): what the host's key can and can't do.

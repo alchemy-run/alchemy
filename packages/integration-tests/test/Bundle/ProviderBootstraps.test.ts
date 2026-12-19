@@ -38,6 +38,8 @@ const BOOTSTRAPS = [
   ["@alchemy.run/e2b", "@alchemy.run/e2b/Bootstrap"],
   ["@alchemy.run/archil", "@alchemy.run/archil/Bootstrap"],
   ["@alchemy.run/boat", "@alchemy.run/boat/Bootstrap"],
+  ["@alchemy.run/bunny", "@alchemy.run/bunny/Containers/Bootstrap"],
+  ["@alchemy.run/bunny", "@alchemy.run/bunny/Scripting/Bootstrap"],
   ["@alchemy.run/fly", "@alchemy.run/fly/Bootstrap"],
   ["@alchemy.run/hetzner", "@alchemy.run/hetzner/Bootstrap"],
   ["@alchemy.run/modal", "@alchemy.run/modal/Bootstrap"],

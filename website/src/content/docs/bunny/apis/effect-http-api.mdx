@@ -1,0 +1,401 @@
+---
+title: Effect HTTP API on an Edge Script
+description: Build a schema-validated HTTP API with Effect's HttpApi module, serve it from a bunny.net Edge Script, and call it from a typed client.
+sidebar:
+  order: 1
+---
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+`HttpApi` gives you real REST endpoints, with paths, path parameters
+and typed bodies, behind a typed client. Use it when the API's callers
+aren't all Effect, or aren't TypeScript. The concept lives at
+[Effect HTTP](/apis/effect-http).
+
+Here the API stores jobs as JSON files in an Edge Storage zone and runs
+in an [Edge Script](/bunny/compute/edge-scripts).
+
+## Define the schema
+
+```typescript
+// src/Job.ts
+import * as Schema from "effect/Schema";
+
+export const JobId = Schema.String.annotate({
+  description: "The ID of the job",
+});
+
+/** One job, stored as one JSON file in the `Jobs` storage zone. */
+export const Job = Schema.Struct({
+  id: JobId,
+  content: Schema.String,
+  createdAt: Schema.String,
+});
+export type Job = typeof Job.Type;
+
+/** No job has this ID. */
+export class JobNotFound extends Schema.TaggedError<JobNotFound>()(
+  "JobNotFound",
+  { id: JobId },
+  { httpApiStatus: 404 },
+) {}
+
+/**
+ * Edge Storage refused or failed the call. `reason` is the typed error's
+ * tag, never the raw bunny.net message.
+ */
+export class JobStoreUnavailable extends Schema.TaggedError<JobStoreUnavailable>()(
+  "JobStoreUnavailable",
+  { reason: Schema.String },
+  { httpApiStatus: 503 },
+) {}
+```
+
+`httpApiStatus` sets the status each error is sent with.
+
+## Declare the API
+
+```typescript
+// src/JobApi.ts
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
+import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
+import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
+import * as Schema from "effect/Schema";
+import { Job, JobId, JobNotFound, JobStoreUnavailable } from "./Job.ts";
+
+const JobParams = Schema.Struct({ id: JobId });
+
+export const createJob = HttpApiEndpoint.post("createJob", "/jobs", {
+  payload: Schema.Struct({ content: Schema.String }),
+  success: Job.pipe(HttpApiSchema.status(201)),
+  error: JobStoreUnavailable,
+});
+
+export const getJob = HttpApiEndpoint.get("getJob", "/jobs/:id", {
+  params: JobParams,
+  success: Job,
+  error: [JobNotFound, JobStoreUnavailable],
+});
+
+export const listJobs = HttpApiEndpoint.get("listJobs", "/jobs", {
+  success: Schema.Array(Job),
+  error: JobStoreUnavailable,
+});
+
+export const deleteJob = HttpApiEndpoint.delete("deleteJob", "/jobs/:id", {
+  params: JobParams,
+  success: HttpApiSchema.NoContent,
+  error: JobStoreUnavailable,
+});
+
+export const health = HttpApiEndpoint.get("health", "/health", {
+  success: Schema.String,
+});
+
+/**
+ * The API contract. The Edge Script serves it, and the test (or any client)
+ * derives a typed client from the same value with `HttpApiClient.make`.
+ */
+export class JobApi extends HttpApi.make("JobApi").add(
+  HttpApiGroup.make("Jobs").add(createJob, getJob, listJobs, deleteJob, health),
+) {}
+```
+
+`JobApi` is a plain value. The script and the client both import it.
+
+## Declare the storage zone
+
+```typescript
+// src/resources.ts
+import * as Bunny from "@alchemy.run/bunny";
+
+/** The storage zone that holds the jobs: one file per job, `jobs/<id>.json`. */
+export const Jobs = Bunny.Storage.StorageZone("Jobs", {});
+
+/** The directory every job lives in. */
+export const JOB_DIRECTORY = "jobs/";
+```
+
+## Store the jobs
+
+Put the storage behind a service of your own, so the handlers don't
+depend on bunny.net:
+
+```typescript
+// src/JobStorage.ts
+import * as Bunny from "@alchemy.run/bunny";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { Job, JobStoreUnavailable } from "./Job.ts";
+import { JOB_DIRECTORY, Jobs } from "./resources.ts";
+
+/**
+ * Where jobs live. The API depends on this interface, not on bunny.net, so a
+ * test or another cloud can swap the implementation.
+ */
+export class JobStorage extends Context.Service<
+  JobStorage,
+  {
+    putJob(job: Job): Effect.Effect<Job, JobStoreUnavailable, RuntimeContext>;
+    getJob(id: string): Effect.Effect<Job | undefined, JobStoreUnavailable, RuntimeContext>;
+    listJobs(): Effect.Effect<readonly Job[], JobStoreUnavailable, RuntimeContext>;
+    deleteJob(id: string): Effect.Effect<void, JobStoreUnavailable, RuntimeContext>;
+  }
+>()("JobStorage") {}
+
+/** Map a typed error to the API's error, keeping only its tag. */
+const unavailable = (error: { readonly _tag: string }) =>
+  new JobStoreUnavailable({ reason: error._tag });
+
+const pathOf = (id: string) => `${JOB_DIRECTORY}${id}.json`;
+
+const decodeJob = Schema.decodeUnknownEffect(Schema.fromJsonString(Job));
+
+/**
+ * {@link JobStorage} on Edge Storage. `ReadWriteZone` binds the zone's
+ * password into the script as a secret and returns a typed client. The
+ * password reaches the `Jobs` zone only.
+ */
+export const JobStorageZone = Layer.effect(
+  JobStorage,
+  Effect.gen(function* () {
+    const zone = yield* Jobs;
+    const files = yield* Bunny.Storage.ReadWriteZone(zone);
+
+    const getJob = (id: string) =>
+      files.downloadFile(pathOf(id)).pipe(
+        Effect.flatMap((file) => Stream.mkString(Stream.decodeText(file.body))),
+        Effect.flatMap(decodeJob),
+        Effect.catchTag("ObjectNotFound", () => Effect.succeed(undefined)),
+        Effect.mapError(unavailable),
+      );
+
+    return JobStorage.of({
+      putJob: (job) =>
+        files
+          .uploadFile(pathOf(job.id), JSON.stringify(job))
+          .pipe(Effect.as(job), Effect.mapError(unavailable)),
+      getJob,
+      // One request per job keeps the example short: Edge Storage lists a
+      // directory's files, not their content.
+      listJobs: () =>
+        files.listFiles(JOB_DIRECTORY).pipe(
+          Effect.mapError(unavailable),
+          Effect.flatMap((objects) =>
+            Effect.forEach(
+              objects.filter((object) => !object.IsDirectory),
+              (object) => getJob((object.ObjectName ?? "").replace(/\.json$/, "")),
+              { concurrency: 5 },
+            ),
+          ),
+          Effect.map((jobs) => jobs.filter((job) => job !== undefined)),
+        ),
+      // A missing file succeeds, so DELETE is idempotent.
+      deleteJob: (id) =>
+        files.deleteFile(pathOf(id)).pipe(
+          Effect.asVoid,
+          Effect.catchTag("ObjectNotFound", () => Effect.void),
+          Effect.mapError(unavailable),
+        ),
+    });
+  }),
+).pipe(Layer.provide(Bunny.Storage.ReadWriteZoneHttp));
+```
+
+`Bunny.Storage.ReadWriteZone(zone)` stores the zone's password on the
+script as a secret and returns a client for its files. The password
+reaches the `Jobs` zone only.
+
+## Implement the handlers
+
+```typescript
+// src/JobApiLive.ts
+import * as Effect from "effect/Effect";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as Layer from "effect/Layer";
+import { JobNotFound } from "./Job.ts";
+import { JobApi } from "./JobApi.ts";
+import { JobStorage } from "./JobStorage.ts";
+
+/** The handlers for every endpoint of {@link JobApi}. */
+const JobsLive = HttpApiBuilder.group(JobApi, "Jobs", (handlers) =>
+  Effect.gen(function* () {
+    const storage = yield* JobStorage;
+
+    return handlers
+      .handle("createJob", ({ payload }) =>
+        Effect.sync(() => ({
+          id: crypto.randomUUID(),
+          content: payload.content,
+          createdAt: new Date().toISOString(),
+        })).pipe(Effect.flatMap((job) => storage.putJob(job))),
+      )
+      .handle("getJob", ({ params }) =>
+        storage
+          .getJob(params.id)
+          .pipe(
+            Effect.flatMap((job) =>
+              job === undefined
+                ? Effect.fail(new JobNotFound({ id: params.id }))
+                : Effect.succeed(job),
+            ),
+          ),
+      )
+      .handle("listJobs", () => storage.listJobs())
+      .handle("deleteJob", ({ params }) => storage.deleteJob(params.id))
+      .handle("health", () => Effect.succeed("ok"));
+  }),
+);
+
+/** The router layer: the API plus its handlers. */
+export const JobApiLive = HttpApiBuilder.layer(JobApi).pipe(Layer.provide(JobsLive));
+```
+
+Handlers get typed input and must return the declared types.
+`JobNotFound` is sent as a 404 and `JobStoreUnavailable` as a 503.
+
+## Serve it from an Edge Script
+
+`HttpRouter.toHttpEffect` turns the API into the script's `fetch`:
+
+```typescript
+// src/Api.ts
+// An Effect Edge Script that serves an Effect `HttpApi`: this file is both
+// the declaration the stack deploys and the program that runs at the edge.
+import * as Bunny from "@alchemy.run/bunny";
+import * as Effect from "effect/Effect";
+import * as Etag from "effect/http/Etag";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import { JobApiLive } from "./JobApiLive.ts";
+import { JobStorageZone } from "./JobStorage.ts";
+
+// `HttpPlatform.layer` needs a file system, which an Edge Script has none
+// of. The API serves no files, so its two file responses are never called.
+const HttpPlatformStub = Layer.succeed(HttpPlatform.HttpPlatform, {
+  platform: "web",
+  compression: {
+    algorithms: new Set<never>(),
+    compressResponse: (response) => Effect.succeed(response),
+  },
+  fileResponse: () => Effect.die("HttpPlatform.fileResponse not supported"),
+  fileWebResponse: () => Effect.die("HttpPlatform.fileWebResponse not supported"),
+});
+
+/**
+ * The Job API on a bunny.net Edge Script. `HttpRouter.toHttpEffect` turns the
+ * `HttpApi` layer into the script's `fetch`. Building it runs the handlers'
+ * init once, which binds the `Jobs` storage zone to the script.
+ */
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  HttpRouter.toHttpEffect(JobApiLive).pipe(
+    Effect.map((fetch) => ({
+      // The script is served through a pull zone: nothing it answers is cached.
+      fetch: Effect.map(fetch, HttpServerResponse.setHeader("cache-control", "no-store")),
+    })),
+    Effect.provide(Layer.mergeAll(JobStorageZone, HttpPlatformStub, Etag.layer, Path.layer)),
+  ),
+) {}
+```
+
+An Edge Script has no file system, so `HttpPlatformStub` stands in for
+`HttpPlatform.layer`. A script answers through a pull zone, which would
+cache a `GET`, so every response is sent with `cache-control: no-store`.
+
+## Add it to the Stack
+
+```typescript
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import Api from "./src/Api.ts";
+import { Jobs } from "./src/resources.ts";
+
+export default Alchemy.Stack(
+  "BunnyEdgeScriptHttpApiExample",
+  { providers: Bunny.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const jobs = yield* Jobs;
+    const api = yield* Api;
+
+    return {
+      url: api.url.as<string>(),
+      scriptId: api.scriptId,
+      zoneName: jobs.name,
+      region: jobs.region,
+      password: jobs.password,
+    };
+  }),
+);
+```
+
+<PackageManagers run="alchemy deploy" />
+
+`url` is the script's `*.bunny.run` address. A payload that doesn't
+match the schema gets a 400 with the validation errors.
+
+## Call it from a typed test
+
+The same `JobApi` value builds a typed client:
+
+```typescript
+// test/api.test.ts
+import { expect } from "bun:test";
+import * as Bunny from "@alchemy.run/bunny";
+import * as Test from "@alchemy.run/test/Bun";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as HttpApiClient from "effect/http-api/HttpApiClient";
+import * as Schedule from "effect/Schedule";
+import Stack from "../alchemy.run.ts";
+import { JobApi } from "../src/JobApi.ts";
+
+const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+  providers: Bunny.providers(),
+  state: Alchemy.localState(),
+});
+
+const stack = beforeAll(deploy(Stack), { timeout: 300_000 });
+afterAll(destroy(Stack), { timeout: 300_000 });
+
+test(
+  "creates, reads and deletes a job",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const api = yield* HttpApiClient.make(JobApi, { baseUrl: url });
+
+    const created = yield* api.Jobs.createJob({
+      payload: { content: "render the quarterly report" },
+    }).pipe(Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 10 }));
+
+    expect(yield* api.Jobs.getJob({ params: { id: created.id } })).toEqual(created);
+
+    yield* api.Jobs.deleteJob({ params: { id: created.id } });
+    const missing = yield* api.Jobs.getJob({ params: { id: created.id } }).pipe(Effect.flip);
+    expect(missing).toMatchObject({ _tag: "JobNotFound", id: created.id });
+  }),
+  { timeout: 120_000 },
+);
+```
+
+## Where next
+
+- [Effect HTTP](/apis/effect-http): endpoints, groups and clients in
+  depth.
+- [Effect RPC on an Edge Script](/bunny/apis/effect-rpc): when every
+  caller is Effect.
+- [Edge Scripts](/bunny/compute/edge-scripts): the runtime, its limits
+  and its other bindings.
+- [Storage zones](/bunny/storage/storage-zones): the files behind the
+  API.
+- The [`bunny-edge-script-httpapi`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-edge-script-httpapi) example.

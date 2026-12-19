@@ -1,0 +1,183 @@
+{
+  "name": "@alchemy.run/bunny",
+  "version": "2.0.0-beta.88",
+  "description": "bunny.net CDN, Edge Storage, DNS, Edge Scripting, Magic Containers, databases, Shield and Stream for Alchemy.",
+  "keywords": [
+    "alchemy",
+    "bunny",
+    "bunny.net",
+    "cdn",
+    "effect",
+    "infrastructure-as-code"
+  ],
+  "homepage": "https://alchemy.run",
+  "bugs": {
+    "url": "https://github.com/alchemy-run/alchemy/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "Sam Goodwin <sam@alchemy.run>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alchemy-run/alchemy.git",
+    "directory": "packages/bunny"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Containers/Bootstrap": "./src/Containers/Bootstrap.ts",
+    "./Scripting/Bootstrap": "./src/Scripting/Bootstrap.ts",
+    "./Account": "./src/Account/index.ts",
+    "./CDN": "./src/CDN/index.ts",
+    "./Containers": "./src/Containers/index.ts",
+    "./Database": "./src/Database/index.ts",
+    "./DNS": "./src/DNS/index.ts",
+    "./LoadBalancing": "./src/LoadBalancing/index.ts",
+    "./Logging": "./src/Logging/index.ts",
+    "./Scripting": "./src/Scripting/index.ts",
+    "./Shield": "./src/Shield/index.ts",
+    "./Storage": "./src/Storage/index.ts",
+    "./Stream": "./src/Stream/index.ts",
+    "./Website": "./src/Website/index.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./lib/index.d.ts",
+        "bun": "./src/index.ts",
+        "worker": "./src/index.ts",
+        "default": "./lib/index.js"
+      },
+      "./Containers/Bootstrap": {
+        "types": "./src/Containers/Bootstrap.ts",
+        "bun": "./src/Containers/Bootstrap.ts",
+        "default": "./src/Containers/Bootstrap.ts"
+      },
+      "./Scripting/Bootstrap": {
+        "types": "./src/Scripting/Bootstrap.ts",
+        "bun": "./src/Scripting/Bootstrap.ts",
+        "default": "./src/Scripting/Bootstrap.ts"
+      },
+      "./Account": {
+        "types": "./lib/Account/index.d.ts",
+        "bun": "./src/Account/index.ts",
+        "worker": "./src/Account/index.ts",
+        "default": "./lib/Account/index.js"
+      },
+      "./CDN": {
+        "types": "./lib/CDN/index.d.ts",
+        "bun": "./src/CDN/index.ts",
+        "worker": "./src/CDN/index.ts",
+        "default": "./lib/CDN/index.js"
+      },
+      "./Containers": {
+        "types": "./lib/Containers/index.d.ts",
+        "bun": "./src/Containers/index.ts",
+        "worker": "./src/Containers/index.ts",
+        "default": "./lib/Containers/index.js"
+      },
+      "./Database": {
+        "types": "./lib/Database/index.d.ts",
+        "bun": "./src/Database/index.ts",
+        "worker": "./src/Database/index.ts",
+        "default": "./lib/Database/index.js"
+      },
+      "./DNS": {
+        "types": "./lib/DNS/index.d.ts",
+        "bun": "./src/DNS/index.ts",
+        "worker": "./src/DNS/index.ts",
+        "default": "./lib/DNS/index.js"
+      },
+      "./LoadBalancing": {
+        "types": "./lib/LoadBalancing/index.d.ts",
+        "bun": "./src/LoadBalancing/index.ts",
+        "worker": "./src/LoadBalancing/index.ts",
+        "default": "./lib/LoadBalancing/index.js"
+      },
+      "./Logging": {
+        "types": "./lib/Logging/index.d.ts",
+        "bun": "./src/Logging/index.ts",
+        "worker": "./src/Logging/index.ts",
+        "default": "./lib/Logging/index.js"
+      },
+      "./Scripting": {
+        "types": "./lib/Scripting/index.d.ts",
+        "bun": "./src/Scripting/index.ts",
+        "worker": "./src/Scripting/index.ts",
+        "default": "./lib/Scripting/index.js"
+      },
+      "./Shield": {
+        "types": "./lib/Shield/index.d.ts",
+        "bun": "./src/Shield/index.ts",
+        "worker": "./src/Shield/index.ts",
+        "default": "./lib/Shield/index.js"
+      },
+      "./Storage": {
+        "types": "./lib/Storage/index.d.ts",
+        "bun": "./src/Storage/index.ts",
+        "worker": "./src/Storage/index.ts",
+        "default": "./lib/Storage/index.js"
+      },
+      "./Stream": {
+        "types": "./lib/Stream/index.d.ts",
+        "bun": "./src/Stream/index.ts",
+        "worker": "./src/Stream/index.ts",
+        "default": "./lib/Stream/index.js"
+      },
+      "./Website": {
+        "types": "./lib/Website/index.d.ts",
+        "bun": "./src/Website/index.ts",
+        "worker": "./src/Website/index.ts",
+        "default": "./lib/Website/index.js"
+      },
+      "./internal/*": null,
+      "./*/internal": null,
+      "./*": {
+        "types": "./lib/*.d.ts",
+        "bun": "./src/*.ts",
+        "worker": "./src/*.ts",
+        "default": "./lib/*.js"
+      },
+      "./package.json": "./package.json"
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "build": "pnpm -r --filter \"{.}...\" run build:package",
+    "build:package": "node scripts/build.ts"
+  },
+  "dependencies": {
+    "@alchemy.run/docker": "workspace:*",
+    "@alchemy.run/sql": "workspace:*",
+    "@distilled.cloud/bunny": "workspace:*",
+    "@distilled.cloud/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@types/bun": "catalog:",
+    "alchemy": "workspace:*",
+    "effect": "catalog:",
+    "typescript": "catalog:"
+  },
+  "peerDependencies": {
+    "@effect/platform-node": "catalog:",
+    "alchemy": "workspace:*",
+    "effect": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "@effect/platform-node": {
+      "optional": true
+    }
+  },
+  "alchemy": {
+    "contributes": [
+      "@alchemy.run/bunny/Contributions"
+    ]
+  }
+}

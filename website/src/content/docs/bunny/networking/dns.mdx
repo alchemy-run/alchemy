@@ -1,0 +1,196 @@
+---
+title: DNS
+description: Host a domain's DNS on bunny.net with Bunny.DNS.Zone and Bunny.DNS.Record — delegation, record types, pull zone records, smart routing, DNSSEC, and the DNS adapter for custom domains on other platforms.
+---
+
+import Records from "../../../../components/diagrams/Records.astro";
+
+A **DNS zone** is the authoritative DNS for one domain. It holds **records**, each a type, a name relative to the zone and a value. The zone starts answering once you **delegate** the domain to it: at your registrar, you replace the domain's nameservers with the zone's.
+
+Besides the standard types, a bunny.net zone has `PullZone` and `Script` records, which point a name at a pull zone or an Edge Script by id.
+
+<Records
+  title="example.com · DNS zone"
+  columns={["name", "type", "value"]}
+  rows={[
+    ["", "TXT", "v=spf1 -all"],
+    ["cdn", "PullZone", "Cdn"],
+    ["www", "A", "203.0.113.10"],
+  ]}
+  query={{ label: "www.example.com?", rows: [2] }}
+  caption="A name is relative to the zone, and empty for the domain itself. A zone may hold several records with the same type and name."
+/>
+
+## Create a zone
+
+```typescript
+const zone = yield* Bunny.DNS.Zone("Zone", {
+  domain: "example.com",
+});
+// delegate the domain to these at the registrar
+const nameservers = zone.nameservers;
+```
+
+bunny.net creates a zone for any domain no other account has added, before you delegate it. A zone that already exists in your account for the domain is treated as someone else's until you deploy with `--adopt`. Changing `domain` replaces the zone.
+
+## Add records
+
+```typescript
+const www = yield* Bunny.DNS.Record("Www", {
+  zoneId: zone.zoneId,
+  type: "A",
+  name: "www",
+  value: "203.0.113.10",
+  ttl: 300,
+});
+
+const spf = yield* Bunny.DNS.Record("Spf", {
+  zoneId: zone.zoneId,
+  type: "TXT",
+  value: "v=spf1 -all",
+  comment: "this domain sends no mail",
+});
+```
+
+Leave `name` out for the domain itself. `ttl` is in seconds and defaults to 300. Changing a record's zone, type or name replaces it.
+
+## Add a mail record
+
+```typescript
+const mail = yield* Bunny.DNS.Record("Mail", {
+  zoneId: zone.zoneId,
+  type: "MX",
+  value: "mail.example.net",
+  priority: 10,
+});
+```
+
+## Point a name at a pull zone
+
+```typescript
+// `cdn.<domain>` answers with the pull zone's nearest edge servers.
+const cdn = yield* Bunny.CDN.PullZone("Cdn", { originUrl: "https://example.com" });
+const alias = yield* Bunny.DNS.Record("CdnAlias", {
+  zoneId: zone.zoneId,
+  type: "PullZone",
+  name: "cdn",
+  pullZoneId: cdn.pullZoneId,
+});
+```
+
+A `PullZone` record takes `pullZoneId` in place of a value. To serve the pull zone on that name over HTTPS, see [Custom domains & certificates](/bunny/networking/custom-domains).
+
+## Route by location
+
+Give two records the same name and a location each. bunny.net answers with the one closest to the visitor:
+
+```typescript
+const europe = yield* Bunny.DNS.Record("Europe", {
+  zoneId: zone.zoneId,
+  type: "A",
+  name: "app",
+  value: "203.0.113.10",
+  smartRoutingType: "geolocation",
+  geolocationLatitude: 50.11,
+  geolocationLongitude: 8.68,
+});
+const america = yield* Bunny.DNS.Record("America", {
+  zoneId: zone.zoneId,
+  type: "A",
+  name: "app",
+  value: "203.0.113.20",
+  smartRoutingType: "geolocation",
+  geolocationLatitude: 40.71,
+  geolocationLongitude: -74.01,
+});
+```
+
+## Sign the zone with DNSSEC
+
+```typescript
+const zone = yield* Bunny.DNS.Zone("Zone", {
+  domain: "example.com",
+  dnssec: true,
+});
+// publish at the registrar
+const ds = zone.ds;
+```
+
+## Add records to a zone Alchemy doesn't manage
+
+```typescript
+const zone = Bunny.DNS.Zone.lookup({ domain: "example.com" });
+const api = yield* Bunny.DNS.Record("Api", {
+  zoneId: zone.zoneId,
+  type: "CNAME",
+  name: "api",
+  value: "api.example.net",
+});
+```
+
+## Publish another platform's custom domain
+
+A site on AWS, Fly or Railway that takes `domain.dns` can publish its records in your bunny.net zone. Pass `Bunny.DNS.Adapter()`:
+
+```typescript
+yield* AWS.Website.StaticSite("Site", {
+  path: "./dist",
+  domain: {
+    name: "www.example.com",
+    dns: Bunny.DNS.Adapter({ zone: "example.com" }),
+  },
+});
+```
+
+The Stack needs `Bunny.providers()` beside the other cloud's. Leave `zone` out and the zone is found from the hostname. See [DNS adapters](/infrastructure-as-code/dns-adapters).
+
+## Read and change records while the app runs
+
+Bind the zone in a program. `ReadZone` gives the host's scoped key `DnsZone.Read` and `DnsZone.Statistics` on this zone only:
+
+```typescript
+// src/Api.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export const Zone = Bunny.DNS.Zone("Zone", { domain: "example.com" });
+
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const zone = yield* Zone;
+    const dns = yield* Bunny.DNS.ReadZone(zone);
+    return {
+      fetch: Effect.gen(function* () {
+        const addresses = yield* dns.listRecords({ type: "A" });
+        return yield* HttpServerResponse.json(
+          addresses.map((record) => ({ name: record.name, value: record.value })),
+        );
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Bunny.DNS.ReadZoneHttp)),
+) {}
+```
+
+`WriteZone` and `ReadWriteZone` grant `DnsZone.Update` on the zone and add `addRecord`, `updateRecord` and `deleteRecord`:
+
+```typescript
+const record = yield* dns.addRecord({
+  type: "A",
+  name: "preview",
+  value: "203.0.113.10",
+  ttl: 60,
+});
+yield* dns.deleteRecord(record.recordId);
+```
+
+A record a program adds is not in your Stack's state. It is deleted with the zone, not by a deploy. Declare a `Bunny.DNS.Record` for a record the Stack should own.
+
+## Where next
+
+- [Custom domains & certificates](/bunny/networking/custom-domains): serve a pull zone on a name of this zone.
+- [Zone reference](/providers/bunny/dns/zone) and [Record reference](/providers/bunny/dns/record): custom nameservers, query logging and every record type.
+- The [`bunny-dns`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-dns) example.

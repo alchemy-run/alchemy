@@ -1,0 +1,7 @@
+node_modules
+.alchemy/
+dist/
+.output/
+.nuxt/
+.vinxi/
+*.tsbuildinfo
