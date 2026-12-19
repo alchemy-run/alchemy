@@ -8,7 +8,7 @@ import type { Terminal } from "effect/Terminal";
 import type { HttpEffect } from "../Http.ts";
 import * as Http from "../Http.ts";
 import * as Output from "../Output.ts";
-import { packEnvValue, RuntimeContext, readEnvValue } from "../RuntimeContext.ts";
+import { packEnvValueKeepRedacted, RuntimeContext, readEnvValue } from "../RuntimeContext.ts";
 import { serveSandboxAgent, type SandboxAgentConfig } from "../SandboxAgent.ts";
 import { SANDBOX_IDLE_TIMEOUT_ENV, SANDBOX_TOKEN_ENV } from "../SandboxAgentClient.ts";
 import { optionalEnv } from "../Util/Env.ts";
@@ -59,9 +59,11 @@ export const createHostRuntimeContext =
       set: (bindingId: string, output: Output.Output) =>
         Effect.sync(() => {
           const key = bindingId.replaceAll(/[^a-zA-Z0-9]/g, "_");
-          // `packEnvValue` marker-packs Redacted values so they survive the
-          // Output → env round-trip.
-          env[key] = output.pipe(Output.map(packEnvValue));
+          // A secret stays `Redacted` on the outside, so the state store
+          // encrypts it and the host's provider can route it to a secret
+          // store. The packed string inside carries the marker the runtime
+          // `get` rebuilds the `Redacted` from.
+          env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
           return key;
         }),
       get: <T>(key: string) => readEnvValue<T>(key) as Effect.Effect<T>,
