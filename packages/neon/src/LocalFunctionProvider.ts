@@ -15,7 +15,12 @@ import * as SemVer from "effect/SemVer";
 import * as Stream from "effect/Stream";
 import { branchScopeOf, Function } from "./Function.ts";
 import { buildFunctionArtifact, validateFunctionZip } from "./FunctionArtifact.ts";
-import { FunctionConfigurationError, functionEnvironment, functionSlug } from "./FunctionConfig.ts";
+import {
+  alchemyEnvironment,
+  FunctionConfigurationError,
+  functionEnvironment,
+  functionSlug,
+} from "./FunctionConfig.ts";
 
 export const LocalFunctionProvider = () =>
   LocalProvider.make(
@@ -103,9 +108,7 @@ export const LocalFunctionProvider = () =>
                 env: {
                   ...base,
                   ...env,
-                  ALCHEMY_STACK_NAME: stack.name,
-                  ALCHEMY_STAGE: stage,
-                  ALCHEMY_PHASE: "runtime",
+                  ...alchemyEnvironment(stack.name, stage),
                 },
                 extendEnv: false,
                 stdin: "ignore",

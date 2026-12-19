@@ -16,7 +16,7 @@ import * as Stream from "effect/Stream";
 import { resolveBranchScope, type ResolvedBranchScope } from "./BranchScope.ts";
 import { branchScopeOf, Function, type FunctionAttributes } from "./Function.ts";
 import { buildFunctionArtifact } from "./FunctionArtifact.ts";
-import { functionEnvironment, functionSlug } from "./FunctionConfig.ts";
+import { alchemyEnvironment, functionEnvironment, functionSlug } from "./FunctionConfig.ts";
 import { LocalFunctionProvider } from "./LocalFunctionProvider.ts";
 
 export class FunctionDeploymentFailed extends Data.TaggedError("FunctionDeploymentFailed")<{
@@ -247,12 +247,7 @@ export const FunctionProviderLive = () =>
       const env = yield* functionEnvironment(news, bindings);
       const stack = yield* Stack;
       const stage = yield* Stage;
-      const managed = {
-        ...env,
-        ALCHEMY_STACK_NAME: stack.name,
-        ALCHEMY_STAGE: stage,
-        ALCHEMY_PHASE: "runtime",
-      };
+      const managed = { ...env, ...alchemyEnvironment(stack.name, stage) };
       const environment = {
         ...Object.fromEntries(
           (observed?.active_deployment?.environment ?? [])
