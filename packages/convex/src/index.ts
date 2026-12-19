@@ -32,4 +32,15 @@ export * from "./RunMutation.ts";
 export * from "./RunQuery.ts";
 export * from "./RunQueryBatch.ts";
 export * from "./Server.ts";
+export {
+  deployTo,
+  Server,
+  ServerPlatform,
+  type ServerDeclaration,
+  type ServerFunction,
+  type ServerFunctions,
+  type ServerProps,
+  type ServerSource,
+  ServerTarget,
+} from "./ServerResource.ts";
 export * from "./UsageLimit.ts";

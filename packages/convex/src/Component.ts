@@ -12,6 +12,12 @@ import {
 } from "./Function.ts";
 import type { ServedHttp } from "./Http.ts";
 import { splitPath } from "./internal/layers/glue.ts";
+import {
+  definition,
+  type Child,
+  type DefinitionProps,
+  type ServerFunction,
+} from "./internal/server/definition.ts";
 import { type DeclarationsOf, FunctionSource, type ServedFunction } from "./Serve.ts";
 import type { SchemaInput } from "./Table.ts";
 
@@ -119,30 +125,62 @@ const referenceIn = (component: string, path: string): ComponentNode => {
   return node;
 };
 
-const local = <const Fns extends ReadonlyArray<ServedFunction>>(
-  name: string,
-  props: LocalComponentProps<Fns>,
-): LocalComponent<Fns> => {
-  const run = Effect.fn(function* <F extends FunctionDeclaration>(fn: F, args: Args<F>) {
-    const listed = props.functions.some((served) => served[FunctionSource].fn === fn);
-    if (!listed || fn.internal) {
-      return yield* Effect.die(
+const componentRun =
+  <Public extends FunctionDeclaration>(
+    name: string,
+    functions: readonly Pick<FunctionDeclaration, "path">[],
+  ) =>
+  <F extends Public>(fn: F, args: Args<F>) => {
+    if (!functions.includes(fn) || fn.internal) {
+      return Effect.die(
         new Error(
           `The component "${name}" has no public function "${fn.path}". List a public function in the component’s \`functions\`.`,
         ),
       );
     }
-    return yield* runAt(fn, referenceIn(name, fn.path), args);
-  });
+    return runAt(fn, referenceIn(name, fn.path), args);
+  };
+
+export type ComponentDeclaration<
+  Name extends string,
+  Fns extends readonly ServerFunction[],
+  Children extends readonly Child[],
+> = Omit<ReturnType<typeof definition<Name, Fns, Children>>, "register"> &
+  MountProps & {
+    readonly kind: "component";
+    readonly register: ReturnType<ReturnType<typeof definition<Name, Fns, Children>>["register"]>;
+    readonly run: <F extends Extract<Fns[number], { readonly internal: false }>>(
+      fn: F,
+      args: Args<F>,
+    ) => Effect.Effect<Success<F>, Failure<F> | Schema.SchemaError, RunnerOf<F["kind"]>>;
+  };
+
+const declared = <
+  const Name extends string,
+  const Fns extends readonly ServerFunction[],
+  const Children extends readonly Child[],
+>(
+  name: Name,
+  props: DefinitionProps<Fns, Children> & MountProps,
+): ComponentDeclaration<Name, Fns, Children> => {
+  const declared = definition(name, props);
   return {
-    name,
-    ...props,
-    // The kind of the declaration picks the runner. The types of the generic call cannot follow that.
-    run: run as LocalComponent<Fns>["run"],
+    ...declared,
+    kind: "component",
+    register: declared.register(),
+    run: componentRun<Extract<Fns[number], { readonly internal: false }>>(name, props.functions),
   };
 };
 
 /**
+ * A local component for a server declares its functions and supplies their Layers separately.
+ * The parent provides the resulting registration. Only public declarations can be called with `run`.
+ *
+ * ```typescript
+ * const Archive = Convex.Component("archive", { functions: [Save, Recent] });
+ * const ArchiveLive = Layer.mergeAll(SaveLive, RecentLive).pipe(Archive.register);
+ * ```
+ *
  * A component of the app, with the name that the app mounts it under.
  * `Convex.Functions` takes the value in `components`. There are two kinds.
  *
@@ -213,18 +251,44 @@ const local = <const Fns extends ReadonlyArray<ServedFunction>>(
  * ```
  */
 export function Component<Api>(name: string, props: ComponentProps): Component<Api>;
+export function Component<const Name extends string>(
+  name: Name,
+  props: DefinitionProps<readonly [], readonly []> & MountProps,
+): ComponentDeclaration<Name, readonly [], readonly []>;
+export function Component<
+  const Name extends string,
+  const Fns extends readonly ServerFunction[],
+  const Children extends readonly Child[] = readonly [],
+>(
+  name: Name,
+  props: DefinitionProps<Fns, Children> & MountProps,
+): ComponentDeclaration<Name, Fns, Children>;
 export function Component<const Fns extends ReadonlyArray<ServedFunction>>(
   name: string,
   props: LocalComponentProps<Fns>,
 ): LocalComponent<Fns>;
 export function Component(
   name: string,
-  props: ComponentProps | LocalComponentProps<ReadonlyArray<ServedFunction>>,
-): AnyComponent {
-  if (!("from" in props)) return local(name, props);
-  return {
-    name,
-    ...props,
-    api: componentsGeneric()[name],
-  };
+  props:
+    | ComponentProps
+    | LocalComponentProps<readonly ServedFunction[]>
+    | (DefinitionProps & MountProps),
+): Component<unknown> | LocalComponent | Child {
+  if ("from" in props) return { name, ...props, api: componentsGeneric()[name] };
+  if (isServed(props)) {
+    return {
+      name,
+      ...props,
+      run: componentRun(
+        name,
+        props.functions.map((served) => served[FunctionSource].fn),
+      ),
+    };
+  }
+  return declared(name, props);
 }
+
+const isServed = (
+  props: LocalComponentProps<readonly ServedFunction[]> | (DefinitionProps & MountProps),
+): props is LocalComponentProps<readonly ServedFunction[]> =>
+  props.functions.some((fn) => FunctionSource in fn);

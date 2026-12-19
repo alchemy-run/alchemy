@@ -19,6 +19,7 @@ import { Functions, FunctionsProvider } from "./Functions.ts";
 import { LogStream, LogStreamProvider } from "./LogStream.ts";
 import { PreviewDeployKey, PreviewDeployKeyProvider } from "./PreviewDeployKey.ts";
 import { Project, ProjectProvider } from "./Project.ts";
+import { ServerPlatform, ServerProvider } from "./ServerResource.ts";
 import { UsageLimit, UsageLimitProvider } from "./UsageLimit.ts";
 
 /**
@@ -53,6 +54,7 @@ export const providers = () =>
       LogStream,
       PreviewDeployKey,
       Project,
+      ServerPlatform,
       UsageLimit,
     ]),
   ).pipe(
@@ -68,6 +70,7 @@ export const providers = () =>
         LogStreamProvider(),
         PreviewDeployKeyProvider(),
         ProjectProvider(),
+        ServerProvider(),
         UsageLimitProvider(),
       ),
     ),

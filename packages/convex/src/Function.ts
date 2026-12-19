@@ -117,7 +117,12 @@ export interface FunctionDeclaration<
   readonly error: Error;
   /** An internal function can only be called by other functions. */
   readonly internal: Internal;
+  /** Where `Convex.Server` runs it. Absent means Convex's default runtime. */
+  readonly runtime?: FunctionRuntime;
 }
+
+/** Convex's default runtime, or its Node.js runtime, which runs only actions. */
+export type FunctionRuntime = "default" | "node";
 
 export interface FunctionSpec<
   Args extends Codec,
@@ -136,6 +141,12 @@ export interface FunctionSpec<
    * @default false
    */
   readonly internal?: Internal;
+  /**
+   * Run it in Convex's Node.js runtime, as a `"use node"` file does. Only an
+   * action can. `Convex.Server` bundles it apart from the other functions.
+   * @default "default"
+   */
+  readonly runtime?: FunctionRuntime;
 }
 
 /** The value a function returns. */
@@ -246,6 +257,8 @@ export type RunnerOf<Kind extends FunctionKind> = Kind extends "query"
  * Call `fn` at `reference` with the runner of its kind.
  * @internal
  */
+// The declaration's kind selects the runner. The generic body can only infer
+// the union of the requirements of all three branches.
 export const runAt = Effect.fn(function* <F extends FunctionDeclaration>(
   fn: F,
   reference: FunctionReference<any, any>,
@@ -266,7 +279,11 @@ export const runAt = Effect.fn(function* <F extends FunctionDeclaration>(
       return yield* answerOf(fn, () => runner.runAction(reference, encoded));
     }
   }
-});
+}) as <F extends FunctionDeclaration>(
+  fn: F,
+  reference: FunctionReference<any, any>,
+  args: Args<F>,
+) => Effect.Effect<Success<F>, Failure<F> | Schema.SchemaError, RunnerOf<F["kind"]>>;
 
 /**
  * Call a function of the app, typed by its declaration. A query can call a
@@ -284,12 +301,8 @@ export const runAt = Effect.fn(function* <F extends FunctionDeclaration>(
  * yield* Convex.run(AddMessage, { channel: "general", body: "summary" });
  * ```
  */
-export const run = (<F extends FunctionDeclaration>(fn: F, args: Args<F>) =>
-  // The kind of the declaration picks the runner. The types of the generic call cannot follow that.
-  runAt(fn, referenceTo(fn), args)) as <F extends FunctionDeclaration>(
-  fn: F,
-  args: Args<F>,
-) => Effect.Effect<Success<F>, Failure<F> | Schema.SchemaError, RunnerOf<F["kind"]>>;
+export const run = <F extends FunctionDeclaration>(fn: F, args: Args<F>) =>
+  runAt(fn, referenceTo(fn), args);
 
 /**
  * Call a query by its reference, such as a function of a component. The

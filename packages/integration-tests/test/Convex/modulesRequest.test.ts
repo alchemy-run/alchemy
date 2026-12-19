@@ -287,9 +287,10 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
       return [];
     }),
   ),
-  Convex.Component("wrongFunction", {
-    // @ts-expect-error the declaration has no implementation
-    functions: [Append],
+  Convex.Functions("unregistered", {
+    backend,
+    // @ts-expect-error a component with declarations needs a server to provide its implementation
+    components: [Convex.Component("wrongFunction", { functions: [Append] })],
   }),
   Convex.Component("wrongJob", {
     functions: logFunctions,

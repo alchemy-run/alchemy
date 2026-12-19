@@ -1,0 +1,205 @@
+import * as Output from "alchemy/Output";
+import { Platform, type PlatformProps } from "alchemy/Platform";
+import * as Provider from "alchemy/Provider";
+import type { Resource } from "alchemy/Resource";
+import { type BaseRuntimeContext, packEnvValueKeepRedacted } from "alchemy/RuntimeContext";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
+import type { FunctionsTargetInput } from "./Functions.ts";
+import { runtimeContext } from "./internal/runtime.ts";
+import {
+  definition,
+  type Child,
+  type ServerSource,
+  type Owner,
+  type DefinitionProps,
+  type Registration,
+  type ServerFunction,
+} from "./internal/server/definition.ts";
+import type { Providers } from "./Providers.ts";
+
+export type {
+  ServerFunction,
+  ServerFunctions,
+  ServerSource,
+} from "./internal/server/definition.ts";
+
+export interface ServerProps<
+  Fns extends readonly ServerFunction[] = readonly ServerFunction[],
+  Children extends readonly Child[] = readonly Child[],
+> extends DefinitionProps<Fns, Children> {
+  /** Extra deployment variables, separate from those read by Layer constructors. */
+  readonly env?: Record<string, string | Redacted.Redacted<string>>;
+}
+
+export interface ServerAttributes {
+  /** The URL of the deployment, once the functions are pushed. Clients connect to it. */
+  url: string;
+  /** Where the HTTP routes answer, once the functions are pushed. Absent for a self-hosted backend. */
+  siteUrl: string | undefined;
+}
+
+/** What the state keeps of a server: the declarations stay in its file. */
+export interface ServerResourceProps extends PlatformProps {
+  main: string;
+}
+
+export interface Server extends Resource<
+  "Convex.Server",
+  ServerResourceProps,
+  ServerAttributes,
+  ServerAttributes,
+  Providers
+> {}
+
+/** Where a server's functions go: a Convex deployment or a self-hosted backend. */
+export class ServerTarget extends Context.Service<ServerTarget, FunctionsTargetInput>()(
+  "Convex.ServerTarget",
+) {}
+
+/**
+ * Push a server's functions to `target`.
+ *
+ * ```typescript
+ * const deployment = yield* Convex.Deployment("Deployment", { project, type: "dev" });
+ * yield* Effect.gen(function* () { return yield* Press; }).pipe(
+ *   Effect.provide(PressLive), Convex.deployTo({ deployment }),
+ * );
+ * ```
+ */
+export const deployTo =
+  (target: FunctionsTargetInput) =>
+  <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, Exclude<R, ServerTarget>> =>
+    Effect.provideService(self, ServerTarget, target);
+
+const createRuntimeContext = (id: string): BaseRuntimeContext => {
+  const env: Record<string, Output.Output<string | Redacted.Redacted<string>>> = {};
+  return {
+    Type: "Convex.Server",
+    id,
+    env,
+    get: (key) => runtimeContext.get(key),
+    set: (key, output) =>
+      Effect.sync(() => {
+        env[key] = Output.map(output, packEnvValueKeepRedacted);
+        return key;
+      }),
+    // A server with only tables still pushes.
+    alwaysServe: true,
+    serve: (_fetch, options) => {
+      if (globalThis.__ALCHEMY_RUNTIME__) return Effect.void;
+      const entry = options?.shape?.entry;
+      if (!(entry instanceof ServerEntry)) {
+        return Effect.die(new Error(`Convex.Server "${id}" has no registration.`));
+      }
+      return Effect.promise(() => import("./internal/server/deploy.ts")).pipe(
+        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the stack that yields the server provides what the push needs
+        Effect.flatMap(({ deploy }) => deploy(id, entry.props, entry.registration, env)),
+      );
+    },
+    exports: Effect.succeed({}),
+  };
+};
+
+/** The engine-facing Platform behind {@link Server}. */
+export const ServerPlatform: Platform<Server, any, unknown, BaseRuntimeContext> = Platform(
+  "Convex.Server",
+  { createRuntimeContext },
+);
+
+class ServerEntry {
+  constructor(
+    readonly props: ServerProps,
+    readonly registration: Registration,
+  ) {}
+}
+
+type Declared<
+  Name extends string,
+  Fns extends readonly ServerFunction[],
+  Children extends readonly Child[],
+> = ReturnType<typeof definition<Name, Fns, Children>>;
+export type ServerDeclaration<
+  Name extends string,
+  Fns extends readonly ServerFunction[],
+  Children extends readonly Child[],
+> = Omit<Declared<Name, Fns, Children>, "register"> & {
+  readonly kind: "server";
+  /** Register this module's implementation, leaving child components as Layer requirements. */
+  register(source: ServerSource): ReturnType<Declared<Name, Fns, Children>["register"]>;
+  [Symbol.iterator](): Effect.EffectIterator<
+    Effect.Effect<Server, never, Owner<Name, Fns> | Providers | ServerTarget>
+  >;
+  deploy(target: FunctionsTargetInput): Effect.Effect<Server, never, Owner<Name, Fns> | Providers>;
+};
+
+/**
+ * Declare the server separately from the Layer that implements it. Export the
+ * declaration by name and the registration Layer as the default export of main.
+ * Start with a single handler Layer, `Layer.mergeAll(...)` for multiple handlers,
+ * or `Layer.empty` for a server with no functions. After `register`, supply
+ * its component Layers. The default export must include every component, even
+ * when you assemble a nested component's Layers here at the root. Convex builds
+ * only the handlers for the component it is running.
+ *
+ * ```typescript
+ * export const Press = Convex.Server("Press", {
+ *   functions: [Read], components: [Archive],
+ * });
+ * export default ReadLive.pipe(
+ *   Press.register({ main: import.meta.url }),
+ *   Layer.provide(ArchiveLive),
+ * );
+ *
+ * // In the stack, import Press and its default Layer, PressLive.
+ * yield* Press.deploy({ deployment }).pipe(Effect.provide(PressLive));
+ * ```
+ *
+ * Keep Node.js code in files named `*.node.ts` that export only Layers.
+ * The default runtime's bundle leaves them out.
+ *
+ * @resource
+ */
+export const Server = <
+  const Name extends string,
+  const Fns extends readonly ServerFunction[],
+  const Children extends readonly Child[] = readonly [],
+>(
+  id: Name,
+  props: ServerProps<Fns, Children>,
+): ServerDeclaration<Name, Fns, Children> => {
+  const declared = definition(id, props);
+  const program: Effect.Effect<
+    Server,
+    never,
+    typeof declared.registration.Identifier | Providers | ServerTarget
+  > = Effect.flatMap(declared.registration, (registration) => {
+    if (!registration.source?.main)
+      return Effect.die(new Error(`Convex.Server "${id}" needs \`main: import.meta.url\`.`));
+    return ServerPlatform(
+      id,
+      { main: registration.source.main },
+      Effect.succeed({ entry: new ServerEntry(props, registration) }),
+    );
+  });
+  // The declaration stays a plain value. Only the deployment runs as an Effect.
+  return {
+    ...declared,
+    kind: "server",
+    [Symbol.iterator]: () => program[Symbol.iterator](),
+    deploy: (target: FunctionsTargetInput) => program.pipe(deployTo(target)),
+  };
+};
+
+export const ServerProvider = () =>
+  Provider.succeed(ServerPlatform, {
+    // The push binds the URLs, so they are known only once it succeeded.
+    reconcile: ({ id, bindings }) => {
+      const pushed = bindings.at(-1)?.data;
+      return pushed === undefined
+        ? Effect.die(new Error(`Convex.Server "${id}" was not pushed.`))
+        : Effect.succeed(pushed);
+    },
+    delete: () => Effect.void,
+  });
