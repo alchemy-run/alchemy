@@ -1196,6 +1196,55 @@ impl<'m> Run<'m> {
                             let given = args.into_iter().next().ok_or_else(gave_up)?;
                             self.member(&given, self.program.names.met("execute"))
                         }
+                        // `Option.some(value)`, of a value that is a name for one.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Option"
+                                && self.program.names.text(*member) == "some" =>
+                        {
+                            let value = args.into_iter().next().ok_or_else(gave_up)?;
+                            Ok(S::Obj(Arc::new(SObj {
+                                class: None,
+                                fields: vec![
+                                    (self.program.tag, S::Val(Value::str("Some"))),
+                                    (self.program.names.met("value"), value),
+                                ],
+                            })))
+                        }
+                        // `Option.isSome(option)` and `Option.isNone(option)`: by its tag.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Option"
+                                && matches!(self.program.names.text(*member), "isSome" | "isNone") =>
+                        {
+                            let tag = match self.program.names.text(*member) {
+                                "isSome" => "Some",
+                                _ => "None",
+                            };
+                            let given = args.into_iter().next().ok_or_else(gave_up)?;
+                            self.tagged(&given, &[Arc::from(tag)])
+                        }
+                        // `Option.getOrElse(option, orElse)`: what it holds, or what the other gives.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Option"
+                                && self.program.names.text(*member) == "getOrElse"
+                                && args.len() == 2 =>
+                        {
+                            let mut args = args.into_iter();
+                            let (Some(given), Some(other)) = (args.next(), args.next()) else {
+                                return Err(gave_up());
+                            };
+                            if !matches!(given, S::Obj(_) | S::Val(Value::Obj(_))) {
+                                return Err(gave_up());
+                            }
+                            match self.member(&given, self.program.tag)? {
+                                S::Val(Value::Str(tag)) if &*tag == "Some" => {
+                                    self.member(&given, self.program.names.met("value"))
+                                }
+                                S::Val(Value::Str(tag)) if &*tag == "None" => {
+                                    self.call(&other, Vec::new(), line)
+                                }
+                                _ => Err(gave_up()),
+                            }
+                        }
                         // `Option.getOrUndefined(read)`: what was read, where anything was.
                         Lib::Member(module, member)
                             if self.program.names.text(*module) == "Option"

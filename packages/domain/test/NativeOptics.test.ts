@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as badge from "./fixtures/optics/Badge.model.ts";
+import * as lid from "./fixtures/optics/Lid.model.ts";
 import * as teller from "./fixtures/optics/Teller.model.ts";
 
 // Models written with effect/Optic and the helpers a schema carries: a tagged union's
@@ -63,6 +64,32 @@ it.effect(
       expect(unread).toContain(
         "points, which the engine did not make: Badge.model.ts:15: card, which the engine did not make: Badge.model.ts:14: an optic's .compose",
       );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a state that holds an Option is proved of, and a command that breaks a rule of it is found",
+  () =>
+    Effect.gen(function* () {
+      const tidy = yield* Native.check(lid.TidyLids, {
+        source: source("Lid"),
+        apis: [lid.TidyLidsApi],
+      });
+      expect(tidy.unread ?? []).toEqual([]);
+      expect(tidy.rules.map((rule) => rule.unproved)).toEqual([undefined, undefined]);
+      expect(standings(tidy)).toEqual({
+        "TidyLid.OpenedAtAMoment": "proved",
+        "TidyLid.TurnsNeverNegative": "proved",
+      });
+      // Force opens it at a moment that is none: found, and the other rule still proved.
+      const report = yield* Native.check(lid.Lids, { source: source("Lid"), apis: [lid.LidsApi] });
+      expect(report.unread ?? []).toEqual([]);
+      expect(standings(report)).toEqual({
+        "Lid.OpenedAtAMoment": "broken",
+        "Lid.TurnsNeverNegative": "proved",
+      });
+      expect(report.rules[0]?.trace?.at(-1)).toContain("Force");
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
