@@ -36,6 +36,17 @@ describe(
       }).pipe(Effect.provide(RuntimeContext.phantom)),
     );
 
+    it.effect("accepts a present stream that ends without emitting bytes", () =>
+      Effect.gen(function* () {
+        const browser = yield* client(
+          async () =>
+            new Response(new ReadableStream({ start: (controller) => controller.close() })),
+        );
+        const chunks = yield* Stream.runCollect(browser.pdf({ html: "<p>Hello</p>" }));
+        expect(Array.from(chunks)).toEqual([]);
+      }).pipe(Effect.provide(RuntimeContext.phantom)),
+    );
+
     it.effect("streams binary bytes and preserves non-success response errors", () =>
       Effect.gen(function* () {
         const bytes = Uint8Array.of(0, 255);
