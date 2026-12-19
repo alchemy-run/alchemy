@@ -554,6 +554,53 @@ describe("compactPolicyStatements", tags, () => {
     });
   });
 
+  it("prunes a pattern only when every string it matches is matched by what remains", () => {
+    // Every pair of patterns up to three symbols, checked against every
+    // string up to five letters: exhaustive, where the other tests sample.
+    const symbols = ["a", "b", "*", "?"];
+    const patterns = symbols.flatMap((x) => [
+      x,
+      ...symbols.flatMap((y) => [x + y, ...symbols.map((z) => x + y + z)]),
+    ]);
+    let strings = [""];
+    for (let length = 0; length < 5; length++) {
+      strings = strings.concat(
+        strings
+          .filter((each) => each.length === length)
+          .flatMap((each) => ["a", "b", "c"].map((letter) => each + letter)),
+      );
+    }
+    const matcher = (pattern: string) =>
+      new RegExp(`^${pattern.replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
+    const matched = new Map(
+      patterns.map((pattern) => [pattern, strings.filter((each) => matcher(pattern).test(each))]),
+    );
+    let pruned = 0;
+    for (const first of patterns) {
+      for (const second of patterns) {
+        if (first === second) continue;
+        const resources = [`arn:aws:s3:::${first}`, `arn:aws:s3:::${second}`];
+        const [statement, ...rest] = compactPolicyStatements(
+          [grant(["s3:GetObject"], resources)],
+          "pruned",
+        );
+        expect(rest).toEqual([]);
+        const kept = (statement!.Resource as string[]).map((each) => each.slice(13));
+        if (kept.length === 2) continue;
+        pruned++;
+        const still = new Set(matched.get(kept[0]!));
+        const gone = kept[0] === first ? second : first;
+        for (const each of matched.get(gone)!) {
+          expect(still.has(each), `${kept[0]} was kept for ${gone}, which matches "${each}"`).toBe(
+            true,
+          );
+        }
+      }
+    }
+    // Most pairs don't cover each other; the ones that do must be found.
+    expect(pruned).toBeGreaterThan(1000);
+  });
+
   it("handles thousands of statements quickly", () => {
     const statements = Array.from({ length: 5000 }, (_, i) =>
       grant([`sqs:Action${i % 7}`], [`arn:aws:sqs:us-east-1:123456789012:queue-${i}`], {
@@ -623,6 +670,38 @@ describe("policyGrantsPreserved", tags, () => {
         wildcards: true,
       }),
     ).toBe(false);
+  });
+
+  it("tells grants apart whatever characters their names hold", () => {
+    // Joined with a separator, these two would read as the same grant.
+    for (const separator of ["\u0000", "|", ",", '"', "\\"]) {
+      expect(
+        policyGrantsPreserved(
+          [grant(["x"], [`y${separator}z`])],
+          [grant([`x${separator}y`], ["z"])],
+        ),
+      ).toBe(false);
+      const original = [
+        grant([`a${separator}b`], ["r1"]),
+        grant(["a", "b"], ["r2"]),
+        grant(["c"], [`r1${separator}r2`]),
+        grant(["c"], ["r1", "r2"]),
+      ];
+      for (const level of ["merged", "unlabeled", "pruned"] as const) {
+        expect(writtenGrants(compactPolicyStatements(original, level))).toEqual(
+          writtenGrants(original),
+        );
+      }
+    }
+  });
+
+  it("tells a null condition value from an absent one", () => {
+    const withNull = grant(["read"], ["a"], {
+      Condition: { StringEquals: { key: null as unknown as string } },
+    });
+    const without = grant(["read"], ["b"], { Condition: { StringEquals: {} } });
+    expect(compactPolicyStatements([withNull, without])).toHaveLength(2);
+    expect(policyGrantsPreserved([withNull], [{ ...without, Resource: ["a"] }])).toBe(false);
   });
 
   it("rejects a changed, added or dropped statement that grants by exclusion", () => {

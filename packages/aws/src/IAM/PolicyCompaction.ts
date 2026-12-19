@@ -1,4 +1,4 @@
-import { stableStringify, stableValue } from "alchemy/Util/stable";
+import { stableValue } from "alchemy/Util/stable";
 import type { PolicyStatement } from "./Policy.ts";
 
 /**
@@ -46,6 +46,13 @@ const sortedSet = (values: Iterable<string>) => [...new Set(values)].sort();
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
+ * A key under which two values are equal exactly when the values are: JSON
+ * with object keys sorted. Nothing is dropped or joined on a separator, so no
+ * two different values can share a key, whatever characters they hold.
+ */
+const exactKey = (value: unknown) => JSON.stringify(stableValue(value));
+
+/**
  * A statement in the form compaction works on: the grants are
  * `actions × resources`, under `context` (everything else that decides when
  * the statement applies: its effect, condition and principals).
@@ -86,16 +93,13 @@ const parse = (statements: readonly PolicyStatement[]): Parsed => {
       rest.NotPrincipal !== undefined
     ) {
       const kept = { ...statement, Sid: sanitizeSid(Sid) };
-      opaque.set(stableStringify(kept), kept);
+      opaque.set(exactKey(kept), kept);
       continue;
     }
-    cells.push({ context: stableStringify(rest), rest, sid: sanitizeSid(Sid), actions, resources });
+    cells.push({ context: exactKey(rest), rest, sid: sanitizeSid(Sid), actions, resources });
   }
   return { cells, opaque: [...opaque.values()] };
 };
-
-const SEPARATOR = "\u0000";
-const setKey = (values: readonly string[]) => values.join(SEPARATOR);
 
 /**
  * Merge cells that share a context and one whole side: with the same
@@ -106,7 +110,7 @@ const mergeBy = (cells: readonly Cell[], same: "actions" | "resources"): Cell[] 
   const other = same === "actions" ? "resources" : "actions";
   const groups = new Map<string, { cell: Cell; united: Set<string> }>();
   for (const cell of cells) {
-    const key = `${cell.context}${SEPARATOR}${SEPARATOR}${setKey(cell[same])}`;
+    const key = exactKey([cell.context, cell[same]]);
     const group = groups.get(key);
     if (group === undefined) {
       groups.set(key, { cell, united: new Set(cell[other]) });
@@ -143,7 +147,7 @@ const regroup = (cells: readonly Cell[], by: "actions" | "resources"): Cell[] =>
   const groups = new Map<string, { cell: Cell; value: string; united: Set<string> }>();
   for (const cell of cells) {
     for (const value of cell[by]) {
-      const key = `${cell.context}${SEPARATOR}${SEPARATOR}${value}`;
+      const key = exactKey([cell.context, value]);
       const group = groups.get(key);
       if (group === undefined) groups.set(key, { cell, value, united: new Set(cell[other]) });
       else for (const each of cell[other]) group.united.add(each);
@@ -165,7 +169,7 @@ const hasWildcard = (pattern: string) => pattern.includes("*") || pattern.includ
  * `outer` can stand for a `*` in `inner`, so a `true` holds for every string.
  */
 const globCovers = (outer: string, inner: string): boolean => {
-  // seen[i][j]: outer[i..] is known not to cover inner[j..].
+  // Positions (i, j) where outer[i..] is known not to cover inner[j..].
   const failed = new Set<number>();
   const width = inner.length + 1;
   const covers = (i: number, j: number): boolean => {
@@ -197,8 +201,9 @@ const globCovers = (outer: string, inner: string): boolean => {
  * - A pattern with a policy variable (`${aws:username}`) is covered only by
  *   those two: what it matches isn't known until a request arrives.
  * - Otherwise both are compared colon-segment by colon-segment, and must
- *   have the same number of segments. IAM documents that a wildcard doesn't
- *   span the segments of an ARN, and this holds whether or not it does.
+ *   have the same number of segments. IAM's simulator lets a wildcard match
+ *   across a `:`, while its documentation says it can't span ARN segments;
+ *   a segment-wise cover holds under either rule.
  */
 const patternCovers = (outer: string, inner: string): boolean => {
   if (outer === inner || outer === "*") return true;
@@ -369,7 +374,7 @@ const render = (statements: readonly PolicyStatement[], scalars = false): string
       });
 
 const grantKey = (context: string, action: string, resource: string) =>
-  `${context}${SEPARATOR}${action}${SEPARATOR}${resource}`;
+  exactKey([context, action, resource]);
 
 /**
  * Whether `candidate` grants exactly what `original` does, checked
@@ -392,10 +397,8 @@ export const policyGrantsPreserved = (
   const before = parse(original);
   const after = parse(candidate);
   const opaqueKeys = (parsed: Parsed) =>
-    setKey(
-      sortedSet(
-        parsed.opaque.map((statement) => stableStringify({ ...statement, Sid: undefined })),
-      ),
+    exactKey(
+      sortedSet(parsed.opaque.map((statement) => exactKey({ ...statement, Sid: undefined }))),
     );
   if (opaqueKeys(before) !== opaqueKeys(after)) return false;
 
