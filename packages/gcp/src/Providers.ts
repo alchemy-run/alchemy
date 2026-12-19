@@ -1,7 +1,6 @@
 import { DockerLive } from "@alchemy.run/docker/Docker";
 import { Retry as GcpRetry } from "@distilled.cloud/gcp/Retry";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
-import { ProfileStoreLive } from "alchemy/Auth/Profile";
 import * as Command from "alchemy/Command";
 import * as DeployRetry from "alchemy/DeployRetry";
 import * as Provider from "alchemy/Provider";
@@ -2620,18 +2619,13 @@ export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;
  */
 const gcpLive = providedEnvironmentOrFromCredentials().pipe(
   Layer.provideMerge(Layer.succeed(GcpRetry, DeployRetry.policy)),
-  Layer.provideMerge(
-    providedCredentialsWithDelegationOr(
-      Credentials.fromAuthProvider().pipe(Layer.provideMerge(ProfileStoreLive)),
-    ),
-  ),
+  Layer.provideMerge(providedCredentialsWithDelegationOr(Credentials.fromAuthProvider())),
   Layer.provideMerge(GcpAuth),
   Layer.provideMerge(CredentialsStoreLive),
   Layer.provideMerge(FetchHttpClient.layer),
 );
 
 const makeProviders = () =>
-  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- erased on purpose, see comment at the cast below
   Layer.effect(
     Providers,
     Effect.gen(function* () {
@@ -4975,9 +4969,7 @@ const makeProviders = () =>
     Layer.provideMerge(DockerLive),
     Layer.provideMerge(Command.providers()),
     Layer.orDie,
-    // Erased on purpose: checking every consumer against the inferred union
-    // of ~1,000 provider layers exhausts the type-checker's memory.
-  ) as Layer.Layer<any, never, never>;
+  );
 
 let cachedProviders: ReturnType<typeof makeProviders> | undefined;
 

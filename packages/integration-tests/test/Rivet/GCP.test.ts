@@ -28,7 +28,9 @@ import { PrivateCluster, PrivateServices } from "./fixtures/gcp/private-cluster.
 import { PrivateCounterLive } from "./fixtures/gcp/private-counter-live.ts";
 import { expectRustCounter, RustActors, rustTarget, type RustTarget } from "./fixtures/rust.ts";
 
-const testOptions = { providers: Layer.mergeAll(GCP.providers(), Rivet.providers()) };
+const testOptions = {
+  providers: Layer.mergeAll(GCP.providers(), Rivet.providers(), Alchemy.RandomProvider()),
+};
 const { test, beforeAll, afterAll } = Test.make(testOptions);
 // File-backed scratch state: the leading `destroy()` drains whatever a
 // previous (interrupted or NO_DESTROY) run left behind.
