@@ -1192,14 +1192,15 @@ const ensureDkimVerifiedDomain = (ledger: Array<Cleanup>, zoneId: string, domain
       })
       .pipe(Effect.catchTag("AlreadyExistsException", () => getIdentity));
     const tokens = identity.DkimAttributes?.Tokens ?? [];
-    if (tokens.length === 0) {
-      return yield* fixtureError(`SES identity ${domain} has no DKIM tokens`);
+    const hostedZone = identity.DkimAttributes?.SigningHostedZone;
+    if (tokens.length === 0 || hostedZone === undefined) {
+      return yield* fixtureError(`SES identity ${domain} has no Easy DKIM tokens`);
     }
     yield* upsertCnames(
       zoneId,
       tokens.map((token) => ({
         name: `${token}._domainkey.${domain}`,
-        value: `${token}.dkim.amazonses.com`,
+        value: `${token}.${hostedZone}`,
       })),
     );
     // Floci re-checks the CNAMEs on read with a 5s lookup cache
