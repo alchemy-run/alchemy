@@ -31,9 +31,7 @@ export interface VolumeWorkspacesOptions {
  *
  * A Modal sandbox has no pause and lives a day at most. With these
  * workspaces `suspend` ends the sandbox, and the next `open` starts a new
- * one on the same files. Modal saves a sandbox's writes to the volume in
- * the background and when it ends, so a sandbox that is killed can lose
- * its last few seconds of writes.
+ * one on the same files. Processes that were running do not come back.
  *
  * Every sandbox mounts the same volume and works in a directory of its
  * own, `<path>/<key>`. Nothing stops a command from reading another
