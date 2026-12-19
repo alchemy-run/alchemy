@@ -213,6 +213,19 @@ The client has the same operations, inputs and typed errors as `Nanocode.Api`. `
 
 To enable Python in a private shell, import `Python` from `@alchemy.run/nanocode/Cloudflare`, create a Worker with `const python = yield* Python("Python")`, and pass `workspace: { python }` to `Agent`. The Worker serves the SDK's matching data file through its private assets binding.
 
+`Agent` passes its `runtime` prop to the SDK's `Split.create` unchanged. Set `hedge` to race a second model request against a slow one, `isolateMemoryBudgetBytes` to bound the memory a runner isolate commits to sessions, `retainedTurns` to limit the turns each event log keeps, and `cellYieldMs` to change how long a Code Mode cell runs before it yields. Settings you omit keep the SDK's defaults.
+
+```ts
+const { runner } = yield* Agent("Assistant", {
+  token,
+  model: Models.claude["claude-haiku-5-5"],
+  mcp: { catalog },
+  runtime: { isolateMemoryBudgetBytes: 64 * 1024 * 1024, retainedTurns: 50 },
+});
+```
+
+The runner asks each MCP Worker for its tools once per account and keeps the listing in the runner's Durable Objects, through the SDK's MCP discovery store. Sessions of the same account reuse it, including sessions in other isolates. Another account never receives it, so a server must list the same tools for every session of an account.
+
 ### Build a browser client
 
 `create` returns the SDK transport for a deployed runner URL. `@alchemy.run/nanocode/Client` also re-exports the SDK's browser utilities unchanged. `Config` keeps a chat's transcript, conversations and status. `TabLeader` elects one tab to hold a session's connection. `Capabilities.browser()` offers location, notifications and clipboard tools when the tab joins as a hand. `Subagents` builds the subagent tree from logged events. `Retry`, `Markdown`, `Syntax`, `Diff` and `Pickers` cover retries and rendering. A turn whose reconnects run out fails with `ReconnectExhaustedError`.

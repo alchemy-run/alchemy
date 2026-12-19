@@ -74,6 +74,15 @@ export class AgentSession extends Base {
       throw new Error("Inactive Nanocode workspace");
     return session.leaseEpoch;
   }
+  // Backs the runner's Contracts.McpStore. Each listing key has its own object.
+  async alchemyMcpGet() {
+    const entry = await this.storage.get<{ value: string; expires: number }>("alchemy:mcp");
+    if (!entry || entry.expires > Date.now()) return entry?.value;
+    await this.storage.delete("alchemy:mcp");
+  }
+  async alchemyMcpPut(value: string, ttlMs: number) {
+    await this.storage.put("alchemy:mcp", { value, expires: Date.now() + ttlMs });
+  }
   async alchemyIndex(page?: Append) {
     return index(this.storage, page);
   }

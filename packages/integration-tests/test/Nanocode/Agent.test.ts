@@ -11,6 +11,7 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { requestWorker, waitUntilStable } from "../Cloudflare/Utils/WorkerRequest.ts";
 import Tools from "./fixtures/AgentTools.ts";
@@ -65,7 +66,15 @@ const stack = Alchemy.Stack(
       gateway: Cloudflare.AI.Gateway("Gateway"),
     });
     const gateway = yield* Cloudflare.AI.Gateway.ref("Gateway");
+    const tuned = yield* Agent("Tuned", {
+      token,
+      model: Models.claude["claude-haiku-5-5"],
+      egress: { type: "service", worker },
+      workersDev: true,
+      runtime: { isolateMemoryBudgetBytes: 1 },
+    });
     return {
+      tuned: tuned.runner.url.as<string>(),
       probe: probe.url.as<string>(),
       gatewayId: gateway.gatewayId,
       gatewayRunner: gatewayAgent.runner.workerName,
@@ -336,6 +345,88 @@ test(
       });
       expect((yield* Api.listSubagentEvents(child)).events.length).toBeGreaterThan(0);
     }).pipe(Effect.provide(Api.Credentials.fromConfig({ baseUrl: url, token })));
+  }),
+  { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+const runTurn = Effect.fn(function* (session: string, prompt: string) {
+  const requestId = session + "-turn";
+  yield* Api.createTurn({
+    session,
+    body: {
+      provider: "claude",
+      model: "claude-haiku-5-5",
+      request_id: requestId,
+      prompt,
+      claude_orchestration: "direct",
+    },
+  });
+  return yield* Api.getTurn({ session, requestId }).pipe(
+    Effect.repeat({
+      while: ({ status }) => ["queued", "running", "waiting"].includes(status),
+      times: 8,
+      schedule: Schedule.spaced("1 second"),
+    }),
+  );
+});
+
+test(
+  "MCP tool discovery is reused within an account and repeated for another",
+  Effect.gen(function* () {
+    const { url, accountId, bucketName } = yield* deployed;
+    // A retry must meet accounts whose listing is not cached yet.
+    const run = crypto.randomUUID().slice(0, 8);
+    const [first, second] = ["tenant-a" + run, "tenant-b" + run];
+    const turnAs = (account: string, session: string) =>
+      runTurn(session, "check-mcp-discovery").pipe(
+        Effect.provide(
+          Api.Credentials.fromConfig({
+            baseUrl: url,
+            token: Redacted.make(Redacted.value(token) + "." + account),
+          }),
+        ),
+      );
+    const discoveries = (account: string) =>
+      r2
+        .listObjects({ accountId, bucketName, prefix: "mcp/" + account + "/" })
+        .pipe(Effect.map((listed) => listed.result?.length ?? 0));
+    for (const [account, session] of [
+      [first, "mcp-one"],
+      [first, "mcp-two"],
+      [second, "mcp-one"],
+    ])
+      expect(yield* turnAs(account, session)).toMatchObject({
+        status: "completed",
+        ok: { message: "mcp-ok" },
+      });
+    expect({
+      first: yield* discoveries(first),
+      second: yield* discoveries(second),
+    }).toEqual({ first: 1, second: 1 });
+  }).pipe(Effect.provide(CloudflareApiLive())),
+  { timeout: 90000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
+  "a runtime memory budget reaches the runner and keeps it from starting turns",
+  Effect.gen(function* () {
+    const { tuned } = yield* deployed;
+    yield* waitUntilStable(
+      "Tuned runner",
+      requestWorker(
+        HttpClientRequest.bearerToken(
+          HttpClientRequest.get(new URL("/sessions/budget/hands", tuned).href),
+          token,
+        ),
+      ).pipe(Effect.map((response) => response.status === 200)),
+      { timeout: "20 seconds" },
+    );
+    const result = yield* runTurn("budget", "check-budget").pipe(
+      Effect.provide(Api.Credentials.fromConfig({ baseUrl: tuned, token })),
+      Effect.result,
+    );
+    // Admission needs more than one byte, so the SDK never opens a runtime for the turn.
+    expect(Result.isSuccess(result) && result.success.status).not.toBe("completed");
   }),
   { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );

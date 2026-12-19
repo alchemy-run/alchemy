@@ -87,6 +87,10 @@ the sessions in SQLite Durable Objects. Use `SplitSessions` from
 that shares prompts, history and live events with the native API. It can steer or
 interrupt the current turn. Use `Agent` from `@alchemy.run/nanocode/Cloudflare`
 to deploy the runner with a model, bearer token and optional private sandbox.
+Its `runtime` prop passes `hedge`, `isolateMemoryBudgetBytes`, `retainedTurns`
+and `cellYieldMs` to the SDK's `Split.create` unchanged. The runner keeps each
+MCP Worker's tool listing per account in its Durable Objects, so a server must
+list the same tools for every session of an account.
 Use `@alchemy.run/nanocode/Client` for the native SDK transport and WebSocket commands.
 It also re-exports the SDK's browser utilities unchanged: `Config` for chat state,
 `TabLeader` for tab coordination, `Capabilities` for browser hand tools, `Subagents`
