@@ -11,7 +11,7 @@ import * as machines from "@distilled.cloud/fly-io/machines";
 import { Unowned, Unresolved } from "alchemy/AdoptPolicy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Bundle from "alchemy/Bundle/Bundle";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import { type DeletedItem, deepEqual, isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import { Platform, type Main, type MainRpc, type PlatformProps } from "alchemy/Platform";
@@ -164,8 +164,11 @@ export interface ServiceProps extends PlatformProps {
    * Region or regions to run in (`"iad"`, `["iad", "lhr"]`). The
    * Service runs `count` Machines in each region behind one hostname;
    * Fly's proxy sends each request to the nearest healthy Machine.
-   * Adding or removing a region updates the Service in place: Machines
-   * in a removed region are deleted, new regions get new Machines.
+   * Adding or removing a region updates the Service in place: new
+   * regions launch replacement Machines (and {@link MountVolume}
+   * Volumes) before removed regions are retired, and Volumes in a
+   * removed region are deleted. Take a {@link VolumeSnapshot} first if
+   * you need to keep that data.
    *
    * @default "iad"
    */
@@ -328,7 +331,7 @@ export type Service = Resource<
     machineIds: string[];
     /** Logical base for generation-qualified Machine names. */
     baseName?: string;
-    /** Machine name of replica 0 (unique per App). Changes during blue/green deployment. */
+    /** Machine name of replica 0 (unique per App). Changes during blue/green deployment and rolling region moves. */
     name: string;
     /** Region of the first Machine. */
     region: string;
@@ -494,9 +497,16 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  * ```
  *
  * Adding or removing a region updates the Service in place and keeps
- * its App and hostname. Machines already in a kept region stay; a
- * removed region's Machines are deleted. Each Machine's Volume from
- * `MountVolume` is created in that Machine's region.
+ * its App and hostname. Machines already in a kept region stay attached
+ * to their Volumes; replacement Machines and Volumes in new regions
+ * start before removed regions are retired.
+ *
+ * :::caution[Removed regions delete their Volumes]
+ * Each Machine's Volume from {@link MountVolume} lives in that
+ * Machine's region and is deleted when the region is removed. Take a
+ * {@link VolumeSnapshot} first if you need to move stored data to
+ * another region.
+ * :::
  *
  * ### Set the port
  * `port` is the port the process listens on inside the Machine.
@@ -1793,6 +1803,34 @@ const validateObservedPorts = (
     }
   });
 
+/**
+ * Volumes a rolling update deletes: reconcile sizes each region's Volume
+ * group to the replicas that run there, so a removed region loses all of
+ * its Volumes and a lowered `count` loses the surplus.
+ */
+const retiredVolumes = (
+  news: { region?: Input<Region | Region[]>; count?: Input<number> },
+  output: Service["Attributes"],
+): DeletedItem[] => {
+  if (
+    (news.region !== undefined && !isResolved(news.region)) ||
+    (news.count !== undefined && !isResolved(news.count))
+  )
+    return [];
+  const regions = regionList(news.region as Region | Region[] | undefined, DEFAULT_REGION);
+  const count = resolveCount(news.count as number | undefined);
+  const byRegion = new Map<string, Replica[]>();
+  for (const replica of output.replicas ?? []) {
+    byRegion.set(replica.region, [...(byRegion.get(replica.region) ?? []), replica]);
+  }
+  return [...byRegion].flatMap(([region, replicas]) =>
+    replicas
+      .slice(regions.includes(region) ? count : 0)
+      .flatMap((replica) => replica.mounts)
+      .map((mount) => ({ name: `${mount.path} volume in ${region}`, type: "Fly.Volume" })),
+  );
+};
+
 const toAttrs = (set: ReplicaSet, codeHash: string, access: Access): Service["Attributes"] => ({
   appName: set.appName,
   ownsApp: access.ownsApp,
@@ -2007,6 +2045,12 @@ export const ServiceProvider = () =>
               };
             }
           }
+          // A removed region or a lower `count` deletes Volumes in place.
+          const deletes = retiredVolumes(
+            news as { region?: Input<Region | Region[]>; count?: Input<number> },
+            output,
+          );
+          const update = deletes.length > 0 ? { action: "update" as const, deletes } : undefined;
           // The code hash depends only on statically-known props (`main`,
           // `build`, `image`, `port`, `extraFiles`, `isExternal`). Never
           // gate it on the WHOLE props being resolved: `app` is a resource
@@ -2022,7 +2066,7 @@ export const ServiceProvider = () =>
           >;
           if (typeof statics.context === "string") {
             const hash = yield* hosted.contextHash(statics.context);
-            if (hash !== output.code.hash) return { action: "update" as const };
+            if (hash !== output.code.hash) return update ?? { action: "update" as const };
           }
           if (
             isResolved({
@@ -2037,10 +2081,10 @@ export const ServiceProvider = () =>
           ) {
             const hash = yield* hosted.hash(statics as HostedProgramProps);
             if (hash !== output.code.hash) {
-              return { action: "update" as const };
+              return update ?? { action: "update" as const };
             }
           }
-          return output.rolloutPending ? { action: "update" as const } : undefined;
+          return update ?? (output.rolloutPending ? { action: "update" as const } : undefined);
         }),
 
         lookup: Effect.fn(function* ({ appName, name }) {

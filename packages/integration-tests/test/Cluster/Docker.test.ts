@@ -12,7 +12,13 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import { ensureDockerSwarm, publishedUrl } from "../Docker/Runtime.ts";
-import { conformanceTests, get, waitForReady } from "./conformance.ts";
+import {
+  checkRunnerState,
+  conformanceTests,
+  hostedConfig,
+  get,
+  waitForReady,
+} from "./conformance.ts";
 import { Postgres } from "./fixtures/docker-url/cluster.ts";
 import UrlFront from "./fixtures/docker-url/front.ts";
 import Front from "./fixtures/docker/front.ts";
@@ -46,7 +52,7 @@ describe.skipIf(!!process.env.FAST)(
             const front = yield* Front;
             const { name, stage } = yield* Stack;
             return { front: front.name, ports: front.ports, stack: name, stage };
-          }).pipe(Effect.provide(Lives)),
+          }).pipe(Effect.provide(Lives), Effect.provide(hostedConfig)),
         );
         expect(outputs.front).toBeTruthy();
         baseUrl = publishedUrl(outputs.ports);
@@ -58,7 +64,12 @@ describe.skipIf(!!process.env.FAST)(
 
     afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 300_000 });
 
-    conformanceTests(test as never, { baseUrl: () => baseUrl, kind: "local" });
+    test(
+      "runner inputs keep hosted configuration and cluster credentials redacted",
+      checkRunnerState(sharedStack, ["DefaultPool"], "environment"),
+    );
+
+    conformanceTests(test as never, { stack: sharedStack, baseUrl: () => baseUrl, kind: "local" });
     workflowConformanceTests(test as never, { baseUrl: () => baseUrl, kind: "local" });
     scheduledConformanceTests(test as never, { baseUrl: () => baseUrl, kind: "local" });
 
@@ -98,7 +109,7 @@ describe.skipIf(!!process.env.FAST)(
             Effect.gen(function* () {
               const front = yield* Front;
               return { front: front.name };
-            }).pipe(Effect.provide(Lives)),
+            }).pipe(Effect.provide(Lives), Effect.provide(hostedConfig)),
           );
           yield* Fiber.interrupt(sampler);
           const bundles = [...seen].map(

@@ -139,7 +139,7 @@ export const SwarmPool = (
           // Each runner finds its own address among the service's tasks.
           environment: environment.pipe(
             Output.map((env) => ({ ...env, CLUSTER_PEERS: `tasks.${name}` })),
-          ) as unknown as Record<string, string>,
+          ),
         });
       }),
   });

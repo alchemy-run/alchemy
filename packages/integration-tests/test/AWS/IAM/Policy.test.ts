@@ -1,10 +1,15 @@
 import * as AWS from "@alchemy.run/aws";
-import { Policy } from "@alchemy.run/aws/IAM";
+import { Policy, type PolicyDocument } from "@alchemy.run/aws/IAM";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as IAM from "@distilled.cloud/aws/iam";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import {
+  declaredPolicyDocument,
+  decodeIamPolicyDocument,
+  reformattedPolicyDocument,
+} from "./fixtures.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -99,9 +104,7 @@ test.provider(
         PolicyArn: policy!.policyArn,
         VersionId: defaultVersion!.VersionId!,
       });
-      const decoded = JSON.parse(decodeURIComponent(document.PolicyVersion?.Document ?? "")) as {
-        Statement: [{ Action: string[] }];
-      };
+      const decoded = decodeIamPolicyDocument(document.PolicyVersion?.Document ?? "");
       expect(decoded.Statement[0].Action).toEqual(["s3:GetBucketLocation"]);
 
       yield* stack.destroy();
@@ -135,6 +138,50 @@ test.provider(
       expect(all.some((p) => p.policyArn === deployed.policyArn)).toBe(true);
 
       yield* stack.destroy();
+    }),
+  { tags: ["provider:aws", "provider:aws:iam", "live"] },
+);
+
+test.provider(
+  "does not create a new version for an equivalent document",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const program = (policyDocument: PolicyDocument) =>
+        Policy("EquivalentPolicy", { policyDocument });
+
+      const policy = yield* stack.deploy(program(declaredPolicyDocument("s3:ListBucket")));
+      const input = { PolicyArn: policy.policyArn };
+      const listVersions = IAM.listPolicyVersions(input).pipe(
+        Effect.map(({ Versions }) => (Versions ?? []).map(({ VersionId }) => VersionId).sort()),
+      );
+      const before = yield* listVersions;
+      expect(before).toHaveLength(1);
+
+      // Reordered keys and a one-item Resource list: the props changed, so the
+      // engine plans an update and reconcile runs, but no version is created.
+      const plan = yield* stack.plan(program(reformattedPolicyDocument));
+      expect(plan.resources.EquivalentPolicy?.action).toBe("update");
+      yield* stack.deploy(program(reformattedPolicyDocument));
+      expect(yield* listVersions).toEqual(before);
+
+      yield* stack.deploy(program(declaredPolicyDocument("s3:GetObject")));
+      const { Policy: observed } = yield* IAM.getPolicy(input);
+      expect(observed?.DefaultVersionId).not.toBe(before[0]);
+      const { PolicyVersion } = yield* IAM.getPolicyVersion({
+        ...input,
+        VersionId: observed!.DefaultVersionId!,
+      });
+      expect(decodeIamPolicyDocument(PolicyVersion?.Document ?? "").Statement[0].Action).toEqual([
+        "s3:GetObject",
+      ]);
+
+      yield* stack.destroy();
+      const deleted = yield* IAM.getPolicy(input).pipe(
+        Effect.catchTag("NoSuchEntityException", () => Effect.undefined),
+      );
+      expect(deleted).toBeUndefined();
     }),
   { tags: ["provider:aws", "provider:aws:iam", "live"] },
 );

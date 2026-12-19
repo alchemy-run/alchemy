@@ -9,6 +9,7 @@ import * as SQS from "@distilled.cloud/aws/sqs";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
 import * as Output from "alchemy/Output";
+import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { State } from "alchemy/State";
 import { zipCode } from "alchemy/Util/zip";
@@ -1192,6 +1193,54 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 180_000 },
 );
 
+// Redeploying a public function must never drop either of the two statements
+// a public URL needs (https://github.com/alchemy-run/alchemy/issues/4637).
+test.provider(
+  "keeps both public function URL permissions across redeploys",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deploy = (revision: number) =>
+        stack.deploy(
+          AWS.Lambda.Function("PublicUrlRedeployFn", {
+            main: timeoutHandlerPath,
+            handler: "handler",
+            isExternal: true,
+            functionUrl: true,
+            env: { REVISION: String(revision) },
+          }),
+        );
+
+      const initial = yield* deploy(0);
+      const before = yield* getPolicyRevisionId(initial.functionName);
+
+      for (const revision of [1, 2, 3, 4, 5, 6]) {
+        const { functionName } = yield* deploy(revision);
+        expect(
+          yield* findPolicyStatement(functionName, "FunctionURLAllowPublicAccess"),
+        ).toBeTruthy();
+        expect(
+          yield* findPolicyStatement(functionName, "FunctionURLAllowPublicInvoke"),
+        ).toBeTruthy();
+      }
+
+      // Statements that already match are left alone: the policy is never
+      // rewritten, so there is no moment at which the URL is not public.
+      expect(yield* getPolicyRevisionId(initial.functionName)).toBe(before);
+
+      const response = yield* HttpClient.get(initial.functionUrl!);
+      expect(response.status).toBe(200);
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(initial.functionName);
+    }).pipe(
+      Effect.tap(() => stack.destroy()),
+      Effect.onError(() => stack.destroy().pipe(Effect.ignore)),
+    ),
+  { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 360_000 },
+);
+
 test.provider(
   "updates function URL auth to AWS_IAM",
   (stack) =>
@@ -1635,6 +1684,83 @@ test.provider(
   },
 );
 
+// CreateFunction rejects a DurableConfig with no ExecutionTimeout. By then the
+// create has made the execution role and the log group, and recorded nothing.
+const failedCreateFunction = (options: { cyclic: boolean; valid: boolean }) =>
+  Effect.gen(function* () {
+    const fn = yield* AWS.Lambda.Function("FailedCreate", {
+      main: asyncHandlerPath,
+      functionUrl: false,
+      durableConfig: options.valid
+        ? { RetentionPeriodInDays: 14, ExecutionTimeout: 60 }
+        : { RetentionPeriodInDays: 14 },
+    });
+    if (options.cyclic) {
+      // A function in a cycle is precreated. Its peer needs the function to
+      // exist, so a retry must still create it before the peer reconciles.
+      const permission = yield* AWS.Lambda.Permission("FailedCreatePermission", {
+        action: "lambda:InvokeFunction",
+        functionName: fn.functionName,
+        principal: "events.amazonaws.com",
+      });
+      yield* fn.bind`Peer`({ env: { PERMISSION: permission.statementId } });
+    }
+    return fn;
+  });
+
+for (const cyclic of [false, true]) {
+  test.provider(
+    `a failed ${cyclic ? "precreate" : "create"} releases its role and log group, and a retry creates the function`,
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const error = yield* stack
+          .deploy(failedCreateFunction({ cyclic, valid: false }))
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "InvalidParameterValueException" });
+        const row = yield* Effect.gen(function* () {
+          const state = yield* yield* State;
+          return yield* state.get({
+            stack: stack.name,
+            stage: stack.stage,
+            fqn: "FailedCreate",
+          });
+        }).pipe(Effect.provide(stack.state));
+        if (row === undefined || !("instanceId" in row)) {
+          return yield* Effect.die("Missing the failed create's checkpoint");
+        }
+        // The role and the function share the name the engine generates.
+        const name = yield* createPhysicalName({
+          id: "FailedCreate",
+          instanceId: row.instanceId,
+          maxLength: 64,
+        });
+        yield* assertFunctionDeleted(name);
+        yield* assertRoleDeleted(name);
+        yield* assertLogGroupDeleted(name);
+
+        const fn = yield* stack.deploy(failedCreateFunction({ cyclic, valid: true }));
+        expect(fn.functionName).toBe(name);
+        expect(fn.roleName).toBe(name);
+        const configuration = yield* Lambda.getFunctionConfiguration({
+          FunctionName: fn.functionName,
+        });
+        expect(configuration.Role).toBe(fn.roleArn);
+        expect(configuration.DurableConfig?.ExecutionTimeout).toBe(60);
+
+        yield* stack.destroy();
+        yield* assertFunctionDeleted(name);
+        yield* assertRoleDeleted(name);
+        yield* assertLogGroupDeleted(name);
+      }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+    {
+      tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "live"],
+      timeout: 300_000,
+    },
+  );
+}
+
 // The peer keeps one layer ARN unresolved during precreate. PENDING_LAYER
 // declares the dependency hidden inside flatMap, so reconcile can resolve it.
 test.provider(
@@ -1793,6 +1919,21 @@ const assertRoleDeleted = Effect.fn(function* (roleName: string) {
   );
 });
 
+const assertLogGroupDeleted = Effect.fn(function* (functionName: string) {
+  const logGroupName = `/aws/lambda/${functionName}`;
+  yield* Logs.describeLogGroups({ logGroupNamePrefix: logGroupName }).pipe(
+    Effect.flatMap((result) => {
+      const present = (result.logGroups ?? []).some((group) => group.logGroupName === logGroupName);
+      return present
+        ? Effect.fail(new Error(`Log group ${logGroupName} still exists`))
+        : Effect.void;
+    }),
+    Effect.retry({
+      schedule: Schedule.max([Schedule.exponential(500), Schedule.recurs(8)]),
+    }),
+  );
+});
+
 const assertLayerVersionDeleted = Effect.fn(function* (layerName: string, version: number) {
   yield* Lambda.getLayerVersion({ LayerName: layerName, VersionNumber: version }).pipe(
     Effect.flatMap(() => Effect.fail(new Error(`Layer ${layerName}:${version} still exists`))),
@@ -1841,6 +1982,11 @@ const waitForPolicyStatementAbsent = Effect.fn(function* (
       schedule: Schedule.max([Schedule.exponential(500), Schedule.recurs(10)]),
     }),
   );
+});
+
+const getPolicyRevisionId = Effect.fn(function* (functionName: string) {
+  const { RevisionId } = yield* Lambda.getPolicy({ FunctionName: functionName });
+  return RevisionId;
 });
 
 const findPolicyStatement = Effect.fn(function* (functionName: string, statementId: string) {
