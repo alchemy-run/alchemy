@@ -56,7 +56,8 @@ export interface OrganizationAttributes {
   featureFlags: string[] | undefined;
   /**
    * Single sign-on connections, configured in the Daytona portal (the API
-   * can't create one), or `undefined` when the deployer may not read them.
+   * can't create one), or `undefined` when the deployer may not read them
+   * or the plan has no single sign-on.
    */
   ssoConnections:
     | { id: string; name: string; type: string; status: string; domains: string[] }[]
@@ -141,7 +142,8 @@ const enabledKeys = (map: { readonly [key: string]: boolean | undefined }) =>
 /**
  * Read-only facts Daytona serves only to a signed-in member: what the
  * organization is entitled to, its feature flags, and its SSO connections.
- * A member who may not read one gets `undefined` for it.
+ * A member who may not read one, or an organization whose plan lacks single
+ * sign-on, gets `undefined` for it.
  */
 const organizationFacts = Effect.fn(function* (orgId: string) {
   const entitlements = yield* cpAuth(organizations.getOrgEntitlements({ org_id: orgId })).pipe(
@@ -164,7 +166,8 @@ const organizationFacts = Effect.fn(function* (orgId: string) {
         domains: [...c.domains],
       })),
     ),
-    Effect.catchTag("Forbidden", () => Effect.undefined),
+    // A plan without single sign-on has no connections to report.
+    Effect.catchTag(["Forbidden", "EntitlementRequired"], () => Effect.undefined),
   );
   return { entitlements, featureFlags, ssoConnections } satisfies OrganizationFacts;
 });

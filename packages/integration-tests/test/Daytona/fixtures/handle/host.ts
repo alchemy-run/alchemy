@@ -247,14 +247,14 @@ export default class HandleHost extends Daytona.Sandbox<HandleHost>()(
         const { pid } = yield* box.processes.getProcess({ id: proc.processId });
         const armed = yield* box.createSandboxProcessExitAction({ action: "stop", pid: pid ?? 0 });
         const read = yield* box.getSandboxProcessExitAction();
+        // The action is read through the sandbox, which no longer answers once
+        // it has stopped: the stop itself shows the action fired.
         const stopped = yield* waitStatus(box, "stopped");
-        const fired = yield* box.getSandboxProcessExitAction();
         return {
           armed: armed.status,
           action: read.action,
           pidMatches: read.pid === pid,
           status: stopped.status,
-          fired: fired.status,
         };
       }),
       policies: Effect.gen(function* () {

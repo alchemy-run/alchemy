@@ -272,8 +272,8 @@ export const ensureDerivedImage = Effect.fn(function* (input: {
       note: input.note,
       user: spec.user,
     });
-    return { id: built.id, name: built.name ?? name };
+    return { id: built.id, name: built.name ?? name, regionId: built.region_id };
   }
   const ready = existing.status === "ready" ? existing : yield* waitForImage(existing.id);
-  return { id: ready.id, name: ready.name ?? name };
+  return { id: ready.id, name: ready.name ?? name, regionId: ready.region_id };
 });

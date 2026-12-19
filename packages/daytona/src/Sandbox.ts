@@ -1905,6 +1905,10 @@ export const SandboxProvider = () =>
                 : undefined;
             derivedImage = builtDerived?.id;
             const effectiveImage = builtDerived?.name ?? baseImage;
+            // A derived image is built in one region (inside `regionId` when
+            // it names a group); a sandbox created elsewhere would wait on
+            // Daytona copying the image there ("uploading, not ready").
+            const createRegionId = builtDerived?.regionId ?? news.regionId;
             const volumesReq =
               mounts.length > 0
                 ? mounts.map((m) => ({
@@ -1966,7 +1970,7 @@ export const SandboxProvider = () =>
                   lifecycle_policy: lifecycleReq,
                   network_policy: networkReq,
                   ports: portsReq,
-                  region_id: news.regionId,
+                  region_id: createRegionId,
                   secrets: secretsReq,
                   volumes: volumesReq,
                   wait_seconds: 30,
@@ -1994,7 +1998,7 @@ export const SandboxProvider = () =>
                   network_policy: networkReq,
                   persistent: news.persistent,
                   ports: portsReq,
-                  region_id: news.regionId,
+                  region_id: createRegionId,
                   secrets: secretsReq,
                   volumes: volumesReq,
                   wait_seconds: 30,
@@ -2027,7 +2031,7 @@ export const SandboxProvider = () =>
                   network_policy: networkReq,
                   persistent: news.persistent,
                   ports: portsReq,
-                  region_id: news.regionId,
+                  region_id: createRegionId,
                   secrets: secretsReq,
                   spot: news.spot,
                   kvm: news.kvm,
