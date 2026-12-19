@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import {
   adoptionAllowed,
@@ -13,7 +14,6 @@ import {
   getUserIdByUserName,
   resolveIdentityStoreId,
   retryIdentityCenter,
-
 } from "./common.ts";
 
 export class UserUnexpectedResponse extends Data.TaggedError("UserUnexpectedResponse")<{
@@ -229,8 +229,8 @@ export const UserProvider = () =>
             const created = yield* identitystore
               .createUser({
                 IdentityStoreId: identityStoreId,
-                UserName: news.userName,
-                DisplayName: news.displayName,
+                UserName: Redacted.make(news.userName),
+                DisplayName: Redacted.make(news.displayName),
                 Name: toWireName(news.name),
                 Emails: news.emails?.map(toWireEmail),
               })
@@ -327,7 +327,10 @@ const nameFields = [
 
 const toWireName = (name: UserName): identitystore.Name =>
   Object.fromEntries(
-    nameFields.flatMap(([field, wire]) => (name[field] === undefined ? [] : [[wire, name[field]]])),
+    nameFields.flatMap(([field, wire]) => {
+      const value = name[field];
+      return value === undefined ? [] : [[wire, Redacted.make(value)]];
+    }),
   );
 
 const fromWireName = (name: identitystore.Name | undefined): UserName | undefined => {
@@ -342,8 +345,8 @@ const fromWireName = (name: identitystore.Name | undefined): UserName | undefine
 };
 
 const toWireEmail = (email: UserEmail): identitystore.Email => ({
-  Value: email.value,
-  Type: email.type,
+  Value: Redacted.make(email.value),
+  Type: email.type === undefined ? undefined : Redacted.make(email.type),
   Primary: email.primary,
 });
 
