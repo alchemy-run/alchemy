@@ -24,7 +24,7 @@ export const normalizeNulls = <T>(value: T): T => {
 /**
  * The order object keys are written in. A fixed locale keeps it the same on
  * every machine: a bare `localeCompare` follows the process locale, and some
- * locales order ASCII letters differently (Estonian puts `z` after `s`).
+ * locales order ASCII letters differently (Estonian puts `z` before `t`).
  */
 const compareKeys = ([a]: readonly [string, unknown], [b]: readonly [string, unknown]) =>
   a.localeCompare(b, "en");
