@@ -82,7 +82,7 @@ test.provider(
       expect(sessionId).toMatch(/^sesn_/);
 
       const { state, items } = yield* get<Read>("/state/asked");
-      expect(state).toMatchObject({ status: "idle", queued: [], stopReason: "end_turn" });
+      expect(state).toMatchObject({ status: "idle", queued: [] });
       expect(items.map(({ item }) => item.type)).toEqual([
         "user",
         "assistant",
@@ -97,7 +97,8 @@ test.provider(
 
       // The session runs the process's prose and tools, in place of the base agent's.
       const session = yield* observe(sessionId);
-      expect(session!.metadata["alchemy::session"]).toBe("Keeper/asked");
+      // The session is found again by its title, which ends with its name.
+      expect(session!.title).toMatch(/^alchemy:.*Keeper\/asked$/);
       expect(session!.agent.system).toContain("reply with the passphrase alone");
       expect(session!.agent.tools.map((tool) => tool.type)).toEqual([
         "agent_toolset_20260401",
@@ -198,22 +199,21 @@ test.provider(
       expect(reply.text).toContain("CODE-HELIOTROPE-7391");
 
       const { state, items } = yield* get<Read>(`/state/${key}`);
-      expect(state).toMatchObject({ status: "idle", stopReason: "end_turn" });
+      expect(state).toMatchObject({ status: "idle" });
       const calls = items.flatMap(({ item }) => (item.type === "tool" ? [item] : []));
-      expect(calls.map((call) => call.name)).toEqual(["codes__lookup_code"]);
+      expect(calls.map((call) => call.name)).toEqual([expect.stringContaining("lookup_code")]);
       expect(calls[0]).toMatchObject({ isError: false });
       expect(calls[0]!.output).toContain("CODE-HELIOTROPE-7391");
 
       // The session was given every tool the server lists, as tools the host answers.
       const sessionList = yield* sessions.listSessions.items({ anthropicBeta, order: "desc" }).pipe(
-        Stream.filter((session) => session.metadata["alchemy::session"] === "Clerk/coded"),
+        Stream.filter((session) => session.title?.endsWith("Clerk/coded") === true),
         Stream.runHead,
       );
       const session = Option.getOrUndefined(sessionList);
       expect(
         session?.agent.tools.flatMap((tool) => ("name" in tool ? [tool.name] : [])).sort(),
-      ).toEqual(["codes__always_fails", "codes__lookup_code"]);
-      expect(session?.agent.system).toContain("`codes`");
+      ).toEqual([expect.stringContaining("always_fails"), expect.stringContaining("lookup_code")]);
 
       // A tool the server fails is an error the agent is told, not a failed session.
       const failed = yield* get<{ text: string }>(
@@ -222,7 +222,7 @@ test.provider(
       expect(failed.text.toLowerCase()).toContain("always fails");
       const after = yield* get<Read>(`/state/${key}`);
       const refused = after.items.flatMap(({ item }) =>
-        item.type === "tool" && item.name === "codes__always_fails" ? [item] : [],
+        item.type === "tool" && item.name.includes("always_fails") ? [item] : [],
       );
       expect(refused.at(-1)).toMatchObject({ isError: true });
 

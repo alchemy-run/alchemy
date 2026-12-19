@@ -10648,6 +10648,9 @@ importers:
         specifier: 8.18.0
         version: 8.18.0
     devDependencies:
+      '@alchemy.run/anthropic':
+        specifier: workspace:*
+        version: link:../anthropic
       '@alchemy.run/archil':
         specifier: workspace:*
         version: link:../archil
@@ -10840,9 +10843,6 @@ importers:
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/core
     devDependencies:
-      '@alchemy.run/ai':
-        specifier: workspace:*
-        version: link:../ai
       '@types/bun':
         specifier: 'catalog:'
         version: 1.4.3
@@ -11792,63 +11792,6 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.1.0-beta
-
-  packages/symbolic-darwin-arm64: {}
-
-  packages/symbolic-darwin-x64: {}
-
-  packages/symbolic-linux-arm64: {}
-
-  packages/symbolic-linux-x64: {}
-
-  packages/symbolic-win32-x64: {}
-
-  packages/symbolic:
-    dependencies:
-      oxc-parser:
-        specifier: 'catalog:'
-        version: 0.141.0
-      z3-solver:
-        specifier: 'catalog:'
-        version: 5.3.3
-    devDependencies:
-      '@effect/platform-node':
-        specifier: 'catalog:'
-        version: 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
-      '@effect/vitest':
-        specifier: 'catalog:'
-        version: 4.2.0(effect@4.2.0)(vitest@5.0.4)
-      '@types/node':
-        specifier: 'catalog:'
-        version: 26.6.5
-      '@vitest/coverage-v8':
-        specifier: 5.0.4
-        version: 5.0.4(vitest@5.0.4)
-      effect:
-        specifier: 4.2.0
-        version: 4.2.0
-      typescript:
-        specifier: 'catalog:'
-        version: 7.1.0-beta
-      vitest:
-        specifier: 'catalog:'
-        version: 5.0.4(@opentelemetry/api@1.10.0)(@types/node@26.6.5)(@vitest/coverage-v8@5.0.4)(vite@8.4.4(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
-    optionalDependencies:
-      '@alchemy.run/symbolic-darwin-arm64':
-        specifier: workspace:*
-        version: link:../symbolic-darwin-arm64
-      '@alchemy.run/symbolic-darwin-x64':
-        specifier: workspace:*
-        version: link:../symbolic-darwin-x64
-      '@alchemy.run/symbolic-linux-arm64':
-        specifier: workspace:*
-        version: link:../symbolic-linux-arm64
-      '@alchemy.run/symbolic-linux-x64':
-        specifier: workspace:*
-        version: link:../symbolic-linux-x64
-      '@alchemy.run/symbolic-win32-x64':
-        specifier: workspace:*
-        version: link:../symbolic-win32-x64
 
   packages/frontend-frameworks:
     dependencies:
@@ -13946,6 +13889,63 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 7.1.0-beta
+
+  packages/symbolic:
+    dependencies:
+      oxc-parser:
+        specifier: 'catalog:'
+        version: 0.141.0
+      z3-solver:
+        specifier: 'catalog:'
+        version: 5.3.3
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(vitest@5.0.4)
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
+      '@vitest/coverage-v8':
+        specifier: 5.0.4
+        version: 5.0.4(vitest@5.0.4)
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.0-beta
+      vitest:
+        specifier: 'catalog:'
+        version: 5.0.4(@opentelemetry/api@1.10.0)(@types/node@26.6.5)(@vitest/coverage-v8@5.0.4)(vite@8.4.4(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
+    optionalDependencies:
+      '@alchemy.run/symbolic-darwin-arm64':
+        specifier: workspace:*
+        version: link:../symbolic-darwin-arm64
+      '@alchemy.run/symbolic-darwin-x64':
+        specifier: workspace:*
+        version: link:../symbolic-darwin-x64
+      '@alchemy.run/symbolic-linux-arm64':
+        specifier: workspace:*
+        version: link:../symbolic-linux-arm64
+      '@alchemy.run/symbolic-linux-x64':
+        specifier: workspace:*
+        version: link:../symbolic-linux-x64
+      '@alchemy.run/symbolic-win32-x64':
+        specifier: workspace:*
+        version: link:../symbolic-win32-x64
+
+  packages/symbolic-darwin-arm64: {}
+
+  packages/symbolic-darwin-x64: {}
+
+  packages/symbolic-linux-arm64: {}
+
+  packages/symbolic-linux-x64: {}
+
+  packages/symbolic-win32-x64: {}
 
   packages/turso:
     dependencies:

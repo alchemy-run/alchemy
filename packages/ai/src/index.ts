@@ -51,6 +51,7 @@ export {
   StopReason,
   ToolCallStatus,
 } from "./Harness.ts";
+export { HarnessStorage } from "./HarnessStorage.ts";
 export {
   DefaultModel,
   isProcess,

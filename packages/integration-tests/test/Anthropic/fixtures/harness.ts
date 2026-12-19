@@ -11,8 +11,8 @@
  * - `GET /delete/:key` deletes the session
  */
 import * as AI from "@alchemy.run/ai";
+import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
 import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
-import * as AnthropicAI from "@alchemy.run/anthropic/AI";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { McpClient, McpProtocol } from "effect/ai";
@@ -28,7 +28,7 @@ import HarnessMcpWorker from "./mcp-worker.ts";
 
 class Fast extends AI.Model<Fast>()("fast") {}
 
-const FastLive = AnthropicAI.Model(Fast, { model: "claude-haiku-4-5" });
+const FastLive = AIAnthropic.ManagedAgentsModel(Fast, { model: "claude-haiku-4-5" });
 
 /** Answered by the session's object: the model cannot know what it returns. */
 export class Passphrase extends AI.Tool<Passphrase>()("passphrase", {
@@ -98,8 +98,9 @@ const Sessions = AICloudflare.DurableObjectSessions(
   Layer.mergeAll(KeeperLive, ClerkLive).pipe(
     Layer.provide(
       Layer.mergeAll(
-        AnthropicAI.HarnessLive,
-        AnthropicAI.Bash,
+        AIAnthropic.ManagedAgentsHarness(),
+        AICloudflare.DurableObjectStorage,
+        AIAnthropic.ManagedAgentsCodingTools,
         PassphraseLive,
         CodesLive,
         AI.DefaultModel(Fast).pipe(Layer.provideMerge(FastLive)),
