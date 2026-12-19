@@ -35,7 +35,7 @@ describe("Native providers", { tags: ["provider:nanocode", "live"] }, () => {
             nativeModel(Vision, {
               provider: "codex",
               model: process.env.OPENAI_MODEL ?? "gpt-5.4-mini",
-              apiKey: Redacted.make(key!),
+              egress: { type: "direct", apiKey: Redacted.make(key!) },
               code_mode: false,
               codex_orchestration: "direct",
               web_search: false,
@@ -56,7 +56,7 @@ describe("Native providers", { tags: ["provider:nanocode", "live"] }, () => {
     },
     { timeout: 60000 },
   );
-  for (const [provider, key, model, options] of [
+  for (const [provider, key, model, options, route] of [
     [
       "claude",
       process.env.ANTHROPIC_API_KEY,
@@ -71,9 +71,27 @@ describe("Native providers", { tags: ["provider:nanocode", "live"] }, () => {
       process.env.GEMINI_API_KEY,
       process.env.GEMINI_MODEL ?? "gemini-3.1-flash-lite",
     ],
+    [
+      "claude",
+      process.env.AWS_BEARER_TOKEN_BEDROCK,
+      process.env.BEDROCK_MODEL ?? "us.anthropic.claude-sonnet-5-5",
+      { max_tokens: 256 },
+      { type: "bedrock", region: process.env.BEDROCK_REGION ?? "us-east-1" },
+    ],
+    [
+      "codex",
+      process.env.AZURE_OPENAI_API_KEY,
+      process.env.AZURE_OPENAI_MODEL ?? "gpt-5.4-mini",
+      {},
+      {
+        type: "azure",
+        account: { customSubDomainName: process.env.AZURE_OPENAI_ACCOUNT },
+        deployment: { deploymentName: process.env.AZURE_OPENAI_DEPLOYMENT ?? "" },
+      },
+    ],
   ] as const) {
     test.effect.skipIf(!key)(
-      `${provider} responds through AI.Process with ${model}`,
+      `${provider} responds through AI.Process with ${model}${route ? " on " + route.type : ""}`,
       () => {
         let status: number | undefined;
         let insufficientCredit = false;
@@ -81,7 +99,7 @@ describe("Native providers", { tags: ["provider:nanocode", "live"] }, () => {
           provider,
           model,
           ...options,
-          apiKey: Redacted.make(key!),
+          egress: { ...(route ?? { type: "direct" }), apiKey: Redacted.make(key!) },
           fetch: async (request) => {
             const response = await fetch(request);
             status = response.status;

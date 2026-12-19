@@ -156,11 +156,20 @@ usage. The guide covers the metadata format and Code Mode image attachments.
 
 ## Native models and telemetry
 
-`configuredModel` resolves the provider key from Effect Config. It uses
-`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY` according to the
-wire protocol. Set `bedrockRegion` for Claude Messages through Bedrock and
-provide `AWS_BEARER_TOKEN_BEDROCK`. Set `max_tokens` to override the Bedrock
-default of 8192.
+A native model's `egress` says where its requests go, the same option the
+Cloudflare `Agent` takes. `nativeModel` needs the route's `apiKey`.
+`configuredModel` reads a key the route leaves out from Effect Config:
+
+- `{ type: "direct" }`, the default, calls the provider's own API with
+  `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`, according to the
+  wire protocol.
+- `{ type: "bedrock", region }` sends Claude Messages to Amazon Bedrock with
+  `AWS_BEARER_TOKEN_BEDROCK`. Set `max_tokens` to override the Bedrock default
+  of 8192.
+- `{ type: "azure", account, deployment }` sends the Responses API to an Azure
+  OpenAI deployment with `AZURE_OPENAI_API_KEY`. Pass the
+  `Azure.CognitiveServices` account and deployment, or
+  `{ customSubDomainName }` and `{ deploymentName }`.
 
 Enable `harness({ telemetry: true })` to trace each drive attempt and record
 Effect counters and histograms for turns, recovery, model usage and tools.

@@ -48,6 +48,9 @@ choose another route. If the stack declares a Cloudflare AI Gateway, pass
 `egress` for an external gateway or a custom route.
 
 - `{ type: "bedrock", region: "us-east-1" }` uses a Bedrock API key for Claude.
+- `{ type: "azure", account, deployment }` sends the Responses API to an
+  `Azure.CognitiveServices` deployment with `AZURE_OPENAI_API_KEY`. One
+  deployment serves one model, so leave `models` out.
 - `{ type: "gateway", id: "my-gateway" }` binds Workers AI and uses the SDK's
   Cloudflare AI Gateway. Supply `token` for an authenticated gateway. For
   `@cf/` models use the `codex` provider and set `accountId` or `CLOUDFLARE_ACCOUNT_ID`.

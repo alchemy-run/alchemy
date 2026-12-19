@@ -91,12 +91,21 @@ const DirectLive = Layer.unwrap(Effect.gen(function* () {
   return nativeModel(Direct, {
     provider: "codex",
     model: yield* Config.string("OPENAI_MODEL"),
-    apiKey: yield* Config.Redacted("OPENAI_API_KEY"),
+    egress: { type: "direct", apiKey: yield* Config.Redacted("OPENAI_API_KEY") },
   });
 }));
 ```
 
-Use `AI.DefaultModel(Direct).pipe(Layer.provideMerge(DirectLive))` in the process layer. API keys are attached at dispatch to the matching provider origin. For a gateway, supply your own `dispatch` and `endpoint` in place of `apiKey`. Your dispatcher controls authentication and where credentials may be sent.
+Use `AI.DefaultModel(Direct).pipe(Layer.provideMerge(DirectLive))` in the process layer. `egress` says where the model's requests go and which key they carry. The key is attached at dispatch, and only to that route.
+
+```typescript
+// Claude Messages on Amazon Bedrock, with a Bedrock API key
+egress: { type: "bedrock", region: "us-east-1", apiKey }
+// the Responses API of an Azure OpenAI deployment
+egress: { type: "azure", account, deployment, apiKey }
+```
+
+`account` and `deployment` are an `Azure.CognitiveServices.Account` and `Deployment`, or `{ customSubDomainName }` and `{ deploymentName }`. `configuredModel` takes the same `egress` and reads a key it leaves out from Effect Config: `AWS_BEARER_TOKEN_BEDROCK` for Bedrock and `AZURE_OPENAI_API_KEY` for Azure. For a gateway of your own, supply `dispatch` and `endpoint` in place of `egress`. Your dispatcher controls authentication and where credentials may be sent.
 
 A native session keeps the Alchemy model tag, backend and model ID it started with. Choose a new session key to change any of them, including switching to an alias for the same model. Keep the existing model registration available until its queue drains. Sessions backed by Effect language models can switch models between messages.
 

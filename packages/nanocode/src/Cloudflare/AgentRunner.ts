@@ -6,7 +6,14 @@ import type { Service } from "nanocode-ts/cloudflare/sandbox";
 import { active, post } from "../internal/authority.ts";
 import { blobs, type BlobEnv } from "../internal/blobs.ts";
 import { denyNetwork } from "../internal/denyNetwork.ts";
-import { authorize, bedrockEndpoint, geminiModel, httpsOnly } from "../internal/endpoints.ts";
+import {
+  authorize,
+  azureHost,
+  type Backend,
+  deployed,
+  destination,
+  httpsOnly,
+} from "../internal/endpoints.ts";
 import { guardEvents } from "../internal/guardEvents.ts";
 import { authenticate, hostTool, mcpServers, onTurnComplete } from "../internal/runnerServices.ts";
 import {
@@ -26,6 +33,8 @@ type Env = App.Env &
     TURN_EVENTS?: App.PrivateBinding;
     SETTINGS: string;
     API_KEY?: string;
+    AZURE_OPENAI_SUBDOMAIN?: string;
+    AZURE_OPENAI_DEPLOYMENT?: string;
     AI?: Parameters<typeof Gateway.create>[0];
     GATEWAY_TOKEN?: string;
     GATEWAY_ID?: string;
@@ -41,34 +50,36 @@ function egress(bindings: Env): App.PrivateBinding {
   if (bindings.GATEWAY_ID && bindings.AI)
     return Gateway.create(bindings.AI, { id: bindings.GATEWAY_ID, token: bindings.GATEWAY_TOKEN });
   const wire = Contracts.wireProvider(settings.provider, settings.model);
+  const backend: Backend = bindings.AZURE_OPENAI_DEPLOYMENT
+    ? {
+        type: "azure",
+        host: azureHost(bindings.AZURE_OPENAI_SUBDOMAIN),
+        deployment: bindings.AZURE_OPENAI_DEPLOYMENT,
+      }
+    : settings.region
+      ? { type: "bedrock", region: settings.region }
+      : { type: "direct" };
   return Forward.create({
     async fetch(request) {
       if (request.headers.get("upgrade") === "websocket") return httpsOnly();
-      const url = new URL(request.url);
-      const allowed =
-        wire === "claude"
-          ? url.origin === "https://api.anthropic.com" &&
-            ["/v1/messages", "/v1/messages/count_tokens"].includes(url.pathname)
-          : wire === "codex"
-            ? url.origin === "https://api.openai.com" &&
-              ["/v1/responses", "/v1/responses/compact"].includes(url.pathname)
-            : geminiModel(url);
-      if (!allowed || request.method !== "POST" || !bindings.API_KEY)
-        return new Response(null, { status: 403 });
+      const url =
+        request.method === "POST" && bindings.API_KEY
+          ? destination(wire, backend, new URL(request.url))
+          : undefined;
+      if (!url || !bindings.API_KEY || !request.body) return new Response(null, { status: 403 });
       const headers = new Headers(request.headers);
-      authorize(headers, wire, bindings.API_KEY);
-      return fetch(
-        settings.region
-          ? bedrockEndpoint(settings.region) + url.pathname.slice("/v1/messages".length)
-          : url,
-        {
-          method: "POST",
-          headers,
-          redirect: "manual",
-          body: request.body,
-          signal: request.signal,
-        },
-      );
+      authorize(headers, wire, bindings.API_KEY, backend.type);
+      if (backend.type === "azure") headers.delete("content-length");
+      return fetch(url, {
+        method: "POST",
+        headers,
+        redirect: "manual",
+        body:
+          backend.type === "azure"
+            ? await deployed(request.body, backend.deployment)
+            : request.body,
+        signal: request.signal,
+      });
     },
   });
 }

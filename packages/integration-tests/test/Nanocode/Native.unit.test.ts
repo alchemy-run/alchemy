@@ -189,7 +189,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       code_mode: false,
       claude_orchestration: "direct",
       web_search: false,
-      apiKey: Redacted.make("test-key"),
+      egress: { type: "direct", apiKey: Redacted.make("test-key") },
       fetch: async (request) => {
         const body = (await request.json()) as {
           tools: { name: string }[];
@@ -221,7 +221,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
     const live = configuredModel(Direct, {
       provider: "claude",
       model,
-      bedrockRegion: "us-east-1",
+      egress: { type: "bedrock", region: "us-east-1" },
       fetch: async (request) => {
         requests.push(request);
         return stream(claude);
@@ -256,6 +256,64 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       ),
     );
   });
+  test.effect(
+    "Azure sends the Responses request to the account's deployment with its own key",
+    () => {
+      const requests: Request[] = [];
+      const live = configuredModel(Direct, {
+        provider: "codex",
+        model: "gpt-6.1-sol",
+        egress: {
+          type: "azure",
+          account: { customSubDomainName: "Acme-AI" },
+          deployment: { deploymentName: "chat" },
+        },
+        fetch: async (request) => {
+          requests.push(request);
+          return stream(codex);
+        },
+      });
+      return Effect.gen(function* () {
+        const session = (yield* Agent).get("azure");
+        expect((yield* session.prompt("hello")).text).toBe("Hello");
+        expect(requests).toHaveLength(1);
+        const request = requests[0]!;
+        expect(request.url).toBe("https://acme-ai.openai.azure.com/openai/v1/responses");
+        expect(request.headers.get("api-key")).toBe("azure-key");
+        expect(request.headers.has("authorization")).toBe(false);
+        expect(yield* Effect.promise(() => request.json())).toMatchObject({
+          model: "chat",
+          stream: true,
+        });
+        expect(() =>
+          nativeModel(Direct, {
+            provider: "claude",
+            model: "claude-sonnet-4-6",
+            egress: {
+              type: "azure",
+              account: { customSubDomainName: "acme-ai" },
+              deployment: { deploymentName: "chat" },
+              apiKey: Redacted.make("azure-key"),
+            },
+          }),
+        ).toThrow("Azure OpenAI requires a model on the Responses API");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(HarnessLive, AI.DefaultModel(Direct), RuntimeContext.phantom).pipe(
+            Layer.provideMerge(Layer.mergeAll(live, SqliteStorage(":memory:"))),
+          ),
+        ),
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromUnknown({
+              AZURE_OPENAI_API_KEY: "azure-key",
+              OPENAI_API_KEY: "unrelated",
+            }),
+          ),
+        ),
+      );
+    },
+  );
   for (const [provider, model, origin, header, frames] of [
     ["claude", "claude-sonnet-4-6", "https://api.anthropic.com", "x-api-key", claude],
     ["pi", "claude-haiku-5-5", "https://api.anthropic.com", "x-api-key", claude],
@@ -276,7 +334,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
         const live = nativeModel(Direct, {
           provider,
           model,
-          apiKey: Redacted.make("test-key"),
+          egress: { type: "direct", apiKey: Redacted.make("test-key") },
           fetch: async (request) => {
             requests.push(request);
             body = await request.text();
@@ -355,7 +413,7 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
           };
         },
         mcp_servers: [{ name: "catalog", url, bearer_token: "catalog-key" }],
-        apiKey: Redacted.make("model-key"),
+        egress: { type: "direct", apiKey: Redacted.make("model-key") },
         fetch: async (request) => {
           if (request.url === url) {
             const body = (await request.json()) as {

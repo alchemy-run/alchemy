@@ -7,6 +7,7 @@ import { DurableObject, hostNamespaceOf } from "@alchemy.run/cloudflare/Workers/
 import { Worker, type WorkerBindingProps } from "@alchemy.run/cloudflare/Workers/Worker";
 import { WorkerEntrypoint } from "@alchemy.run/cloudflare/Workers/WorkerEntrypoint";
 import { WorkerLoader } from "@alchemy.run/cloudflare/Workers/WorkerLoader";
+import type * as Output from "alchemy/Output";
 import { sanitizeKey } from "alchemy/RuntimeContext";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -14,16 +15,21 @@ import * as Redacted from "effect/Redacted";
 import { Contracts } from "nanocode-ts";
 import type { App, Split as Runner } from "nanocode-ts/cloudflare";
 import type { create } from "nanocode-ts/cloudflare/sandbox";
+import type { Egress } from "../Egress.ts";
 import type { ProcessSettings } from "../internal/declaredProcess.ts";
-import { bedrockEndpoint, credentialName } from "../internal/endpoints.ts";
+import { checkBackend, credentialName } from "../internal/endpoints.ts";
 import type { CatalogModel } from "../Models.ts";
 import { Split, type SplitProps } from "./Split.ts";
 import { SplitSessions, type SplitSessionsOptions } from "./SplitSessions.ts";
 import type { ToolWorker } from "./ToolWorker.ts";
 
+/**
+ * Where the runner sends model requests: a route every Nanocode model takes
+ * (the provider's API, Bedrock, an Azure OpenAI deployment), a Cloudflare AI
+ * Gateway, or a Worker of your own in front of the provider.
+ */
 export type AgentEgress =
-  | { type: "direct"; apiKey?: Redacted.Redacted<string> }
-  | { type: "bedrock"; region: string; apiKey?: Redacted.Redacted<string> }
+  | Egress<string | Output.Output<string | undefined>>
   | {
       type: "gateway";
       id: string | Gateway["gatewayId"];
@@ -284,11 +290,9 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       ),
     );
     const region = egress.type === "bedrock" ? egress.region : undefined;
-    if (region !== undefined) {
-      if (provider !== "claude" || Contracts.wireProvider(provider, model) !== "claude")
-        throw new Error("Bedrock Messages requires a Claude model");
-      bedrockEndpoint(region);
-    }
+    if (egress.type === "bedrock" || egress.type === "azure") checkBackend(provider, model, egress);
+    if (egress.type === "azure" && models.length > 1)
+      throw new Error("An Azure OpenAI deployment serves one model");
     const settings: AgentSettings = {
       provider,
       model,
@@ -338,7 +342,18 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
             }
           : {
               API_KEY:
-                egress.apiKey ?? (yield* Config.Redacted(credentialName(provider, model, region))),
+                egress.apiKey ??
+                (yield* Config.Redacted(credentialName(provider, model, egress.type))),
+              ...(egress.type === "azure"
+                ? {
+                    AZURE_OPENAI_SUBDOMAIN: egress.account.customSubDomainName as
+                      | string
+                      | Output.Output<string>,
+                    AZURE_OPENAI_DEPLOYMENT: egress.deployment.deploymentName as
+                      | string
+                      | Output.Output<string>,
+                  }
+                : {}),
             };
     if (
       externalThresholdBytes !== undefined &&

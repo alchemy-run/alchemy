@@ -97,7 +97,7 @@ const native = nativeModel(Model, {
   provider: "antigravity",
   model: "gemini-4-neon",
   code_mode: false,
-  apiKey: Redacted.make("test-key"),
+  egress: { type: "direct", apiKey: Redacted.make("test-key") },
   fetch: async (request) => {
     const { contents } = (await request.json()) as { contents: Array<{ parts: Part[] }> };
     const responses = contents
@@ -124,7 +124,7 @@ const codex = nativeModel(Model, {
   model: "gpt-5.4-mini",
   code_mode: true,
   codex_orchestration: "code_mode",
-  apiKey: Redacted.make("test-key"),
+  egress: { type: "direct", apiKey: Redacted.make("test-key") },
   fetch: async (request) => {
     const { input } = (await request.json()) as {
       input: Array<{ type: string; output?: unknown }>;
