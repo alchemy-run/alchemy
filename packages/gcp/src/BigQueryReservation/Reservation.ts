@@ -61,7 +61,7 @@ export type ReservationProps = {
    * changing it replaces the reservation. Multi-regions `US` and `EU`
    * stay uppercase; regional ids are lowercased (`US-CENTRAL1` becomes
    * `us-central1`).
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -512,11 +512,7 @@ export const ReservationProvider = () =>
 
       if (current === undefined) {
         const created = yield* bigqueryreservation
-          .createProjectsLocationsReservations({
-            parent,
-            reservationId,
-            body: createBody,
-          })
+          .createProjectsLocationsReservations({ ...createBody, parent, reservationId })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
       }
@@ -564,12 +560,12 @@ export const ReservationProvider = () =>
 
       if (updateMask.length > 0) {
         current = yield* bigqueryreservation.patchProjectsLocationsReservations({
-          name: current.name ?? name,
-          updateMask: updateMask.join(","),
-          body: toBody(news, desiredLabels, {
+          ...toBody(news, desiredLabels, {
             slotCapacity,
             ignoreIdleSlots,
           }),
+          name: current.name ?? name,
+          updateMask: updateMask.join(","),
         });
       }
 

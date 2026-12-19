@@ -17,9 +17,10 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { uploadBuildContext } from "./internal/BuildContext.ts";
+import { declarable } from "./internal/Declared.ts";
 import { createInternalLabels } from "./internal/Labels.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
 import { runCommand } from "./internal/Process.ts";
@@ -147,8 +148,18 @@ export type Snapshot = Resource<
   SnapshotProps,
   SnapshotAttributes,
   never,
-  Providers
+  Providers,
+  SnapshotLookup
 >;
+
+/**
+ * Props for {@link Snapshot.lookup}: find a snapshot this stack
+ * doesn't manage by its name or id.
+ */
+export interface SnapshotLookup {
+  /** Snapshot name or id. */
+  name: string;
+}
 
 /**
  * A Daytona snapshot: the image sandboxes boot from, with its default
@@ -218,10 +229,21 @@ export type Snapshot = Resource<
  * });
  * ```
  *
+ * ### Looking up an existing snapshot
+ * `Snapshot.lookup` references a snapshot Alchemy doesn't manage (created in
+ * the Daytona dashboard or by another stack). It is read during plan/deploy,
+ * never created, updated or deleted.
+ * `buildHash` is empty: the image wasn't built by this stack.
+ *
+ * **Example:** Start a sandbox from an existing snapshot
+ * ```typescript
+ * const base = Daytona.Snapshot.lookup({ name: "python-ml" });
+ * ```
+ *
  * @resource
  * @product Snapshot
  */
-export const Snapshot = Resource<Snapshot>("Daytona.Snapshot");
+export const Snapshot = declarable<Snapshot>()(Resource<Snapshot>("Daytona.Snapshot"));
 
 /**
  * What Daytona's builders can build: any Dockerfile, for amd64. Daytona's
@@ -595,6 +617,11 @@ export const SnapshotProvider = () =>
             return { action: "replace", deleteFirst: name === output.name } as const;
           }
         }),
+        lookup: Effect.fn(function* ({ name }) {
+          const found = yield* getSnapshot(name);
+          return found === undefined ? undefined : toSnapshotAttributes(found, "");
+        }),
+
         read: Effect.fn(function* ({ id, olds, output }) {
           const name = yield* resolveName(id, olds?.name, output?.name);
           const found =

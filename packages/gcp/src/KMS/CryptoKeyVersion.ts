@@ -52,7 +52,7 @@ export type CryptoKeyVersionProps = {
    * Cloud KMS location (`us-central1`, `global`, `us`, …). Used when
    * `cryptoKey` is a bare id. Immutable — changing it replaces the
    * version. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -744,11 +744,9 @@ export const CryptoKeyVersionProvider = () =>
       if (current === undefined) {
         const created = yield* kms
           .createProjectsLocationsKeyRingsCryptoKeysCryptoKeyVersions({
+            state: targetState === "DISABLED" ? "DISABLED" : undefined,
+            externalProtectionLevelOptions: news.externalProtectionLevelOptions,
             parent: parent.parent,
-            body: {
-              state: targetState === "DISABLED" ? "DISABLED" : undefined,
-              externalProtectionLevelOptions: news.externalProtectionLevelOptions,
-            },
           })
           .pipe(
             Effect.catchTag("Conflict", () =>
@@ -791,14 +789,12 @@ export const CryptoKeyVersionProvider = () =>
           .filter((field): field is string => field !== undefined)
           .join(",");
         current = yield* kms.patchProjectsLocationsKeyRingsCryptoKeysCryptoKeyVersions({
+          state: stateChanged ? targetState : undefined,
+          externalProtectionLevelOptions: optionsChanged
+            ? news.externalProtectionLevelOptions
+            : undefined,
           name: currentName,
           updateMask,
-          body: {
-            state: stateChanged ? targetState : undefined,
-            externalProtectionLevelOptions: optionsChanged
-              ? news.externalProtectionLevelOptions
-              : undefined,
-          },
         });
       }
 

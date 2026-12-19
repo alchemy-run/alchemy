@@ -53,7 +53,7 @@ export type SingleTenantHsmInstanceProposalProps = {
    * `singleTenantHsmInstance` is a bare id. Immutable — changing it
    * replaces the proposal. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -677,9 +677,9 @@ export const SingleTenantHsmInstanceProposalProvider = () =>
       if (current === undefined) {
         const created = yield* kms
           .createProjectsLocationsSingleTenantHsmInstancesProposals({
+            ...toBody(news),
             parent: parent.parent,
             singleTenantHsmInstanceProposalId: proposalId,
-            body: toBody(news),
           })
           .pipe(
             Effect.flatMap((operation) =>

@@ -52,7 +52,7 @@ export type ConversionWorkspacesMappingRuleProps = {
   conversionWorkspace: string;
   /**
    * Region used when `conversionWorkspace` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -463,26 +463,24 @@ export const ConversionWorkspacesMappingRuleProvider = () =>
       if (current === undefined) {
         const created = yield* dm
           .createProjectsLocationsConversionWorkspacesMappingRules({
+            displayName,
+            ruleScope: news.ruleScope,
+            filter,
+            ruleOrder,
+            state: news.state ?? "ENABLED",
+            singleEntityRename: news.singleEntityRename,
+            multiEntityRename: news.multiEntityRename,
+            entityMove: news.entityMove,
+            sourceSqlChange: news.sourceSqlChange,
+            singlePackageChange: news.singlePackageChange,
+            setTablePrimaryKey: news.setTablePrimaryKey,
+            filterTableColumns: news.filterTableColumns,
+            multiColumnDataTypeChange: news.multiColumnDataTypeChange,
+            convertRowidColumn: news.convertRowidColumn,
+            singleColumnChange: news.singleColumnChange,
+            conditionalColumnSetValue: news.conditionalColumnSetValue,
             parent: conversionWorkspace,
             mappingRuleId,
-            body: {
-              displayName,
-              ruleScope: news.ruleScope,
-              filter,
-              ruleOrder,
-              state: news.state ?? "ENABLED",
-              singleEntityRename: news.singleEntityRename,
-              multiEntityRename: news.multiEntityRename,
-              entityMove: news.entityMove,
-              sourceSqlChange: news.sourceSqlChange,
-              singlePackageChange: news.singlePackageChange,
-              setTablePrimaryKey: news.setTablePrimaryKey,
-              filterTableColumns: news.filterTableColumns,
-              multiColumnDataTypeChange: news.multiColumnDataTypeChange,
-              convertRowidColumn: news.convertRowidColumn,
-              singleColumnChange: news.singleColumnChange,
-              conditionalColumnSetValue: news.conditionalColumnSetValue,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

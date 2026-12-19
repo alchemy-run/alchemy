@@ -2,7 +2,7 @@ import type { Credentials } from "@distilled.cloud/aws/Credentials";
 import * as ec2 from "@distilled.cloud/aws/ec2";
 import { Region } from "@distilled.cloud/aws/Region";
 import * as Bundle from "alchemy/Bundle/Bundle";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved, stripExportEffects } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
@@ -20,12 +20,14 @@ import {
   createEc2HostRuntimeContext,
   createEc2HostedSupport,
   type Ec2HostRuntimeContext,
+  type InstanceEnclaveOptions,
   type InstanceMetadataOptions,
 } from "../EC2/hosted.ts";
 import type { SecurityGroupId } from "../EC2/SecurityGroup.ts";
 import type { AccountID } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
 import { AWSEnvironment } from "../index.ts";
+import { type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 
@@ -44,7 +46,7 @@ export class LaunchTemplateConflict extends Data.TaggedError("LaunchTemplateConf
 export type LaunchTemplateId = `lt-${string}`;
 export type LaunchTemplateName = string;
 export type LaunchTemplateArn =
-  `arn:aws:ec2:${RegionID}:${AccountID}:launch-template/${LaunchTemplateId}`;
+  `arn:${Partition}:ec2:${RegionID}:${AccountID}:launch-template/${LaunchTemplateId}`;
 
 export interface LaunchTemplateProps extends PlatformProps {
   /**
@@ -85,6 +87,13 @@ export interface LaunchTemplateProps extends PlatformProps {
    * template version. Unset fields keep the AMI / account defaults.
    */
   metadataOptions?: InstanceMetadataOptions;
+  /**
+   * Enable AWS Nitro Enclaves on launched instances, which also lets them run
+   * [Nitro Sandboxes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nitro-sandboxes.html).
+   * EKS node groups need it to run `isolated-sandbox` and
+   * `confidential-sandbox` pods. Changes publish a new template version.
+   */
+  enclaveOptions?: InstanceEnclaveOptions;
   /**
    * User-defined tags to apply to the launch template and launched instances.
    */
@@ -326,7 +335,7 @@ export const LaunchTemplateProvider = () =>
         AWSEnvironment.current.pipe(
           Effect.map(
             (env) =>
-              `arn:aws:ec2:${env.region}:${env.accountId}:launch-template/${launchTemplateId}` as LaunchTemplateArn,
+              `arn:${partitionOf(env.region)}:ec2:${env.region}:${env.accountId}:launch-template/${launchTemplateId}` as LaunchTemplateArn,
           ),
         );
 
@@ -400,6 +409,7 @@ export const LaunchTemplateProvider = () =>
               securityGroupIds: news.securityGroupIds as string[] | undefined,
               associatePublicIpAddress: news.associatePublicIpAddress,
               metadataOptions: news.metadataOptions,
+              enclaveOptions: news.enclaveOptions,
               tags: news.tags,
             },
             runtime,
@@ -447,7 +457,8 @@ export const LaunchTemplateProvider = () =>
 
       return {
         stables: ["launchTemplateId", "launchTemplateArn", "launchTemplateName"],
-        diff: Effect.fn(function* ({ id, olds, news: _news, output }) {
+        diff: Effect.fn(function* ({ id, olds, news: desired, output }) {
+          const _news = stripExportEffects(desired);
           if (!isResolved(_news)) return undefined;
           const news = _news as typeof olds;
           const oldName = yield* toName(id, olds ?? {});
@@ -557,6 +568,7 @@ export const LaunchTemplateProvider = () =>
                   securityGroupIds: news.securityGroupIds as string[] | undefined,
                   associatePublicIpAddress: news.associatePublicIpAddress,
                   metadataOptions: news.metadataOptions,
+                  enclaveOptions: news.enclaveOptions,
                   tags: desiredTags,
                 },
                 runtime,

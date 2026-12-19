@@ -5,15 +5,16 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type { Providers } from "../Providers.ts";
 import {
   collectPages,
   readResourceTags,
   retryOrganizations,
-  unredact,
   updateResourceTags,
 } from "./common.ts";
 
@@ -38,11 +39,11 @@ export interface AccountProps {
   /**
    * Account email. Must be globally unique across AWS accounts.
    */
-  email: string;
+  email: Redacted.Redacted<string>;
   /**
    * Friendly account name.
    */
-  name: string;
+  name: Redacted.Redacted<string>;
   /**
    * Parent root or OU ID.
    */
@@ -76,11 +77,11 @@ export interface Account extends Resource<
     /**
      * Friendly account name.
      */
-    name: string | undefined;
+    name: Redacted.Redacted<string> | undefined;
     /**
      * Email address associated with the account.
      */
-    email: string | undefined;
+    email: Redacted.Redacted<string> | undefined;
     /**
      * ID of the parent root or OU.
      */
@@ -122,7 +123,7 @@ export type AccountLookup =
     }
   | {
       /** The account's root email address. */
-      email: string;
+      email: Redacted.Redacted<string>;
     };
 
 /**
@@ -138,8 +139,8 @@ export type AccountLookup =
  * const root = yield* Root("Root", {});
  *
  * const dev = yield* Account("Dev", {
- *   name: "dev",
- *   email: "aws-dev@example.com",
+ *   name: Redacted.make("dev"),
+ *   email: Redacted.make("aws-dev@example.com"),
  *   parentId: root.rootId,
  * });
  * ```
@@ -152,8 +153,8 @@ export type AccountLookup =
  * });
  *
  * const prod = yield* Account("Prod", {
- *   name: "prod",
- *   email: "aws-prod@example.com",
+ *   name: Redacted.make("prod"),
+ *   email: Redacted.make("aws-prod@example.com"),
  *   parentId: workloads.ouId,
  *   roleName: "OrganizationAccountAccessRole",
  *   tags: { environment: "prod" },
@@ -167,7 +168,7 @@ export type AccountLookup =
  *
  * **Example:** Reference an existing member account
  * ```typescript
- * const prod = AWS.Organizations.Account.lookup({ email: "aws-prod@example.com" });
+ * const prod = AWS.Organizations.Account.lookup({ email: Redacted.make("aws-prod@example.com") });
  * const accountId = prod.accountId;
  * ```
  *
@@ -183,17 +184,20 @@ export const AccountProvider = () =>
         stables: ["accountId", "accountArn", "joinedMethod", "joinedTimestamp"],
         diff: Effect.fn(function* ({ olds, news }) {
           if (!isResolved(news)) return;
-          if (olds?.email !== news.email) {
+          if (!sameValue(olds?.email, news.email)) {
             return { action: "replace" } as const;
           }
-          if (olds?.name !== news.name) {
+          if (!sameValue(olds?.name, news.name)) {
             return { action: "update" } as const;
           }
         }),
         lookup: Effect.fn(function* (props) {
-          return "accountId" in props
-            ? yield* readAccountById(props.accountId)
-            : yield* readAccountByNameOrEmail({ name: "", email: props.email });
+          // An account outside any organization has no member accounts to find.
+          return yield* (
+            "accountId" in props
+              ? readAccountById(props.accountId)
+              : readAccountByNameOrEmail({ name: undefined, email: props.email })
+          ).pipe(Effect.catchTag("AWSOrganizationsNotInUseException", () => Effect.undefined));
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const state = output?.accountId
@@ -251,7 +255,7 @@ export const AccountProvider = () =>
             }
             if (!state) {
               return yield* new OrganizationsAccountUnexpectedResponse({
-                message: `account '${news.name}' not found after create`,
+                message: `account ${id} not found after create`,
               });
             }
           }
@@ -259,7 +263,7 @@ export const AccountProvider = () =>
           // Sync name — observed ↔ desired. Account name lives on the
           // account-management service, not Organizations. The diff has
           // already short-circuited any email change as a replacement.
-          if (state.name !== news.name) {
+          if (!sameValue(state.name, news.name)) {
             yield* retryAccountManagement(
               accountManagement.putAccountName({
                 AccountId: state.accountId,
@@ -370,18 +374,16 @@ const readAccountById = Effect.fn(function* (accountId: string) {
     return undefined;
   }
 
-  const [parentId, tags] = yield* Effect.all([
-    readParentId(described.Id),
-    readResourceTags(described.Id).pipe(
-      Effect.catchTag("TargetNotFoundException", () => Effect.succeed({})),
-    ),
-  ]);
+  const readTags = readResourceTags(described.Id).pipe(
+    Effect.catchTag("TargetNotFoundException", () => Effect.succeed({})),
+  );
+  const [parentId, tags] = yield* Effect.all([readParentId(described.Id), readTags]);
 
   return {
     accountId: described.Id,
     accountArn: described.Arn,
-    name: unredact(described.Name),
-    email: unredact(described.Email),
+    name: described.Name,
+    email: described.Email,
     parentId,
     status: described.Status,
     state: described.State,
@@ -394,10 +396,14 @@ const readAccountById = Effect.fn(function* (accountId: string) {
 const readAccountByNameOrEmail = Effect.fn(function* ({
   name,
   email,
-}: Pick<AccountProps, "name" | "email">) {
+}: {
+  name: Redacted.Redacted<string> | undefined;
+  email: Redacted.Redacted<string>;
+}) {
   const accounts = yield* listAccounts();
   const match = accounts.find(
-    (candidate) => unredact(candidate.Name) === name || unredact(candidate.Email) === email,
+    (candidate) =>
+      (name !== undefined && sameValue(candidate.Name, name)) || sameValue(candidate.Email, email),
   );
   return match?.Id ? yield* readAccountById(match.Id) : undefined;
 });

@@ -52,7 +52,7 @@ export type CurationProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * curation.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -278,13 +278,11 @@ export const CurationProvider = () =>
       if (current === undefined) {
         const created = yield* apihub
           .createProjectsLocationsCurations({
+            displayName,
+            description,
+            endpoint,
             parent,
             curationId,
-            body: {
-              displayName,
-              description,
-              endpoint,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -300,16 +298,13 @@ export const CurationProvider = () =>
 
       if (displayChanged || descriptionChanged) {
         current = yield* apihub.patchProjectsLocationsCurations({
+          displayName,
+          description,
           name: currentName,
           updateMask: updateMaskOf(
             displayChanged ? "display_name" : undefined,
             descriptionChanged ? "description" : undefined,
           ),
-          body: {
-            name: currentName,
-            displayName,
-            description,
-          },
         });
       }
 

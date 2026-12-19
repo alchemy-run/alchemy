@@ -297,7 +297,7 @@ export type WorkstationClustersWorkstationConfigProps = {
   workstationConfigId?: string;
   /**
    * Region used when `workstationCluster` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -784,27 +784,25 @@ export const WorkstationClustersWorkstationConfigProvider = () =>
       if (current === undefined) {
         const created = yield* workstations
           .createProjectsLocationsWorkstationClustersWorkstationConfigs({
+            displayName: news.displayName,
+            labels: desiredLabels,
+            annotations: desiredAnnotations,
+            container: news.container,
+            host: news.host,
+            readinessChecks: news.readinessChecks,
+            idleTimeout: news.idleTimeout,
+            runningTimeout: news.runningTimeout,
+            persistentDirectories: news.persistentDirectories,
+            ephemeralDirectories: news.ephemeralDirectories,
+            encryptionKey: news.encryptionKey,
+            replicaZones: news.replicaZones,
+            maxUsableWorkstations: news.maxUsableWorkstations,
+            enableAuditAgent: news.enableAuditAgent,
+            disableTcpConnections: news.disableTcpConnections,
+            allowedPorts: news.allowedPorts,
+            grantWorkstationAdminRoleOnCreate: news.grantWorkstationAdminRoleOnCreate,
             parent: cluster,
             workstationConfigId,
-            body: {
-              displayName: news.displayName,
-              labels: desiredLabels,
-              annotations: desiredAnnotations,
-              container: news.container,
-              host: news.host,
-              readinessChecks: news.readinessChecks,
-              idleTimeout: news.idleTimeout,
-              runningTimeout: news.runningTimeout,
-              persistentDirectories: news.persistentDirectories,
-              ephemeralDirectories: news.ephemeralDirectories,
-              encryptionKey: news.encryptionKey,
-              replicaZones: news.replicaZones,
-              maxUsableWorkstations: news.maxUsableWorkstations,
-              enableAuditAgent: news.enableAuditAgent,
-              disableTcpConnections: news.disableTcpConnections,
-              allowedPorts: news.allowedPorts,
-              grantWorkstationAdminRoleOnCreate: news.grantWorkstationAdminRoleOnCreate,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -874,26 +872,24 @@ export const WorkstationClustersWorkstationConfigProvider = () =>
       if (mask.length > 0) {
         const operation = yield* workstations
           .patchProjectsLocationsWorkstationClustersWorkstationConfigs({
+            etag: current.etag,
+            labels: desiredLabels,
+            displayName: news.displayName,
+            annotations: desiredAnnotations,
+            container: news.container,
+            host: news.host,
+            readinessChecks: news.readinessChecks,
+            idleTimeout: news.idleTimeout,
+            runningTimeout: news.runningTimeout,
+            persistentDirectories: news.persistentDirectories,
+            ephemeralDirectories: news.ephemeralDirectories,
+            maxUsableWorkstations: news.maxUsableWorkstations,
+            enableAuditAgent: news.enableAuditAgent,
+            disableTcpConnections: news.disableTcpConnections,
+            allowedPorts: news.allowedPorts,
+            grantWorkstationAdminRoleOnCreate: news.grantWorkstationAdminRoleOnCreate,
             name: current.name ?? name,
             updateMask: mask,
-            body: {
-              etag: current.etag,
-              labels: desiredLabels,
-              displayName: news.displayName,
-              annotations: desiredAnnotations,
-              container: news.container,
-              host: news.host,
-              readinessChecks: news.readinessChecks,
-              idleTimeout: news.idleTimeout,
-              runningTimeout: news.runningTimeout,
-              persistentDirectories: news.persistentDirectories,
-              ephemeralDirectories: news.ephemeralDirectories,
-              maxUsableWorkstations: news.maxUsableWorkstations,
-              enableAuditAgent: news.enableAuditAgent,
-              disableTcpConnections: news.disableTcpConnections,
-              allowedPorts: news.allowedPorts,
-              grantWorkstationAdminRoleOnCreate: news.grantWorkstationAdminRoleOnCreate,
-            },
           })
           .pipe(
             Effect.retry({

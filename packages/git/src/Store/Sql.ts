@@ -66,6 +66,21 @@ export const REPO_DDL: ReadonlyArray<string> = [
   staged_push TEXT
 ) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS idx_objects_staged ON objects(staged_push) WHERE staged_push IS NOT NULL`,
+  // Loose blobs only (the compaction trigger, checked after every push):
+  // without it that check scanned the whole objects table, inline zdata
+  // pages included, once per push (DESIGN §22.17).
+  `CREATE INDEX IF NOT EXISTS idx_objects_loose_blobs ON objects(staged_push, zsize) WHERE location = 'row' AND type = 3`,
+  `CREATE INDEX IF NOT EXISTS idx_objects_pack ON objects(pack_id, pack_offset) WHERE pack_id IS NOT NULL`,
+  // Pushes that staged a row another push owns (`objects.staged_push`, not
+  // yet committed): the row goes live when any of its pushes commits, and
+  // is deleted only when the last of them aborts (ObjectStore.ts
+  // `commitStagedSync`, `releaseStagedSync`).
+  `CREATE TABLE IF NOT EXISTS staged_owners (
+  push_id TEXT NOT NULL,
+  oid     TEXT NOT NULL,
+  PRIMARY KEY (push_id, oid)
+) WITHOUT ROWID`,
+  `CREATE INDEX IF NOT EXISTS idx_staged_owners_oid ON staged_owners(oid)`,
   // commit graph for closure/negotiation walks (populated at ingest)
   `CREATE TABLE IF NOT EXISTS commits (
   oid         TEXT PRIMARY KEY,
@@ -110,6 +125,32 @@ export const REPO_DDL: ReadonlyArray<string> = [
   merge_commit TEXT
 ) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS idx_pulls_state ON pulls(state, number)`,
+  // Garbage collection (Jobs/Gc.ts, DESIGN §22.22). The mark set and the
+  // walk's frontier live here, not in the isolate's heap, so a repository
+  // of any size marks in bounded memory; both are emptied when a run ends.
+  `CREATE TABLE IF NOT EXISTS gc_mark (oid TEXT PRIMARY KEY) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS gc_queue (oid TEXT PRIMARY KEY) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS gc_repack (pack_id TEXT PRIMARY KEY) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS gc_pending_delete (
+  key TEXT PRIMARY KEY,
+  due INTEGER NOT NULL,
+  size INTEGER NOT NULL,
+  pack_id TEXT,
+  oid TEXT
+) WITHOUT ROWID`,
+  `CREATE INDEX IF NOT EXISTS idx_gc_delete_due ON gc_pending_delete(due)`,
+  // Everything reachable from recent unreachable objects (candidates not
+  // yet due): kept by this run, but not reachable, so candidates in it
+  // keep their first-seen times.
+  `CREATE TABLE IF NOT EXISTS gc_keep (oid TEXT PRIMARY KEY) WITHOUT ROWID`,
+  // Objects a mark found unreachable, with when one first did. Deleted
+  // only once unreachable for the grace period; a push that relies on one
+  // removes it ("freshening").
+  `CREATE TABLE IF NOT EXISTS gc_candidates (
+  oid        TEXT PRIMARY KEY,
+  first_seen INTEGER NOT NULL
+) WITHOUT ROWID`,
+  `CREATE INDEX IF NOT EXISTS idx_gc_candidates_seen ON gc_candidates(first_seen)`,
 ];
 
 /**
@@ -120,6 +161,13 @@ export const REPO_DDL: ReadonlyArray<string> = [
  * Re-running is safe because "duplicate column name" is swallowed.
  */
 export const REPO_MIGRATIONS: ReadonlyArray<string> = [];
+
+/** Free a deleted fork's name but keep its parent pinned while descendants share its keys. */
+export const RETAIN_FORK_LINEAGE = `UPDATE repos SET owner = '', name = repo_id,
+  deleted_at = COALESCE(deleted_at, created_at)
+  WHERE repo_id = ? AND fork_of IS NOT NULL
+    AND EXISTS (SELECT 1 FROM repos child WHERE child.fork_of = repos.repo_id)
+  RETURNING repo_id`;
 
 /**
  * The Registry DO DDL (DESIGN.md §3.1, bottom): the `owner/name → repoId`
@@ -452,6 +500,14 @@ export const initRepoSchema = Effect.fn(function* (sql: SqlClient) {
     // is the success case on every run after the first.
     yield* sql.run(statement).pipe(Effect.ignore);
   }
+  yield* sql.transactionSync((raw) => {
+    raw.exec(`INSERT OR IGNORE INTO gc_pending_delete (key, due, size, pack_id, oid)
+      SELECT json_extract(entry.value, '$.key'), json_extract(entry.value, '$.after'),
+             json_extract(entry.value, '$.size'), json_extract(entry.value, '$.ref.packId'),
+             json_extract(entry.value, '$.ref.oid')
+      FROM config, json_each(NULLIF(config.value, '')) entry WHERE config.key = 'gc_pending_delete'`);
+    raw.exec(`DELETE FROM config WHERE key = 'gc_pending_delete'`);
+  });
   yield* sql.run(
     `INSERT INTO config (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING`,
     SCHEMA_VERSION_KEY,

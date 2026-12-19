@@ -1,0 +1,50 @@
+---
+title: "Part 2: Set up the catalog"
+description: Sell a Pro plan with a monthly fee, 100,000 included tokens, and a price per token after that.
+sidebar:
+  order: 2
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+The meter counts tokens. Now sell them: a Pro plan at $20 a month that includes 100,000 tokens, and bills $0.00002 a token after that.
+
+## Include tokens with a credit benefit
+
+```diff lang="typescript"
+const aiTokens = yield* Polar.Meter("AiTokens", { … });
++const includedTokens = yield* Polar.Benefit("AiTokensMonthly", {
++  type: "meter_credit",
++  description: "100,000 AI tokens per month",
++  meterId: aiTokens.id,
++  units: 100_000,
++  rollover: false,
++});
+```
+
+A `meter_credit` benefit credits 100,000 tokens to each subscriber's meter at the start of every month. Unused tokens expire, because `rollover` is off.
+
+## Declare the plan
+
+```diff lang="typescript"
+const includedTokens = yield* Polar.Benefit("AiTokensMonthly", { … });
++const pro = yield* Polar.Product("Pro", {
++  name: "Pro",
++  recurringInterval: "month",
++  prices: [
++    { amountType: "fixed", priceAmount: 2000 },
++    { amountType: "metered_unit", meterId: aiTokens.id, unitAmount: "0.002" },
++  ],
++  benefits: [includedTokens.id],
++});
+```
+
+The plan has two prices: $20 a month (`2000` cents), and `0.002` cents a token, billed at the end of the month for tokens beyond the included ones.
+
+## Deploy the catalog
+
+<PackageManagers run="alchemy deploy" />
+
+Open **Products** in the sandbox dashboard: Pro is there with both prices and its benefit. Change a price and deploy again, and Polar archives the old price and adds the new one, so anyone already subscribed keeps theirs.
+
+**Next:** [Part 3: Checkout and customers](/polar/tutorial/part-3).

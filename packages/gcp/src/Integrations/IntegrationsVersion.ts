@@ -41,7 +41,7 @@ export type IntegrationsVersionProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * version. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -338,11 +338,9 @@ export const IntegrationsVersionProvider = () =>
           integrations.createProjectsLocationsIntegrationsVersions({
             parent,
             newIntegration: createNew,
-            body: {
-              description,
-              userLabel: news.userLabel,
-              triggerConfigs,
-            },
+            description,
+            userLabel: news.userLabel,
+            triggerConfigs,
           });
         const created = yield* tryCreate(newIntegration).pipe(
           Effect.catchTag(["Conflict", "BadRequest"], () =>
@@ -374,12 +372,9 @@ export const IntegrationsVersionProvider = () =>
             labelChanged ? "user_label" : undefined,
             triggersChanged ? "trigger_configs" : undefined,
           ),
-          body: {
-            name: currentName,
-            description,
-            userLabel: news.userLabel,
-            triggerConfigs,
-          },
+          description,
+          userLabel: news.userLabel,
+          triggerConfigs,
         });
       }
 

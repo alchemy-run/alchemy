@@ -40,7 +40,7 @@ export type AutoscalingPolicyProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * policy. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -324,8 +324,8 @@ export const AutoscalingPolicyProvider = () =>
       if (current === undefined) {
         const created = yield* dataproc
           .createProjectsLocationsAutoscalingPolicies({
+            ...desired,
             parent: locationParent(env.project, location),
-            body: desired,
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -341,11 +341,8 @@ export const AutoscalingPolicyProvider = () =>
 
       if (labelsChanged || policyChanged(current, desired)) {
         current = yield* dataproc.updateProjectsLocationsAutoscalingPolicies({
+          ...desired,
           name: current.name ?? name,
-          body: {
-            ...desired,
-            name: current.name ?? name,
-          },
         });
       }
 

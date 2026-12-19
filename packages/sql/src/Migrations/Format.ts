@@ -6,7 +6,7 @@ import type * as Effect from "effect/Effect";
  * dialect is `postgres` with `migrationTableId: "spanner"` and
  * `defaultSchema: "public"`.
  */
-export type MigrationDialect = "postgres" | "mysql" | "sqlite" | "googlesql";
+export type MigrationDialect = "postgres" | "mysql" | "sqlite" | "googlesql" | "tsql";
 
 /**
  * A single migration read from disk, normalized across directory layouts.

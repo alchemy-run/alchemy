@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -43,7 +44,7 @@ export type ChannelConnectionProps = {
    * Eventarc location (`us-central1`, `us-east1`, …). Immutable —
    * changing it replaces the connection. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -60,7 +61,7 @@ export type ChannelConnectionProps = {
    * during create to bind the channel to this provider project, then
    * discarded. Omit when the API no longer requires it.
    */
-  activationToken?: string;
+  activationToken?: Redacted.Redacted<string>;
   /**
    * User labels. Alchemy ownership labels are merged in automatically.
    * The ChannelConnection API has no update method, so changing labels
@@ -282,14 +283,14 @@ export const ChannelConnectionProvider = () =>
       if (current === undefined) {
         const created = yield* eventarc
           .createProjectsLocationsChannelConnections({
-            parent: parentOf(env.project, location),
-            channelConnectionId,
-            body: compact({
+            ...compact({
               name,
               channel,
               activationToken: news.activationToken,
               labels: desiredLabels,
             }),
+            parent: parentOf(env.project, location),
+            channelConnectionId,
           })
           .pipe(
             Effect.retry({

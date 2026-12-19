@@ -35,6 +35,7 @@ import { hasNodejsAls, hasNodejsCompat } from "@alchemy.run/cloudflare-runtime/r
  */
 import type { CloudflareVitePluginOptions } from "@alchemy.run/cloudflare-runtime/vite";
 import * as Credentials from "@distilled.cloud/cloudflare/Credentials";
+import { optionalEnv } from "alchemy/Util/Env";
 import type { AstroConfig, AstroPrerenderer, StaticPathsResult } from "astro";
 import { deserializeRouteData, serializeRouteData } from "astro/app/manifest";
 import type * as Context from "effect/Context";
@@ -48,15 +49,24 @@ import { readFramedPrerenderResponse } from "./prerender-response.ts";
 import type { PrerenderRequest, StaticPathsResponse } from "./runtime/prerender-types.ts";
 import { PRERENDER_ENDPOINT, STATIC_PATHS_ENDPOINT } from "./runtime/utils/prerender-constants.ts";
 
-/** The subdirectory of the server output dir that hosts the prerender build. */
-const PRERENDER_OUTPUT_SUBDIR = "./.prerender/";
+/**
+ * Cloudflare credentials, resolved on first use. Only remote bindings read
+ * them, so a local-only dev server starts without any.
+ */
+const lazyCredentials = Layer.succeed(
+  Credentials.Credentials,
+  Credentials.resolveFromEnv.pipe(Effect.orDie),
+);
 
 /** Astro core's entry chunk name pattern for the prerender environment. */
 const PRERENDER_ENTRY_PATTERN = /^prerender-entry\..*\.mjs$/;
 
 export interface WorkerdPrerendererOptions {
-  /** `config.build.server` — the prerender build lives in `.prerender/` inside it. */
-  readonly serverDir: URL;
+  /**
+   * The prerender environment's output directory, as Vite resolved it
+   * (`AstroPrerendererFactoryContext.outputDirectories.prerender`).
+   */
+  readonly prerenderDir: URL;
   /** `config.build.client` — served as the worker's assets directory. */
   readonly clientDir: URL;
   /** `config.trailingSlash` — needed to serialize route data for the protocol. */
@@ -74,7 +84,7 @@ export interface WorkerdPrerendererOptions {
  * `astro:build:start` hook when `prerenderEnvironment` is `"workerd"`.
  */
 export function createWorkerdPrerenderer(options: WorkerdPrerendererOptions): AstroPrerenderer {
-  const { serverDir, clientDir, trailingSlash, vite } = options;
+  const { prerenderDir: prerenderDirUrl, clientDir, trailingSlash, vite } = options;
   let scope: Scope.Closeable | undefined;
   let serverUrl: string | undefined;
 
@@ -92,7 +102,7 @@ export function createWorkerdPrerenderer(options: WorkerdPrerendererOptions): As
     name: "@alchemy.run/frontend-frameworks/astro:workerd-prerenderer",
 
     async setup() {
-      const prerenderDir = fileURLToPath(new URL(PRERENDER_OUTPUT_SUBDIR, serverDir));
+      const prerenderDir = fileURLToPath(prerenderDirUrl);
       const clientDirPath = fileURLToPath(clientDir);
       // The assets manifest is read from the client dir; make sure it exists
       // even for all-prerendered sites where the client build emitted nothing.
@@ -296,13 +306,13 @@ const moduleForFile = async (absolute: string, relative: string): Promise<Module
 const buildDefaultContext = (
   scope: Scope.Scope,
 ): Promise<Context.Context<RuntimeServices.RuntimeServices>> =>
-  RuntimeServices.layerRuntime({
-    api: {
-      accountId: process.env.CLOUDFLARE_ACCOUNT_ID!,
-    },
-  }).pipe(
+  Layer.unwrap(
+    Effect.map(optionalEnv("CLOUDFLARE_ACCOUNT_ID"), (accountId) =>
+      RuntimeServices.layerRuntime({ api: { accountId: accountId! } }),
+    ),
+  ).pipe(
     Layer.provideMerge(PlatformServices),
-    Layer.provide(Layer.merge(Credentials.fromEnv(), FetchHttpClient.layer)),
+    Layer.provide(Layer.merge(lazyCredentials, FetchHttpClient.layer)),
     Layer.buildWithScope(scope),
     Effect.runPromise,
   );

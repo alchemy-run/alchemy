@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as apiGateway from "@distilled.cloud/cloudflare/api-gateway";
+import * as webAssets from "@distilled.cloud/cloudflare/web-assets";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
@@ -39,8 +39,8 @@ const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 // Read a label out-of-band; `undefined` when gone.
 const getLabel = (zoneId: string, name: string) =>
-  apiGateway.getLabelUser({ zoneId, name }).pipe(
-    Effect.map((label): apiGateway.GetLabelUserResponse | undefined => label),
+  webAssets.getLabelUser({ zoneId, name }).pipe(
+    Effect.map((label): webAssets.GetLabelUserResponse | undefined => label),
     Effect.catchTag("LabelNotFound", () => Effect.succeed(undefined)),
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
@@ -51,7 +51,7 @@ const getLabel = (zoneId: string, name: string) =>
 
 // Purge a label left over from interrupted runs so each test starts clean.
 const purgeLabel = (zoneId: string, name: string) =>
-  apiGateway.deleteLabelUser({ zoneId, name }).pipe(
+  webAssets.deleteLabelUser({ zoneId, name }).pipe(
     Effect.catchTag("LabelNotFound", () => Effect.void),
     Effect.retry({
       while: (e) => e._tag === "Forbidden",

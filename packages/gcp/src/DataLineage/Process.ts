@@ -51,7 +51,7 @@ export type ProcessProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * process. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -224,13 +224,11 @@ export const ProcessProvider = () =>
       if (current === undefined) {
         const created = yield* datalineage
           .createProjectsLocationsProcesses({
+            name,
+            displayName: news.displayName,
+            origin: defaultOrigin(news.origin),
+            attributes,
             parent: locationParent(env.project, location),
-            body: {
-              name,
-              displayName: news.displayName,
-              origin: defaultOrigin(news.origin),
-              attributes,
-            },
           })
           .pipe(
             Effect.catchTag("Conflict", () =>
@@ -257,13 +255,10 @@ export const ProcessProvider = () =>
 
       if (originChanged || displayNameChanged || attributesChanged) {
         current = yield* datalineage.patchProjectsLocationsProcesses({
+          displayName,
+          origin: desiredOrigin,
+          attributes,
           name: resolvedName,
-          body: {
-            name: resolvedName,
-            displayName,
-            origin: desiredOrigin,
-            attributes,
-          },
         });
       }
 

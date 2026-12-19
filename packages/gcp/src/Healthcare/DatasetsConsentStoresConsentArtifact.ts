@@ -45,7 +45,7 @@ export type DatasetsConsentStoresConsentArtifactProps = {
   dataset?: string;
   /**
    * Region used when `consentStore` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -241,15 +241,13 @@ export const DatasetsConsentStoresConsentArtifactProvider = () =>
       if (current === undefined) {
         current = yield* retryTransient(
           healthcare.createProjectsLocationsDatasetsConsentStoresConsentArtifacts({
+            userId: news.userId,
+            consentContentVersion: news.consentContentVersion,
+            metadata,
+            userSignature: news.userSignature,
+            guardianSignature: news.guardianSignature,
+            witnessSignature: news.witnessSignature,
             parent: consentStore,
-            body: {
-              userId: news.userId,
-              consentContentVersion: news.consentContentVersion,
-              metadata,
-              userSignature: news.userSignature,
-              guardianSignature: news.guardianSignature,
-              witnessSignature: news.witnessSignature,
-            },
           }),
         );
       }

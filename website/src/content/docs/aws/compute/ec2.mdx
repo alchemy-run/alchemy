@@ -108,3 +108,78 @@ Pass `keyName: key.keyName` in the instance's props. The private key comes back 
 An instance is as reachable as its subnet and security groups make it. In a public subnet with `associatePublicIpAddress`, it has an internet address. In a private subnet, only things inside the VPC can reach it, and it reaches out through a NAT gateway.
 
 Open only the ports you serve, to only the sources that need them. See [VPC & networking](/aws/networking).
+
+## Run on a Dedicated Host
+
+Instances normally share physical servers with other AWS accounts. A **Dedicated Host** is a server allocated to your account alone, for licences that count sockets and cores, compliance rules, or [EC2 at the edge](/aws/networking/edge). It holds instances of one family:
+
+```typescript title="alchemy.run.ts"
+const host = yield* AWS.EC2.DedicatedHost("Host", {
+  availabilityZone: "us-west-2a",
+  instanceFamily: "m5",
+});
+```
+
+Place an instance on it with `hostId`:
+
+```typescript title="alchemy.run.ts"
+const server = yield* AWS.EC2.Instance("Server", {
+  imageId: AWS.EC2.amazonLinux2023(),
+  instanceType: "m5.large",
+  subnetId: network.privateSubnetIds[0],
+  hostId: host.hostId,
+});
+```
+
+The subnet must be in the host's zone. Without a `hostId`, `tenancy: "host"` lets EC2 pick one of your hosts that has `autoPlacement: "on"`, and `tenancy: "dedicated"` runs the instance on hardware no other account uses, without a host to manage. An instance can't move hosts or change tenancy, so changing either replaces it.
+
+A host is billed by the second while it's allocated, whether or not instances run on it, and destroying it stops the charge. When EC2 has no spare host of a family in a zone, allocation fails with `InsufficientHostCapacity`. Try another zone or family.
+
+## Join a secondary network
+
+A **secondary network** sits beside your VPC on separate infrastructure. It carries RDMA traffic between GPU instances (`rdma`), or the traffic of [EC2 at the edge](/aws/networking/edge) (`virtual-edge`). An instance joins one through an interface in a secondary subnet:
+
+```typescript title="alchemy.run.ts"
+const rdma = yield* AWS.EC2.SecondaryNetwork("Rdma", {
+  networkType: "rdma",
+  ipv4CidrBlock: "172.31.0.0/16",
+});
+
+const rdmaA = yield* AWS.EC2.SecondarySubnet("RdmaA", {
+  secondaryNetworkId: rdma.secondaryNetworkId,
+  ipv4CidrBlock: "172.31.0.0/24",
+  availabilityZone: "us-east-2a",
+});
+```
+
+Give the instance its interface at launch with `secondaryInterfaces`:
+
+```typescript title="alchemy.run.ts"
+const trainer = yield* AWS.EC2.Instance("Trainer", {
+  imageId,
+  instanceType,
+  subnetId: network.privateSubnetIds[0],
+  secondaryInterfaces: [{ secondarySubnetId: rdmaA.secondarySubnetId, networkCardIndex: 1 }],
+});
+```
+
+Only instance types with secondary network cards can join, and they're offered through capacity reservations. The VPC interface stays on network card 0. Interfaces can't be added or removed after launch, so changing `secondaryInterfaces` replaces the instance.
+
+## Host Nitro Sandboxes
+
+An instance can run [Nitro Sandboxes](/aws/compute/nitro-sandboxes): lightweight VMs that the Nitro hypervisor isolates from the instance and from each other, so one machine can host many workloads you don't trust. Sandboxes use the same switch as Nitro Enclaves, set at launch:
+
+```typescript title="alchemy.run.ts"
+const host = yield* AWS.EC2.Instance("SandboxHost", {
+  imageId: AWS.EC2.amazonLinux2023(),
+  instanceType: "m6i.xlarge",
+  subnetId: network.privateSubnetIds[0],
+  enclaveOptions: { enabled: true },
+});
+```
+
+The instance type must support Nitro Enclaves: most current families do, except their smallest size. The setting can't change on a running instance, so changing it replaces the instance.
+
+Alchemy launches the host. Starting sandboxes on it is up to you: run a virtual machine monitor on the instance, Firecracker being the one AWS supports, and launch each sandbox from a guest image with its vCPUs, memory and devices. See [Launch a Nitro Sandbox](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nitro-sandboxes.html#nitro-sandboxes-launch).
+
+To have sandboxes started for you, one per container, run them on [ECS](/aws/compute/ecs#isolate-each-task-in-its-own-vm) or [EKS](/aws/compute/eks#run-each-pod-in-its-own-vm) instead.

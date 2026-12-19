@@ -1,10 +1,13 @@
 // Alchemy modifications are licensed under Apache-2.0.
 // This file includes third-party code; see /THIRD_PARTY_LICENSES.md.
-// Alchemy modifications: uses Effect Schema instead of Zod and Array<T> syntax for non-tuple arrays,
-// and resolves Workflow storage paths from the Engine namespace uniqueKey used by cloudflare-runtime.
+// Alchemy modifications: uses Effect Schema instead of Zod, formatting issues with Zod's messages,
+// uses Array<T> syntax for non-tuple arrays, and resolves Workflow storage paths from the Engine
+// namespace uniqueKey used by cloudflare-runtime.
 import { RpcTarget, WorkerEntrypoint } from "cloudflare:workers";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type * as SchemaAST from "effect/SchemaAST";
+import * as SchemaIssue from "effect/SchemaIssue";
 import { ms } from "itty-time";
 import type {
   DatabaseInstance,
@@ -16,15 +19,16 @@ import type {
 import { InstanceEvent, instanceStatusName } from "./instance.ts";
 import type { InstanceStatus as EngineInstanceStatus } from "./instance.ts";
 import {
+  createBindingError,
   duplicateInstanceError,
   isUserTriggeredDelete,
   isUserTriggeredPause,
   isUserTriggeredRestart,
   createWorkflowError,
   isUserTriggeredTerminate,
-  WorkflowError,
 } from "./lib/errors.ts";
 import {
+  isReservedWorkflowInstanceId,
   isValidAddressableWorkflowInstanceId,
   isValidWorkflowInstanceId,
 } from "./lib/validators.ts";
@@ -347,25 +351,24 @@ export type WorkflowBatchCreateResult = {
   }[];
 };
 
-// Numeric durations are whole milliseconds; both forms must be positive. A
-// single refinement keeps one error message for every invalid duration.
+const RETENTION_DURATION_ERROR_MESSAGE =
+  "Duration must be a number or a string in format '{{number}} {{unit}}' where unit is second(s), minute(s), etc.";
+
+// The production binding accepts any finite number of milliseconds and any
+// string that itty-time parses to a finite number, so durations do not have
+// to be positive. Like zod's union of number and string, a non-finite number
+// is "Invalid input".
 const retentionDurationSchema = Schema.Union([Schema.Number, Schema.String]).check(
-  Schema.makeFilter(
-    (value) => {
-      if (typeof value === "number") return Number.isInteger(value) && value > 0;
-      try {
-        const duration = ms(value);
-        return Number.isFinite(duration) && duration > 0;
-      } catch {
-        return false;
-      }
-    },
-    {
-      message:
-        "Duration must be a number or a string in format '{{number}} {{unit}}' where unit is second(s), minute(s), etc.",
-    },
-  ),
+  Schema.makeFilter((value) => {
+    if (typeof value === "number") return Number.isFinite(value) || "Invalid input";
+    try {
+      return Number.isFinite(ms(value)) || RETENTION_DURATION_ERROR_MESSAGE;
+    } catch {
+      return RETENTION_DURATION_ERROR_MESSAGE;
+    }
+  }),
 );
+
 const workflowInstanceCreateOptionsSchema = Schema.Struct({
   id: Schema.optional(Schema.String),
   params: Schema.optional(Schema.Unknown),
@@ -392,6 +395,88 @@ const workflowInstanceCreateOptionsSchema = Schema.Struct({
   ),
 });
 
+/** The type zod 4 names in its "received ..." messages. */
+function receivedType(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  if (typeof value === "number" && Number.isNaN(value)) return "NaN";
+  return typeof value;
+}
+
+const ZOD_EXPECTED: Partial<Record<SchemaAST.AST["_tag"], string>> = {
+  Objects: "object",
+  String: "string",
+  Number: "number",
+  Boolean: "boolean",
+};
+
+/** zod's message for a value `ast` rejects by its type. */
+function zodTypeMessage(ast: SchemaAST.AST, input: unknown): string {
+  // An optional field is a union with undefined; zod names the defined type.
+  const types =
+    ast._tag === "Union" ? ast.types.filter((type) => type._tag !== "Undefined") : [ast];
+  if (types.length === 1 && types[0] !== ast) return zodTypeMessage(types[0]!, input);
+  if (types.length > 0 && types.every((type) => type._tag === "Literal")) {
+    const options = types.map((type) => JSON.stringify(type.literal)).join("|");
+    return `Invalid option: expected one of ${options}`;
+  }
+  const expected = types.length === 1 ? ZOD_EXPECTED[ast._tag] : undefined;
+  return expected === undefined
+    ? "Invalid input"
+    : `Invalid input: expected ${expected}, received ${receivedType(input)}`;
+}
+
+/**
+ * The messages zod gives a schema's issues, in order, since the production
+ * binding checks create options with zod.
+ */
+function zodMessages(issue: SchemaIssue.Issue): Array<string> {
+  switch (issue._tag) {
+    case "Pointer":
+      return zodMessages(issue.issue);
+    case "Composite":
+      return issue.issues.flatMap(zodMessages);
+    case "Filter":
+      return [SchemaIssue.defaultCheckHook(issue) ?? "Invalid input"];
+    case "AnyOf": {
+      // A member whose type matched reports what failed inside it.
+      const inner = issue.issues.filter((member) => member._tag !== "InvalidType");
+      return inner.length > 0
+        ? inner.flatMap(zodMessages)
+        : [zodTypeMessage(issue.ast, issue.input)];
+    }
+    case "InvalidType":
+      return [zodTypeMessage(issue.ast, issue.input)];
+    default:
+      return ["Invalid input"];
+  }
+}
+
+/**
+ * Checks the options that create() and each createBatch() entry accept,
+ * returning zod's messages for each issue joined as the `(body)` error.
+ */
+function createOptionsIssues(options: unknown): string | undefined {
+  const result = Schema.decodeUnknownResult(workflowInstanceCreateOptionsSchema, {
+    errors: "all",
+    reportInput: true,
+  })(options);
+  return Result.isFailure(result) ? zodMessages(result.failure.issue).join("; ") : undefined;
+}
+
+function canStoreInstanceParams(params: unknown): boolean {
+  try {
+    structuredClone(params);
+    return true;
+  } catch (error) {
+    // As in production, only a DataCloneError means the params can't be stored.
+    if (error instanceof Error && error.name === "DataCloneError") {
+      return false;
+    }
+    throw error;
+  }
+}
+
 // this.env.WORKFLOW is WorkflowBinding
 export class WorkflowBinding extends WorkerEntrypoint<Env> {
   constructor(ctx: ExecutionContext, env: Env) {
@@ -405,16 +490,31 @@ export class WorkflowBinding extends WorkerEntrypoint<Env> {
     return await stub.hasInstance();
   }
 
-  public async create(options: WorkflowInstanceCreateOptions = {}): Promise<{
+  /**
+   * Creates an instance as the production binding does. A missing or `null`
+   * argument gets a generated ID, and `params: null` runs the instance with
+   * `{}` as its payload. Rejects with a plain `Error` whose message starts with
+   * `(body)` for invalid options or params that storage can't clone,
+   * `(instance.invalid_id)` for an invalid or reserved ID, or
+   * `(instance.already_exists)` for an ID that's in use.
+   */
+  public async create(options?: WorkflowInstanceCreateOptions): Promise<{
     id: string;
   }> {
-    // Destructuring defaults apply only to absent fields: an explicit null
-    // id must reach the validation below rather than becoming a generated
-    // id.
-    const { id = crypto.randomUUID() } = options;
-    if (!isValidWorkflowInstanceId(id)) {
-      throw new WorkflowError("Workflow instance has invalid id");
+    // Like the production binding, check the options before the id.
+    const createOptions = options ?? {};
+    const issues = createOptionsIssues(createOptions);
+    if (issues !== undefined) {
+      throw createBindingError(issues, "body");
     }
+    if (
+      createOptions.id !== undefined &&
+      (!isValidWorkflowInstanceId(createOptions.id) ||
+        isReservedWorkflowInstanceId(createOptions.id))
+    ) {
+      throw createBindingError("Instance has invalid id", "instance.invalid_id");
+    }
+    const { id = crypto.randomUUID() } = createOptions;
 
     // Deterministic (caller-provided) ids carry a documented uniqueness
     // contract: creating an instance with an id that already exists throws
@@ -423,11 +523,21 @@ export class WorkflowBinding extends WorkerEntrypoint<Env> {
     // so duplicate creates racing ahead of that commit can all resolve
     // successfully; the engine's init() guards make the extra dispatch a
     // no-op, so the race cannot double-execute the workflow body.
-    if (options.id !== undefined && (await this.#instanceExists(id))) {
+    if (createOptions.id !== undefined && (await this.#instanceExists(id))) {
       throw duplicateInstanceError(id);
     }
 
-    return this.#createUnchecked(id, options);
+    const params = createOptions.params ?? {};
+
+    // The production engine stores params with the instance, after its
+    // duplicate check, and rejects params that storage cannot clone. The local
+    // engine stores them after create() has returned, so they would leave the
+    // instance queued forever.
+    if (!canStoreInstanceParams(params)) {
+      throw createBindingError("Provided instance parameters are not serializable", "body");
+    }
+
+    return this.#createUnchecked(id, { ...createOptions, params });
   }
 
   // Creation body shared by create() and createBatch(), which perform their
@@ -560,17 +670,19 @@ export class WorkflowBinding extends WorkerEntrypoint<Env> {
     options: WorkflowInstanceCreateOptions<unknown>[] | WorkflowBatchCreateOptions,
   ): Promise<{ id: string }[] | WorkflowBatchCreateResult> {
     const isLegacyBatch = Array.isArray(options);
+    let isCountBatch = false;
     let batch: WorkflowInstanceCreateOptions<unknown>[];
     if (isLegacyBatch) {
       batch = options;
     } else if (options !== null && typeof options === "object") {
       if ("count" in options && options.count !== undefined) {
         if (!Number.isInteger(options.count) || options.count <= 0) {
-          throw createWorkflowError("count must be a positive integer", "body");
+          throw createBindingError("count must be a positive integer", "body");
         }
         if (options.count > 100) {
-          throw createWorkflowError("batchCreate only supports 100 instances at a time", "body");
+          throw createBindingError("batchCreate only supports 100 instances at a time", "body");
         }
+        isCountBatch = true;
         batch = Array.from({ length: options.count }, () => ({
           params: options.params,
           retention: options.retention,
@@ -579,49 +691,31 @@ export class WorkflowBinding extends WorkerEntrypoint<Env> {
       } else if ("instances" in options && Array.isArray(options.instances)) {
         batch = options.instances;
       } else {
-        throw createWorkflowError("Provided argument is invalid", "body");
+        throw createBindingError("Provided argument is invalid", "body");
       }
     } else {
-      throw createWorkflowError("Provided argument is invalid", "body");
+      throw createBindingError("Provided argument is invalid", "body");
     }
 
-    if (batch.length === 0) {
-      if (!isLegacyBatch) {
-        throw createWorkflowError("Batch size exceeds maximum allowed", "body");
-      }
-      throw new Error("WorkflowError: batchCreate should have at least 1 instance");
-    }
-    if (batch.length > 100) {
-      if (!isLegacyBatch) {
-        throw createWorkflowError("Batch size exceeds maximum allowed", "body");
-      }
-      throw new Error("WorkflowError: batchCreate only supports 100 instances at a time");
+    if (batch.length === 0 || batch.length > 100) {
+      throw createBindingError("Batch size exceeds maximum allowed", "body");
     }
 
-    // Validate only object-form entries before probing ids, which persists storage;
-    // the deprecated array form retains create()'s option validation behavior.
+    // Like the production binding, check every entry's options before any
+    // id, and both before probing ids, which persists storage. The deprecated
+    // array form gets the same checks as the object form.
     for (const instanceOptions of batch) {
-      if (!isLegacyBatch) {
-        const validation = Schema.decodeResult(workflowInstanceCreateOptionsSchema)(
-          instanceOptions,
-        );
-        if (Result.isFailure(validation)) {
-          throw createWorkflowError(validation.failure.message, "body");
-        }
+      const issues = createOptionsIssues(instanceOptions);
+      if (issues !== undefined) {
+        throw createBindingError(issues, "body");
       }
-      // Reserved ids are only rejected by the object form; the deprecated
-      // array form keeps accepting every id that create() accepts.
+    }
+    for (const { id } of batch) {
       if (
-        instanceOptions.id !== undefined &&
-        (!isValidWorkflowInstanceId(instanceOptions.id) ||
-          (!isLegacyBatch &&
-            (["batch", "terminate", "terminateAll"].includes(instanceOptions.id) ||
-              /^cf_[0-9a-f]{64}$/.test(instanceOptions.id))))
+        id !== undefined &&
+        (!isValidWorkflowInstanceId(id) || isReservedWorkflowInstanceId(id))
       ) {
-        if (isLegacyBatch) {
-          throw new WorkflowError("Workflow instance has invalid id");
-        }
-        throw createWorkflowError("Instance ID is invalid", "instance.invalid_id");
+        throw createBindingError("Instance ID is invalid", "instance.invalid_id");
       }
     }
 
@@ -643,37 +737,49 @@ export class WorkflowBinding extends WorkerEntrypoint<Env> {
       }),
     );
 
-    // Existing and repeated ids are excluded from the created instances. The
-    // legacy form omits them, while the object form reports their input indexes.
+    // The count form's entries share one params value, so it is checked once.
+    const countParamsStorable = isCountBatch ? canStoreInstanceParams(batch[0].params) : undefined;
+
+    // Entries with existing or repeated ids, or with params that storage
+    // cannot clone, are not created. The object form reports their input
+    // indexes, while the deprecated array form omits them, as in production.
     const result: WorkflowBatchCreateResult = { created: [], errors: [] };
     const seenIds = new Set<string>();
     for (const [index, instanceOptions] of batch.entries()) {
       if (instanceOptions.id !== undefined) {
         if (seenIds.has(instanceOptions.id)) {
-          if (!isLegacyBatch) {
-            result.errors.push({
-              index,
-              id: instanceOptions.id,
-              code: 10415,
-              message: "workflows.api.error.instance.duplicate_in_batch",
-            });
-          }
+          result.errors.push({
+            index,
+            id: instanceOptions.id,
+            code: 10415,
+            message: "workflows.api.error.instance.duplicate_in_batch",
+          });
           continue;
         }
         seenIds.add(instanceOptions.id);
         if (existing.has(instanceOptions.id)) {
-          if (!isLegacyBatch) {
-            result.errors.push({
-              index,
-              id: instanceOptions.id,
-              code: 10405,
-              message: "workflows.api.error.instance.already_exists",
-            });
-          }
+          result.errors.push({
+            index,
+            id: instanceOptions.id,
+            code: 10405,
+            message: "workflows.api.error.instance.already_exists",
+          });
           continue;
         }
       }
       const { id = crypto.randomUUID() } = instanceOptions;
+      // As in production, where the engine stores the params after its
+      // duplicate check, params that storage cannot clone fail only their own
+      // entry. The error carries the id that the instance would have had.
+      if (!(countParamsStorable ?? canStoreInstanceParams(instanceOptions.params))) {
+        result.errors.push({
+          index,
+          id,
+          code: 10002,
+          message: "workflows.api.error.body",
+        });
+        continue;
+      }
       result.created.push(await this.#createUnchecked(id, instanceOptions));
     }
     return isLegacyBatch ? result.created : result;
@@ -809,7 +915,7 @@ export class WorkflowBinding extends WorkerEntrypoint<Env> {
   public async unsafeStartIntrospection(): Promise<string> {
     if (workflowIntrospectionSessions.has(this.env.WORKFLOW_NAME)) {
       throw new Error(
-        `Workflow ${JSON.stringify(this.env.WORKFLOW_NAME)} already has an active introspection session for binding ${JSON.stringify(this.env.BINDING_NAME)}.`,
+        `Workflow ${JSON.stringify(this.env.WORKFLOW_NAME)} already has an active introspection session.`,
       );
     }
 

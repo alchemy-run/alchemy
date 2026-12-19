@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { Done } from "effect/Cause";
@@ -9,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Paths from "../../internal/Paths.ts";
@@ -151,6 +153,79 @@ describe.each(watcherModes)(
       }).pipe(Effect.provide(services)),
     );
 
+    it.live("read reaps an entry once its process exits, however fresh", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const registry = yield* Registry.Registry;
+        const live = yield* makeTestData("pid-live");
+        const dead = yield* makeTestData("pid-dead");
+        // A process that has already exited, so its PID is free.
+        const exitedPid = NodeChildProcess.spawnSync(process.execPath, ["-e", ""]).pid!;
+
+        // Written directly: a crashed runtime leaves its file without a
+        // finalizer or heartbeat.
+        yield* fs.writeFileString(
+          live.entryPath,
+          JSON.stringify({ ...live.registryEntry, pid: process.pid }),
+        );
+        yield* fs.writeFileString(
+          dead.entryPath,
+          JSON.stringify({ ...dead.registryEntry, pid: exitedPid }),
+        );
+        yield* waitForRegistryEntry(live.subscriberEntry, { toBeDefined: true });
+
+        expect(yield* registry.read([dead.subscriberEntry])).toEqual({});
+        expect(yield* fs.exists(dead.entryPath)).toBe(false);
+        expect(yield* registry.read([live.subscriberEntry])).toEqual(live.registryServiceMap);
+        yield* fs.remove(live.entryPath);
+      }).pipe(Effect.provide(services)),
+    );
+
+    // After a host sleep longer than the staleness threshold, whichever
+    // process refreshes first reaps every other process's entry. The owner's
+    // heartbeat must write its entry back instead of dying on ENOENT, or the
+    // worker stays unresolvable (503 through service bindings) until restart.
+    it.live("the heartbeat re-registers an entry another process reaped", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped({
+          prefix: "cloudflare-runtime-test",
+        });
+        const registryServices = Registry.RegistryLive.pipe(
+          Layer.provideMerge(Paths.PathsLive),
+          Layer.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromUnknown({
+                CLOUDFLARE_RUNTIME_HOME: home,
+                CLOUDFLARE_RUNTIME_FILE_SYSTEM_SUPPORTS_WATCHER: fileSystemSupportsWatcher,
+                CLOUDFLARE_RUNTIME_REGISTRY_HEARTBEAT: "100 millis",
+              }),
+            ),
+          ),
+          Layer.provideMerge(NodeServices.layer),
+        );
+        yield* Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const directory = yield* Paths.state("alchemy", "registry");
+          const entry = registryEntry("reaped-entry");
+          const subscriber = subscriberEntry(entry.scriptName);
+          const entryPath = path.join(directory, `${entry.scriptName}.json`);
+          const registry = yield* Registry.Registry;
+
+          yield* registry.write(entry);
+          // Another process found the entry stale and removed it.
+          yield* fs.remove(entryPath);
+
+          const restored = yield* fs
+            .readFileString(entryPath)
+            .pipe(Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 40 }));
+          expect(JSON.parse(restored)).toEqual(entry);
+          yield* waitForRegistryEntry(subscriber, { toBeDefined: true });
+          expect(yield* registry.read([subscriber])).toEqual(registryServiceMap(entry.scriptName));
+        }).pipe(Effect.provide(registryServices));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    );
+
     it.live("resolves entries written before the registry starts", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -194,6 +269,53 @@ describe.each(watcherModes)(
         );
         expect(resolved).toEqual(registryServiceMap(scriptName));
       }).pipe(Effect.provide(NodeServices.layer)),
+    );
+
+    // Several dev processes share one registry directory. On Windows a
+    // rename onto an entry another process has open, or is removing, fails
+    // with EPERM for a moment.
+    it.live(
+      "writes an entry other registries are reading and replacing",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const home = yield* fs.makeTempDirectoryScoped({
+            prefix: "cloudflare-runtime-test",
+          });
+          const sharedServices = Registry.RegistryLive.pipe(
+            Layer.provideMerge(Paths.PathsLive),
+            Layer.provide(
+              ConfigProvider.layer(
+                ConfigProvider.fromUnknown({
+                  CLOUDFLARE_RUNTIME_HOME: home,
+                  CLOUDFLARE_RUNTIME_FILE_SYSTEM_SUPPORTS_WATCHER: fileSystemSupportsWatcher,
+                }),
+              ),
+            ),
+            Layer.provideMerge(NodeServices.layer),
+          );
+          const entry = registryEntry("contended-entry");
+          const subscriber = subscriberEntry(entry.scriptName);
+          // Each process has its own registry: its own lock and its own reads.
+          const process = (index: number) =>
+            Effect.gen(function* () {
+              const registry = yield* Registry.Registry;
+              yield* registry
+                .read([subscriber])
+                .pipe(Effect.forever, Effect.forkScoped({ startImmediately: true }));
+              yield* Effect.forEach(
+                Array.from({ length: 100 }),
+                (_, write) =>
+                  // Closing the write's scope removes the entry, as a stopping worker does.
+                  Effect.scoped(
+                    registry.write({ ...entry, debugPortAddress: `127.0.0.1:${index}${write}` }),
+                  ),
+                { discard: true },
+              );
+            }).pipe(Effect.scoped, Effect.provide(sharedServices));
+          yield* Effect.forEach([1, 2, 3, 4], process, { concurrency: "unbounded", discard: true });
+        }).pipe(Effect.provide(NodeServices.layer)),
+      { timeout: 60_000 },
     );
 
     it.live("publishes complete entries atomically during creation and replacement", () =>

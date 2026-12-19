@@ -34,6 +34,8 @@ export * from "./GetTimeSeriesDataPoint.ts";
 export * from "./GetTimeSeriesDataPointHttp.ts";
 export * from "./GetUserProfile.ts";
 export * from "./GetUserProfileHttp.ts";
+export * from "./Glossary.ts";
+export * from "./GlossaryTerm.ts";
 export * from "./ListDataSourceRuns.ts";
 export * from "./ListDataSourceRunsHttp.ts";
 export * from "./ListNotifications.ts";

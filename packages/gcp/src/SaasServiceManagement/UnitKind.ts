@@ -70,7 +70,7 @@ export type UnitKindProps = {
    * Region of the unit kind (`us-central1`, …). Immutable — changing it
    * replaces the unit kind. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -83,10 +83,6 @@ export type UnitKindProps = {
    * a release id or a full resource name.
    */
   defaultRelease?: string;
-  /**
-   * Default flag revisions applied to newly created units.
-   */
-  defaultFlagRevisions?: string[];
   /**
    * Other unit kinds this kind depends on. Immutable — changing them
    * replaces the unit kind.
@@ -128,8 +124,6 @@ export type UnitKind = Resource<
     saasId: string | undefined;
     /** Default release resource name. */
     defaultRelease: string | undefined;
-    /** Default flag revisions. */
-    defaultFlagRevisions: ReadonlyArray<string>;
     /** Declared dependencies. */
     dependencies: UnitKindDependency[];
     /** Input variable mappings. */
@@ -251,7 +245,6 @@ const toAttrs = (item: saasservicemgmt.UnitKind, project: string) => {
     saas: item.saas,
     saasId: item.saas ? lastSegment(item.saas) : undefined,
     defaultRelease: item.defaultRelease,
-    defaultFlagRevisions: item.defaultFlagRevisions ?? [],
     dependencies: (item.dependencies ?? []).map((dependency) => ({
       unitKind: dependency.unitKind,
       alias: dependency.alias,
@@ -370,18 +363,15 @@ export const UnitKindProvider = () =>
       if (current === undefined) {
         const created = yield* saasservicemgmt
           .createProjectsLocationsUnitKinds({
+            saas,
+            defaultRelease,
+            dependencies,
+            inputVariableMappings: news.inputVariableMappings,
+            outputVariableMappings: news.outputVariableMappings,
+            labels: desiredLabels,
+            annotations,
             parent: parentOf(env.project, location),
             unitKindId,
-            body: {
-              saas,
-              defaultRelease,
-              defaultFlagRevisions: news.defaultFlagRevisions,
-              dependencies,
-              inputVariableMappings: news.inputVariableMappings,
-              outputVariableMappings: news.outputVariableMappings,
-              labels: desiredLabels,
-              annotations,
-            },
           })
           .pipe(
             // A Saas created seconds earlier is unreadable here until it
@@ -408,9 +398,6 @@ export const UnitKindProvider = () =>
         fingerprint(userAnnotations(current.annotations)) !== fingerprint(annotations);
       const defaultReleaseChanged =
         news.defaultRelease !== undefined && !sameRef(current.defaultRelease, defaultRelease);
-      const flagRevisionsChanged =
-        news.defaultFlagRevisions !== undefined &&
-        fingerprint(current.defaultFlagRevisions) !== fingerprint(news.defaultFlagRevisions);
       const inputChanged =
         news.inputVariableMappings !== undefined &&
         fingerprint(current.inputVariableMappings) !== fingerprint(news.inputVariableMappings);
@@ -421,25 +408,20 @@ export const UnitKindProvider = () =>
         labelsChanged && "labels",
         annotationsChanged && "annotations",
         defaultReleaseChanged && "defaultRelease",
-        flagRevisionsChanged && "defaultFlagRevisions",
         inputChanged && "inputVariableMappings",
         outputChanged && "outputVariableMappings",
       ]);
 
       if (mask.length > 0) {
         current = yield* saasservicemgmt.patchProjectsLocationsUnitKinds({
+          etag: current.etag,
+          defaultRelease,
+          inputVariableMappings: news.inputVariableMappings,
+          outputVariableMappings: news.outputVariableMappings,
+          labels: desiredLabels,
+          annotations,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            etag: current.etag,
-            defaultRelease,
-            defaultFlagRevisions: news.defaultFlagRevisions,
-            inputVariableMappings: news.inputVariableMappings,
-            outputVariableMappings: news.outputVariableMappings,
-            labels: desiredLabels,
-            annotations,
-          },
         });
       }
 

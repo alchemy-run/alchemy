@@ -33,7 +33,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getSetting = (zoneId: string) =>
-  waitingRooms.getSetting({ zoneId }).pipe(
+  waitingRooms.getSettings({ zoneId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -94,7 +94,7 @@ describe(
 
           // The plan-gated PUT must fail with the typed entitlement tag.
           const error = yield* waitingRooms
-            .putSetting({ zoneId, searchEngineCrawlerBypass: true })
+            .updateSettings({ zoneId, searchEngineCrawlerBypass: true })
             .pipe(
               Effect.retry({
                 while: (e) => e._tag === "Forbidden",
@@ -118,7 +118,7 @@ describe(
 
           yield* stack.destroy();
           // Known baseline: the bypass defaults to false.
-          yield* waitingRooms.putSetting({ zoneId, searchEngineCrawlerBypass: false });
+          yield* waitingRooms.updateSettings({ zoneId, searchEngineCrawlerBypass: false });
 
           const settings = yield* stack.deploy(
             Effect.gen(function* () {

@@ -40,7 +40,7 @@ export type WorkflowProps = {
    * Workflows location (`us-central1`, `us-east1`, …). Immutable —
    * changing it replaces the workflow. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -477,11 +477,7 @@ export const WorkflowProvider = () =>
 
       if (current === undefined) {
         const created = yield* workflows
-          .createProjectsLocationsWorkflows({
-            parent,
-            workflowId,
-            body: desiredBody,
-          })
+          .createProjectsLocationsWorkflows({ ...desiredBody, parent, workflowId })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
           yield* waitForOperation(created);
@@ -528,18 +524,14 @@ export const WorkflowProvider = () =>
       if (updateMask.length > 0) {
         const operation = yield* workflows
           .patchProjectsLocationsWorkflows({
+            ...desiredBody,
             name,
             updateMask: updateMask.join(","),
-            body: desiredBody,
           })
           .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
         if (operation === undefined) {
           const created = yield* workflows
-            .createProjectsLocationsWorkflows({
-              parent,
-              workflowId,
-              body: desiredBody,
-            })
+            .createProjectsLocationsWorkflows({ ...desiredBody, parent, workflowId })
             .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
           if (created !== undefined) {
             yield* waitForOperation(created);
