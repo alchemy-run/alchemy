@@ -11,7 +11,6 @@ import { runtimeContext } from "./internal/runtime.ts";
 import {
   definition,
   type Child,
-  type ServerSource,
   type Owner,
   type DefinitionProps,
   type Registration,
@@ -115,19 +114,12 @@ class ServerEntry {
   ) {}
 }
 
-type Declared<
-  Name extends string,
-  Fns extends readonly ServerFunction[],
-  Children extends readonly Child[],
-> = ReturnType<typeof definition<Name, Fns, Children>>;
 export type ServerDeclaration<
   Name extends string,
   Fns extends readonly ServerFunction[],
   Children extends readonly Child[],
-> = Omit<Declared<Name, Fns, Children>, "register"> & {
+> = ReturnType<typeof definition<Name, Fns, Children>> & {
   readonly kind: "server";
-  /** Register this module's implementation, leaving child components as Layer requirements. */
-  register(source: ServerSource): ReturnType<Declared<Name, Fns, Children>["register"]>;
   [Symbol.iterator](): Effect.EffectIterator<
     Effect.Effect<Server, never, Owner<Name, Fns> | Providers | ServerTarget>
   >;
@@ -137,19 +129,17 @@ export type ServerDeclaration<
 /**
  * Declare the server separately from the Layer that implements it. Export the
  * declaration by name and the registration Layer as the default export of main.
- * Start with a single handler Layer, `Layer.mergeAll(...)` for multiple handlers,
- * or `Layer.empty` for a server with no functions. After `register`, supply
- * its component Layers. The default export must include every component, even
- * when you assemble a nested component's Layers here at the root. Convex builds
- * only the handlers for the component it is running.
+ * Merge the handlers and local component implementations into one Layer.
+ * For a single implementation pass its Layer directly. Use `Layer.empty`
+ * for a server with no functions or local components.
  *
  * ```typescript
  * export const Press = Convex.Server("Press", {
  *   functions: [Read], components: [Archive],
  * });
- * export default ReadLive.pipe(
- *   Press.register({ main: import.meta.url }),
- *   Layer.provide(ArchiveLive),
+ * export default Press.make(
+ *   { main: import.meta.url },
+ *   Layer.mergeAll(ReadLive, ArchiveLive),
  * );
  *
  * // In the stack, import Press and its default Layer, PressLive.

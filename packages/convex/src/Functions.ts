@@ -655,12 +655,31 @@ const localParts = (
     return [{ name, functions: component.functions }, ...localParts(component.components, name)];
   });
 
-type LayerUses = Map<FunctionsLayer, Array<{ fn: FunctionEntry; owner: string | undefined }>>;
+type Uses = Array<{ fn: FunctionEntry; owner: string | undefined }>;
+type LayerUses = Map<FunctionsLayer, Uses>;
+type DirectDeclaration = Exclude<FunctionsDeclaration, Folder>;
+
+/** @internal Discover local components while capturing the bindings of each handler Layer. */
+export const functionsFromServer = <R>(
+  id: string,
+  prepare: (
+    build: (layer: FunctionsLayer, uses: Uses) => Effect.Effect<Context.Context<unknown>>,
+  ) => Effect.Effect<DirectDeclaration, never, R>,
+) =>
+  FunctionsResource(
+    id,
+    Effect.gen(function* () {
+      const builder = yield* makeLayerBuilder(id);
+      const props = yield* prepare(builder.build);
+      const prepared = yield* describeFunctions(props, builder);
+      return (yield* resolveDeclarations(prepared)) as InputProps<ProviderProps>;
+    }),
+  );
 
 /** Build shared Layers once. Only the explicit list determines what Convex exports. */
-const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>) =>
+const fromFunctions = (id: string, props: DirectDeclaration) =>
   Effect.gen(function* () {
-    const { functions = [], schema, crons, http, auth, components, node, bundler, ...rest } = props;
+    const { functions = [], components } = props;
     const invalid = (path: string, message: string) => new InvalidConvexProject({ path, message });
     if (!isArray(functions)) {
       return yield* invalid(
@@ -685,7 +704,24 @@ const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>)
         layers.set(layer, uses);
       }
     }
-    const { boundEnv, bindings } = yield* constructed(id, layers);
+    return yield* describeFunctions(props, yield* constructed(id, layers));
+  }).pipe(Effect.orDie);
+
+const describeFunctions = (
+  {
+    functions = [],
+    schema,
+    crons,
+    http,
+    auth,
+    components,
+    node,
+    bundler,
+    ...rest
+  }: DirectDeclaration,
+  { boundEnv, bindings }: Effect.Success<ReturnType<typeof makeLayerBuilder>>,
+) =>
+  Effect.gen(function* () {
     const app = yield* describeModules(
       { functions, schema, crons, http, auth, components, node, bundler },
       (served) => {
@@ -703,6 +739,13 @@ const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>)
 
 // Keep bindings separate until Alchemy resolves the user's entire env input.
 const constructed = (id: string, layers: LayerUses) =>
+  Effect.gen(function* () {
+    const builder = yield* makeLayerBuilder(id);
+    for (const [layer, uses] of layers) yield* builder.build(layer, uses);
+    return builder;
+  });
+
+const makeLayerBuilder = (id: string) =>
   Effect.gen(function* () {
     const env: Record<string, Output.Output<string | Redacted.Redacted<string>>> = {};
     // Names captured while building the current Layer.
@@ -739,46 +782,54 @@ const constructed = (id: string, layers: LayerUses) =>
     yield* runtime.set("ALCHEMY_STAGE", Output.literal(stack.stage));
     // One Layer at a time, so that `bound` holds the names of that Layer.
     const bindings = new Map<FunctionsLayer, string[]>();
-    for (const [layer, uses] of layers) {
-      // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the stack in context provides the providers and Stack the constructors name
-      const build = Layer.build(layer) as Effect.Effect<
-        Context.Context<unknown>,
-        ConfigError,
-        Scope.Scope
-      >;
-      bound = [];
-      yield* build.pipe(
-        Effect.tap((context) => {
-          for (const { fn, owner } of uses) {
-            if (!Context.isKey(fn) || Context.getOrUndefined(context, fn) === undefined) {
-              const where = owner === undefined ? "" : ` of the component "${owner}"`;
-              return Effect.die(
-                new InvalidConvexProject({
-                  path: "functions",
-                  message: `The Layer for "${fn.path}"${where} does not implement that function.`,
-                }),
-              );
-            }
+    const construct = (layer: FunctionsLayer, uses: Uses) =>
+      Effect.gen(function* () {
+        // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the stack in context provides the providers and Stack the constructors name
+        const build = Layer.build(layer) as Effect.Effect<
+          Context.Context<unknown>,
+          ConfigError,
+          Scope.Scope
+        >;
+        bound = [];
+        const context = yield* build.pipe(
+          Effect.scoped,
+          Effect.provideService(RuntimeContext, runtime),
+          Effect.provideService(ConfigProvider.ConfigProvider, capturing),
+          Effect.catch((error) => {
+            const paths = uses.map(({ fn }) => `"${fn.path}"`).join(", ");
+            return Effect.die(
+              new InvalidConvexProject({
+                path: "functions",
+                message: `The constructor of the Layer${paths && ` for ${paths}`} reads \`Config\` that the deploy cannot supply. ${error.message}. Alchemy runs the constructor at deploy and copies each value it reads to the deployment. Set the variable where the deploy runs, or give it a default. To use a value from \`env\`, read it in the handler.`,
+              }),
+            );
+          }),
+        );
+        // A resource that the Layer binds resolves against the stack.
+        if (bound.length) bindings.set(layer, ["ALCHEMY_STACK_NAME", "ALCHEMY_STAGE", ...bound]);
+        return context;
+      });
+    // A component can be mounted under several parents. Capture its bindings once.
+    const built = new Map<FunctionsLayer, Context.Context<unknown>>();
+    const build = (layer: FunctionsLayer, uses: Uses) =>
+      Effect.gen(function* () {
+        const context = built.get(layer) ?? (yield* construct(layer, uses));
+        built.set(layer, context);
+        for (const { fn, owner } of uses) {
+          if (!Context.isKey(fn) || Context.getOrUndefined(context, fn) === undefined) {
+            const where = owner === undefined ? "" : ` of the component "${owner}"`;
+            return yield* Effect.die(
+              new InvalidConvexProject({
+                path: "functions",
+                message: `The Layer for "${fn.path}"${where} does not implement that function.`,
+              }),
+            );
           }
-          return Effect.void;
-        }),
-        Effect.scoped,
-        Effect.provideService(RuntimeContext, runtime),
-        Effect.provideService(ConfigProvider.ConfigProvider, capturing),
-        Effect.catch((error) => {
-          const paths = uses.map(({ fn }) => `"${fn.path}"`).join(", ");
-          return Effect.die(
-            new InvalidConvexProject({
-              path: "functions",
-              message: `The constructor of the Layer${paths && ` for ${paths}`} reads \`Config\` that the deploy cannot supply. ${error.message}. Alchemy runs the constructor at deploy and copies each value it reads to the deployment. Set the variable where the deploy runs, or give it a default. To use a value from \`env\`, read it in the handler.`,
-            }),
-          );
-        }),
-      );
-      // A resource that the Layer binds resolves against the stack.
-      if (bound.length) bindings.set(layer, ["ALCHEMY_STACK_NAME", "ALCHEMY_STAGE", ...bound]);
-    }
-    return { boundEnv: env, bindings };
+        }
+
+        return context;
+      });
+    return { boundEnv: env, bindings, build };
   });
 
 /** The props for an app with a hand-written `convex/` folder, which `rootDir` names. */

@@ -145,10 +145,9 @@ export type ComponentDeclaration<
   Name extends string,
   Fns extends readonly ServerFunction[],
   Children extends readonly Child[],
-> = Omit<ReturnType<typeof definition<Name, Fns, Children>>, "register"> &
+> = ReturnType<typeof definition<Name, Fns, Children>> &
   MountProps & {
     readonly kind: "component";
-    readonly register: ReturnType<ReturnType<typeof definition<Name, Fns, Children>>["register"]>;
     readonly run: <F extends Extract<Fns[number], { readonly internal: false }>>(
       fn: F,
       args: Args<F>,
@@ -167,18 +166,17 @@ const declared = <
   return {
     ...declared,
     kind: "component",
-    register: declared.register(),
     run: componentRun<Extract<Fns[number], { readonly internal: false }>>(name, props.functions),
   };
 };
 
 /**
  * A local component for a server declares its functions and supplies their Layers separately.
- * The parent provides the resulting registration. Only public declarations can be called with `run`.
+ * The parent merges the default export with its own handlers. Only public declarations can be called with `run`.
  *
  * ```typescript
- * const Archive = Convex.Component("archive", { functions: [Save, Recent] });
- * const ArchiveLive = Layer.mergeAll(SaveLive, RecentLive).pipe(Archive.register);
+ * export const Archive = Convex.Component("archive", { functions: [Save, Recent] });
+ * export default Archive.make({ main: import.meta.url }, Layer.mergeAll(SaveLive, RecentLive));
  * ```
  *
  * A component of the app, with the name that the app mounts it under.

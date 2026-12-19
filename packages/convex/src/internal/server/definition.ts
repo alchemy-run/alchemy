@@ -1,6 +1,5 @@
 import type { ConfigError } from "effect/Config";
 import * as Context from "effect/Context";
-import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { Component, MountProps } from "../../Component.ts";
 import type { CronJob } from "../../CronJob.ts";
@@ -39,17 +38,16 @@ export interface Definition<R = Owner<string, readonly ServerFunction[]>> extend
   readonly registration: Context.Key<R, Registration>;
 }
 
-/** A separate tree of unbuilt Layers. A component never builds its parent's handlers. */
+/** A parent gets this value without constructing the component's handlers. */
 export interface Registration {
-  readonly source?: ServerSource | undefined;
+  readonly source: ServerSource;
   readonly handlers: Layer.Layer<any, ConfigError, DeclarationServices>;
-  readonly children: ReadonlyMap<string, Registration>;
 }
 
 export interface ServerSource {
   /** The module exporting the declaration by name and its registration Layer as default. */
   readonly main: string;
-  /** The declaration's export, by default the server's logical id. */
+  /** The declaration's export. Defaults to the server ID or the component's named export. */
   readonly exportName?: string;
 }
 
@@ -82,28 +80,11 @@ export const definition = <
   }
   const registration: Context.Key<Owner<Name, Fns>, Registration> = Key;
 
-  // Capture the fully provided handler Layer as a value. Only child
-  // registrations are evaluated here, so each Layer builds in its own runtime.
-  const register =
-    (source?: ServerSource) =>
-    (handlers: Layer.Layer<Handlers, ConfigError, DeclarationServices>) =>
-      Layer.effect(
-        registration,
-        Effect.gen(function* () {
-          const supplied = yield* Effect.context<Requires>();
-          const children = new Map<string, Registration>();
-          for (const child of props.components ?? []) {
-            if ("registration" in child) {
-              const entry = Context.getOrUndefined(supplied, child.registration);
-              if (!entry)
-                return yield* Effect.die(
-                  new Error(`"${name}" needs a registration Layer for component "${child.name}".`),
-                );
-              children.set(child.name, entry);
-            }
-          }
-          return { handlers, children, source };
-        }),
-      );
-  return { name, ...props, registration, register };
+  /** Export this Layer as the default of `main`. Include all handlers and local components. */
+  const make = (
+    source: ServerSource,
+    handlers: Layer.Layer<Handlers | Requires, ConfigError, DeclarationServices>,
+  ) => Layer.succeed(registration, { source, handlers });
+
+  return { name, ...props, registration, make };
 };

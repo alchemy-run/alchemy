@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-// One file declares the backend: `Convex.Server` bundles it for each runtime and pushes it.
 import * as Convex from "@alchemy.run/convex";
 import * as Docker from "@alchemy.run/docker";
 import { expect } from "@alchemy.run/test";
@@ -19,7 +18,7 @@ const { test } = Test.make({
 });
 
 test.provider(
-  "Convex.Server serves nested components with separate configuration and a Node.js action",
+  "Convex.Server loads nested components independently and can replace their implementations",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();

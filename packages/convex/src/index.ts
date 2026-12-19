@@ -20,7 +20,31 @@ export * from "./DefaultEnvironmentVariables.ts";
 export * from "./Deployment.ts";
 export * from "./DeployKey.ts";
 export * from "./EnvironmentVariables.ts";
-export * from "./Functions.ts";
+export {
+  AuthKitSetupFailed,
+  CodePushFailed,
+  ConcurrentPush,
+  ConvexPackageNotFound,
+  Functions,
+  type FunctionsAttributes,
+  type FunctionsDeclaration,
+  type FunctionsLayer,
+  type FunctionsProps,
+  FunctionsProvider,
+  type FunctionsTarget,
+  type FunctionsTargetInput,
+  GeneratedCodeMissing,
+  type GeneratedFile,
+  InvalidConvexProject,
+  LargeIndexBackfill,
+  LargeIndexDeletion,
+  PUSH_KEY_LIFETIME_MS,
+  PushOutcomeUnknown,
+  SchemaValidationFailed,
+  StagedValidatorDeletion,
+  UnsupportedConvexVersion,
+  VariablesOwnedBySomeoneElse,
+} from "./Functions.ts";
 export * from "./GetCurrentUsage.ts";
 export * from "./ListAuditLogEvents.ts";
 export * from "./LogStream.ts";
