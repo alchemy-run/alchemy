@@ -1063,6 +1063,15 @@ export default defineConfig({
               items: [{ label: "Logging & Monitoring", link: "/gcp/observability/monitoring" }],
             },
             {
+              label: "Google Workspace",
+              items: [
+                { label: "Workspace & delegation", link: "/gcp/workspace/delegation" },
+                { label: "Users & organizational units", link: "/gcp/workspace/users" },
+                { label: "Groups & members", link: "/gcp/workspace/groups" },
+                { label: "Domains", link: "/gcp/workspace/domains" },
+              ],
+            },
+            {
               label: "Frontend",
               items: sortFrontendItems([
                 { label: "Overview", link: "/gcp/frontend/websites" },

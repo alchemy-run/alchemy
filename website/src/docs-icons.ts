@@ -143,6 +143,7 @@ const GROUP_ICONS: Record<string, string | undefined> = {
   Workflows: l("workflow"),
   Containers: l("container"),
   Observability: l("activity"),
+  "Google Workspace": l("users"),
   "Self-hosted": l("server-cog"),
   Networking: l("globe"),
   Guides: l("map"),
