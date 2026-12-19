@@ -1809,6 +1809,16 @@ class DBInstancePending extends Data.TaggedError("DBInstancePending")<{
   }
 }
 
+class DBInstanceClassPending extends Data.TaggedError("DBInstanceClassPending")<{
+  instanceId: string;
+  desired: string;
+  observed: string | undefined;
+}> {
+  override get message() {
+    return `DB instance '${this.instanceId}' did not reach class '${this.desired}' (observed: ${this.observed ?? "unknown"})`;
+  }
+}
+
 class DBInstanceReadinessBlocked extends Data.TaggedError("DBInstanceReadinessBlocked")<{
   instanceId: string;
   status: string;
@@ -1980,6 +1990,29 @@ export const DBInstanceProvider = () =>
         if (!instanceReady(instance) || !portConverged(instance, port)) {
           return yield* new InvalidDBInstancePort({
             message: `DB instance '${instanceId}' listener did not converge (status: ${instance?.DBInstanceStatus}, desired: ${port}, observed: ${instance?.Endpoint?.Port}, pending: ${instance?.PendingModifiedValues?.Port})`,
+          });
+        }
+        return instance;
+      });
+
+      // RDS keeps reporting `available` for a while after accepting a class
+      // change, then resizes; return only once the instance runs the new class.
+      const waitForInstanceClass = Effect.fn(function* (instanceId: string, desired: string) {
+        const instance = yield* observeReadiness(instanceId).pipe(
+          Effect.repeat({
+            schedule: Schedule.min([
+              Schedule.exponential("5 seconds"),
+              Schedule.spaced("1 minute"),
+            ]),
+            times: 25,
+            until: (instance) => instanceReady(instance) && instance.DBInstanceClass === desired,
+          }),
+        );
+        if (!instanceReady(instance) || instance.DBInstanceClass !== desired) {
+          return yield* new DBInstanceClassPending({
+            instanceId,
+            desired,
+            observed: instance?.DBInstanceClass,
           });
         }
         return instance;
@@ -2548,6 +2581,9 @@ export const DBInstanceProvider = () =>
             if (coreDirty) {
               yield* modifyInstance(identifier, core);
               observed = yield* waitForInstance(identifier);
+              if (core.DBInstanceClass !== undefined) {
+                observed = yield* waitForInstanceClass(identifier, core.DBInstanceClass);
+              }
               if (
                 core.DBParameterGroupName !== undefined ||
                 core.VpcSecurityGroupIds !== undefined
