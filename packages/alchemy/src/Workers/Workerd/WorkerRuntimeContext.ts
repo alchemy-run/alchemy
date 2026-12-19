@@ -135,14 +135,14 @@ export const makeWorkerRuntimeContext = (
       const connect = shape?.connect as Parameters<typeof makeConnectHandler>[0] | undefined;
       return Effect.all(
         [
-          ctx.listen(makeRequestHandler(handler)),
+          ctx.listen<unknown, Req>(makeRequestHandler<Req>(handler)),
           ...(typeof connect === "function" ? [ctx.listen(makeConnectHandler(connect))] : []),
           ...EventHandlerMethods.filter((type) => shape?.[type] != null).map((type) =>
             ctx.listen(makeShapeEventHandler(type, shape![type])),
           ),
         ],
         { discard: true },
-      ) as Effect.Effect<void, never, Req>;
+      );
     },
     listen: ((handler: FunctionListener | Effect.Effect<FunctionListener>) =>
       Effect.gen(function* () {
