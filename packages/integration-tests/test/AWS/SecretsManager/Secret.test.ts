@@ -960,12 +960,12 @@ test.provider(
       // More than BatchGetSecretValue's 20-item page, plus names that must
       // never become config keys. Values are deliberately not JSON objects.
       const indices = Array.from({ length: 23 }, (_, i) => i);
-      const seeded = yield* stack.deploy(
+      const seed = (first: string) =>
         Effect.gen(function* () {
           const strings = yield* Effect.forEach(indices, (i) =>
             Secret(`Source${i}`, {
               name: `${prefix}KEY_${i}`,
-              secretString: Redacted.make(`value-${i}`),
+              secretString: Redacted.make(i === 0 ? first : `value-${i}`),
             }),
           );
           const nested = yield* Secret("NestedSource", {
@@ -985,8 +985,8 @@ test.provider(
             secretString: Redacted.make("remote-prototype-value"),
           });
           return { strings, nested, binary, outside, prototype };
-        }),
-      );
+        });
+      const seeded = yield* stack.deploy(seed("value-0"));
 
       const { endpoint } = yield* AWSEnvironment.current;
       const client = yield* HttpClient.HttpClient;
@@ -1042,10 +1042,7 @@ test.provider(
       expect(loaded.fallback).toBe("retained");
       expect(loaded.remotePrototypeWins).toBe(true);
 
-      yield* secretsmanager.putSecretValue({
-        SecretId: seeded.strings[0]!.secretArn,
-        SecretString: "rotated-value",
-      });
+      yield* stack.deploy(seed("rotated-value"));
       const reloaded = yield* deploy(consumer, { stage: stack.stage });
       expect(reloaded.firstIsRotated).toBe(true);
       expect(reloaded.initialValuesMatch).toBe(false);
