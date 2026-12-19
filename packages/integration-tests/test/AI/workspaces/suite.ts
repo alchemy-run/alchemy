@@ -27,6 +27,12 @@ export const hostedSuite = (options: {
     readonly message: string;
   };
   readonly tags: ReadonlyArray<string>;
+  /**
+   * Skip the deploy and its cases, where the account lacks what the
+   * platform gates (E2B enables volumes per team). The refusal still runs:
+   * it comes before anything is created.
+   */
+  readonly gated?: boolean;
   /** Each case's timeout. */
   readonly timeout?: number;
 }) => {
@@ -46,17 +52,19 @@ export const hostedSuite = (options: {
   const refusedStack = Core.scratchStack({ providers }, `${options.name}Refused`);
 
   describe.skipIf(!!process.env.FAST).sequential(options.name, { tags }, () => {
-    // The first deploy builds the base the sandboxes start from.
-    const stack = beforeAll(deploy(Stack), { timeout: 900_000 });
-    afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 900_000 });
+    if (options.gated !== true) {
+      // The first deploy builds the base the sandboxes start from.
+      const stack = beforeAll(deploy(Stack), { timeout: 900_000 });
+      afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 900_000 });
 
-    conformance({
-      test,
-      url: Effect.map(stack, ({ url }) => url),
-      lasting: options.lasting,
-      tags,
-      timeout,
-    });
+      conformance({
+        test,
+        url: Effect.map(stack, ({ url }) => url),
+        lasting: options.lasting,
+        tags,
+        timeout,
+      });
+    }
 
     if (options.refused !== undefined) {
       refuses({
