@@ -275,3 +275,42 @@ test.provider(
     }),
   { tags, exclusive: "auth0:google-oauth2", timeout: 120_000 },
 );
+
+test.provider(
+  "a connection that lists no enabled applications leaves other stacks' ones alone",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      yield* stack.deploy(clients);
+      const listed = yield* stack.deploy(app(["WebA"], {}));
+      const connectionId = listed.connection.connectionId;
+      // Another stack enables its own application on the shared connection.
+      yield* auth0.patchClients({
+        id: connectionId,
+        body: [{ client_id: listed.webB.clientId, status: true }],
+      });
+
+      // This stack stops listing its application: only that one is disabled.
+      const unlisted = () =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const { webA, webB } = yield* clients;
+            const connection = yield* Auth0.Connection("Users", { strategy: "auth0" });
+            return { webA, webB, connection };
+          }),
+        );
+      const first = yield* unlisted();
+      const enabled = yield* enabledClientsOf(connectionId);
+      expect(enabled).not.toContain(first.webA.clientId);
+      expect(enabled).toContain(first.webB.clientId);
+      // The other stack's application is not this stack's state.
+      expect(first.connection.enabledClients).not.toContain(first.webB.clientId);
+      const again = yield* unlisted();
+      expect(again.connection.enabledClients).not.toContain(again.webB.clientId);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(connectionId)).toEqual("gone");
+    }),
+  { tags, exclusive: auth0Applications, timeout: 120_000 },
+);

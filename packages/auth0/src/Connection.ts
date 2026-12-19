@@ -75,8 +75,9 @@ export interface ConnectionProps {
    * Client IDs of the applications that may log in with the connection, e.g.
    * a {@link Client}'s `clientId`. The list replaces the connection's
    * enabled applications as a whole: an application removed here is
-   * disabled. When it is left out, the enabled applications are left as
-   * they are (unless an earlier deploy set them, then they are disabled).
+   * disabled. When it is left out, the applications other stacks enable
+   * are left as they are: only those an earlier deploy of this one listed
+   * are disabled.
    */
   enabledClients?: string[];
   /**
@@ -99,7 +100,11 @@ export interface ConnectionAttributes {
   displayName: string | undefined;
   /** Realms the connection serves. */
   realms: string[];
-  /** Client IDs of the applications that may log in with the connection, sorted. */
+  /**
+   * Client IDs of the applications that may log in with the connection,
+   * sorted. When the props list none, only those this stack enabled, so
+   * that another stack's application is not drift.
+   */
   enabledClients: string[];
   /** Your own metadata, without Alchemy's markers. */
   metadata: Record<string, string>;
@@ -356,18 +361,25 @@ const refuseProtected = Effect.fn(function* (
 
 /**
  * The enabled clients the connection must have, or `undefined` when the
- * props leave them alone. Clients an earlier deploy enabled and the props no
- * longer list are disabled.
+ * props leave them alone.
  */
-const desiredEnabledClients = (
-  news: ConnectionProps,
-  olds: ConnectionProps | undefined,
-): string[] | undefined =>
-  news.enabledClients !== undefined
-    ? [...new Set(news.enabledClients)]
-    : olds?.enabledClients !== undefined
-      ? []
-      : undefined;
+const desiredEnabledClients = (news: ConnectionProps): string[] | undefined =>
+  news.enabledClients !== undefined ? [...new Set(news.enabledClients)] : undefined;
+
+/**
+ * The enabled applications to record. With no list in the props, other
+ * stacks enable their own on a shared connection: only those this stack
+ * enabled (`managed`) are recorded.
+ */
+const recordedClients = (
+  props: ConnectionProps | undefined,
+  managed: Iterable<string>,
+  observed: string[],
+): string[] => {
+  if (props?.enabledClients !== undefined) return observed;
+  const ours = new Set(managed);
+  return observed.filter((clientId) => ours.has(clientId));
+};
 
 /**
  * The applications bindings enable (`bound`), and those of bindings being
@@ -511,7 +523,14 @@ export const ConnectionProvider = () =>
       if (connection === undefined) return undefined;
       // Ours is gone, and another connection has its name.
       if (output !== undefined && (yield* isAnother(id, connection, output))) return undefined;
-      const attrs = toAttrs(connection, yield* observeEnabledClients(connection.id!));
+      const attrs = toAttrs(
+        connection,
+        recordedClients(
+          olds,
+          output?.enabledClients ?? [],
+          yield* observeEnabledClients(connection.id!),
+        ),
+      );
       return (yield* hasOwnMarkers(id, connection.metadata)) ? attrs : Unowned(attrs);
     }),
 
@@ -530,8 +549,13 @@ export const ConnectionProvider = () =>
     reconcile: Effect.fn(function* ({ id, news, olds, output, bindings }) {
       const name = yield* identityOf(id, news);
       const metadata = yield* desiredMetadata(id, news.metadata);
-      const fromProps = desiredEnabledClients(news, olds);
+      const fromProps = desiredEnabledClients(news);
       const { bound, unbound } = boundClients(bindings ?? []);
+      // Clients an earlier deploy listed and the props no longer do are
+      // disabled; those other stacks enable are left alone.
+      for (const clientId of olds?.enabledClients ?? []) {
+        if (!bound.has(clientId) && !(fromProps ?? []).includes(clientId)) unbound.add(clientId);
+      }
 
       // Observe: by the ID in state, else by the name.
       let connection: ObservedConnection | undefined = yield* observe(output?.connectionId, name);
@@ -663,7 +687,7 @@ export const ConnectionProvider = () =>
         }
         enabledClients = wantClients;
       }
-      return toAttrs(connection, enabledClients);
+      return toAttrs(connection, recordedClients(news, bound, enabledClients));
     }),
 
     delete: Effect.fn(function* ({ id, output }) {
