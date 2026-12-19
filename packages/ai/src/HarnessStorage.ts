@@ -11,7 +11,7 @@ import type { HarnessError } from "./Harness.ts";
 /**
  * What a harness remembers beside the service that runs its sessions. A
  * Managed Agents harness (`AIAWS.ManagedAgentsHarness`,
- * `AIAnthropic.ManagedAgentsHarness`) keeps which session of the service
+ * `AIAnthropic.Harness`) keeps which session of the service
  * each of yours is, and which messages were sent: the service keeps
  * everything else. `AIAWS.AgentCoreHarness` keeps each session's
  * transcript.

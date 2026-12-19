@@ -1,6 +1,6 @@
 ---
 title: Choose a harness
-description: A process names no coding agent. Provide Pi.HarnessLive, OpenCode.HarnessLive or AIAnthropic.ManagedAgentsHarness where its Layers are provided, and set the model sessions run on with AI.DefaultModel.
+description: A process names no coding agent. Provide Pi.HarnessLive, OpenCode.HarnessLive or AIAnthropic.Harness where its Layers are provided, and set the model sessions run on with AI.DefaultModel.
 ---
 
 A process says what to do and what to do it with. It never says which coding agent runs it. That is one Layer, `AI.Harness`, provided where the process's other Layers are.
@@ -44,7 +44,7 @@ See [OpenCode](/ai/opencode).
 
 ## Run them on Claude Managed Agents
 
-`AIAnthropic.ManagedAgentsHarness` runs every session as a [Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview) session. Anthropic runs the model and the container, so there is no sandbox to provide:
+`AIAnthropic.Harness` runs every session as a [Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview) session. Anthropic runs the model and the container, so there is no sandbox to provide:
 
 ```typescript title="src/Layers.ts"
 import * as AI from "@alchemy.run/ai";
@@ -54,13 +54,13 @@ import { EngineerLive } from "./Engineer.process.ts";
 
 export class Smart extends AI.Model<Smart>()("smart") {}
 
-const SmartLive = AIAnthropic.ManagedAgentsModel(Smart, { model: "claude-opus-5-5" });
+const SmartLive = AIAnthropic.HarnessModel(Smart, { model: "claude-opus-5-5" });
 
 export const Live = EngineerLive.pipe(
   Layer.provide(
     Layer.mergeAll(
-      AIAnthropic.ManagedAgentsHarness(),
-      AIAnthropic.ManagedAgentsCodingTools,
+      AIAnthropic.Harness(),
+      AIAnthropic.CodingTools,
       AI.DefaultModel(Smart),
     ),
   ),
@@ -80,7 +80,7 @@ Some agent loops run as a service, not in your program. Their `AI.Harness` Layer
 
 ```typescript
 // Claude Managed Agents on Anthropic's own API; the container is Anthropic's
-AIAnthropic.ManagedAgentsHarness({ environment: Anthropic.Environment("MyEnv", {}) });
+AIAnthropic.Harness({ environment: Anthropic.Environment("MyEnv", {}) });
 
 // Claude Managed Agents runs Claude's loop in Bedrock; `tools` is where it runs each session's commands
 AIAWS.ManagedAgentsHarness({ tools: AWS.Bedrock.ToolRunner("MyTools", { packages: ["git"] }) });

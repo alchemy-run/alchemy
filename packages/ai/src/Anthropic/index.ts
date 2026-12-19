@@ -5,4 +5,4 @@
  * @module
  */
 export * from "./Model.ts";
-export * from "./ManagedAgentsHarness.ts";
+export * from "./Harness.ts";

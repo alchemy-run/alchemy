@@ -26,7 +26,7 @@ const at = (key: string) => `alchemy:harness:${key}`;
  * import * as Layer from "effect/Layer";
  *
  * export const Harness = Layer.mergeAll(
- *   AIAnthropic.ManagedAgentsHarness(),
+ *   AIAnthropic.Harness(),
  *   AICloudflare.DurableObjectStorage,
  * );
  * ```

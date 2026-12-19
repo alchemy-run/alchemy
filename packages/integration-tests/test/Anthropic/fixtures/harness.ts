@@ -28,7 +28,7 @@ import HarnessMcpWorker from "./mcp-worker.ts";
 
 class Fast extends AI.Model<Fast>()("fast") {}
 
-const FastLive = AIAnthropic.ManagedAgentsModel(Fast, { model: "claude-haiku-4-5" });
+const FastLive = AIAnthropic.HarnessModel(Fast, { model: "claude-haiku-4-5" });
 
 /** Answered by the session's object: the model cannot know what it returns. */
 export class Passphrase extends AI.Tool<Passphrase>()("passphrase", {
@@ -98,9 +98,9 @@ const Sessions = AICloudflare.DurableObjectSessions(
   Layer.mergeAll(KeeperLive, ClerkLive).pipe(
     Layer.provide(
       Layer.mergeAll(
-        AIAnthropic.ManagedAgentsHarness(),
+        AIAnthropic.Harness(),
         AICloudflare.DurableObjectStorage,
-        AIAnthropic.ManagedAgentsCodingTools,
+        AIAnthropic.CodingTools,
         PassphraseLive,
         CodesLive,
         AI.DefaultModel(Fast).pipe(Layer.provideMerge(FastLive)),

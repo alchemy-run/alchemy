@@ -11,7 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as CodingToolTags from "../CodingTools.ts";
-import { HarnessError, makeHarness, type Harness } from "../Harness.ts";
+import { HarnessError, makeHarness, type Harness as AiHarness } from "../Harness.ts";
 import {
   MANAGED_AGENTS_ENGINE,
   managedAgentsEngine,
@@ -21,15 +21,15 @@ import {
   type ManagedAgentsPlatform,
 } from "../internal/ManagedAgents.ts";
 import type { List } from "../Middleware.ts";
-import type { ModelClass, ModelOptions as HarnessModelOptions } from "../Model.ts";
+import type { ModelClass, ModelOptions as BaseModelOptions } from "../Model.ts";
 import type { ToolTagClass } from "../Tool.ts";
 
 const PLATFORM: ManagedAgentsPlatform = {
-  harness: "AIAnthropic.ManagedAgentsHarness",
-  codingTools: "AIAnthropic.ManagedAgentsCodingTools",
+  harness: "AIAnthropic.Harness",
+  codingTools: "AIAnthropic.CodingTools",
   where: "in the session's container",
   model:
-    "has no id at Anthropic. Claude Managed Agents calls the model itself: provide it with AIAnthropic.ManagedAgentsModel or AIAnthropic.Model.",
+    "has no id at Anthropic. Claude Managed Agents calls the model itself: provide it with AIAnthropic.HarnessModel or AIAnthropic.Model.",
   noSandbox:
     "Claude Managed Agents runs each session in a container of Anthropic's, which your tools cannot reach. Provide an AI.Sandboxes Layer for the tools that need files or a shell of their own.",
 };
@@ -54,7 +54,7 @@ const native = <Self>(tag: ToolTagClass<Self, string>): Layer.Layer<Self> =>
  * @layer
  * @provides AI.Bash, AI.Read, AI.Edit, AI.Write, AI.Grep, AI.Glob
  */
-export const ManagedAgentsCodingTools = Layer.mergeAll(
+export const CodingTools = Layer.mergeAll(
   native(CodingToolTags.Bash),
   native(CodingToolTags.Read),
   native(CodingToolTags.Edit),
@@ -64,7 +64,7 @@ export const ManagedAgentsCodingTools = Layer.mergeAll(
 );
 
 /** Which of Claude's models runs a session. */
-export interface ManagedAgentsModelOptions extends Omit<HarnessModelOptions, "id"> {
+export interface HarnessModelOptions extends Omit<BaseModelOptions, "id"> {
   /** The model's id at Anthropic, e.g. `"claude-opus-5-5"`. */
   readonly model: string;
 }
@@ -82,22 +82,22 @@ export interface ManagedAgentsModelOptions extends Omit<HarnessModelOptions, "id
  *
  * export class Smart extends AI.Model<Smart>()("smart") {}
  *
- * export const SmartLive = AIAnthropic.ManagedAgentsModel(Smart, { model: "claude-opus-5-5" });
+ * export const SmartLive = AIAnthropic.HarnessModel(Smart, { model: "claude-opus-5-5" });
  * ```
  *
  * @layer
  * @provides AI.Model
  */
-export const ManagedAgentsModel = <Self, const Ms extends List = List>(
+export const HarnessModel = <Self, const Ms extends List = List>(
   model: ModelClass<Self, string, Ms>,
-  { model: id, ...options }: ManagedAgentsModelOptions,
+  { model: id, ...options }: HarnessModelOptions,
 ) =>
   model.layer(
     Layer.effect(
       LanguageModel.LanguageModel,
       Effect.die(
         new HarnessError({
-          message: `The model ${model.modelName} was given to AIAnthropic.ManagedAgentsModel, which only runs on Claude Managed Agents. Use AIAnthropic.Model to run it on another harness.`,
+          message: `The model ${model.modelName} was given to AIAnthropic.HarnessModel, which only runs on Claude Managed Agents. Use AIAnthropic.Model to run it on another harness.`,
         }),
       ),
     ),
@@ -193,8 +193,8 @@ const clientOf = (sessions: Anthropic.SessionsClient): ManagedAgentsClient<Harne
   };
 };
 
-/** Options of {@link ManagedAgentsHarness}. */
-export interface ManagedAgentsHarnessOptions extends Anthropic.CreateSessionProps {
+/** Options of {@link Harness}. */
+export interface HarnessOptions extends Anthropic.CreateSessionProps {
   /**
    * The environment every session's container is made from: its network
    * access and its packages.
@@ -224,12 +224,12 @@ const BaseEnvironment = Anthropic.Environment("HarnessEnvironment", {});
  * Anthropic. The transcript, the queue and the turn are kept by the
  * service, so a host that restarts finds a turn where it stands.
  *
- * Claude's coding tools (`AIAnthropic.ManagedAgentsCodingTools`) run in the
+ * Claude's coding tools (`AIAnthropic.CodingTools`) run in the
  * session's container, which Anthropic makes from `environment`. Everything
  * else a process mentions runs in your program, with its bindings, when the
  * model calls it: your own tools (`AI.Tool`), the tools of an MCP server
  * (`AI.McpServer`), and the programs of `AI.CodeMode(...)`. Every model must
- * have an id at Anthropic (`AIAnthropic.ManagedAgentsModel`,
+ * have an id at Anthropic (`AIAnthropic.HarnessModel`,
  * `AIAnthropic.Model`).
  *
  * The container is Anthropic's: your tools cannot run a command in it, so
@@ -253,11 +253,11 @@ const BaseEnvironment = Anthropic.Environment("HarnessEnvironment", {});
  *
  * export const Live = EngineerLive.pipe(
  *   Layer.provide(
- *     Layer.mergeAll(AIAnthropic.ManagedAgentsCodingTools, AI.DefaultModel(Smart)).pipe(
+ *     Layer.mergeAll(AIAnthropic.CodingTools, AI.DefaultModel(Smart)).pipe(
  *       Layer.provideMerge(
  *         Layer.mergeAll(
- *           AIAnthropic.ManagedAgentsHarness(),
- *           AIAnthropic.ManagedAgentsModel(Smart, { model: "claude-opus-5-5" }),
+ *           AIAnthropic.Harness(),
+ *           AIAnthropic.HarnessModel(Smart, { model: "claude-opus-5-5" }),
  *         ),
  *       ),
  *     ),
@@ -274,18 +274,18 @@ const BaseEnvironment = Anthropic.Environment("HarnessEnvironment", {});
  *   networking: { type: "limited", allowPackageManagers: true },
  * });
  *
- * export const Harness = AIAnthropic.ManagedAgentsHarness({ environment: Locked });
+ * export const Harness = AIAnthropic.Harness({ environment: Locked });
  * ```
  *
  * @layer
  * @provides AI.Harness
  * @peer @alchemy.run/anthropic
  */
-export const ManagedAgentsHarness = ({
+export const Harness = ({
   agent = BaseAgent,
   environment = BaseEnvironment,
   ...given
-}: ManagedAgentsHarnessOptions = {}): Layer.Layer<Harness, never, Anthropic.Providers> =>
+}: HarnessOptions = {}): Layer.Layer<AiHarness, never, Anthropic.Providers> =>
   Layer.unwrap(
     Effect.gen(function* () {
       // Declared here, so the stack that deploys the host deploys them too.

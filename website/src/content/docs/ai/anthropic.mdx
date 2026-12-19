@@ -1,6 +1,6 @@
 ---
 title: Anthropic
-description: Run AI processes on Claude Managed Agents with AIAnthropic.ManagedAgentsHarness. Anthropic runs Claude's loop and each session's container, and your tools run in your own program.
+description: Run AI processes on Claude Managed Agents with AIAnthropic.Harness. Anthropic runs Claude's loop and each session's container, and your tools run in your own program.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
@@ -27,13 +27,13 @@ export const Sessions = AICloudflare.DurableObjectSessions(
     Layer.provide(
       Layer.mergeAll(
         // the harness: Claude's loop at Anthropic, with Claude's own coding tools
-        AIAnthropic.ManagedAgentsHarness(),
-        AIAnthropic.ManagedAgentsCodingTools,
+        AIAnthropic.Harness(),
+        AIAnthropic.CodingTools,
         // what the harness remembers, in the session's object
         AICloudflare.DurableObjectStorage,
         // the model: one of Claude's, named by its id
         AI.DefaultModel(Smart).pipe(
-          Layer.provideMerge(AIAnthropic.ManagedAgentsModel(Smart, { model: "claude-opus-5-5" })),
+          Layer.provideMerge(AIAnthropic.HarnessModel(Smart, { model: "claude-opus-5-5" })),
         ),
       ),
     ),
@@ -45,17 +45,17 @@ Your Worker provides `Sessions` and reaches a session by its key: `engineer.get(
 
 ## The Model
 
-Anthropic calls the model itself, so the harness only needs the model's id. `AIAnthropic.ManagedAgentsModel` gives a model class that id, with no key:
+Anthropic calls the model itself, so the harness only needs the model's id. `AIAnthropic.HarnessModel` gives a model class that id, with no key:
 
 ```typescript
-export const SmartLive = AIAnthropic.ManagedAgentsModel(Smart, { model: "claude-opus-5-5" });
+export const SmartLive = AIAnthropic.HarnessModel(Smart, { model: "claude-opus-5-5" });
 ```
 
 A model that another harness runs too, such as Pi, takes `AIAnthropic.Model`, which reads `ANTHROPIC_API_KEY` and works on both. A session keeps the model it started on. See [Models](/ai/models).
 
 ## The Harness
 
-`AIAnthropic.ManagedAgentsHarness` runs every session of a process as a Managed Agents session. Anthropic keeps the transcript and runs each turn, so a host that restarts finds a turn where it stands.
+`AIAnthropic.Harness` runs every session of a process as a Managed Agents session. Anthropic keeps the transcript and runs each turn, so a host that restarts finds a turn where it stands.
 
 A session references an agent and an environment. The harness declares one of each unless you pass your own, and every session runs its process's prose, tools and model in place of the agent's:
 
@@ -67,10 +67,10 @@ const MyEnv = Anthropic.Environment("MyEnv", {
   networking: { type: "limited", allowPackageManagers: true },
 });
 
-export const Harness = AIAnthropic.ManagedAgentsHarness({ environment: MyEnv });
+export const Harness = AIAnthropic.Harness({ environment: MyEnv });
 ```
 
-`AIAnthropic.ManagedAgentsCodingTools` maps `AI.Bash`, `AI.Read`, `AI.Edit`, `AI.Write`, `AI.Grep` and `AI.Glob` onto Claude's own tools, which Anthropic runs in the session's container. A session keeps the prose and tools it started with.
+`AIAnthropic.CodingTools` maps `AI.Bash`, `AI.Read`, `AI.Edit`, `AI.Write`, `AI.Grep` and `AI.Glob` onto Claude's own tools, which Anthropic runs in the session's container. A session keeps the prose and tools it started with.
 
 See [Agents](/anthropic/agents) for the agent, the environment and sessions themselves.
 
@@ -119,7 +119,7 @@ const MyNotes = Anthropic.MemoryStore("MyNotes", {
 });
 const MyVault = Anthropic.Vault("MyVault", {});
 
-export const Harness = AIAnthropic.ManagedAgentsHarness({
+export const Harness = AIAnthropic.Harness({
   memoryStores: [MyNotes],
   vaults: [MyVault],
 });
