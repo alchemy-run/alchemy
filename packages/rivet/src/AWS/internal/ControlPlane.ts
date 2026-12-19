@@ -19,11 +19,12 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { Cluster } from "../../Cluster.ts";
 import { adminToken } from "../../internal/AdminToken.ts";
+import { DEFAULT_ENGINE_IMAGE as ENGINE_IMAGE } from "../../internal/EngineImage.ts";
 import { Namespace } from "../../Namespace.ts";
 import { Network } from "../Network.ts";
 
 /** The engine release AWS control planes run by default. */
-export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.2-rc.12";
+export const DEFAULT_ENGINE_IMAGE = ENGINE_IMAGE;
 
 /** Where each instance mounts its disk, and where the engine stores its log. */
 export const DATA_PATH = "/var/lib/rivet";
@@ -54,7 +55,7 @@ export interface ControlPlaneProps {
   diskSize?: number;
   /**
    * Engine image.
-   * @default "rivetdev/engine:3.1.2-rc.12"
+   * @default "rivetdev/engine:3.1.2", pinned by digest
    */
   image?: string;
   /**
