@@ -6,6 +6,7 @@ import * as identitystore from "@distilled.cloud/aws/identitystore";
 import * as ssoAdmin from "@distilled.cloud/aws/sso-admin";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
@@ -23,7 +24,11 @@ const { test, beforeAll, afterAll } = Test.make(testOptions);
 // gate as the resource lifecycle tests in this suite).
 const RUN_LIVE = !!process.env.ALCHEMY_TEST_IDENTITY_CENTER;
 
-// Users are service fixtures, not the User resource from a sibling PR.
+// Identity Center is an account singleton: the resource cases share the
+// instance, so they hold one exclusive label and never run concurrently.
+const identityCenter = { exclusive: "aws:identity-center", timeout: 300_000 } as const;
+
+// Directory users are test fixtures created out of band, named per stage.
 const directoryUsers = Effect.fn(function* (userName: string) {
   const instances = yield* ssoAdmin.listInstances({});
   const identityStoreId = instances.Instances![0]!.IdentityStoreId!;
@@ -59,7 +64,9 @@ describe(
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
-          const { identityStoreId, alice, bob } = yield* directoryUsers("__proto__");
+          const { identityStoreId, alice, bob, userName } = yield* directoryUsers(
+            `membership-${stack.stage}`,
+          );
           const resources = (
             target: "first" | "second",
             member: "name" | "id" | "arn" | "bob",
@@ -67,13 +74,15 @@ describe(
           ) =>
             Effect.gen(function* () {
               const first = yield* AWS.IdentityCenter.Group("First", {
-                displayName: `membership-first-${stack.stage}`,
+                displayName: Redacted.make(`membership-first-${stack.stage}`),
               });
               const second =
                 target === "second"
                   ? yield* AWS.IdentityCenter.Group("Second", {
                       identityStoreId: replaceGroup ? identityStoreId : undefined,
-                      displayName: `membership-second-${replaceGroup ? "new-" : ""}${stack.stage}`,
+                      displayName: Redacted.make(
+                        `membership-second-${replaceGroup ? "new-" : ""}${stack.stage}`,
+                      ),
                     })
                   : undefined;
               const group = second ?? first;
@@ -89,7 +98,7 @@ describe(
                       )
                     : group.groupId,
                 ...(member === "name"
-                  ? { userName: "__proto__" }
+                  ? { userName }
                   : {
                       userId:
                         member === "bob"
@@ -100,7 +109,7 @@ describe(
                     }),
               });
               const observer = yield* AWS.IdentityCenter.Group("Observer", {
-                displayName: membership.membershipId,
+                displayName: membership.membershipId.pipe(Output.map(Redacted.make)),
               });
               return { membership, observer };
             });
@@ -146,11 +155,7 @@ describe(
             IdentityStoreId: identityStoreId,
             GroupId: recreated.observer.groupId,
           });
-          expect(
-            Redacted.isRedacted(observed.DisplayName)
-              ? Redacted.value(observed.DisplayName)
-              : observed.DisplayName,
-          ).toBe(recreated.membership.membershipId);
+          expect(reveal(observed.DisplayName)).toBe(recreated.membership.membershipId);
           const noop = yield* stack.plan(resources("second", "arn"));
           expect(noop.resources.Member?.action).toBe("noop");
           const replacementPlan = yield* stack.plan(resources("second", "arn", true));
@@ -163,11 +168,7 @@ describe(
             IdentityStoreId: identityStoreId,
             GroupId: replaced.observer.groupId,
           });
-          expect(
-            Redacted.isRedacted(replacementObserver.DisplayName)
-              ? Redacted.value(replacementObserver.DisplayName)
-              : replacementObserver.DisplayName,
-          ).toBe(replaced.membership.membershipId);
+          expect(reveal(replacementObserver.DisplayName)).toBe(replaced.membership.membershipId);
           yield* identitystore.deleteGroupMembership({
             IdentityStoreId: identityStoreId,
             MembershipId: replaced.membership.membershipId,
@@ -183,37 +184,43 @@ describe(
             ),
           ).toMatchObject({ _tag: "ResourceNotFoundException" });
         }),
+      identityCenter,
     );
 
-    test.provider.skipIf(!RUN_LIVE)("refuses duplicate membership claims in one deploy", (stack) =>
-      Effect.gen(function* () {
-        yield* stack.destroy();
-        const { identityStoreId, alice } = yield* directoryUsers(`duplicate-${stack.stage}`);
-        const group = yield* stack.deploy(
-          AWS.IdentityCenter.Group("Group", { displayName: `duplicate-membership-${stack.stage}` }),
-        );
-        const error = yield* Effect.flip(
-          stack.deploy(
-            Effect.gen(function* () {
-              yield* AWS.IdentityCenter.Group("Group", {
-                displayName: `duplicate-membership-${stack.stage}`,
-              });
-              const props = { identityStoreId, groupId: group.groupId, userId: alice.UserId };
-              yield* AWS.IdentityCenter.GroupMembership("First", props);
-              yield* AWS.IdentityCenter.GroupMembership("Second", props);
+    test.provider.skipIf(!RUN_LIVE)(
+      "refuses duplicate membership claims in one deploy",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const { identityStoreId, alice } = yield* directoryUsers(`duplicate-${stack.stage}`);
+          const group = yield* stack.deploy(
+            AWS.IdentityCenter.Group("Group", {
+              displayName: Redacted.make(`duplicate-membership-${stack.stage}`),
             }),
-          ),
-        );
-        const members = yield* identitystore.listGroupMemberships({
-          IdentityStoreId: identityStoreId,
-          GroupId: group.groupId,
-        });
-        yield* stack.destroy();
-        expect(error).toMatchObject({ _tag: "OwnedBySomeoneElse" });
-        expect(members.GroupMemberships?.map((member) => member.MemberId?.UserId)).toEqual([
-          alice.UserId,
-        ]);
-      }),
+          );
+          const error = yield* Effect.flip(
+            stack.deploy(
+              Effect.gen(function* () {
+                yield* AWS.IdentityCenter.Group("Group", {
+                  displayName: Redacted.make(`duplicate-membership-${stack.stage}`),
+                });
+                const props = { identityStoreId, groupId: group.groupId, userId: alice.UserId };
+                yield* AWS.IdentityCenter.GroupMembership("First", props);
+                yield* AWS.IdentityCenter.GroupMembership("Second", props);
+              }),
+            ),
+          );
+          const members = yield* identitystore.listGroupMemberships({
+            IdentityStoreId: identityStoreId,
+            GroupId: group.groupId,
+          });
+          yield* stack.destroy();
+          expect(error).toMatchObject({ _tag: "OwnedBySomeoneElse" });
+          expect(members.GroupMemberships?.map((member) => member.MemberId?.UserId)).toEqual([
+            alice.UserId,
+          ]);
+        }),
+      identityCenter,
     );
 
     test.provider.skipIf(!RUN_LIVE)(
@@ -225,7 +232,7 @@ describe(
             `adopt-${stack.stage}`,
           );
           const base = AWS.IdentityCenter.Group("Group", {
-            displayName: `adopt-membership-${stack.stage}`,
+            displayName: Redacted.make(`adopt-membership-${stack.stage}`),
           });
           const group = yield* stack.deploy(base);
           const foreign = yield* identitystore.createGroupMembership({
@@ -262,6 +269,7 @@ describe(
             ),
           ).toMatchObject({ _tag: "ResourceNotFoundException" });
         }),
+      identityCenter,
     );
   },
 );

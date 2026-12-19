@@ -306,6 +306,16 @@ const waitForProvisioning = (instanceArn: string, permissionSetArn: string, requ
       });
     }
 
+    // An account whose last assignment of the set was removed while the
+    // request ran (e.g. an AccountAssignment deleted in the same deploy) no
+    // longer holds the set, so there is nothing left to update there.
+    if (
+      status.Status === "FAILED" &&
+      status.FailureReason?.includes("Permission set provision not found")
+    ) {
+      return status;
+    }
+
     if (status.Status === "FAILED") {
       return yield* new PermissionSetProvisioningFailed({
         message: `permission set provisioning failed: ${status.FailureReason ?? "unknown failure"}`,

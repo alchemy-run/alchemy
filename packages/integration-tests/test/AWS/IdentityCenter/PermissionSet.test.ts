@@ -6,11 +6,14 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as identitystore from "@distilled.cloud/aws/identitystore";
 import * as ssoAdmin from "@distilled.cloud/aws/sso-admin";
 import { adopt } from "alchemy/AdoptPolicy";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -27,6 +30,10 @@ const { test } = Test.make({ providers: AWS.providers() });
 // behind ALCHEMY_TEST_IDENTITY_CENTER=1 so an entitled account runs it
 // unchanged.
 const SKIP_IDENTITY_CENTER = !process.env.ALCHEMY_TEST_IDENTITY_CENTER;
+
+// Identity Center is an account singleton: the resource cases share the
+// instance, so they hold one exclusive label and never run concurrently.
+const identityCenter = { exclusive: "aws:identity-center", timeout: 300_000 } as const;
 
 const inlineDocument = (action: string) => ({
   Version: "2012-10-17" as const,
@@ -51,24 +58,32 @@ describe(
         Effect.gen(function* () {
           yield* stack.destroy();
           const { accountId } = yield* AWSEnvironment.current;
-          const base = PermissionSet("First", {
-            name: `inline-first-${stack.stage}`,
-            description: "Preserve this description",
-            sessionDuration: "2 hours",
+          // Assigning the set to a group in this account provisions it there,
+          // so the policy's changes have an account to reach.
+          const base = Effect.gen(function* () {
+            const first = yield* PermissionSet("First", {
+              name: testName("inline-first"),
+              description: "Preserve this description",
+              sessionDuration: "2 hours",
+            });
+            const assignees = yield* AWS.IdentityCenter.Group("Assignees", {
+              displayName: Redacted.make(testName("inline-assignees")),
+            });
+            yield* AWS.IdentityCenter.AccountAssignment("Assignment", {
+              permissionSetArn: first.permissionSetArn,
+              principalId: assignees.groupId,
+              principalType: "GROUP",
+              targetId: accountId,
+            });
+            return first;
           });
           const first = yield* stack.deploy(base);
-          yield* ssoAdmin.provisionPermissionSet({
-            InstanceArn: first.instanceArn,
-            PermissionSetArn: first.permissionSetArn,
-            TargetType: "AWS_ACCOUNT",
-            TargetId: accountId,
-          });
           const resources = (move: boolean, action: string, raw: boolean, replaceSet = false) =>
             Effect.gen(function* () {
               const first = yield* base;
               const target = move
                 ? yield* PermissionSet("Second", {
-                    name: `second-${replaceSet ? "new-" : ""}${stack.stage}`,
+                    name: testName(replaceSet ? "second-new" : "second"),
                   })
                 : first;
               const policy = yield* AWS.IdentityCenter.PermissionSetInlinePolicy("Policy", {
@@ -78,8 +93,8 @@ describe(
                   : inlineDocument(action),
               });
               const observer = yield* AWS.IdentityCenter.Group("Observer", {
-                displayName: policy.permissionSetArn,
-                description: policy.policyDocument,
+                displayName: policy.permissionSetArn.pipe(Output.map(Redacted.make)),
+                description: policy.policyDocument.pipe(Output.map(Redacted.make)),
               });
               return { policy, observer };
             });
@@ -165,11 +180,7 @@ describe(
             IdentityStoreId: recreated.observer.identityStoreId,
             GroupId: recreated.observer.groupId,
           });
-          expect(
-            Redacted.isRedacted(group.Description)
-              ? Redacted.value(group.Description)
-              : group.Description,
-          ).toBe(recreated.policy.policyDocument);
+          expect(reveal(group.Description)).toBe(recreated.policy.policyDocument);
           expect(JSON.parse(recreated.policy.policyDocument).Statement.Sid).toBe(
             "ReadDevelopmentSecrets",
           );
@@ -186,11 +197,7 @@ describe(
             IdentityStoreId: replaced.observer.identityStoreId,
             GroupId: replaced.observer.groupId,
           });
-          expect(
-            Redacted.isRedacted(replacementObserver.DisplayName)
-              ? Redacted.value(replacementObserver.DisplayName)
-              : replacementObserver.DisplayName,
-          ).toBe(replaced.policy.permissionSetArn);
+          expect(reveal(replacementObserver.DisplayName)).toBe(replaced.policy.permissionSetArn);
           yield* ssoAdmin.deleteInlinePolicyFromPermissionSet({
             InstanceArn: replaced.policy.instanceArn,
             PermissionSetArn: replaced.policy.permissionSetArn,
@@ -199,7 +206,7 @@ describe(
           yield* stack.deploy(
             Effect.gen(function* () {
               yield* base;
-              yield* PermissionSet("Second", { name: `second-new-${stack.stage}` });
+              yield* PermissionSet("Second", { name: testName("second-new") });
             }),
           );
           expect(
@@ -219,6 +226,7 @@ describe(
             ),
           ).toMatchObject({ _tag: "ResourceNotFoundException" });
         }),
+      identityCenter,
     );
 
     test.provider.skipIf(SKIP_IDENTITY_CENTER)(
@@ -226,7 +234,7 @@ describe(
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
-          const base = PermissionSet("Set", { name: `inline-duplicate-${stack.stage}` });
+          const base = PermissionSet("Set", { name: testName("inline-duplicate") });
           const target = yield* stack.deploy(base);
           const firstDocument = inlineDocument("s3:GetObject");
           const secondDocument = inlineDocument("s3:DeleteObject");
@@ -261,6 +269,7 @@ describe(
           expect(document).toEqual(firstWon ? firstDocument : secondDocument);
           expect(document).not.toEqual(firstWon ? secondDocument : firstDocument);
         }),
+      identityCenter,
     );
 
     test.provider.skipIf(SKIP_IDENTITY_CENTER)(
@@ -270,10 +279,10 @@ describe(
           yield* stack.destroy();
           const base = Effect.gen(function* () {
             const first = yield* PermissionSet("First", {
-              name: `adopt-a-${stack.stage}`,
+              name: testName("adopt-a"),
             });
             const second = yield* PermissionSet("Second", {
-              name: `adopt-b-${stack.stage}`,
+              name: testName("adopt-b"),
             });
             return { first, second };
           });
@@ -333,6 +342,7 @@ describe(
           ).toBe("");
           yield* stack.destroy();
         }),
+      identityCenter,
     );
   },
 );
