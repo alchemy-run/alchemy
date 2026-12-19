@@ -22,7 +22,7 @@ export type {
   IdentityEgress,
   KeyedEgress,
 } from "./Egress.ts";
-export { HarnessLive, harness, type HarnessOptions, type ImageAttachment } from "./Harness.ts";
+export { HarnessLive, harness, type HarnessOptions, type Attachment } from "./Harness.ts";
 export {
   currentSession,
   configuredModel,
@@ -44,5 +44,11 @@ export {
   type SubagentEventsOptions,
   type Subagents,
 } from "./Subagents.ts";
-export { AuthorizationError, ModelUnavailable, RecoveryError, StorageError } from "./Errors.ts";
+export {
+  AuthorizationError,
+  ModelUnavailable,
+  RecoveryError,
+  StorageError,
+  UnsupportedAttachment,
+} from "./Errors.ts";
 export { ConfigurationError } from "./ConfigurationError.ts";

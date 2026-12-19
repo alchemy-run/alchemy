@@ -2,6 +2,7 @@ import * as AI from "@alchemy.run/ai";
 import {
   CodingTools,
   Contracts,
+  Harness,
   controls,
   open,
   HarnessLive,
@@ -13,11 +14,13 @@ import {
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { test, expect, describe } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { bytesToBase64 } from "alchemy/Util/base64";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { report } from "./fixtures/Pdf.ts";
 
 class Direct extends AI.Model<Direct>()("direct") {}
 class Agent extends (AI.Process<Agent>()("Native", {
@@ -212,6 +215,86 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
           AI.DefaultModel(Direct),
           RuntimeContext.phantom,
         ).pipe(Layer.provideMerge(Layer.mergeAll(model, sandboxes, SqliteStorage(":memory:")))),
+      ),
+    );
+  });
+  test.effect("a native model reads an attached PDF from the session workspace", () => {
+    const written = new Map<string, Uint8Array>();
+    const sandboxes = Layer.succeed(AI.Sandboxes, {
+      open: () =>
+        Effect.succeed({
+          exec: () => Effect.die("Unexpected shell command"),
+          start: () => Effect.die("Unexpected background command"),
+          files: {
+            read: () => Effect.die("Unexpected read"),
+            write: (path, data) =>
+              Effect.sync(() => {
+                written.set(path, typeof data === "string" ? new TextEncoder().encode(data) : data);
+              }),
+          },
+        }),
+      suspend: () => Effect.void,
+      remove: () => Effect.void,
+    });
+    const bodies: string[] = [];
+    const model = nativeModel(Direct, {
+      provider: "claude",
+      model: "claude-haiku-5-5",
+      workspace: "/workspace",
+      code_mode: false,
+      claude_orchestration: "direct",
+      web_search: false,
+      egress: { type: "direct", apiKey: Redacted.make("test-key") },
+      fetch: async (request) => {
+        bodies.push(await request.text());
+        return stream(claude);
+      },
+    });
+    return Effect.gen(function* () {
+      const session = (yield* Harness({ models: [Direct] })).session("pdf");
+      yield* session.prompt("Read the report.", {
+        attachments: [{ mediaType: "application/pdf", data: report, fileName: "q3 report.pdf" }],
+      });
+      expect([...written.keys()]).toEqual(["/workspace/uploads/q3_report.pdf"]);
+      expect(written.get("/workspace/uploads/q3_report.pdf")).toEqual(report);
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).toContain("Attached: /workspace/uploads/q3_report.pdf (application/pdf");
+      expect(bodies[0]).not.toContain(bytesToBase64(report));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
+          Layer.provideMerge(Layer.mergeAll(model, sandboxes, SqliteStorage(":memory:"))),
+        ),
+      ),
+    );
+  });
+  test.effect("Antigravity without a workspace sends an attached PDF inline", () => {
+    const bodies: string[] = [];
+    const model = nativeModel(Direct, {
+      provider: "antigravity",
+      model: "gemini-3.1-flash-lite",
+      egress: { type: "direct", apiKey: Redacted.make("test-key") },
+      fetch: async (request) => {
+        bodies.push(await request.text());
+        return stream(gemini);
+      },
+    });
+    return Effect.gen(function* () {
+      const session = (yield* Harness({ models: [Direct] })).session("inline");
+      yield* session.prompt("Read the report.", {
+        attachments: [{ mediaType: "application/pdf", data: report }],
+      });
+      const [request] = bodies.map(
+        (body) => JSON.parse(body) as { contents: { parts: { inlineData?: unknown }[] }[] },
+      );
+      expect(request!.contents[0]!.parts).toContainEqual({
+        inlineData: { mimeType: "application/pdf", data: bytesToBase64(report) },
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
+          Layer.provideMerge(Layer.mergeAll(model, SqliteStorage(":memory:"))),
+        ),
       ),
     );
   });

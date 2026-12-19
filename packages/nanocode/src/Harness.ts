@@ -12,7 +12,7 @@ import {
   type SessionState,
   type SessionEvent,
 } from "@alchemy.run/ai/Harness";
-import type { AnyModel } from "@alchemy.run/ai/Model";
+import type { AnyModel, ModelService } from "@alchemy.run/ai/Model";
 import { storedAs } from "@alchemy.run/ai/Process";
 import { Sandboxes } from "@alchemy.run/ai/Sandbox";
 import type { SessionLive, SessionEntry } from "@alchemy.run/ai/Session";
@@ -36,7 +36,8 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { type AgentRuntime, Contracts } from "nanocode-ts";
-import { ModelUnavailable, RecoveryError } from "./Errors.ts";
+import { Transport } from "nanocode-ts/client";
+import { ModelUnavailable, RecoveryError, UnsupportedAttachment } from "./Errors.ts";
 import { itemOf, Progress, publishedProgress } from "./internal/history.ts";
 import { messagesStream } from "./internal/model.ts";
 import { recoverCalls } from "./internal/recovery.ts";
@@ -49,12 +50,18 @@ import { failure, open as openRuntime, sqlHost, Storage } from "./Runtime.ts";
 import type { Subagents } from "./Subagents.ts";
 import { record } from "./Telemetry.ts";
 
-export interface ImageAttachment {
-  readonly mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+/**
+ * A file sent with a message, shaped like an Effect AI `Prompt.FilePart`.
+ * Images need a model with `images`, PDFs one with `pdfs`.
+ */
+export interface Attachment {
+  readonly mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "application/pdf";
   readonly data: Uint8Array;
+  /** Names the file the model sees. */
+  readonly fileName?: string;
 }
 
-type Input = SendOptions & { readonly images?: readonly ImageAttachment[] };
+type Input = SendOptions & { readonly attachments?: readonly Attachment[] };
 
 export interface ManagedSession extends EngineSession {
   readonly snapshot: Effect.Effect<Contracts.Snapshotted, HarnessError, RuntimeContext>;
@@ -117,6 +124,7 @@ interface Session {
   inbox: ReturnType<ReturnType<typeof store>["tables"]>["inbox"];
   reusable: boolean;
   receipts: boolean;
+  workspace: Workspace;
 }
 
 interface Pool {
@@ -127,6 +135,59 @@ interface Pool {
 
 const attempt = <A>(call: () => PromiseLike<A>) => Effect.tryPromise({ try: call, catch: failure });
 const refuse = (message: string) => Effect.fail(failure(new Error(message)));
+
+const images = /^image\/(png|jpeg|gif|webp)$/;
+// A SQLite-backed Durable Object row holds at most 8 MB, and the inbox row inlines base64.
+const inlineBytes = 5_000_000;
+type Workspace = Effect.Success<ReturnType<typeof toolset>>["workspace"];
+
+/**
+ * The prompt and inline images that carry `attachments` to `model`. Nanocode
+ * takes inline PDFs only from Antigravity; elsewhere a PDF is written to the
+ * session's workspace and named in the prompt, for the model's read tool.
+ */
+const attach = Effect.fnUntraced(function* (
+  text: string,
+  attachments: readonly Attachment[],
+  name: string,
+  model: ModelService,
+  workspace: Workspace,
+) {
+  const inline: string[] = [];
+  const files: Transport.Attachment[] = [];
+  const native = model.options instanceof Native ? model.options.identity : undefined;
+  const antigravity =
+    !!native && Contracts.wireProvider(native.provider, native.model) === "antigravity";
+  for (const [index, { mediaType, data, fileName }] of attachments.entries()) {
+    const unsupported = (detail: string) =>
+      new UnsupportedAttachment({ mediaType, model: name, detail });
+    const pdf = mediaType === "application/pdf";
+    if (!pdf && !images.test(mediaType))
+      return yield* unsupported("Unsupported attachment type " + mediaType);
+    if (!(pdf ? model.options.pdfs : model.options.images))
+      return yield* unsupported(`Model ${name} does not accept ${pdf ? "PDFs" : "images"}`);
+    if (!pdf || (antigravity && !workspace && data.byteLength <= inlineBytes)) {
+      inline.push("data:" + mediaType + ";base64," + bytesToBase64(data));
+      continue;
+    }
+    if (!workspace)
+      return yield* unsupported(
+        `Nanocode cannot send model ${name} a PDF without a workspace to read it from`,
+      );
+    const file =
+      (fileName ?? "")
+        .replace(/^.*\//, "")
+        .replace(/[^\w.-]+/g, "_")
+        .replace(/^[._-]+/, "") || "attachment-" + (index + 1) + ".pdf";
+    const path = workspace.root.replace(/\/$/, "") + "/uploads/" + file;
+    yield* attempt(() => workspace.host.writeBytes(path, data, false));
+    files.push({ name: file, path, type: mediaType, size: data.byteLength });
+  }
+  return {
+    prompt: Transport.prompt(text, { attachments: files }),
+    images: inline.length ? inline : undefined,
+  };
+});
 
 const transcript = Effect.fnUntraced(function* (
   agent: Pick<AgentRuntime.AgentRuntime, "page">,
@@ -564,6 +625,7 @@ function makeEngine(
           inbox,
           entry,
           receipts: !!receipts,
+          workspace,
           reusable: !waitUntil && !recover && !acting && !options.tools.length && !workspace,
         };
         if (entry.active) {
@@ -878,19 +940,22 @@ function makeEngine(
                   return accepted;
               }
             }
-            const images = existing
-              ? undefined
-              : sent.images &&
-                (yield* Effect.forEach(sent.images, ({ mediaType, data }) =>
-                  /^image\/(png|jpeg|gif|webp)$/.test(mediaType)
-                    ? Effect.succeed("data:" + mediaType + ";base64," + bytesToBase64(data))
-                    : refuse("Unsupported image type"),
-                ));
+            const turnModel = sent.model?.modelName ?? entry.model;
+            const { prompt, images } =
+              existing || !sent.attachments?.length
+                ? { prompt: text, images: undefined }
+                : yield* attach(
+                    text,
+                    sent.attachments,
+                    turnModel,
+                    yield* findModel(turnModel),
+                    session.workspace,
+                  );
             if (alarm && !driving)
               yield* alarm.schedule(name, { every: "10 seconds", payload: name });
             if (!existing) {
-              yield* attempt(() => inbox.add(id, text, sent.model?.modelName, images));
-              yield* submit(session, id, text, sent.model?.modelName, images);
+              yield* attempt(() => inbox.add(id, prompt, sent.model?.modelName, images));
+              yield* submit(session, id, prompt, sent.model?.modelName, images);
             }
             if (entry.paused) {
               entry.paused = undefined;

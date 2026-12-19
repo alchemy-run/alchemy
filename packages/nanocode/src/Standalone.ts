@@ -32,21 +32,21 @@ import * as Stream from "effect/Stream";
 import { Transport } from "nanocode-ts/client";
 import { ConfigurationError } from "./ConfigurationError.ts";
 import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "./Errors.ts";
-import type { ManagedSession, ImageAttachment } from "./Harness.ts";
+import type { ManagedSession, Attachment } from "./Harness.ts";
 import { SubagentsTypeId, type ManagesSubagents, type Subagents } from "./Subagents.ts";
 
 export interface MessageOptions {
   readonly requestId?: string;
-  readonly attachments?: readonly (Transport.Attachment | ImageAttachment)[];
+  readonly attachments?: readonly (Transport.Attachment | Attachment)[];
 }
 
 function message(text: string, options?: MessageOptions) {
   const attachments = options?.attachments ?? [];
   const files = attachments.filter((item) => "path" in item);
-  const images = attachments.filter((item) => "data" in item);
+  const media = attachments.filter((item) => "data" in item);
   return [
     Transport.prompt(text, { attachments: files }),
-    { requestId: options?.requestId, images: images.length ? images : undefined },
+    { requestId: options?.requestId, attachments: media.length ? media : undefined },
   ] as const;
 }
 

@@ -13,6 +13,15 @@ export class ModelUnavailable extends Data.TaggedError("ModelUnavailable")<{
     return this.detail ?? "Model unavailable on this runner: " + this.model;
   }
 }
+export class UnsupportedAttachment extends Data.TaggedError("UnsupportedAttachment")<{
+  readonly mediaType: string;
+  readonly model: string;
+  readonly detail: string;
+}> {
+  override get message() {
+    return this.detail;
+  }
+}
 export class StorageError extends Data.TaggedError("StorageError")<{
   readonly cause: unknown;
 }> {

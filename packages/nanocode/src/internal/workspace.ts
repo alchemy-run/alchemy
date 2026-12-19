@@ -28,7 +28,7 @@ export const workspaceHost = Effect.fn(function* (sandbox: Sandbox["Service"], r
       await checked(["rm", "-f", "--", file]).catch(() => {});
     }
   };
-  const host: Contracts.WorkspaceHost = {
+  const host = {
     async read(path) {
       const exists = await run(sandbox.exec(["test", "-e", path]));
       if (exists.exitCode === 1) return null;
@@ -69,6 +69,6 @@ export const workspaceHost = Effect.fn(function* (sandbox: Sandbox["Service"], r
         truncated: stdout.length > outputLimit || stderr.length > outputLimit,
       };
     },
-  };
+  } satisfies Contracts.WorkspaceHost;
   return { root, host };
 });

@@ -42,20 +42,23 @@ open the session with `{ as: Owner.context(userId) }`. Later calls can omit
 Use `session.state(MyThreadState)` to read or update the state shared with tools.
 Opening or deleting one session leaves other session names free to proceed.
 
-Pass image bytes to a vision model or reference a file already in the session workspace.
+Pass image or PDF bytes to a model that accepts them, or reference a file already in the session workspace.
 
 ```ts
 const answer = yield* session.prompt("Compare the screenshot with the report.", {
   requestId: "delivery-2",
   attachments: [
     { mediaType: "image/png", data: screenshotBytes },
+    { mediaType: "application/pdf", data: invoiceBytes, fileName: "invoice.pdf" },
     { name: "report", path: "/workspace/report", type: "text/plain", size: 120 },
   ],
 });
 const checkpoint = yield* session.snapshot;
 ```
 
-Both `send` and `prompt` persist image inputs with the queued message. The SDK
+Both `send` and `prompt` persist image inputs with the queued message. A PDF
+is written to `uploads/` in the session workspace and referenced in the prompt,
+except on Antigravity without a workspace, where it is sent inline. The SDK
 formats file references as prompt text. A reference does not upload data or
 grant file access. The SDK returns `{ snapshot: true }` when it writes a checkpoint and
 `{ snapshot: false }` when no checkpoint is due. If it returns

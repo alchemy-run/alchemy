@@ -191,6 +191,7 @@ export class Native implements ModelOptions {
   readonly config: Omit<Contracts.AgentConfiguration, "scope" | "session_id">;
   readonly dispatch: Dispatch;
   readonly images = true;
+  readonly pdfs = true;
   readonly contextWindow: number | undefined;
   readonly identity: { provider: Contracts.ModelProvider; model: string };
   readonly services: NativeServices["services"];
