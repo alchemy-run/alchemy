@@ -17,6 +17,24 @@ export interface SignGetObjectUrlRequest {
   expiresIn?: number;
   /** Override the `Content-Type` Cloud Storage responds with. */
   contentType?: string;
+  /**
+   * Override the `Content-Disposition` Cloud Storage responds with, e.g.
+   * `attachment; filename="report.pdf"` to download rather than display.
+   */
+  contentDisposition?: string;
+}
+
+/** A request signed by a Cloud Storage signed URL binding. */
+export interface SignedObjectRequest {
+  /** HTTP method the URL authorizes. */
+  readonly method: "GET" | "PUT";
+  /** The V4 signed URL. */
+  readonly url: string;
+  /**
+   * Headers (lower-case names) the request must be sent with, each covered
+   * by the signature. Empty when nothing but the URL is signed.
+   */
+  readonly headers: Record<string, string>;
 }
 
 /** The runtime could not resolve its own service account to sign with. */
@@ -45,17 +63,18 @@ export type SignGetObjectUrlError =
  * **Example:** Mint a signed GET URL
  * ```typescript
  * const signGetObjectUrl = yield* GCP.Storage.SignGetObjectUrl(bucket);
- * const url = yield* signGetObjectUrl({ object: "reports/2026.pdf" });
+ * const { url } = yield* signGetObjectUrl({ object: "reports/2026.pdf" });
  * // hand `url` to a browser — it downloads the object without credentials
  * // …provided with Effect.provide(GCP.Storage.SignGetObjectUrlHttp)
  * ```
  *
- * **Example:** Custom expiry and response Content-Type
+ * **Example:** Custom expiry, served as an attachment
  * ```typescript
- * const url = yield* signGetObjectUrl({
+ * const { url } = yield* signGetObjectUrl({
  *   object: "reports/2026.pdf",
  *   expiresIn: 3600,
  *   contentType: "application/pdf",
+ *   contentDisposition: 'attachment; filename="report.pdf"',
  * });
  * ```
  *
@@ -70,7 +89,7 @@ export interface SignGetObjectUrl extends Binding.Service<
   ) => Effect.Effect<
     (
       request: SignGetObjectUrlRequest,
-    ) => Effect.Effect<string, SignGetObjectUrlError, RuntimeContext>
+    ) => Effect.Effect<SignedObjectRequest, SignGetObjectUrlError, RuntimeContext>
   >
 > {}
 

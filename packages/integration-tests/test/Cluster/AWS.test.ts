@@ -10,7 +10,7 @@ import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import { conformanceTests, waitForReady } from "./conformance.ts";
+import { conformanceTests, hostedConfig, waitForReady } from "./conformance.ts";
 import Front from "./fixtures/aws/front.ts";
 import { Lives } from "./fixtures/aws/index.ts";
 import { scheduledConformanceTests } from "./scheduled-conformance.ts";
@@ -53,7 +53,7 @@ describe.skipIf(!!process.env.FAST)(
           Effect.gen(function* () {
             const front = yield* Front;
             return { url: front.functionUrl };
-          }).pipe(Effect.provide(Lives)),
+          }).pipe(Effect.provide(Lives), Effect.provide(hostedConfig)),
         );
         expect(url).toBeTruthy();
         baseUrl = String(url).replace(/\/+$/, "");
@@ -126,14 +126,18 @@ describe.skipIf(!!process.env.FAST)(
           }
           // Runners call Counter and Journal, whose gateway tokens they hold.
           expect([...secretKeys].sort()).toEqual(
-            expect.arrayContaining(["CLUSTER_Counter_TOKEN", "CLUSTER_Journal_TOKEN"]),
+            expect.arrayContaining([
+              "CLUSTER_Counter_TOKEN",
+              "CLUSTER_Journal_TOKEN",
+              "TEST_TOKEN",
+            ]),
           );
         }),
       ),
       { timeout: 120_000 },
     );
 
-    conformanceTests(test as never, { baseUrl: () => baseUrl, kind: "live" });
+    conformanceTests(test as never, { stack: sharedStack, baseUrl: () => baseUrl, kind: "live" });
     workflowConformanceTests(test as never, { baseUrl: () => baseUrl, kind: "live" });
     scheduledConformanceTests(test as never, { baseUrl: () => baseUrl, kind: "live" });
   },

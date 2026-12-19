@@ -153,8 +153,10 @@ export const makeStorageBinding = (scope: "storage:read" | "storage:write") =>
         head: (key: string) => client.pipe(Effect.flatMap((c) => c.head(key))),
         list: (options?: Parameters<StorageClient["list"]>[0]) =>
           client.pipe(Effect.flatMap((c) => c.list(options))),
-        presign: (...args: Parameters<StorageClient["presign"]>) =>
-          client.pipe(Effect.flatMap((c) => c.presign(...args))),
+        presignGet: (...args: Parameters<StorageClient["presignGet"]>) =>
+          client.pipe(Effect.flatMap((c) => c.presignGet(...args))),
+        presignPut: (...args: Parameters<StorageClient["presignPut"]>) =>
+          client.pipe(Effect.flatMap((c) => c.presignPut(...args))),
         put: (...args: Parameters<StorageClient["put"]>) =>
           client.pipe(Effect.flatMap((c) => c.put(...args))),
         delete: (key: string) => client.pipe(Effect.flatMap((c) => c.delete(key))),

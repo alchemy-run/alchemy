@@ -254,9 +254,83 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 360_000 },
 );
 
+// Each allocation takes AWS minutes to reach READY.
+test.provider.skipIf(!!process.env.FAST)(
+  "provisioned concurrency: create, move version, remove, destroy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // One environment keeps the billed capacity minimal.
+      const program = (envVersion: string, provisionedConcurrentExecutions?: number) =>
+        Effect.gen(function* () {
+          const fn = yield* AWS.Lambda.Function("WarmAliasFn", {
+            main: timeoutHandlerPath,
+            handler: "handler",
+            isExternal: true,
+            functionUrl: false,
+            env: { VERSION: envVersion },
+          });
+          const version = yield* AWS.Lambda.Version("WarmAliasVersion", { function: fn });
+          const live = yield* AWS.Lambda.Alias("WarmAlias", {
+            version,
+            aliasName: "live",
+            provisionedConcurrentExecutions,
+          });
+          return { fn, version, live };
+        });
+
+      // --- create with warm capacity ---
+      const created = yield* stack.deploy(program("1", 1));
+      const functionName = created.fn.functionName;
+      expect(created.live.provisionedConcurrentExecutions).toBe(1);
+      const ready = yield* getProvisionedConcurrencyOrUndefined(functionName, "live");
+      expect(ready?.Status).toBe("READY");
+      expect(ready?.AllocatedProvisionedConcurrentExecutions).toBe(1);
+
+      // --- moving the alias to a new version keeps its capacity ---
+      const moved = yield* stack.deploy(program("2", 1));
+      expect(moved.live.functionVersion).not.toBe(created.live.functionVersion);
+      expect(moved.live.provisionedConcurrentExecutions).toBe(1);
+      const movedConfig = yield* getProvisionedConcurrencyOrUndefined(functionName, "live");
+      expect(movedConfig?.Status).toBe("READY");
+      expect(movedConfig?.AllocatedProvisionedConcurrentExecutions).toBe(1);
+
+      // --- removing the prop removes the capacity ---
+      const removed = yield* stack.deploy(program("2"));
+      expect(removed.live.provisionedConcurrentExecutions).toBeUndefined();
+      expect(yield* getProvisionedConcurrencyOrUndefined(functionName, "live")).toBeUndefined();
+
+      // --- destroy releases capacity configured on the alias ---
+      yield* stack.deploy(program("2", 1));
+      expect((yield* getProvisionedConcurrencyOrUndefined(functionName, "live"))?.Status).toBe(
+        "READY",
+      );
+      yield* stack.destroy();
+      expect(yield* getAliasOrUndefined(functionName, "live")).toBeUndefined();
+      expect(yield* getProvisionedConcurrencyOrUndefined(functionName, "live")).toBeUndefined();
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 1_800_000 },
+);
+
 const getAliasOrUndefined = Effect.fn(function* (functionName: string, name: string) {
   return yield* Lambda.getAlias({
     FunctionName: functionName,
     Name: name,
   }).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(undefined)));
+});
+
+const getProvisionedConcurrencyOrUndefined = Effect.fn(function* (
+  functionName: string,
+  qualifier: string,
+) {
+  return yield* Lambda.getProvisionedConcurrencyConfig({
+    FunctionName: functionName,
+    Qualifier: qualifier,
+  }).pipe(
+    Effect.catchTag(
+      ["ProvisionedConcurrencyConfigNotFoundException", "ResourceNotFoundException"],
+      () => Effect.succeed(undefined),
+    ),
+  );
 });

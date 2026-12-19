@@ -107,17 +107,14 @@ export const makeBucketHttpBinding = <
 /**
  * `operation` presigned instead of sent, in the shape `makeBucketHttpBinding`
  * takes: the callable takes the operation's input without `Body`, plus
- * `expiresIn`, and returns the presigned request, signed with the host's
- * credentials.
+ * `expiresIn` (`Presign.presignOperation`), and returns the presigned
+ * request, signed with the host's credentials.
  */
 export const presign = <I, O, E, R>(
-  operation: Parameters<typeof Presign.presignRequest<I, O, E, R>>[0],
+  operation: Parameters<typeof Presign.presignOperation<I, O, E, R>>[0],
 ) =>
-  Effect.map(
-    Effect.context<Credentials.Credentials>(),
-    (context) =>
-      ({ expiresIn, ...input }: Omit<I, "Body"> & { expiresIn?: number }) =>
-        Presign.presignRequest(operation, input as unknown as Omit<I, "Body">, {
-          expiresIn,
-        }).pipe(Effect.provideContext(context)),
-  );
+  Effect.map(Effect.context<Credentials.Credentials>(), (context) => {
+    const presignOperation = Presign.presignOperation(operation);
+    return (input: Presign.PresignInput<I>) =>
+      presignOperation(input).pipe(Effect.provideContext(context));
+  });
