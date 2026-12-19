@@ -151,14 +151,29 @@ export const SecretProviderLive = () =>
   Provider.succeed(Secret, {
     stables: ["secretId", "secretName", "storeId", "accountId"],
     diff: Effect.fn(function* ({ id, olds = {} as any, news, output }) {
-      if (!isResolved(news)) return undefined;
-      const oldStoreId = output?.storeId ?? olds.store?.storeId;
-      const newStoreId = news.store.storeId;
-      const oldName = output?.secretName ?? resolveName(id, olds.name);
-      const newName = resolveName(id, news.name);
-      if (oldStoreId !== newStoreId || oldName !== newName) {
+      // `store` and `name` are identity fields that cannot change in place
+      // (`reconcile` looks up `output.secretId` and keeps the existing secret's
+      // store/name). Check them before the full-props guard so an unresolved
+      // input (e.g. `ProviderKey` deriving `name` from a replacing `AI.Gateway`,
+      // or an unresolved `value`) cannot downgrade a replacement to an update.
+      if (!("store" in news)) {
+        return output ? ({ action: "replace" } as const) : undefined;
+      }
+      if (output && (!isResolved(news.store) || !isResolved(news.name))) {
         return { action: "replace" } as const;
       }
+      const oldStoreId = output?.storeId ?? olds.store?.storeId;
+      if (isResolved(news.store) && oldStoreId !== undefined && oldStoreId !== news.store.storeId) {
+        return { action: "replace" } as const;
+      }
+      if (isResolved(news.name)) {
+        const oldName = output?.secretName ?? resolveName(id, olds.name);
+        const newName = resolveName(id, news.name);
+        if (oldName !== newName) {
+          return { action: "replace" } as const;
+        }
+      }
+      if (!isResolved(news.value)) return undefined;
       const oldValue = olds.value ? Redacted.value(olds.value) : undefined;
       const newValue = Redacted.value(news.value);
       if (oldValue !== newValue) {
@@ -446,15 +461,18 @@ export const SecretProviderLocal = () =>
         stables: ["accountId"],
         diff: Effect.fn(function* ({ id, olds, news, output }) {
           if (!output?.secretId) return { action: "update" } as const;
-          if (!isResolved(news)) return undefined;
-          // Mirror the live provider's rules: a new store or name replaces
-          // the secret; a new value updates it in place (re-seed).
-          const oldStoreId = output.storeId;
-          const oldName = output.secretName;
-          const newName = resolveName(id, news.name);
-          if (oldStoreId !== news.store.storeId || oldName !== newName) {
+          // Mirror the live provider's rules: a new or unresolved store/name
+          // replaces the secret; a new value updates it in place (re-seed).
+          if (!("store" in news) || !isResolved(news.store) || !isResolved(news.name)) {
             return { action: "replace" } as const;
           }
+          if (
+            output.storeId !== news.store.storeId ||
+            output.secretName !== resolveName(id, news.name)
+          ) {
+            return { action: "replace" } as const;
+          }
+          if (!isResolved(news.value)) return undefined;
           const oldValue = olds?.value ? Redacted.value(olds.value) : undefined;
           if (oldValue !== Redacted.value(news.value)) {
             return { action: "update" } as const;
