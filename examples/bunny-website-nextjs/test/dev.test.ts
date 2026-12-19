@@ -1,7 +1,7 @@
 /**
  * True `alchemy dev` end-to-end for the Next.js site: spawns the REAL CLI
  * (mirroring examples/aws-dev/test/dev.test.ts), which runs `next dev` as
- * the local `Website.Server` provider — no Hetzner Server, no Hetzner, no S3;
+ * the local `Website.Server` provider — no image, no container, no pull zone;
  * the only cloud touch is the state store.
  *
  * Coverage:
@@ -31,8 +31,8 @@ const STAGE = "dev-cli-test";
 // with the CLI running, then restores it.
 const pagePath = path.join(root, "app", "page.jsx");
 const pageSource = fs.readFileSync(pagePath, "utf8");
-const MARKER = "Next.js on Hetzner";
-const MARKER_V2 = "Next.js on Hetzner [dev-v2]";
+const MARKER = "Next.js on bunny.net";
+const MARKER_V2 = "Next.js on bunny.net [dev-v2]";
 
 let proc: ReturnType<typeof spawn> | undefined;
 let output = "";
@@ -131,15 +131,15 @@ test(
       delayMs: 1000,
     });
 
-    // Dev identity: the framework dev server, not Hetzner. The port is
+    // Dev identity: the framework dev server, not a pull zone. The port is
     // whatever the framework bound — only the URL captured from the CLI's
     // stdout is authoritative.
-    expect(new URL(url).hostname).toBe("localhost");
+    expect(new URL(url).hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
     expect(url).not.toContain("example.invalid");
 
     // SSR env parity: GREETING from alchemy.run.ts reaches the dev server.
     const home = await (await fetchOk(url)).text();
-    expect(home).toContain("Hello from Next.js on Hetzner!");
+    expect(home).toContain("Hello from Next.js on bunny.net!");
     expect(home).toContain(MARKER);
 
     // App Router API route serves through the dev server.

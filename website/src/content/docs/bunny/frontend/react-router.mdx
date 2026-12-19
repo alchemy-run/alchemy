@@ -60,7 +60,7 @@ Run `alchemy deploy`. `site.url` is the pull zone's address, `https://<name>.b-c
 ## Pass environment variables
 
 ```typescript
-const apiKey = yield* Config.redacted("API_KEY");
+const apiKey = yield* Config.Redacted("API_KEY");
 const site = yield* Bunny.Website.ReactRouter("Web", {
   // API_BASE becomes a script variable, API_KEY a script secret;
   // loaders read them from `process.env`

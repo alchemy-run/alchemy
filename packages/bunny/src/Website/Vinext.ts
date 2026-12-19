@@ -15,7 +15,8 @@ export interface VinextProps extends FrameworkSiteProps {}
  * (`/_next/static/*`, `public/` files) comes from a storage zone, and every
  * other path (pages, route handlers, `/_next/image`) renders in a
  * middleware `Bunny.Scripting.EdgeScript` on that pull zone, billed per
- * request.
+ * request. The edge keeps what vinext marks cacheable (a static page, an
+ * ISR page for its `revalidate` window), and a deploy purges it.
  *
  * The build runs through `@alchemy.run/frontend-frameworks/vinext/bunny`:
  * install that package in your project, alongside `vinext`, `react`,
@@ -27,10 +28,11 @@ export interface VinextProps extends FrameworkSiteProps {}
  *
  * The script runs on Deno's Node compatibility layer, which refuses
  * `node:vm`, `node:child_process` and `node:worker_threads`: a dependency
- * that calls one at request time throws. ISR and `"use cache"` keep their
- * data in the script's memory, which bunny.net discards whenever it starts
- * a new instance. During `alchemy dev` the site is `vinext dev` and no
- * bunny.net resources are created.
+ * that calls one at request time throws. There is no image optimizer:
+ * `/_next/image` redirects to the source image. ISR and `"use cache"`
+ * keep their data in the script's memory, which bunny.net discards whenever
+ * it starts a new instance. During `alchemy dev` the site is `vinext dev`
+ * and no bunny.net resources are created.
  *
  * ### Creating vinext sites
  * **Example:** App Router app
@@ -43,7 +45,7 @@ export interface VinextProps extends FrameworkSiteProps {}
  *
  * **Example:** Server environment read by a route handler
  * ```typescript
- * const apiKey = yield* Config.redacted("API_KEY");
+ * const apiKey = yield* Config.Redacted("API_KEY");
  * const site = yield* Bunny.Website.Vinext("Web", {
  *   // GREETING becomes a script variable, API_KEY a script secret
  *   env: { GREETING: "Hello from vinext!", API_KEY: apiKey },

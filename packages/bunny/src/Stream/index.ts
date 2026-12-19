@@ -16,3 +16,5 @@ export * from "./ListVideosHttp.ts";
 export * from "./UploadVideo.ts";
 export * from "./UploadVideoHttp.ts";
 export * from "./VideoLibrary.ts";
+export * from "./ReadStatistics.ts";
+export * from "./ReadStatisticsHttp.ts";

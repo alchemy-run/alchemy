@@ -8,6 +8,10 @@ import { PurgeCache } from "./PurgeCache.ts";
 /**
  * Runtime layer for {@link PurgeCache} over `POST /pullzone/{id}/purgeCache`.
  * The host's scoped API key holds `PullZone.Purge` on the bound zone.
+ *
+ * @layer
+ * @provides Bunny.CDN.PurgeCache
+ * @product CDN
  */
 export const PurgeCacheHttp = Layer.effect(
   PurgeCache,

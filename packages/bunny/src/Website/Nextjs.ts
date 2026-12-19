@@ -57,7 +57,7 @@ export interface NextjsProps extends FrameworkSiteProps, ContainerSiteProps {}
  *
  * **Example:** A private repository on another registry
  * ```typescript
- * const token = yield* Config.redacted("REGISTRY_TOKEN");
+ * const token = yield* Config.Redacted("REGISTRY_TOKEN");
  * const registry = yield* Bunny.Containers.Registry("Images", {
  *   type: "oci",
  *   hostName: "registry.example.com",
@@ -77,7 +77,7 @@ export interface NextjsProps extends FrameworkSiteProps, ContainerSiteProps {}
  * ### Server configuration
  * **Example:** Environment read by a page or a route handler
  * ```typescript
- * const apiKey = yield* Config.redacted("API_KEY");
+ * const apiKey = yield* Config.Redacted("API_KEY");
  * const site = yield* Bunny.Website.Nextjs("Web", {
  *   push: { repository: "ghcr.io/acme/web" },
  *   // variables of the container; a Redacted one stays secret in state

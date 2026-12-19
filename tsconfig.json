@@ -758,6 +758,15 @@
       "path": "./examples/bunny-edge-script-async/tsconfig.json"
     },
     {
+      "path": "./examples/bunny-edge-script-httpapi/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-edge-script-rpc/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-service-to-service/tsconfig.json"
+    },
+    {
       "path": "./examples/bunny-cdn-storage/tsconfig.json"
     },
     {
@@ -813,6 +822,12 @@
     },
     {
       "path": "./examples/bunny-website-octane/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-vinext/tsconfig.json"
+    },
+    {
+      "path": "./examples/bunny-website-nextjs/tsconfig.json"
     },
     {
       "path": "./examples/fly-website-vite/tsconfig.json"

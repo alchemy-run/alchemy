@@ -1296,6 +1296,13 @@ export default defineConfig({
                 { label: "Waku", link: "/bunny/frontend/waku" },
               ]),
             },
+            {
+              label: "APIs",
+              items: [
+                { label: "Effect HTTP", link: "/bunny/apis/effect-http-api" },
+                { label: "Effect RPC", link: "/bunny/apis/effect-rpc" },
+              ],
+            },
             providerResourcesEntry("Bunny"),
           ],
         },

@@ -67,6 +67,11 @@ export type Variable = Resource<
  * For a script this stack declares, set `env` on `Bunny.Scripting.EdgeScript`
  * instead: that script deletes every variable its `env` doesn't list,
  * including one declared here.
+ *
+ * :::caution
+ * Changing `scriptId` or `name` replaces the variable: the script stops
+ * receiving the old name once it is deleted.
+ * :::
  * @see https://bunny.net/docs/scripting/environment-variables
  *
  * ### Setting a variable

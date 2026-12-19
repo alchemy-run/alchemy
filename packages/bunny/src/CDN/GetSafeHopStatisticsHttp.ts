@@ -8,6 +8,10 @@ import { makeHttpPullZoneBinding } from "./PullZoneHttp.ts";
 /**
  * Runtime layer for {@link GetSafeHopStatistics} over `GET /pullzone/{pullZoneId}/safehop/statistics`.
  * The host's scoped API key holds `PullZone.Statistics` on the bound zone.
+ *
+ * @layer
+ * @provides Bunny.CDN.GetSafeHopStatistics
+ * @product CDN
  */
 export const GetSafeHopStatisticsHttp = Layer.effect(
   GetSafeHopStatistics,

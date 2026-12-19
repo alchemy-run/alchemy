@@ -8,6 +8,10 @@ import { makeWriteZoneClient } from "./ZoneWriteHttp.ts";
 /**
  * Runtime layer for {@link ZoneReadWrite} over the bunny.net API. The host's
  * scoped key may update this zone and read its statistics.
+ *
+ * @layer
+ * @provides Bunny.DNS.ZoneReadWrite
+ * @product Bunny DNS
  */
 export const ReadWriteZoneHttp = Layer.effect(
   ZoneReadWrite,

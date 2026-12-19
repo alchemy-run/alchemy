@@ -473,6 +473,293 @@ export type EdgeScript<Env extends Record<string, any> = Record<string, any>> = 
  * ) {}
  * ```
  *
+ * ### Database Bindings
+ * `Bunny.Database.Connect` gives the script a connection to a Bunny
+ * Database. Binding it in Construction creates a token for this script and
+ * stores it as a secret, next to the database's URL. The bundle resolves
+ * `@libsql/client` to its web build, so `SQL.LibSQL` and `Drizzle.LibSQL`
+ * are imported as they are anywhere else.
+ *
+ * **Example:** Querying with Effect SQL
+ * ```typescript
+ * // src/api.ts
+ * import * as Bunny from "@alchemy.run/bunny";
+ * import * as SQL from "@alchemy.run/sql/SQLite";
+ * import * as Effect from "effect/Effect";
+ * import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ *
+ * export const Db = Bunny.Database.Database("Db", { migrations: "./migrations" });
+ *
+ * // The script is served through a pull zone: nothing it answers is cached.
+ * const headers = { "cache-control": "no-store" };
+ *
+ * export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init: creates a token for this script and binds it as a secret
+ *     const db = yield* Db;
+ *     const conn = yield* Bunny.Database.Connect(db);
+ *     const sql = yield* SQL.LibSQL(conn);
+ *     return {
+ *       // runtime
+ *       fetch: Effect.gen(function* () {
+ *         yield* sql`INSERT INTO notes (body) VALUES (${"hello"})`;
+ *         const rows = yield* sql<{ n: number }>`SELECT count(*) AS n FROM notes`;
+ *         return yield* HttpServerResponse.json({ count: rows[0]?.n }, { headers });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Bunny.Database.ConnectHttp)),
+ * ) {}
+ * ```
+ *
+ * **Example:** Querying with Drizzle
+ * ```typescript
+ * // src/api.ts
+ * import * as Bunny from "@alchemy.run/bunny";
+ * import * as Drizzle from "@alchemy.run/drizzle/LibSQL";
+ * import { eq } from "drizzle-orm";
+ * import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+ * import * as Effect from "effect/Effect";
+ * import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ *
+ * export const Db = Bunny.Database.Database("Db", { migrations: "./migrations" });
+ *
+ * const notes = sqliteTable("notes", {
+ *   id: integer("id").primaryKey(),
+ *   body: text("body").notNull(),
+ * });
+ *
+ * export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const db = yield* Db;
+ *     const conn = yield* Bunny.Database.Connect(db);
+ *     const drizzle = yield* Drizzle.LibSQL(conn);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         yield* drizzle.insert(notes).values({ body: "hello" });
+ *         const rows = yield* drizzle.select().from(notes).where(eq(notes.body, "hello"));
+ *         return yield* HttpServerResponse.json(rows.map((row) => row.body));
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Bunny.Database.ConnectHttp)),
+ * ) {}
+ * ```
+ *
+ * ### Stream Bindings
+ * `Bunny.Stream.ReadLibrary` lists and reads the videos and collections of
+ * a Stream video library. Binding it stores the library's read-only API key
+ * as a secret of the script.
+ *
+ * **Example:** Listing a library's videos
+ * ```typescript
+ * // src/api.ts
+ * import * as Bunny from "@alchemy.run/bunny";
+ * import * as Effect from "effect/Effect";
+ * import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ * import * as Stream from "effect/Stream";
+ *
+ * export const Videos = Bunny.Stream.VideoLibrary("Videos", {});
+ *
+ * export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init: binds the library's read-only key to the script
+ *     const library = yield* Videos;
+ *     const videos = yield* Bunny.Stream.ReadLibrary(library);
+ *     return {
+ *       // runtime
+ *       fetch: Effect.gen(function* () {
+ *         const all = yield* Stream.runCollect(videos.listVideos({ orderBy: "date" }));
+ *         return yield* HttpServerResponse.json(
+ *           [...all].map((video) => ({ guid: video.guid, title: video.title })),
+ *         );
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Bunny.Stream.ReadLibraryHttp)),
+ * ) {}
+ * ```
+ *
+ * ### Edge Scripting Bindings
+ * `Bunny.Scripting.GetStatistics` and `Bunny.Scripting.ListLogs` read the
+ * statistics and logs of another script. The host gets a scoped API key
+ * that may read those of the bound script and nothing else. Bind another
+ * script, not the host itself.
+ *
+ * **Example:** Reading another script's statistics and logs
+ * ```typescript
+ * // src/dashboard.ts
+ * import * as Bunny from "@alchemy.run/bunny";
+ * import * as Effect from "effect/Effect";
+ * import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ * import * as Layer from "effect/Layer";
+ *
+ * export const Api = Bunny.Scripting.EdgeScript("Api", { main: "./src/api.ts" });
+ *
+ * export default class Dashboard extends Bunny.Scripting.EdgeScript<Dashboard>()(
+ *   "Dashboard",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init: a scoped key for the statistics and logs of `Api`
+ *     const api = yield* Api;
+ *     const getStatistics = yield* Bunny.Scripting.GetStatistics(api);
+ *     const listLogs = yield* Bunny.Scripting.ListLogs(api);
+ *     return {
+ *       // runtime
+ *       fetch: Effect.gen(function* () {
+ *         const statistics = yield* getStatistics({ hourly: true });
+ *         const page = yield* listLogs({ order: "desc", logsToReturn: 50 });
+ *         return yield* HttpServerResponse.json({
+ *           statistics,
+ *           // `log` is the runtime's JSON line; `message` is what was logged.
+ *           messages: (page.logs ?? []).map((entry) => JSON.parse(entry.log ?? "{}").message),
+ *         });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(
+ *     Effect.provide(
+ *       Layer.mergeAll(Bunny.Scripting.GetStatisticsHttp, Bunny.Scripting.ListLogsHttp),
+ *     ),
+ *   ),
+ * ) {}
+ * ```
+ *
+ * ### CDN Bindings
+ * `Bunny.CDN.PurgeUrl` and `Bunny.CDN.PurgeCache` purge a pull zone's
+ * cache, with a scoped API key that holds `PullZone.Purge` on that zone
+ * only. The bindings work on any host. Alchemy's tests run them on a
+ * Cloudflare Worker, which is the host shown here.
+ *
+ * **Example:** Uploading a file and purging its URL
+ * ```typescript
+ * // src/api.ts
+ * import * as Bunny from "@alchemy.run/bunny";
+ * import * as Cloudflare from "@alchemy.run/cloudflare";
+ * import * as Effect from "effect/Effect";
+ * import { HttpServerRequest } from "effect/http/HttpServerRequest";
+ * import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ * import * as Layer from "effect/Layer";
+ *
+ * export const Files = Bunny.Storage.StorageZone("Files", {});
+ *
+ * export const Cdn = Effect.gen(function* () {
+ *   const files = yield* Files;
+ *   return yield* Bunny.CDN.PullZone("Cdn", { storageZoneId: files.storageZoneId });
+ * });
+ *
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url, compatibility: { flags: ["nodejs_compat"] } },
+ *   Effect.gen(function* () {
+ *     // init: the zone's password, and a key that may purge this pull zone
+ *     const zone = yield* Files;
+ *     const cdn = yield* Cdn;
+ *     const files = yield* Bunny.Storage.WriteZone(zone);
+ *     const purgeUrl = yield* Bunny.CDN.PurgeUrl(cdn);
+ *     const cdnUrl = yield* cdn.url;
+ *     return {
+ *       // runtime
+ *       fetch: Effect.gen(function* () {
+ *         const request = yield* HttpServerRequest;
+ *         const path = new URL(request.url, "http://worker").pathname.slice(1);
+ *         const base = yield* cdnUrl;
+ *         const url = `${base}/${path}`;
+ *         const body = yield* request.text;
+ *         yield* files.uploadFile(path, body);
+ *         yield* purgeUrl({ url });
+ *         return yield* HttpServerResponse.json({ url }, { status: 201 });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Layer.mergeAll(Bunny.Storage.WriteZoneHttp, Bunny.CDN.PurgeUrlHttp))),
+ * ) {}
+ * ```
+ *
+ * ### DNS Bindings
+ * `Bunny.DNS.ReadZone`, `WriteZone` and `ReadWriteZone` read and change the
+ * records of one DNS zone, with a scoped API key limited to that zone. The
+ * bindings work on any host. Alchemy's tests run them on a Cloudflare
+ * Worker, which is the host shown here.
+ *
+ * **Example:** Adding and listing records
+ * ```typescript
+ * // src/api.ts
+ * import * as Bunny from "@alchemy.run/bunny";
+ * import * as Cloudflare from "@alchemy.run/cloudflare";
+ * import * as Effect from "effect/Effect";
+ * import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ *
+ * export const Zone = Bunny.DNS.Zone("Zone", { domain: "example.com" });
+ *
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url, compatibility: { flags: ["nodejs_compat"] } },
+ *   Effect.gen(function* () {
+ *     // init: a scoped key for this one zone
+ *     const zone = yield* Zone;
+ *     const dns = yield* Bunny.DNS.ReadWriteZone(zone);
+ *     return {
+ *       // runtime
+ *       fetch: Effect.gen(function* () {
+ *         const added = yield* dns.addRecord({
+ *           type: "TXT",
+ *           name: "hello",
+ *           value: "first",
+ *           ttl: 60,
+ *         });
+ *         const listed = yield* dns.listRecords({ type: "TXT", search: "hello" });
+ *         yield* dns.deleteRecord(added.recordId);
+ *         return yield* HttpServerResponse.json(listed);
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Bunny.DNS.ReadWriteZoneHttp)),
+ * ) {}
+ * ```
+ *
+ * ### Logging Bindings
+ * `Bunny.Logging.ReadLogs` reads a pull zone's access log and
+ * `Bunny.Logging.ReadOriginErrors` its origin error log, with a scoped API
+ * key limited to that zone. The bindings work on any host. Alchemy's tests
+ * run them on a Cloudflare Worker, which is the host shown here.
+ *
+ * **Example:** Reading a pull zone's latest 5xx responses and a day's origin errors
+ * ```typescript
+ * // src/monitor.ts
+ * import * as Bunny from "@alchemy.run/bunny";
+ * import * as Cloudflare from "@alchemy.run/cloudflare";
+ * import * as Effect from "effect/Effect";
+ * import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ * import * as Layer from "effect/Layer";
+ *
+ * export const Site = Bunny.CDN.PullZone("Site", { originUrl: "https://example.com" });
+ *
+ * export default class Monitor extends Cloudflare.Worker<Monitor>()(
+ *   "Monitor",
+ *   { main: import.meta.url, compatibility: { flags: ["nodejs_compat"] } },
+ *   Effect.gen(function* () {
+ *     // init: a scoped key for the logs of this one pull zone
+ *     const site = yield* Site;
+ *     const logs = yield* Bunny.Logging.ReadLogs(site);
+ *     const readOriginErrors = yield* Bunny.Logging.ReadOriginErrors(site);
+ *     return {
+ *       // runtime
+ *       fetch: Effect.gen(function* () {
+ *         const page = yield* logs.listLogs({ status: "5xx", limit: 50 });
+ *         const day = yield* readOriginErrors({ dateTime: "12-19-2026" });
+ *         return yield* HttpServerResponse.json({
+ *           failed: (page.data ?? []).map((entry) => entry.path),
+ *           originErrors: (day.logs ?? []).map((entry) => entry.labels),
+ *         });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(
+ *     Effect.provide(Layer.mergeAll(Bunny.Logging.ReadLogsHttp, Bunny.Logging.ReadOriginErrorsHttp)),
+ *   ),
+ * ) {}
+ * ```
+ *
  * ### Configuration
  * A plain `env` value is stored as an edge script variable, readable in the
  * dashboard. A `Redacted` value is stored as an edge script secret, which

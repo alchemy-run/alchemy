@@ -417,7 +417,9 @@ export interface ApplicationPropsBase<Env extends Record<string, any> = Record<s
   rollingUpdateFailurePolicy?: "rollback" | "complete";
   /**
    * Whether the application runs. `false` keeps the configuration, its
-   * endpoints and volumes, and stops every instance.
+   * endpoints and volumes, and stops every instance. bunny.net deploys every
+   * application it creates, so a new one is undeployed right away and may
+   * still run one instance for up to 30 seconds.
    * @default true
    */
   deploy?: boolean;
@@ -609,6 +611,10 @@ export type ApplicationRuntimeContext = HostRuntimeContext;
  * you pass as `Redacted`. They are kept secret in Alchemy's state and plan
  * only.
  * :::
+ * :::caution
+ * Changing `name` replaces the application. The new one has a new id and
+ * new endpoint hostnames, and the old one stops serving when it is deleted.
+ * :::
  * @see https://docs.bunny.net/docs/magic-containers-overview
  *
  * ### Running a registry image
@@ -748,6 +754,98 @@ export type ApplicationRuntimeContext = HostRuntimeContext;
  *     };
  *   }),
  * ) {}
+ * ```
+ *
+ * ### Storage Bindings
+ * An Effect program reads and writes an Edge Storage zone through a
+ * binding. Binding the zone in the outer Effect stores the zone's name,
+ * region and password in the container's environment, and returns a client
+ * whose calls run in `fetch`. bunny.net stores a container's variables as
+ * plain text, so the password is not secret at bunny.net. Provide the
+ * binding's `*Http` layer on the outer Effect.
+ *
+ * **Example:** Uploading and downloading files
+ * ```typescript
+ * // src/Api.ts
+ * import * as Bunny from "@alchemy.run/bunny";
+ * import * as Effect from "effect/Effect";
+ * import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ * import * as Stream from "effect/Stream";
+ *
+ * export const Files = Bunny.Storage.StorageZone("Files", {});
+ *
+ * export default class Api extends Bunny.Containers.Application<Api>()(
+ *   "Api",
+ *   { main: import.meta.url, push: { repository: "ghcr.io/acme/api" } },
+ *   Effect.gen(function* () {
+ *     // init: binds the zone's password into the container
+ *     const zone = yield* Files;
+ *     const files = yield* Bunny.Storage.ReadWriteZone(zone);
+ *     return {
+ *       // runtime
+ *       fetch: Effect.gen(function* () {
+ *         yield* files.uploadFile("notes/hello.txt", "hello");
+ *         const file = yield* files.downloadFile("notes/hello.txt");
+ *         const text = yield* Stream.mkString(Stream.decodeText(file.body));
+ *         return HttpServerResponse.text(text);
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Bunny.Storage.ReadWriteZoneHttp)),
+ * ) {}
+ * ```
+ *
+ * ### Magic Containers Bindings
+ * `Bunny.Containers.ReadLogs`, `GetStatistics`, `GetOverview`, `Restart`
+ * and `Exec` act on another application. The host gets a scoped API key
+ * limited to the bound application: the same call on any other application
+ * is refused.
+ *
+ * **Example:** Reading another application's logs and usage
+ * ```typescript
+ * // src/Dashboard.ts
+ * import * as Bunny from "@alchemy.run/bunny";
+ * import * as Effect from "effect/Effect";
+ * import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ * import * as Layer from "effect/Layer";
+ *
+ * export const Api = Bunny.Containers.Application("Api", {
+ *   image: "traefik/whoami:v1.10",
+ *   endpoints: { web: { port: 80 } },
+ * });
+ *
+ * export default class Dashboard extends Bunny.Containers.Application<Dashboard>()(
+ *   "Dashboard",
+ *   { main: import.meta.url, push: { repository: "ghcr.io/acme/dashboard" } },
+ *   Effect.gen(function* () {
+ *     // init: a scoped key for the logs and statistics of `Api`
+ *     const api = yield* Api;
+ *     const logs = yield* Bunny.Containers.ReadLogs(api);
+ *     const statistics = yield* Bunny.Containers.GetStatistics(api);
+ *     return {
+ *       // runtime
+ *       fetch: Effect.gen(function* () {
+ *         const page = yield* logs.search({ limit: 50 });
+ *         const usage = yield* statistics.usage();
+ *         return yield* HttpServerResponse.json({
+ *           messages: (page.items ?? []).map((record) => record.message),
+ *           usage,
+ *         });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(
+ *     Effect.provide(
+ *       Layer.mergeAll(Bunny.Containers.ReadLogsHttp, Bunny.Containers.GetStatisticsHttp),
+ *     ),
+ *   ),
+ * ) {}
+ * ```
+ *
+ * **Example:** Restarting another application
+ * ```typescript
+ * // init
+ * const pods = yield* Bunny.Containers.Restart(api);
+ * // runtime
+ * yield* pods.restart();
  * ```
  *
  * ### Configuration
@@ -1320,17 +1418,19 @@ export const ApplicationProvider = () =>
 
       /**
        * The application's status once it settles. A rolling update of one
-       * instance takes about 90 seconds, so the wait allows three minutes.
+       * instance takes about 90 seconds, so the wait for `active` allows
+       * three minutes. An undeploy settles in 1 to 3 seconds, 30 at most
+       * when a rollout is under way, so the wait for `inactive` allows one.
        */
       const awaitStatus = Effect.fn(function* (appId: string, wanted: "active" | "inactive") {
         const app = yield* get({ appId }).pipe(
           Effect.repeat({
-            schedule: Schedule.spaced("5 seconds"),
+            schedule: Schedule.spaced(wanted === "active" ? "5 seconds" : "2 seconds"),
             until: (current) => {
               const status = statusOf(current.status);
               return status === wanted || status === "suspended";
             },
-            times: 36,
+            times: wanted === "active" ? 36 : 30,
           }),
         );
         const status = statusOf(app.status);
@@ -1342,6 +1442,9 @@ export const ApplicationProvider = () =>
 
       return {
         stables: ["applicationId", "name", "slug"],
+
+        // A registry can't be deleted while an application pulls through it.
+        nuke: { dependsOn: ["Bunny.Containers.Registry"] },
 
         list: () =>
           list.items({}).pipe(
@@ -1530,7 +1633,13 @@ export const ApplicationProvider = () =>
 
           // Deploy or undeploy to the wanted state; both are idempotent, and
           // answer 409 while an earlier rollout is still being scheduled.
-          const status = statusOf(patched.status);
+          // A new application reads `inactive` until its rollout is scheduled,
+          // a second or so after the create answers, and then deploys: its
+          // first status says nothing, so it counts as deploying. An undeploy
+          // sent that early can lose the race for one instance, which starts
+          // seconds after the application reads `inactive`; bunny.net removes
+          // it by itself within 30 seconds.
+          const status = created ? "progressing" : statusOf(patched.status);
           if (wanted === "active" && status === "inactive") {
             yield* deploy({ appId }).pipe(
               Effect.retry({

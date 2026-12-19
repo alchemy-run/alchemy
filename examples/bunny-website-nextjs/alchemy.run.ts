@@ -20,7 +20,9 @@ export default Alchemy.Stack(
       .update(`bunny-website-nextjs:${stage}`)
       .digest("hex")
       .slice(0, 24);
-    const images = yield* Bunny.Containers.Registry("Images", {
+    // Not yielded here: the site declares it with its container, so
+    // `alchemy dev` creates nothing on bunny.net.
+    const images = Bunny.Containers.Registry("Images", {
       type: "oci",
       hostName: "ttl.sh",
       userName: "alchemy",

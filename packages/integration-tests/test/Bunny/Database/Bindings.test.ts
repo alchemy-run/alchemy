@@ -175,7 +175,8 @@ describe(
       test(
         "reads the bound database's usage",
         Effect.gen(function* () {
-          const body = yield* call("/usage", yield* lastDay);
+          const range = yield* lastDay;
+          const body = yield* call("/usage", range);
           expectOk(body);
           expect(Object.keys(body.result).sort()).toEqual([
             "AvgLatencyMs",
@@ -202,7 +203,8 @@ describe(
       test(
         "reads the bound database's hourly charts",
         Effect.gen(function* () {
-          const body = yield* call("/statistics", yield* lastDay);
+          const range = yield* lastDay;
+          const body = yield* call("/statistics", range);
           expectOk(body);
           expect(body.result.charts).toEqual([
             "DelegatedWriteRequests",

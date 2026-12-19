@@ -424,6 +424,13 @@ export type PullZone = Resource<
  * restores it. Alchemy recognises a zone as its own by the generated name; a
  * zone found under a `name` you chose, with no prior state, is treated as
  * someone else's until you deploy with `--adopt`.
+ *
+ * :::caution
+ * Changing `name` replaces the pull zone. The new zone has a new id and a
+ * new `<name>.b-cdn.net` hostname and starts with an empty cache, the old
+ * hostname stops serving, and every hostname, edge rule and Shield zone
+ * declared on the zone is replaced with it.
+ * :::
  * @see https://docs.bunny.net/docs/cdn
  *
  * ### Creating a pull zone
@@ -851,6 +858,11 @@ export const PullZoneProvider = () =>
 
       return {
         stables: ["pullZoneId", "name", "hostname", "url"],
+
+        // A pull zone goes before the storage zone or middleware script it
+        // serves from, so neither is deleted out from under a live zone.
+        // (bunny.net also deletes a storage zone's pull zones with it.)
+        nuke: { dependsOn: ["Bunny.Storage.StorageZone", "Bunny.Scripting.EdgeScript"] },
 
         list: () =>
           list.items({ page: 1, perPage: 1000 }).pipe(

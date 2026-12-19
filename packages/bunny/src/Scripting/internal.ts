@@ -1,13 +1,14 @@
 import type * as scripting from "@distilled.cloud/bunny/scripting";
+import { reveal } from "alchemy/Util/Redaction";
 import { sha256 } from "alchemy/Util/sha256";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 
 /**
  * SHA-256 of a secret's value. bunny.net never returns a secret once it is
  * set, so this hash, kept in the resource's attributes, is how a changed
  * value is told from an unchanged one.
  */
-export const valueHash = (value: Redacted.Redacted<string>) => sha256(Redacted.value(value));
+export const valueHash = (value: Redacted.Redacted<string>) => sha256(reveal(value));
 
 /** The variable named `name` among a script's variables. */
 export const variableNamed = (

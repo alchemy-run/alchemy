@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { builtinModules, createRequire } from "node:module";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -12,6 +13,21 @@ import { pinNodeServeModule, type NodeServeEntryOptions } from "./NodeServe.ts";
  * a script is; no socket is opened.
  */
 export const BUNNY_SERVE_ENTRY_FILE_NAME = "serve-bunny.mjs";
+
+/**
+ * Path at which the middleware answers the release it was built as, and
+ * nothing else. bunny.net keeps the previous release of a script answering
+ * for seconds after a new one is published and marks no response with a
+ * release, so this is how a deploy learns that the edge runs the new build.
+ *
+ * `@alchemy.run/bunny`'s `Website/FrameworkSite.ts` keeps the same path and
+ * pattern (`RELEASE_PATH`, `RELEASE_PATTERN`); this package can't depend on
+ * that one: change both together.
+ */
+export const BUNNY_RELEASE_PATH = "/.alchemy-release";
+
+/** Stands for the release in the entry until the bundle's hash is known. */
+const RELEASE_PLACEHOLDER = "alchemy-release:0000000000000000";
 
 /**
  * The top level of a build's client directory: what the pull zone's storage
@@ -31,7 +47,8 @@ export interface BunnyAssetManifest {
  * is the hook object `Bunny.Scripting.EdgeScript` registers:
  *
  * - `onOriginRequest` answers every request that is not for a stored file
- *   with the framework handler, so storage is never asked for a page;
+ *   with the framework handler, so storage is never asked for a page, and
+ *   answers {@link BUNNY_RELEASE_PATH} with the build's release;
  * - `onOriginResponse` renders a path storage has no file for (a dynamic
  *   route beside prerendered ones), and sets the cache policy of stored
  *   files: content-hashed ones are immutable, the rest are revalidated by
@@ -55,6 +72,7 @@ const handle = ${handler === undefined ? "undefined" : handler.kind === "node" ?
 const DIRECTORIES = ${JSON.stringify(manifest.directories)};
 const FILES = ${JSON.stringify(manifest.files)};
 const IMMUTABLE = ${JSON.stringify(immutable === "" ? "" : `/${immutable}/`)};
+const RELEASE = ${JSON.stringify(RELEASE_PLACEHOLDER)};
 const pathOf = (request) => {
   const { pathname } = new URL(request.url);
   try { return decodeURIComponent(pathname); } catch { return pathname; }
@@ -84,6 +102,7 @@ const render = async (request) => {
 };
 export default {
   async onOriginRequest({ request }) {
+    if (pathOf(request) === ${JSON.stringify(BUNNY_RELEASE_PATH)}) return new Response(RELEASE, { headers: { "cache-control": "no-store" } });
     if (handle === undefined || (isRead(request) && isAsset(pathOf(request)))) return request;
     return render(request);
   },
@@ -262,7 +281,10 @@ export const finishBunnyOutput = (output: BuildOutput) =>
         }),
       ),
     );
-    const source = bundle.outputFiles[0]!.text;
+    // The release is the hash of everything else in the bundle.
+    const bundled = bundle.outputFiles[0]!.text;
+    const release = createHash("sha256").update(bundled).digest("hex").slice(0, 16);
+    const source = bundled.replace(RELEASE_PLACEHOLDER, `alchemy-release:${release}`);
     yield* fs.writeFileString(path.join(output.distDirectory, name), source);
     const module = yield* toOutputFile(name, source);
     const result = pinNodeServeModule(
@@ -337,8 +359,11 @@ export const makeBunnyTarget = <T extends DeployTarget>(
  * in a container. The pull zone itself routes each request: its origin is
  * the storage zone, and an edge rule sends every path that is not a stored
  * file to the container, so this module renders nothing and imports
- * nothing. It only sets what the edge and browsers keep:
+ * nothing:
  *
+ * - the container is told the site's host in `X-Forwarded-Host`: bunny.net
+ *   connects to it with `Host: <site>:<node port>`, which a framework would
+ *   otherwise build its absolute URLs from;
  * - a stored file (the origin request's URL names the storage host) gets
  *   the same policy as in {@link makeBunnyServeEntrySource}: immutable
  *   under the content-hashed directory, revalidated elsewhere;
@@ -351,10 +376,19 @@ export const makeBunnyOriginPolicySource = (
 ): string => {
   const immutable = (options.immutableDirectory ?? "").replace(/^\/+|\/+$/g, "");
   return `const IMMUTABLE = ${JSON.stringify(immutable === "" ? "" : `/${immutable}/`)};
+const isStored = (request) => new URL(request.url).hostname.endsWith("storage.bunnycdn.com");
 export default {
+  async onOriginRequest({ request }) {
+    const host = request.headers.get("cdn-host");
+    if (host && !isStored(request)) {
+      request.headers.set("x-forwarded-host", host);
+      request.headers.set("x-forwarded-proto", "https");
+    }
+    return request;
+  },
   async onOriginResponse({ request, response }) {
     const url = new URL(request.url);
-    if (url.hostname.endsWith("storage.bunnycdn.com")) {
+    if (isStored(request)) {
       if (response.ok) response.headers.set("cache-control", IMMUTABLE !== "" && url.pathname.startsWith(IMMUTABLE) ? "public, max-age=31536000, immutable" : "public, max-age=0, s-maxage=31536000, must-revalidate");
     } else if (!response.headers.has("cache-control")) {
       response.headers.set("cache-control", "private, no-cache, no-store, max-age=0, must-revalidate");

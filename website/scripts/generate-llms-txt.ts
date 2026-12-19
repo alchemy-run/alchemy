@@ -541,6 +541,10 @@ const SECTIONS: Section[] = [
     pages: { directory: "bunny/frontend" },
   },
   {
+    heading: "Bunny — APIs",
+    pages: { directory: "bunny/apis" },
+  },
+  {
     heading: "Hetzner — start here",
     intro:
       "The Hetzner hub: overview, What is Hetzner? (projects, locations, Servers, Services, Volumes, networks, firewalls, load balancers, DNS and how Alchemy models each), and setup (project, API token, profile).",

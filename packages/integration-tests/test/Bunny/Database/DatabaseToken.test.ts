@@ -87,6 +87,9 @@ test.provider(
       const short = yield* stack.deploy(
         app({ authorization: "read-only", expiration: "30 minutes" }),
       );
+      // A token is a signed JWT whose claims are in whole seconds: two mints
+      // in the same second are the same string.
+      yield* Effect.sleep("1100 millis");
       const renewed = yield* stack.deploy(
         app({ authorization: "read-only", expiration: "30 minutes" }),
       );

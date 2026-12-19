@@ -126,6 +126,13 @@ export type Database = Resource<
  * bunny.net has no tags or labels. Alchemy recognises a database as its own
  * by the generated name; a database found under a `name` you chose, with no
  * prior state, is treated as someone else's until you deploy with `--adopt`.
+ *
+ * :::caution
+ * Changing `name` or `storageRegion` replaces the database, and its data is
+ * deleted with it. With a `name` you chose, the old database is deleted
+ * before the new one is created. Migrations run again on the new, empty
+ * database.
+ * :::
  * @see https://docs.bunny.net/database
  *
  * ### Creating a database
@@ -229,6 +236,61 @@ export type Database = Resource<
  * ) {}
  * ```
  *
+ * **Example:** Query from an Edge Script
+ * ```typescript
+ * // src/api.ts
+ * import * as Bunny from "@alchemy.run/bunny";
+ * import * as SQL from "@alchemy.run/sql/SQLite";
+ * import * as Effect from "effect/Effect";
+ * import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ *
+ * export const Db = Bunny.Database.Database("Db", { migrations: "./migrations" });
+ *
+ * // The script is served through a pull zone: nothing it answers is cached.
+ * const headers = { "cache-control": "no-store" };
+ *
+ * export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     const db = yield* Db;
+ *     const conn = yield* Bunny.Database.Connect(db);
+ *     const sql = yield* SQL.LibSQL(conn);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         const rows = yield* sql<{ n: number }>`SELECT count(*) AS n FROM notes`;
+ *         return yield* HttpServerResponse.json({ count: rows[0]?.n }, { headers });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Bunny.Database.ConnectHttp)),
+ * ) {}
+ * ```
+ *
+ * ### Tokens for other programs
+ * A container, a CI job or anything else that is not a bound host gets a
+ * `Bunny.Database.DatabaseToken`. Send it as `Authorization: Bearer <token>`
+ * to the database's `httpUrl`, or pass it to a libSQL client with `url`.
+ *
+ * **Example:** A read-only token that expires after thirty days
+ * ```typescript
+ * const db = yield* Bunny.Database.Database("Db", {});
+ *
+ * const token = yield* Bunny.Database.DatabaseToken("ReadOnly", {
+ *   database: db.databaseId,
+ *   authorization: "read-only",
+ *   expiration: "30 days",
+ * });
+ *
+ * return { url: db.url, token: token.token };
+ * ```
+ *
+ * ### Generated names <!-- api-prose -->
+ * bunny.net has no tags and caps a name at 16 characters, so a database
+ * without a `name` is called `a1-` followed by 13 characters of its instance
+ * id (`a1-k3v7q2mzx4n5b`). That prefix is how `alchemy unsafe nuke` tells the
+ * databases Alchemy named from yours: a database with a `name` you chose is
+ * never listed by it, and is deleted only with its stack.
+ *
  * ### Looking up an existing database
  * `Database.lookup` references a database Alchemy doesn't manage. It is read
  * during plan and deploy, never created, updated or deleted.
@@ -247,19 +309,34 @@ const DEFAULT_PRIMARY_REGIONS = ["DE"];
 const DEFAULT_STORAGE_REGION = "eu-west-1";
 const NAME_MAX_LENGTH = 16;
 
-// bunny.net caps names at 16 characters, so `createPhysicalName` keeps only
-// its hash and instance suffix: 16 base32 characters.
+/**
+ * The mark of a generated name. bunny.net has no tags, and 16 characters
+ * leave no room for the stack and stage, so the name itself has to say
+ * "Alchemy made this". `1` is not a base32 character (`a-z2-7`), so the mark
+ * can't come out of an instance id, and nobody names a database `a1-…` plus
+ * 13 random characters by accident.
+ */
+const GENERATED_PREFIX = "a1-";
+
+// `a1-` + 13 base32 characters of the instance id (65 bits) is exactly the 16
+// characters bunny.net allows, so `createPhysicalName` never truncates it.
 const databaseName = (id: string, name: string | undefined) =>
   name
     ? Effect.succeed(name)
-    : createPhysicalName({ id, lowercase: true, maxLength: NAME_MAX_LENGTH });
+    : createPhysicalName({
+        id,
+        prefix: GENERATED_PREFIX,
+        suffixLength: NAME_MAX_LENGTH - GENERATED_PREFIX.length,
+        lowercase: true,
+        maxLength: NAME_MAX_LENGTH,
+      });
 
 /**
- * The shape of a generated name. bunny.net has no tags, and 16 characters
- * leave no room for the stack and stage, so this is the only mark `list` can
- * go by.
+ * The shape of a generated name: the only mark `list` (and so
+ * `alchemy unsafe nuke`) goes by. A database under a name the user chose
+ * never matches, whatever its length.
  */
-const looksGenerated = (name: string) => /^[a-z2-7]{16}$/.test(name);
+const looksGenerated = (name: string) => /^a1-[a-z2-7]{13}$/.test(name);
 
 const regionCodes = (regions: ReadonlyArray<string> | undefined) =>
   (regions ?? []).map((region) => region.toUpperCase()).sort();

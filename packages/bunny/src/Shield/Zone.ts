@@ -381,6 +381,12 @@ export type Zone = Resource<
  * away when the pull zone is deleted. A pull zone that already has a Shield
  * zone, e.g. one enabled in the dashboard or kept from an earlier deploy,
  * is taken over as it is.
+ *
+ * :::caution
+ * Changing `pullZoneId` replaces the Shield zone: protection is set up on
+ * the new pull zone and switched off on the old one, and every access list,
+ * rate limit and WAF rule declared on the zone is replaced with it.
+ * :::
  * @see https://bunny.net/docs/shield
  *
  * ### Protecting a pull zone

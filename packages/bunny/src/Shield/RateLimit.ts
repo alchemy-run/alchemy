@@ -107,6 +107,11 @@ export type RateLimit = Resource<
  * A rate limit belongs to its Shield zone. The Basic plan allows two per
  * zone, a `timeframe` of at most 10 seconds and a `blockTime` of at most a
  * minute; more than that fails the deploy with bunny.net's plan error.
+ *
+ * :::caution
+ * Changing `shieldZoneId` replaces the rate limit: it is created on the new
+ * Shield zone and deleted from the old one.
+ * :::
  * @see https://bunny.net/docs/shield/rate-limiting
  *
  * ### Creating a rate limit

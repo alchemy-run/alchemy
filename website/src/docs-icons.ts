@@ -49,8 +49,7 @@ export const TAB_ICONS: Record<string, string | undefined> = {
   GCP: b("gcp"),
   Azure: b("azure"),
   Hetzner: b("hetzner"),
-  // No vendored bunny.net brand mark yet: a stand-in until one is added.
-  Bunny: l("rabbit"),
+  Bunny: b("bunny"),
   Fly: b("fly"),
   Railway: b("railway"),
   PlanetScale: b("planetscale"),
@@ -191,7 +190,7 @@ const GROUP_ICONS: Record<string, string | undefined> = {
   GCP: b("gcp"),
   Azure: b("azure"),
   Hetzner: b("hetzner"),
-  Bunny: l("rabbit"),
+  Bunny: b("bunny"),
   Fly: b("fly"),
   Railway: b("railway"),
   GitHub: b("github"),

@@ -2,6 +2,7 @@
 // runtime as the host. This file is both the declaration the stack deploys
 // and the program that runs at the edge.
 import * as Bunny from "@alchemy.run/bunny";
+import * as core from "@distilled.cloud/bunny/core";
 import * as storage from "@distilled.cloud/bunny/storage";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Cause from "effect/Cause";
@@ -14,6 +15,9 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 
 export const Zone = Bunny.Storage.StorageZone("BindingsZone", {});
+
+/** A second zone, which the host's scoped key must not reach. */
+export const OtherZone = Bunny.Storage.StorageZone("BindingsOtherZone", {});
 
 /** The env var `ReadZone` binds the zone's read-only password under. */
 const READ_PASSWORD_ENV = "ALCHEMY_BUNNY_STORAGE_BindingsZone_READ_PASSWORD";
@@ -31,6 +35,14 @@ export default class StorageBindingsScript extends Bunny.Scripting.EdgeScript<St
     const reader = yield* Bunny.Storage.ReadZone(zone);
     const writer = yield* Bunny.Storage.WriteZone(zone);
     const files = yield* Bunny.Storage.ReadWriteZone(zone);
+    const statistics = yield* Bunny.Storage.ReadStatistics(zone);
+
+    // Account-API reads with the host's scoped key and no injected zone.
+    const other = yield* OtherZone;
+    const rawStatistics = yield* Bunny.BunnyBindings.withCredentials(core.getStorageZoneStatistics);
+    const rawGetZone = yield* Bunny.BunnyBindings.withCredentials(core.getStorageZone);
+    const zoneId = yield* zone.storageZoneId;
+    const otherId = yield* other.storageZoneId;
     const zoneName = yield* zone.name;
     const zoneRegion = yield* zone.region;
 
@@ -102,6 +114,25 @@ export default class StorageBindingsScript extends Bunny.Scripting.EdgeScript<St
             return yield* respond(files.uploadFile(path, body, { checksum }));
           case "/readwrite/delete":
             return yield* respond(files.deleteFile(path));
+          case "/statistics":
+            return yield* respond(statistics.getStatistics());
+          case "/statistics/egress":
+            return yield* respond(
+              statistics.getEgressStatistics({
+                dateFrom: url.searchParams.get("from") ?? undefined,
+                dateTo: url.searchParams.get("to") ?? undefined,
+                hourly: url.searchParams.get("hourly") === "true",
+              }),
+            );
+          case "/other/statistics":
+            return yield* respond(Effect.flatMap(otherId, (id) => rawStatistics({ id })));
+          case "/zone/read":
+            // The bound zone's settings and passwords: outside the key's permission.
+            return yield* respond(
+              Effect.flatMap(zoneId, (id) =>
+                Effect.map(rawGetZone({ id }), (found) => ({ name: found.Name })),
+              ),
+            );
           default:
             return yield* json({ ok: true, result: "ready" });
         }
@@ -113,6 +144,7 @@ export default class StorageBindingsScript extends Bunny.Scripting.EdgeScript<St
         Bunny.Storage.ReadZoneHttp,
         Bunny.Storage.WriteZoneHttp,
         Bunny.Storage.ReadWriteZoneHttp,
+        Bunny.Storage.ReadStatisticsHttp,
       ),
     ),
   ),

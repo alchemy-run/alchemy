@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { bytesToBase64 } from "alchemy/Util/base64";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -98,6 +99,12 @@ export type Hostname = Resource<
  *
  * A hostname belongs to its pull zone: it is identified by the pull zone id
  * and the hostname, and is removed with the zone.
+ *
+ * :::caution
+ * Changing `pullZoneId` or `hostname` replaces the hostname. The old
+ * hostname stops serving when it is removed from its pull zone, and the new
+ * one needs its own DNS record and certificate.
+ * :::
  * @see https://docs.bunny.net/docs/cdn-custom-hostname
  *
  * ### Adding a hostname
@@ -131,7 +138,7 @@ export type Hostname = Resource<
  * **Example:** Certificate and key from configuration
  * ```typescript
  * const certificate = yield* Config.string("CDN_CERTIFICATE");
- * const privateKey = yield* Config.redacted("CDN_PRIVATE_KEY");
+ * const privateKey = yield* Config.Redacted("CDN_PRIVATE_KEY");
  * const cdn = yield* Bunny.CDN.PullZone("Site", {
  *   originUrl: "https://example.com",
  * });
@@ -270,7 +277,7 @@ export const HostnameProvider = () =>
               // bunny.net keeps answering a removed certificate's text, so its
               // presence is checked too.
               if (!hasCertificate || host.Certificate !== encoded) {
-                const keyPem = Redacted.value(certificate.privateKey);
+                const keyPem = reveal(certificate.privateKey);
                 yield* addCertificate({
                   id,
                   Hostname: hostname,

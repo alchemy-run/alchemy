@@ -118,6 +118,12 @@ export type Origin = Resource<
  * balancer holds up to 50 origins across its groups.
  *
  * An origin belongs to its group and is deleted with it.
+ *
+ * :::caution
+ * Changing `loadBalancerId`, `originGroupId` or `name` replaces the origin.
+ * With a `name` you chose, the old origin is deleted before the new one is
+ * created, and its group sends it no traffic in between.
+ * :::
  * @see https://bunny.net/docs/cdn/load-balancer/origins
  *
  * ### Creating an origin

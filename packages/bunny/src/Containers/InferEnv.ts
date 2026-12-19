@@ -9,7 +9,7 @@ import type { InferEnv as InferScriptEnv } from "../Scripting/InferEnv.ts";
  * ```typescript
  * export const Api = Bunny.Containers.Application("Api", {
  *   main: "./src/server.ts",
- *   env: { GREETING: "hello", API_KEY: Config.redacted("API_KEY") },
+ *   env: { GREETING: "hello", API_KEY: Config.Redacted("API_KEY") },
  *   push: { repository: "ghcr.io/acme/api" },
  * });
  * export type ApiEnv = Bunny.Containers.InferEnv<typeof Api>;

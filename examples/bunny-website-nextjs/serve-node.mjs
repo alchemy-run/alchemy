@@ -6,9 +6,7 @@ import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import next from "next";
 const dir = path.dirname(fileURLToPath(import.meta.url));
-process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(
-  JSON.parse(fs.readFileSync(path.join(dir, ".next", "required-server-files.json"), "utf8")).config,
-);
+process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(JSON.parse(fs.readFileSync(path.join(dir, ".next", "required-server-files.json"), "utf8")).config);
 const app = next({ dev: false, dir });
 await app.prepare();
 const nextHandler = app.getRequestHandler();
@@ -16,14 +14,12 @@ const nextHandler = app.getRequestHandler();
 // Lambda Web Functions pass the address to listen on as host:port.
 const LAMBDA_ENDPOINT = process.env.AWS_LAMBDA_HTTP_ENDPOINT;
 const LAMBDA_SEPARATOR = LAMBDA_ENDPOINT?.lastIndexOf(":") ?? -1;
-const PORT =
-  LAMBDA_SEPARATOR > 0
-    ? Number.parseInt(LAMBDA_ENDPOINT.slice(LAMBDA_SEPARATOR + 1), 10)
-    : Number.parseInt(process.env.PORT ?? "3000", 10);
-const HOST =
-  LAMBDA_SEPARATOR > 0
-    ? LAMBDA_ENDPOINT.slice(0, LAMBDA_SEPARATOR).replace(/^\[(.*)\]$/, "$1")
-    : (process.env.HOST ?? "0.0.0.0");
+const PORT = LAMBDA_SEPARATOR > 0
+  ? Number.parseInt(LAMBDA_ENDPOINT.slice(LAMBDA_SEPARATOR + 1), 10)
+  : Number.parseInt(process.env.PORT ?? "3000", 10);
+const HOST = LAMBDA_SEPARATOR > 0
+  ? LAMBDA_ENDPOINT.slice(0, LAMBDA_SEPARATOR).replace(/^\[(.*)\]$/, "$1")
+  : (process.env.HOST ?? "0.0.0.0");
 
 const endedGet = (req) => {
   const method = (req.method ?? "GET").toUpperCase();
@@ -54,13 +50,16 @@ const pathnameOf = (url) => {
 const server = http.createServer(async (req, res) => {
   try {
     const urlPath = pathnameOf(req.url ?? "/");
-    if ((req.method === "GET" || req.method === "HEAD") && urlPath === "/__alchemy/health") {
+    if (
+      (req.method === "GET" || req.method === "HEAD") &&
+      (urlPath === "/__alchemy/health")
+    ) {
       res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
       res.end("ok");
       return;
     }
 
-    await nextHandler(endedGet(req), res);
+    await (nextHandler)(endedGet(req), res);
   } catch (error) {
     if (!res.headersSent) {
       res.writeHead(500, { "content-type": "text/plain; charset=utf-8" });

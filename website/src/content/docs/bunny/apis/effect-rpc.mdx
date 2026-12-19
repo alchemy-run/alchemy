@@ -1,0 +1,269 @@
+---
+title: Effect RPC on an Edge Script
+description: Build a typed RPC API with Effect's Rpc module, serve it from a bunny.net Edge Script, and call its procedures from a typed client.
+sidebar:
+  order: 2
+---
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+Effect RPC gives you procedures instead of URLs, and a typed client
+with no codegen. Every request is checked against a schema, so use it
+where a web app or another service calls into yours. The concept lives
+at [Effect RPC](/apis/effect-rpc).
+
+Here the procedures store jobs as JSON files in an Edge Storage zone
+and run in an [Edge Script](/bunny/compute/edge-scripts).
+
+## Define the schemas
+
+```typescript
+// src/Job.ts
+import * as Schema from "effect/Schema";
+
+export const JobId = Schema.String.annotate({
+  description: "The ID of the job",
+});
+
+/** One job, stored as one JSON file in the `Jobs` storage zone. */
+export const Job = Schema.Struct({
+  id: JobId,
+  content: Schema.String,
+  createdAt: Schema.String,
+});
+export type Job = typeof Job.Type;
+
+/** No job has this ID. */
+export class JobNotFound extends Schema.TaggedClass<JobNotFound>()("JobNotFound", {
+  jobId: JobId,
+}) {}
+
+/**
+ * Edge Storage refused or failed the call. `reason` is the typed error's
+ * tag, never the raw bunny.net message.
+ */
+export class JobStoreUnavailable extends Schema.TaggedClass<JobStoreUnavailable>()(
+  "JobStoreUnavailable",
+  { reason: Schema.String },
+) {}
+```
+
+The client receives these errors as typed values it can `catchTag`.
+
+## Declare the procedures
+
+```typescript
+// src/JobRpcs.ts
+import { Rpc, RpcGroup } from "effect/rpc";
+import * as Schema from "effect/Schema";
+import { Job, JobId, JobNotFound, JobStoreUnavailable } from "./Job.ts";
+
+const createJob = Rpc.make("createJob", {
+  success: Job,
+  error: JobStoreUnavailable,
+  payload: { content: Schema.String },
+});
+
+const getJob = Rpc.make("getJob", {
+  success: Job,
+  error: Schema.Union([JobNotFound, JobStoreUnavailable]),
+  payload: { jobId: JobId },
+});
+
+const deleteJob = Rpc.make("deleteJob", {
+  error: JobStoreUnavailable,
+  payload: { jobId: JobId },
+});
+
+/**
+ * The procedures. The Edge Script serves them, and the test (or any client)
+ * derives a typed client from the same value with `RpcClient.make`.
+ */
+export class JobRpcs extends RpcGroup.make(createJob, getJob, deleteJob) {}
+```
+
+`JobRpcs` is a plain value. The script and the client both import it.
+
+## Declare the storage zone
+
+```typescript
+// src/resources.ts
+import * as Bunny from "@alchemy.run/bunny";
+
+/** The storage zone that holds the jobs: one file per job, `jobs/<id>.json`. */
+export const Jobs = Bunny.Storage.StorageZone("Jobs", {});
+
+/** The directory every job lives in. */
+export const JOB_DIRECTORY = "jobs/";
+```
+
+## Serve it from an Edge Script
+
+`RpcServer.toHttpEffect` turns the group into the script's `fetch`:
+
+```typescript
+// src/Api.ts
+// An Effect Edge Script that serves Effect RPC: this file is both the
+// declaration the stack deploys and the program that runs at the edge.
+import * as Bunny from "@alchemy.run/bunny";
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
+import { RpcSerialization, RpcServer } from "effect/rpc";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { Job, JobNotFound, JobStoreUnavailable } from "./Job.ts";
+import { JobRpcs } from "./JobRpcs.ts";
+import { JOB_DIRECTORY, Jobs } from "./resources.ts";
+
+/** Map a typed error to the declared error, keeping only its tag. */
+const unavailable = (error: { readonly _tag: string }) =>
+  new JobStoreUnavailable({ reason: error._tag });
+
+const pathOf = (jobId: string) => `${JOB_DIRECTORY}${jobId}.json`;
+
+const decodeJob = Schema.decodeUnknownEffect(Schema.fromJsonString(Job));
+
+export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    // Construction: binds the zone's password into the script as a secret.
+    const zone = yield* Jobs;
+    const files = yield* Bunny.Storage.ReadWriteZone(zone);
+
+    const handlers = JobRpcs.toLayer({
+      createJob: ({ content }) =>
+        Effect.gen(function* () {
+          const job: Job = {
+            id: crypto.randomUUID(),
+            content,
+            createdAt: new Date().toISOString(),
+          };
+          yield* files.uploadFile(pathOf(job.id), JSON.stringify(job));
+          return job;
+        }).pipe(
+          Effect.mapError(unavailable),
+          // RPC handlers do not carry Alchemy's runtime marker; they run inside the script.
+          Effect.provide(RuntimeContext.phantom),
+        ),
+      getJob: ({ jobId }) =>
+        files.downloadFile(pathOf(jobId)).pipe(
+          Effect.flatMap((file) => Stream.mkString(Stream.decodeText(file.body))),
+          Effect.flatMap(decodeJob),
+          Effect.catchTag("ObjectNotFound", () => Effect.fail(new JobNotFound({ jobId }))),
+          Effect.mapError((error) => (error instanceof JobNotFound ? error : unavailable(error))),
+          Effect.provide(RuntimeContext.phantom),
+        ),
+      // A missing file succeeds, so deleting twice is fine.
+      deleteJob: ({ jobId }) =>
+        files.deleteFile(pathOf(jobId)).pipe(
+          Effect.asVoid,
+          Effect.catchTag("ObjectNotFound", () => Effect.void),
+          Effect.mapError(unavailable),
+          Effect.provide(RuntimeContext.phantom),
+        ),
+    });
+
+    const rpc = yield* RpcServer.toHttpEffect(JobRpcs).pipe(
+      Effect.provide(Layer.mergeAll(handlers, RpcSerialization.layerJson)),
+    );
+
+    return {
+      // The script is served through a pull zone: nothing it answers is cached.
+      fetch: Effect.map(rpc, HttpServerResponse.setHeader("cache-control", "no-store")),
+    };
+  }).pipe(Effect.provide(Bunny.Storage.ReadWriteZoneHttp)),
+) {}
+```
+
+`Bunny.Storage.ReadWriteZone(zone)` stores the zone's password on the
+script as a secret and returns a client for its files. The password
+reaches the `Jobs` zone only. Storage errors become the declared
+`JobStoreUnavailable`, and a missing file becomes `JobNotFound`.
+
+## Add it to the Stack
+
+```typescript
+// alchemy.run.ts
+import * as Bunny from "@alchemy.run/bunny";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import Api from "./src/Api.ts";
+import { Jobs } from "./src/resources.ts";
+
+export default Alchemy.Stack(
+  "BunnyEdgeScriptRpcExample",
+  { providers: Bunny.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const jobs = yield* Jobs;
+    const api = yield* Api;
+
+    return {
+      url: api.url.as<string>(),
+      scriptId: api.scriptId,
+      zoneName: jobs.name,
+      region: jobs.region,
+      password: jobs.password,
+    };
+  }),
+);
+```
+
+<PackageManagers run="alchemy deploy" />
+
+`url` is the script's `*.bunny.run` address.
+
+## Call it from a typed client
+
+```typescript
+// scripts/client.ts
+import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Layer from "effect/Layer";
+import { RpcClient, RpcSerialization } from "effect/rpc";
+import { JobRpcs } from "../src/JobRpcs.ts";
+
+const program = Effect.gen(function* () {
+  const client = yield* RpcClient.make(JobRpcs);
+
+  const created = yield* client.createJob({ content: "Ship the docs" });
+  const job = yield* client.getJob({ jobId: created.id });
+  yield* Effect.log(job.content);
+  yield* client.deleteJob({ jobId: created.id });
+});
+
+Effect.runPromise(
+  program.pipe(
+    Effect.scoped,
+    Effect.provide(
+      RpcClient.layerProtocolHttp({ url: process.env.JOB_RPC_URL! }).pipe(
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provide(RpcSerialization.layerJson),
+      ),
+    ),
+  ),
+);
+```
+
+```sh
+JOB_RPC_URL=https://<name>.bunny.run bun scripts/client.ts
+```
+
+The client speaks JSON, the serialization the script serves.
+
+## Choosing an API style
+
+Use Effect RPC when every caller is Effect. Use
+[Effect HTTP](/bunny/apis/effect-http-api) when callers want plain
+REST. The [RPC overview](/apis) has the full decision.
+
+## Where next
+
+- [Effect RPC](/apis/effect-rpc): procedures, streaming and clients in
+  depth.
+- [Edge Scripts](/bunny/compute/edge-scripts): the runtime, its limits
+  and its other bindings.
+- [Storage zones](/bunny/storage/storage-zones): the files behind the
+  procedures.
+- The [`bunny-edge-script-rpc`](https://github.com/alchemy-run/alchemy/tree/main/examples/bunny-edge-script-rpc) example.

@@ -37,6 +37,7 @@ Cloudflare.providers())`.
 | `Hetzner.DNS.Adapter()` | A Hetzner DNS zone | `zone` (zone id, zone name, or `Hetzner.Zone` resource) |
 | `GCP.DNS.Adapter()` | A Google Cloud DNS managed zone | `zone` (managed zone name, numeric id, or `GCP.DNS.ManagedZone` resource) |
 | `Azure.Dns.Adapter()` | An Azure DNS zone | `zone` (zone name or `Azure.Dns.Zone` resource), `resourceGroup` |
+| `Bunny.DNS.Adapter()` | A bunny.net DNS zone | `zone` (zone id, zone domain, or `Bunny.DNS.Zone` resource) |
 
 Each adapter infers the zone from every hostname by walking its parent
 domains. Route 53 and Cloud DNS consider only public zones, and Azure DNS
@@ -44,7 +45,7 @@ looks across the subscription. Pass `zone` (or `hostedZoneId`) to pin it.
 
 `Cloudflare.DNS.Adapter({ proxied: true })` sends the alias records through
 Cloudflare's proxy. Validation and verification records are always
-DNS-only. Cloudflare flattens a `CNAME` at the zone apex; Route 53,
+DNS-only. Cloudflare and bunny.net flatten a `CNAME` at the zone apex; Route 53,
 Hetzner, Cloud DNS, and Azure DNS can't, so an apex hostname on those hosts
 needs an AWS alias target (Route 53) or an address target.
 
@@ -63,6 +64,7 @@ needs an AWS alias target (Route 53) or an address target.
 | `Prisma.RoutingUrl` | You publish the record | A `CNAME` to the app's regional switchboard |
 | `Prisma.DomainOwnership` | You publish the record | The ownership `TXT` |
 | `Hetzner.Website.*` | An `A` record in `zone` | An `A` record at the server |
+| `Bunny.Website.*` | You publish the record | A `CNAME` to the pull zone's hostname |
 
 A plain string `domain` keeps each platform's default. Setting `dns` never
 changes how the platform serves the hostname, only where its records live.

@@ -70,6 +70,11 @@ export type Secret = Resource<
  * For a script this stack declares, put a `Redacted` value in `env` on
  * `Bunny.Scripting.EdgeScript` instead: that script deletes every secret
  * its `env` doesn't list, including one declared here.
+ *
+ * :::caution
+ * Changing `scriptId` or `name` replaces the secret: the script stops
+ * receiving the old name once it is deleted.
+ * :::
  * @see https://bunny.net/docs/scripting/secrets
  *
  * ### Setting a secret

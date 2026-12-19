@@ -7,6 +7,10 @@ import { UploadVideo } from "./UploadVideo.ts";
 /**
  * Runtime layer for {@link UploadVideo} over the Stream HTTP API. The host holds
  * the library's API key.
+ *
+ * @layer
+ * @provides Bunny.Stream.UploadVideo
+ * @product Stream
  */
 export const UploadVideoHttp = Layer.effect(
   UploadVideo,

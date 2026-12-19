@@ -106,10 +106,29 @@ describe(
           // @ts-expect-error spa sugar replaced by assets.notFoundHandling
           spa: true,
         }),
+      () => Bunny.Website.Vinext("X", { rootDir: "./app", env: { GREETING: "Hello" } }),
+      () =>
+        Bunny.Website.Vinext("X", {
+          // @ts-expect-error vinext runs in an Edge Script: only Next.js takes an image repository
+          push: { repository: "ghcr.io/acme/web" },
+        }),
+      () =>
+        Bunny.Website.Nextjs("J", {
+          rootDir: "./app",
+          push: { repository: "ghcr.io/acme/web" },
+          registry: 42,
+          container: { regions: ["DE", "NY"], autoscaling: { min: 2, max: 4 } },
+          domain: { name: "app.example.com", dns: Bunny.DNS.Adapter() },
+        }),
+      () =>
+        Bunny.Website.Nextjs("J", {
+          // @ts-expect-error the container's endpoints are the site's to declare
+          container: { endpoints: {} },
+        }),
     ];
 
     it("pins the shared website props at the type level", () => {
-      expect(_pins.length).toBe(23);
+      expect(_pins.length).toBe(27);
     });
   },
 );

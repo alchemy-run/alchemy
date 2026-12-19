@@ -8,6 +8,10 @@ import { makeWriteLibraryClient } from "./LibraryWriteHttp.ts";
 /**
  * Runtime layer for {@link LibraryReadWrite} over the Stream HTTP API. The
  * host holds the library's API key.
+ *
+ * @layer
+ * @provides Bunny.Stream.LibraryReadWrite
+ * @product Stream
  */
 export const ReadWriteLibraryHttp = Layer.effect(
   LibraryReadWrite,

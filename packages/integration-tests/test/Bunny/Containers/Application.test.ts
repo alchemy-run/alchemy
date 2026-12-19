@@ -152,6 +152,21 @@ test.provider(
         }),
       );
       expect(created.status).toEqual("inactive");
+      // Creating always deploys, and a new application reads `inactive`
+      // until that rollout is scheduled. Once it would have started, the
+      // application is undeployed: an instance the rollout got to start
+      // first is removed within 30 seconds.
+      yield* Effect.sleep("3 seconds");
+      const settled = yield* containers.getApplication({ appId: created.applicationId }).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("3 seconds"),
+          until: (app) =>
+            app.status.toLowerCase() === "inactive" && app.containerInstances.length === 0,
+          times: 15,
+        }),
+      );
+      expect(settled.status.toLowerCase()).toEqual("inactive");
+      expect(settled.containerInstances).toEqual([]);
       expect(Object.keys(created.containers)).toEqual(["app"]);
       expect(created.volumes).toEqual({});
 
@@ -223,15 +238,27 @@ test.provider(
       ]);
       expect(fetched.volumes).toEqual([{ name: "data", size: 1 }]);
 
-      // Removing them from the props removes them from the application.
+      // Removing them from the props removes them from the application, and
+      // the plan names the volume (and its data) the update deletes.
+      const reducedProps = {
+        image: IMAGE,
+        env: { MODE: "two" },
+        endpoints: { web: { port: 80, forceSsl: false } },
+        deploy: false,
+      };
+      const reducePlan = yield* stack.plan(
+        Effect.gen(function* () {
+          return yield* Bunny.Containers.Application("Configured", reducedProps);
+        }),
+      );
+      const reduceNode = reducePlan.resources.Configured;
+      expect(reduceNode?.action).toEqual("update");
+      expect(reduceNode?.action === "update" ? reduceNode.deletes : undefined).toEqual([
+        { name: "volume data", type: "Bunny.Containers.Volume" },
+      ]);
       const reduced = yield* stack.deploy(
         Effect.gen(function* () {
-          return yield* Bunny.Containers.Application("Configured", {
-            image: IMAGE,
-            env: { MODE: "two" },
-            endpoints: { web: { port: 80, forceSsl: false } },
-            deploy: false,
-          });
+          return yield* Bunny.Containers.Application("Configured", reducedProps);
         }),
       );
       expect(reduced.applicationId).toEqual(created.applicationId);

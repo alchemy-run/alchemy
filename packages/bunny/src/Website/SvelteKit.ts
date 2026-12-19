@@ -40,7 +40,7 @@ export interface SvelteKitProps extends FrameworkSiteProps {
  *
  * **Example:** Server environment
  * ```typescript
- * const apiKey = yield* Config.redacted("API_KEY");
+ * const apiKey = yield* Config.Redacted("API_KEY");
  * const site = yield* Bunny.Website.SvelteKit("Web", {
  *   // API_BASE becomes a script variable, API_KEY a script secret;
  *   // read them with `$env/dynamic/private`

@@ -67,6 +67,11 @@ export type Collection = Resource<
  * A collection is owned through its video library. One found under a `name`
  * you chose, with no prior state, is treated as someone else's until you
  * deploy with `--adopt`.
+ *
+ * :::caution
+ * Changing `libraryId` replaces the collection, and the videos in it are
+ * deleted with it.
+ * :::
  * @see https://docs.bunny.net/reference/collection_createcollection
  *
  * ### Creating a collection

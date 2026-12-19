@@ -5,6 +5,7 @@ import { ProfileStoreLive } from "alchemy/Auth/Profile";
 import * as Command from "alchemy/Command";
 import * as DeployRetry from "alchemy/DeployRetry";
 import * as Provider from "alchemy/Provider";
+import { Random, RandomProvider } from "alchemy/Random";
 import {
   Server as WebsiteServer,
   ServerProvider as WebsiteServerProvider,
@@ -130,6 +131,7 @@ export const providers = () =>
       VideoLibrary,
       AssetDeployment,
       WebsiteServer,
+      Random,
     ]),
   ).pipe(
     Layer.provide(
@@ -161,6 +163,8 @@ export const providers = () =>
         VideoLibraryProvider(),
         AssetDeploymentProvider(),
         WebsiteServerProvider(),
+        // `Alchemy.Random`: a secret two hosts share, as nothing signs calls between them.
+        RandomProvider(),
       ),
     ),
     // `domain.dns: Bunny.DNS.Adapter()` on any platform's custom domain.

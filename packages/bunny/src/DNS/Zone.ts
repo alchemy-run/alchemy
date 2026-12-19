@@ -141,6 +141,12 @@ export type Zone = Resource<
  * The domain is always yours to choose and bunny.net has no tags, so a zone
  * that already exists for the domain, with no prior state, is treated as
  * someone else's until you deploy with `--adopt`.
+ *
+ * :::caution
+ * Changing `domain` replaces the zone, and its records are deleted with it.
+ * The new zone answers nothing until the new domain is delegated to its
+ * `nameservers`.
+ * :::
  * @see https://docs.bunny.net/docs/dns-overview
  *
  * ### Creating a zone

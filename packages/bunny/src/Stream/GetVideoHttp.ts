@@ -7,6 +7,10 @@ import { makeHttpLibraryBinding } from "./LibraryHttp.ts";
 /**
  * Runtime layer for {@link GetVideo} over the Stream HTTP API. The host holds
  * the library's read-only API key.
+ *
+ * @layer
+ * @provides Bunny.Stream.GetVideo
+ * @product Stream
  */
 export const GetVideoHttp = Layer.effect(
   GetVideo,

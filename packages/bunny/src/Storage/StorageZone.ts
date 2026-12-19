@@ -141,6 +141,12 @@ export type StorageZone = Resource<
  * bunny.net has no tags or labels. Alchemy recognises a zone as its own by
  * the generated name; a zone found under a `name` you chose, with no prior
  * state, is treated as someone else's until you deploy with `--adopt`.
+ *
+ * :::caution
+ * Changing `name`, `region` or `tier` replaces the storage zone, and its
+ * files are deleted with it. The new zone starts empty, with a new id and
+ * new passwords.
+ * :::
  * @see https://docs.bunny.net/docs/storage
  *
  * ### Creating a storage zone
@@ -165,6 +171,144 @@ export type StorageZone = Resource<
  *   custom404FilePath: "/index.html",
  *   rewrite404To200: true,
  * });
+ * ```
+ *
+ * ### Serving through a pull zone
+ * A storage zone is private: its files are reached with its password, not a
+ * public URL. Put a pull zone in front of it to serve them over the CDN, on
+ * `<name>.b-cdn.net`.
+ *
+ * **Example:** A pull zone with the storage zone as its origin
+ * ```typescript
+ * const files = yield* Bunny.Storage.StorageZone("Files", {});
+ *
+ * const cdn = yield* Bunny.CDN.PullZone("Cdn", {
+ *   storageZoneId: files.storageZoneId,
+ * });
+ * ```
+ *
+ * **Example:** Uploading a local directory on every deploy
+ * ```typescript
+ * // Uploads `./public`, deletes what is no longer there, and purges the
+ * // changed URLs from the pull zone's cache.
+ * const assets = yield* Bunny.Website.AssetDeployment("Assets", {
+ *   storageZone: files,
+ *   sourcePath: "./public",
+ *   pullZone: cdn,
+ * });
+ * ```
+ *
+ * ### Binding to a runtime
+ * `Bunny.Storage.ReadZone`, `WriteZone` and `ReadWriteZone` give a runtime a
+ * client for the zone's files. Binding one stores the zone's name, region
+ * and password on the host: the read-only password for `ReadZone`, which
+ * can't upload or delete, and the full password for the other two, because
+ * bunny.net has no write-only one. The credential reaches this zone only.
+ * Provide the binding's `*Http` layer on the host.
+ *
+ * **Example:** Binding a zone to an Edge Script
+ * ```typescript
+ * // src/api.ts
+ * import * as Bunny from "@alchemy.run/bunny";
+ * import * as Effect from "effect/Effect";
+ * import { HttpServerRequest } from "effect/http/HttpServerRequest";
+ * import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ * import * as Stream from "effect/Stream";
+ *
+ * export const Files = Bunny.Storage.StorageZone("Files", {});
+ *
+ * // The script is served through a pull zone: nothing it answers is cached.
+ * const headers = { "cache-control": "no-store" };
+ *
+ * export default class Api extends Bunny.Scripting.EdgeScript<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init: binds the zone's password into the script as a secret
+ *     const zone = yield* Files;
+ *     const files = yield* Bunny.Storage.ReadWriteZone(zone);
+ *     return {
+ *       // runtime
+ *       fetch: Effect.gen(function* () {
+ *         const request = yield* HttpServerRequest;
+ *         const path = new URL(request.url, "http://script").pathname.slice(1);
+ *         if (request.method === "PUT") {
+ *           const body = yield* request.text;
+ *           yield* files.uploadFile(path, body);
+ *           return HttpServerResponse.text("stored", { status: 201, headers });
+ *         }
+ *         return yield* files.downloadFile(path).pipe(
+ *           Effect.flatMap((file) => Stream.mkString(Stream.decodeText(file.body))),
+ *           Effect.map((text) => HttpServerResponse.text(text, { headers })),
+ *           Effect.catchTag("ObjectNotFound", () =>
+ *             Effect.succeed(HttpServerResponse.text("not found", { status: 404, headers })),
+ *           ),
+ *         );
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Bunny.Storage.ReadWriteZoneHttp)),
+ * ) {}
+ * ```
+ *
+ * **Example:** Read-only access from a Cloudflare Worker
+ * ```typescript
+ * // src/api.ts
+ * import * as Bunny from "@alchemy.run/bunny";
+ * import * as Cloudflare from "@alchemy.run/cloudflare";
+ * import * as Effect from "effect/Effect";
+ * import * as HttpServerResponse from "effect/http/HttpServerResponse";
+ *
+ * export const Assets = Bunny.Storage.StorageZone("Assets", {});
+ *
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init: binds the zone's read-only password into the Worker
+ *     const zone = yield* Assets;
+ *     const assets = yield* Bunny.Storage.ReadZone(zone);
+ *     return {
+ *       // runtime
+ *       fetch: Effect.gen(function* () {
+ *         const files = yield* assets.listFiles("images/");
+ *         return yield* HttpServerResponse.json(files.map((file) => file.ObjectName));
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Bunny.Storage.ReadZoneHttp)),
+ * ) {}
+ * ```
+ *
+ * ### Runtime operations
+ * The calls a bound client makes inside a handler. `files` is the client
+ * `Bunny.Storage.ReadWriteZone(zone)` returned; paths are relative to the
+ * zone's root.
+ *
+ * **Example:** Listing a directory
+ * ```typescript
+ * const objects = yield* files.listFiles("images/");
+ * const names = objects.map((object) => object.ObjectName);
+ * ```
+ *
+ * **Example:** Downloading a file
+ * ```typescript
+ * // `body` is a stream of the file's bytes, read as it is consumed.
+ * const file = yield* files.downloadFile("notes/hello.txt");
+ * const text = yield* Stream.mkString(Stream.decodeText(file.body));
+ * ```
+ *
+ * **Example:** Uploading a file
+ * ```typescript
+ * // Replaces the file at the path; missing directories are created.
+ * yield* files.uploadFile("notes/hello.txt", "Hello, World!");
+ * ```
+ *
+ * **Example:** Deleting a file or a directory
+ * ```typescript
+ * yield* files.deleteFile("notes/hello.txt").pipe(
+ *   Effect.catchTag("ObjectNotFound", () => Effect.void),
+ * );
+ * // A path ending in `/` deletes the directory with everything in it.
+ * yield* files.deleteFile("notes/");
  * ```
  *
  * ### Looking up an existing storage zone
@@ -359,7 +503,8 @@ export const StorageZoneProvider = () =>
             Custom404FilePath: desired.custom404FilePath ?? "",
             Rewrite404To200: desired.rewrite404To200,
           });
-          return yield* toAttrs(yield* get({ id: zone.Id }));
+          const updated = yield* get({ id: zone.Id });
+          return yield* toAttrs(updated);
         }),
 
         delete: Effect.fn(function* ({ output }) {

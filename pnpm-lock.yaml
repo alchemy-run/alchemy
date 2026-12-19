@@ -3474,7 +3474,73 @@ importers:
         specifier: workspace:*
         version: link:../../packages/alchemy-test
 
+  examples/bunny-edge-script-httpapi:
+    dependencies:
+      '@alchemy.run/bunny':
+        specifier: workspace:*
+        version: link:../../packages/bunny
+      '@distilled.cloud/bunny':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/bunny
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@alchemy.run/test':
+        specifier: workspace:*
+        version: link:../../packages/alchemy-test
+
+  examples/bunny-edge-script-rpc:
+    dependencies:
+      '@alchemy.run/bunny':
+        specifier: workspace:*
+        version: link:../../packages/bunny
+      '@distilled.cloud/bunny':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/bunny
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@alchemy.run/test':
+        specifier: workspace:*
+        version: link:../../packages/alchemy-test
+
   examples/bunny-magic-container:
+    dependencies:
+      '@alchemy.run/bunny':
+        specifier: workspace:*
+        version: link:../../packages/bunny
+      '@distilled.cloud/bunny':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/bunny
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@alchemy.run/test':
+        specifier: workspace:*
+        version: link:../../packages/alchemy-test
+
+  examples/bunny-service-to-service:
     dependencies:
       '@alchemy.run/bunny':
         specifier: workspace:*

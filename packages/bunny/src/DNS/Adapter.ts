@@ -61,13 +61,16 @@ export interface AdapterOptions {
  * ```
  */
 export const Adapter = (options: AdapterOptions = {}): DnsConfig<typeof BUNNY_DNS> => {
+  // `Input<T>` also admits a `Config<T>`, which no guard here narrows away,
+  // so each branch states the member it has checked for. (A zone resource's
+  // `zoneId` is always an Output.)
   const zone =
     options.zone === undefined || typeof options.zone === "string" || Output.isOutput(options.zone)
       ? (options.zone as Input<string> | undefined)
-      : (Output.map(
+      : Output.map(
           (options.zone as { zoneId: Input<number> }).zoneId as Output.Output<number>,
           (id) => String(id),
-        ) as unknown as Input<string>);
+        );
   return {
     type: BUNNY_DNS,
     ...(zone === undefined ? {} : { zone }),
@@ -95,4 +98,14 @@ export const adapter = {
     ),
 } satisfies DnsAdapter<Providers>;
 
+/**
+ * Registers the bunny.net DNS adapter, so a `domain.dns` set to
+ * `Bunny.DNS.Adapter()` on another platform's resource resolves to bunny.net
+ * records. `Bunny.providers()` already includes it: provide it yourself only
+ * when you assemble a provider layer by hand.
+ *
+ * @layer
+ * @provides alchemy/DNS/Adapter/Bunny.DNS
+ * @product Bunny DNS
+ */
 export const AdapterLive = adapterLayer(BUNNY_DNS, adapter);

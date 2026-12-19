@@ -90,6 +90,12 @@ export type LoadBalancer = Resource<
  * bunny.net has no tags or labels. Alchemy recognises a load balancer as its
  * own by the generated name; one found under a `name` you chose, with no
  * prior state, is treated as someone else's until you deploy with `--adopt`.
+ *
+ * :::caution
+ * Changing `name` replaces the load balancer, and its origin groups and
+ * origins are replaced with it. With a `name` you chose, the old load
+ * balancer is deleted before the new one is created.
+ * :::
  * @see https://bunny.net/docs/cdn/load-balancer/index
  *
  * ### Creating a load balancer

@@ -87,6 +87,19 @@ test(
 );
 
 test(
+  "the container sees the site's host, and the edge keeps a prerendered page",
+  Effect.gen(function* () {
+    const url = yield* base;
+    const host = yield* getOk(`${url}/api/host`);
+    expect(JSON.parse(host.body)).toEqual({ host: new URL(url).host });
+    const about = yield* getOk(`${url}/about`);
+    expect(about.body).toContain("About this site");
+    expect(about.headers["cache-control"]).toContain("s-maxage");
+  }),
+  { timeout: 180_000 },
+);
+
+test(
   "the compiled stylesheet and public files come from the storage zone",
   Effect.gen(function* () {
     const url = yield* base;

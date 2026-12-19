@@ -5,3 +5,5 @@ export * from "./ZoneReadWrite.ts";
 export * from "./ZoneReadWriteHttp.ts";
 export * from "./ZoneWrite.ts";
 export * from "./ZoneWriteHttp.ts";
+export * from "./ReadStatistics.ts";
+export * from "./ReadStatisticsHttp.ts";

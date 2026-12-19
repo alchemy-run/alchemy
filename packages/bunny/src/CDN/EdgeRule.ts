@@ -175,6 +175,11 @@ export type EdgeRule = Resource<
  *
  * A rule belongs to its pull zone: it is identified by the GUID bunny.net
  * assigns within the zone, and is deleted with the zone.
+ *
+ * :::caution
+ * Changing `pullZoneId` replaces the rule: it is created on the new pull
+ * zone and deleted from the old one, so the old zone stops applying it.
+ * :::
  * @see https://docs.bunny.net/docs/cdn-edge-rules
  *
  * ### Creating an edge rule

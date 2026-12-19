@@ -31,7 +31,7 @@ export type OctaneProps = FrameworkSiteProps;
  *
  * **Example:** Server environment
  * ```typescript
- * const apiKey = yield* Config.redacted("API_KEY");
+ * const apiKey = yield* Config.Redacted("API_KEY");
  * const site = yield* Bunny.Website.Octane("Web", {
  *   // API_BASE becomes a script variable, API_KEY a script secret
  *   env: { API_BASE: "https://api.example.com", API_KEY: apiKey },

@@ -7,6 +7,10 @@ import { makeHttpLibraryBinding } from "./LibraryHttp.ts";
 /**
  * Runtime layer for {@link CreateVideo} over the Stream HTTP API. The host holds
  * the library's API key.
+ *
+ * @layer
+ * @provides Bunny.Stream.CreateVideo
+ * @product Stream
  */
 export const CreateVideoHttp = Layer.effect(
   CreateVideo,

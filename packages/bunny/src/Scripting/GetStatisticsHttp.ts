@@ -9,6 +9,10 @@ import { GetStatistics } from "./GetStatistics.ts";
  * Runtime layer for {@link GetStatistics} over
  * `GET /compute/script/{id}/statistics`. The host's scoped API key holds
  * `EdgeScript.Statistics` on the bound script.
+ *
+ * @layer
+ * @provides Bunny.Scripting.GetStatistics
+ * @product Edge Scripting
  */
 export const GetStatisticsHttp = Layer.effect(
   GetStatistics,

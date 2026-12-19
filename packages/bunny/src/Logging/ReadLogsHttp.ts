@@ -9,6 +9,10 @@ import { ReadLogs } from "./ReadLogs.ts";
  * Runtime layer for {@link ReadLogs} over the logging API
  * (`logging.bunnycdn.com`). The host's scoped API key holds `PullZone.Logs`
  * on the bound zone.
+ *
+ * @layer
+ * @provides Bunny.Logging.ReadLogs
+ * @product Logging
  */
 export const ReadLogsHttp = Layer.effect(
   ReadLogs,

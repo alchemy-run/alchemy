@@ -7,6 +7,10 @@ import { type WriteZoneClient, ZoneWrite } from "./ZoneWrite.ts";
 /**
  * Runtime layer for {@link ZoneWrite} over the Edge Storage HTTP API. The
  * host holds the zone's password.
+ *
+ * @layer
+ * @provides Bunny.Storage.ZoneWrite
+ * @product Edge Storage
  */
 export const WriteZoneHttp = Layer.effect(
   ZoneWrite,

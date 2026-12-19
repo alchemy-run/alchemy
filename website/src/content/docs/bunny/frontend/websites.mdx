@@ -107,7 +107,7 @@ Next.js is the exception to the model above: its server can't be one file, so `N
 `env` reaches the build, the local dev server, and a server build's Edge Script. A plain value becomes a script variable and a `Redacted` one a script secret:
 
 ```typescript
-const apiKey = yield* Config.redacted("API_KEY");
+const apiKey = yield* Config.Redacted("API_KEY");
 const site = yield* Bunny.Website.Astro("Web", {
   // API_BASE becomes a script variable, API_KEY a script secret
   env: { API_BASE: "https://api.example.com", API_KEY: apiKey },

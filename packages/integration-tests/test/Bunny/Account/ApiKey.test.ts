@@ -68,7 +68,9 @@ test.provider(
       );
       expect(allowed).toEqual(200);
       const denied = yield* statusWith(created.key, "/pullzone?page=1&perPage=5");
-      expect([401, 403]).toContain(denied);
+      // A valid key without the permission is 403 `scopedApiKey.forbidden`;
+      // 401 is an unknown key.
+      expect(denied).toEqual(403);
 
       // An unchanged redeploy plans nothing and keeps the value.
       const plan = yield* stack.plan(

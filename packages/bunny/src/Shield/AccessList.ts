@@ -84,6 +84,12 @@ export type AccessList = Resource<
  * per zone, with 1000 entries; a second one fails the deploy with
  * `AccessListLimitReached`. The lists bunny.net curates (VPNs, Tor exit
  * nodes, …) are switched on with the zone's `accessLists` prop instead.
+ *
+ * :::caution
+ * Changing `shieldZoneId` or `type` replaces the list. A `type` change
+ * deletes the old list before the new one is created, so its entries are not
+ * enforced in between.
+ * :::
  * @see https://bunny.net/docs/shield/access-lists
  *
  * ### Creating an access list

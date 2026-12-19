@@ -8,6 +8,10 @@ import { type WriteZoneClient, ZoneWrite } from "./ZoneWrite.ts";
 /**
  * Runtime layer for {@link ZoneWrite} over the bunny.net API. The host's
  * scoped key may update this zone.
+ *
+ * @layer
+ * @provides Bunny.DNS.ZoneWrite
+ * @product Bunny DNS
  */
 export const WriteZoneHttp = Layer.effect(
   ZoneWrite,

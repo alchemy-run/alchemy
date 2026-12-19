@@ -7,6 +7,10 @@ import { ListVideos } from "./ListVideos.ts";
 /**
  * Runtime layer for {@link ListVideos} over the Stream HTTP API. The host holds
  * the library's read-only API key.
+ *
+ * @layer
+ * @provides Bunny.Stream.ListVideos
+ * @product Stream
  */
 export const ListVideosHttp = Layer.effect(
   ListVideos,

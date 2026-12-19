@@ -185,6 +185,9 @@ const examples = [
   "./examples/fly-postgres",
   "./examples/bunny-edge-script",
   "./examples/bunny-edge-script-async",
+  "./examples/bunny-edge-script-httpapi",
+  "./examples/bunny-edge-script-rpc",
+  "./examples/bunny-service-to-service",
   "./examples/bunny-cdn-storage",
   "./examples/bunny-database",
   "./examples/bunny-magic-container",
@@ -204,6 +207,8 @@ const examples = [
   "./examples/bunny-website-nuxt",
   "./examples/bunny-website-waku",
   "./examples/bunny-website-octane",
+  "./examples/bunny-website-vinext",
+  "./examples/bunny-website-nextjs",
 ] as const;
 
 // The AWS examples share one floci emulator container (`alchemy-floci`):

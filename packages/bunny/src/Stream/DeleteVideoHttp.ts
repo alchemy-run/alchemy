@@ -7,6 +7,10 @@ import { makeHttpLibraryBinding } from "./LibraryHttp.ts";
 /**
  * Runtime layer for {@link DeleteVideo} over the Stream HTTP API. The host holds
  * the library's API key.
+ *
+ * @layer
+ * @provides Bunny.Stream.DeleteVideo
+ * @product Stream
  */
 export const DeleteVideoHttp = Layer.effect(
   DeleteVideo,

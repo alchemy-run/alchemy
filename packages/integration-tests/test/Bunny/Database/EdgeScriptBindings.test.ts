@@ -122,7 +122,7 @@ describe(
         Effect.gen(function* () {
           const { databaseId, scriptId } = yield* stack;
           yield* destroy(Stack);
-          const gone = <E>(read: Effect.Effect<boolean, E>) =>
+          const gone = <E, R>(read: Effect.Effect<boolean, E, R>) =>
             read.pipe(
               Effect.repeat({
                 schedule: Schedule.spaced("1 second"),

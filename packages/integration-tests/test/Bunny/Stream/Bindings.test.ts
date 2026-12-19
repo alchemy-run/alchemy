@@ -2,6 +2,7 @@ import * as Bunny from "@alchemy.run/bunny";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as core from "@distilled.cloud/bunny/core";
 import * as stream from "@distilled.cloud/bunny/stream";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
@@ -115,6 +116,10 @@ const uploadedHash = (videoId: string) =>
   );
 
 const MISSING = "00000000-0000-0000-0000-000000000000";
+
+// A UTC day, `back` days before today, as the statistics APIs write one.
+const day = (back: number) =>
+  Effect.sync(() => new Date(Date.now() - back * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
 
 describe(
   "bunny.net Stream bindings on a Cloudflare Worker",
@@ -306,6 +311,67 @@ describe(
     });
 
     // One service per operation: one video goes through all five.
+    describe("ReadStatistics", () => {
+      test(
+        "reads the bound library's DRM and transcription usage",
+        Effect.gen(function* () {
+          const from = yield* day(7);
+          const to = yield* day(0);
+          const drm = yield* call("/statistics/drm", { from, to });
+          expectOk(drm);
+          // No license was issued; one point per day of the range asked for.
+          expect(drm.result.TotalLicensesIssued).toBe(0);
+          expect(Object.keys(drm.result.LicensesIssuedChart)).toHaveLength(8);
+
+          const transcribed = yield* call("/statistics/transcribing");
+          expectOk(transcribed);
+          expect(transcribed.result.TotalTranscriptionSeconds).toBe(0);
+          // The last two weeks by default.
+          expect(
+            Object.keys(transcribed.result.TranscriptionSecondsChart).length,
+          ).toBeGreaterThanOrEqual(14);
+        }),
+        { timeout: 120_000 },
+      );
+
+      test(
+        "another library fails with Forbidden",
+        Effect.gen(function* () {
+          const refused = yield* call("/other/statistics/drm");
+          expect({ ok: refused.ok, tag: refused.tag }).toEqual({ ok: false, tag: "Forbidden" });
+        }),
+        { timeout: 120_000 },
+      );
+
+      // `test.provider` supplies the bunny.net credentials for the key list.
+      test.provider(
+        "the host's key holds one permission on one library",
+        (_stack) =>
+          Effect.gen(function* () {
+            const { libraryId } = yield* stack;
+            // The keys limited to this stack's library: the host's one.
+            const hostKeys = yield* core.listScopedApiKeys.items({ page: 1, perPage: 1000 }).pipe(
+              Stream.filter(
+                (key) =>
+                  key.Resources?.videolibrary?.some((entry) => entry.Id === String(libraryId)) ===
+                  true,
+              ),
+              Stream.runCollect,
+              Effect.map((keys) => [...keys]),
+            );
+            expect(hostKeys).toHaveLength(1);
+            expect(hostKeys[0]?.Permissions).toEqual(["videolibrary.statistics"]);
+            expect(hostKeys[0]?.Resources?.videolibrary?.map((entry) => entry.Id)).toEqual([
+              String(libraryId),
+            ]);
+            // The permission reads neither the library's settings nor its API keys.
+            const refused = yield* call("/library/read");
+            expect({ ok: refused.ok, tag: refused.tag }).toEqual({ ok: false, tag: "Forbidden" });
+          }),
+        { timeout: 120_000 },
+      );
+    });
+
     describe("per-operation services", { sequential: true }, () => {
       let videoId = MISSING;
 
@@ -397,6 +463,8 @@ describe(
           expect(got.result.title).toBe("after-redeploy");
           const refused = yield* call("/read/create-with-bound-key", { title: "still-refused" });
           expect(refused.tag).toBe("Forbidden");
+          // The scoped key's grant too.
+          expectOk(yield* call("/statistics/transcribing"));
           expectOk(yield* call("/op/delete", { id: created.result.guid }));
           expect(yield* exists(created.result.guid)).toBe(false);
         }),

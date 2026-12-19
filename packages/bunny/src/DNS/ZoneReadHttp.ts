@@ -8,6 +8,10 @@ import { type ReadZoneClient, ZoneRead } from "./ZoneRead.ts";
 /**
  * Runtime layer for {@link ZoneRead} over the bunny.net API. The host's
  * scoped key may read this zone and its statistics.
+ *
+ * @layer
+ * @provides Bunny.DNS.ZoneRead
+ * @product Bunny DNS
  */
 export const ReadZoneHttp = Layer.effect(
   ZoneRead,

@@ -9,6 +9,10 @@ import { ListLogs, type ListLogsRequest } from "./ListLogs.ts";
  * Runtime layer for {@link ListLogs} over the Edge Script logs API
  * (`scripting-logging.bunny.net`). The host's scoped API key holds
  * `EdgeScript.Logs` on the bound script.
+ *
+ * @layer
+ * @provides Bunny.Scripting.ListLogs
+ * @product Edge Scripting
  */
 export const ListLogsHttp = Layer.effect(
   ListLogs,

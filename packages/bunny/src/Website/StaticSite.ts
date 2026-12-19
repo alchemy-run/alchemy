@@ -6,8 +6,8 @@ import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
 import { loadFrontendCore } from "alchemy/Website/FrontendCore";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import { deploySite, localWebsite, type FrameworkSiteProps } from "./FrameworkSite.ts";
@@ -78,6 +78,12 @@ export interface StaticSiteProps extends Pick<FrameworkSiteProps, "env" | "domai
     url?: string;
   };
 }
+
+/** `alchemy dev` could not write the entry of the local static server. */
+export class StaticSiteServeEntryError extends Data.TaggedError("StaticSiteServeEntryError")<{
+  readonly message: string;
+  readonly cause: unknown;
+}> {}
 
 /**
  * A static site built by a shell command, stored in a bunny.net storage
@@ -221,11 +227,9 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
 
     if (isLocal) {
       // Serve the built directory with the shared Node static server.
-      const fs = yield* FileSystem.FileSystem;
       const { NODE_SERVE_ENTRY_FILE_NAME, relativeClientDirExpression, writeNodeServeEntry } =
         yield* loadFrontendCore;
       const servePath = path.join(path.dirname(outdir), NODE_SERVE_ENTRY_FILE_NAME);
-      yield* fs.makeDirectory(path.dirname(servePath), { recursive: true }).pipe(Effect.orDie);
       yield* writeNodeServeEntry({
         output: {
           clientDirectory: outdir,
@@ -239,7 +243,18 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
           props.errorPage !== undefined ? "404-page" : props.spa === true ? "spa" : "none",
         printUrl: true,
         platform: "node",
-      }).pipe(Effect.orDie);
+      }).pipe(
+        // A stack's program has no error channel for this: die with a named
+        // error, as the sibling providers' composites do.
+        Effect.catch((cause) =>
+          Effect.die(
+            new StaticSiteServeEntryError({
+              message: `Failed to write the static server entry at ${servePath}`,
+              cause,
+            }),
+          ),
+        ),
+      );
       const runtime = yield* Effect.sync(() => process.execPath);
       const dev = yield* Command.Dev("Dev", {
         command: `${runtime} ${servePath}`,

@@ -76,7 +76,7 @@ bunny.net issues the certificate and renews it. The request is retried for about
 
 ```typescript
 const certificate = yield* Config.string("CDN_CERTIFICATE");
-const privateKey = yield* Config.redacted("CDN_PRIVATE_KEY");
+const privateKey = yield* Config.Redacted("CDN_PRIVATE_KEY");
 const cdn = yield* Bunny.CDN.PullZone("Site", {
   originUrl: "https://example.com",
 });

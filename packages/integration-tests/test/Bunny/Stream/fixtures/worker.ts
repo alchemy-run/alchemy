@@ -1,5 +1,6 @@
 import * as Bunny from "@alchemy.run/bunny";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as core from "@distilled.cloud/bunny/core";
 import * as stream from "@distilled.cloud/bunny/stream";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Cause from "effect/Cause";
@@ -13,6 +14,9 @@ import * as Stream from "effect/Stream";
 import { tinyMp4 } from "./video.ts";
 
 export const Library = Bunny.Stream.VideoLibrary("StreamBindingsLibrary", {});
+
+/** A second library, which the host's scoped key must not reach. */
+export const OtherLibrary = Bunny.Stream.VideoLibrary("StreamBindingsOtherLibrary", {});
 
 /** The env var the read bindings bind the library's read-only key under. */
 const READ_KEY_ENV = "ALCHEMY_BUNNY_STREAM_StreamBindingsLibrary_READ_KEY";
@@ -39,6 +43,15 @@ export default class StreamBindingsWorker extends Cloudflare.Worker<StreamBindin
     const listVideos = yield* Bunny.Stream.ListVideos(library);
     const deleteVideo = yield* Bunny.Stream.DeleteVideo(library);
     const libraryId = yield* library.libraryId;
+    const statistics = yield* Bunny.Stream.ReadStatistics(library);
+
+    // Account-API reads with the host's scoped key and no injected library.
+    const other = yield* OtherLibrary;
+    const rawDrmStatistics = yield* Bunny.BunnyBindings.withCredentials(
+      core.getVideoLibraryDrmStatistics,
+    );
+    const rawGetLibrary = yield* Bunny.BunnyBindings.withCredentials(core.getVideoLibrary);
+    const otherLibraryId = yield* other.libraryId;
 
     const respond = <A, E extends { readonly _tag: string }>(
       effect: Effect.Effect<A, E, RuntimeContext>,
@@ -229,6 +242,25 @@ export default class StreamBindingsWorker extends Cloudflare.Worker<StreamBindin
             return yield* respond(titles(listVideos({ search })));
           case "/op/delete":
             return yield* respond(deleteVideo(id));
+          // --- ReadStatistics
+          case "/statistics/drm":
+            return yield* respond(
+              statistics.getDrmStatistics({
+                dateFrom: url.searchParams.get("from") ?? undefined,
+                dateTo: url.searchParams.get("to") ?? undefined,
+              }),
+            );
+          case "/statistics/transcribing":
+            return yield* respond(statistics.getTranscribingStatistics());
+          case "/other/statistics/drm":
+            return yield* respond(Effect.flatMap(otherLibraryId, (id) => rawDrmStatistics({ id })));
+          case "/library/read":
+            // The bound library's settings and API keys: outside the key's permission.
+            return yield* respond(
+              Effect.flatMap(libraryId, (id) =>
+                Effect.map(rawGetLibrary({ id }), (found) => ({ name: found.Name })),
+              ),
+            );
           default:
             return HttpServerResponse.text("ok");
         }
@@ -245,6 +277,7 @@ export default class StreamBindingsWorker extends Cloudflare.Worker<StreamBindin
         Bunny.Stream.GetVideoHttp,
         Bunny.Stream.ListVideosHttp,
         Bunny.Stream.DeleteVideoHttp,
+        Bunny.Stream.ReadStatisticsHttp,
       ),
     ),
   ),

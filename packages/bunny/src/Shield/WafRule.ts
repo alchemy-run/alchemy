@@ -71,6 +71,11 @@ export type WafRule = Resource<
  * A rule belongs to its Shield zone. Custom WAF rules need the Advanced
  * Shield plan or higher: on the free Basic plan the zone's limit is zero,
  * and creating one fails the deploy with `CustomWafRuleLimitReached`.
+ *
+ * :::caution
+ * Changing `shieldZoneId` replaces the rule: it is created on the new Shield
+ * zone and deleted from the old one.
+ * :::
  * @see https://bunny.net/docs/shield/custom-waf-rule
  *
  * ### Creating a custom WAF rule

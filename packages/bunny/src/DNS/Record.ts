@@ -211,6 +211,11 @@ export type Record = Resource<"Bunny.DNS.Record", RecordProps, RecordAttributes,
  * or smart routing between them), so a record is identified by the id
  * bunny.net assigns it. It belongs to its zone: deleting the zone deletes
  * its records.
+ *
+ * :::caution
+ * Changing `zoneId`, `type` or `name` replaces the record: the new record is
+ * added, then the old one is deleted.
+ * :::
  * @see https://docs.bunny.net/docs/dns-records
  *
  * ### Address records

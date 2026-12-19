@@ -12,6 +12,10 @@ import { DatabaseToken } from "./DatabaseToken.ts";
  *
  * bunny.net has no federated path to a database (see `BunnyBindings`): its
  * data plane takes one credential, a database token.
+ *
+ * @layer
+ * @provides Bunny.Database.Connect
+ * @product Bunny Database
  */
 export const ConnectHttp = Layer.effect(
   Connect,

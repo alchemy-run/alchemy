@@ -106,6 +106,12 @@ export type OriginGroup = Resource<
  * geographic routing. A load balancer holds up to 10 groups.
  *
  * A group belongs to its load balancer and is deleted with it.
+ *
+ * :::caution
+ * Changing `loadBalancerId` or `name` replaces the group, and its origins
+ * are replaced with it. With a `name` you chose, the old group is deleted
+ * before the new one is created.
+ * :::
  * @see https://bunny.net/docs/cdn/load-balancer/origins
  *
  * ### Creating an origin group

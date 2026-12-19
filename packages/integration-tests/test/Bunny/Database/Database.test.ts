@@ -3,6 +3,7 @@ import * as Sql from "@alchemy.run/bunny/Database/Sql";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as database from "@distilled.cloud/bunny/database";
+import * as Provider from "alchemy/Provider";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -56,7 +57,7 @@ test.provider(
 
       const created = yield* stack.deploy(app());
       expect(created.databaseId).toMatch(/^db_/);
-      expect(created.name).toMatch(/^[a-z2-7]{16}$/);
+      expect(created.name).toMatch(/^a1-[a-z2-7]{13}$/);
       expect(created.url).toEqual(`libsql://${created.hostname}`);
       expect(created.storageRegion).toEqual("eu-west-1");
       expect(created.primaryRegions).toEqual(["DE"]);
@@ -154,6 +155,41 @@ test.provider(
 
       yield* stack.destroy();
       expect(yield* waitUntilGone(second.databaseId)).toEqual("gone");
+    }),
+  { tags, timeout: 120_000 },
+);
+
+test.provider(
+  "list returns generated names only, never a 16-letter name the user chose",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // 16 lowercase letters: the shape generated names had before the `a1-`
+      // mark, and one a person can type (`customerdatabase`).
+      const chosen = `customerdatabase${stack.stage.toLowerCase().replace(/[^a-z]/g, "")}`.slice(
+        -16,
+      );
+      expect(chosen).toMatch(/^[a-z]{16}$/);
+
+      const deployed = yield* stack.deploy(
+        Effect.gen(function* () {
+          const named = yield* Bunny.Database.Database("Named", { name: chosen });
+          const generated = yield* Bunny.Database.Database("Generated", {});
+          return { named, generated };
+        }),
+      );
+      expect(deployed.named.name).toEqual(chosen);
+      expect(deployed.generated.name).toMatch(/^a1-[a-z2-7]{13}$/);
+
+      const provider = yield* Provider.findProvider(Bunny.Database.Database);
+      const listed = (yield* provider.list()).map((db) => db.databaseId);
+      expect(listed).toContain(deployed.generated.databaseId);
+      expect(listed).not.toContain(deployed.named.databaseId);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(deployed.named.databaseId)).toEqual("gone");
+      expect(yield* waitUntilGone(deployed.generated.databaseId)).toEqual("gone");
     }),
   { tags, timeout: 120_000 },
 );

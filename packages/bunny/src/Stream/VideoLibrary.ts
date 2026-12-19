@@ -306,6 +306,12 @@ export type VideoLibrary = Resource<
  * bunny.net has no tags or labels. Alchemy recognises a library as its own
  * by the generated name; a library found under a `name` you chose, with no
  * prior state, is treated as someone else's until you deploy with `--adopt`.
+ *
+ * :::caution
+ * Changing `replicationRegions` replaces the library: its videos, its pull
+ * zone and its storage zone are deleted with it, and the new library has a
+ * new id, API key and CDN hostname.
+ * :::
  * @see https://docs.bunny.net/docs/stream
  *
  * ### Creating a video library

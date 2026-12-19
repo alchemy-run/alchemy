@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import * as Bunny from "@alchemy.run/bunny";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as core from "@distilled.cloud/bunny/core";
 import * as storage from "@distilled.cloud/bunny/storage";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
@@ -26,6 +27,7 @@ const Stack = Alchemy.Stack(
       url: script.url.as<string>(),
       releaseId: script.releaseId,
       zoneName: zone.name,
+      storageZoneId: zone.storageZoneId,
       region: zone.region,
       password: zone.password,
     };
@@ -82,6 +84,10 @@ const exists = (path: string) =>
   );
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex").toUpperCase();
+
+// A UTC day, `back` days before today, as the statistics APIs write one.
+const day = (back: number) =>
+  Effect.sync(() => new Date(Date.now() - back * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
 
 describe(
   "Edge Storage bindings on a bunny.net Edge Script",
@@ -201,6 +207,71 @@ describe(
       );
     });
 
+    describe("ReadStatistics", () => {
+      test(
+        "reads the bound zone's storage and egress statistics",
+        Effect.gen(function* () {
+          const stats = yield* call("/statistics");
+          expectOk(stats);
+          // One point per day, the last 30 days by default.
+          const stored = Object.keys(stats.result.StorageUsedChart);
+          expect(stored.length).toBeGreaterThanOrEqual(28);
+          expect(Object.keys(stats.result.FileCountChart)).toEqual(stored);
+
+          const egress = yield* call("/statistics/egress");
+          expectOk(egress);
+          expect(Object.keys(egress.result.HttpEgressChart).length).toBeGreaterThanOrEqual(28);
+          expect(typeof egress.result.TotalEgress).toBe("number");
+
+          const from = yield* day(1);
+          const to = yield* day(0);
+          const hourly = yield* call("/statistics/egress", { from, to, hourly: "true" });
+          expectOk(hourly);
+          // Two days, hour by hour.
+          expect(Object.keys(hourly.result.HttpEgressChart)).toHaveLength(48);
+        }),
+        { timeout: 120_000 },
+      );
+
+      test(
+        "another storage zone fails with Forbidden",
+        Effect.gen(function* () {
+          const refused = yield* call("/other/statistics");
+          expect({ ok: refused.ok, tag: refused.tag }).toEqual({ ok: false, tag: "Forbidden" });
+        }),
+        { timeout: 120_000 },
+      );
+
+      // `test.provider` supplies the bunny.net credentials for the key list.
+      test.provider(
+        "the host's key holds one permission on one storage zone",
+        (_stack) =>
+          Effect.gen(function* () {
+            const { storageZoneId } = yield* stack;
+            // The keys limited to this stack's zone: the host's one.
+            const hostKeys = yield* core.listScopedApiKeys.items({ page: 1, perPage: 1000 }).pipe(
+              Stream.filter(
+                (key) =>
+                  key.Resources?.storagezone?.some(
+                    (entry) => entry.Id === String(storageZoneId),
+                  ) === true,
+              ),
+              Stream.runCollect,
+              Effect.map((keys) => [...keys]),
+            );
+            expect(hostKeys).toHaveLength(1);
+            expect(hostKeys[0]?.Permissions).toEqual(["storagezone.statistics"]);
+            expect(hostKeys[0]?.Resources?.storagezone?.map((entry) => entry.Id)).toEqual([
+              String(storageZoneId),
+            ]);
+            // The permission reads neither the zone's settings nor its passwords.
+            const refused = yield* call("/zone/read");
+            expect({ ok: refused.ok, tag: refused.tag }).toEqual({ ok: false, tag: "Forbidden" });
+          }),
+        { timeout: 120_000 },
+      );
+    });
+
     describe("redeploy", () => {
       test(
         "the bound credentials survive an unchanged redeploy",
@@ -220,6 +291,8 @@ describe(
           const read = yield* call("/readwrite/download", { path: "redeploy/note.txt" });
           expectOk(read);
           expect(read.result).toBe("after redeploy");
+          // The scoped key's grant too.
+          expectOk(yield* call("/statistics"));
         }),
         { timeout: 300_000 },
       );

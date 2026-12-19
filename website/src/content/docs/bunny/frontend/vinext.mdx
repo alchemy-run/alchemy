@@ -7,7 +7,7 @@ import PackageManagers from "../../../../components/PackageManagers.astro";
 
 export const devDeps = "@alchemy.run/frontend-frameworks";
 
-`Bunny.Website.Vinext` deploys a [vinext](https://vinext.dev) App Router application to bunny.net, with no container. A pull zone serves the site: the client directory (`/_next/static/*`, `public/` files) comes from a storage zone, and every other path (pages, route handlers, `/_next/image`) renders in a middleware Edge Script on that pull zone, billed per request.
+`Bunny.Website.Vinext` deploys a [vinext](https://vinext.dev) App Router application to bunny.net, with no container. A pull zone serves the site: the client directory (`/_next/static/*`, `public/` files) comes from a storage zone, and every other path (pages, route handlers, `/_next/image`) renders in a middleware Edge Script on that pull zone, billed per request. The edge keeps what vinext marks cacheable, a static page or an ISR page for its `revalidate` window, and a deploy purges it.
 
 ## Install
 
@@ -55,7 +55,7 @@ Run `alchemy deploy`. `site.url` is the pull zone's address, `https://<name>.b-c
 ## Pass environment variables
 
 ```typescript
-const apiKey = yield* Config.redacted("API_KEY");
+const apiKey = yield* Config.Redacted("API_KEY");
 const site = yield* Bunny.Website.Vinext("Web", {
   // GREETING becomes a script variable, API_KEY a script secret
   env: { GREETING: "Hello from vinext!", API_KEY: apiKey },
@@ -84,7 +84,7 @@ const site = yield* Bunny.Website.Vinext("Web", {
 
 The server build is one bundled file in an Edge Script, with React bundled in. It must stay under 10 MB and start within 500 ms.
 
-The runtime refuses `node:vm`, `node:child_process` and `node:worker_threads`: a dependency that calls one while handling a request throws. ISR and `"use cache"` keep their data in the script's memory, which bunny.net discards whenever it starts a new instance.
+The runtime refuses `node:vm`, `node:child_process` and `node:worker_threads`: a dependency that calls one while handling a request throws. There is no image optimizer: `/_next/image` redirects to the source image. ISR and `"use cache"` keep their data in the script's memory, which bunny.net discards whenever it starts a new instance.
 
 ## Where next
 

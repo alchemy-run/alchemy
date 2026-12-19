@@ -759,6 +759,11 @@ The bunny.net hub: overview, What is bunny.net? (the account and its API key, st
 - [Vocs](https://alchemy.run/bunny/frontend/vocs) — Deploy a Vocs documentation site to bunny.net with Bunny.Website.Vocs — prerendered pages in a storage zone behind a pull zone.
 - [Waku](https://alchemy.run/bunny/frontend/waku) — Deploy a Waku app to bunny.net with Bunny.Website.Waku — the client build in a storage zone, server rendering in a middleware Edge Script, both behind one pull zone.
 
+## Bunny — APIs
+
+- [Effect HTTP API on an Edge Script](https://alchemy.run/bunny/apis/effect-http-api) — Build a schema-validated HTTP API with Effect's HttpApi module, serve it from a bunny.net Edge Script, and call it from a typed client.
+- [Effect RPC on an Edge Script](https://alchemy.run/bunny/apis/effect-rpc) — Build a typed RPC API with Effect's Rpc module, serve it from a bunny.net Edge Script, and call its procedures from a typed client.
+
 ## Hetzner — start here
 
 The Hetzner hub: overview, What is Hetzner? (projects, locations, Servers, Services, Volumes, networks, firewalls, load balancers, DNS and how Alchemy models each), and setup (project, API token, profile).
@@ -1724,4 +1729,4 @@ Say what the words of a business mean: classes and properties defined over a Dom
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~385 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~384 KB) — only fetch it when you need to locate a specific resource's reference page.

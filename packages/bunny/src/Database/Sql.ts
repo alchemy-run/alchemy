@@ -4,11 +4,12 @@ import {
   type Rows,
   type SqlExecutor,
 } from "@alchemy.run/sql/Migrations";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 
 /**
  * SQL over a Bunny Database's own endpoint: libSQL's Hrana-over-HTTP
@@ -81,7 +82,7 @@ const pipeline = (connection: SqlConnection, request: PipelineRequest) =>
     const response = yield* client
       .execute(
         HttpClientRequest.post(`${connection.url.replace(/\/$/, "")}/v2/pipeline`).pipe(
-          HttpClientRequest.bearerToken(Redacted.value(connection.token)),
+          HttpClientRequest.bearerToken(reveal(connection.token)),
           HttpClientRequest.bodyJsonUnsafe({ requests: [request, { type: "close" }] }),
         ),
       )

@@ -101,6 +101,11 @@ export type LogForwarding = Resource<
  * Forwards the logs of a Magic Containers application to a Syslog server in
  * real time, over UDP or TCP, as RFC 5424 or RFC 3164 messages. An
  * application has one log forwarding configuration.
+ *
+ * :::caution
+ * Changing `application` replaces the configuration: forwarding starts on
+ * the new application and stops on the old one.
+ * :::
  * @see https://docs.bunny.net/docs/magic-containers/log-forwarding
  *
  * ### Forwarding an application's logs
@@ -131,7 +136,7 @@ export type LogForwarding = Resource<
  *   port: 6514,
  *   protocol: "tcp",
  *   format: "rfc3164",
- *   token: yield* Config.redacted("SYSLOG_TOKEN"),
+ *   token: yield* Config.Redacted("SYSLOG_TOKEN"),
  * });
  * ```
  *
@@ -201,6 +206,10 @@ export const LogForwardingProvider = () =>
 
       return {
         stables: ["logForwardingId", "application"],
+
+        // A configuration is addressed by its application: delete it while
+        // the application is still there.
+        nuke: { dependsOn: ["Bunny.Containers.Application"] },
 
         // bunny.net keeps a configuration after its application is deleted,
         // so the application's own cleanup does not cover it. Ours are the

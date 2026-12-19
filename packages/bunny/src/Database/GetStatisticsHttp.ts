@@ -9,6 +9,10 @@ import type { DatabaseTimeRange } from "./GetUsage.ts";
 /**
  * Runtime layer for {@link GetStatistics} over the bunny.net API, with the
  * host's scoped API key.
+ *
+ * @layer
+ * @provides Bunny.Database.GetStatistics
+ * @product Bunny Database
  */
 export const GetStatisticsHttp = Layer.effect(
   GetStatistics,

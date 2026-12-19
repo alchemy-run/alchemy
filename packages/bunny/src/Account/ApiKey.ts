@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -165,6 +166,13 @@ export type ApiKey = Resource<
  * it is created. Any prop change therefore replaces the key and its value,
  * and a key Alchemy didn't create can't be adopted without reissuing it.
  * Creating keys needs the account API key (or a `globalAllow` key).
+ *
+ * :::caution
+ * Changing any prop replaces the key. The new key has a new value, and the
+ * old one stops working when it is deleted: every program that holds it
+ * needs the new value. With a `name` you chose, the old key is deleted
+ * before the new one exists.
+ * :::
  * @see https://docs.bunny.net/reference/createscopedapikeyendpoint_createscopedapikey
  *
  * ### Creating a scoped API key
@@ -402,7 +410,7 @@ export const ApiKeyProvider = () =>
             observed?.Id &&
             output &&
             observed.Id === output.apiKeyId &&
-            Redacted.value(output.key) !== "" &&
+            reveal(output.key) !== "" &&
             fingerprint(observedOf(observed, name)) === fingerprint(desired)
           ) {
             return { ...observedOf(observed, name), apiKeyId: observed.Id, key: output.key };

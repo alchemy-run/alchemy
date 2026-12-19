@@ -7,6 +7,10 @@ import { type ReadZoneClient, ZoneRead } from "./ZoneRead.ts";
 /**
  * Runtime layer for {@link ZoneRead} over the Edge Storage HTTP API. The host
  * holds the zone's read-only password.
+ *
+ * @layer
+ * @provides Bunny.Storage.ZoneRead
+ * @product Edge Storage
  */
 export const ReadZoneHttp = Layer.effect(
   ZoneRead,

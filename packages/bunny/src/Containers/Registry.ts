@@ -107,6 +107,11 @@ export type Registry = Resource<
  * bunny.net has no tags or labels. Alchemy recognises a registry as its own
  * by the generated name; a registry found under a `name` you chose, with no
  * prior state, is treated as someone else's until you deploy with `--adopt`.
+ *
+ * :::caution
+ * Changing `type` or `hostName` replaces the registry, which gets a new
+ * `registryId`.
+ * :::
  * @see https://docs.bunny.net/docs/magic-containers/image-registries
  *
  * ### Connecting a registry
@@ -115,7 +120,7 @@ export type Registry = Resource<
  * const ghcr = yield* Bunny.Containers.Registry("Ghcr", {
  *   type: "gitHub",
  *   userName: "acme",
- *   password: yield* Config.redacted("GHCR_TOKEN"),
+ *   password: yield* Config.Redacted("GHCR_TOKEN"),
  * });
  * ```
  *
@@ -125,7 +130,7 @@ export type Registry = Resource<
  *   type: "oci",
  *   hostName: "harbor.example.com",
  *   userName: "robot$magic-containers",
- *   password: yield* Config.redacted("HARBOR_SECRET"),
+ *   password: yield* Config.Redacted("HARBOR_SECRET"),
  * });
  * ```
  *
@@ -135,7 +140,7 @@ export type Registry = Resource<
  * const ghcr = yield* Bunny.Containers.Registry("Ghcr", {
  *   type: "gitHub",
  *   userName: "acme",
- *   password: yield* Config.redacted("GHCR_TOKEN"),
+ *   password: yield* Config.Redacted("GHCR_TOKEN"),
  * });
  *
  * const api = yield* Bunny.Containers.Application("Api", {
@@ -272,7 +277,8 @@ export const RegistryProvider = () =>
                 message: `bunny.net did not save container registry "${name}": ${saved.error ?? saved.status}`,
               });
             }
-            return yield* toAttrs(yield* get({ registryId: saved.id }));
+            const updated = yield* get({ registryId: saved.id });
+            return yield* toAttrs(updated);
           }
 
           // Sync. The password is never returned, so the last deployed one
@@ -286,7 +292,8 @@ export const RegistryProvider = () =>
           if (inSync) return yield* toAttrs(observed);
 
           yield* update({ registryId: observed.id, ...body });
-          return yield* toAttrs(yield* get({ registryId: observed.id }));
+          const current = yield* get({ registryId: observed.id });
+          return yield* toAttrs(current);
         }),
 
         // A deleted application releases its registry a moment after the

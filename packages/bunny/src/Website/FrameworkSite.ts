@@ -4,6 +4,7 @@ import * as DNS from "alchemy/DNS/Adapter";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
+import type { ExtraFile } from "alchemy/Util/extraFiles";
 import { initialCwd } from "alchemy/Util/Node";
 import {
   staticConfigFromAssets,
@@ -19,7 +20,7 @@ import type * as Redacted from "effect/Redacted";
 import { EdgeRule } from "../CDN/EdgeRule.ts";
 import { Hostname } from "../CDN/Hostname.ts";
 import { PullZone } from "../CDN/PullZone.ts";
-import { Application, type ApplicationProps } from "../Containers/Application.ts";
+import { Application, type ApplicationPropsBase } from "../Containers/Application.ts";
 import type { Providers } from "../Providers.ts";
 import { EdgeScript } from "../Scripting/EdgeScript.ts";
 import { StorageZone, type StorageZoneProps } from "../Storage/StorageZone.ts";
@@ -122,7 +123,7 @@ export interface ContainerSiteProps {
    * account API key, so a deploy needs a repository of yours:
    * `{ repository: "ghcr.io/acme/web" }`. Not needed under `alchemy dev`.
    */
-  push?: ApplicationProps["push"];
+  push?: ApplicationPropsBase["push"];
   /**
    * Registry bunny.net pulls the image through: a
    * `Bunny.Containers.Registry`, or its `registryId`. Needed when `push`
@@ -130,13 +131,13 @@ export interface ContainerSiteProps {
    * Container Registry.
    * @default public Docker Hub and GitHub Container Registry
    */
-  registry?: ApplicationProps["registry"];
+  registry?: ApplicationPropsBase["registry"];
   /**
    * Where the container runs and how many instances it has.
    * @default one instance in `DE`
    */
   container?: Pick<
-    ApplicationProps,
+    ApplicationPropsBase,
     "regions" | "additionalRegions" | "maxRegions" | "autoscaling"
   >;
 }
@@ -244,6 +245,15 @@ const NOT_ASSETS = ["serve-node.mjs"];
 /** A year: how long browsers keep a content-hashed file. */
 const IMMUTABLE_SECONDS = "31536000";
 
+/**
+ * Where a server build's middleware answers its release, and what a release
+ * looks like in the entry `@alchemy.run/frontend-frameworks`' bunny.net
+ * target writes (`BUNNY_RELEASE_PATH` in its `core/BunnyServe.ts`). That
+ * package can't be a dependency of this one: change both together.
+ */
+const RELEASE_PATH = "/.alchemy-release";
+const RELEASE_PATTERN = /alchemy-release:[0-9a-f]{16}/;
+
 type SiteProps = Pick<FrameworkSiteProps, "env" | "domain" | "storage">;
 
 /** bunny.net's limit on one edge rule: 5 triggers of 5 patterns each (probed 2026-12-19). */
@@ -280,6 +290,13 @@ const storedPaths = Effect.fn(function* (clientDir: string) {
   return [...directories, ...files];
 });
 
+// An Output can't fail, and a directory that can't be read stores nothing a
+// rule could name: every request is rendered. The site's `AssetDeployment`
+// reads the same directory: a missing one uploads no file, and one it can't
+// read fails the deploy with the file system's own error.
+const readableStoredPaths = (clientDir: string) =>
+  storedPaths(clientDir).pipe(Effect.orElseSucceed((): string[] => []));
+
 /**
  * Host the site: storage zone → (Edge Script) → pull zone → upload and
  * purge → custom hostname.
@@ -314,19 +331,22 @@ export const deploySite = Effect.fn(function* (props: {
   /** Directory of static files to publish. */
   readonly clientDir: Input<string>;
   /** Middleware entry of a server build. */
-  readonly serverEntry: Input<string> | undefined;
+  readonly serverEntry: Output.Output<string> | undefined;
   readonly spa: boolean;
   readonly errorPage: string | undefined;
   readonly immutableDirectory: string | undefined;
   /** The server program and image of a container-hosted site. */
   readonly container?:
-    | (ContainerSiteProps &
-        Pick<ApplicationProps, "extraFiles" | "packages"> & {
-          /** The Node serve entry the container runs. */
-          readonly main: Input<string>;
-          /** The directory of static files, once built: its listing names the stored paths. */
-          readonly clientDir: Output.Output<string>;
-        })
+    | (ContainerSiteProps & {
+        /** The Node serve entry the container runs. */
+        readonly main: Input<string>;
+        /** Files the image holds next to the serve entry. */
+        readonly extraFiles: Input<ReadonlyArray<ExtraFile>>;
+        /** Packages installed into the image, at the versions the project's lockfile resolves. */
+        readonly packages: ReadonlyArray<string> | undefined;
+        /** The directory of static files, once built: its listing names the stored paths. */
+        readonly clientDir: Output.Output<string>;
+      })
     | undefined;
 }): Effect.fn.Return<Website, never, Providers> {
   const { site } = props;
@@ -341,7 +361,10 @@ export const deploySite = Effect.fn(function* (props: {
   });
 
   const container = props.container;
-  const application =
+  // Typed as the application's own default environment, so the resource is
+  // a plain `Application`.
+  const containerEnv: Record<string, any> = site.env ?? {};
+  const application: Application | undefined =
     container !== undefined
       ? yield* Application("Container", {
           ...container.container,
@@ -350,7 +373,7 @@ export const deploySite = Effect.fn(function* (props: {
           packages: container.packages,
           push: container.push,
           registry: container.registry,
-          env: site.env ?? {},
+          env: containerEnv,
         })
       : undefined;
 
@@ -400,7 +423,7 @@ export const deploySite = Effect.fn(function* (props: {
       // The rule applies when the URL is none of the stored ones.
       triggerMatchingType: "all",
       triggers: Output.mapEffect(([clientDir, hostname]: [string, string]) =>
-        Effect.map(Effect.orDie(storedPaths(clientDir)), (paths) => {
+        Effect.map(readableStoredPaths(clientDir), (paths) => {
           const hosts = custom === undefined ? [hostname] : [hostname, custom];
           const patterns = paths
             .flatMap((stored) => hosts.map((host) => `https://${host}${stored}`))
@@ -428,6 +451,22 @@ export const deploySite = Effect.fn(function* (props: {
     sourcePath: props.clientDir,
     exclude: NOT_ASSETS,
     pullZone,
+    // The Edge Script that renders the pages names its release; a
+    // container's rollout already waits for the new image.
+    serving:
+      props.serverEntry === undefined || application !== undefined
+        ? undefined
+        : Output.mapEffect((entry: string) =>
+            Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem;
+              const source = yield* fs.readFileString(entry);
+              const release = source.match(RELEASE_PATTERN)?.[0];
+              return release === undefined ? undefined : { path: RELEASE_PATH, body: release };
+            }).pipe(
+              // An entry without a release (another target wrote it): no wait.
+              Effect.catch(() => Effect.succeed(undefined)),
+            ),
+          )(props.serverEntry),
     // A new release, or a new image, renders other pages than the ones the
     // edge kept. The image's hash is known only once its rollout is over.
     purgeKey:
@@ -554,11 +593,7 @@ export const makeFrameworkSite = Effect.fn("Bunny.Website.FrameworkSite")(functi
         main: built("Node serve entry")(build.serverEntry),
         clientDir,
         extraFiles: Output.mapEffect((dir: string) =>
-          packSiteExtraFiles(dir, files).pipe(
-            Effect.map((found) =>
-              (found ?? []).map((file) => ({ source: file.source, dest: file.dest })),
-            ),
-          ),
+          Effect.map(packSiteExtraFiles(dir, files), (found) => found ?? []),
         )(distDir),
         // Installed at the versions the project's lockfile resolves.
         packages: install,

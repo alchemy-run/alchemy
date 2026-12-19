@@ -7,6 +7,10 @@ import { LibraryRead, type ReadLibraryClient } from "./LibraryRead.ts";
 /**
  * Runtime layer for {@link LibraryRead} over the Stream HTTP API. The host
  * holds the library's read-only API key.
+ *
+ * @layer
+ * @provides Bunny.Stream.LibraryRead
+ * @product Stream
  */
 export const ReadLibraryHttp = Layer.effect(
   LibraryRead,
