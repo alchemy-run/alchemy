@@ -1094,6 +1094,50 @@ importers:
         specifier: 'catalog:'
         version: 19.3.0(@types/react@19.3.0)
 
+  examples/anthropic-agent:
+    dependencies:
+      '@alchemy.run/anthropic':
+        specifier: workspace:*
+        version: link:../../packages/anthropic
+      '@alchemy.run/cloudflare':
+        specifier: workspace:*
+        version: link:../../packages/cloudflare
+      '@distilled.cloud/anthropic':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/anthropic
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@alchemy.run/test':
+        specifier: workspace:*
+        version: link:../../packages/alchemy-test
+
+  examples/anthropic-messages:
+    dependencies:
+      '@alchemy.run/anthropic':
+        specifier: workspace:*
+        version: link:../../packages/anthropic
+      '@alchemy.run/cloudflare':
+        specifier: workspace:*
+        version: link:../../packages/cloudflare
+      '@distilled.cloud/anthropic':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/anthropic
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@alchemy.run/test':
+        specifier: workspace:*
+        version: link:../../packages/alchemy-test
+
   examples/archil-sandbox:
     dependencies:
       '@alchemy.run/archil':
@@ -10787,6 +10831,31 @@ importers:
         specifier: 'catalog:'
         version: 5.0.4(@opentelemetry/api@1.10.0)(@types/node@26.6.5)(@vitest/coverage-v8@5.0.4)(vite@8.4.4(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
 
+  packages/anthropic:
+    dependencies:
+      '@distilled.cloud/anthropic':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/anthropic
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/core
+    devDependencies:
+      '@alchemy.run/ai':
+        specifier: workspace:*
+        version: link:../ai
+      '@types/bun':
+        specifier: 'catalog:'
+        version: 1.4.3
+      alchemy:
+        specifier: workspace:*
+        version: link:../alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.0-beta
+
   packages/archil:
     dependencies:
       '@alchemy.run/docker':
@@ -12778,6 +12847,9 @@ importers:
       '@alchemy.run/ai':
         specifier: workspace:*
         version: link:../ai
+      '@alchemy.run/anthropic':
+        specifier: workspace:*
+        version: link:../anthropic
       '@alchemy.run/archil':
         specifier: workspace:*
         version: link:../archil
@@ -12925,6 +12997,9 @@ importers:
       '@distilled.cloud/acme':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/acme
+      '@distilled.cloud/anthropic':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/anthropic
       '@distilled.cloud/archil':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/archil
@@ -13978,6 +14053,9 @@ importers:
 
   stacks:
     devDependencies:
+      '@alchemy.run/anthropic':
+        specifier: workspace:*
+        version: link:../packages/anthropic
       '@alchemy.run/archil':
         specifier: workspace:*
         version: link:../packages/archil

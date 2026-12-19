@@ -281,6 +281,7 @@ export default defineConfig({
       files: [
         "packages/ai/src/McpServer.ts",
         "packages/ai/src/internal/HostTools.ts",
+        "packages/anthropic/src/AI/Harness.ts",
         "packages/opencode/src/Harness.ts",
         "packages/pi/src/Harness.ts",
         "packages/pi/src/internal/mcp.ts",

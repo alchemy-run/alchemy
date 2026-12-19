@@ -99,7 +99,7 @@ export const Model = <Self, const Ms extends List = List>(
           Layer.provide(AnthropicClient.layer({ apiKey: key, apiUrl })),
           Layer.provide(FetchHttpClient.layer),
         ),
-        harness,
+        { ...harness, id },
       );
     }),
   );

@@ -1,0 +1,67 @@
+---
+title: Anthropic
+description: Run Claude as an agent on Anthropic's infrastructure, call Claude from your own code, and manage your organization's workspaces, all from one Stack.
+---
+
+import HubMap from "../../../components/HubMap.astro";
+
+The Claude Platform is Anthropic's API for Claude. It answers one request at a time through the Messages API, and it runs Claude as an agent through Managed Agents: you define an agent once, and each run is a session in its own container, with the tools, credentials and memory you give it.
+
+## A quick example
+
+An Agent is a model, a system prompt and tools. An Environment is the container its sessions run in:
+
+```typescript
+const agent = yield* Anthropic.Agent("Writer", {
+  model: "claude-haiku-4-5",
+  system: "You write short, plain release notes. Answer with the notes alone.",
+  tools: [{ type: "agent_toolset_20260401" }],
+});
+const environment = yield* Anthropic.Environment("Sandbox", {
+  networking: { type: "limited", allowedHosts: [] },
+});
+```
+
+A Worker starts a session of that agent for each request:
+
+```typescript
+const sessions = yield* Anthropic.CreateSession(agent, environment);
+// in fetch:
+const session = yield* sessions.create({
+  initial_events: [
+    { type: "user.message", content: [{ type: "text", text: "Write the release notes." }] },
+  ],
+});
+```
+
+The same Worker can call Claude directly, with no agent or session:
+
+```typescript
+const createMessage = yield* Anthropic.CreateMessage();
+// in fetch:
+const message = yield* createMessage({
+  model: "claude-haiku-4-5",
+  max_tokens: 16,
+  system: "Answer with one word: bug, feature or question.",
+  messages: [{ role: "user", content: ticket }],
+});
+```
+
+## Where to start
+
+Start with [What is the Claude Platform?](/anthropic/what-is-anthropic). Connect a workspace in [Setup](/anthropic/setup), build an agent in the [tutorial](/anthropic/tutorial/part-1), then read [Keys and access](/anthropic/keys-and-access) to see which key each resource needs.
+
+<HubMap />
+
+## Out of scope
+
+These exist in the API and are not resources or bindings:
+
+- **API keys.** The API cannot create one or reveal one. Create keys in the Console; `Anthropic.UpdateApiKey` renames and deactivates them.
+- **Compliance review cases, and spend-limit increase requests.** Each is a request a person answers, not configuration.
+- **Google-managed data controls.** They apply only to Claude on Google Cloud.
+- **Organization members.** People join by accepting an `Anthropic.Invite`. Changing a member's organization role or removing them stays in the Console.
+
+These are built and need access the test organization does not have, so their full lifecycle has not been run: service accounts, federation issuers and rules, RBAC groups, telemetry destinations, organization webhooks and MCP tunnels (each needs an OAuth token, see [Keys and access](/anthropic/keys-and-access)), external keys, external storage, spend limits and Claude Code group settings (plan features), plugins, plugin marketplaces, the organization's Claude Code settings, and Claude Tag bundles, workspaces and channels (each needs a scope of its own on the Admin API key), dreams (a research preview), and `wag` vault credentials (a private beta).
+
+Made in the Console only, so a Stack configures them and never creates them: plugin marketplaces, Claude Tag bundles, and connected Slack workspaces.

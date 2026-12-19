@@ -80,7 +80,7 @@ Stages, credential profiles, auth providers, secrets and config, local developme
 - [Auth Providers](https://alchemy.run/environments/auth-providers) — An Auth Provider produces the credentials for a cloud's API calls — resolved lazily as Effects, so tokens and role sessions can refresh instead of pinning one static key.
 - [Custom Auth Provider](https://alchemy.run/environments/custom-auth-provider) — Add profile and CI credentials for a third-party API with a generated AuthProvider.
 - [Secrets & Config](https://alchemy.run/environments/secrets) — Use effect/Config to read env vars at Construction time and have Alchemy automatically bind them onto the deploy target.
-- [Secret providers](https://alchemy.run/environments/secret-providers) — Configure a stack with dotenv files, environment variables, Doppler, or Infisical.
+- [Secret providers](https://alchemy.run/environments/secret-providers) — Configure a stack with dotenv files, environment variables, AWS Secrets Manager, Doppler, or Infisical.
 - [Doppler](https://alchemy.run/environments/doppler) — Load a Doppler config into your Stack — log in with the browser on your machine, use a service token in CI.
 - [Infisical](https://alchemy.run/environments/infisical) — Load an Infisical environment into your Stack — a machine identity on your machine, the platform's own OIDC token in CI.
 - [1Password](https://alchemy.run/environments/1password) — Read 1Password Environments and op:// vault references into Effect Config using desktop authorization or a service account token.
@@ -479,7 +479,7 @@ Google Cloud as Stack resources — Cloud Run services and jobs, Firestore, Pub/
 
 - [BigQuery](https://alchemy.run/gcp/data/bigquery) — Create BigQuery datasets and tables, stream rows in, and run parameterized queries from Cloud Run with ReadTable and WriteTable bindings.
 - [Cloud SQL](https://alchemy.run/gcp/data/cloud-sql) — Run Postgres on Cloud SQL, connect Cloud Run to it over the Cloud SQL socket with GCP.SQL.Connect, and query it with Drizzle.
-- [Cloud Storage](https://alchemy.run/gcp/data/storage) — Create Cloud Storage buckets, read and write objects from Cloud Run with Read, Write, and ReadWrite bindings, and hand out signed download URLs.
+- [Cloud Storage](https://alchemy.run/gcp/data/storage) — Create Cloud Storage buckets, read and write objects from Cloud Run with Read, Write, and ReadWrite bindings, and hand out signed download and upload URLs.
 - [Firestore](https://alchemy.run/gcp/data/firestore) — Create a Firestore database and read and write documents from Cloud Run with typed Read, Write, and ReadWrite bindings.
 - [Memorystore](https://alchemy.run/gcp/data/memorystore) — Create a Memorystore for Redis instance and reach it from Cloud Run over Direct VPC egress with the ReadWriteRedis binding.
 
@@ -974,6 +974,21 @@ Turso SQLite databases as Stack resources: groups, databases, migrations, connec
 - [Tokens](https://alchemy.run/turso/tokens) — Create tokens for apps that run outside your Stack.
 - [Team & organization](https://alchemy.run/turso/organization) — Invite teammates and change your Turso organization's settings.
 
+## Anthropic
+
+Claude Managed Agents as Stack resources: agents, environments, vaults and credentials, memory stores, skills and scheduled deployments, plus bindings that start sessions, read and write memory, and call the Messages API from any Worker or Function. Organization resources: workspaces, members, rate limits, service accounts and federation.
+
+- [Anthropic](https://alchemy.run/anthropic) — Run Claude as an agent on Anthropic's infrastructure, call Claude from your own code, and manage your organization's workspaces, all from one Stack.
+- [What is the Claude Platform?](https://alchemy.run/anthropic/what-is-anthropic) — The concepts behind Anthropic's Claude Platform — organizations and workspaces, the three kinds of credential, agents, environments, sessions, vaults, memory and skills — and how @alchemy.run/anthropic models each of them.
+- [Setup](https://alchemy.run/anthropic/setup) — Install the Anthropic provider, give a profile your workspace's API key, and deploy.
+- [Part 1: Your First Agent](https://alchemy.run/anthropic/tutorial/part-1) — Declare a Claude Managed Agents agent and the environment its sessions run in, and deploy them.
+- [Part 2: Sessions from a Worker](https://alchemy.run/anthropic/tutorial/part-2) — Bind the agent to a Cloudflare Worker, start a session for each request, and read what the agent wrote.
+- [Part 3: A Skill and a Memory](https://alchemy.run/anthropic/tutorial/part-3) — Give the agent instructions it loads on demand, and notes it reads in every session.
+- [Part 4: Stages and CI](https://alchemy.run/anthropic/tutorial/part-4) — Keep each stage's agents apart with a workspace per stage, and deploy from CI with keys in environment variables.
+- [Keys and access](https://alchemy.run/anthropic/keys-and-access) — Choose the credential each Anthropic resource needs, and see what a Worker or Function is given when it binds one.
+- [Agents and sessions](https://alchemy.run/anthropic/agents) — Declare a Managed Agents agent with its environment, skills and memory, and start sessions of it from a Worker.
+- [Messages, files and batches](https://alchemy.run/anthropic/messages) — Call Claude directly from a Worker, count tokens before you send, upload files, and run requests in batches.
+
 ## E2B
 
 E2B sandboxes for agents: what E2B is, team and API keys, network rules and egress secrets, templates, sandboxes from any Worker, warm snapshots and forks, programs baked into templates, volumes, and lifecycle events.
@@ -1056,7 +1071,7 @@ Work described as processes that run on any agent harness: prose that mentions t
 - [Thread state](https://alchemy.run/ai/thread-state) — Declare typed state a session keeps beside its transcript with AI.ThreadState. Tools read and write it, the code that holds the session reads and writes it from outside, and the model never sees it.
 - [MCP servers](https://alchemy.run/ai/mcp-servers) — Name an MCP server once with AI.McpServer, reach it with an Effect AI McpClient Layer, and give its tools to any harness.
 - [Code mode](https://alchemy.run/ai/code-mode) — List tools inside AI.CodeMode and the model reaches them from a program it writes, against typed declarations of each tool, on any harness.
-- [Choose a harness](https://alchemy.run/ai/harnesses) — A process names no coding agent. Provide Pi.HarnessLive or OpenCode.HarnessLive where its Layers are provided, and set the model sessions run on with AI.DefaultModel.
+- [Choose a harness](https://alchemy.run/ai/harnesses) — A process names no coding agent. Provide Pi.HarnessLive, OpenCode.HarnessLive or AnthropicAI.HarnessLive where its Layers are provided, and set the model sessions run on with AI.DefaultModel.
 - [Pi](https://alchemy.run/ai/pi) — Run sessions on Pi Durable, the engine of the Pi coding agent. Conversations in a Durable Object's SQLite, tools and models as Layers, coding tools in a sandbox, extensions, and runs that resume after a crash.
 - [OpenCode](https://alchemy.run/ai/opencode) — Run sessions on OpenCode inside a Cloudflare Durable Object. Your models answer its requests and your tools run beside it, and a sandbox is only where tools find files and a shell.
 - [Sandboxes](https://alchemy.run/ai/sandboxes) — AI.Sandboxes maps each conversation to a sandbox on Boat, E2B, Daytona, Modal, Archil or Cloudflare Containers, and AI.Sandbox gives a tool that conversation's files and shell.
@@ -1649,4 +1664,4 @@ Say what the words of a business mean: classes and properties defined over a Dom
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~371 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~374 KB) — only fetch it when you need to locate a specific resource's reference page.

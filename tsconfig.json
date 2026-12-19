@@ -51,6 +51,9 @@
       "path": "./submodules/distilled/packages/axiom/tsconfig.json"
     },
     {
+      "path": "./submodules/distilled/packages/anthropic/tsconfig.json"
+    },
+    {
       "path": "./submodules/distilled/packages/azure/tsconfig.json"
     },
     {
@@ -134,6 +137,9 @@
     },
     {
       "path": "./packages/axiom/tsconfig.json"
+    },
+    {
+      "path": "./packages/anthropic/tsconfig.json"
     },
     {
       "path": "./packages/azure/tsconfig.json"
@@ -492,6 +498,12 @@
     },
     {
       "path": "./examples/e2b-program/tsconfig.json"
+    },
+    {
+      "path": "./examples/anthropic-agent/tsconfig.json"
+    },
+    {
+      "path": "./examples/anthropic-messages/tsconfig.json"
     },
     {
       "path": "./examples/boat-agent-sandbox/tsconfig.json"

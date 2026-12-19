@@ -1,0 +1,159 @@
+---
+title: Agents and sessions
+description: Declare a Managed Agents agent with its environment, skills and memory, and start sessions of it from a Worker.
+---
+
+Managed Agents runs Claude as an agent on Anthropic's infrastructure. Four things stay the same between runs, and you declare them: the agent, the environment, the skills it can load, and the memory it keeps. One thing is a run: a session, which your code starts.
+
+The full project is the [`anthropic-agent`](https://github.com/alchemy-run/alchemy/tree/main/examples/anthropic-agent) example.
+
+## Declare memory and an environment
+
+A memory store holds documents an agent reads and writes across sessions. An environment is the container each session runs in, and says what it may reach:
+
+```typescript
+// src/Agent.ts
+import * as Anthropic from "@alchemy.run/anthropic";
+import * as Effect from "effect/Effect";
+
+/** What the agent remembers from one session to the next. */
+export const Notes = Anthropic.MemoryStore("Notes", {
+  description: "Decisions and preferences the writer should keep to.",
+});
+
+/** The container each session runs in. It may reach nothing outside. */
+export const Sandbox = Anthropic.Environment("Sandbox", {
+  networking: { type: "limited", allowedHosts: [] },
+});
+```
+
+## Declare the agent with a skill
+
+A skill is a folder with a `SKILL.md`. The agent loads it when a task matches the skill's description. Every change to an agent stores a new version:
+
+```diff lang="typescript"
+// src/Agent.ts
++/** The agent: a model, a system prompt, the built-in tools and one skill. */
++export const Writer = Effect.gen(function* () {
++  const releaseNotes = yield* Anthropic.Skill("ReleaseNotes", { dir: "./skills/release-notes" });
++  return yield* Anthropic.Agent("Writer", {
++    model: "claude-haiku-4-5",
++    system: "You write short, plain release notes. Answer with the notes alone.",
++    tools: [{ type: "agent_toolset_20260401" }],
++    skills: [{ type: "custom", skillId: releaseNotes.skillId }],
++  });
++});
+```
+
+## Bind sessions to a Worker
+
+`Anthropic.CreateSession` gives a Worker a client for sessions of one agent in one environment. Memory stores and vaults you list are mounted into every session it starts:
+
+```typescript
+// src/Api.ts
+const writer = yield* Writer;
+const sessions = yield* Anthropic.CreateSession(writer, Sandbox, {
+  memoryStores: [{ store: Notes, access: "read_only" }],
+});
+const notes = yield* Anthropic.ReadWriteMemoryStore(Notes);
+```
+
+Provide the bindings' layers on the Worker:
+
+```typescript
+// src/Api.ts
+const Bindings = Layer.mergeAll(Anthropic.CreateSessionHttp, Anthropic.ReadWriteMemoryStoreHttp);
+```
+
+The Worker calls the API with the stack's API key. See [what a binding gives its host](/anthropic/keys-and-access#what-a-binding-gives-its-host).
+
+## Start a session
+
+A session's container starts when it gets its first user event. Set a `budget` so one session cannot spend without limit:
+
+```typescript
+// src/Api.ts
+const task = yield* request.text;
+const session = yield* sessions.create({
+  title: "Release notes",
+  // A quarter of list-price usage is far more than one answer costs.
+  budget: { type: "limit", max_list_cost: { currency: "USD", amount: "25" } },
+  initial_events: [
+    { type: "user.message", content: [{ type: "text", text: task }] },
+  ],
+});
+```
+
+Sessions your Worker starts are tagged with the stack, stage and Worker, and are not deleted when you destroy the stack.
+
+## Read what the agent said
+
+A session's events are its history. `Anthropic.agentText` picks out the agent's messages:
+
+```typescript
+// src/Api.ts
+const session = yield* sessions.get(id);
+const events = yield* sessions.events(id).pipe(Stream.runCollect);
+return yield* HttpServerResponse.json({
+  status: session.status,
+  replies: Anthropic.agentText(events),
+});
+```
+
+The session is done with a turn when its `status` is `idle`.
+
+## Write to the agent's memory
+
+Write a document from your own code, and every later session reads it:
+
+```typescript
+// src/Api.ts
+const body = yield* request.text;
+const note = yield* notes.put(`/${id}.md`, body);
+```
+
+## Delete a session
+
+```typescript
+// src/Api.ts
+yield* sessions.delete(id);
+```
+
+## Give a session credentials
+
+A vault holds the credentials sessions use to reach MCP servers and outside APIs. The agent never sees a secret: the platform attaches it to requests as they leave the container.
+
+```typescript
+const vault = yield* Anthropic.Vault("Team", {});
+yield* Anthropic.VaultCredential("Linear", {
+  vault: vault.vaultId,
+  auth: {
+    type: "static_bearer",
+    mcpServerUrl: "https://mcp.linear.app/mcp",
+    token: Config.Redacted("LINEAR_API_KEY"),
+  },
+});
+```
+
+Pass the vault to `CreateSession` as `vaults: [vault]`. For a vault per end user, created while your app runs, use `Anthropic.CreateVault`.
+
+## Run an agent on a schedule
+
+A deployment starts a session of an agent on a cron schedule, with no Worker involved:
+
+```typescript
+yield* Anthropic.Deployment("DailyReport", {
+  agent: { id: agent.agentId, version: agent.version },
+  environment: environment.environmentId,
+  initialEvents: [
+    { type: "user.message", content: [{ type: "text", text: "Write the daily report." }] },
+  ],
+  schedule: { expression: "0 9 * * 1-5", timezone: "America/Los_Angeles" },
+});
+```
+
+`Anthropic.RunDeployment` starts a run on demand and reads past runs.
+
+## Write the agent as an AI.Process
+
+To write an agent as prose with typed tools that run in your own Durable Object, use Alchemy AI on this platform. See [Run them on Claude Managed Agents](/ai/harnesses#run-them-on-claude-managed-agents).

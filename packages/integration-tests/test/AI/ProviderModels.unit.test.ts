@@ -121,7 +121,8 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
             images: true,
           }),
         ),
-      ).toEqual({ contextWindow: 200_000, images: true });
+        // The id says which Claude model it is, for a harness Anthropic runs the model for.
+      ).toEqual({ contextWindow: 200_000, images: true, id: "claude-opus-5-5" });
       expect(
         yield* optionsOf(
           Fast,
