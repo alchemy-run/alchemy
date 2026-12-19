@@ -6,6 +6,7 @@ import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { testName } from "../names.ts";
 import { eventually, expectFound } from "./lookup.ts";
 
@@ -16,7 +17,31 @@ const tags = ["provider:braintrust", "provider:braintrust:project-group", "live"
 const getProjectGroup = (projectGroupId: string) =>
   braintrust.getProjectGroup({ project_group_id: projectGroupId });
 
-const expectProjectGroupGone = (projectGroupId: string) =>
+const OWNER_ROLE_ID = "7c1a37d9-00ac-4e61-b19a-499f4f4b30df";
+
+/**
+ * The owners group Braintrust makes with every project group: it holds the
+ * Owner role on the project group, and deleting the project group leaves it
+ * behind unless the provider deletes it.
+ */
+const ownersGroupOf = (projectGroupId: string) =>
+  Effect.gen(function* () {
+    const ownerGroupIds = (acls: ReadonlyArray<braintrust.Acl>) =>
+      acls.flatMap((acl) => (acl.role_id === OWNER_ROLE_ID && acl.group_id ? [acl.group_id] : []));
+    const acls = yield* eventually(
+      Stream.runCollect(
+        braintrust.listOrgAcls.items({ object_type: "project_group", object_id: projectGroupId }),
+      ),
+      (acls) => expect(ownerGroupIds(acls)).toHaveLength(1),
+    );
+    const [groupId] = ownerGroupIds(acls);
+    const group = yield* braintrust.getGroup({ group_id: groupId });
+    expect(group.name).toMatch(/ owners( \(\d+\))?$/);
+    expect(group.description).toMatch(/^Owners of the .+ project group$/);
+    return groupId;
+  });
+
+const expectProjectGroupGone = (projectGroupId: string, ownersGroupId: string) =>
   Effect.gen(function* () {
     const exists = yield* getProjectGroup(projectGroupId).pipe(
       Effect.map(() => true),
@@ -24,6 +49,13 @@ const expectProjectGroupGone = (projectGroupId: string) =>
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
+    yield* eventually(
+      braintrust.getGroup({ group_id: ownersGroupId }).pipe(
+        Effect.map((group) => !!group.deleted_at),
+        Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(true)),
+      ),
+      (gone) => expect(gone).toBe(true),
+    );
   });
 
 const membersOf = (projectGroupId: string) =>
@@ -42,6 +74,7 @@ test.provider(
       expect(created.name).toBe(group.name);
       expect(created.org_id).toBe(group.orgId);
       expect(created.description).toBe("first");
+      const owners = yield* ownersGroupOf(group.projectGroupId);
       yield* expectFound(Braintrust.ProjectGroup.lookup({ name: group.name }), group);
 
       const plan = yield* stack.plan(
@@ -64,7 +97,7 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectProjectGroupGone(group.projectGroupId);
+      yield* expectProjectGroupGone(group.projectGroupId, owners);
     }),
   { tags, timeout: 120_000 },
 );
@@ -89,6 +122,8 @@ test.provider(
         });
 
       const first = yield* stack.deploy(program(["A"], "kept"));
+      const ownersA = yield* ownersGroupOf(first.a);
+      const ownersB = yield* ownersGroupOf(first.b);
       expect(yield* membersOf(first.a)).toEqual([first.projectId]);
       expect(yield* membersOf(first.b)).toEqual([]);
 
@@ -110,8 +145,8 @@ test.provider(
       expect(yield* membersOf(first.b)).toEqual([]);
 
       yield* stack.destroy();
-      yield* expectProjectGroupGone(first.a);
-      yield* expectProjectGroupGone(first.b);
+      yield* expectProjectGroupGone(first.a, ownersA);
+      yield* expectProjectGroupGone(first.b, ownersB);
     }),
   { tags, timeout: 180_000 },
 );
@@ -130,6 +165,7 @@ test.provider(
         });
 
       const { groupId, projectId } = yield* stack.deploy(program("first"));
+      const owners = yield* ownersGroupOf(groupId);
       // Out of band, as someone would in the Braintrust UI.
       yield* braintrust.updateProjectGroup({
         project_group_id: groupId,
@@ -140,7 +176,7 @@ test.provider(
       expect(yield* membersOf(groupId)).toEqual([projectId]);
 
       yield* stack.destroy();
-      yield* expectProjectGroupGone(groupId);
+      yield* expectProjectGroupGone(groupId, owners);
     }),
   { tags, timeout: 120_000 },
 );
@@ -154,6 +190,7 @@ test.provider(
       const group = yield* stack.deploy(
         Braintrust.ProjectGroup("ProjectGroup", { name: testName("alchemy-test-bt-pg-a") }),
       );
+      const owners = yield* ownersGroupOf(group.projectGroupId);
       const renamed = yield* stack.deploy(
         Braintrust.ProjectGroup("ProjectGroup", { name: testName("alchemy-test-bt-pg-b") }),
       );
@@ -162,8 +199,9 @@ test.provider(
         expect(observed.name).toBe(testName("alchemy-test-bt-pg-b"));
       });
 
+      // Braintrust keeps the owners group's first name; delete still finds it.
       yield* stack.destroy();
-      yield* expectProjectGroupGone(group.projectGroupId);
+      yield* expectProjectGroupGone(group.projectGroupId, owners);
     }),
   { tags, timeout: 120_000 },
 );
@@ -175,6 +213,7 @@ test.provider(
       yield* stack.destroy();
       const name = testName("alchemy-test-bt-foreign-pg");
       const foreign = yield* braintrust.createProjectGroup({ name });
+      const owners = yield* ownersGroupOf(foreign.id);
 
       const app = (allow: boolean) =>
         Braintrust.ProjectGroup("ProjectGroup", { name, description: "adopted" }).pipe(
@@ -192,7 +231,7 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectProjectGroupGone(foreign.id);
+      yield* expectProjectGroupGone(foreign.id, owners);
     }),
   { tags, timeout: 120_000 },
 );

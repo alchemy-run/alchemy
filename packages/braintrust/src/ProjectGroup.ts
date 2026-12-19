@@ -66,6 +66,10 @@ export interface ProjectGroupLookup {
  * found under an explicit `name` with no prior state is refused unless
  * adopted (`adopt(true)` or `--adopt`).
  *
+ * Braintrust makes an owners group with each project group, named
+ * `<name> owners` and holding the Owner role on it. Deleting the project
+ * group deletes that owners group too, along with any members added to it.
+ *
  * ### Creating a Project Group
  * **Example:** A project group with two projects in it
  * ```typescript
@@ -120,6 +124,49 @@ const getById = (projectGroupId: string) =>
     Effect.map(unlessDeleted),
     Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
   );
+
+/** Braintrust's built-in Owner role, the same id in every organization. */
+const OWNER_ROLE_ID = "7c1a37d9-00ac-4e61-b19a-499f4f4b30df";
+
+const getGroup = (groupId: string) =>
+  braintrust.getGroup({ group_id: groupId }).pipe(
+    Effect.map(unlessDeleted),
+    Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
+  );
+
+/**
+ * Whether a group has the name and description Braintrust gives the owners
+ * group it makes with a project group: `<name> owners`, or `<name> owners (2)`
+ * when that name is taken. The name is the project group's at creation: it
+ * doesn't follow a rename.
+ */
+const isOwnersGroup = (group: braintrust.Group) => {
+  const name = /^(.+) owners(?: \(\d+\))?$/.exec(group.name)?.[1];
+  return name !== undefined && group.description === `Owners of the ${name} project group`;
+};
+
+/**
+ * The owners groups Braintrust made for a project group: those holding the
+ * Owner role on it and named the way Braintrust names them, so a group
+ * someone granted ownership by hand is never one of them. Read while the
+ * project group exists: Braintrust hides a deleted object's ACLs.
+ */
+const findOwnersGroups = Effect.fn(function* (projectGroupId: string) {
+  const acls = yield* Stream.runCollect(
+    braintrust.listAcls.items({
+      object_type: "project_group",
+      object_id: projectGroupId,
+      role_id: OWNER_ROLE_ID,
+    }),
+  );
+  const groupIds = new Set(
+    acls.flatMap((acl) => (acl.role_id === OWNER_ROLE_ID && acl.group_id ? [acl.group_id] : [])),
+  );
+  const groups = yield* Effect.forEach([...groupIds], getGroup);
+  return groups.filter(
+    (group): group is braintrust.Group => group !== undefined && isOwnersGroup(group),
+  );
+});
 
 const findByName = (name: string) =>
   braintrust.listProjectGroups.items({ project_group_name: name }).pipe(
@@ -184,7 +231,21 @@ export const ProjectGroupProvider = () =>
 
           return toAttributes(group);
         }),
-        delete: Effect.fn(function* ({ output }) {
+        delete: Effect.fn(function* ({ output, session }) {
+          // Braintrust leaves the owners group behind when the project group
+          // goes. Delete it first: once the project group is gone its ACLs
+          // no longer list, so a retry after a failure between the two
+          // deletes could not find it.
+          for (const group of yield* findOwnersGroups(output.projectGroupId)) {
+            yield* session.note(`Deleting owners group ${group.name}...`);
+            yield* braintrust
+              .deleteGroup({ group_id: group.id })
+              .pipe(
+                Effect.catchTag("NotFoundOrForbidden", () =>
+                  confirmDeleted("group", group.id, getGroup(group.id)),
+                ),
+              );
+          }
           yield* braintrust
             .deleteProjectGroup({ project_group_id: output.projectGroupId })
             .pipe(
