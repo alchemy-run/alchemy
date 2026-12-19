@@ -1,5 +1,6 @@
 import type * as iam from "@distilled.cloud/aws/iam";
 import { toWireDays, toWireSeconds } from "alchemy/Util/Duration";
+import { normalizeNulls, stableStringify, stableValue } from "alchemy/Util/stable";
 import type { Partition } from "../Partition.ts";
 import type { PolicyDocument, PolicyStatement } from "./Policy.ts";
 
@@ -75,18 +76,6 @@ export const oldestNondefaultPolicyVersion = (versions: iam.PolicyVersion[] | un
     .filter((version) => !version.IsDefaultVersion && version.VersionId)
     .sort((a, b) => (a.CreateDate?.getTime() ?? 0) - (b.CreateDate?.getTime() ?? 0))[0];
 
-const canonicalJson = (value: unknown): unknown =>
-  Array.isArray(value)
-    ? value.map(canonicalJson)
-    : value !== null && typeof value === "object"
-      ? Object.fromEntries(
-          Object.entries(value)
-            .filter(([, v]) => v !== undefined)
-            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-            .map(([k, v]) => [k, canonicalJson(v)]),
-        )
-      : value;
-const statementKey = (value: unknown) => JSON.stringify(canonicalJson(value));
 const sortedSet = (value: string | readonly string[]) =>
   [...new Set(typeof value === "string" ? [value] : value)].sort();
 
@@ -111,10 +100,14 @@ export const compactPolicyStatements = (
       ...(statement.Resource === undefined ? {} : { Resource: sortedSet(statement.Resource) }),
     }))
     .sort((a, b) =>
-      statementKey(a) < statementKey(b) ? -1 : statementKey(a) > statementKey(b) ? 1 : 0,
+      stableStringify(a) < stableStringify(b)
+        ? -1
+        : stableStringify(a) > stableStringify(b)
+          ? 1
+          : 0,
     );
   const unique = [
-    ...new Map(normalized.map((statement) => [statementKey(statement), statement])).values(),
+    ...new Map(normalized.map((statement) => [stableStringify(statement), statement])).values(),
   ];
   const merge = (input: PolicyStatement[], field: "Action" | "Resource") => {
     const groups = new Map<string, PolicyStatement>();
@@ -125,13 +118,13 @@ export const compactPolicyStatements = (
         statement.NotAction ||
         statement.NotResource
       ) {
-        groups.set(`opaque:${statementKey(statement)}`, statement);
+        groups.set(`opaque:${stableStringify(statement)}`, statement);
         continue;
       }
       const identity = Object.fromEntries(
         Object.entries(statement).filter(([k]) => k !== field && k !== "Sid"),
       );
-      const groupKey = `merge:${statementKey(identity)}`;
+      const groupKey = `merge:${stableStringify(identity)}`;
       const previous = groups.get(groupKey);
       groups.set(
         groupKey,
@@ -146,8 +139,12 @@ export const compactPolicyStatements = (
     return [...groups.values()];
   };
   return merge(merge(unique, "Resource"), "Action")
-    .map((s) => canonicalJson(s) as PolicyStatement)
+    .map((s) => stableValue(normalizeNulls(s)) as PolicyStatement)
     .sort((a, b) =>
-      statementKey(a) < statementKey(b) ? -1 : statementKey(a) > statementKey(b) ? 1 : 0,
+      stableStringify(a) < stableStringify(b)
+        ? -1
+        : stableStringify(a) > stableStringify(b)
+          ? 1
+          : 0,
     );
 };
