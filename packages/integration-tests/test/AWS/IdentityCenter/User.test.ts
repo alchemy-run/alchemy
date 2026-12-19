@@ -36,15 +36,19 @@ describe.sequential("User", live, () => {
         const userName = `alchemy-person-${stack.stage}@example.com`;
         const person = (props: Partial<AWS.IdentityCenter.UserProps> = {}) =>
           AWS.IdentityCenter.User("Person", {
-            userName,
-            displayName: "Alice Example",
-            name: { givenName: "Alice", familyName: "Example", middleName: "Marie" },
-            emails: [{ value: userName, type: "work", primary: true }],
+            userName: Redacted.make(userName),
+            displayName: Redacted.make("Alice Example"),
+            name: {
+              givenName: Redacted.make("Alice"),
+              familyName: Redacted.make("Example"),
+              middleName: Redacted.make("Marie"),
+            },
+            emails: [{ value: Redacted.make(userName), type: "work", primary: true }],
             ...props,
           });
 
         const created = yield* stack.deploy(person());
-        expect(created.userName).toBe(userName);
+        expect(reveal(created.userName)).toBe(userName);
         const found = yield* identitystore.getUserId({
           IdentityStoreId: created.identityStoreId,
           AlternateIdentifier: {
@@ -55,9 +59,9 @@ describe.sequential("User", live, () => {
 
         const renamed = `${userName}.renamed`;
         const desired = {
-          userName: renamed,
-          displayName: "Alice Updated",
-          name: { givenName: "Alicia", familyName: "Example" },
+          userName: Redacted.make(renamed),
+          displayName: Redacted.make("Alice Updated"),
+          name: { givenName: Redacted.make("Alicia"), familyName: Redacted.make("Example") },
           emails: undefined,
         };
         const updated = yield* stack.deploy(person(desired));
@@ -139,9 +143,9 @@ describe.sequential("User", live, () => {
         });
         const person = AWS.IdentityCenter.User("Person", {
           identityStoreId,
-          userName,
-          displayName: "Adopted Person",
-          name: { givenName: "New", familyName: "Person" },
+          userName: Redacted.make(userName),
+          displayName: Redacted.make("Adopted Person"),
+          name: { givenName: Redacted.make("New"), familyName: Redacted.make("Person") },
         });
 
         const refused = yield* stack.deploy(person).pipe(Effect.flip);
@@ -174,9 +178,9 @@ describe.sequential("User", live, () => {
         });
         const changed = AWS.IdentityCenter.User("Person", {
           identityStoreId,
-          userName,
-          displayName: "Explicitly Adopted Again",
-          name: { givenName: "New", familyName: "Person" },
+          userName: Redacted.make(userName),
+          displayName: Redacted.make("Explicitly Adopted Again"),
+          name: { givenName: Redacted.make("New"), familyName: Redacted.make("Person") },
         });
         const refusedReplacement = yield* stack.deploy(changed).pipe(Effect.flip);
         expect(refusedReplacement).toMatchObject({ _tag: "OwnedBySomeoneElse" });
@@ -197,9 +201,9 @@ describe.sequential("User", live, () => {
         const recreated = yield* stack.deploy(
           AWS.IdentityCenter.User("Person", {
             identityStoreId,
-            userName,
-            displayName: "Recreated Person",
-            name: { givenName: "New", familyName: "Person" },
+            userName: Redacted.make(userName),
+            displayName: Redacted.make("Recreated Person"),
+            name: { givenName: Redacted.make("New"), familyName: Redacted.make("Person") },
           }),
         );
         expect(recreated.userId).not.toBe(adoptedAgain.userId);
@@ -227,9 +231,9 @@ describe.sequential("User", live, () => {
         yield* stack.destroy();
         const userName = `alchemy-shared-person-${stack.stage}@example.com`;
         const props = {
-          userName,
-          displayName: "First owner",
-          name: { givenName: "Shared", familyName: "Person" },
+          userName: Redacted.make(userName),
+          displayName: Redacted.make("First owner"),
+          name: { givenName: Redacted.make("Shared"), familyName: Redacted.make("Person") },
         };
         const deployed = yield* stack
           .deploy(
@@ -237,7 +241,7 @@ describe.sequential("User", live, () => {
               const first = yield* AWS.IdentityCenter.User("First", props);
               const second = yield* AWS.IdentityCenter.User("Second", {
                 ...props,
-                displayName: "Other owner",
+                displayName: Redacted.make("Other owner"),
               });
               return { first, second };
             }),
@@ -279,9 +283,9 @@ describe.sequential("User", live, () => {
         const resources = (displayName: string) =>
           Effect.gen(function* () {
             const user = yield* AWS.IdentityCenter.User("Person", {
-              userName: `alchemy-dependent-person-${stack.stage}@example.com`,
-              displayName,
-              name: { givenName: "Dependent", familyName: "Person" },
+              userName: Redacted.make(`alchemy-dependent-person-${stack.stage}@example.com`),
+              displayName: Redacted.make(displayName),
+              name: { givenName: Redacted.make("Dependent"), familyName: Redacted.make("Person") },
             });
             const group = yield* AWS.IdentityCenter.Group("Dependent", {
               displayName: Output.map(user.userId, Redacted.make),

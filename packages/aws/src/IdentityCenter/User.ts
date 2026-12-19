@@ -3,7 +3,7 @@ import { OwnedBySomeoneElse, unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { reveal } from "alchemy/Util/Redaction";
+import { reveal, toRedacted } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -21,20 +21,23 @@ export class UserUnexpectedResponse extends Data.TaggedError("UserUnexpectedResp
   readonly cause?: unknown;
 }> {}
 
-/** A user's name parts, as the identity store records them. */
+/**
+ * A user's name parts, as the identity store records them. Names are personal
+ * data, so each part is {@link Redacted}.
+ */
 export interface UserName {
   /** The full name, formatted for display. */
-  formatted?: string;
+  formatted?: Redacted.Redacted<string>;
   /** The given name. */
-  givenName?: string;
+  givenName?: Redacted.Redacted<string>;
   /** The family name. */
-  familyName?: string;
+  familyName?: Redacted.Redacted<string>;
   /** The middle name. */
-  middleName?: string;
+  middleName?: Redacted.Redacted<string>;
   /** An honorific preceding the name. */
-  honorificPrefix?: string;
+  honorificPrefix?: Redacted.Redacted<string>;
   /** An honorific following the name. */
-  honorificSuffix?: string;
+  honorificSuffix?: Redacted.Redacted<string>;
 }
 
 /**
@@ -43,15 +46,15 @@ export interface UserName {
  */
 export interface UserNameProps extends UserName {
   /** The required given name. */
-  givenName: string;
+  givenName: Redacted.Redacted<string>;
   /** The required family name. */
-  familyName: string;
+  familyName: Redacted.Redacted<string>;
 }
 
 /** A user's email address. */
 export interface UserEmail {
   /** The email address. */
-  value: string;
+  value: Redacted.Redacted<string>;
   /** e.g. `"work"`. */
   type?: string;
   /** Whether this is the user's primary address. */
@@ -77,11 +80,11 @@ export interface UserProps {
    * The user's unique name in the identity store, usually an email address.
    * Users sign in with it.
    */
-  userName: string;
+  userName: Redacted.Redacted<string>;
   /**
    * The name shown for the user. Identity Center requires one.
    */
-  displayName: string;
+  displayName: Redacted.Redacted<string>;
   /**
    * The user's name parts. Identity Center requires `givenName` and
    * `familyName`. Removing an optional part from the props leaves the value
@@ -103,9 +106,9 @@ export interface User extends Resource<
     /** The unique ID of the user. */
     userId: string;
     /** The user's unique name in the identity store. */
-    userName: string;
+    userName: Redacted.Redacted<string>;
     /** The name shown for the user. */
-    displayName: string | undefined;
+    displayName: Redacted.Redacted<string> | undefined;
     /** The user's name parts. */
     name: UserName | undefined;
     /** The user's email addresses. */
@@ -140,10 +143,10 @@ export interface User extends Resource<
  * ```typescript
  * const alice = yield* User("Alice", {
  *   identityStoreId: idc.identityStoreId,
- *   userName: "alice@example.com",
- *   displayName: "Alice Example",
- *   name: { givenName: "Alice", familyName: "Example" },
- *   emails: [{ value: "alice@example.com", primary: true }],
+ *   userName: Redacted.make("alice@example.com"),
+ *   displayName: Redacted.make("Alice Example"),
+ *   name: { givenName: Redacted.make("Alice"), familyName: Redacted.make("Example") },
+ *   emails: [{ value: Redacted.make("alice@example.com"), primary: true }],
  * });
  * ```
  *
@@ -229,8 +232,8 @@ export const UserProvider = () =>
             const created = yield* identitystore
               .createUser({
                 IdentityStoreId: identityStoreId,
-                UserName: Redacted.make(news.userName),
-                DisplayName: Redacted.make(news.displayName),
+                UserName: news.userName,
+                DisplayName: news.displayName,
                 Name: toWireName(news.name),
                 Emails: news.emails?.map(toWireEmail),
               })
@@ -245,7 +248,7 @@ export const UserProvider = () =>
               (yield* readUserByUserName(identityStoreId, news.userName));
             if (!existing) {
               return yield* new UserUnexpectedResponse({
-                message: `user '${news.userName}' not found after create`,
+                message: `user for '${id}' not found after create`,
               });
             }
           }
@@ -260,10 +263,10 @@ export const UserProvider = () =>
             !(yield* adoptionAllowed(fqn))
           ) {
             return yield* new OwnedBySomeoneElse({
-              message: `Cannot adopt user '${news.userName}' (${existing.userId}) in identity store '${identityStoreId}': this resource did not create it. Re-run with \`--adopt\` (or wrap the effect in \`adopt(true)\`) to take it over.`,
+              message: `Cannot adopt user '${existing.userId}' in identity store '${identityStoreId}': this resource did not create it. Re-run with \`--adopt\` (or wrap the effect in \`adopt(true)\`) to take it over.`,
               resourceType: User.Type,
               logicalId: id,
-              physicalName: news.userName,
+              physicalName: existing.userId,
             });
           }
 
@@ -329,7 +332,7 @@ const toWireName = (name: UserName): identitystore.Name =>
   Object.fromEntries(
     nameFields.flatMap(([field, wire]) => {
       const value = name[field];
-      return value === undefined ? [] : [[wire, Redacted.make(value)]];
+      return value === undefined ? [] : [[wire, value]];
     }),
   );
 
@@ -337,27 +340,26 @@ const fromWireName = (name: identitystore.Name | undefined): UserName | undefine
   if (name === undefined) return undefined;
   const parts: UserName = Object.fromEntries(
     nameFields.flatMap(([field, wire]) => {
-      const value = reveal(name[wire]);
-      return value === undefined ? [] : [[field, value]];
+      const value = name[wire];
+      return value === undefined ? [] : [[field, toRedacted(value)]];
     }),
   );
   return Object.keys(parts).length === 0 ? undefined : parts;
 };
 
 const toWireEmail = (email: UserEmail): identitystore.Email => ({
-  Value: Redacted.make(email.value),
+  Value: email.value,
   Type: email.type === undefined ? undefined : Redacted.make(email.type),
   Primary: email.primary,
 });
 
 const fromWireEmails = (emails: identitystore.Email[] | undefined): UserEmail[] | undefined => {
   const values = (emails ?? []).flatMap((email): UserEmail[] => {
-    const value = reveal(email.Value);
-    if (value === undefined) return [];
-    const type = reveal(email.Type);
+    if (email.Value === undefined) return [];
+    const type = email.Type === undefined ? undefined : reveal(email.Type);
     return [
       {
-        value,
+        value: toRedacted(email.Value),
         ...(type === undefined ? {} : { type }),
         ...(email.Primary === undefined ? {} : { primary: email.Primary }),
       },
@@ -369,7 +371,7 @@ const fromWireEmails = (emails: identitystore.Email[] | undefined): UserEmail[] 
 /** Emails in the identity store's SCIM attribute shape, for `UpdateUser`. */
 const toAttributeEmails = (emails: UserEmail[]) =>
   emails.map((email) => ({
-    value: email.value,
+    value: Redacted.value(email.value),
     ...(email.type === undefined ? {} : { type: email.type }),
     ...(email.primary === undefined ? {} : { primary: email.primary }),
   }));
@@ -390,15 +392,18 @@ const userOperations = (
   desired: Pick<UserProps, "userName" | "displayName" | "name" | "emails">,
 ): identitystore.AttributeOperation[] => {
   const operations: identitystore.AttributeOperation[] = [];
-  if (observed.userName !== desired.userName) {
-    operations.push({ AttributePath: "userName", AttributeValue: desired.userName });
+  // `UpdateUser` takes plain attribute values; reveal each only here.
+  const userName = Redacted.value(desired.userName);
+  if (Redacted.value(observed.userName) !== userName) {
+    operations.push({ AttributePath: "userName", AttributeValue: userName });
   }
-  if (observed.displayName !== desired.displayName) {
-    operations.push({ AttributePath: "displayName", AttributeValue: desired.displayName });
+  const displayName = Redacted.value(desired.displayName);
+  if (plain(observed.displayName) !== displayName) {
+    operations.push({ AttributePath: "displayName", AttributeValue: displayName });
   }
   for (const [field] of nameFields) {
-    const want = desired.name[field];
-    if (want !== undefined && observed.name?.[field] !== want) {
+    const want = plain(desired.name[field]);
+    if (want !== undefined && plain(observed.name?.[field]) !== want) {
       operations.push({ AttributePath: `name.${field}`, AttributeValue: want });
     }
   }
@@ -412,29 +417,32 @@ const userOperations = (
   return operations;
 };
 
+const plain = (value: Redacted.Redacted<string> | undefined) =>
+  value === undefined ? undefined : Redacted.value(value);
+
 const readUserById = Effect.fn(function* (identityStoreId: string, userId: string) {
   const response = yield* retryIdentityCenter(
     identitystore
       .describeUser({ IdentityStoreId: identityStoreId, UserId: userId })
       .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined)),
   );
-  const userName = reveal(response?.UserName);
-  if (!response?.UserId || userName === undefined) {
+  if (!response?.UserId || response.UserName === undefined) {
     return undefined;
   }
   return {
     identityStoreId: response.IdentityStoreId,
     userId: response.UserId,
-    // Sensitive-trait fields decode to Redacted at runtime — unwrap before
-    // persisting into Attributes / diffing against desired props.
-    userName,
-    displayName: reveal(response.DisplayName),
+    userName: toRedacted(response.UserName),
+    displayName: response.DisplayName === undefined ? undefined : toRedacted(response.DisplayName),
     name: fromWireName(response.Name),
     emails: fromWireEmails(response.Emails),
   } satisfies User["Attributes"];
 });
 
-const readUserByUserName = Effect.fn(function* (identityStoreId: string, userName: string) {
+const readUserByUserName = Effect.fn(function* (
+  identityStoreId: string,
+  userName: Redacted.Redacted<string>,
+) {
   const userId = yield* getUserIdByUserName(identityStoreId, userName);
   return userId ? yield* readUserById(identityStoreId, userId) : undefined;
 });
