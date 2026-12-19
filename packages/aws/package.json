@@ -1355,6 +1355,7 @@
     "@alchemy.run/docker": "workspace:*",
     "@alchemy.run/kubernetes": "workspace:*",
     "@alchemy.run/sql": "workspace:*",
+    "@alchemy.run/symbolic": "workspace:*",
     "@distilled.cloud/anthropic": "workspace:*",
     "@distilled.cloud/aws": "workspace:*",
     "@distilled.cloud/core": "workspace:*",

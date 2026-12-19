@@ -143,6 +143,7 @@
     { "path": "../discord/tsconfig.json" },
     { "path": "../github/tsconfig.json" },
     { "path": "../stripe/tsconfig.json" },
+    { "path": "../symbolic/tsconfig.json" },
     { "path": "../polar/tsconfig.json" },
     { "path": "../cloudflare/tsconfig.json" }
   ]

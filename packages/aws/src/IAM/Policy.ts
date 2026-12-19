@@ -32,7 +32,6 @@ export {
   compactPolicyStatements,
   fitPolicyStatements,
   policyGrantsPreserved,
-  prunedPolicyEvidence,
   type FittedPolicy,
   type PolicyCompactionLevel,
 } from "./PolicyCompaction.ts";

@@ -50,6 +50,7 @@
     "@alchemy.run/rivet": "workspace:*",
     "@alchemy.run/sql": "workspace:*",
     "@alchemy.run/stripe": "workspace:*",
+    "@alchemy.run/symbolic": "workspace:*",
     "@alchemy.run/test": "workspace:*",
     "@alchemy.run/turso": "workspace:*",
     "@alchemy.run/workerd": "workspace:*",

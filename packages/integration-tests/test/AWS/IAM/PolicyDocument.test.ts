@@ -5,13 +5,13 @@ import {
   fitPolicyStatements,
   normalizePolicyDocument,
   policyGrantsPreserved,
-  prunedPolicyEvidence,
   policyDocumentsEqual,
   stringifyPolicyDocument,
   type PolicyDocument,
   type PolicyStatement,
   type ServiceControlPolicyDocument,
 } from "@alchemy.run/aws/IAM/Policy";
+import * as Iam from "@alchemy.run/symbolic/Iam";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as accessanalyzer from "@distilled.cloud/aws/accessanalyzer";
@@ -967,99 +967,12 @@ describe("fitPolicyStatements", tags, () => {
   });
 });
 
-describe("prunedPolicyEvidence", tags, () => {
-  const queue = (i: number) => `arn:aws:sqs:us-east-1:111122223333:orders-${i}`;
-  const wildcard = grant(["sqs:SendMessage"], ["arn:aws:sqs:us-east-1:111122223333:orders-*"]);
-
-  it("has nothing to check when pruning removed nothing", () => {
-    const statements = [grant(["read"], ["a"]), grant(["read"], ["b"], { Sid: "B" })];
-    expect(prunedPolicyEvidence(statements)).toEqual({
-      existing: JSON.stringify({
-        Version: "2012-10-17",
-        Statement: [{ Effect: "Allow", Action: "read", Resource: ["a", "b"] }],
-      }),
-      removed: [],
-    });
-  });
-
-  it("pairs the pruned policy with exactly the grants pruning removed", () => {
-    const evidence = prunedPolicyEvidence([
-      wildcard,
-      grant(["sqs:SendMessage"], [queue(1), queue(2)]),
-      grant(["sqs:ReceiveMessage"], [queue(1)]),
-    ])!;
-    expect(statementsOf(evidence.existing)).toEqual([
-      { Effect: "Allow", Action: "sqs:ReceiveMessage", Resource: queue(1) },
-      { Effect: "Allow", Action: "sqs:SendMessage", Resource: wildcard.Resource![0] },
-    ]);
-    expect(evidence.removed.map(statementsOf)).toEqual([
-      [grant(["sqs:SendMessage"], [queue(1), queue(2)])],
-    ]);
-  });
-
-  it("keeps a removed grant under the condition it was written with", () => {
-    const Condition = { Bool: { "aws:SecureTransport": "true" } };
-    const evidence = prunedPolicyEvidence([
-      grant(["s3:GetObject"], ["*"], { Condition }),
-      grant(["s3:GetObject"], ["arn:aws:s3:::bucket/key"], { Condition }),
-      grant(["s3:GetObject"], ["arn:aws:s3:::other/key"]),
-    ])!;
-    expect(evidence.removed.map(statementsOf)).toEqual([
-      [grant(["s3:GetObject"], ["arn:aws:s3:::bucket/key"], { Condition })],
-    ]);
-  });
-
-  it("leaves Deny statements out: they are never pruned", () => {
-    const evidence = prunedPolicyEvidence([
-      wildcard,
-      grant(["sqs:SendMessage"], [queue(1)]),
-      grant(["sqs:*"], ["*"], { Effect: "Deny" }),
-      grant(["sqs:SendMessage"], [queue(2)], { Effect: "Deny" }),
-    ])!;
-    for (const document of [evidence.existing, ...evidence.removed]) {
-      expect(document).not.toContain("Deny");
-    }
-    expect(evidence.removed.map(statementsOf)).toEqual([[grant(["sqs:SendMessage"], [queue(1)])]]);
-  });
-
-  it("splits the removed grants into documents Access Analyzer accepts, losing none", () => {
-    const queues = Array.from({ length: 900 }, (_, i) => queue(i));
-    const evidence = prunedPolicyEvidence([
-      wildcard,
-      ...queues.map((each) => grant(["sqs:SendMessage"], [each])),
-    ])!;
-    expect(evidence.removed.length).toBeGreaterThan(4);
-    for (const document of evidence.removed) expect(document.length).toBeLessThanOrEqual(10_000);
-    expect(
-      evidence.removed.flatMap((document) =>
-        statementsOf(document).flatMap((statement) => list(statement.Resource)),
-      ),
-    ).toEqual([...queues].sort());
-  });
-
-  it("gives up when a document can't be made short enough", () => {
-    // The pruned policy itself is too long.
-    expect(
-      prunedPolicyEvidence(
-        Array.from({ length: 200 }, (_, i) => grant([`sqs:Action${i}`], [queue(i)])),
-      ),
-    ).toBeUndefined();
-    // One removed grant is too long to send.
-    expect(
-      prunedPolicyEvidence([
-        grant(["s3:GetObject"], ["*"]),
-        grant(["s3:GetObject"], [`arn:aws:s3:::${"x".repeat(10_000)}`]),
-      ]),
-    ).toBeUndefined();
-  });
-});
-
 /**
  * IAM's own verdict, from its policy simulator: every request in a fixed set
  * is decided the same by a policy and by each of its compacted forms. The
  * simulator creates nothing; it only evaluates the documents it is given.
  */
-describe("compaction against the IAM policy simulator", () => {
+describe("compaction and the equivalence engine against IAM", () => {
   const actionNames = [
     "s3:GetObject",
     "s3:GetObjectVersion",
@@ -1297,14 +1210,233 @@ describe("compaction against the IAM policy simulator", () => {
     { tags: ["provider:aws", "provider:aws:iam", "live"], timeout: 300_000 },
   );
 
-  // The check a deploy makes before it writes a pruned policy, over the same
-  // policies: AWS's automated reasoning, which decides for every possible
-  // request, agrees that pruning removed only what the policy still allows.
-  test.provider(
-    "IAM Access Analyzer confirms that pruning removes only grants the policy still allows",
+  const render = (statements: readonly PolicyStatement[]) =>
+    JSON.stringify({ Version: "2012-10-17", Statement: statements });
+
+  /**
+   * Each policy beside a copy changed in one place: a resource taken out of a
+   * statement, one put in, or a statement's effect turned over. Most copies
+   * decide some request differently; some don't, where what changed was
+   * covered by another statement.
+   */
+  const changed = () => {
+    let seed = 4650;
+    const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const pick = <T>(values: readonly T[]) => values[Math.floor(random() * values.length)]!;
+    return policies().map((statements) => {
+      const at = Math.floor(random() * statements.length);
+      const statement = statements[at]!;
+      const resources = list(statement.Resource);
+      const kind = random();
+      const replaced: PolicyStatement =
+        kind < 0.4 && resources.length > 1
+          ? { ...statement, Resource: resources.slice(1) }
+          : kind < 0.8
+            ? { ...statement, Resource: [...resources, pick(resourcePatterns)] }
+            : { ...statement, Effect: statement.Effect === "Allow" ? "Deny" : "Allow" };
+      return [statements, statements.map((each, i) => (i === at ? replaced : each))] as const;
+    });
+  };
+
+  /** A request context under which exactly the conditions in `holds` are met. */
+  const contextOf = (holds: readonly string[]): iam.ContextEntry[] | undefined => {
+    const met = conditions.map((condition) =>
+      holds.includes(JSON.stringify({ Condition: condition })),
+    );
+    if (met.filter(Boolean).length !== holds.length) return undefined;
+    if (met[0] && met[1]) return undefined;
+    return [
+      ...(met[0] || met[1]
+        ? [
+            {
+              ContextKeyName: "aws:SecureTransport",
+              ContextKeyType: "boolean" as const,
+              ContextKeyValues: [met[0] ? "true" : "false"],
+            },
+          ]
+        : []),
+      ...(met[2]
+        ? [
+            {
+              ContextKeyName: "aws:PrincipalTag/team",
+              ContextKeyType: "string" as const,
+              ContextKeyValues: ["payments"],
+            },
+          ]
+        : []),
+    ];
+  };
+
+  const outcomes = { allowed: "allow", explicitDeny: "deny", implicitDeny: "silent" } as const;
+
+  it.effect(
+    "the engine proves every compacted form decides every request as the policy does",
     () =>
       Effect.gen(function* () {
-        const check = (existing: string, added: string) =>
+        let proved = 0;
+        for (const statements of policies()) {
+          for (const compacted of [
+            compactPolicyStatements(statements, "merged"),
+            compactPolicyStatements(statements, "unlabeled"),
+            compactPolicyStatements(statements, "pruned"),
+            statementsOf(fitPolicyStatements(statements, 0).document),
+          ]) {
+            expect(
+              yield* Iam.compare(statements, compacted),
+              `${render(statements)} → ${render(compacted)}`,
+            ).toEqual({ verdict: "equivalent" });
+            proved++;
+          }
+        }
+        expect(proved).toBe(484);
+      }),
+    { tags: ["provider:aws", "provider:aws:iam", "local"], timeout: 120_000 },
+  );
+
+  it.effect(
+    "the engine refuses a compaction that grants more, grants less, or loses a Deny",
+    () =>
+      Effect.gen(function* () {
+        const queue = (name: string) => `arn:aws:sqs:us-east-1:111122223333:${name}`;
+        const refused = Effect.fn(function* (
+          left: PolicyStatement[],
+          right: PolicyStatement[],
+          expected: Partial<Iam.Witness>,
+        ) {
+          const verdict = yield* Iam.compare(left, right);
+          expect(verdict).toMatchObject({ verdict: "different", witness: expected });
+        });
+        // Two statements merged into one that also grants the pairs neither did.
+        yield* refused(
+          [grant(["sqs:SendMessage"], [queue("a")]), grant(["sqs:ReceiveMessage"], [queue("b")])],
+          [grant(["sqs:SendMessage", "sqs:ReceiveMessage"], [queue("a"), queue("b")])],
+          { left: "silent", right: "allow" },
+        );
+        // A grant dropped because a wildcard was taken to cover it, and doesn't.
+        yield* refused(
+          [grant(["sqs:SendMessage"], [queue("orders-?"), queue("orders-10")])],
+          [grant(["sqs:SendMessage"], [queue("orders-?")])],
+          { resource: queue("orders-10"), left: "allow", right: "silent" },
+        );
+        // Resources are told apart by case.
+        yield* refused(
+          [grant(["s3:GetObject"], ["arn:aws:s3:::Bucket/x", "arn:aws:s3:::bucket/x"])],
+          [grant(["s3:GetObject"], ["arn:aws:s3:::bucket/x"])],
+          { resource: "arn:aws:s3:::Bucket/x", left: "allow", right: "silent" },
+        );
+        // A condition dropped from a grant.
+        yield* refused(
+          [grant(["s3:GetObject"], ["*"], { Condition: conditions[0] })],
+          [grant(["s3:GetObject"], ["*"])],
+          { holds: [], left: "silent", right: "allow" },
+        );
+        // A Deny an Allow never reaches still denies what the role's other policies allow.
+        yield* refused(
+          [grant(["s3:GetObject"], ["*"]), grant(["sqs:*"], [queue("a")], { Effect: "Deny" })],
+          [grant(["s3:GetObject"], ["*"])],
+          { left: "deny", right: "silent" },
+        );
+        // And what it can't read, it doesn't pass.
+        expect(
+          yield* Iam.compare([{ Effect: "Allow", Action: [], Resource: ["*"] }], []),
+        ).toMatchObject({
+          verdict: "unknown",
+        });
+        expect(
+          yield* Iam.compare([], [], { binary: "/nonexistent/symbolic" }).pipe(Effect.flip),
+        ).toMatchObject({ _tag: "EngineError" });
+      }),
+    { tags: ["provider:aws", "provider:aws:iam", "local"], timeout: 120_000 },
+  );
+
+  /**
+   * Whether a service can make the request: an action only ever arrives with
+   * a resource of its own service. IAM's simulator and Access Analyzer know
+   * which resources each action applies to and decide nothing of any other
+   * pairing. The engine doesn't, so it may tell two policies apart by a
+   * request that can't be made. That errs toward refusing a compaction.
+   */
+  const possible = (action: string, resource: string) =>
+    resource.startsWith(`arn:aws:${action.split(":")[0]}:`);
+
+  // The engine against the real thing. Where IAM decides any request of the
+  // fixed set differently for two policies, the engine must not have said they
+  // are the same. Where the engine tells two apart by a request the simulator
+  // takes, IAM is asked that request of both.
+  test.provider(
+    "IAM decides the requests the engine tells two policies apart by as the engine says",
+    () =>
+      Effect.gen(function* () {
+        const tally = { equivalent: 0, different: 0, differing: 0, asked: 0 };
+        const disagreed: unknown[] = [];
+        yield* Effect.forEach(
+          changed(),
+          Effect.fn(function* ([left, right]) {
+            const verdict = yield* Iam.compare(left, right);
+            let differs = false;
+            for (const context of contexts) {
+              const [was, is] = [
+                yield* decide(render(left), context),
+                yield* decide(render(right), context),
+              ];
+              differs ||= Object.keys(was).some((request) => was[request] !== is[request]);
+            }
+            if (differs) tally.differing++;
+            if (verdict.verdict !== "different") {
+              tally.equivalent++;
+              if (verdict.verdict !== "equivalent" || differs) {
+                disagreed.push({ left: render(left), right: render(right), verdict, differs });
+              }
+              return;
+            }
+            tally.different++;
+            const { witness } = verdict;
+            const action = actionNames.find((name) => name.toLowerCase() === witness.action);
+            const context = contextOf(witness.holds);
+            if (action === undefined || context === undefined) return;
+            if (!resourceArns.includes(witness.resource) || !possible(action, witness.resource)) {
+              return;
+            }
+            const ask = Effect.fn(function* (statements: readonly PolicyStatement[]) {
+              const results = yield* iam.simulateCustomPolicy
+                .items({
+                  PolicyInputList: [render(statements)],
+                  ActionNames: [action],
+                  ResourceArns: [witness.resource],
+                  ContextEntries: context,
+                })
+                .pipe(Stream.runCollect);
+              const decision = results[0]?.ResourceSpecificResults?.[0]?.EvalResourceDecision;
+              return outcomes[decision as keyof typeof outcomes];
+            });
+            const decided = [yield* ask(left), yield* ask(right)];
+            if (decided[0] !== witness.left || decided[1] !== witness.right) {
+              disagreed.push({ left: render(left), right: render(right), witness, decided });
+            }
+            tally.asked++;
+          }),
+          { concurrency: 4, discard: true },
+        );
+        yield* Effect.logInfo(`engine against the simulator: ${JSON.stringify(tally)}`);
+        expect(disagreed).toEqual([]);
+        expect(tally.equivalent).toBeGreaterThan(20);
+        expect(tally.differing).toBeGreaterThan(30);
+        expect(tally.asked).toBeGreaterThan(2);
+      }),
+    { tags: ["provider:aws", "provider:aws:iam", "live"], timeout: 300_000 },
+  );
+
+  // The engine against AWS's own prover (Zelkova, behind IAM Access Analyzer),
+  // which decides what a policy allows for every request there is, not a set
+  // of them. Two policies the engine calls the same must give no new access
+  // either way, and that is asked of every changed copy and every pruned form
+  // the engine passes. Where the engine tells two apart by a request that
+  // allows more on one side, Access Analyzer must find new access on that side.
+  test.provider(
+    "IAM Access Analyzer finds no new access between policies the engine proves the same",
+    () =>
+      Effect.gen(function* () {
+        const newAccess = (existing: string, added: string) =>
           accessanalyzer
             .checkNoNewAccess({
               existingPolicyDocument: Redacted.make(existing),
@@ -1312,39 +1444,63 @@ describe("compaction against the IAM policy simulator", () => {
               policyType: "IDENTITY_POLICY",
             })
             .pipe(
-              Effect.map((response) => response.result),
+              Effect.map((response) => response.result !== "PASS"),
               // A handful of calls a second is all it takes.
-              Effect.delay("120 millis"),
+              Effect.delay("150 millis"),
             );
-        let checked = 0;
-        for (const statements of policies()) {
-          const evidence = prunedPolicyEvidence(statements)!;
-          for (const removed of evidence.removed) {
-            expect(
-              yield* check(evidence.existing, removed),
-              `${evidence.existing} ⊇ ${removed}`,
-            ).toBe("PASS");
-            checked++;
+        // It compares what is allowed, and wants a statement that allows.
+        const allows = (statements: readonly PolicyStatement[]) =>
+          statements.some((statement) => statement.Effect === "Allow");
+        const plain = (statements: readonly PolicyStatement[]) =>
+          statements.every(
+            (statement) =>
+              statement.Effect === "Allow" &&
+              statement.Condition === undefined &&
+              statement.NotAction === undefined,
+          );
+        const pruned = policies().flatMap((statements) => {
+          const compacted = compactPolicyStatements(statements, "pruned");
+          return render(compacted).length <
+            render(compactPolicyStatements(statements, "unlabeled")).length
+            ? [[statements, compacted] as const]
+            : [];
+        });
+        const tally = { same: 0, more: 0, less: 0, impossible: 0 };
+        const disagreed: unknown[] = [];
+        for (const [left, right] of [...changed(), ...pruned]) {
+          if (!allows(left) || !allows(right)) continue;
+          const verdict = yield* Iam.compare(left, right);
+          if (verdict.verdict === "equivalent") {
+            const [more, less] = [
+              yield* newAccess(render(left), render(right)),
+              yield* newAccess(render(right), render(left)),
+            ];
+            if (more || less)
+              disagreed.push({ left: render(left), right: render(right), more, less });
+            tally.same++;
+            continue;
           }
+          if (verdict.verdict === "unknown") {
+            disagreed.push({ left: render(left), right: render(right), verdict });
+            continue;
+          }
+          // What a `Deny` or a condition changes is not new access as it reads it.
+          if (!plain(left) || !plain(right)) continue;
+          const { witness } = verdict;
+          if (!possible(witness.action, witness.resource)) {
+            tally.impossible++;
+            continue;
+          }
+          const [from, to] = witness.right === "allow" ? [left, right] : [right, left];
+          if (!(yield* newAccess(render(from), render(to)))) {
+            disagreed.push({ left: render(left), right: render(right), witness });
+          }
+          tally[witness.right === "allow" ? "more" : "less"]++;
         }
-        expect(checked).toBeGreaterThan(60);
-
-        // The judge does say no: a grant the policy doesn't allow, and one a
-        // wildcard covers for too short a name.
-        const document = (statement: PolicyStatement) =>
-          JSON.stringify({ Version: "2012-10-17", Statement: [statement] });
-        expect(
-          yield* check(
-            document(grant(["s3:GetObject"], ["arn:aws:s3:::bucket-a/*"])),
-            document(grant(["s3:GetObject"], ["arn:aws:s3:::bucket-b/x"])),
-          ),
-        ).toBe("FAIL");
-        expect(
-          yield* check(
-            document(grant(["s3:GetObject"], ["arn:aws:s3:::bucket-?/x"])),
-            document(grant(["s3:GetObject"], ["arn:aws:s3:::bucket-*/x"])),
-          ),
-        ).toBe("FAIL");
+        yield* Effect.logInfo(`engine against Access Analyzer: ${JSON.stringify(tally)}`);
+        expect(disagreed).toEqual([]);
+        expect(tally.same).toBeGreaterThan(40);
+        expect(tally.more + tally.less).toBeGreaterThan(1);
       }),
     { tags: ["provider:aws", "provider:aws:iam", "live"], timeout: 300_000 },
   );

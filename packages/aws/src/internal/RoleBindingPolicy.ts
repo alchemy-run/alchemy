@@ -1,14 +1,12 @@
-import * as accessanalyzer from "@distilled.cloud/aws/accessanalyzer";
 import * as iam from "@distilled.cloud/aws/iam";
 import { stableJsonDocument } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import type { PolicyStatement } from "../IAM/Policy.ts";
 import {
   fitPolicyStatements,
   fitPolicyStatementsFurther,
-  prunedPolicyEvidence,
   type FittedPolicy,
 } from "../IAM/PolicyCompaction.ts";
 
@@ -28,16 +26,14 @@ export class RolePolicyTooLarge extends Data.TaggedError("RolePolicyTooLarge")<{
   sizeBytes: number;
   limitBytes: number;
   /**
-   * Set when a smaller policy exists that IAM Access Analyzer didn't confirm
-   * grants the same: why it didn't.
+   * Set when a smaller policy exists that wasn't proved to decide every
+   * request as the bindings' statements do: why it wasn't.
    */
   unverified?: string;
 }> {
   override get message() {
     return `Role ${this.roleName} needs ${this.sizeBytes} bytes of inline policy for its bindings, compacted as far as possible; IAM allows ${this.limitBytes} across a role's inline policies. Bind fewer resources to this host, or grant a broader resource (such as a prefix wildcard) in one binding.${
-      this.unverified === undefined
-        ? ""
-        : ` A smaller policy, without the grants a wildcard already covers, was not used: ${this.unverified}`
+      this.unverified === undefined ? "" : ` A smaller policy was not used: ${this.unverified}`
     }`;
   }
 }
@@ -60,68 +56,55 @@ const budgetOf = ({ otherPolicies = [] }: RoleBindingPolicy) => {
   return { reserved, budget: RoleInlinePolicyMaxBytes - reserved };
 };
 
-/** The one level at which grants were removed, not only regrouped. */
-const isPruned = (fitted: FittedPolicy) => fitted.level === "pruned";
-
 /**
- * Whether a pruned policy still allows everything the bindings asked for,
- * as decided by IAM Access Analyzer: `undefined` when it does, otherwise why
- * that isn't known.
+ * Why a compacted policy isn't known to decide every request as the bindings'
+ * statements do: `undefined` when it is proved to.
  *
- * Regrouping grants is checked by comparing them as sets, which needs no
- * reasoning. Pruning rests on which requests a wildcard matches, so a pruned
- * policy is written only once AWS's own automated reasoning agrees with it.
- *
- * TODO(https://github.com/alchemy-run/alchemy/issues/4650): decide this
- * locally with a solver instead of an API call per deploy, which needs the
- * `access-analyzer:CheckNoNewAccess` permission and a network round trip.
+ * The compactor's own check compares grants as it reads them, so a mistake in
+ * how it reads a wildcard would pass it. This asks the native engine of
+ * `@alchemy.run/symbolic`, which shares no code with the compactor: it runs
+ * every pattern of both policies as one automaton and compares the two on
+ * each kind of request there is. Nothing leaves the machine.
  */
-const pruningUnverified = Effect.fn(function* (statements: readonly PolicyStatement[]) {
-  const evidence = yield* Effect.sync(() => prunedPolicyEvidence(statements));
-  if (evidence === undefined) {
-    return "it is too long for IAM Access Analyzer to check.";
-  }
-  // One at a time: Access Analyzer throttles a burst of calls.
-  for (const removed of evidence.removed) {
-    const reason = yield* accessanalyzer
-      .checkNoNewAccess({
-        existingPolicyDocument: Redacted.make(evidence.existing),
-        newPolicyDocument: Redacted.make(removed),
-        policyType: "IDENTITY_POLICY",
-      })
-      .pipe(
-        Effect.map((response) =>
-          response.result === "PASS"
-            ? undefined
-            : `IAM Access Analyzer found it allows less than the bindings ask for${
-                response.message === undefined ? "." : ` (${response.message}).`
-              }`,
-        ),
-        Effect.catchTag("AccessDeniedException", () =>
-          Effect.succeed(
-            "checking it needs the access-analyzer:CheckNoNewAccess permission, which these credentials lack.",
-          ),
-        ),
-        Effect.catchTag(
-          ["ValidationException", "InvalidParameterException", "UnprocessableEntityException"],
-          (error) => Effect.succeed(`IAM Access Analyzer could not check it (${error.message}).`),
-        ),
-      );
-    if (reason !== undefined) return reason;
-  }
-  return undefined;
+const compactionUnproved = Effect.fn(function* (
+  statements: readonly PolicyStatement[],
+  fitted: FittedPolicy,
+) {
+  const verdict = yield* Effect.try({
+    try: () => JSON.parse(fitted.document!) as unknown,
+    catch: () => "it is not JSON.",
+  }).pipe(
+    // Loaded only for a policy that was compacted: it starts a program, which
+    // nothing that only imports this module should have to carry.
+    Effect.flatMap((compacted) =>
+      Effect.promise(() => import("@alchemy.run/symbolic/Iam")).pipe(
+        Effect.flatMap((Iam) => Iam.compare(statements, compacted)),
+      ),
+    ),
+    Effect.catchTag("EngineError", (error) =>
+      Effect.fail(`the engine that proves it could not be run (${error.reason}).`),
+    ),
+    Effect.result,
+  );
+  if (Result.isFailure(verdict)) return verdict.failure;
+  const found = verdict.success;
+  if (found.verdict === "equivalent") return undefined;
+  if (found.verdict === "unknown") return `it could not be proved the same (${found.reason}).`;
+  const { witness } = found;
+  return `it decides ${witness.action} on ${witness.resource} differently (${witness.right}, where the bindings' statements ${
+    witness.left === "silent" ? "say nothing" : witness.left
+  }).`;
 });
 
-/** `fitted`, or {@link RolePolicyTooLarge} when it was pruned and can't be confirmed. */
+/** `fitted`, or {@link RolePolicyTooLarge} when it was compacted and isn't proved the same. */
 const confirmed = Effect.fn(function* (policy: RoleBindingPolicy, fitted: FittedPolicy) {
-  if (!isPruned(fitted)) return fitted;
-  const unverified = yield* pruningUnverified(policy.statements);
+  if (fitted.level === "as-written") return fitted;
+  const unverified = yield* compactionUnproved(policy.statements, fitted);
   if (unverified === undefined) return fitted;
   const { reserved } = budgetOf(policy);
   return yield* new RolePolicyTooLarge({
     roleName: policy.roleName,
-    // The smallest policy that keeps every grant as written.
-    sizeBytes: fitPolicyStatements(policy.statements, 0, "scalar").sizeBytes + reserved,
+    sizeBytes: fitted.sizeBytes + reserved,
     limitBytes: RoleInlinePolicyMaxBytes,
     unverified,
   });
@@ -133,9 +116,9 @@ const confirmed = Effect.fn(function* (policy: RoleBindingPolicy, fitted: Fitted
  * granting anything the bindings didn't ask for. Fails with
  * {@link RolePolicyTooLarge} when no form fits.
  *
- * It writes nothing, so a provider can check before it changes the role. The
- * one call it can make is to IAM Access Analyzer, and only for a policy that
- * fits no other way than with grants a wildcard covers removed.
+ * It writes nothing and calls no API, so a provider can check before it
+ * changes the role. A compacted policy is returned only once it is proved to
+ * decide every request as `statements` do.
  */
 export const fitRoleBindingPolicy = Effect.fn(function* (policy: RoleBindingPolicy) {
   const { reserved, budget } = budgetOf(policy);

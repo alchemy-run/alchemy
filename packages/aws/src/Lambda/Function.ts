@@ -1124,10 +1124,11 @@ export const normalizeFunctionUrl = (
  * takes, never granting anything a binding didn't ask for: first duplicates
  * are dropped and grants of the same actions merged, which lists the same
  * grants in fewer statements. As a last resort, grants a wildcard in the
- * policy already covers are removed; that is done only once IAM Access
- * Analyzer confirms nothing is lost, which needs the
- * `access-analyzer:CheckNoNewAccess` permission. If nothing fits, the deploy
- * fails with `RolePolicyTooLarge` before the role changes.
+ * policy already covers are removed. A compacted policy is written only once
+ * it is proved to decide every request as the statements the bindings gave
+ * do, by the native engine of `@alchemy.run/symbolic` on the deploying
+ * machine. If nothing fits, or that isn't proved, the deploy fails with
+ * `RolePolicyTooLarge` before the role changes.
  *
  * Zip-packaged functions can be defined in two ways:
  *
