@@ -58,6 +58,8 @@ interface WorkflowStatus {
     defaultsOk: boolean;
     workflowName: string;
     instanceId: string;
+    runtimeType: string;
+    stepRuntimeType: string;
   };
   error?: { name?: string; message?: string } | null;
   rollback?: {
@@ -317,6 +319,9 @@ test.provider(
 
       expect(status).toMatchObject({ status: "complete" });
       expect(status.output?.greeting).toBe("Hello, world!");
+      // The body and the `greet` step both yield `RuntimeContext`.
+      expect(status.output?.runtimeType).toBe("Cloudflare.Worker");
+      expect(status.output?.stepRuntimeType).toBe("Cloudflare.Worker");
       expect(status.output?.instanceId).toBe(instanceId);
 
       expect(status.error).toBeFalsy();
@@ -605,6 +610,9 @@ test.provider(
       expect(status).toMatchObject({ status: "complete" });
       expect(status.error).toBeFalsy();
       expect(status.output?.greeting).toBe("Hello, world!");
+      // The body and the `greet` step both yield `RuntimeContext`.
+      expect(status.output?.runtimeType).toBe("Cloudflare.Worker");
+      expect(status.output?.stepRuntimeType).toBe("Cloudflare.Worker");
       expect(status.output?.retryAttempt).toBe(2);
       expect(status.output?.retryConfig.retries).toEqual({
         limit: 2,
