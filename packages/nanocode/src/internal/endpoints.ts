@@ -44,15 +44,14 @@ export function azureHost(subdomain: string | undefined) {
 export function checkBackend(
   provider: Contracts.ModelProvider,
   model: string,
-  backend:
-    | { readonly type: "direct" | "azure" }
-    | { readonly type: "bedrock"; readonly region: string },
+  backend: { readonly type: Backend["type"]; readonly region?: string },
 ) {
   const wire = Contracts.wireProvider(provider, model);
   if (backend.type === "bedrock") {
     if (provider !== "claude" || wire !== "claude")
       throw new ConfigurationError({ message: "Bedrock Messages requires a Claude model" });
-    bedrockEndpoint(backend.region);
+    // A route by identity names no region: its binding sends to the host's own.
+    if (backend.region !== undefined) bedrockEndpoint(backend.region);
   }
   if (backend.type === "azure" && wire !== "codex")
     throw new ConfigurationError({ message: "Azure OpenAI requires a model on the Responses API" });
@@ -135,35 +134,89 @@ async function withoutConversationSystem(headers: Headers, body: BodyInit, model
   return encoded();
 }
 
+interface ModelRequest {
+  url: URL;
+  headers: Headers;
+  body: BodyInit | null | undefined;
+  model?: string;
+}
+
 /**
- * One model request as its backend takes it: where it goes, how it is
- * authorized and what it carries. Nothing when the request may not leave.
- * The embedded dispatcher and the Agent's Worker both send what this answers.
+ * The body a backend takes, however the request reaches it: by key or by
+ * identity. Edits `headers` to match.
+ */
+async function normalized(
+  wire: Contracts.WireProvider,
+  backend: Backend["type"],
+  headers: Headers,
+  request: ModelRequest,
+) {
+  let body = request.body ?? undefined;
+  if (body !== undefined && wire === "claude")
+    body = await withoutConversationSystem(headers, body, request.model);
+  if (body !== undefined && backend === "bedrock" && request.url.pathname === "/v1/messages") {
+    // Bedrock checks metadata against its own pattern and refuses the SDK's session metadata.
+    const { metadata: _, ...payload }: Record<string, unknown> = await new Response(body).json();
+    body = new TextEncoder().encode(JSON.stringify(payload));
+    headers.delete("content-length");
+  }
+  return body;
+}
+
+/**
+ * One model request as its backend takes it with a key: where it goes, how
+ * it is authorized and what it carries. Nothing when the request may not
+ * leave. The embedded dispatcher and the Agent's Worker both send what this
+ * answers.
  */
 export async function outbound(
   wire: Contracts.WireProvider,
   backend: Backend,
   key: string,
-  request: { url: URL; headers: Headers; body: BodyInit | null | undefined; model?: string },
+  request: ModelRequest,
 ) {
   const url = destination(wire, backend, request.url);
   if (!url) return;
   const headers = new Headers(request.headers);
   authorize(headers, wire, key, backend.type);
-  let body = request.body ?? undefined;
-  if (body !== undefined && wire === "claude")
-    body = await withoutConversationSystem(headers, body, request.model);
-  if (body !== undefined && backend.type === "bedrock" && request.url.pathname === "/v1/messages") {
-    // Bedrock checks metadata against its own pattern and refuses the SDK's session metadata.
-    const { metadata: _, ...payload } = await new Response(body).json();
-    body = new TextEncoder().encode(JSON.stringify(payload));
-    headers.delete("content-length");
-  }
+  let body = await normalized(wire, backend.type, headers, request);
   if (body !== undefined && backend.type === "azure") {
     body = await deployed(body, backend.deployment);
     headers.delete("content-length");
   }
   return { url, headers, body };
+}
+
+/** The operations a provider binding serves, as the SDK's path names them. */
+export interface Operations {
+  bedrock: "messages" | "messages/count_tokens";
+  azure: "responses" | "responses/compact";
+}
+
+/**
+ * One model request as a provider binding takes it: the operation it names,
+ * its headers without a credential, and its body. The binding addresses and
+ * authorizes it with the host's identity. Nothing when the request may not
+ * leave. The embedded dispatcher and an egress Worker both send what this
+ * answers.
+ */
+export async function routed<B extends keyof Operations>(
+  wire: Contracts.WireProvider,
+  backend: B,
+  request: ModelRequest,
+) {
+  if (!request.body || !destination(wire, { type: "direct" }, request.url)) return;
+  if (wire !== (backend === "bedrock" ? "claude" : "codex")) return;
+  const headers = new Headers(request.headers);
+  for (const name of ["authorization", "x-api-key", "api-key", "content-length", "host"])
+    headers.delete(name);
+  const body = await normalized(wire, backend, headers, request);
+  return {
+    // `destination` admitted only these paths.
+    path: request.url.pathname.slice("/v1/".length) as Operations[B],
+    headers: Object.fromEntries(headers),
+    body: new Uint8Array(await new Response(body).arrayBuffer()),
+  };
 }
 
 /** The backend a deployed Agent was declared with. A name it needs and lacks is an error, never a fallback. */

@@ -1,15 +1,25 @@
 import type { List, Stored } from "@alchemy.run/ai/Middleware";
 import type { ModelClass, ModelOptions } from "@alchemy.run/ai/Model";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import { reveal } from "alchemy/Util/Redaction";
 import { LanguageModel } from "effect/ai";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
-import type * as Redacted from "effect/Redacted";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { Contracts } from "nanocode-ts";
-import { backendOf, type Egress, type KeyedEgress } from "./Egress.ts";
-import { type Backend, checkBackend, credentialName, outbound } from "./internal/endpoints.ts";
+import {
+  backendOf,
+  type BedrockMessages,
+  byIdentity,
+  type Egress,
+  type IdentityEgress,
+  type KeyedEgress,
+} from "./Egress.ts";
+import { checkBackend, credentialName, outbound, routed } from "./internal/endpoints.ts";
 import { contextWindow } from "./Models.ts";
 import { failure } from "./Runtime.ts";
 
@@ -56,6 +66,12 @@ export type NativeOptions = Configuration &
         readonly dispatch?: never;
       }
     | {
+        /** Where model requests go, authorized by the host's identity. */
+        readonly egress: IdentityEgress;
+        readonly fetch?: never;
+        readonly dispatch?: never;
+      }
+    | {
         readonly egress?: never;
         readonly dispatch: Dispatch;
         readonly endpoint?: string;
@@ -63,13 +79,73 @@ export type NativeOptions = Configuration &
       }
   );
 
+interface Outgoing {
+  url: URL;
+  headers: Headers;
+  body: BodyInit | null | undefined;
+  model: string;
+}
+/** Send one model request to its backend. Nothing when the request may not leave. */
+type Route = (request: Outgoing, signal: AbortSignal) => Promise<Response | undefined>;
+
+type Send = (request: Request) => Promise<Response>;
+
+const keyed = (egress: KeyedEgress, wire: Contracts.WireProvider, send: Send): Route => {
+  const backend = backendOf(egress);
+  return async (request, signal) => {
+    const out = await outbound(wire, backend, reveal(egress.apiKey), request);
+    return (
+      out &&
+      send(
+        new Request(out.url, {
+          method: "POST",
+          headers: out.headers,
+          signal,
+          redirect: "manual",
+          duplex: "half",
+          body: out.body,
+        } as RequestInit),
+      )
+    );
+  };
+};
+
+/** The response a binding's client answered, as the SDK reads it. */
+export const webResponse = (response: HttpClientResponse.HttpClientResponse) =>
+  Option.getOrElse(
+    HttpClientResponse.toWeb(response),
+    () =>
+      new Response(Stream.toReadableStream(response.stream), {
+        status: response.status,
+        headers: response.headers,
+      }),
+  );
+
+const identified =
+  (egress: IdentityEgress, wire: Contracts.WireProvider): Route =>
+  async (request, signal) => {
+    let call: ReturnType<BedrockMessages>;
+    if (egress.type === "bedrock") {
+      const out = await routed(wire, "bedrock", request);
+      if (!out) return;
+      call = egress.messages(out);
+    } else {
+      const out = await routed(wire, "azure", request);
+      if (!out) return;
+      call = egress.responses(out);
+    }
+    // `RuntimeContext` marks the client as a host's. It reads its services
+    // from the layer it was built in, and none from here.
+    return webResponse(
+      await Effect.runPromise(Effect.provide(call, RuntimeContext.phantom), { signal }),
+    );
+  };
+
 function authenticated(
-  backend: Backend,
-  wire: Contracts.WireProvider,
   model: string,
-  key: Redacted.Redacted<string>,
+  route: Route,
   servers: Contracts.AgentConfiguration["mcp_servers"],
-  send: (request: Request) => Promise<Response> = fetch,
+  send: Send,
 ): Dispatch {
   const mcp = new Set(servers?.map(({ url }) => new URL(url).href));
   return async (request, signal) => {
@@ -80,25 +156,24 @@ function authenticated(
       body: request.body instanceof Uint8Array ? request.body.slice() : request.body,
       model,
     };
-    const out =
+    const response =
       request.provider !== null
         ? request.method === "POST"
-          ? await outbound(wire, backend, reveal(key), sent)
+          ? await route(sent, signal)
           : undefined
         : mcp.has(asked.href)
-          ? sent
+          ? await send(
+              new Request(asked, {
+                method: request.method,
+                headers: sent.headers,
+                signal,
+                redirect: "manual",
+                duplex: "half",
+                body: request.method === "GET" || request.method === "HEAD" ? undefined : sent.body,
+              } as RequestInit),
+            )
           : undefined;
-    if (!out) throw new Error("Unexpected Nanocode destination");
-    const { url, headers, body } = out;
-    const init = {
-      method: request.method,
-      headers,
-      signal,
-      redirect: "manual" as const,
-      duplex: "half",
-      body: request.method === "GET" || request.method === "HEAD" ? undefined : body,
-    };
-    const response = await send(new Request(url, init));
+    if (!response) throw new Error("Unexpected Nanocode destination");
     if (response.status >= 300 && response.status < 400) {
       await response.body?.cancel();
       throw new Error("Unexpected Nanocode redirect");
@@ -120,7 +195,11 @@ export class Native implements ModelOptions {
     this.identity = { provider, model };
     this.contextWindow = contextWindow(provider, model);
     const wire = Contracts.wireProvider(provider, model);
-    const backend: Backend = options.dispatch ? { type: "direct" } : backendOf(options.egress);
+    const backend = options.dispatch
+      ? { type: "direct" as const }
+      : byIdentity(options.egress)
+        ? { type: options.egress.type }
+        : backendOf(options.egress);
     checkBackend(provider, model, backend);
     // The SDK addresses the provider's own API. `authenticated` sends it to the backend.
     const endpoint =
@@ -140,9 +219,14 @@ export class Native implements ModelOptions {
       this.config = { ...defaults, ...config };
       this.dispatch = dispatch;
     } else {
-      const { egress, fetch, ...config } = options;
+      const { egress, fetch: send = fetch, ...config } = options;
       this.config = { ...defaults, ...config };
-      this.dispatch = authenticated(backend, wire, model, egress.apiKey, config.mcp_servers, fetch);
+      this.dispatch = authenticated(
+        model,
+        byIdentity(egress) ? identified(egress, wire) : keyed(egress, wire, send),
+        config.mcp_servers,
+        send,
+      );
     }
   }
 }

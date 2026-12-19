@@ -16,6 +16,8 @@
     { "path": "../../submodules/distilled/packages/nanocode/tsconfig.json" },
     { "path": "../alchemy/tsconfig.json" },
     { "path": "../ai/tsconfig.json" },
+    { "path": "../aws/tsconfig.json" },
+    { "path": "../azure/tsconfig.json" },
     { "path": "../cloudflare/tsconfig.json" },
     { "path": "../effect-cluster/tsconfig.json" }
   ]

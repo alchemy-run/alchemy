@@ -15,7 +15,13 @@ export {
   Workspace,
 } from "nanocode-ts";
 export { CodingTools } from "./CodingTools.ts";
-export type { Egress, KeyedEgress } from "./Egress.ts";
+export type {
+  AzureResponses,
+  BedrockMessages,
+  Egress,
+  IdentityEgress,
+  KeyedEgress,
+} from "./Egress.ts";
 export { HarnessLive, harness, type HarnessOptions, type ImageAttachment } from "./Harness.ts";
 export {
   currentSession,

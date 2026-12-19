@@ -100,6 +100,8 @@
     "nanocode-ts": "https://github.com/nanocodexyz/nanocode-ts/releases/download/build-a4c8bfd/nanocode-ts-a4c8bfd.tgz"
   },
   "devDependencies": {
+    "@alchemy.run/aws": "workspace:*",
+    "@alchemy.run/azure": "workspace:*",
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/effect-cluster": "workspace:*",
     "@cloudflare/workers-types": "catalog:",
@@ -110,6 +112,8 @@
     "typescript": "catalog:"
   },
   "peerDependencies": {
+    "@alchemy.run/aws": "workspace:*",
+    "@alchemy.run/azure": "workspace:*",
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/effect-cluster": "workspace:*",
     "alchemy": "workspace:*",
@@ -117,6 +121,12 @@
     "postgres": "^4.1.1"
   },
   "peerDependenciesMeta": {
+    "@alchemy.run/aws": {
+      "optional": true
+    },
+    "@alchemy.run/azure": {
+      "optional": true
+    },
     "@alchemy.run/cloudflare": {
       "optional": true
     },

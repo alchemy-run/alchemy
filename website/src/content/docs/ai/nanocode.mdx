@@ -107,6 +107,39 @@ egress: { type: "azure", account, deployment, apiKey }
 
 `account` and `deployment` are an `Azure.CognitiveServices.Account` and `Deployment`, or `{ customSubDomainName }` and `{ deploymentName }`. `configuredModel` takes the same `egress` and reads a key it leaves out from Effect Config: `AWS_BEARER_TOKEN_BEDROCK` for Bedrock and `AZURE_OPENAI_API_KEY` for Azure. For a gateway of your own, supply `dispatch` and `endpoint` in place of `egress`. Your dispatcher controls authentication and where credentials may be sent.
 
+### Call Bedrock or Azure without a key
+
+Bedrock and Azure OpenAI can authorize the host's identity instead of a key. `@alchemy.run/nanocode/AWS` and `@alchemy.run/nanocode/Azure` build the model from the provider's binding, which signs each request and grants the host access to the model.
+
+```typescript
+import * as AWS from "@alchemy.run/aws";
+import * as NanocodeAWS from "@alchemy.run/nanocode/AWS";
+
+const ClaudeLive = NanocodeAWS.bedrockModel(Claude, {
+  model: "us.anthropic.claude-sonnet-5-5",
+}).pipe(Layer.provide(AWS.Bedrock.AnthropicMessagesHttp));
+```
+
+A Lambda signs as its role, and a Cloudflare Worker assumes a role that trusts its own OIDC tokens. `NanocodeAzure.azureModel(Gpt, { provider: "codex", model, account, deployment })` does the same with an Entra ID token, over `Azure.CognitiveServices.OpenAICreateResponseHttp`.
+
+A deployed `Agent`'s runner is the SDK's own Worker and holds no bindings. Give it a private Worker as its `service` egress, and that Worker calls the binding.
+
+```typescript
+// egress.ts
+export default Cloudflare.Worker(
+  "ModelEgress",
+  { main: import.meta.url, workersDev: false },
+  NanocodeAWS.bedrockEgress("us.anthropic.claude-sonnet-5-5").pipe(
+    Effect.provide(AWS.Bedrock.AnthropicMessagesHttp),
+  ),
+);
+
+// stack
+yield* Agent("Assistant", { token, provider: "claude", model, egress: { type: "service", worker } });
+```
+
+`NanocodeAzure.azureEgress(account, deployment)` is the Azure form. Add `AWS.providers()` or `Azure.providers()` to the stack, because the role or Entra application is created with the Worker.
+
 A native session keeps the Alchemy model tag, backend and model ID it started with. Choose a new session key to change any of them, including switching to an alias for the same model. Keep the existing model registration available until its queue drains. Sessions backed by Effect language models can switch models between messages.
 
 Native models use the SDK's orchestration settings. For direct Claude tools, set `code_mode: false` and `claude_orchestration: "direct"`. For direct Codex tools, use `codex_orchestration: "direct"` with `code_mode: false`. Use `mcp_servers` for MCP connections managed by Nanocode. Use `AI.McpServer` when you need Effect services such as a Worker binding or a per-session credential.
