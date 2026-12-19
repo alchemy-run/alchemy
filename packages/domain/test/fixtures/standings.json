@@ -1,4 +1,20 @@
 {
+  "Abacus.Abaci": {
+    "Abacus.ACountIsNeverNegative": "proved",
+    "Abacus.ACountNeverFalls": "proved",
+    "models reached": 1,
+    "taken for granted": [
+      "no instance of Abacus records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "AbacusSlipping.AbacusSlipping": {
+    "Abacus.ACountIsNeverNegative": "proved",
+    "Abacus.ACountNeverFalls": "proved",
+    "models reached": 1,
+    "taken for granted": [
+      "no instance of Abacus records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
   "Basket.Baskets": {
     "Basket.CountIsNotBelowNothing": "checked: Add is not shown to keep it",
     "Basket.EveryItemIsAbove": "proved",
