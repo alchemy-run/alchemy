@@ -2,6 +2,7 @@ import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Core from "@alchemy.run/test/Core";
 import * as Output from "alchemy/Output";
+import { type CreatingResourceState, isActionState, State } from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
@@ -73,3 +74,23 @@ const passes = <A>(check: (value: A) => void, value: A) => {
  * test took 235 s in one local run.
  */
 export const permissionWritesTimeout = 300_000;
+
+/**
+ * Turn a deployed resource's state row back into the checkpoint a create
+ * leaves when its reply never arrives: `creating`, with no attributes. The
+ * next deploy then creates it again without knowing what the lost create made.
+ */
+export const loseCreateReply = (stack: Core.ScratchStack, fqn: string) =>
+  Effect.gen(function* () {
+    const state = yield* yield* State;
+    const key = { stack: stack.name, stage: stack.stage, fqn };
+    const row = yield* state.get(key);
+    if (!row || isActionState(row) || !row.props) return yield* Effect.die(`no row for ${fqn}`);
+    const value: CreatingResourceState = {
+      ...row,
+      status: "creating",
+      props: row.props,
+      attr: undefined,
+    };
+    yield* state.set({ ...key, value });
+  }).pipe(Effect.provide(stack.state));
