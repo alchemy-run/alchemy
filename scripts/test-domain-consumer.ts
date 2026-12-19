@@ -31,7 +31,7 @@ class ConsumerFailed extends Data.TaggedError("ConsumerFailed")<{ readonly messa
 const REGISTRY = "https://pkg.alchemy.run";
 const PACKAGES = ["@alchemy.run/domain", "alchemy"] as const;
 /** Installed from the pack when it is in it; otherwise the version Domain names is. */
-const DEPENDENCIES = ["@alchemy.run/formal-effect"] as const;
+const DEPENDENCIES = ["@alchemy.run/symbolic"] as const;
 /** What the consumer's test needs besides the packages, at the versions the workspace has. */
 const TOOLS = ["effect", "@effect/platform-node", "@effect/vitest", "vitest"] as const;
 

@@ -1,10 +1,10 @@
-import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
-import * as Smt from "@alchemy.run/formal-effect/Smt";
-import * as Source from "@alchemy.run/formal-effect/Source";
-import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
-import * as Timeline from "@alchemy.run/formal-effect/Timeline";
-import type { Eval, Module, Node, Site, V } from "@alchemy.run/formal-effect/Value";
-import * as Value from "@alchemy.run/formal-effect/Value";
+import type { Interpreter } from "@alchemy.run/symbolic/Interpreter";
+import * as Smt from "@alchemy.run/symbolic/Smt";
+import * as Source from "@alchemy.run/symbolic/Source";
+import * as Symbolic from "@alchemy.run/symbolic/Symbolic";
+import * as Timeline from "@alchemy.run/symbolic/Timeline";
+import type { Eval, Module, Node, Site, V } from "@alchemy.run/symbolic/Value";
+import * as Value from "@alchemy.run/symbolic/Value";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as FilePath from "effect/Path";

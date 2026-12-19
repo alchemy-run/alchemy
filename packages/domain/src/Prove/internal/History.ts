@@ -1,10 +1,10 @@
-import * as Compare from "@alchemy.run/formal-effect/Compare";
-import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
-import type * as Smt from "@alchemy.run/formal-effect/Smt";
-import * as Solve from "@alchemy.run/formal-effect/Solve";
-import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
-import type { Eval, Module, Node, V } from "@alchemy.run/formal-effect/Value";
-import * as Value from "@alchemy.run/formal-effect/Value";
+import * as Compare from "@alchemy.run/symbolic/Compare";
+import type { Interpreter } from "@alchemy.run/symbolic/Interpreter";
+import type * as Smt from "@alchemy.run/symbolic/Smt";
+import * as Solve from "@alchemy.run/symbolic/Solve";
+import * as Symbolic from "@alchemy.run/symbolic/Symbolic";
+import type { Eval, Module, Node, V } from "@alchemy.run/symbolic/Value";
+import * as Value from "@alchemy.run/symbolic/Value";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

@@ -97,7 +97,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@alchemy.run/formal-effect": "workspace:*"
+    "@alchemy.run/symbolic": "workspace:*"
   },
   "devDependencies": {
     "@alchemy.run/aws": "workspace:*",

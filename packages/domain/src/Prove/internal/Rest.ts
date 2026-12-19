@@ -1,7 +1,7 @@
-import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
-import * as Smt from "@alchemy.run/formal-effect/Smt";
-import * as Solve from "@alchemy.run/formal-effect/Solve";
-import * as Value from "@alchemy.run/formal-effect/Value";
+import type { Interpreter } from "@alchemy.run/symbolic/Interpreter";
+import * as Smt from "@alchemy.run/symbolic/Smt";
+import * as Solve from "@alchemy.run/symbolic/Solve";
+import * as Value from "@alchemy.run/symbolic/Value";
 import * as Effect from "effect/Effect";
 
 type V = Value.V;

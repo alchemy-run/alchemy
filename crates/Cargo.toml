@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["formal-effect"]
+members = ["symbolic"]
 
 [workspace.package]
 edition = "2021"

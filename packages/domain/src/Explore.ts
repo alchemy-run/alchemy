@@ -1,6 +1,6 @@
-import * as Smt from "@alchemy.run/formal-effect/Smt";
-import * as Source from "@alchemy.run/formal-effect/Source";
-import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
+import * as Smt from "@alchemy.run/symbolic/Smt";
+import * as Source from "@alchemy.run/symbolic/Source";
+import * as Symbolic from "@alchemy.run/symbolic/Symbolic";
 /**
  * Explores an aggregate: runs every sequence of its commands on a new
  * instance, up to a number of commands, and says which events, rejections and

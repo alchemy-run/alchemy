@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 /**
- * Checks a model with the native engine in `crates/formal-effect`.
+ * Checks a model with the native engine in `crates/symbolic`.
  *
  * TypeScript does one thing: it says what only the loaded model knows, and
  * starts the engine with it. Which commands callers can send comes from the
@@ -222,7 +222,7 @@ export interface Options {
   /**
    * The solver's program. Left out, it is the one the engine carries where
    * it was built with one, then `z3` where that is on the path, and
-   * otherwise the solver `@alchemy.run/formal-effect` depends on, built for
+   * otherwise the solver `@alchemy.run/symbolic` depends on, built for
    * WebAssembly: nothing has to be installed.
    */
   readonly solver?: string;
@@ -230,15 +230,15 @@ export interface Options {
    * A directory the solver's answers are kept in, so a question it answered
    * on an earlier run is not asked again. An answer is kept by the question's
    * whole text: a change to the model that changes a question asks it anew.
-   * Left out, it is the one `FORMAL_EFFECT_CACHE` names, or
-   * `node_modules/.cache/formal-effect` where there is a `node_modules`.
+   * Left out, it is the one `SYMBOLIC_CACHE` names, or
+   * `node_modules/.cache/symbolic` where there is a `node_modules`.
    * `false` keeps nothing.
    */
   readonly cache?: string | false;
   /**
-   * The engine's program. Left out, it is the one `FORMAL_EFFECT_BINARY`
+   * The engine's program. Left out, it is the one `SYMBOLIC_BINARY`
    * names, the one built in this repository, or the one
-   * `@alchemy.run/formal-effect` ships for this platform.
+   * `@alchemy.run/symbolic` ships for this platform.
    */
   readonly binary?: string;
 }
@@ -805,12 +805,10 @@ const answersOf = (shape: unknown, scope: Required<Scope>): ReadonlyArray<Sample
   return made;
 };
 
-/** Where `@alchemy.run/formal-effect` is installed: the engine and a solver come with it. */
+/** Where `@alchemy.run/symbolic` is installed: the engine and a solver come with it. */
 const packaged = (): string | undefined => {
   try {
-    return dirname(
-      createRequire(import.meta.url).resolve("@alchemy.run/formal-effect/package.json"),
-    );
+    return dirname(createRequire(import.meta.url).resolve("@alchemy.run/symbolic/package.json"));
   } catch {
     return undefined;
   }
@@ -818,9 +816,9 @@ const packaged = (): string | undefined => {
 
 /**
  * Where the package of this platform's engine is installed, with the solver
- * built into it: `@alchemy.run/formal-effect` lists one for each platform,
+ * built into it: `@alchemy.run/symbolic` lists one for each platform,
  * and a package manager installs the one that fits. It is found from where
- * `@alchemy.run/formal-effect` is, which is what depends on it. `undefined`
+ * `@alchemy.run/symbolic` is, which is what depends on it. `undefined`
  * where none is: optional dependencies were left out, or `node_modules` was
  * copied from another machine.
  */
@@ -828,7 +826,7 @@ const platformed = (home: string): string | undefined => {
   try {
     return dirname(
       createRequire(join(home, "package.json")).resolve(
-        `@alchemy.run/formal-effect-${process.platform}-${process.arch}/package.json`,
+        `@alchemy.run/symbolic-${process.platform}-${process.arch}/package.json`,
       ),
     );
   } catch {
@@ -846,14 +844,14 @@ const setting = (name: string): Effect.Effect<string | undefined> =>
 
 /**
  * The engine's program: the one named, which `check` reads from
- * `FORMAL_EFFECT_BINARY`, then the one built in this repository, then the one
+ * `SYMBOLIC_BINARY`, then the one built in this repository, then the one
  * this platform's package holds, with the solver in it, then the one
- * `@alchemy.run/formal-effect` carries for this platform. `undefined` where
+ * `@alchemy.run/symbolic` carries for this platform. `undefined` where
  * there is none.
  */
 export const binary = (named?: string): string | undefined => {
   if (named !== undefined && named !== "") return named;
-  const program = process.platform === "win32" ? "formal-effect.exe" : "formal-effect";
+  const program = process.platform === "win32" ? "symbolic.exe" : "symbolic";
   const local = fileURLToPath(
     new URL(`../../../crates/target/release/${program}`, import.meta.url),
   );
@@ -870,19 +868,19 @@ export const binary = (named?: string): string | undefined => {
 
 /**
  * Where the solver's answers are kept from one run to the next: see
- * `Options.cache`. `named` is what `FORMAL_EFFECT_CACHE` says.
+ * `Options.cache`. `named` is what `SYMBOLIC_CACHE` says.
  */
 const cacheOf = (given: string | false | undefined, named?: string): string | undefined => {
   if (given === false) return undefined;
   if (given !== undefined) return given;
   if (named !== undefined && named !== "") return named;
   const modules = join(process.cwd(), "node_modules");
-  return existsSync(modules) ? join(modules, ".cache", "formal-effect") : undefined;
+  return existsSync(modules) ? join(modules, ".cache", "symbolic") : undefined;
 };
 
 /**
  * The solver to ask where the engine carries none and no `z3` is installed:
- * the one `@alchemy.run/formal-effect` depends on, built for WebAssembly and
+ * the one `@alchemy.run/symbolic` depends on, built for WebAssembly and
  * run under Node. It answers the same, about twice as slowly. The engine
  * chooses: one built into it comes first, then `z3` on the path, then this.
  */
@@ -897,7 +895,7 @@ export const fallback = (): { readonly fallback?: Array<string> } => {
   };
 };
 
-/** What the engine is started with: see `crates/formal-effect/src/model.rs`. */
+/** What the engine is started with: see `crates/symbolic/src/model.rs`. */
 export const request = (model: Model.Any, options: Options, kept?: string) => {
   // No values are named: the engine makes them from what each schema says.
   const derive = options.scope === undefined;
@@ -1192,8 +1190,8 @@ export const check = Effect.fn(function* (
   model: Model.Any,
   options: Options,
 ): Effect.fn.Return<Report, NativeError> {
-  const named = yield* setting("FORMAL_EFFECT_BINARY");
-  const kept = yield* setting("FORMAL_EFFECT_CACHE");
+  const named = yield* setting("SYMBOLIC_BINARY");
+  const kept = yield* setting("SYMBOLIC_CACHE");
   return yield* run(model, options, named, kept);
 });
 
@@ -1212,7 +1210,7 @@ const run = (
           new NativeError({
             reason:
               program === undefined
-                ? `the engine has no program for ${process.platform}-${process.arch}: build one with \`cargo build --release\` in crates/ of github.com/alchemy-run/alchemy, and name it in FORMAL_EFFECT_BINARY`
+                ? `the engine has no program for ${process.platform}-${process.arch}: build one with \`cargo build --release\` in crates/ of github.com/alchemy-run/alchemy, and name it in SYMBOLIC_BINARY`
                 : `${program} is not there: the engine's program`,
           }),
         ),

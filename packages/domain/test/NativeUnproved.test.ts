@@ -204,7 +204,7 @@ it.effect(
   "what the solver answered is kept, and a question is asked of it once",
   () =>
     Effect.gen(function* () {
-      const cache = fs.mkdtempSync(path.join(os.tmpdir(), "formal-effect-answers-"));
+      const cache = fs.mkdtempSync(path.join(os.tmpdir(), "symbolic-answers-"));
       const check = (model: typeof Strides | typeof Garage, api: never, file: string) =>
         Native.check(model, {
           source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),

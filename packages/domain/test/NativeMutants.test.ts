@@ -11,7 +11,7 @@ import { Tray, TrayApi } from "./fixtures/Recast.model.ts";
 import { LongRow, LongRowApi, Row, RowApi } from "./fixtures/Row.model.ts";
 
 // Each test here is of a place where the engine was made wrong on purpose, by
-// `crates/formal-effect/mutants.py`, and no test said so. It fails on the engine made wrong.
+// `crates/symbolic/mutants.py`, and no test said so. It fails on the engine made wrong.
 
 const fixture = (name: string) => new URL(`./fixtures/${name}`, import.meta.url);
 

@@ -238,10 +238,10 @@
       "path": "./packages/domain/tsconfig.json"
     },
     {
-      "path": "./packages/formal-effect/tsconfig.json"
+      "path": "./packages/symbolic/tsconfig.json"
     },
     {
-      "path": "./packages/formal-effect/test/tsconfig.json"
+      "path": "./packages/symbolic/test/tsconfig.json"
     },
     {
       "path": "./packages/ontology/tsconfig.json"

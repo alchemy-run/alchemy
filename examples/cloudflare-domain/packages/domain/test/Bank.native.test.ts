@@ -9,7 +9,7 @@ import { Payments } from "../src/Settlement/Payments.external.ts";
 import { SupportApi } from "../src/SupportApi.api.ts";
 import { Careless } from "./fixtures/Careless.model.ts";
 
-// The bank on the native engine in `crates/formal-effect`: it reads these files itself, and
+// The bank on the native engine in `crates/symbolic`: it reads these files itself, and
 // reaches every model a few commands leave, with a caller's command landing anywhere among
 // the commands a policy or the transfer saga sends.
 

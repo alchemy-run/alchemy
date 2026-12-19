@@ -1,9 +1,9 @@
-import * as Interpreter from "@alchemy.run/formal-effect/Interpreter";
-import * as Smt from "@alchemy.run/formal-effect/Smt";
-import * as Solve from "@alchemy.run/formal-effect/Solve";
-import * as Source from "@alchemy.run/formal-effect/Source";
-import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
-import * as Value from "@alchemy.run/formal-effect/Value";
+import * as Interpreter from "@alchemy.run/symbolic/Interpreter";
+import * as Smt from "@alchemy.run/symbolic/Smt";
+import * as Solve from "@alchemy.run/symbolic/Solve";
+import * as Source from "@alchemy.run/symbolic/Source";
+import * as Symbolic from "@alchemy.run/symbolic/Symbolic";
+import * as Value from "@alchemy.run/symbolic/Value";
 /**
  * Proves an aggregate's invariants: for every state the invariants allow and
  * every input a command accepts, the state after the command satisfies them
@@ -32,7 +32,7 @@ import type * as Rewrite from "./Rewrite.ts";
 
 export type { Counterexample, Death, Verdict } from "./Prove/internal/Check.ts";
 export type { Suggestion } from "./Prove/internal/Suggest.ts";
-export type { Reading } from "@alchemy.run/formal-effect/Source";
+export type { Reading } from "@alchemy.run/symbolic/Source";
 
 export interface Options extends Source.Reading {
   /** The file the aggregate is declared in: `new URL("../src/Account.ts", import.meta.url)`, or a path. */

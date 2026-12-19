@@ -11481,9 +11481,9 @@ importers:
 
   packages/domain:
     dependencies:
-      '@alchemy.run/formal-effect':
+      '@alchemy.run/symbolic':
         specifier: workspace:*
-        version: link:../formal-effect
+        version: link:../symbolic
     devDependencies:
       '@alchemy.run/aws':
         specifier: workspace:*
@@ -11724,17 +11724,17 @@ importers:
         specifier: 'catalog:'
         version: 7.1.0-beta
 
-  packages/formal-effect-darwin-arm64: {}
+  packages/symbolic-darwin-arm64: {}
 
-  packages/formal-effect-darwin-x64: {}
+  packages/symbolic-darwin-x64: {}
 
-  packages/formal-effect-linux-arm64: {}
+  packages/symbolic-linux-arm64: {}
 
-  packages/formal-effect-linux-x64: {}
+  packages/symbolic-linux-x64: {}
 
-  packages/formal-effect-win32-x64: {}
+  packages/symbolic-win32-x64: {}
 
-  packages/formal-effect:
+  packages/symbolic:
     dependencies:
       oxc-parser:
         specifier: 'catalog:'
@@ -11765,21 +11765,21 @@ importers:
         specifier: 'catalog:'
         version: 5.0.4(@opentelemetry/api@1.10.0)(@types/node@26.6.5)(@vitest/coverage-v8@5.0.4)(vite@8.4.4(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))
     optionalDependencies:
-      '@alchemy.run/formal-effect-darwin-arm64':
+      '@alchemy.run/symbolic-darwin-arm64':
         specifier: workspace:*
-        version: link:../formal-effect-darwin-arm64
-      '@alchemy.run/formal-effect-darwin-x64':
+        version: link:../symbolic-darwin-arm64
+      '@alchemy.run/symbolic-darwin-x64':
         specifier: workspace:*
-        version: link:../formal-effect-darwin-x64
-      '@alchemy.run/formal-effect-linux-arm64':
+        version: link:../symbolic-darwin-x64
+      '@alchemy.run/symbolic-linux-arm64':
         specifier: workspace:*
-        version: link:../formal-effect-linux-arm64
-      '@alchemy.run/formal-effect-linux-x64':
+        version: link:../symbolic-linux-arm64
+      '@alchemy.run/symbolic-linux-x64':
         specifier: workspace:*
-        version: link:../formal-effect-linux-x64
-      '@alchemy.run/formal-effect-win32-x64':
+        version: link:../symbolic-linux-x64
+      '@alchemy.run/symbolic-win32-x64':
         specifier: workspace:*
-        version: link:../formal-effect-win32-x64
+        version: link:../symbolic-win32-x64
 
   packages/frontend-frameworks:
     dependencies:

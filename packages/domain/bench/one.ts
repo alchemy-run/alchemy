@@ -8,7 +8,7 @@
 // commands, with the faults on or off.
 import * as Explore from "@alchemy.run/domain/Explore";
 import * as Verify from "@alchemy.run/domain/Verify";
-import * as Smt from "@alchemy.run/formal-effect/Smt";
+import * as Smt from "@alchemy.run/symbolic/Smt";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

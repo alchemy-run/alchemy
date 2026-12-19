@@ -9,7 +9,7 @@ import { cases, helpers, state } from "./support/cases.ts";
 import { effectCases, effectHelpers } from "./support/effects.ts";
 import { states } from "./support/real.ts";
 
-// What the engine runs is one table (`formal-effect --support`). These tests hold every row
+// What the engine runs is one table (`symbolic --support`). These tests hold every row
 // of it to what the real code does: a row that is run has a rule that stands and its
 // opposite that is broken, in JavaScript and in the engine alike; a row that is refused has
 // a rule the engine says it did not run. Nothing is passed by default.
@@ -21,7 +21,7 @@ interface Row {
 }
 
 const table: ReadonlyArray<Row> = JSON.parse(
-  execFileSync(Native.binary(process.env.FORMAL_EFFECT_BINARY) ?? "formal-effect", ["--support"], {
+  execFileSync(Native.binary(process.env.SYMBOLIC_BINARY) ?? "symbolic", ["--support"], {
     encoding: "utf8",
   }),
 );
@@ -648,7 +648,7 @@ const listed = (): string => {
 // page of the docs that says what can be verified. `UPDATE_SUPPORT=1` writes both again:
 // otherwise each has to be what the table says.
 it.each([
-  ["../../../crates/formal-effect/README.md", "<!-- support:begin -->", "<!-- support:end -->"],
+  ["../../../crates/symbolic/README.md", "<!-- support:begin -->", "<!-- support:end -->"],
   [
     "../../../website/src/content/docs/domain/verifiable-code.mdx",
     "{/* support:begin */}",

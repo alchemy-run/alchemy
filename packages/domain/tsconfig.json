@@ -14,7 +14,7 @@
   },
   "references": [
     {
-      "path": "../formal-effect/tsconfig.json"
+      "path": "../symbolic/tsconfig.json"
     },
     {
       "path": "../alchemy/tsconfig.json"

@@ -1,5 +1,5 @@
 /**
- * A case for each row of the engine's support table (`formal-effect --support`).
+ * A case for each row of the engine's support table (`symbolic --support`).
  *
  * Each is an expression that is true when JavaScript runs it, over the state `s` the
  * generated model holds and the helpers below. The test writes it into a model twice, as a

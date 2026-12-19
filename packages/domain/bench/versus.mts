@@ -107,7 +107,7 @@ const theirs = join(work, "packages", "domain");
 mkdirSync(join(theirs, "node_modules"), { recursive: true });
 link(join(ours, "node_modules"), join(theirs, "node_modules"));
 // What it depended on before the prover was a package of its own.
-link(join(root, "packages", "formal-effect", "node_modules"), join(theirs, "node_modules"));
+link(join(root, "packages", "symbolic", "node_modules"), join(theirs, "node_modules"));
 
 // The models, the same in each tree: a model resolves `@alchemy.run/domain` to the package it is in.
 // They are kept out of what is type-checked and formatted, in a directory git ignores, and

@@ -76,9 +76,9 @@ examples/cloudflare-worker/src/scratch.ts
 /packages/alchemy/README.md
 
 # The native engine, built for each platform by the release.
-/packages/formal-effect/bin/*/
+/packages/symbolic/bin/*/
 # And the one with the solver in it, in the package of each platform.
-packages/formal-effect-*/bin/
+packages/symbolic-*/bin/
 
 !/packages/alchemy/bin/cli.js
 !/packages/alchemy/bin/alchemy.js
@@ -118,8 +118,8 @@ build:*
 
 # pkg pack output (CI artifact hand-off)
 .pkg
-# formal-effect's conformance tests write each table as a file of functions while they run.
-packages/formal-effect/test/conformance/*.generated.ts
+# symbolic's conformance tests write each table as a file of functions while they run.
+packages/symbolic/test/conformance/*.generated.ts
 packages/domain/bench/latest.json
 
 # What the support tests write while they run.

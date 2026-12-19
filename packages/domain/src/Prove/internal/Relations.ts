@@ -1,7 +1,7 @@
-import type { Interpreter } from "@alchemy.run/formal-effect/Interpreter";
-import type * as Smt from "@alchemy.run/formal-effect/Smt";
-import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
-import * as Value from "@alchemy.run/formal-effect/Value";
+import type { Interpreter } from "@alchemy.run/symbolic/Interpreter";
+import type * as Smt from "@alchemy.run/symbolic/Smt";
+import * as Symbolic from "@alchemy.run/symbolic/Symbolic";
+import * as Value from "@alchemy.run/symbolic/Value";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";

@@ -1,7 +1,7 @@
-import * as Interpreter from "@alchemy.run/formal-effect/Interpreter";
-import * as Plugin from "@alchemy.run/formal-effect/Plugin";
-import * as Source from "@alchemy.run/formal-effect/Source";
-import * as Value from "@alchemy.run/formal-effect/Value";
+import * as Interpreter from "@alchemy.run/symbolic/Interpreter";
+import * as Plugin from "@alchemy.run/symbolic/Plugin";
+import * as Source from "@alchemy.run/symbolic/Source";
+import * as Value from "@alchemy.run/symbolic/Value";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 

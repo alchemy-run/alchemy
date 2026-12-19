@@ -1,4 +1,4 @@
-import { runInstantly } from "@alchemy.run/formal-effect/Instant";
+import { runInstantly } from "@alchemy.run/symbolic/Instant";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";

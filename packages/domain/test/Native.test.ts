@@ -59,7 +59,7 @@ import {
   VaultApi,
 } from "./fixtures/Vault.model.ts";
 
-// The engine in `crates/formal-effect`: it reads the model's file itself, and is started
+// The engine in `crates/symbolic`: it reads the model's file itself, and is started
 // once with what only the loaded model knows.
 
 const scope = { ids: ["a", "b"], numbers: [1, 2, 60] };
@@ -1759,7 +1759,7 @@ it.effect(
       };
       expect(sent.solver).toBeUndefined();
       expect(sent.fallback?.[0]).toBe(process.execPath);
-      expect(sent.fallback?.[1]).toMatch(/formal-effect\/bin\/z3\.mjs$/);
+      expect(sent.fallback?.[1]).toMatch(/symbolic\/bin\/z3\.mjs$/);
       // A path with nothing on it: a rule proved with one solver is proved with the other.
       const path = process.env.PATH;
       const without = yield* Effect.acquireUseRelease(
@@ -1787,15 +1787,13 @@ it.effect("the engine's program is the one named, and a missing one says so", ()
     }).pipe(
       Effect.flip,
       Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromUnknown({ FORMAL_EFFECT_BINARY: "/nowhere/formal-effect" }),
-        ),
+        ConfigProvider.layer(ConfigProvider.fromUnknown({ SYMBOLIC_BINARY: "/nowhere/symbolic" })),
       ),
     );
-    expect(failed.reason).toBe("/nowhere/formal-effect is not there: the engine's program");
-    expect(Native.binary("/nowhere/formal-effect")).toBe("/nowhere/formal-effect");
+    expect(failed.reason).toBe("/nowhere/symbolic is not there: the engine's program");
+    expect(Native.binary("/nowhere/symbolic")).toBe("/nowhere/symbolic");
     // Left unnamed, it is the one built here, or the one the package ships.
-    expect(Native.binary()).not.toBe("/nowhere/formal-effect");
+    expect(Native.binary()).not.toBe("/nowhere/symbolic");
   }),
 );
 

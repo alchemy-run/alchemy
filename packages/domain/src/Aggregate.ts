@@ -1,4 +1,4 @@
-import { runInstantly } from "@alchemy.run/formal-effect/Instant";
+import { runInstantly } from "@alchemy.run/symbolic/Instant";
 import { CurrentActivity } from "alchemy/WorkflowEncoding";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";

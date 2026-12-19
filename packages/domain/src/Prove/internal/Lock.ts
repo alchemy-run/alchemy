@@ -1,9 +1,9 @@
-import * as Interpreter from "@alchemy.run/formal-effect/Interpreter";
-import * as Smt from "@alchemy.run/formal-effect/Smt";
-import * as Solve from "@alchemy.run/formal-effect/Solve";
-import * as Source from "@alchemy.run/formal-effect/Source";
-import * as Symbolic from "@alchemy.run/formal-effect/Symbolic";
-import * as Value from "@alchemy.run/formal-effect/Value";
+import * as Interpreter from "@alchemy.run/symbolic/Interpreter";
+import * as Smt from "@alchemy.run/symbolic/Smt";
+import * as Solve from "@alchemy.run/symbolic/Solve";
+import * as Source from "@alchemy.run/symbolic/Source";
+import * as Symbolic from "@alchemy.run/symbolic/Symbolic";
+import * as Value from "@alchemy.run/symbolic/Value";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";

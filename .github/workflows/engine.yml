@@ -1,8 +1,8 @@
 name: Native engine
 
-# Builds `crates/formal-effect`, the engine `Verify.model` runs, for each
+# Builds `crates/symbolic`, the engine `Verify.model` runs, for each
 # platform it ships for. A release puts the programs in
-# `packages/formal-effect/bin/<platform>-<arch>/`, where
+# `packages/symbolic/bin/<platform>-<arch>/`, where
 # `@alchemy.run/domain/Native` looks for the one that fits.
 
 on:
@@ -22,7 +22,7 @@ jobs:
 
       # elan, at the commit of its v4.1.2, installs the Lean that `lean/lean-toolchain` names.
       - name: Check the proofs
-        working-directory: crates/formal-effect/lean
+        working-directory: crates/symbolic/lean
         run: |
           set -euo pipefail
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/58e8d545e33641f66dbcbd22c4283109e71757be/elan-init.sh \
@@ -72,7 +72,7 @@ jobs:
           - platform: win32-x64
             runner: windows-2025
             target: x86_64-pc-windows-msvc
-            program: formal-effect.exe
+            program: symbolic.exe
             trial: true
     steps:
       - name: Checkout repository
@@ -87,7 +87,7 @@ jobs:
         working-directory: crates
         shell: bash
         env:
-          PROGRAM: ${{ matrix.program || 'formal-effect' }}
+          PROGRAM: ${{ matrix.program || 'symbolic' }}
         run: |
           set -euo pipefail
           rustup target add ${{ matrix.target }}
@@ -95,14 +95,14 @@ jobs:
           mkdir -p ../engine/${{ matrix.platform }}
           cp "target/${{ matrix.target }}/release/$PROGRAM" "../engine/${{ matrix.platform }}/$PROGRAM"
           # Windows keeps what `strip` takes out in a file of its own.
-          if [ "$PROGRAM" = formal-effect ]; then strip "../engine/${{ matrix.platform }}/$PROGRAM"; fi
+          if [ "$PROGRAM" = symbolic ]; then strip "../engine/${{ matrix.platform }}/$PROGRAM"; fi
 
       # It has to start: a program that does not is no use to whoever installs it.
       - name: Run it
         if: matrix.platform != 'darwin-x64'
         shell: bash
         env:
-          PROGRAM: ${{ matrix.program || 'formal-effect' }}
+          PROGRAM: ${{ matrix.program || 'symbolic' }}
         run: |
           set -euo pipefail
           # Given nothing to check it says so, and that is all that is asked of it here.
@@ -110,7 +110,7 @@ jobs:
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: formal-effect-${{ matrix.platform }}
+          name: symbolic-${{ matrix.platform }}
           path: engine
           if-no-files-found: error
           retention-days: 7
@@ -147,7 +147,7 @@ jobs:
           - platform: win32-x64
             runner: windows-2025
             target: x86_64-pc-windows-msvc
-            program: formal-effect.exe
+            program: symbolic.exe
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -163,7 +163,7 @@ jobs:
         working-directory: crates
         shell: bash
         env:
-          PROGRAM: ${{ matrix.program || 'formal-effect' }}
+          PROGRAM: ${{ matrix.program || 'symbolic' }}
         run: |
           set -euo pipefail
           rustup target add ${{ matrix.target }}
@@ -179,7 +179,7 @@ jobs:
           fi
           mkdir -p ../engine/${{ matrix.platform }}
           cp "target/${{ matrix.target }}/release/$PROGRAM" "../engine/${{ matrix.platform }}/$PROGRAM"
-          if [ "$PROGRAM" = formal-effect ]; then strip "../engine/${{ matrix.platform }}/$PROGRAM"; fi
+          if [ "$PROGRAM" = symbolic ]; then strip "../engine/${{ matrix.platform }}/$PROGRAM"; fi
           ls -l "../engine/${{ matrix.platform }}/$PROGRAM"
 
       # The solver in it reads a script, says what it cannot read, and answers the rest.
@@ -193,7 +193,7 @@ jobs:
         if: ${{ !matrix.foreign }}
         shell: bash
         env:
-          PROGRAM: ${{ matrix.program || 'formal-effect' }}
+          PROGRAM: ${{ matrix.program || 'symbolic' }}
         run: |
           set -euo pipefail
           (echo '{}' | "engine/${{ matrix.platform }}/$PROGRAM" || true) | grep -q '"failed"'
@@ -207,7 +207,7 @@ jobs:
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: bundled-formal-effect-${{ matrix.platform }}
+          name: bundled-symbolic-${{ matrix.platform }}
           path: engine
           if-no-files-found: error
           retention-days: 7
