@@ -895,6 +895,18 @@ export const fallback = (): { readonly fallback?: Array<string> } => {
   };
 };
 
+/**
+ * The time the engine's clock starts at, in epoch milliseconds: the first of
+ * its times is this much later. A `Story` starts at the same time.
+ */
+export const START = Date.parse("2026-01-01T00:00:00.000Z");
+
+/** The times a command can be handled at, in milliseconds after `START`, in order. */
+export const timesOf = (options: Pick<Options, "times" | "scope">): ReadonlyArray<number> =>
+  (options.times ?? options.scope?.times ?? ["0 millis", "1 day"]).map((time) =>
+    Duration.toMillis(Duration.fromInputUnsafe(time)),
+  );
+
 /** What the engine is started with: see `crates/symbolic/src/model.rs`. */
 export const request = (model: Model.Any, options: Options, kept?: string) => {
   // No values are named: the engine makes them from what each schema says.

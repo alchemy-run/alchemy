@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { Calendar, CalendarApi } from "./fixtures/Calendar.days.ts";
 import {
   Idle,
   IdleApi,
@@ -143,6 +144,44 @@ it.effect(
       expect(broke?.standing).toBe("broken");
       expect(broke!.commands[0]).toMatch(/^AskErrand /);
       expect(idle.undone.filter((line) => line.includes("a run of the real model"))).toEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a sequence that reads the clock runs on the real model at the times the engine ran it",
+  () =>
+    Effect.gen(function* () {
+      // A page turned holds the day the clock gave it. The engine runs each sequence from the
+      // first of the times it is given, and moves on to the next at any point.
+      const at = (times: ReadonlyArray<string>) =>
+        Verify.report(Calendar, {
+          source: fixture("Calendar.days.ts"),
+          apis: [CalendarApi],
+          depth: 1,
+          scope: { ids: ["a"], times: times as never },
+          real: { walks: { count: 0 }, histories: { count: 0 } },
+        }).pipe(
+          Effect.map((report) =>
+            Object.fromEntries(
+              report.rules
+                .filter((rule) =>
+                  ["Calendar.Turns20260101", "Calendar.Turns20260301"].includes(rule.name),
+                )
+                .map((rule) => [rule.name, [rule.standing, rule.real]]),
+            ),
+          ),
+        );
+      // A turn at the first time, and one after a step of time passing.
+      expect(yield* at(["0 millis", "59 days"])).toEqual({
+        "Calendar.Turns20260101": ["reached", { outcome: "confirmed" }],
+        "Calendar.Turns20260301": ["reached", { outcome: "confirmed" }],
+      });
+      // The first time need not be nothing: a turn at it lands on that day, and no other.
+      expect(yield* at(["59 days"])).toEqual({
+        "Calendar.Turns20260101": ["unreached", undefined],
+        "Calendar.Turns20260301": ["reached", { outcome: "confirmed" }],
+      });
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );

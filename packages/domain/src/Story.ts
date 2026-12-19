@@ -227,6 +227,11 @@ export interface Probed {
   readonly control: InMemory.Control;
   /** The instances that have committed so far, read again: a probe that sends commands makes more. */
   readonly committed: () => ReadonlyArray<{ readonly aggregate: string; readonly id: string }>;
+  /**
+   * Set the clock, in epoch milliseconds, for the commands the probe sends next. Nothing that
+   * comes due fires: the probe runs what reacts itself.
+   */
+  readonly clock: (at: number) => void;
 }
 
 /** The step with this `_tag`. */
@@ -1600,6 +1605,9 @@ const make = <
                     instances: committed(),
                     control: platform.control,
                     committed,
+                    clock: (at) => {
+                      clockState.now = at;
+                    },
                   })
                   .pipe(Effect.result);
                 if (result._tag === "Failure") return yield* fail(result.failure);

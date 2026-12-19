@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Script from "../../Explore/internal/Script.ts";
+import { START, timesOf } from "../../Native.ts";
 import { loose, probe, Story } from "../../Story.ts";
 import * as Histories from "./Histories.ts";
 
@@ -115,8 +116,11 @@ const stepOf = (
 ):
   | { readonly command: string; readonly input: unknown; readonly as?: unknown }
   | "reaction"
+  | "time"
   | undefined => {
   const text = line.trim();
+  // Time passing, to the next of the times the engine was given.
+  if (/^⏲ .* pass(es)?$/.test(text)) return "time";
   // One thing that reacts, by its name alone: one handled again, or run late, is a way
   // delivery goes wrong that a real run is not driven to.
   if (/^↳ [A-Za-z_]\w*$/.test(text)) return "reaction";
@@ -218,6 +222,12 @@ export const send = (
      * everything that reacts.
      */
     readonly through?: boolean;
+    /**
+     * The times the engine was given, in milliseconds after its clock starts: a sequence
+     * starts at the first, and each time passing moves on to the next. The engine's own
+     * times where left out.
+     */
+    readonly times?: ReadonlyArray<number>;
   },
 ): Effect.Effect<Sent> =>
   Effect.suspend(() => {
@@ -296,8 +306,16 @@ export const send = (
                 }
               });
             let at = 0;
+            // The engine's clock, not the story's: each command is handled when the engine
+            // handled it.
+            const times = options.times?.length ? options.times : timesOf({});
+            let time = 0;
+            probed.clock(START + times[0]!);
             for (const step of steps) {
-              if (step === "reaction") {
+              if (step === "time") {
+                time = Math.min(time + 1, times.length - 1);
+                probed.clock(START + times[time]!);
+              } else if (step === "reaction") {
                 if (options.through) {
                   for (let round = 0; round < 16; round++) {
                     yield* control.drain;
