@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DataplexNotResolved,
   collectPages,
-  fingerprint,
   hasAlchemyLabelMap,
   listAtLocation,
   normalizeLocation,
@@ -280,10 +280,10 @@ export const DataScanProvider = () =>
           env.region,
         ),
         extra:
-          fingerprint(dataSourceOf(news.data)) !==
-            fingerprint(dataSourceOf(olds?.data ?? output?.data)) ||
-          fingerprint(news.executionIdentity ?? olds?.executionIdentity) !==
-            fingerprint(olds?.executionIdentity),
+          stablePrunedJson(dataSourceOf(news.data)) !==
+            stablePrunedJson(dataSourceOf(olds?.data ?? output?.data)) ||
+          stablePrunedJson(news.executionIdentity ?? olds?.executionIdentity) !==
+            stablePrunedJson(olds?.executionIdentity),
       });
     }),
 
@@ -360,18 +360,19 @@ export const DataScanProvider = () =>
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const displayNameChanged = (current.displayName ?? "") !== (news.displayName ?? "");
       const executionChanged =
-        fingerprint(current.executionSpec) !== fingerprint(news.executionSpec);
+        stablePrunedJson(current.executionSpec) !== stablePrunedJson(news.executionSpec);
       const qualityChanged =
-        fingerprint(current.dataQualitySpec) !== fingerprint(news.dataQualitySpec);
+        stablePrunedJson(current.dataQualitySpec) !== stablePrunedJson(news.dataQualitySpec);
       const profileChanged =
-        fingerprint(current.dataProfileSpec) !== fingerprint(news.dataProfileSpec);
+        stablePrunedJson(current.dataProfileSpec) !== stablePrunedJson(news.dataProfileSpec);
       const discoveryChanged =
-        fingerprint(current.dataDiscoverySpec) !== fingerprint(news.dataDiscoverySpec);
+        stablePrunedJson(current.dataDiscoverySpec) !== stablePrunedJson(news.dataDiscoverySpec);
       const documentationChanged =
-        fingerprint(current.dataDocumentationSpec) !== fingerprint(news.dataDocumentationSpec);
+        stablePrunedJson(current.dataDocumentationSpec) !==
+        stablePrunedJson(news.dataDocumentationSpec);
       const unstructuredChanged =
-        fingerprint(current.unstructuredDataProfileSpec) !==
-        fingerprint(news.unstructuredDataProfileSpec);
+        stablePrunedJson(current.unstructuredDataProfileSpec) !==
+        stablePrunedJson(news.unstructuredDataProfileSpec);
 
       if (
         labelsChanged ||

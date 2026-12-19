@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -14,7 +15,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_HIVE_VERSION,
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   locationParent,
@@ -412,10 +412,10 @@ export const ServiceProvider = () =>
             news.releaseChannel !== previousChannel) ||
           (olds?.encryptionConfig !== undefined &&
             news.encryptionConfig !== undefined &&
-            fingerprint(news.encryptionConfig) !== fingerprint(olds.encryptionConfig)) ||
+            stablePrunedJson(news.encryptionConfig) !== stablePrunedJson(olds.encryptionConfig)) ||
           (olds?.networkConfig !== undefined &&
             news.networkConfig !== undefined &&
-            fingerprint(news.networkConfig) !== fingerprint(olds.networkConfig)),
+            stablePrunedJson(news.networkConfig) !== stablePrunedJson(olds.networkConfig)),
       });
     }),
 
@@ -506,13 +506,13 @@ export const ServiceProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const hiveChanged =
-        fingerprint({
+        stablePrunedJson({
           configOverrides: current.hiveMetastoreConfig?.configOverrides,
           endpointProtocol: current.hiveMetastoreConfig?.endpointProtocol,
           kerberosConfig: current.hiveMetastoreConfig?.kerberosConfig,
           auxiliaryVersions: current.hiveMetastoreConfig?.auxiliaryVersions,
         }) !==
-        fingerprint({
+        stablePrunedJson({
           configOverrides: hive.configOverrides,
           endpointProtocol: hive.endpointProtocol,
           kerberosConfig: hive.kerberosConfig,
@@ -526,19 +526,21 @@ export const ServiceProvider = () =>
           (current.deletionProtection === true) !== (news.deletionProtection === true) &&
           "deletionProtection",
         news.scalingConfig !== undefined &&
-          fingerprint(current.scalingConfig) !== fingerprint(news.scalingConfig) &&
+          stablePrunedJson(current.scalingConfig) !== stablePrunedJson(news.scalingConfig) &&
           "scalingConfig",
         news.telemetryConfig !== undefined &&
-          fingerprint(current.telemetryConfig) !== fingerprint(news.telemetryConfig) &&
+          stablePrunedJson(current.telemetryConfig) !== stablePrunedJson(news.telemetryConfig) &&
           "telemetryConfig",
         news.scheduledBackup !== undefined &&
-          fingerprint(current.scheduledBackup) !== fingerprint(news.scheduledBackup) &&
+          stablePrunedJson(current.scheduledBackup) !== stablePrunedJson(news.scheduledBackup) &&
           "scheduledBackup",
         news.metadataIntegration !== undefined &&
-          fingerprint(current.metadataIntegration) !== fingerprint(news.metadataIntegration) &&
+          stablePrunedJson(current.metadataIntegration) !==
+            stablePrunedJson(news.metadataIntegration) &&
           "metadataIntegration",
         news.maintenanceWindow !== undefined &&
-          fingerprint(current.maintenanceWindow) !== fingerprint(news.maintenanceWindow) &&
+          stablePrunedJson(current.maintenanceWindow) !==
+            stablePrunedJson(news.maintenanceWindow) &&
           "maintenanceWindow",
         hiveChanged && "hiveMetastoreConfig",
       ]);

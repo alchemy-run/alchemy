@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
@@ -17,7 +18,6 @@ import {
   defaultWorkerConfig,
   defaultYarnConfig,
   emptyOnMissing,
-  fingerprint,
   hasAlchemyLabelMap,
   normalizeLocation,
   parseResourceName,
@@ -163,7 +163,7 @@ const policyChanged = (current: dataproc.AutoscalingPolicy, desired: dataproc.Au
   !sameJson(current.workerConfig, desired.workerConfig) ||
   !sameJson(current.secondaryWorkerConfig, desired.secondaryWorkerConfig) ||
   (current.clusterType ?? "") !== (desired.clusterType ?? "") ||
-  fingerprint(current.basicAlgorithm) !== fingerprint(desired.basicAlgorithm);
+  stablePrunedJson(current.basicAlgorithm) !== stablePrunedJson(desired.basicAlgorithm);
 
 export const RegionsAutoscalingPolicyProvider = () =>
   Provider.succeed(RegionsAutoscalingPolicy, {

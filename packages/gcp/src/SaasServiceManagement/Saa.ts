@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -14,7 +15,6 @@ import {
   ResourceNotResolved,
   collectPages,
   fieldMask,
-  fingerprint,
   hasAlchemyLabelKeys,
   normalizeLocation,
   parentOf,
@@ -323,10 +323,11 @@ export const SaaProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const locationsChanged =
-        news.locations !== undefined && fingerprint(current.locations) !== fingerprint(locations);
+        news.locations !== undefined &&
+        stablePrunedJson(current.locations) !== stablePrunedJson(locations);
       const annotationsChanged =
         annotations !== undefined &&
-        fingerprint(userAnnotations(current.annotations)) !== fingerprint(annotations);
+        stablePrunedJson(userAnnotations(current.annotations)) !== stablePrunedJson(annotations);
       const mask = fieldMask([
         labelsChanged && "labels",
         locationsChanged && "locations",

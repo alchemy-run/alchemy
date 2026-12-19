@@ -1,6 +1,7 @@
 import * as iotfleetwise from "@distilled.cloud/aws/iotfleetwise";
 import { Region, type RegionName } from "@distilled.cloud/aws/Region";
 import { diffTags } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { partitionOf } from "../Partition.ts";
@@ -140,19 +141,4 @@ export const retryObservation = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.
  * @internal
  */
 export const stableEquals = (left: unknown, right: unknown): boolean =>
-  stableStringify(left) === stableStringify(right);
-
-const stableStringify = (value: unknown): string => JSON.stringify(normalize(value));
-
-const normalize = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(normalize);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, v]) => v !== undefined)
-        .sort(([l], [r]) => l.localeCompare(r))
-        .map(([k, v]) => [k, normalize(v)]),
-    );
-  }
-  return value;
-};
+  stableJson(left) === stableJson(right);
