@@ -13,7 +13,7 @@ import * as Bundle from "alchemy/Bundle/Bundle";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
-import { packEnvValue, unpackEnvValue } from "alchemy/RuntimeContext";
+import { splitEnvStrings } from "alchemy/RuntimeContext";
 import { Self } from "alchemy/Self";
 import { Stack } from "alchemy/Stack";
 import * as Context from "effect/Context";
@@ -26,13 +26,13 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import { DATABASE_MAX_CONNECTIONS, Database, type DatabaseShape } from "../Database.ts";
 import { shardGroupKey, type Entity } from "../Entity.ts";
-import { Pool, type PoolEntity } from "../Pool.ts";
+import { Pool, type PoolEntity, type PoolEnvironment } from "../Pool.ts";
 import type { Providers } from "../Providers.ts";
 import { GATEWAY_PORT, RUNNER_PORT } from "./Gateway.ts";
-import type { HostedClass } from "./HostedRuntime.ts";
+import type { HostedClass, HostedEnvironment } from "./HostedRuntime.ts";
 import { HOSTED_TYPES, shortLabel, stackDnsLabel } from "./Naming.ts";
 import { PoolHost } from "./PoolHostService.ts";
-import { SECRET_ENV } from "./SecretEnv.ts";
+import { SECRET_ENV, secretEnvironment } from "./SecretEnv.ts";
 
 const VIRTUAL = "virtual:cluster-entities";
 
@@ -113,10 +113,10 @@ export interface PoolNodes<Network, Gateway extends PoolGateway = PoolGateway> {
     readonly hash: string;
   }>;
   /**
-   * Environment every runner needs, as plain strings. For a host that sets
-   * `secretsSeparately`, it holds neither of {@link secrets}.
+   * Environment every runner needs. Secrets stay Redacted unless the
+   * host deploys them separately, in which case they are omitted.
    */
-  readonly environment: Output.Output<Record<string, string>>;
+  readonly environment: Output.Output<PoolEnvironment>;
   /**
    * The runners' secrets, still Redacted, for a host to deploy through its
    * platform's secret store.
@@ -135,13 +135,6 @@ export interface RunnerSecrets {
    */
   readonly [SECRET_ENV]: Redacted.Redacted<string>;
 }
-
-/** Whether a runner env value is a secret: a `Redacted`, or one packed as a string. */
-const isSecretEnv = (value: unknown) =>
-  Redacted.isRedacted(value) ||
-  (typeof value === "string" &&
-    value.startsWith("{") &&
-    Redacted.isRedacted(unpackEnvValue<unknown>(value)));
 
 /** What a host binds onto each entity so callers can reach the gateway. */
 export interface PoolGateway {
@@ -258,7 +251,7 @@ export const makePoolLayer = <
       const context = yield* Effect.context<Stack | Providers | Req>();
 
       /** Put `hosted` on the pool, bind the gateway onto `resource`, and declare the pool. */
-      const deploy = (hosted: PoolEntity, env: Record<string, unknown>, resource: Entity) =>
+      const deploy = (hosted: PoolEntity, env: HostedEnvironment, resource: Entity) =>
         Effect.gen(function* () {
           const pool = yield* Pool(options.id, { name });
           const token = yield* Random(`${options.id}GatewayToken`, {
@@ -282,29 +275,11 @@ export const makePoolLayer = <
             token: token.text,
           });
           const stack = yield* Stack;
-          const secretsSeparately = options.secretsSeparately === true;
-          // Runner env strings, a packed `Redacted` kept packed, so the
-          // runtime `get` reads it back as it always has.
-          const values = pool.env.pipe(
-            Output.map((env) =>
-              Object.entries(env).map(([key, value]) => ({
-                key,
-                text: Redacted.isRedacted(value) ? packEnvValue(value) : String(value),
-                secret: secretsSeparately && isSecretEnv(value),
-              })),
-            ),
-          );
-          const secrets = Output.all(output(database.url), token.text, values).pipe(
-            Output.map(([url, tokenText, entries]): RunnerSecrets => ({
+          const values = pool.env.pipe(Output.map(splitEnvStrings));
+          const credentials = Output.all(output(database.url), token.text).pipe(
+            Output.map(([url, tokenText]) => ({
               CLUSTER_DATABASE_URL: url,
               CLUSTER_GATEWAY_TOKEN: tokenText,
-              [SECRET_ENV]: Redacted.make(
-                JSON.stringify(
-                  Object.fromEntries(
-                    entries.filter((entry) => entry.secret).map(({ key, text }) => [key, text]),
-                  ),
-                ),
-              ),
             })),
           );
           yield* options.nodes({
@@ -318,27 +293,25 @@ export const makePoolLayer = <
               pool,
               options.dockerfile ?? RUNNER_DOCKERFILE,
             ),
-            environment: Output.all(values, secrets, database.shardGroups.groups).pipe(
-              Output.map(([entries, runnerSecrets, allGroups]) => ({
-                ...Object.fromEntries(
-                  entries.filter((entry) => !entry.secret).map(({ key, text }) => [key, text]),
-                ),
+            environment: Output.all(values, credentials, database.shardGroups.groups).pipe(
+              Output.map(([env, auth, allGroups]) => ({
+                ...env.plain,
+                ...(options.secretsSeparately ? {} : { ...env.secrets, ...auth }),
                 ...settingsEnvironment(options.settings),
                 ALCHEMY_STACK_NAME: stack.name,
                 ALCHEMY_STAGE: stack.stage,
                 ALCHEMY_PHASE: "runtime",
-                ...(secretsSeparately
-                  ? {}
-                  : {
-                      CLUSTER_DATABASE_URL: Redacted.value(runnerSecrets.CLUSTER_DATABASE_URL),
-                      CLUSTER_GATEWAY_TOKEN: Redacted.value(runnerSecrets.CLUSTER_GATEWAY_TOKEN),
-                    }),
                 CLUSTER_POOL: name,
                 CLUSTER_SHARD_GROUPS: groups.join(","),
                 CLUSTER_AVAILABLE_SHARD_GROUPS: allGroups.join(","),
               })),
             ),
-            secrets,
+            secrets: Output.all(credentials, values).pipe(
+              Output.map(([auth, env]) => ({
+                ...auth,
+                [SECRET_ENV]: secretEnvironment(env.secrets),
+              })),
+            ),
           });
         }).pipe(Effect.provide(context));
 
