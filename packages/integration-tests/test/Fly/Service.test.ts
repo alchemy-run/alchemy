@@ -19,7 +19,6 @@ import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
-import * as pathe from "pathe";
 import { testName } from "../names.ts";
 import { doWork, OtelCollector, waitForWorkSpan, withCollectorUrl } from "../Utils/Telemetry.ts";
 import Api from "./fixtures/api.ts";
@@ -1202,30 +1201,37 @@ describe.concurrent("Service", () => {
             }),
           );
 
-        const deploy = (region: Fly.Region | Array<Fly.Region>, body: string) =>
-          stack.deploy(
-            Fly.Service(
-              "MoveVolumeSvc",
-              {
-                main: pathe.resolve(import.meta.dirname, "fixtures/echo-server.ts"),
-                isExternal: true,
-                port: 3000,
-                region,
-                env: { ECHO_BODY: body },
-                guest: { cpuKind: "shared", cpus: 1, memoryMb: 256 },
-              },
-              Effect.gen(function* () {
-                yield* Fly.MountVolume({ path: "/data", sizeGb: 1 });
-                return {};
-              }).pipe(Effect.provide(Fly.MountVolumeLive)),
-            ),
+        const service = (region: Fly.Region | Array<Fly.Region>, body: string) =>
+          Fly.Service(
+            "MoveVolumeSvc",
+            {
+              main: new URL("./fixtures/echo-server.ts", import.meta.url).href,
+              isExternal: true,
+              port: 3000,
+              region,
+              env: { ECHO_BODY: body },
+              guest: { cpuKind: "shared", cpus: 1, memoryMb: 256 },
+            },
+            Effect.gen(function* () {
+              yield* Fly.MountVolume({ path: "/data", sizeGb: 1 });
+              return {};
+            }).pipe(Effect.provide(Fly.MountVolumeLive)),
           );
+        const deploy = (region: Fly.Region | Array<Fly.Region>, body: string) =>
+          stack.deploy(service(region, body));
 
         const first = yield* deploy("fra", "fra-v1");
         expect(first.regions).toEqual(["fra"]);
         const firstVolumeId = first.mounts[0]!.volumeId;
         const firstBody = yield* getText(first.url!);
         expect(firstBody).toEqual("fra-v1");
+
+        // The plan names the Volume the move deletes.
+        const movePlan = yield* stack.plan(service("iad", "iad-v2"));
+        expect(movePlan.resources.MoveVolumeSvc?.action).toEqual("update");
+        expect(
+          (movePlan.resources.MoveVolumeSvc as { deletes?: unknown } | undefined)?.deletes,
+        ).toEqual([{ name: "/data volume in fra", type: "Fly.Volume" }]);
 
         // Single-replica move: new Machine & volume in iad launch before old fra Machine retires.
         const moved = yield* deploy("iad", "iad-v2");
@@ -1269,6 +1275,10 @@ describe.concurrent("Service", () => {
         expect(iadReplica.mounts[0]!.volumeId).toEqual(secondVolumeId);
         const lhrVolumeId = lhrReplica.mounts[0]!.volumeId;
 
+        const shiftPlan = yield* stack.plan(service(["lhr", "fra"], "shift-v4"));
+        expect(
+          (shiftPlan.resources.MoveVolumeSvc as { deletes?: unknown } | undefined)?.deletes,
+        ).toEqual([{ name: "/data volume in iad", type: "Fly.Volume" }]);
         const shifted = yield* deploy(["lhr", "fra"], "shift-v4");
         expect(shifted.regions).toEqual(["lhr", "fra"]);
         const keptLhr = shifted.replicas.find((replica) => replica.region === "lhr")!;

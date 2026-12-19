@@ -11,7 +11,7 @@ import * as machines from "@distilled.cloud/fly-io/machines";
 import { Unowned, Unresolved } from "alchemy/AdoptPolicy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Bundle from "alchemy/Bundle/Bundle";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import { type DeletedItem, deepEqual, isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import { Platform, type Main, type MainRpc, type PlatformProps } from "alchemy/Platform";
@@ -1803,6 +1803,34 @@ const validateObservedPorts = (
     }
   });
 
+/**
+ * Volumes a rolling update deletes: reconcile sizes each region's Volume
+ * group to the replicas that run there, so a removed region loses all of
+ * its Volumes and a lowered `count` loses the surplus.
+ */
+const retiredVolumes = (
+  news: { region?: Input<Region | Region[]>; count?: Input<number> },
+  output: Service["Attributes"],
+): DeletedItem[] => {
+  if (
+    (news.region !== undefined && !isResolved(news.region)) ||
+    (news.count !== undefined && !isResolved(news.count))
+  )
+    return [];
+  const regions = regionList(news.region as Region | Region[] | undefined, DEFAULT_REGION);
+  const count = resolveCount(news.count as number | undefined);
+  const byRegion = new Map<string, Replica[]>();
+  for (const replica of output.replicas ?? []) {
+    byRegion.set(replica.region, [...(byRegion.get(replica.region) ?? []), replica]);
+  }
+  return [...byRegion].flatMap(([region, replicas]) =>
+    replicas
+      .slice(regions.includes(region) ? count : 0)
+      .flatMap((replica) => replica.mounts)
+      .map((mount) => ({ name: `${mount.path} volume in ${region}`, type: "Fly.Volume" })),
+  );
+};
+
 const toAttrs = (set: ReplicaSet, codeHash: string, access: Access): Service["Attributes"] => ({
   appName: set.appName,
   ownsApp: access.ownsApp,
@@ -2017,6 +2045,12 @@ export const ServiceProvider = () =>
               };
             }
           }
+          // A removed region or a lower `count` deletes Volumes in place.
+          const deletes = retiredVolumes(
+            news as { region?: Input<Region | Region[]>; count?: Input<number> },
+            output,
+          );
+          const update = deletes.length > 0 ? { action: "update" as const, deletes } : undefined;
           // The code hash depends only on statically-known props (`main`,
           // `build`, `image`, `port`, `extraFiles`, `isExternal`). Never
           // gate it on the WHOLE props being resolved: `app` is a resource
@@ -2032,7 +2066,7 @@ export const ServiceProvider = () =>
           >;
           if (typeof statics.context === "string") {
             const hash = yield* hosted.contextHash(statics.context);
-            if (hash !== output.code.hash) return { action: "update" as const };
+            if (hash !== output.code.hash) return update ?? { action: "update" as const };
           }
           if (
             isResolved({
@@ -2047,10 +2081,10 @@ export const ServiceProvider = () =>
           ) {
             const hash = yield* hosted.hash(statics as HostedProgramProps);
             if (hash !== output.code.hash) {
-              return { action: "update" as const };
+              return update ?? { action: "update" as const };
             }
           }
-          return output.rolloutPending ? { action: "update" as const } : undefined;
+          return update ?? (output.rolloutPending ? { action: "update" as const } : undefined);
         }),
 
         lookup: Effect.fn(function* ({ appName, name }) {
