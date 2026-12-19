@@ -9,6 +9,9 @@ import {
   ExpiryLive,
   Holds,
   HoldsApi,
+  Misarmed,
+  MisarmedApi,
+  MisarmLive,
   Rearmed,
   RearmedApi,
   RearmLive,
@@ -54,7 +57,16 @@ it.effect(
         real: { layer: Layer.mergeAll(ExpiryLive, RearmLive) },
       });
       expect(fixed.unread ?? []).toEqual([]);
-      expect(rule(fixed, "Rearmed.NoHoldStaysHeld").standing).toBe("checked");
+      // Proved, not searched: the times a hold expires at have no end to run through.
+      expect(rule(fixed, "Rearmed.NoHoldStaysHeld").standing).toBe("proved");
+      // Two policies answer for a hold only where each arms the hold it reacts to.
+      const other = yield* Verify.report(Misarmed, {
+        source: fixture("Pause.model.ts"),
+        apis: [MisarmedApi],
+        real: { layer: Layer.mergeAll(ExpiryLive, MisarmLive) },
+      });
+      expect(other.unread ?? []).toEqual([]);
+      expect(rule(other, "Misarmed.NoHoldStaysHeld").standing).toBe("broken");
     }).pipe(Effect.provide(NodeServices.layer)),
   180_000,
 );

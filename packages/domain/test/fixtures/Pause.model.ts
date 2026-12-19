@@ -89,6 +89,19 @@ export const RearmLive = Rearm.toLayer(
   }),
 );
 
+/** Arms an expiry on resume, but for some other hold. */
+export class Misarm extends Domain.Policy("Misarm", { from: Hold, on: [HoldResumed] }) {}
+export const MisarmLive = Misarm.toLayer(
+  Effect.gen(function* () {
+    const holds = yield* Hold;
+    return Effect.fn(function* ({ source, event }) {
+      yield* holds.schedule(new ExpireHold({ id: `${source.id}-other` }), {
+        at: DateTime.makeUnsafe(event.expiresAt),
+      });
+    });
+  }),
+);
+
 /**
  * The bug Explore (#2825) found in its docs example: a resume trusts the expiry armed
  * before the pause. An expiry that landed during the pause recorded nothing, so a resumed
@@ -113,6 +126,16 @@ export class Rearmed extends Domain.Model("Rearmed", {
   },
 }) {}
 
+/** The same holds, where a resume arms the expiry of another hold: this one stays held. */
+export class Misarmed extends Domain.Model("Misarmed", {
+  aggregates: [Hold],
+  policies: [Expiry, Misarm],
+  eventually: {
+    /** No hold is left held: one that is held expires. */
+    NoHoldStaysHeld: (holds) => holds.Hold.every((hold) => hold.state._tag !== "Held"),
+  },
+}) {}
+
 const commands = ["PlaceHold", "PauseHold", "ResumeHold"] as const;
 
 export class HoldsApi extends Domain.Api("HoldsApi", {
@@ -125,6 +148,14 @@ export class HoldsApi extends Domain.Api("HoldsApi", {
 
 export class RearmedApi extends Domain.Api("RearmedApi", {
   model: Rearmed,
+  commands,
+  views: [],
+  streams: [],
+  queries: [],
+}) {}
+
+export class MisarmedApi extends Domain.Api("MisarmedApi", {
+  model: Misarmed,
   commands,
   views: [],
   streams: [],
