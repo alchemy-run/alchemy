@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import * as Compute from "@alchemy.run/gcp/Compute";
+import { regionZones } from "@alchemy.run/gcp/Compute/Zones";
 import { GcpEnvironment } from "@alchemy.run/gcp/Environment";
 import * as IAM from "@alchemy.run/gcp/IAM";
 import * as SecretManager from "@alchemy.run/gcp/SecretManager";
@@ -44,7 +45,7 @@ export interface ComputeEnginePoolOptions extends PoolSettings {
   machineType?: string;
   /**
    * Zones the nodes are spread across, in the stack's region.
-   * @default the region's `-a`, `-b` and `-c` zones
+   * @default the first three zones GCP lists for the region
    */
   zones?: string[];
   /**
@@ -296,7 +297,13 @@ export const ComputeEnginePool = (id: string, options: ComputeEnginePoolOptions 
         Effect.map((env) => env.region),
         Effect.orDie,
       );
-      const zones = options.zones ?? [`${region}-a`, `${region}-b`, `${region}-c`];
+      // Regions don't all have an `-a` zone: spread across the ones GCP lists.
+      const zones =
+        options.zones ??
+        (yield* regionZones(region).pipe(
+          Effect.map((all) => all.slice(0, 3)),
+          Effect.orDie,
+        ));
 
       // The pool joins its control plane's network, or brings its own.
       let network: Input<string>;

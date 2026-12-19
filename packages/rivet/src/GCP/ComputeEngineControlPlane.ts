@@ -1,4 +1,5 @@
 import * as Compute from "@alchemy.run/gcp/Compute";
+import { regionZones } from "@alchemy.run/gcp/Compute/Zones";
 import { GcpEnvironment } from "@alchemy.run/gcp/Environment";
 import * as IAM from "@alchemy.run/gcp/IAM";
 import * as Run from "@alchemy.run/gcp/Run";
@@ -69,7 +70,7 @@ export interface ComputeEngineControlPlaneProps {
   diskSize?: number;
   /**
    * Zones the instances are spread across, in the stack's region.
-   * @default the region's `-a`, `-b` and `-c` zones
+   * @default the first three zones GCP lists for the region
    */
   zones?: string[];
   /**
@@ -179,7 +180,13 @@ export const ComputeEngineControlPlane = (id: string, props: ComputeEngineContro
         Effect.map((env) => env.region),
         Effect.orDie,
       );
-      const zones = props.zones ?? [`${region}-a`, `${region}-b`, `${region}-c`];
+      // Regions don't all have an `-a` zone: spread across the ones GCP lists.
+      const zones =
+        props.zones ??
+        (yield* regionZones(region).pipe(
+          Effect.map((all) => all.slice(0, 3)),
+          Effect.orDie,
+        ));
       const tag = yield* stackDnsLabel(`${id}-engine`, 63);
 
       const token = yield* adminToken(id);
