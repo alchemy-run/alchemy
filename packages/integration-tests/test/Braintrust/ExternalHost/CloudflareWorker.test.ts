@@ -1,8 +1,10 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
+import * as accounts from "@distilled.cloud/cloudflare/accounts";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
@@ -42,6 +44,21 @@ const hasEvent = (id: string) => (page: { events: { id: string }[] }) =>
 const reachedOpenAi = (result: { tag: string; message: string }) =>
   result.tag === "Unauthorized" && !result.message.includes("Braintrust gateway error");
 
+// A deploy that fails at the Worker has already made its Braintrust objects,
+// and its destroy fails at the Worker too, so they leak. Checking the
+// Cloudflare credentials first fails the suite before anything is created.
+const checkCloudflare = Effect.gen(function* () {
+  const { accountId } = yield* yield* CloudflareEnvironment;
+  yield* accounts
+    .getAccount({ accountId })
+    .pipe(
+      Effect.mapError(
+        (error) =>
+          new Error(`The Cloudflare credentials can't read account ${accountId}: ${error.message}`),
+      ),
+    );
+}).pipe(Effect.provide(Cloudflare.CloudflareApiLive()));
+
 const expectOk = (body: Body) => expect({ ok: body.ok, error: body.error }).toEqual({ ok: true });
 
 describe(
@@ -50,6 +67,7 @@ describe(
   () => {
     beforeAll(
       Effect.gen(function* () {
+        yield* checkCloudflare;
         yield* sharedStack.destroy();
         const out = yield* sharedStack.deploy(
           Effect.gen(function* () {
