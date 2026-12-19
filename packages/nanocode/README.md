@@ -121,7 +121,12 @@ const report = yield* sessions.getTurn({ session: "demo", requestId: "first" });
 ```
 
 Provide `ReadWriteSessionsBinding` to reach the runner over a service binding,
-or `ReadWriteSessionsHttp` to call its public URL from any host.
+or `ReadWriteSessionsHttp` to call its public URL from any host. To act as
+whoever calls your Worker, pass `{ credential }`: an Effect the client runs on
+every call to read the caller's token, failing with `AuthorizationError`. Reads
+are resent while the runner is busy, after its `retry-after`. Writes are never
+resent. `attachHand` opens a hand's WebSocket with the token `createHand`
+returned and gives you the runner's raw upgrade response.
 
 For a separate API Worker that uses the same Alchemy sessions, bind
 `AICloudflare.RemoteDurableObjectSessions(Process, Worker.ref("Host"))`.

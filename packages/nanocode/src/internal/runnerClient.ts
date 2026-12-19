@@ -3,11 +3,9 @@ import { WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import * as Remote from "@distilled.cloud/nanocode";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
-import type { App } from "nanocode-ts/cloudflare";
 import { AuthorizationError, harnessError } from "../Errors.ts";
+import { bindingFetch, connect } from "./sessionsClient.ts";
 import type { Operation, SessionStart } from "./sessionState.ts";
 
 export const refused = (status: number, text: string) =>
@@ -33,22 +31,12 @@ export const runnerClient = Effect.fn(function* (
 ) {
   const env = yield* WorkerEnvironment;
   const baseUrl = "https://runner";
-  const http = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
-  const runnerFetch = (name: string) => async (input: RequestInfo | URL, init?: RequestInit) => {
-    const runner: App.PrivateBinding | undefined = env[name];
-    if (!runner) throw new Error("Missing service binding " + name);
-    return runner.fetch(new Request(input, { ...init, redirect: "manual" }));
-  };
-  const fetchRunner = runnerFetch(binding);
-  const fetchStart = runnerFetch(binding + "Start");
-  const remote = <A, E>(call: Effect.Effect<A, E, Remote.Credentials | HttpClient.HttpClient>) =>
-    Effect.flatMap(credential, (token) =>
-      call.pipe(
-        Effect.provideService(Remote.Credentials, Effect.succeed({ baseUrl, token })),
-        Effect.provideService(HttpClient.HttpClient, http),
-        Effect.provideService(FetchHttpClient.Fetch, fetchRunner as typeof globalThis.fetch),
-      ),
-    );
+  const fetchRunner = bindingFetch(env, binding);
+  const fetchStart = bindingFetch(env, binding + "Start");
+  const { call: remote } = yield* connect(
+    { baseUrl: Effect.succeed(baseUrl), fetch: fetchRunner },
+    credential,
+  );
 
   const request = (
     session: string,

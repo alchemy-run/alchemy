@@ -1,37 +1,56 @@
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
+import type * as Remote from "@distilled.cloud/nanocode";
 import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type * as Redacted from "effect/Redacted";
+import type { AuthorizationError } from "../Errors.ts";
 import {
+  type AttachHand,
   bind,
   bindRunner,
   type Bound,
   publicUrl,
   readOperations,
+  type SessionsCredential,
   serviceBinding,
+  type WriteOperations,
   writeOperations,
 } from "../internal/sessionsClient.ts";
 import type { ReadSessionsClient } from "./ReadSessions.ts";
 
 const operations = { ...readOperations, ...writeOperations };
+const reads = Object.keys(readOperations);
 
 /**
  * Every session operation of `@distilled.cloud/nanocode`, with its inputs,
  * outputs and typed errors: the reads of {@link ReadSessionsClient}, plus
- * turns, cancellation, warming, side questions, uploads, hand tokens and
+ * turns, cancellation, warming, side questions, uploads, hands and
  * subagent messages, budgets, interrupts and closes.
  */
 export interface ReadWriteSessionsClient
-  extends ReadSessionsClient, Bound<typeof writeOperations> {}
+  extends ReadSessionsClient, Bound<WriteOperations, AuthorizationError> {
+  /**
+   * Open a hand's WebSocket with the token `createHand` returned. The runner
+   * authenticates the hand token, not this client's bearer. The result is the
+   * runner's raw upgrade response: its `webSocket` is yours to accept and
+   * close. Over a service binding the upgrade reaches the runner unchanged.
+   */
+  readonly attachHand: (
+    hand: AttachHand,
+  ) => Effect.Effect<Response, Remote.NanocodeProtocolError, RuntimeContext>;
+}
 
 /**
  * Operate the sessions of a Nanocode Agent from another Worker, a Lambda or
  * any other host.
  *
  * Bind the Agent's runner Worker and the bearer token its `authenticate`
- * accepts: the Agent's `token`, or a token your `authority` issued. The runner
- * checks the token on every request and refuses a read-only token's writes.
+ * accepts: the Agent's `token`, or a token your `authority` issued. Pass
+ * `{ credential }` instead to read the current caller's token on every call.
+ * The runner checks the token on every request and refuses a read-only
+ * token's writes. Reads are sent again while the runner is busy, after its
+ * `retry-after`; writes are never resent.
  *
  * Retry a submission with the same `request_id`: the runner runs it once. A
  * `RunnerLeaseMoved` failure allows that retry, and `SteeringUnavailable` means
@@ -77,6 +96,14 @@ export interface ReadWriteSessionsClient
  * yield* Stream.runForEach(frames, (frame) => Effect.log(frame.event));
  * ```
  *
+ * ### Attaching a Hand
+ * **Example:** Mint a hand token and hand its socket to a browser
+ * ```typescript
+ * const { token } = yield* sessions.createHand({ session: "demo" });
+ * const upgrade = yield* sessions.attachHand({ session: "demo", name: "laptop", token });
+ * return HttpServerResponse.raw(upgrade, { status: upgrade.status });
+ * ```
+ *
  * ### Managing Subagents
  * **Example:** Message a child and cap its spend
  * ```typescript
@@ -94,7 +121,7 @@ export interface ReadWriteSessionsClient
 export interface ReadWriteSessions extends Binding.Service<
   ReadWriteSessions,
   "Nanocode.ReadWriteSessions",
-  (runner: Worker, token: Redacted.Redacted<string>) => Effect.Effect<ReadWriteSessionsClient>
+  (runner: Worker, token: SessionsCredential) => Effect.Effect<ReadWriteSessionsClient>
 > {}
 
 export const ReadWriteSessions = Binding.Service<ReadWriteSessions>("Nanocode.ReadWriteSessions");
@@ -110,9 +137,10 @@ export const ReadWriteSessionsBinding = Layer.effect(
   Effect.gen(function* () {
     const env = yield* WorkerEnvironment;
     const host = yield* Worker;
-    return Effect.fn(function* (runner: Worker, token: Redacted.Redacted<string>) {
+    return Effect.fn(function* (runner: Worker, token: SessionsCredential) {
       if (!globalThis.__ALCHEMY_RUNTIME__) yield* bindRunner(host, runner);
-      return bind(operations, yield* serviceBinding(env, runner, token));
+      const { call, attachHand } = yield* serviceBinding(env, runner, token);
+      return { ...bind(operations, call, reads), attachHand };
     });
   }),
 );
@@ -125,7 +153,8 @@ export const ReadWriteSessionsBinding = Layer.effect(
  */
 export const ReadWriteSessionsHttp = Layer.succeed(
   ReadWriteSessions,
-  Effect.fn(function* (runner: Worker, token: Redacted.Redacted<string>) {
-    return bind(operations, yield* publicUrl(runner, token));
+  Effect.fn(function* (runner: Worker, token: SessionsCredential) {
+    const { call, attachHand } = yield* publicUrl(runner, token);
+    return { ...bind(operations, call, reads), attachHand };
   }),
 );

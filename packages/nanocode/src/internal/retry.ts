@@ -6,19 +6,34 @@ import { Retry } from "nanocode-ts/client";
 /** Retries after the first attempt, for a turn the runtime defers and for a runner call. */
 export const retries = 8;
 
-/** The SDK client's jittered exponential backoff, in milliseconds, for retry `attempt` (from 1). */
-export const backoff = (attempt: number) =>
-  Retry.backoff(attempt, { firstMs: 500, maxMs: 8000, longestRetryAfter: 30 });
+const limits = { firstMs: 500, maxMs: 8000, longestRetryAfter: 30 };
 
-/** `retries` recurrences spaced by `backoff`. */
-export const schedule = Schedule.recurs(retries).pipe(
-  Schedule.modifyDelay(({ attempt }) => Effect.succeed(backoff(attempt))),
-);
+/**
+ * The SDK client's jittered exponential backoff, in milliseconds, for retry
+ * `attempt` (from 1), never shorter than the runner's `retry-after` seconds.
+ */
+export const backoff = (attempt: number, retryAfter?: number) =>
+  Retry.backoff(attempt, { ...limits, retryAfter });
+
+type Transient = Remote.ServiceUnavailable | Remote.RunnerLeaseMoved;
 
 /** The runner answers these when it is busy or its session lease moved: resend the same request. */
-export const transient = (error: unknown) =>
+export const transient = (error: unknown): error is Transient =>
   error instanceof Remote.ServiceUnavailable || error instanceof Remote.RunnerLeaseMoved;
+
+const retryAfter = (error: Transient) => Retry.after(error.headers?.["retry-after"] ?? null);
+
+/** Like the SDK client, give up when the runner asks for a longer wait than the SDK makes. */
+const resendable = (error: unknown) =>
+  transient(error) && (retryAfter(error) ?? 0) <= limits.longestRetryAfter;
+
+/** `retries` recurrences spaced by `backoff`, waiting at least as long as the failure's `retry-after`. */
+export const schedule = Schedule.recurs(retries).pipe(
+  Schedule.modifyDelay(({ attempt, input }: Schedule.Metadata<number, unknown>) =>
+    Effect.succeed(backoff(attempt, transient(input) ? retryAfter(input) : undefined)),
+  ),
+);
 
 /** Resend a runner call while it fails with a transient answer. */
 export const retryTransient = <A, E, R>(call: Effect.Effect<A, E, R>) =>
-  Effect.retry(call, { schedule, while: transient });
+  Effect.retry(call, { schedule, while: resendable });

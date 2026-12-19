@@ -224,6 +224,18 @@ Effect.gen(function* () {
 
 The client has the same operations, inputs and typed errors as `Nanocode.Api`. `ReadWriteSessionsBinding` reaches the runner over a service binding, so the runner needs no public URL. From a Lambda or another platform, provide `ReadWriteSessionsHttp` and enable `workersDev` or a `domain` on the Agent. Use `ReadSessions` for a client that exposes only the requests a read-only token may send.
 
+To act as whoever calls your Worker, pass `{ credential }` instead of a token. The client runs the Effect on every call to read the current caller's token, and the call fails with `AuthorizationError` when it does. Like the SDK's own client, a read is sent again while the runner is busy, after the delay its `retry-after` asks for. Writes are never resent. Here `CallerToken` is a `Context.Reference` your request handler provides.
+
+```typescript
+const sessions = yield* Nanocode.ReadWriteSessions(Cloudflare.Worker.ref("Assistant"), {
+  credential: Effect.flatMap(Effect.service(CallerToken), (token) =>
+    token ? Effect.succeed(token) : Effect.fail(new AuthorizationError({ message: "Sign in" })),
+  ),
+});
+```
+
+`attachHand` opens a hand's WebSocket. Pass the token `createHand` returned, not the bearer. The result is the runner's raw upgrade response, and its socket is yours to accept and close.
+
 To enable Python in a private shell, import `Python` from `@alchemy.run/nanocode/Cloudflare`, create a Worker with `const python = yield* Python("Python")`, and pass `workspace: { python }` to `Agent`. The Worker serves the SDK's matching data file through its private assets binding.
 
 `Agent` passes its `runtime` prop to the SDK's `Split.create` unchanged. Set `hedge` to race a second model request against a slow one, `isolateMemoryBudgetBytes` to bound the memory a runner isolate commits to sessions, `retainedTurns` to limit the turns each event log keeps, and `cellYieldMs` to change how long a Code Mode cell runs before it yields. Settings you omit keep the SDK's defaults.

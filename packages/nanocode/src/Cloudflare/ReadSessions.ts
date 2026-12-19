@@ -2,22 +2,29 @@ import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worke
 import * as Binding from "alchemy/Binding";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type * as Redacted from "effect/Redacted";
+import type { AuthorizationError } from "../Errors.ts";
 import {
   bind,
   bindRunner,
   type Bound,
   publicUrl,
+  type ReadOperations,
   readOperations,
+  type SessionsCredential,
   serviceBinding,
 } from "../internal/sessionsClient.ts";
+
+export type { SessionsCredential };
+
+const reads = Object.keys(readOperations);
 
 /**
  * The read operations of `@distilled.cloud/nanocode`, with their inputs,
  * outputs and typed errors: sessions, turns, the event log, workspace files,
- * blobs, hands and subagents.
+ * blobs, hands and subagents. A call also fails with `AuthorizationError`
+ * when a per-request `credential` refuses the current caller.
  */
-export interface ReadSessionsClient extends Bound<typeof readOperations> {}
+export interface ReadSessionsClient extends Bound<ReadOperations, AuthorizationError> {}
 
 /**
  * Read the sessions of a Nanocode Agent from another Worker, a Lambda or any
@@ -25,8 +32,14 @@ export interface ReadSessionsClient extends Bound<typeof readOperations> {}
  *
  * Bind the Agent's runner Worker and the bearer token its `authenticate`
  * accepts: the Agent's `token`, or a token your `authority` issued, which may
- * be read-only. The client exposes only the requests a read-only token may
- * send. Use {@link ReadWriteSessions} to submit turns or manage subagents.
+ * be read-only. To act as whoever is calling your Worker, pass
+ * `{ credential }`, an Effect the client runs on every call to read the
+ * current caller's token. The client exposes only the requests a read-only
+ * token may send. Use {@link ReadWriteSessions} to submit turns or manage
+ * subagents.
+ *
+ * Like the SDK's own client, a read is sent again when the runner answers
+ * that it is busy, after the delay its `retry-after` header asks for.
  *
  * `ReadSessionsBinding` calls the runner over a service binding, so the
  * runner needs no public URL. `ReadSessionsHttp` calls the runner's `url` and
@@ -62,6 +75,26 @@ export interface ReadSessionsClient extends Bound<typeof readOperations> {}
  * yield* Stream.runForEach(frames, (frame) => Effect.log(frame.event));
  * ```
  *
+ * ### Acting as the Caller
+ * **Example:** Read with the token of each request
+ * ```typescript
+ * import { AuthorizationError } from "@alchemy.run/nanocode";
+ *
+ * // Your request handler provides the caller's bearer token.
+ * const CallerToken = Context.Reference<Redacted.Redacted<string> | undefined>("CallerToken", {
+ *   defaultValue: () => undefined,
+ * });
+ *
+ * const sessions = yield* Nanocode.ReadSessions(Cloudflare.Worker.ref("Assistant"), {
+ *   credential: Effect.flatMap(Effect.service(CallerToken), (token) =>
+ *     token ? Effect.succeed(token) : Effect.fail(new AuthorizationError({ message: "Sign in" })),
+ *   ),
+ * });
+ * const page = yield* sessions
+ *   .listEvents({ session: "demo" })
+ *   .pipe(Effect.provideService(CallerToken, Redacted.make(bearer)));
+ * ```
+ *
  * ### Calling from Any Host
  * **Example:** Read over the runner's public URL
  * ```typescript
@@ -76,7 +109,7 @@ export interface ReadSessionsClient extends Bound<typeof readOperations> {}
 export interface ReadSessions extends Binding.Service<
   ReadSessions,
   "Nanocode.ReadSessions",
-  (runner: Worker, token: Redacted.Redacted<string>) => Effect.Effect<ReadSessionsClient>
+  (runner: Worker, token: SessionsCredential) => Effect.Effect<ReadSessionsClient>
 > {}
 
 export const ReadSessions = Binding.Service<ReadSessions>("Nanocode.ReadSessions");
@@ -92,9 +125,10 @@ export const ReadSessionsBinding = Layer.effect(
   Effect.gen(function* () {
     const env = yield* WorkerEnvironment;
     const host = yield* Worker;
-    return Effect.fn(function* (runner: Worker, token: Redacted.Redacted<string>) {
+    return Effect.fn(function* (runner: Worker, token: SessionsCredential) {
       if (!globalThis.__ALCHEMY_RUNTIME__) yield* bindRunner(host, runner);
-      return bind(readOperations, yield* serviceBinding(env, runner, token));
+      const { call } = yield* serviceBinding(env, runner, token);
+      return bind(readOperations, call, reads);
     });
   }),
 );
@@ -107,7 +141,8 @@ export const ReadSessionsBinding = Layer.effect(
  */
 export const ReadSessionsHttp = Layer.succeed(
   ReadSessions,
-  Effect.fn(function* (runner: Worker, token: Redacted.Redacted<string>) {
-    return bind(readOperations, yield* publicUrl(runner, token));
+  Effect.fn(function* (runner: Worker, token: SessionsCredential) {
+    const { call } = yield* publicUrl(runner, token);
+    return bind(readOperations, call, reads);
   }),
 );

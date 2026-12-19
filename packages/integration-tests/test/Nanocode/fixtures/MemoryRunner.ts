@@ -2,23 +2,44 @@
  * The slice of a Nanocode runner's HTTP API the session bindings call, held
  * in memory. `owner` may do anything; `reader` may only send GETs, like a
  * read-only principal. Session `moved` answers every POST as a moved lease.
+ * Session `busy` answers its first request as an isolate at capacity, asking
+ * for a retry after one second; session `overloaded` asks for a minute on
+ * every request. A hand token minted for a session may only attach a hand,
+ * and the runner records each attach request.
  */
 export function memoryRunner() {
   const turns = new Map<string, { request_id: string; status: string; ok: { message: string } }>();
   const events: { seq: number; request_id: string; created_at: number; event: unknown }[] = [];
   const requests: string[] = [];
+  const sentAt: number[] = [];
+  const attached: { path: string; headers: Record<string, string> }[] = [];
   const fetch = async (request: Request) => {
     const url = new URL(request.url);
     requests.push(`${request.method} ${url.pathname}`);
+    sentAt.push(performance.now());
     const token = request.headers.get("authorization");
+    const [, , session, resource, id] = url.pathname.split("/").map(decodeURIComponent);
+    if (resource === "hands" && request.method === "GET" && token === `Bearer hand-${session}`) {
+      attached.push({ path: url.pathname, headers: Object.fromEntries(request.headers) });
+      return new Response("attached", { status: 200 });
+    }
     if (token !== "Bearer owner" && !(token === "Bearer reader" && request.method === "GET"))
       return Response.json({ error: "unauthorized" }, { status: 401 });
-    const [, , session, resource, id] = url.pathname.split("/").map(decodeURIComponent);
+    if (
+      session === "overloaded" ||
+      (session === "busy" && requests.filter((line) => line.includes("/busy/")).length === 1)
+    )
+      return Response.json(
+        { error: "isolate memory budget exhausted", retryable: true },
+        { status: 503, headers: { "retry-after": session === "busy" ? "1" : "60" } },
+      );
     if (session === "moved" && request.method === "POST")
       return Response.json(
         { code: "lease_moved", error: "runner lease moved; retry request" },
         { status: 409 },
       );
+    if (resource === "hands" && request.method === "POST")
+      return Response.json({ token: `hand-${session}` });
     if (resource === "turns" && request.method === "POST") {
       const body = (await request.json()) as { request_id: string; prompt: string };
       const key = `${session}/${body.request_id}`;
@@ -52,5 +73,5 @@ export function memoryRunner() {
     }
     return Response.json({ error: "not found" }, { status: 404 });
   };
-  return { fetch, requests };
+  return { fetch, requests, sentAt, attached };
 }
