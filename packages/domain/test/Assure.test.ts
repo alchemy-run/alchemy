@@ -8,6 +8,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import { Abaci, AbaciApi } from "./fixtures/Abacus.model.ts";
+import { AbacusSlipping, AbacusSlippingApi } from "./fixtures/AbacusSlipping.model.ts";
 import { Covered, Escrow } from "./fixtures/Escrow.aggregate.ts";
 import { Kiosk, KioskApi, Shut, ShutApi } from "./fixtures/Kiosk.model.ts";
 import { Truck } from "./fixtures/Skew.aggregate.ts";
@@ -350,4 +352,52 @@ it.effect(
       );
     }).pipe(Effect.scoped, Effect.provide(services(false))),
   60_000,
+);
+
+it.effect(
+  "a rule listed by name is locked as what the name is declared as, and a change there is seen",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const lock = yield* lockIn("verify.lock.json");
+      // Both rules are in a file of their own, listed by name. The lock holds each as it
+      // is declared there, not its name.
+      yield* Verify.model(Abaci, {
+        source: new URL("./fixtures/Abacus.model.ts", import.meta.url),
+        apis: [AbaciApi],
+        exact: true,
+        lock,
+      });
+      const written = JSON.parse(yield* fs.readFileString(lock)) as {
+        readonly rules: Readonly<Record<string, unknown>>;
+      };
+      expect(written.rules.Abaci).toEqual({
+        "Abacus.ACountIsNeverNegative": {
+          kind: "invariant",
+          source: "(abacus: Counted): boolean => abacus.count >= 0",
+        },
+        "Abacus.ACountNeverFalls": {
+          kind: "transition",
+          source: "({ before, after }: Step): boolean => after.count >= before.count",
+        },
+      });
+      // The same abacus, its rules taken from a file where one says less under the same
+      // name. At the model the rule reads as it did; where it is declared, it changed.
+      yield* fs.writeFileString(
+        lock,
+        (yield* fs.readFileString(lock)).replace('"Abaci":', '"AbacusSlipping":'),
+      );
+      const error = yield* failure(
+        Verify.model(AbacusSlipping, {
+          source: new URL("./fixtures/AbacusSlipping.model.ts", import.meta.url),
+          apis: [AbacusSlippingApi],
+          exact: true,
+          lock,
+        }).pipe(Effect.provide(services(true))),
+      );
+      expect(error.message).toContain(
+        "✗ Abacus.ACountNeverFalls changed from the rule locked in verify.lock.json",
+      );
+    }).pipe(Effect.scoped, Effect.provide(services(false))),
+  120_000,
 );
