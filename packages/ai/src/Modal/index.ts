@@ -7,6 +7,9 @@ import * as Modal from "@alchemy.run/modal";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Sandboxes as SandboxesService } from "../Sandbox.ts";
+import { mountWorkspaces, openWorkspace, removeWorkspace } from "../Workspaces.ts";
+
+const USE = { platform: "AIModal.Sandboxes" };
 
 /** Options of {@link Sandboxes}. */
 export interface SandboxesOptions {
@@ -47,22 +50,27 @@ export const Sandboxes = <E, R>(
   Layer.effect(
     SandboxesService,
     Effect.gen(function* () {
-      const sandboxes = yield* Modal.CreateSandbox(yield* base);
+      const image = yield* base;
+      // What a sandbox starts from is what its workspaces mount on.
+      const workspaces = yield* mountWorkspaces(image);
+      const sandboxes = yield* Modal.CreateSandbox(image);
 
       return {
         open: Effect.fn(function* (key) {
-          return (
+          const sandbox =
             (yield* sandboxes.fromName(key)) ??
             (yield* sandboxes.create({
               name: key,
               idleTimeout: options.idleTimeout ?? "10 minutes",
-            }))
-          );
+            }));
+          return yield* openWorkspace(workspaces, key, sandbox, USE);
         }),
         suspend: () => Effect.void,
         remove: Effect.fn(function* (key) {
           const sandbox = yield* sandboxes.fromName(key);
-          if (sandbox !== undefined) yield* sandbox.terminate();
+          if (sandbox === undefined) return;
+          yield* removeWorkspace(workspaces, key, Effect.succeed(sandbox));
+          yield* sandbox.terminate();
         }),
       };
     }),

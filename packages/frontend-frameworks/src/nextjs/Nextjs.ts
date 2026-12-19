@@ -461,6 +461,11 @@ export const make = (
               ...(worker?.bindings ?? []),
             ],
             assets: {
+              // The deployed OpenNext worker's asset routing (and what
+              // OpenNext's `ensureAssetsConfig` requires with
+              // run-worker-first): public files only at their exact path.
+              htmlHandling: "none",
+              notFoundHandling: "none",
               ...worker?.assets,
               directory: output.clientDirectory,
               runWorkerFirst: worker?.assets?.runWorkerFirst ?? true,

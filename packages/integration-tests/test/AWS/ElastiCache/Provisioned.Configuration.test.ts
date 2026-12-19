@@ -48,7 +48,6 @@ test.provider.skipIf(!!process.env.FAST)(
                 phase === "one" ? net.securityGroupId : replacementSecurityGroup.groupId,
               ],
               replicasPerNodeGroup: 0,
-              transitEncryptionEnabled: true,
               tags:
                 phase === "one"
                   ? {
@@ -104,6 +103,52 @@ test.provider.skipIf(!!process.env.FAST)(
 
       yield* stack.destroy();
       yield* assertReplicationGroupGone(updated.cache.replicationGroupId);
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:ec2", "provider:aws:elasticache", "live"],
+    timeout: 2_700_000,
+  },
+);
+
+test.provider.skipIf(!!process.env.FAST)(
+  "enables in-transit encryption on an existing group in preferred mode",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const deploy = (tls: boolean) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const net = yield* getProvisionedNetwork;
+            return yield* AWS.ElastiCache.ReplicationGroup("TlsCache", {
+              description: "alchemy in-transit encryption cache",
+              engine: "valkey",
+              nodeType: "cache.t4g.micro",
+              subnetGroupName: net.subnetGroupName,
+              securityGroupIds: [net.securityGroupId],
+              replicasPerNodeGroup: 0,
+              transitEncryption: tls ? { mode: "preferred" } : false,
+              tags: { fixture: "elasticache-provisioned" },
+            });
+          }),
+        );
+      const describe = (name: string) =>
+        ElastiCache.describeReplicationGroups({ ReplicationGroupId: name }).pipe(
+          Effect.map((response) => response.ReplicationGroups?.[0]),
+        );
+
+      const created = yield* deploy(false);
+      expect(created.transitEncryptionEnabled).toBe(false);
+      expect((yield* describe(created.replicationGroupId))?.TransitEncryptionEnabled).toBe(false);
+
+      const updated = yield* deploy(true);
+      expect(updated.replicationGroupId).toBe(created.replicationGroupId);
+      expect(updated.transitEncryptionEnabled).toBe(true);
+      const group = yield* describe(updated.replicationGroupId);
+      expect(group?.TransitEncryptionEnabled).toBe(true);
+      expect(group?.TransitEncryptionMode).toBe("preferred");
+
+      yield* stack.destroy();
+      yield* assertReplicationGroupGone(updated.replicationGroupId);
     }),
   {
     tags: ["provider:aws", "provider:aws:ec2", "provider:aws:elasticache", "live"],

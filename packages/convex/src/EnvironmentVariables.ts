@@ -1,13 +1,12 @@
-import * as deployment from "@distilled.cloud/convex/deployment";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { reveal } from "alchemy/Util/Redaction";
+import { unwrapRedacted } from "alchemy/Util/data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { fromDeployment } from "./Credentials.ts";
 import { GONE, isConvexCloudUrl, onDeployment } from "./internal/deployment.ts";
-import { envChanges, envHash } from "./internal/env.ts";
+import { envChanges, envHash, readEnv, writeEnv } from "./internal/env.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface EnvironmentVariablesProps {
@@ -41,8 +40,8 @@ export type EnvironmentVariables = Resource<
 
 /**
  * Environment variables on a Convex deployment. Serves both Convex Cloud and
- * self-hosted backends. `Convex.Functions` creates one of these, so most stacks
- * never use it directly.
+ * self-hosted backends. `Convex.Functions` manages its own variables
+ * around the code push. Use this resource for variables managed separately.
  *
  * Values go through the Deployment API rather than `convex env set`, which
  * would put them in `argv`.
@@ -55,9 +54,6 @@ export const EnvironmentVariables = Resource<EnvironmentVariables>("Convex.Envir
 const on = (url: string, token: Redacted.Redacted<string>) =>
   Effect.provide(fromDeployment({ url, token }));
 
-const plain = (env: EnvironmentVariablesProps["env"]) =>
-  Object.fromEntries(Object.entries(env).map(([name, value]) => [name, reveal(value)]));
-
 export const EnvironmentVariablesProvider = () =>
   Provider.effect(
     EnvironmentVariables,
@@ -69,18 +65,16 @@ export const EnvironmentVariablesProvider = () =>
         return output;
       }),
       reconcile: Effect.fn(function* ({ news, output, session }) {
-        const desired = plain(news.env);
+        const desired = unwrapRedacted({ ...news.env });
 
         // Observe the deployment, never `olds`: someone may have changed a value.
-        const { environmentVariables: observed } = yield* deployment
-          .listEnvironmentVariables({})
-          .pipe(on(news.url, news.token));
+        const observed = yield* readEnv().pipe(on(news.url, news.token));
 
         // Sync
         const changes = envChanges(observed, desired, output?.managed ?? []);
         if (changes.length > 0) {
           yield* session.note(`Updating ${changes.length} environment variables...`);
-          yield* deployment.updateEnvironmentVariables({ changes }).pipe(on(news.url, news.token));
+          yield* writeEnv(changes).pipe(on(news.url, news.token));
         }
         const hash = yield* Effect.sync(() => envHash(desired, Redacted.value(news.token)));
         return { managed: Object.keys(desired).toSorted(), hash };
@@ -90,7 +84,7 @@ export const EnvironmentVariablesProvider = () =>
       delete: Effect.fn(function* ({ olds, output, session }) {
         const changes = output.managed.map((name) => ({ name, value: null }));
         if (changes.length === 0) return;
-        const update = deployment.updateEnvironmentVariables({ changes });
+        const update = writeEnv(changes);
         yield* update.pipe(
           on(olds.url, olds.token),
           // The deploy key may have been revoked. On Convex Cloud the team
@@ -101,10 +95,12 @@ export const EnvironmentVariablesProvider = () =>
           ),
           // A deployment that has gone took its variables with it.
           Effect.catchTag(GONE, () => Effect.void),
-          // Convex won't remove a variable the pushed auth config reads. That
-          // can't block a destroy, and the deployment usually goes next.
-          Effect.catchTag("AuthConfigMissingEnvironmentVariable", () =>
-            session.note("Left variables in place: the pushed auth config reads them."),
+          // Convex won't remove a variable that the pushed auth config reads or
+          // `convex.config` requires. That can't block a destroy, and the
+          // deployment usually goes next.
+          Effect.catchTag(
+            ["AuthConfigMissingEnvironmentVariable", "RequiredEnvironmentVariable"],
+            () => session.note("Left variables in place: the pushed code needs them."),
           ),
         );
       }),

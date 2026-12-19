@@ -276,7 +276,7 @@ describe(
           const url = Railway.redisConnectionUrl({
             host: out.proxyDomain,
             port: out.proxyPort,
-            password: password!,
+            password: Redacted.make(password!),
           });
           const pong = yield* Railway.runRedisCommand(url, "PING").pipe(
             Effect.retry({ schedule: Schedule.spaced("4 seconds"), times: 10 }),

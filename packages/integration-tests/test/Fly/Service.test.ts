@@ -1,14 +1,20 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Fly from "@alchemy.run/fly";
 import { resolveOrgSlug } from "@alchemy.run/fly/Environment";
+import { ACTION_ALL, attenuate } from "@alchemy.run/fly/Macaroon";
 import { expect, describe } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import { scratchStack } from "@alchemy.run/test/Core";
+import { Query } from "@distilled.cloud/core/query";
+import { Credentials } from "@distilled.cloud/fly-io";
+import { Fly as FlyGraphQL, GraphQLLive } from "@distilled.cloud/fly-io/GraphQL";
 import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Provider from "alchemy/Provider";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
@@ -39,7 +45,7 @@ import { expectGeneratedAppName, longAppName } from "./names.ts";
 
 const { test } = Test.make({
   limit: flyApi,
-  providers: Layer.mergeAll(Fly.providers(), Cloudflare.providers()),
+  providers: Layer.mergeAll(Fly.providers(), Cloudflare.providers(), GraphQLLive),
 });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
@@ -342,9 +348,20 @@ describe.concurrent("Service", () => {
         ),
       );
 
+  // Fly's Machines API can keep serving a deleted App as `pending` for hours;
+  // its GraphQL API reports it gone.
   const appGone = (appName: string) =>
     machines.getApp({ app_name: appName }).pipe(
-      Effect.as(false),
+      Effect.flatMap((app) =>
+        app.status === "pending"
+          ? Query.fn(() =>
+              FlyGraphQL.app({ name: appName }).pipe(Query.map((found) => found.id)),
+            )().pipe(
+              Effect.map((id) => !id),
+              Effect.catchTag("FlyNotFound", () => Effect.succeed(true)),
+            )
+          : Effect.succeed(false),
+      ),
       Effect.catchTag("NotFound", () => Effect.succeed(true)),
       Effect.repeat({
         schedule: Schedule.spaced("2 seconds"),
@@ -488,6 +505,61 @@ describe.concurrent("Service", () => {
 
         yield* stack.destroy();
         expect(yield* appGone(name)).toBe(true);
+      }).pipe(logLevel),
+    { tags: ownedTags, timeout: 300_000 },
+  );
+
+  test.provider(
+    "a token restricted to its App deploys a Service into it",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const site = Effect.gen(function* () {
+          const app = yield* Fly.App("RestrictedSite");
+          yield* Fly.IpAssignment("RestrictedShared", { app, type: "shared_v4" });
+          return app;
+        });
+        const app = yield* stack.deploy(site);
+
+        // The org token, narrowed offline to this App as `fly tokens attenuate` would.
+        const { apiKey, apiBaseUrl } = yield* yield* Credentials;
+        const { internal_numeric_id } = yield* machines.getApp({ app_name: app.appName });
+        const restricted = Option.getOrThrow(
+          yield* attenuate(apiKey, [
+            { type: "Apps", apps: new Map([[internal_numeric_id!, ACTION_ALL]]) },
+          ]),
+        );
+        const restrictedCredentials = Effect.succeed({ apiKey: restricted, apiBaseUrl });
+
+        // Fly refuses such a token an App deploy token, so the image push can't need one.
+        const minted = yield* machines
+          .createAppDeployToken({ app_name: app.appName })
+          .pipe(Effect.provideService(Credentials, restrictedCredentials), Effect.flip);
+        expect(minted._tag).toEqual("Unauthorized");
+
+        // Fly won't let a token restricted to Apps manage the org's remote
+        // builders, so the image builds locally.
+        const deployer = scratchStack(
+          {
+            providers: Layer.succeed(Credentials, restrictedCredentials).pipe(
+              Layer.provideMerge(Fly.providers()),
+            ),
+            stage: stack.stage,
+          },
+          "a token restricted to its App deploys a Service into it",
+          "test/Fly/Service.test.ts",
+        );
+        expect(deployer.name).toEqual(stack.name);
+        const echo = yield* deployer.deploy(
+          Effect.gen(function* () {
+            return yield* Echo({ app: yield* site, build: { remote: false } }, "RestrictedEcho");
+          }),
+        );
+        expect(echo.appName).toEqual(app.appName);
+        expect(yield* getText(echo.url!)).toEqual(ECHO_BODY);
+
+        yield* stack.destroy();
+        expect(yield* appGone(app.appName)).toBe(true);
       }).pipe(logLevel),
     { tags: ownedTags, timeout: 300_000 },
   );
@@ -1282,6 +1354,113 @@ describe.concurrent("Service", () => {
 
         yield* stack.destroy();
         expect(yield* appGone(appName)).toBe(true);
+      }).pipe(logLevel),
+    { tags: ownedTags, timeout: 300_000 },
+  );
+
+  test.provider(
+    "Redacted env values on a shared-App Service become scoped App secrets and clean up on removal",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const deployed = yield* stack.deploy(
+          Effect.gen(function* () {
+            const site = yield* Fly.App("SharedSecretSite", {
+              enableSubdomains: true,
+            });
+            const ip = yield* Fly.IpAssignment("SharedSecretIp", {
+              app: site,
+              type: "shared_v4",
+            });
+            const api = yield* Echo(
+              {
+                app: site,
+                env: {
+                  ECHO_BODY: Redacted.make("shared-app-secret-v1"),
+                  PLAIN_FLAG: "visible",
+                },
+              },
+              "SharedSecretApi",
+            );
+            // A sibling with no secrets of its own must not see the scoped one.
+            const sibling = yield* Echo(
+              {
+                app: site,
+                env: { PLAIN_FLAG: "sibling" },
+                // The API already uses port 80 and the default binding port.
+                bindingPort: 7781,
+                services: [
+                  {
+                    protocol: "tcp",
+                    internalPort: 3000,
+                    autostop: "off",
+                    ports: [{ port: 8443, handlers: ["tls", "http"] }],
+                  },
+                ],
+              },
+              "SiblingApi",
+            );
+            return { site, ip, api, sibling };
+          }),
+        );
+
+        expect(deployed.api.ownsApp).toBe(false);
+        const scoped = deployed.api.secrets?.ECHO_BODY?.name;
+        expect(scoped).toMatch(/^ALCHEMY_[0-9A-F]{8}_ECHO_BODY$/);
+
+        const listed = yield* machines.listSecrets({
+          app_name: deployed.site.appName,
+          show_secrets: false,
+        });
+        expect((listed.secrets ?? []).map((secret) => secret.name)).toContain(scoped);
+
+        const liveMachine = yield* machines.getMachine({
+          app_name: deployed.site.appName,
+          machine_id: deployed.api.machineId,
+        });
+        expect(liveMachine.config?.env?.ECHO_BODY).toBeUndefined();
+        expect(liveMachine.config?.env?.PLAIN_FLAG).toEqual("visible");
+        expect(liveMachine.config?.processes?.[0]).toEqual(
+          expect.objectContaining({
+            ignore_app_secrets: true,
+            secrets: expect.arrayContaining([{ env_var: "ECHO_BODY", name: scoped }]),
+          }),
+        );
+        expect(yield* getText(deployed.api.url!)).toEqual("shared-app-secret-v1");
+
+        const siblingMachine = yield* machines.getMachine({
+          app_name: deployed.site.appName,
+          machine_id: deployed.sibling.machineId,
+        });
+        expect(siblingMachine.config?.processes?.[0]?.ignore_app_secrets).toBe(true);
+        expect(
+          (siblingMachine.config?.processes?.[0]?.secrets ?? []).map((secret) => secret.name),
+        ).not.toContain(scoped);
+
+        // Removing the Service from the shared App deletes its scoped App
+        // secret while leaving the shared App intact.
+        yield* stack.deploy(
+          Effect.gen(function* () {
+            const site = yield* Fly.App("SharedSecretSite", {
+              enableSubdomains: true,
+            });
+            const ip = yield* Fly.IpAssignment("SharedSecretIp", {
+              app: site,
+              type: "shared_v4",
+            });
+            return { site, ip };
+          }),
+        );
+
+        const afterRemove = yield* machines.listSecrets({
+          app_name: deployed.site.appName,
+          show_secrets: false,
+        });
+        expect((afterRemove.secrets ?? []).map((secret) => secret.name)).not.toContain(scoped);
+
+        yield* stack.destroy();
+        expect(yield* appGone(deployed.site.appName)).toBe(true);
       }).pipe(logLevel),
     { tags: ownedTags, timeout: 300_000 },
   );

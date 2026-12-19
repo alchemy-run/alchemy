@@ -77,10 +77,7 @@ export const Engine = <E = never, R = never>(options: {
   /** The account identifier, as in `https://<account>.snowflakecomputing.com`. */
   readonly account: string;
   /** A programmatic access token of the user statements run as. */
-  readonly token:
-    | string
-    | Redacted.Redacted<string>
-    | Effect.Effect<string | Redacted.Redacted<string>, E, R>;
+  readonly token: Redacted.Redacted<string> | Effect.Effect<Redacted.Redacted<string>, E, R>;
   /** The warehouse that runs the statements. */
   readonly warehouse: string;
   /** The database the table and views are in. */

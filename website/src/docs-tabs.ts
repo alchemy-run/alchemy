@@ -137,6 +137,15 @@ export const DOCS_TABS: DocsTab[] = [
     category: "Sandboxes",
     hint: "sandboxes · ECS · EKS · EC2",
   },
+  // AgentCore Runtime's page in the AWS hub: a microVM for each session.
+  {
+    label: "AWS AgentCore",
+    href: "/aws/bedrock/agentcore-runtime",
+    prefixes: [],
+    slot: "hub",
+    category: "Sandboxes",
+    hint: "microVM sessions · session storage · Bedrock",
+  },
 
   hub("Rivet", "rivet", "Actors", "durable objects · control planes · pools", ["/providers/rivet"]),
   hub("workerd", "workerd", "Actors", "workers · durable objects · pools", ["/providers/workerd"]),

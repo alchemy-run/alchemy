@@ -1281,7 +1281,7 @@ export const ServiceProvider = () =>
           let sourceImage: string | undefined;
           let sourceRepo: string | undefined;
           let localPrepared:
-            | { codeHash: string; dockerfilePath: string; tarball: Uint8Array }
+            | Effect.Success<ReturnType<typeof prepareRailwayLocalContext>>
             | undefined;
           let codeHash = output?.code.hash ?? "";
           let hashed:
@@ -1625,7 +1625,7 @@ export const ServiceProvider = () =>
             yield* note(`Preparing ${id} build context...`);
             const tarball =
               localPrepared !== undefined
-                ? localPrepared.tarball
+                ? yield* localPrepared.archive(current.id)
                 : hostedMain !== undefined && hashed !== undefined
                   ? yield* hosted
                       .writeContext({

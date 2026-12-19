@@ -11,7 +11,6 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { RuntimeContext, sanitizeKey } from "alchemy/RuntimeContext";
 import type { Self } from "alchemy/Self";
-import { reveal } from "alchemy/Util/Redaction";
 import {
   type Execute,
   type Implemented,
@@ -407,7 +406,7 @@ const routeOf = (
         .set(sanitizeKey(key), Output.isOutput(value) ? value : Output.literal(value))
         .pipe(Effect.flatMap((bound) => ctx.get<T>(bound)));
     const url = yield* bind<string>(`CLUSTER_WORKFLOW_${name}_GATEWAY`, resource?.gateway);
-    const token = yield* bind<Redacted.Redacted<string> | string>(
+    const token = yield* bind<Redacted.Redacted<string>>(
       `CLUSTER_WORKFLOW_${name}_TOKEN`,
       resource?.token,
     );
@@ -416,7 +415,7 @@ const routeOf = (
     if (!globalThis.__ALCHEMY_RUNTIME__) yield* bindRoute(resourceId(name), service);
     return {
       url: url ?? "",
-      token: token === undefined ? "" : reveal(token),
+      token: token === undefined ? "" : Redacted.value(token),
       service,
     } satisfies GatewayTarget;
   });
