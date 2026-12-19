@@ -42,7 +42,7 @@ export type SourcesUtilizationReportProps = {
   source: string;
   /**
    * Region used when `source` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -305,13 +305,11 @@ export const SourcesUtilizationReportProvider = () =>
       if (current === undefined) {
         const created = yield* vm
           .createProjectsLocationsSourcesUtilizationReports({
+            displayName,
+            timeFrame,
+            vms: news.vms,
             parent: source,
             utilizationReportId,
-            body: {
-              displayName,
-              timeFrame,
-              vms: news.vms,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

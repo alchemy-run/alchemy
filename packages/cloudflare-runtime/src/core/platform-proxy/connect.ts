@@ -181,9 +181,14 @@ const encodeNodeValue = (value: unknown): EncodedValue | undefined => {
   return undefined;
 };
 
-const encodeArg = (binding: string, value: unknown): EncodedValue => {
-  const ref = getChainRef(value);
-  if (ref !== undefined) {
+/**
+ * Encode a call argument. Stubs may sit anywhere inside it, not just at the
+ * top: `db.batch([db.prepare(…)])` passes an array of them.
+ */
+const encodeArg = (binding: string, value: unknown): EncodedValue =>
+  encodeValue(value, (entry) => {
+    const ref = getChainRef(entry);
+    if (ref === undefined) return encodeNodeValue(entry);
     if (ref.binding !== binding) {
       throw new Error(
         `platform-proxy: cannot pass a stub of binding "${ref.binding}" to a call on binding "${binding}". ` +
@@ -191,9 +196,7 @@ const encodeArg = (binding: string, value: unknown): EncodedValue => {
       );
     }
     return { $: "chain", chain: encodeChain(binding, ref.chain) };
-  }
-  return encodeValue(value, encodeNodeValue);
-};
+  });
 
 const encodeChain = (
   binding: string,
@@ -341,7 +344,7 @@ const passthroughFetch = async (
   if (chain.length > 0) {
     headers.set(HEADER_CHAIN, encodeURIComponent(JSON.stringify(encodeChain(binding, chain))));
   }
-  return await fetch(new URL(PATH_FETCH, client.url), {
+  const response = await fetch(new URL(PATH_FETCH, client.url), {
     method: request.method,
     headers,
     body: request.body,
@@ -349,6 +352,13 @@ const passthroughFetch = async (
     // Required by undici when forwarding a streaming body.
     ...(request.body !== null ? { duplex: "half" } : {}),
   } as RequestInit);
+  // The binding's own fetch threw inside the proxy worker: reject like the
+  // binding would, rather than hand back the proxy's error envelope as if
+  // the binding had answered with it.
+  if (response.headers.get(HEADER_RESULT) === "error") {
+    throw await decodeCallError(response);
+  }
+  return response;
 };
 
 const stubDescription = (binding: string, chain: ReadonlyArray<ChainSegment>): string =>

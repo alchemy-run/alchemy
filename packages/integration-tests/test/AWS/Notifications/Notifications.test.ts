@@ -11,6 +11,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as notifications from "@distilled.cloud/aws/notifications";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
@@ -188,7 +189,7 @@ describe(
                   description: "channel association test",
                 });
                 const contact = yield* EmailContact("Contact", {
-                  name: "alchemy-test-notif-contact",
+                  name: Redacted.make("alchemy-test-notif-contact"),
                   emailAddress: "alchemy-test-notif-channel@example.com",
                 });
                 const association = yield* ChannelAssociation("Assoc", {

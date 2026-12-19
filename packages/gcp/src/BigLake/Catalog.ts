@@ -41,7 +41,7 @@ export type CatalogProps = {
    * Location (`us-central1`, `US`, …). Immutable — changing it replaces
    * the catalog. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
 };
@@ -255,11 +255,7 @@ export const CatalogProvider = () =>
 
       if (current === undefined) {
         const created = yield* retryTransient(
-          biglake.createProjectsLocationsCatalogs({
-            parent,
-            catalogId,
-            body: {},
-          }),
+          biglake.createProjectsLocationsCatalogs({ parent, catalogId }),
         ).pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
       }

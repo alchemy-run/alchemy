@@ -1,4 +1,5 @@
 import * as storage from "@distilled.cloud/gcp/storage_v1";
+import { adopt } from "alchemy/AdoptPolicy";
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
@@ -136,7 +137,9 @@ export const EventarcEventSource = Layer.effect(
           Effect.gen(function* () {
             yield* grantSelfInvoker(host);
             // Project-wide prerequisite shared by every Storage trigger and
-            // notification in the project: retained, never revoked on destroy.
+            // notification in the project: adopted when another stack (or
+            // an earlier deploy) already granted it, and retained, never
+            // revoked on destroy.
             const storageAgent = isStorageEvent(props)
               ? yield* member(`${id}-StorageAgentPublisher`, {
                   kind: "project",
@@ -147,7 +150,7 @@ export const EventarcEventSource = Layer.effect(
                       projectId: env.project,
                     })).email_address
                   }`,
-                }).pipe(RemovalPolicy.retain())
+                }).pipe(RemovalPolicy.retain(), adopt(true))
               : undefined;
             yield* trigger(`${id}-Trigger`, {
               location: props.location ?? attrs.location,

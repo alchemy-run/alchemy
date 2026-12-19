@@ -40,7 +40,7 @@ export type ImportJobsImportDataFileProps = {
   importJob: string;
   /**
    * Region used when `importJob` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -337,12 +337,10 @@ export const ImportJobsImportDataFileProvider = () =>
       if (current === undefined) {
         const created = yield* mc
           .createProjectsLocationsImportJobsImportDataFiles({
+            displayName,
+            format,
             parent: importJob,
             importDataFileId,
-            body: {
-              displayName,
-              format,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

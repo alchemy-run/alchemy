@@ -43,7 +43,7 @@ export type TrainingPipelineProps = {
    * Vertex AI location (`us-central1`, `us-east1`, …). Immutable —
    * changing it replaces the pipeline. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -348,8 +348,8 @@ export const TrainingPipelineProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsTrainingPipelines({
+            ...toBody(news, displayName, desiredLabels),
             parent,
-            body: toBody(news, displayName, desiredLabels),
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(id, parent)));
         current = created ?? undefined;

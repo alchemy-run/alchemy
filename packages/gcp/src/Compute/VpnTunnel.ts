@@ -7,6 +7,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -61,7 +62,7 @@ export type VpnTunnelProps = {
   /**
    * Region the tunnel lives in. Immutable — changing it replaces the
    * tunnel. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -113,7 +114,7 @@ export type VpnTunnelProps = {
    * the API never returns it. Immutable — changing it replaces the
    * tunnel.
    */
-  sharedSecret: string;
+  sharedSecret: Redacted.Redacted<string>;
   /**
    * IKE protocol version (`1` or `2`).
    * @default 2
@@ -660,9 +661,9 @@ export const VpnTunnelProvider = () =>
       if (current === undefined) {
         const created = yield* compute
           .insertVpnTunnels({
+            ...toInsertBody(env.project, region, vpnTunnelName, news),
             project: env.project,
             region,
-            body: toInsertBody(env.project, region, vpnTunnelName, news),
           })
           .pipe(
             Effect.flatMap((operation) =>
@@ -687,13 +688,11 @@ export const VpnTunnelProvider = () =>
           const latest = (yield* getByName(env.project, region, vpnTunnelName)) ?? resolved;
           yield* compute
             .setLabelsVpnTunnels({
+              labels: desiredLabels,
+              labelFingerprint: latest.labelFingerprint,
               project: env.project,
               region,
               resource: vpnTunnelName,
-              body: {
-                labels: desiredLabels,
-                labelFingerprint: latest.labelFingerprint,
-              },
             })
             .pipe(
               Effect.flatMap((operation) => waitRegionOperation(env.project, region, operation)),

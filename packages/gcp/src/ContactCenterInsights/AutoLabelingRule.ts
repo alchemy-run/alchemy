@@ -48,7 +48,7 @@ export type AutoLabelingRuleProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the rule.
    * `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -316,16 +316,14 @@ export const AutoLabelingRuleProvider = () =>
       if (current === undefined) {
         const created = yield* cci
           .createProjectsLocationsAutoLabelingRules({
+            displayName,
+            description,
+            active,
+            labelKey,
+            labelKeyType,
+            conditions,
             parent,
             autoLabelingRuleId,
-            body: {
-              displayName,
-              description,
-              active,
-              labelKey,
-              labelKeyType,
-              conditions,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -343,6 +341,10 @@ export const AutoLabelingRuleProvider = () =>
 
       if (displayChanged || descriptionChanged || activeChanged || conditionsChanged) {
         current = yield* cci.patchProjectsLocationsAutoLabelingRules({
+          displayName,
+          description,
+          active,
+          conditions,
           name: currentName,
           updateMask: updateMaskOf(
             displayChanged ? "display_name" : undefined,
@@ -350,13 +352,6 @@ export const AutoLabelingRuleProvider = () =>
             activeChanged ? "active" : undefined,
             conditionsChanged ? "conditions" : undefined,
           ),
-          body: {
-            name: currentName,
-            displayName,
-            description,
-            active,
-            conditions,
-          },
         });
       }
 

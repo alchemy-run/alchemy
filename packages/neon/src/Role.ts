@@ -5,7 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { resolveBranchScope, type BranchScope, type ResolvedBranchScope } from "./BranchScope.ts";
 import { waitForOperations } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
@@ -108,9 +108,6 @@ const requestScope = (scope: ResolvedBranchScope) => ({
   branch_id: scope.branchId,
 });
 
-const redact = (password: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(password) ? password : Redacted.make(password);
-
 // Underscores keep generated names usable unquoted in SQL (`GRANT ... TO app_xyz`).
 const createRoleName = (id: string, name: string | undefined) =>
   Effect.gen(function* () {
@@ -133,13 +130,13 @@ const revealPassword = Effect.fn(function* (scope: ResolvedBranchScope, role: Ne
   if (isNoLogin(role)) return undefined;
   const request = { ...requestScope(scope), role_name: role.name };
   const stored = yield* Neon.getProjectBranchRolePassword(request).pipe(
-    Effect.map(({ password }) => redact(password)),
+    Effect.map(({ password }) => password),
     Effect.catchTag("NotFound", () => Effect.undefined),
   );
   if (stored) return stored;
   const reset = yield* Neon.resetProjectBranchRolePassword(request);
   yield* waitForOperations(reset.operations);
-  return reset.role.password === undefined ? undefined : redact(reset.role.password);
+  return reset.role.password;
 });
 
 const toAttributes = (
@@ -187,7 +184,7 @@ export const RoleProvider = () =>
             ...requestScope(scope),
             role_name: role.name,
           }).pipe(
-            Effect.map(({ password }) => redact(password)),
+            Effect.map(({ password }) => password),
             Effect.catchTag("NotFound", () => Effect.undefined),
           );
       return toAttributes(scope, role, password);
@@ -223,11 +220,7 @@ export const RoleProvider = () =>
         }).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created) {
           yield* waitForOperations(created.operations);
-          return toAttributes(
-            scope,
-            created.role,
-            created.role.password === undefined ? undefined : redact(created.role.password),
-          );
+          return toAttributes(scope, created.role, created.role.password);
         }
       }
       // An existing role: keep the password we already hold, otherwise reveal it.

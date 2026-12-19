@@ -13,9 +13,6 @@ const CONTACT_NAME = "alchemy-test-email-contact";
 const EMAIL_A = "sam+alchemy-test-contact-a@alchemy.run";
 const EMAIL_B = "sam+alchemy-test-contact-b@alchemy.run";
 
-const unwrap = (value: string | Redacted.Redacted<string>): string =>
-  typeof value === "string" ? value : Redacted.value(value);
-
 const assertContactGone = (arn: string) =>
   contacts.getEmailContact({ arn }).pipe(
     Effect.flatMap(() => Effect.fail(new Error(`contact ${arn} still exists`))),
@@ -40,7 +37,7 @@ describe(
             stack.deploy(
               Effect.gen(function* () {
                 const contact = yield* EmailContact("OnCall", {
-                  name: CONTACT_NAME,
+                  name: Redacted.make(CONTACT_NAME),
                   emailAddress: props.emailAddress,
                   tags: props.tags,
                 });
@@ -67,7 +64,7 @@ describe(
 
           // Out-of-band: the contact and its tags are live.
           const observed = yield* contacts.getEmailContact({ arn: created.arn });
-          expect(unwrap(observed.emailContact.address)).toBe(EMAIL_A);
+          expect(Redacted.value(observed.emailContact.address)).toBe(EMAIL_A);
           expect(observed.emailContact.status).toBe("inactive");
           const tags = yield* contacts.listTagsForResource({ arn: created.arn });
           expect(tags.tags?.purpose).toBe("alchemy-test");

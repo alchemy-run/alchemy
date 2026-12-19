@@ -50,7 +50,7 @@ export type CapacityCommitmentProps = {
    * BigQuery location (`us-central1`, `US`, `EU`, …). Immutable —
    * changing it replaces the commitment. Multi-regions `US` and `EU`
    * stay uppercase; regional ids are lowercased.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -396,10 +396,10 @@ export const CapacityCommitmentProvider = () =>
       if (current === undefined) {
         const created = yield* bigqueryreservation
           .createProjectsLocationsCapacityCommitments({
+            ...createBody,
             parent,
             capacityCommitmentId,
             enforceSingleAdminProjectPerOrg: news.enforceSingleAdminProjectPerOrg,
-            body: createBody,
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -425,12 +425,12 @@ export const CapacityCommitmentProvider = () =>
 
       if (updateMask.length > 0) {
         current = yield* bigqueryreservation.patchProjectsLocationsCapacityCommitments({
-          name: current.name ?? name,
-          updateMask: updateMask.join(","),
-          body: compact({
+          ...compact({
             plan: news.plan,
             renewalPlan: news.renewalPlan,
           }),
+          name: current.name ?? name,
+          updateMask: updateMask.join(","),
         });
       }
 

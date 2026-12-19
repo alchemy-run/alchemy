@@ -55,7 +55,7 @@ export type QueueProps = {
    * Location of the queue (e.g. `us-central1`). Immutable — changing it
    * replaces the queue. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -425,10 +425,7 @@ export const QueueProvider = () =>
         // CreateQueue can appear to succeed for a tombstoned name. GetQueue
         // is the source of truth (up to ~3 days after delete).
         yield* cloudtasks
-          .createProjectsLocationsQueues({
-            parent,
-            body,
-          })
+          .createProjectsLocationsQueues({ ...body, parent })
           .pipe(Effect.catchTag("Conflict", () => Effect.void));
         current = yield* getByName(name);
       }
@@ -487,9 +484,9 @@ export const QueueProvider = () =>
 
       if (mask.length > 0) {
         current = yield* cloudtasks.patchProjectsLocationsQueues({
+          ...patchBody,
           name,
           updateMask: mask.join(","),
-          body: patchBody,
         });
       }
 

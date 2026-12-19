@@ -39,7 +39,7 @@ export type SourcesDatacenterConnectorProps = {
   source: string;
   /**
    * Region used when `source` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -306,13 +306,11 @@ export const SourcesDatacenterConnectorProvider = () =>
       if (current === undefined) {
         const created = yield* vm
           .createProjectsLocationsSourcesDatacenterConnectors({
+            registrationId,
+            version,
+            serviceAccount: news.serviceAccount,
             parent: source,
             datacenterConnectorId,
-            body: {
-              registrationId,
-              version,
-              serviceAccount: news.serviceAccount,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

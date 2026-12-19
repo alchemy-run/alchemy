@@ -84,7 +84,7 @@ export type InstanceProps = {
    * Instance configuration id (`regional-us-central1`) or full name
    * (`projects/{project}/instanceConfigs/{config}`). Immutable —
    * changing it replaces the instance.
-   * @default `regional-{region}` for the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default `regional-{region}` for the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   config?: string;
   /**
@@ -577,19 +577,17 @@ export const InstanceProvider = () =>
       if (current === undefined) {
         const created = yield* spanner
           .createProjectsInstances({
+            instanceId,
+            instance: toCreateInstance(
+              name,
+              news,
+              env.project,
+              env.region,
+              desiredLabels,
+              instanceType,
+              displayName,
+            ),
             parent: `projects/${env.project}`,
-            body: {
-              instanceId,
-              instance: toCreateInstance(
-                name,
-                news,
-                env.project,
-                env.region,
-                desiredLabels,
-                instanceType,
-                displayName,
-              ),
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -675,11 +673,9 @@ export const InstanceProvider = () =>
 
         const patched = yield* retryConcurrentChanges(
           spanner.patchProjectsInstances({
+            instance: patchBody,
+            fieldMask: fieldMask.join(","),
             name,
-            body: {
-              instance: patchBody,
-              fieldMask: fieldMask.join(","),
-            },
           }),
         );
         yield* waitForOperation(patched);

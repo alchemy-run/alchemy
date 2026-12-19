@@ -35,7 +35,7 @@ export type LocationsSecretProps = {
    * changing it replaces the secret. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`. Regional secrets live only in this
    * location (use {@link Secret} for automatic/user-managed replication).
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -430,9 +430,9 @@ export const LocationsSecretProvider = () =>
       if (current === undefined) {
         const created = yield* secretmanager
           .createProjectsLocationsSecrets({
+            ...toCreateBody(news, desiredLabels),
             parent,
             secretId,
-            body: toCreateBody(news, desiredLabels),
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -473,6 +473,15 @@ export const LocationsSecretProvider = () =>
         ttlChanged
       ) {
         current = yield* secretmanager.patchProjectsLocationsSecrets({
+          labels: desiredLabels,
+          annotations: desiredAnnotations,
+          versionAliases: desiredAliases,
+          topics: desiredTopics,
+          rotation: desiredRotation,
+          versionDestroyTtl: desiredDestroyTtl,
+          customerManagedEncryption: desiredCmek,
+          expireTime: news.expireTime,
+          ttl: ttlChanged ? news.ttl : undefined,
           name,
           updateMask: [
             labelsChanged ? "labels" : undefined,
@@ -487,18 +496,6 @@ export const LocationsSecretProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: {
-            name,
-            labels: desiredLabels,
-            annotations: desiredAnnotations,
-            versionAliases: desiredAliases,
-            topics: desiredTopics,
-            rotation: desiredRotation,
-            versionDestroyTtl: desiredDestroyTtl,
-            customerManagedEncryption: desiredCmek,
-            expireTime: news.expireTime,
-            ttl: ttlChanged ? news.ttl : undefined,
-          },
         });
       }
 

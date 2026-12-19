@@ -40,7 +40,7 @@ export type GoldengateConnectionProps = {
   goldengateConnectionId?: string;
   /**
    * Region. Immutable.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -322,9 +322,9 @@ export const GoldengateConnectionProvider = () =>
       if (current === undefined) {
         const created = yield* oracle
           .createProjectsLocationsGoldengateConnections({
+            ...toCreateBody(news, desiredLabels),
             parent: parentOf(env.project, location),
             goldengateConnectionId,
-            body: toCreateBody(news, desiredLabels),
           })
           .pipe(
             retryQuota,

@@ -1,4 +1,3 @@
-import type { ConfigError } from "@distilled.cloud/core/errors";
 import * as App from "@distilled.cloud/github/App";
 import {
   Credentials,
@@ -47,7 +46,7 @@ export const config = (
  * data-residency host gets the `api.` prefix.
  */
 export const fromToken = (
-  token: string | Redacted.Redacted<string>,
+  token: Redacted.Redacted<string>,
   options?: { readonly baseUrl?: string },
 ) =>
   Layer.succeed(
@@ -55,7 +54,7 @@ export const fromToken = (
     Effect.gen(function* () {
       const baseUrl =
         options?.baseUrl !== undefined ? yield* normalizeGitHubBaseUrl(options.baseUrl) : undefined;
-      return config(typeof token === "string" ? Redacted.make(token) : token, baseUrl);
+      return config(token, baseUrl);
     }).pipe(Effect.orDie),
   );
 
@@ -132,10 +131,12 @@ export const fromAuthProvider = (options?: { readonly baseUrl?: string }) =>
         options?.baseUrl !== undefined
           ? { baseUrl: yield* normalizeGitHubBaseUrl(options.baseUrl) }
           : undefined;
-      return yield* lazyCredentials<GitHubResolvedCredentials, ConfigError>()(
+      // `Credentials` has no error channel: a failed resolution dies, and the
+      // engine reports it as `CredentialsRequired`.
+      return yield* lazyCredentials<GitHubResolvedCredentials>()(
         GITHUB_AUTH_PROVIDER_NAME,
         (creds) =>
           config(creds.token, fixedBaseUrl !== undefined ? fixedBaseUrl.baseUrl : creds.baseUrl),
-      );
+      ).pipe(Effect.map(Effect.orDie));
     }).pipe(Effect.orDie),
   );

@@ -5,10 +5,14 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as cloudfront from "@distilled.cloud/aws/cloudfront";
 import * as s3 from "@distilled.cloud/aws/s3";
 import * as Output from "alchemy/Output";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Cookies from "effect/http/Cookies";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -28,6 +32,12 @@ const viteFixtureDir = pathe.resolve(import.meta.dirname, "fixtures", "vite-app"
 // Clone under the alchemy package so `vite` resolves from the workspace's
 // hoisted node_modules (the fixture has no node_modules of its own).
 const tempRoot = pathe.resolve(import.meta.dirname, "../../../.tmp");
+const webFunctionMain = pathe.resolve(
+  import.meta.dirname,
+  "fixtures",
+  "router-web-function",
+  "server.ts",
+);
 
 const htmlPage = (marker: string) => `<!doctype html>
 <html>
@@ -205,9 +215,52 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
           excludes: ["router-inline-url"],
         });
 
+        // Every Set-Cookie the URL origin sends reaches the viewer, as on
+        // CloudFront, not just the last one (#2197).
+        const cookies = yield* fetchRouter(routerUrl, "/api/__cookies");
+        expect(cookies.status).toBe(200);
+        expect(Cookies.toRecord(cookies.cookies)).toEqual({ first: "1", second: "2" });
+
         yield* stack.destroy();
       }),
     { tags: ["local"], timeout: 120_000 },
+  );
+
+  /**
+   * A Router in front of a Web Function, as an app's `/api/*` route. The
+   * Router's viewer-request function sends the request to floci's emulated
+   * CloudFront edge, which must reach the Web Function floci itself hosts
+   * rather than refusing its loopback address as a private origin (#4082).
+   */
+  test.provider(
+    "a url route reaches a Web Function floci hosts",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const deployed = yield* stack.deploy(
+          Effect.gen(function* () {
+            const api = yield* AWS.Lambda.WebFunction("RouterApi", {
+              main: webFunctionMain,
+              authType: "ApplicationManaged",
+              env: { GREETING: "router-web-function" },
+            });
+            const router = yield* AWS.Website.Router("WebFunctionRouter", {
+              routes: { "/api/*": { url: api.url } },
+            });
+            return { routerUrl: router.url };
+          }),
+        );
+
+        const routerUrl = deployed.routerUrl;
+        assert(typeof routerUrl === "string");
+        yield* expectRouterBody(routerUrl, "/api/", {
+          includes: ["greeting=router-web-function path=/api/"],
+        });
+
+        yield* stack.destroy();
+      }),
+    { tags: ["local"], timeout: 240_000 },
   );
 
   /**
@@ -290,6 +343,11 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
         // rewrites the origin — the site's dev server sees the hostname the
         // request arrived on, exactly as a deployed server origin would.
         expect(echoed.headers["x-forwarded-host"]).toBe(new URL(routerUrl).host);
+
+        // ── A dev server's cookies all reach the viewer (#2197) ────────────
+        const cookies = yield* fetchRouter(routerUrl, "/site-a/__cookies");
+        expect(cookies.status).toBe(200);
+        expect(Cookies.toRecord(cookies.cookies)).toEqual({ first: "1", second: "2" });
 
         // ── Live edit: the dev server reads from disk per request, so the
         // next edge request serves the new content without re-applying ─────
@@ -467,6 +525,69 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
   );
 
   /**
+   * `cloudfrontUrl: false` 301s requests that arrive on the distribution's
+   * default domain to the canonical domain. That domain depends on the
+   * partition (`.cloudfront.net`, `.cloudfront.eu` in the European Sovereign
+   * Cloud, `.cloudfront.cn` in China), so each Host goes through the emulated
+   * edge, which runs the Router's generated viewer-request function.
+   */
+  test.provider(
+    "cloudfrontUrl: false redirects every partition's default domain",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const deployed = yield* stack.deploy(
+          Effect.gen(function* () {
+            const certificate = yield* AWS.ACM.Certificate("CanonicalCertificate", {
+              domainName: "app.example.com",
+            });
+            const router = yield* AWS.Website.Router("CanonicalRouter", {
+              domain: { name: "app.example.com", cert: certificate.certificateArn, dns: false },
+              cloudfrontUrl: false,
+            });
+            return { edgeUrl: router.distribution.url };
+          }),
+        );
+        const edgeUrl = deployed.edgeUrl;
+        assert(typeof edgeUrl === "string");
+
+        // Redirects are not followed, so the 301 itself is what comes back.
+        const noFollow = Layer.mergeAll(
+          FetchHttpClient.layer,
+          Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" }),
+        );
+        const requestAs = Effect.fn("requestAs")(
+          function* (host: string) {
+            const client = yield* HttpClient.HttpClient;
+            const response = yield* client.get(`${edgeUrl}/docs/page?q=1`, { headers: { host } });
+            return { status: response.status, location: response.headers.location };
+          },
+          Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 6 }),
+          Effect.provide(noFollow),
+        );
+
+        for (const host of [
+          "d111111abcdef8.cloudfront.net",
+          "d111111abcdef8.cloudfront.eu",
+          "d111111abcdef8.cloudfront.cn",
+          "e111111abcdef8.cloudfront.localhost.floci.io",
+        ]) {
+          expect({ host, ...(yield* requestAs(host)) }).toEqual({
+            host,
+            status: 301,
+            location: "https://app.example.com/docs/page?q=1",
+          });
+        }
+        // The canonical domain is served, not redirected.
+        expect((yield* requestAs("app.example.com")).status).not.toBe(301);
+
+        yield* stack.destroy();
+      }),
+    { tags: ["local"], timeout: 120_000 },
+  );
+
+  /**
    * `TestFunction` and the edge are backed by the same runtime, so the request
    * object the API reports is the request the origin actually received. That
    * is what makes a local result comparable to the same call against real AWS
@@ -517,19 +638,21 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
             Name: summary!.Name,
             IfMatch: described.ETag!,
             Stage: "DEVELOPMENT",
-            EventObject: new TextEncoder().encode(
-              JSON.stringify({
-                version: "1.0",
-                context: { eventType: "viewer-request" },
-                viewer: { ip: "127.0.0.1" },
-                request: {
-                  method: "GET",
-                  uri: "/docs/__echo",
-                  querystring: { q: { value: "1" } },
-                  headers: { host: { value: host } },
-                  cookies: {},
-                },
-              }),
+            EventObject: Redacted.make(
+              new TextEncoder().encode(
+                JSON.stringify({
+                  version: "1.0",
+                  context: { eventType: "viewer-request" },
+                  viewer: { ip: "127.0.0.1" },
+                  request: {
+                    method: "GET",
+                    uri: "/docs/__echo",
+                    querystring: { q: { value: "1" } },
+                    headers: { host: { value: host } },
+                    cookies: {},
+                  },
+                }),
+              ),
             ),
           });
         }).pipe(Effect.provide(flociServices()));
@@ -538,13 +661,9 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
         // `FunctionOutput` is modelled as a sensitive string, so it arrives
         // wrapped — unwrap before parsing.
         const rawOutput = result.TestResult?.FunctionOutput;
-        const output = JSON.parse(
-          rawOutput === undefined
-            ? "{}"
-            : typeof rawOutput === "string"
-              ? rawOutput
-              : Redacted.value(rawOutput),
-        ) as { request?: { uri: string; headers: Record<string, any> } };
+        const output = JSON.parse(rawOutput === undefined ? "{}" : reveal(rawOutput)) as {
+          request?: { uri: string; headers: Record<string, any> };
+        };
         expect(output.request?.uri).toBe(echoed.path);
         expect(output.request?.headers["x-forwarded-host"]?.value).toBe(
           echoed.headers["x-forwarded-host"],
@@ -588,7 +707,7 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
           const created = yield* cloudfront.createFunction({
             Name: `${name}-${suffix}`,
             FunctionConfig: { Comment: "parity", Runtime: "cloudfront-js-2.0" },
-            FunctionCode: new TextEncoder().encode(code),
+            FunctionCode: Redacted.make(new TextEncoder().encode(code)),
           });
           // Always delete the scratch function, even when the test call fails,
           // so a failed run never leaves a function behind (or blocks a rerun
@@ -598,7 +717,7 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
               Name: `${name}-${suffix}`,
               IfMatch: created.ETag!,
               Stage: "DEVELOPMENT",
-              EventObject: event,
+              EventObject: Redacted.make(event),
             })
             .pipe(
               Effect.ensuring(
@@ -610,8 +729,7 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
           const raw = result.TestResult?.FunctionOutput;
           return {
             error: result.TestResult?.FunctionErrorMessage,
-            output:
-              raw === undefined ? undefined : typeof raw === "string" ? raw : Redacted.value(raw),
+            output: reveal(raw),
           };
         });
 

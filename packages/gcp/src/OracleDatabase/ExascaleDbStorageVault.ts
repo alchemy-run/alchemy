@@ -53,7 +53,7 @@ export type ExascaleDbStorageVaultProps = {
   exascaleDbStorageVaultId?: string;
   /**
    * Region. Immutable.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -334,9 +334,9 @@ export const ExascaleDbStorageVaultProvider = () =>
       if (current === undefined) {
         const created = yield* oracle
           .createProjectsLocationsExascaleDbStorageVaults({
+            ...toCreateBody(news, desiredLabels),
             parent: parentOf(env.project, location),
             exascaleDbStorageVaultId,
-            body: toCreateBody(news, desiredLabels),
           })
           .pipe(
             retryQuota,

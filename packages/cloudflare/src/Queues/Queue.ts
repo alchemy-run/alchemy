@@ -349,7 +349,7 @@ export const ProviderLive = () =>
       }
       let settings = current;
       if (Object.keys(delta).length > 0) {
-        const patched = yield* queues.patchQueue({
+        const patched = yield* queues.editQueue({
           accountId: acct,
           queueId: observed.queueId!,
           settings: delta,
@@ -561,7 +561,7 @@ const deleteOwnedProducerScripts = Effect.fn(function* (accountId: string, queue
   let removed = 0;
   for (const scriptName of producerScripts) {
     const settings = yield* workers
-      .getScriptScriptAndVersionSetting({ accountId, scriptName })
+      .getLegacyScriptAndVersionSettings({ accountId, scriptName })
       .pipe(Effect.catchTag(["WorkerNotFound", "WorkerHasNoVersions"], () => Effect.undefined));
     const tags = new Set(settings?.tags ?? []);
     if (!tags.has(`alchemy:stack:${stack.name}`) || !tags.has(`alchemy:stage:${stack.stage}`)) {
@@ -572,13 +572,13 @@ const deleteOwnedProducerScripts = Effect.fn(function* (accountId: string, queue
         `"${scriptName}" that still binds queue ${queueId} (leaked by a ` +
         `pre-providerMode dev run)`,
     );
-    yield* workers.deleteScript({ accountId, scriptName, force: true }).pipe(
+    yield* workers.deleteLegacyScript({ accountId, scriptName, force: true }).pipe(
       // The orphan may also be registered as a queue consumer — detach
       // its consumers and retry, mirroring the Worker provider's own
       // delete recovery.
       Effect.catchTag("QueueConsumerConflict", () =>
         detachQueueConsumersOfScript(accountId, scriptName).pipe(
-          Effect.andThen(workers.deleteScript({ accountId, scriptName, force: true })),
+          Effect.andThen(workers.deleteLegacyScript({ accountId, scriptName, force: true })),
         ),
       ),
       Effect.catchTag("WorkerNotFound", () => Effect.void),

@@ -1,0 +1,70 @@
+---
+title: Organizations and tokens
+description: How a Polar organization holds your catalog, how sandbox and production stay apart, and which token your deploys and runtimes use.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+import Tree from "../../../components/diagrams/Tree.astro";
+
+A Polar **organization** is the seller: it holds your products, meters, benefits and customers, receives payouts, and is who your customers see at checkout. Polar runs two separate deployments of itself, **production** and the **sandbox**, each with its own organizations, tokens and data. Nothing created in the sandbox reaches production.
+
+<Tree
+  nodes={[
+    { id: "sandbox", label: "sandbox.polar.sh", type: "test cards · no money moves", dashed: true },
+    { id: "sorg", label: "acme", type: "organization", parent: "sandbox", icon: "brand:polar" },
+    { id: "scat", label: "products, meters, benefits", type: "catalog", parent: "sorg" },
+    { id: "prod", label: "polar.sh", type: "real customers" },
+    { id: "porg", label: "acme", type: "organization", parent: "prod", icon: "brand:polar" },
+    { id: "pcat", label: "products, meters, benefits", type: "catalog", parent: "porg", tone: "accent" },
+  ]}
+  scopes={[
+    { on: "sorg", label: "sandbox token" },
+    { on: "porg", label: "production token" },
+  ]}
+  caption="The same organization name in two deployments of Polar. A token belongs to one organization in one of them, so the token decides where a deploy goes."
+/>
+
+## A token decides the organization
+
+Alchemy deploys with an **organization access token**. It acts on exactly one organization, so every resource the Stack declares is created there. Store it in a [profile](/environments/profiles) with `alchemy profile edit --add Polar`, and say whether it's a `sandbox` token. See [Setup](/polar/setup).
+
+## One profile per environment
+
+A [stage](/environments/stages) decides what you deploy. The profile decides where. Deploy development and preview stages with a sandbox token, and production with a production token from its own profile:
+
+<PackageManagers script={`{run} alchemy profile create prod
+{run} alchemy profile edit --profile prod --add Polar
+{run} alchemy deploy --stage prod --profile prod`} />
+
+## Test in the sandbox
+
+The sandbox at [sandbox.polar.sh](https://sandbox.polar.sh) is a separate Polar, not a mode of your production organization: it has its own sign-up, organizations, catalog, customers and tokens. Pay with the test card `4242 4242 4242 4242`, any future expiry and any CVC. Emails to customers only reach members of your organization, so use addresses like `you+test@example.org`.
+
+## Going live
+
+Nothing carries over from the sandbox: the production organization starts empty, and every product, meter and benefit gets a new id. With the catalog in your Stack, going live is a deploy of the same code with the production profile:
+
+<PackageManagers run="alchemy deploy --stage prod --profile prod" />
+
+Before production can take payments, Polar reviews the organization in the dashboard (**Finance → Account**). It needs a product, a way to deliver it (a checkout link or an access token, ideally with a webhook), a verified owner identity, a payout account, a product description, a public website and a verified support email.
+
+## What runtimes hold
+
+A binding like `Polar.CreateCheckout` runs inside your Worker or Lambda, so the runtime needs a token too. An organization access token can't create other tokens, so Alchemy gives each runtime the token it deployed with, bound as a secret and never written to the bundle. Polar has no workload identity a runtime could use instead.
+
+To limit what a runtime can do, deploy it with a token that has only the scopes its bindings call. Each binding's reference page names the scopes it needs.
+
+## Domains and embedded checkout
+
+Two settings on the organization have their own resources. `OrganizationDomain` claims a domain your team signs in with, verified by a DNS TXT record:
+
+```typescript
+const domain = yield* Polar.OrganizationDomain("Domain", { domain: "example.com" });
+// publish domain.verificationRecordName = domain.verificationRecordValue as TXT
+```
+
+`EmbedHost` allows a site to embed your checkout. See [Checkout](/polar/customers/checkout#embed-checkout-on-your-site).
+
+## In CI
+
+With `CI=true`, Alchemy reads `POLAR_ACCESS_TOKEN`, plus `POLAR_SERVER=sandbox` for a sandbox token or `POLAR_API_BASE_URL` for another endpoint. See [CI](/environments/ci).

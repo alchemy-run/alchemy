@@ -10,6 +10,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import pg from "pg";
 import MountContainerLive from "./fixtures/mount-container.ts";
 import { Dataset, Preview, SeedBase } from "./fixtures/resources.ts";
 import ArchilWorker from "./fixtures/worker.ts";
@@ -34,7 +35,7 @@ const Stack = Alchemy.Stack(
   }).pipe(Effect.provide(MountContainerLive)),
 );
 
-const stack = beforeAll(deploy(Stack));
+const stack = beforeAll(deploy(Stack), { timeout: 300_000 });
 afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack));
 
 const call = (path: string, init?: { method?: "PUT"; body?: string }) =>
@@ -265,6 +266,70 @@ describe("run-time objects", () => {
   );
 });
 
+describe("Create/Get/List/DeletePostgresDatabase", () => {
+  test.provider(
+    "a database is created by name, reachable over TLS, and deleted",
+    () =>
+      Effect.gen(function* () {
+        const { stage } = yield* stack;
+        const body = yield* json<{
+          instanceId: string;
+          name: string;
+          port: number;
+          connectionString: string;
+          again: string;
+          got: string | null;
+          listed: string[];
+          prefix: string;
+        }>("/postgres?name=agent-1");
+        yield* Effect.gen(function* () {
+          const prefix = ownerPrefix({
+            "alchemy::stack": "ArchilBindingsStack",
+            "alchemy::stage": stage,
+            "alchemy::id": "ArchilWorkerPostgres",
+          });
+          expect(body.name).toBe(`${prefix}-agent-1`);
+          expect(body.instanceId).toMatch(/^app-/);
+          expect(body.port).toBe(443);
+          // Creating the same name again returns the same database.
+          expect(body.again).toBe(body.instanceId);
+          expect(body.got).toBe(body.instanceId);
+          expect(body.listed).toContain(body.name);
+
+          // Out of band: Archil lists it under the stamped name, and it answers SQL.
+          const { data } = yield* archil.getAppInstance({ instance_id: body.instanceId });
+          expect(data.name).toBe(body.name);
+          expect(data.app).toBe("postgres");
+          const rows = yield* Effect.acquireUseRelease(
+            Effect.tryPromise(async () => {
+              const client = new pg.Client(body.connectionString);
+              await client.connect();
+              return client;
+            }),
+            (client) =>
+              Effect.tryPromise(() => client.query("SELECT 1 AS one").then((r) => r.rows)),
+            (client) => Effect.promise(() => client.end()),
+          );
+          expect(rows).toEqual([{ one: 1 }]);
+        }).pipe(
+          // Destroying the stack leaves run-time databases, so delete it however the test ends.
+          Effect.ensuring(
+            json<{ gone: boolean }>("/postgres-delete?name=agent-1").pipe(
+              Effect.tap(({ gone }) => Effect.sync(() => expect(gone).toBe(true))),
+              Effect.orDie,
+            ),
+          ),
+        );
+        const after = yield* archil.getAppInstance({ instance_id: body.instanceId }).pipe(
+          Effect.map(() => "found" as const),
+          Effect.catchTag("NotFound", () => Effect.succeed("gone" as const)),
+        );
+        expect(after).toBe("gone");
+      }),
+    { tags: [...tags, "provider:archil:postgres"], timeout: 240_000 },
+  );
+});
+
 describe("BranchDisk", () => {
   test(
     "a branch forks from the seeded checkpoint",
@@ -479,6 +544,26 @@ describe("MountDisk", () => {
         Effect.catchTag("MountRouteFailed", (e) => Effect.succeed(e.text)),
       );
       expect(body).toBe("through fuse");
+    }),
+    { tags: [...tags, "provider:cloudflare:container"], timeout: 300_000 },
+  );
+
+  test(
+    "an exclusive mount holds the disk: a second client can't write",
+    Effect.gen(function* () {
+      const { url } = yield* stack;
+      const client = yield* HttpClient.HttpClient;
+      const body = yield* client.get(`${url}/mount-exclusive`).pipe(
+        Effect.flatMap((res) =>
+          Effect.flatMap(res.text, (text) =>
+            res.status === 200 ? Effect.succeed(text) : Effect.fail(new MountRouteFailed({ text })),
+          ),
+        ),
+        Effect.timeout("30 seconds"),
+        Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 7 }),
+        Effect.catchTag("MountRouteFailed", (e) => Effect.succeed(e.text)),
+      );
+      expect(body).toBe("second client can't write");
     }),
     { tags: [...tags, "provider:cloudflare:container"], timeout: 300_000 },
   );

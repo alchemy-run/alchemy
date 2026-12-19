@@ -5,7 +5,9 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as auditmanager from "@distilled.cloud/aws/auditmanager";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { ensureRegistered } from "./registration.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -70,25 +72,8 @@ describe(
         Effect.gen(function* () {
           yield* stack.destroy();
 
-          // Ensure the account is registered and wait for ACTIVE. On accounts
-          // that never enabled Audit Manager this fails with the typed
-          // AuditManagerMaintenanceMode tag — the service is in maintenance
-          // mode and new registrations are permanently rejected.
-          const { status } = yield* auditmanager.getAccountStatus({});
-          if (status !== "ACTIVE") {
-            yield* auditmanager.registerAccount({});
-            yield* Effect.gen(function* () {
-              const current = yield* auditmanager.getAccountStatus({});
-              if (current.status !== "ACTIVE") {
-                return yield* Effect.fail({ _tag: "NotActive" as const, status: current.status });
-              }
-            }).pipe(
-              Effect.retry({
-                while: (e) => e._tag === "NotActive",
-                schedule: Schedule.max([Schedule.spaced("5 seconds"), Schedule.recurs(12)]),
-              }),
-            );
-          }
+          // Ensure the account is registered and wait for ACTIVE.
+          yield* ensureRegistered;
 
           const deploy = (props: {
             controlDescription?: string;
@@ -98,7 +83,7 @@ describe(
             stack.deploy(
               Effect.gen(function* () {
                 const control = yield* Control("EvidenceControl", {
-                  description: props.controlDescription,
+                  description: Redacted.make(props.controlDescription),
                   controlMappingSources: [
                     {
                       sourceName: "manual-evidence",
@@ -112,7 +97,7 @@ describe(
 
                 const framework = yield* Framework("ComplianceFramework", {
                   description: props.frameworkDescription,
-                  complianceType: "Internal",
+                  complianceType: Redacted.make("Internal"),
                   controlSets: [{ name: "Operations", controls: [{ id: control.controlId }] }],
                   tags: { fixture: "auditmanager" },
                 });
@@ -133,7 +118,7 @@ describe(
                 });
 
                 const assessment = yield* Assessment("Quarterly", {
-                  description: props.assessmentDescription,
+                  description: Redacted.make(props.assessmentDescription),
                   frameworkId: framework.frameworkId,
                   assessmentReportsDestination: {
                     destination: Output.interpolate`s3://${reports.bucketName}`,

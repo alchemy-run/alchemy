@@ -1,29 +1,32 @@
 import type { BuildCacheOptions } from "@alchemy.run/docker/BuildCache";
+import type { ContainerRuntime } from "@alchemy.run/docker/ContainerRuntime";
 import type { InlineDockerfile } from "@alchemy.run/docker/Dockerfile";
 import { Credentials } from "@distilled.cloud/gcp/Credentials";
 import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import { Unowned } from "alchemy/AdoptPolicy";
 import type * as Bundle from "alchemy/Bundle/Bundle";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps, type PlatformServices } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { type LookupMethod, Resource, type ResourceBinding } from "alchemy/Resource";
-import {
-  createContainerRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type { Scope } from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { destroyHostImageRepository, makeImageSource } from "../ArtifactRegistry/ImageSource.ts";
+import {
+  destroyHostImageRepository,
+  makeCloudRunImageSource,
+} from "../ArtifactRegistry/ImageSource.ts";
 import { GcpEnvironment } from "../Environment.ts";
 import {
+  collectHostBindings,
   retryActAs,
   serviceAccountUniqueId,
   type AppliedIamGrant,
@@ -31,13 +34,26 @@ import {
 } from "../Host.ts";
 import {
   alchemyRuntimeEnv,
+  clearStaleBoundVolumes,
+  connectBoundVolumes,
+  hasBoundVolumes,
   isManagedServiceAccount,
-  makeGcpBootstrap,
   mergeContainerEnv,
+  mountBoundVolumes,
   releaseHostIdentity,
   resolveHostIdentity,
 } from "../HostRuntime.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
+import {
+  deleteSecretEnv,
+  discardSecretEnv,
+  hasSecretEnv,
+  mergeSecretRefs,
+  pruneSecretEnv,
+  sealSecretEnv,
+  secretRefsOf,
+  servingRevisionRefs,
+} from "../internal/SecretEnv.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -57,8 +73,13 @@ const MAX_NAME_LENGTH = 49;
 export type WorkerPoolEnvVar = {
   /** Environment variable name. */
   name?: string;
-  /** Literal value. Mutually exclusive with `valueSource`. */
-  value?: string;
+  /**
+   * Literal value. Mutually exclusive with `valueSource`. A `Redacted`
+   * value is kept out of the revision: it goes into a Secret Manager secret
+   * of the worker pool's own, which the container reads through
+   * `secretKeyRef`.
+   */
+  value?: string | Redacted.Redacted<string>;
   /** Secret Manager source for the value. */
   valueSource?: {
     secretKeyRef?: {
@@ -168,7 +189,7 @@ export type WorkerPoolProps = PlatformProps & {
    * Region (`us-central1`, `europe-west1`, …). Immutable — changing it
    * replaces the pool. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -219,7 +240,28 @@ export type WorkerPoolProps = PlatformProps & {
    */
   handler?: string;
   /**
+   * Runtime the program runs on: `node` or `bun`, optionally with the
+   * version the base image is tagged with (`"node24"`, `"bun1.3.13"`).
+   * Only used with `main`.
+   * @default "node" (`node:26-slim`)
+   */
+  runtime?: ContainerRuntime;
+  /**
+   * Container image. Beside `main`, the base the bundled program is built
+   * on, in place of the {@link runtime}'s own (`node:26-slim`, `oven/bun:1`):
+   * use it for system packages or native modules the bundle can't carry
+   * (ffmpeg, sharp); it needs the runtime's binary (`node` or `bun`) on its
+   * `PATH`. Without `main`, the image the main container
+   * (`template.containers[0]`) runs as is — shorthand for setting it on the
+   * container. Exclusive with {@link dockerfile} and {@link context}.
+   * @default the runtime's base image with `main`; else the container's `image`
+   */
+  image?: string;
+  /**
    * Additional environment variables for the Effect-native container.
+   * A `Redacted` value (here, or bound by a capability) is kept out of the
+   * revision: it goes into a Secret Manager secret of the worker pool's own,
+   * which the container reads through `secretKeyRef`.
    */
   env?: Record<string, any>;
   /**
@@ -247,11 +289,13 @@ const imageSourceOf = (props: WorkerPoolProps, handler = props.handler) =>
   props.main !== undefined
     ? {
         main: props.main,
+        runtime: props.runtime,
+        image: props.image,
         handler,
         build: props.build,
         dockerfile: props.dockerfile,
       }
-    : { context: props.context, dockerfile: props.dockerfile };
+    : { context: props.context, dockerfile: props.dockerfile, image: props.image };
 
 export type WorkerPool = Resource<
   "GCP.Run.WorkerPool",
@@ -307,6 +351,11 @@ export type WorkerPool = Resource<
     iamGrants: AppliedIamGrant[];
     /** Hash of the bundled `main` program and its bootstrap (Effect-native only). */
     codeHash: string | undefined;
+    /**
+     * Secret Manager secrets holding the worker pool's `Redacted` env
+     * values, which its revision reads through `secretKeyRef`.
+     */
+    secretEnv?: string[];
   },
   GcpHostBinding,
   Providers,
@@ -533,9 +582,16 @@ const desiredTemplate = (
   news: WorkerPoolProps,
 ): cloudrun.GoogleCloudRunV2WorkerPoolRevisionTemplate => {
   const template = news.template ?? {};
+  const [main = { image: DEFAULT_IMAGE }, ...rest] = template.containers ?? [];
   return {
     ...template,
-    containers: template.containers ?? [{ image: DEFAULT_IMAGE }],
+    // Until `sealSecretEnv` runs, an env value may still be `Redacted`.
+    // Beside `main`, `image` is the bundle's base, and the built image
+    // replaces this one.
+    containers: [
+      { ...main, image: news.image ?? main.image },
+      ...rest,
+    ] as cloudrun.GoogleCloudRunV2Container[],
   };
 };
 
@@ -716,8 +772,6 @@ const HOST_TYPE = "GCP.Run.WorkerPool";
 
 // Worker pools have no ingress, so they run the one-shot/loop bootstrap
 // (no HTTP server); a long-running `run` keeps the instance alive.
-const bootstrapFor = (news: WorkerPoolProps) =>
-  makeGcpBootstrap("CloudRunJob", news.handler ?? "default");
 
 const toAttrs = (
   pool: cloudrun.GoogleCloudRunV2WorkerPool,
@@ -727,6 +781,7 @@ const toAttrs = (
     iamGrants?: AppliedIamGrant[];
     codeHash?: string;
     serviceAccountUniqueId?: string;
+    secretEnv?: string[];
   } = {},
 ): WorkerPool["Attributes"] => {
   const name = pool.name ?? "";
@@ -760,6 +815,7 @@ const toAttrs = (
     serviceAccountUniqueId: extras.serviceAccountUniqueId,
     iamGrants: extras.iamGrants ?? [],
     codeHash: extras.codeHash,
+    secretEnv: extras.secretEnv ?? [],
   };
 };
 
@@ -893,11 +949,12 @@ const listAt = (project: string, location: string, region: string) =>
       Effect.map((chunk) => Array.from(chunk)),
     );
 
-export const WorkerPoolProvider = () =>
-  Provider.succeed(WorkerPool, {
+const makeWorkerPoolProvider = () =>
+  WorkerPool.Provider.of({
     stables: ["name", "workerPoolId", "project", "location", "uid", "createTime"],
 
-    diff: Effect.fn(function* ({ news, olds, output }) {
+    diff: Effect.fn(function* ({ news: desired, olds, output }) {
+      const news = stripExportEffects(desired);
       if (!isResolved(news)) return undefined;
       const env = yield* GcpEnvironment.current;
       const previousId = olds?.workerPoolId ?? output?.workerPoolId;
@@ -912,11 +969,10 @@ export const WorkerPoolProvider = () =>
       // A code-only change leaves the props untouched; hash the bundled
       // program (and bootstrap) so it still surfaces as an update.
       if (output !== undefined && (news.main !== undefined || news.context !== undefined)) {
-        const images = yield* makeImageSource;
+        const images = yield* makeCloudRunImageSource("job");
         const hash = yield* images.hash({
           source: imageSourceOf(news),
           isExternal: news.isExternal,
-          bootstrap: bootstrapFor(news),
         });
         if (hash !== undefined && hash !== output.codeHash) {
           return { action: "update" as const };
@@ -955,6 +1011,7 @@ export const WorkerPoolProvider = () =>
         iamGrants: output?.iamGrants,
         codeHash: output?.codeHash,
         serviceAccountUniqueId: output?.serviceAccountUniqueId,
+        secretEnv: output?.secretEnv,
       });
       return (yield* hasAlchemyLabels(id, tagRecord(existing.labels))) ? attrs : Unowned(attrs);
     }),
@@ -965,7 +1022,7 @@ export const WorkerPoolProvider = () =>
         // WorkerPools list rejects the `-` wildcard; Services/Jobs accept it.
         return yield* listAt(env.project, "-", env.region).pipe(
           Effect.catchTag("LocationWildcardUnsupported", () =>
-            // `us-central1` was the default before `GCP.Region`; keep
+            // `us-central1` was the default before `GCP.region`; keep
             // listing it so older pools are still found.
             Effect.forEach([...new Set([env.region, "us-central1"])], (location) =>
               listAt(env.project, location, env.region),
@@ -986,41 +1043,30 @@ export const WorkerPoolProvider = () =>
       };
       const desiredAnnotations = news.annotations;
       const template = desiredTemplate(news);
-      const identity = yield* resolveHostIdentity({
-        project: env.project,
-        hostType: HOST_TYPE,
-        resourceName: name,
-        userServiceAccount: template.serviceAccount,
-        effectNative: news.main !== undefined,
-        bindings: bindings as ResourceBinding<GcpHostBinding>[],
-        output,
-      });
-      template.serviceAccount = identity.serviceAccount;
+      const hostBindings = bindings as ResourceBinding<GcpHostBinding>[];
+      const bindingEnv = collectHostBindings(hostBindings).env;
       let codeHash: string | undefined;
       if (news.main !== undefined || news.context !== undefined) {
-        const images = yield* makeImageSource;
-        const image = yield* images
-          .resolve({
-            id,
-            source: imageSourceOf(news, news.handler ?? "default"),
-            repositoryName: rfc1035(`${workerPoolId}-src`),
-            location,
-            isExternal: news.isExternal,
-            bootstrap: bootstrapFor(news),
-            session,
-          })
-          .pipe(Effect.onError(() => identity.cleanup));
+        const images = yield* makeCloudRunImageSource("job");
+        const image = yield* images.resolve({
+          id,
+          source: imageSourceOf(news, news.handler ?? "default"),
+          repositoryName: rfc1035(`${workerPoolId}-src`),
+          location,
+          isExternal: news.isExternal,
+          session,
+        });
         codeHash = image.codeHash;
         const container = template.containers?.[0] ?? {};
         template.containers = [
           {
             ...container,
             image: image.imageUri,
-            env: mergeContainerEnv(container.env, identity.env, yield* alchemyRuntimeEnv, news.env),
+            env: mergeContainerEnv(container.env, bindingEnv, yield* alchemyRuntimeEnv, news.env),
           },
         ];
       } else {
-        const runtimeEnv = { ...identity.env, ...news.env };
+        const runtimeEnv = { ...bindingEnv, ...news.env };
         if (Object.keys(runtimeEnv).length > 0 && template.containers) {
           template.containers = template.containers.map((container, index) =>
             index === 0
@@ -1033,6 +1079,37 @@ export const WorkerPoolProvider = () =>
         }
       }
 
+      const mounted = mountBoundVolumes(template, hostBindings);
+      template.volumes = mounted.volumes;
+      template.containers = mounted.containers;
+      // Worker pools have no execution environment to choose.
+      template.vpcAccess = (yield* connectBoundVolumes(template, hostBindings, {
+        executionEnvironment: false,
+      })).vpcAccess;
+
+      // `Redacted` env values go to Secret Manager before the service
+      // account is granted to read them, and both before the revision.
+      const secretHost = { project: env.project, hostType: HOST_TYPE, resourceName: name };
+      const secretEnv = yield* sealSecretEnv({
+        host: secretHost,
+        id,
+        containers: template.containers ?? [],
+        previous: output?.secretEnv,
+      });
+      template.containers = secretEnv.containers as cloudrun.GoogleCloudRunV2Container[];
+
+      const identity = yield* resolveHostIdentity({
+        project: env.project,
+        hostType: HOST_TYPE,
+        resourceName: name,
+        userServiceAccount: template.serviceAccount,
+        effectNative: news.main !== undefined,
+        bindings: hostBindings,
+        output,
+        grants: secretEnv.grants,
+      });
+      template.serviceAccount = identity.serviceAccount;
+
       let current = yield* getByName(name);
       if (current?.deleteTime !== undefined) {
         yield* waitUntilGone(name);
@@ -1042,14 +1119,22 @@ export const WorkerPoolProvider = () =>
       if (current === undefined) {
         const created = yield* cloudrun
           .createProjectsLocationsWorkerPools({
+            ...toCreateBody(news, desiredLabels, template),
             parent,
             workerPoolId,
-            body: toCreateBody(news, desiredLabels, template),
           })
           .pipe(
             retryActAs,
             Effect.catchTag("Conflict", () => Effect.undefined),
-            Effect.onError(() => identity.cleanup),
+            Effect.onError(() =>
+              identity.cleanup.pipe(
+                Effect.andThen(
+                  output === undefined
+                    ? discardSecretEnv(secretHost, secretEnv.secrets)
+                    : Effect.void,
+                ),
+              ),
+            ),
           );
         if (created !== undefined) {
           yield* waitForOperation(created);
@@ -1080,8 +1165,20 @@ export const WorkerPoolProvider = () =>
         news.instanceSplits !== undefined &&
         instanceSplitFingerprint(current.instanceSplits) !==
           instanceSplitFingerprint(news.instanceSplits);
+      // The template of a pool Alchemy builds (or that reads secrets Alchemy
+      // keeps) is desired state too, so a new image or secret version rolls
+      // out.
+      const synced = clearStaleBoundVolumes(template, current.template);
+      const staleVolumes = synced !== template;
+      Object.assign(template, synced);
       const templateChanged =
-        news.template !== undefined && templateNeedsSync(template, current.template);
+        (news.template !== undefined ||
+          news.main !== undefined ||
+          news.context !== undefined ||
+          hasSecretEnv(secretEnv.secrets, output?.secretEnv) ||
+          hasBoundVolumes(hostBindings) ||
+          staleVolumes) &&
+        templateNeedsSync(template, current.template);
 
       if (
         labelsChanged ||
@@ -1105,19 +1202,16 @@ export const WorkerPoolProvider = () =>
         ].filter((field): field is string => field !== undefined);
 
         const patched = yield* cloudrun.patchProjectsLocationsWorkerPools({
+          labels: desiredLabels,
+          description: news.description,
+          annotations: desiredAnnotations,
+          launchStage: news.launchStage,
+          binaryAuthorization: news.binaryAuthorization,
+          scaling: news.scaling,
+          instanceSplits: news.instanceSplits,
+          template,
           name,
           updateMask: updateMask.join(","),
-          body: {
-            name,
-            labels: desiredLabels,
-            description: news.description,
-            annotations: desiredAnnotations,
-            launchStage: news.launchStage,
-            binaryAuthorization: news.binaryAuthorization,
-            scaling: news.scaling,
-            instanceSplits: news.instanceSplits,
-            template,
-          },
         });
         yield* waitForOperation(patched);
         current = yield* waitUntilReady(name);
@@ -1127,10 +1221,28 @@ export const WorkerPoolProvider = () =>
         return yield* new WorkerPoolNotResolved({ resourceName: name });
       }
 
+      // The rollout is done: drop the secret versions no revision that
+      // still runs instances reads any more.
+      if (hasSecretEnv(secretEnv.secrets, output?.secretEnv)) {
+        const serving = yield* servingRevisionRefs({
+          parent: name,
+          latestReadyRevision: current.latestReadyRevision,
+          revisions: (current.instanceSplitStatuses ?? []).map((status) => status.revision),
+          get: (revision) => cloudrun.getProjectsLocationsWorkerPoolsRevisions({ name: revision }),
+        });
+        yield* pruneSecretEnv({
+          host: secretHost,
+          secrets: secretEnv.secrets,
+          previous: output?.secretEnv,
+          inUse: mergeSecretRefs(serving, secretRefsOf(template.containers ?? [])),
+        });
+      }
+
       return toAttrs(current, env.project, env.region, {
         iamGrants: identity.grants,
         codeHash,
         serviceAccountUniqueId: identity.uniqueId,
+        secretEnv: [...secretEnv.secrets].sort(),
       });
     }),
 
@@ -1151,6 +1263,13 @@ export const WorkerPoolProvider = () =>
       yield* waitUntilGone(output.name);
       // Effect-native hosts build into a per-host repository on reconcile.
       yield* destroyHostImageRepository(id, output, rfc1035(`${output.workerPoolId}-src`));
+      yield* deleteSecretEnv(
+        { project: output.project, hostType: HOST_TYPE, resourceName: output.name },
+        output.secretEnv,
+      );
       yield* releaseHostIdentity(output);
     }),
   });
+
+export const WorkerPoolProvider = () =>
+  Provider.effect(WorkerPool, Effect.sync(makeWorkerPoolProvider));

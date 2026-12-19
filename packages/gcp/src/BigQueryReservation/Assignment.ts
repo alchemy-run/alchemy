@@ -66,7 +66,7 @@ export type AssignmentProps = {
   /**
    * Location of the parent reservation. Used when `reservation` is a
    * bare id. Immutable — changing it replaces the assignment.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -442,11 +442,7 @@ export const AssignmentProvider = () =>
 
       if (current === undefined) {
         const created = yield* bigqueryreservation
-          .createProjectsLocationsReservationsAssignments({
-            parent,
-            assignmentId,
-            body,
-          })
+          .createProjectsLocationsReservationsAssignments({ ...body, parent, assignmentId })
           .pipe(
             Effect.catchTag("Conflict", () =>
               findExisting(parent, assignee, jobType, assignmentId),
@@ -472,9 +468,9 @@ export const AssignmentProvider = () =>
 
       if (updateMask.length > 0) {
         current = yield* bigqueryreservation.patchProjectsLocationsReservationsAssignments({
+          ...body,
           name: currentName,
           updateMask: updateMask.join(","),
-          body,
         });
       }
 

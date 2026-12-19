@@ -6,13 +6,14 @@ import { isResolved } from "alchemy/Diff";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { LookupMethod, Resource, ResourceBinding } from "alchemy/Resource";
-import type { ServerHost } from "alchemy/Runtime/Process";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
+import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags } from "alchemy/Tags";
+import { sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
@@ -155,7 +156,9 @@ export type SpriteRuntimeContext = FlyHostRuntimeContext;
  *
  * `main: import.meta.url` is the bundle entrypoint. Alchemy bundles
  * this file with Rolldown, writes it onto the Sprite, and runs it as
- * a Sprite service on {@link port}. Auth is `FLY_API_TOKEN`.
+ * a Sprite service on {@link port}. Auth is a Sprites token, since the
+ * Sprites API rejects a Fly token: the Fly profile mints one from its Fly
+ * token the first time it needs one, and CI sets `SPRITES_TOKEN`.
  *
  * **Example:** Class + main
  * ```typescript
@@ -347,6 +350,11 @@ export class SpriteExecFailed extends Data.TaggedError("Fly.SpriteExecFailed")<{
   stderr: string | undefined;
 }> {}
 
+export class InvalidSpriteEnvKey extends Data.TaggedError("Fly.InvalidSpriteEnvKey")<{
+  key: string;
+  message: string;
+}> {}
+
 class SpritePending extends Data.TaggedError("Fly.SpritePending")<{
   resourceName: string;
 }> {}
@@ -403,12 +411,22 @@ const waitForSprite = (name: string) =>
     }),
   );
 
-const isTransient = (e: { readonly _tag: string }) =>
-  e._tag === "NotFound" ||
+const isRetryable = (e: { readonly _tag: string }) =>
   e._tag === "TooManyRequests" ||
   e._tag === "ServiceUnavailable" ||
   e._tag === "BadGateway" ||
   e._tag === "GatewayTimeout";
+
+const isTransient = (e: { readonly _tag: string }) => e._tag === "NotFound" || isRetryable(e);
+
+const retryable = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.retry({
+      while: isRetryable,
+      times: 8,
+      schedule: backoff,
+    }),
+  );
 
 const retryTransient = <A, E extends { readonly _tag: string }, R>(
   effect: Effect.Effect<A, E, R>,
@@ -421,14 +439,7 @@ const retryTransient = <A, E extends { readonly _tag: string }, R>(
     }),
   );
 
-const toEnv = (env: Record<string, any> | undefined): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(env ?? {}).flatMap(([key, value]) => {
-      if (value === undefined || value === null) return [];
-      const raw = Redacted.isRedacted(value) ? Redacted.value(value) : value;
-      return [[key, String(raw)]];
-    }),
-  );
+const toEnv = envStrings;
 
 const collectBindingEnv = (bindings: readonly ResourceBinding<SpriteBinding>[]) => {
   const active = bindings.filter(
@@ -439,6 +450,22 @@ const collectBindingEnv = (bindings: readonly ResourceBinding<SpriteBinding>[]) 
     .reduce<Record<string, any>>((acc, value) => ({ ...acc, ...value }), {});
 };
 
+const VALID_ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+const validateEnvKeys = (env: Record<string, string>) =>
+  Effect.gen(function* () {
+    for (const key of Object.keys(env)) {
+      if (!VALID_ENV_KEY.test(key)) {
+        return yield* new InvalidSpriteEnvKey({
+          key,
+          message: `Invalid Sprite env key ${JSON.stringify(key)}: must match ${VALID_ENV_KEY.source}.`,
+        });
+      }
+    }
+  });
+
+const quoteShellValue = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+
 const desiredEnv = (
   props: SpriteProps,
   bindingEnv: Record<string, any>,
@@ -447,23 +474,42 @@ const desiredEnv = (
 ): Record<string, string> => ({
   ...toEnv(bindingEnv),
   ...alchemyEnv,
-  PORT: String(port),
   ...toEnv(props.env),
+  PORT: String(port),
 });
 
 const renderEnvFile = (env: Record<string, string>) =>
-  `${Object.entries(env)
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
-    .join("\n")}\n`;
+  validateEnvKeys(env).pipe(
+    Effect.as(
+      `${Object.entries(env)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, value]) => `${key}=${quoteShellValue(value)}`)
+        .join("\n")}\n`,
+    ),
+  );
 
-const writeRemoteFile = (input: { name: string; path: string; body: Uint8Array }) =>
+const computeDeployHash = Effect.fn(function* (input: {
+  bundleHash: string;
+  port: number;
+  env: Record<string, string>;
+}) {
+  const envEntries = Object.entries(input.env).sort(([left], [right]) => left.localeCompare(right));
+  const digest = yield* sha256Object({
+    bundleHash: input.bundleHash,
+    port: input.port,
+    env: envEntries,
+  });
+  return digest.slice(0, 16);
+});
+
+const writeRemoteFile = (input: { name: string; path: string; body: Uint8Array; mode?: string }) =>
   retryTransient(
     sprites.writeFile({
       name: input.name,
       path: input.path,
       workingDir: "/",
-      mkdir: true,
+      mkdirParents: true,
+      mode: input.mode,
       body: input.body,
     }),
   );
@@ -507,8 +553,17 @@ const ensureBun = (name: string) =>
     ],
   });
 
-const putAlchemyService = (input: { name: string; port: number }) =>
-  retryTransient(
+const putAlchemyService = Effect.fn(function* (input: { name: string; port: number }) {
+  // Sprites' PUT /services/{name} skips restarting an already-running service
+  // when the command is unchanged, so remove any prior `alchemy` definition
+  // first to pick up updated code, env, bindings, and http_port.
+  yield* retryable(
+    sprites.deleteService({
+      name: input.name,
+      service_name: SERVICE_NAME,
+    }),
+  ).pipe(Effect.catchTag("NotFound", () => Effect.void));
+  yield* retryTransient(
     sprites.putService({
       name: input.name,
       service_name: SERVICE_NAME,
@@ -520,7 +575,8 @@ const putAlchemyService = (input: { name: string; port: number }) =>
       dir: APP_DIR,
       http_port: input.port,
     }),
-  ).pipe(Effect.catchTag("NotFound", () => Effect.void));
+  );
+});
 
 const deployProgram = Effect.fn(function* (input: {
   name: string;
@@ -530,6 +586,7 @@ const deployProgram = Effect.fn(function* (input: {
   session?: { note: (message: string) => Effect.Effect<void> };
 }) {
   const note = input.session?.note ?? ((_message: string) => Effect.void);
+  const envFile = yield* renderEnvFile(input.env);
   yield* note(`Writing ${input.name} program onto the Sprite...`);
   for (const file of input.files) {
     const rel = file.path.replace(/^\/+/, "");
@@ -542,7 +599,8 @@ const deployProgram = Effect.fn(function* (input: {
   yield* writeRemoteFile({
     name: input.name,
     path: `${APP_DIR}/env`,
-    body: new TextEncoder().encode(renderEnvFile(input.env)),
+    mode: "0600",
+    body: new TextEncoder().encode(envFile),
   });
   yield* note(`Installing bun on ${input.name}...`);
   yield* ensureBun(input.name);
@@ -565,28 +623,54 @@ export const SpriteProvider = () =>
       return Sprite.Provider.of({
         stables: ["spriteId", "name"],
 
-        diff: Effect.fn(function* ({ news, output }) {
-          if (news === undefined || output === undefined) return undefined;
-          if (isResolved(news)) {
-            const desiredName =
-              news.name !== undefined ? sanitizeFlyAppName(news.name) : output.name;
+        diff: Effect.fn(function* ({ news, newBindings, output }) {
+          if (news === undefined) return undefined;
+          const envProp = (news as Partial<Pick<SpriteProps, "env">>).env;
+          if (isResolved(envProp) && envProp !== undefined) {
+            yield* validateEnvKeys(toEnv(envProp));
+          }
+          if (output === undefined) return undefined;
+          const nameProp = (news as Partial<Pick<SpriteProps, "name">>).name;
+          if (isResolved(nameProp)) {
+            const desiredName = nameProp !== undefined ? sanitizeFlyAppName(nameProp) : output.name;
             if (desiredName !== output.name) {
               return { action: "replace" as const };
             }
-            const desiredAuth = news.urlAuth ?? DEFAULT_URL_AUTH;
+          }
+          const authProp = (news as Partial<Pick<SpriteProps, "urlAuth">>).urlAuth;
+          if (isResolved(authProp)) {
+            const desiredAuth = authProp ?? DEFAULT_URL_AUTH;
             if (desiredAuth !== output.urlAuth) {
               return { action: "update" as const };
             }
           }
-          // The code hash depends only on statically-known props — never
-          // gate it on the WHOLE props being resolved: an unresolved
-          // reference elsewhere in props would make code-only changes
-          // silently noop (see the same pattern in Service.ts). By diff
-          // time the effect-config form has been evaluated, so the object
-          // view is safe to read.
-          const statics = news as Partial<Pick<SpriteProps, "main" | "port">>;
-          if (isResolved({ main: statics.main, port: statics.port })) {
-            const hash = yield* hosted.hash(news as HostedProgramProps);
+          // The deploy hash covers the bundled program, port, env, and
+          // bindings — never gate it on unrelated unresolved props like `name`.
+          const statics = news as Partial<
+            Pick<SpriteProps, "main" | "handler" | "build" | "port" | "env">
+          >;
+          if (
+            isResolved({
+              main: statics.main,
+              handler: statics.handler,
+              build: statics.build,
+              port: statics.port,
+              env: statics.env,
+            }) &&
+            isResolved(newBindings)
+          ) {
+            const port = statics.port ?? DEFAULT_PORT;
+            const boundEnv = collectBindingEnv(
+              (newBindings ?? []) as readonly ResourceBinding<SpriteBinding>[],
+            );
+            const env = desiredEnv(statics as SpriteProps, boundEnv, hosted.alchemyEnv, port);
+            yield* validateEnvKeys(env);
+            const bundled = yield* hosted.bundleProgram(news as HostedProgramProps);
+            const hash = yield* computeDeployHash({
+              bundleHash: bundled.hash,
+              port,
+              env,
+            });
             if (hash !== output.code.hash) {
               return { action: "update" as const };
             }
@@ -636,6 +720,7 @@ export const SpriteProvider = () =>
           const labels = yield* ownershipLabels(id);
           const boundEnv = collectBindingEnv(bindings ?? []);
           const env = desiredEnv(props, boundEnv, hosted.alchemyEnv, port);
+          yield* validateEnvKeys(env);
 
           let current = output?.name !== undefined ? yield* getByName(output.name) : undefined;
           if (current === undefined && output?.name !== name) {
@@ -672,9 +757,13 @@ export const SpriteProvider = () =>
               .pipe(Effect.catchTag("NotFound", () => Effect.succeed(sprite)));
           }
 
-          const codeHash = yield* hosted.hash(props);
+          const bundled = yield* hosted.bundleProgram(props);
+          const codeHash = yield* computeDeployHash({
+            bundleHash: bundled.hash,
+            port,
+            env,
+          });
           if (codeHash !== output?.code.hash) {
-            const bundled = yield* hosted.bundleProgram(props);
             yield* deployProgram({
               name,
               files: bundled.files,
