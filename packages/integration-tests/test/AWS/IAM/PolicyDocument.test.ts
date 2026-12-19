@@ -5,17 +5,19 @@ import {
   fitPolicyStatements,
   normalizePolicyDocument,
   policyGrantsPreserved,
+  prunedPolicyEvidence,
   policyDocumentsEqual,
   stringifyPolicyDocument,
   type PolicyDocument,
   type PolicyStatement,
   type ServiceControlPolicyDocument,
 } from "@alchemy.run/aws/IAM/Policy";
-import { fitRoleBindingPolicy } from "@alchemy.run/aws/internal/RoleBindingPolicy";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as accessanalyzer from "@distilled.cloud/aws/accessanalyzer";
 import * as iam from "@distilled.cloud/aws/iam";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -925,7 +927,7 @@ describe("fitPolicyStatements", tags, () => {
     ];
     const sizes = new Map<string, number>();
     let budget = 10_240;
-    for (const level of ["as-written", "merged", "unlabeled", "pruned", "scalar"]) {
+    for (const level of ["as-written", "merged", "unlabeled", "scalar", "pruned"]) {
       const fitted = fitPolicyStatements(statements, budget);
       expect(fitted).toMatchObject({ fits: true, level });
       expect(fitted.sizeBytes).toBe(new TextEncoder().encode(fitted.document!).byteLength);
@@ -936,14 +938,19 @@ describe("fitPolicyStatements", tags, () => {
     // Past the last level nothing fits: the smallest document comes back.
     expect(fitPolicyStatements(statements, budget)).toMatchObject({
       fits: false,
-      level: "scalar",
-      sizeBytes: sizes.get("scalar"),
+      level: "pruned",
+      sizeBytes: sizes.get("pruned"),
     });
+    // Stopping before pruning keeps every grant as written.
+    const unpruned = fitPolicyStatements(statements, 0, "scalar");
+    expect(unpruned).toMatchObject({ fits: false, level: "scalar" });
+    expect(writtenGrants(statementsOf(unpruned.document))).toEqual(writtenGrants(statements));
   });
 
-  it("writes one-item lists as strings only at the last level", () => {
+  it("writes one-item lists as strings from the scalar level on", () => {
     const statements = [grant(["read"], ["a"]), grant(["write"], ["b"])];
-    const scalar = fitPolicyStatements(statements, 0);
+    expect(fitPolicyStatements(statements, 0).level).toBe("pruned");
+    const scalar = fitPolicyStatements(statements, 0, "scalar");
     expect(scalar.level).toBe("scalar");
     expect(JSON.parse(scalar.document!).Statement).toEqual([
       { Effect: "Allow", Action: "read", Resource: "a" },
@@ -958,26 +965,93 @@ describe("fitPolicyStatements", tags, () => {
     const fitted = fitPolicyStatements([grant(["read"], ["arn:aws:s3:::büçket"])], 10_240);
     expect(fitted.sizeBytes).toBe(fitted.document!.length + 2);
   });
+});
 
-  it.effect("fits a role's bindings beside its other inline policies, or names the size", () =>
-    Effect.gen(function* () {
-      const statements = queues(200);
-      const alone = yield* fitRoleBindingPolicy({ roleName: "role", statements });
-      expect(alone.level).not.toBe("as-written");
-      // The same statements can't fit once another policy takes most of the quota.
-      const other = "x".repeat(9_000);
-      const failure = yield* fitRoleBindingPolicy({
-        roleName: "role",
-        statements,
-        otherPolicies: [other],
-      }).pipe(Effect.flip);
-      expect(failure).toMatchObject({ _tag: "RolePolicyTooLarge", roleName: "role" });
-      expect(failure.limitBytes).toBe(10_240);
-      // The smallest the bindings could be made, plus the other policy.
-      expect(failure.sizeBytes).toBe(fitPolicyStatements(statements, 0).sizeBytes + other.length);
-      expect(failure.message).toContain(String(failure.sizeBytes));
-    }),
-  );
+describe("prunedPolicyEvidence", tags, () => {
+  const queue = (i: number) => `arn:aws:sqs:us-east-1:111122223333:orders-${i}`;
+  const wildcard = grant(["sqs:SendMessage"], ["arn:aws:sqs:us-east-1:111122223333:orders-*"]);
+
+  it("has nothing to check when pruning removed nothing", () => {
+    const statements = [grant(["read"], ["a"]), grant(["read"], ["b"], { Sid: "B" })];
+    expect(prunedPolicyEvidence(statements)).toEqual({
+      existing: JSON.stringify({
+        Version: "2012-10-17",
+        Statement: [{ Effect: "Allow", Action: "read", Resource: ["a", "b"] }],
+      }),
+      removed: [],
+    });
+  });
+
+  it("pairs the pruned policy with exactly the grants pruning removed", () => {
+    const evidence = prunedPolicyEvidence([
+      wildcard,
+      grant(["sqs:SendMessage"], [queue(1), queue(2)]),
+      grant(["sqs:ReceiveMessage"], [queue(1)]),
+    ])!;
+    expect(statementsOf(evidence.existing)).toEqual([
+      { Effect: "Allow", Action: "sqs:ReceiveMessage", Resource: queue(1) },
+      { Effect: "Allow", Action: "sqs:SendMessage", Resource: wildcard.Resource![0] },
+    ]);
+    expect(evidence.removed.map(statementsOf)).toEqual([
+      [grant(["sqs:SendMessage"], [queue(1), queue(2)])],
+    ]);
+  });
+
+  it("keeps a removed grant under the condition it was written with", () => {
+    const Condition = { Bool: { "aws:SecureTransport": "true" } };
+    const evidence = prunedPolicyEvidence([
+      grant(["s3:GetObject"], ["*"], { Condition }),
+      grant(["s3:GetObject"], ["arn:aws:s3:::bucket/key"], { Condition }),
+      grant(["s3:GetObject"], ["arn:aws:s3:::other/key"]),
+    ])!;
+    expect(evidence.removed.map(statementsOf)).toEqual([
+      [grant(["s3:GetObject"], ["arn:aws:s3:::bucket/key"], { Condition })],
+    ]);
+  });
+
+  it("leaves Deny statements out: they are never pruned", () => {
+    const evidence = prunedPolicyEvidence([
+      wildcard,
+      grant(["sqs:SendMessage"], [queue(1)]),
+      grant(["sqs:*"], ["*"], { Effect: "Deny" }),
+      grant(["sqs:SendMessage"], [queue(2)], { Effect: "Deny" }),
+    ])!;
+    for (const document of [evidence.existing, ...evidence.removed]) {
+      expect(document).not.toContain("Deny");
+    }
+    expect(evidence.removed.map(statementsOf)).toEqual([[grant(["sqs:SendMessage"], [queue(1)])]]);
+  });
+
+  it("splits the removed grants into documents Access Analyzer accepts, losing none", () => {
+    const queues = Array.from({ length: 900 }, (_, i) => queue(i));
+    const evidence = prunedPolicyEvidence([
+      wildcard,
+      ...queues.map((each) => grant(["sqs:SendMessage"], [each])),
+    ])!;
+    expect(evidence.removed.length).toBeGreaterThan(4);
+    for (const document of evidence.removed) expect(document.length).toBeLessThanOrEqual(10_000);
+    expect(
+      evidence.removed.flatMap((document) =>
+        statementsOf(document).flatMap((statement) => list(statement.Resource)),
+      ),
+    ).toEqual([...queues].sort());
+  });
+
+  it("gives up when a document can't be made short enough", () => {
+    // The pruned policy itself is too long.
+    expect(
+      prunedPolicyEvidence(
+        Array.from({ length: 200 }, (_, i) => grant([`sqs:Action${i}`], [queue(i)])),
+      ),
+    ).toBeUndefined();
+    // One removed grant is too long to send.
+    expect(
+      prunedPolicyEvidence([
+        grant(["s3:GetObject"], ["*"]),
+        grant(["s3:GetObject"], [`arn:aws:s3:::${"x".repeat(10_000)}`]),
+      ]),
+    ).toBeUndefined();
+  });
 });
 
 /**
@@ -1219,6 +1293,58 @@ describe("compaction against the IAM policy simulator", () => {
         expect(tally.implicitDeny).toBeGreaterThan(500);
         expect(tally.smaller).toBeGreaterThan(30);
         expect(tally.pruned).toBeGreaterThan(20);
+      }),
+    { tags: ["provider:aws", "provider:aws:iam", "live"], timeout: 300_000 },
+  );
+
+  // The check a deploy makes before it writes a pruned policy, over the same
+  // policies: AWS's automated reasoning, which decides for every possible
+  // request, agrees that pruning removed only what the policy still allows.
+  test.provider(
+    "IAM Access Analyzer confirms that pruning removes only grants the policy still allows",
+    () =>
+      Effect.gen(function* () {
+        const check = (existing: string, added: string) =>
+          accessanalyzer
+            .checkNoNewAccess({
+              existingPolicyDocument: Redacted.make(existing),
+              newPolicyDocument: Redacted.make(added),
+              policyType: "IDENTITY_POLICY",
+            })
+            .pipe(
+              Effect.map((response) => response.result),
+              // A handful of calls a second is all it takes.
+              Effect.delay("120 millis"),
+            );
+        let checked = 0;
+        for (const statements of policies()) {
+          const evidence = prunedPolicyEvidence(statements)!;
+          for (const removed of evidence.removed) {
+            expect(
+              yield* check(evidence.existing, removed),
+              `${evidence.existing} ⊇ ${removed}`,
+            ).toBe("PASS");
+            checked++;
+          }
+        }
+        expect(checked).toBeGreaterThan(60);
+
+        // The judge does say no: a grant the policy doesn't allow, and one a
+        // wildcard covers for too short a name.
+        const document = (statement: PolicyStatement) =>
+          JSON.stringify({ Version: "2012-10-17", Statement: [statement] });
+        expect(
+          yield* check(
+            document(grant(["s3:GetObject"], ["arn:aws:s3:::bucket-a/*"])),
+            document(grant(["s3:GetObject"], ["arn:aws:s3:::bucket-b/x"])),
+          ),
+        ).toBe("FAIL");
+        expect(
+          yield* check(
+            document(grant(["s3:GetObject"], ["arn:aws:s3:::bucket-?/x"])),
+            document(grant(["s3:GetObject"], ["arn:aws:s3:::bucket-*/x"])),
+          ),
+        ).toBe("FAIL");
       }),
     { tags: ["provider:aws", "provider:aws:iam", "live"], timeout: 300_000 },
   );

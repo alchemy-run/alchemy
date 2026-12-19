@@ -1110,7 +1110,9 @@ test.provider(
 
       // 150 queues are too many even merged. One binding grants the same
       // action on their common prefix, so the single queues add nothing: only
-      // the wildcard, which a binding asked for, is left.
+      // the wildcard, which a binding asked for, is left. Before writing
+      // that, the deploy has IAM Access Analyzer confirm the wildcard allows
+      // everything the removed grants did.
       yield* stack.deploy(
         functionGranting("QuotaFn", [
           ...Array.from({ length: 150 }, (_, i) => ({
@@ -1126,7 +1128,9 @@ test.provider(
       );
       const pruned = yield* readBindingPolicy(fn.roleName);
       expect(
-        pruned.statements.map((statement) => [statement.Action, statement.Resource]).sort(),
+        pruned.statements
+          .map((statement) => [[statement.Action].flat(), [statement.Resource].flat().sort()])
+          .sort(),
       ).toEqual(
         [
           [["sqs:ReceiveMessage"], [queue(1)]],
@@ -1149,7 +1153,15 @@ test.provider(
           ),
         )
         .pipe(Effect.flip);
-      expect(error).toMatchObject({ _tag: "RolePolicyTooLarge", roleName: fn.roleName });
+      expect(error).toMatchObject({
+        _tag: "RolePolicyTooLarge",
+        roleName: fn.roleName,
+        limitBytes: 10_240,
+      });
+      const tooLarge = error as AWS.IAM.RolePolicyTooLarge;
+      expect(tooLarge.sizeBytes).toBeGreaterThan(10_240);
+      expect(tooLarge.unverified).toBeUndefined();
+      expect(tooLarge.message).toContain(`${tooLarge.sizeBytes} bytes`);
       expect((yield* readBindingPolicy(fn.roleName)).document).toBe(pruned.document);
 
       yield* stack.destroy();

@@ -1121,10 +1121,13 @@ export const normalizeFunctionUrl = (
  * Every binding's IAM statements land in one inline policy on the execution
  * role, which IAM caps at 10,240 bytes. Statements that fit are written as
  * the bindings gave them. Past that they are compacted only as far as it
- * takes (duplicates dropped, grants of the same actions merged, grants a
- * wildcard already covers removed), never granting anything a binding didn't
- * ask for. If nothing fits, the deploy fails with `RolePolicyTooLarge` before
- * the role changes.
+ * takes, never granting anything a binding didn't ask for: first duplicates
+ * are dropped and grants of the same actions merged, which lists the same
+ * grants in fewer statements. As a last resort, grants a wildcard in the
+ * policy already covers are removed; that is done only once IAM Access
+ * Analyzer confirms nothing is lost, which needs the
+ * `access-analyzer:CheckNoNewAccess` permission. If nothing fits, the deploy
+ * fails with `RolePolicyTooLarge` before the role changes.
  *
  * Zip-packaged functions can be defined in two ways:
  *
@@ -1920,8 +1923,8 @@ export const FunctionProvider = () =>
           // The log-group guard is on the same role, and shares its quota.
           otherPolicies: [functionLogGroupGuard(region, accountId, functionName)],
         };
-        yield* fitRoleBindingPolicy(policy);
-        return { activeBindings, env, policy };
+        const fitted = yield* fitRoleBindingPolicy(policy);
+        return { activeBindings, env, policy: { ...policy, fitted } };
       });
 
       const attachBindings = Effect.fn(function* ({

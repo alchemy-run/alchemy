@@ -9,19 +9,25 @@ import type { PolicyStatement } from "./Policy.ts";
  * - `merged`: duplicates removed, and statements that differ only in their
  *   resources (or only in their actions) merged into one.
  * - `unlabeled`: `Sid`s dropped too, which lets grants be regrouped freely.
+ * - `scalar`: one-item lists written as a string.
  * - `pruned`: `Allow` grants that a wildcard in the same policy already
  *   covers removed.
- * - `scalar`: one-item lists written as a string.
+ *
+ * Up to `scalar` the policy lists the same grants, only grouped and written
+ * differently. `pruned` is the one level that removes any.
  */
-export type PolicyCompactionLevel = "as-written" | "merged" | "unlabeled" | "pruned" | "scalar";
+export type PolicyCompactionLevel = "as-written" | "merged" | "unlabeled" | "scalar" | "pruned";
 
 const levels: readonly PolicyCompactionLevel[] = [
   "as-written",
   "merged",
   "unlabeled",
-  "pruned",
   "scalar",
+  "pruned",
 ];
+
+/** From `scalar` on, one-item lists are written as strings. */
+const scalars = (level: PolicyCompactionLevel) => level === "scalar" || level === "pruned";
 
 export interface FittedPolicy {
   /** Whether the document fits the budget. */
@@ -453,7 +459,7 @@ const compactTo = (
 ): PolicyStatement[] => {
   const { cells, opaque } = parse(statements);
   const sids = level === "merged";
-  const pruning = level === "pruned" || level === "scalar";
+  const pruning = level === "pruned";
   const start = pruning ? prune(mergeUntilStable(cells, "actions")) : cells;
   // Different merge orders reach different results; try each and keep the smallest.
   const attempts: Cell[][] = [
@@ -474,7 +480,7 @@ const compactTo = (
       ...opaque.map((statement) => (sids ? statement : { ...statement, Sid: undefined })),
     ]);
     if (!policyGrantsPreserved(statements, candidate, { wildcards: pruning })) continue;
-    const size = byteLength(render(candidate, level === "scalar") ?? "");
+    const size = byteLength(render(candidate, scalars(level)) ?? "");
     if (best === undefined || size < best.size) best = { statements: candidate, size };
   }
   // Unreachable unless a merge is defective: fall back to what was written.
@@ -497,18 +503,93 @@ export const compactPolicyStatements = (
   level: "merged" | "unlabeled" | "pruned" = "merged",
 ): PolicyStatement[] => compactTo(statements, level);
 
+/**
+ * What it takes to confirm a pruned policy lost nothing: `existing` is the
+ * `Allow` part of the pruned policy, and each of `removed` holds grants that
+ * pruning took out of it. Pruning is right exactly when `existing` already
+ * allows everything every `removed` document does, which is the question
+ * IAM Access Analyzer's `CheckNoNewAccess` answers.
+ *
+ * `Deny` statements are left out of both: pruning never touches one, and the
+ * pruned policy holds the same ones as the original, grant for grant. Every
+ * document stays within `maxLength`, the most Access Analyzer accepts.
+ *
+ * `undefined` when the pruned policy is itself over `maxLength`, so it can't
+ * be checked. `removed` is empty when pruning removed nothing.
+ */
+export const prunedPolicyEvidence = (
+  statements: readonly PolicyStatement[],
+  maxLength = 10_000,
+): { existing: string; removed: string[] } | undefined => {
+  const allowed = (statement: PolicyStatement) => statement.Effect === "Allow";
+  const pruned = compactTo(statements, "pruned").filter(allowed);
+  const kept = new Set<string>();
+  for (const cell of parse(pruned).cells) {
+    for (const action of cell.actions) {
+      for (const resource of cell.resources) kept.add(grantKey(cell.context, action, resource));
+    }
+  }
+  const lost: PolicyStatement[] = [];
+  for (const cell of parse(statements).cells) {
+    if (!prunable(cell)) continue;
+    for (const action of cell.actions) {
+      const resources = cell.resources.filter(
+        (resource) => !kept.has(grantKey(cell.context, action, resource)),
+      );
+      if (resources.length > 0) {
+        lost.push(statementOf({ ...cell, actions: [action], resources }, false));
+      }
+    }
+  }
+  const existing = render(pruned, true) ?? "";
+  if (existing.length > maxLength) return undefined;
+
+  // Regrouped to need fewer documents, then split wherever one is too long.
+  const removed: string[] = [];
+  let batch: PolicyStatement[] = [];
+  const flush = () => {
+    if (batch.length > 0) removed.push(render(batch)!);
+    batch = [];
+  };
+  const add = (statement: PolicyStatement): boolean => {
+    if (render([...batch, statement])!.length <= maxLength) {
+      batch.push(statement);
+      return true;
+    }
+    if (batch.length > 0) {
+      flush();
+      return add(statement);
+    }
+    // One statement too long by itself: halve its resources, which grants
+    // the same between the two halves.
+    const resources = list(statement.Resource);
+    if (resources.length < 2) return false;
+    const middle = Math.ceil(resources.length / 2);
+    return (
+      add({ ...statement, Resource: resources.slice(0, middle) }) &&
+      add({ ...statement, Resource: resources.slice(middle) })
+    );
+  };
+  for (const statement of compactTo(lost, "unlabeled")) {
+    if (!add(statement)) return undefined;
+  }
+  flush();
+  return { existing, removed };
+};
+
 const fitFrom = (
   statements: readonly PolicyStatement[],
   budgetBytes: number,
   from: number,
   smallerThan: number,
+  through: PolicyCompactionLevel = "pruned",
 ): FittedPolicy | undefined => {
   let last: FittedPolicy | undefined;
-  for (const level of levels.slice(from)) {
+  for (const level of levels.slice(from, levels.indexOf(through) + 1)) {
     const document =
       level === "as-written"
         ? render(asWritten(statements))
-        : render(compactTo(statements, level), level === "scalar");
+        : render(compactTo(statements, level), scalars(level));
     const sizeBytes = byteLength(document ?? "");
     if (sizeBytes >= smallerThan) continue;
     last = { fits: sizeBytes <= budgetBytes, level, document, sizeBytes };
@@ -523,13 +604,15 @@ const fitFrom = (
  * as written. No level grants anything the statements as written don't.
  *
  * When nothing fits, `fits` is `false` and the result is the smallest
- * document found.
+ * document found. `through` stops at a level: `"scalar"` is the last one
+ * that keeps every grant as written.
  */
 export const fitPolicyStatements = (
   statements: readonly PolicyStatement[],
   budgetBytes: number,
+  through: PolicyCompactionLevel = "pruned",
 ): FittedPolicy =>
-  fitFrom(statements, budgetBytes, 0, Number.POSITIVE_INFINITY) ?? {
+  fitFrom(statements, budgetBytes, 0, Number.POSITIVE_INFINITY, through) ?? {
     fits: true,
     level: "as-written",
     document: undefined,
