@@ -164,6 +164,13 @@ export const replicaMachineName = (base: string, index: number, count: number) =
   return sanitizeFlyAppName(`${clipped}${suffix}`);
 };
 
+const regionalReplicaMachineName = (base: string, index: number, count: number, region: string) => {
+  const suffix = count <= 1 && index === 0 ? `-${region}` : `-${region}-${index}`;
+  const room = 30 - suffix.length;
+  const clipped = base.slice(0, Math.max(1, room)).replace(/-+$/g, "");
+  return sanitizeFlyAppName(`${clipped}${suffix}`);
+};
+
 export const replicaIndexOf = (machine: FlyMachine): number => {
   const raw = compactRecord(machine.config?.metadata)[alchemyMetadataKeys.replica];
   const parsed = raw === undefined ? 0 : Number(raw);
@@ -1125,14 +1132,32 @@ const reconcileLeasedReplicas = Effect.fn(function* (
     if (!byIndex.has(index)) byIndex.set(index, machine);
   }
 
-  const scaleDown = [...byIndex].filter(([index]) => index >= input.count);
-  yield* retireMachines(
-    input.appName,
-    scaleDown.map(([, machine]) => machine),
-    false,
-    leases,
+  const slotByIndex = new Map<number, FlyMachine>();
+  const claimed = new Set<FlyMachine>();
+  // Keep replicas already in their target (index, region) slot first, then
+  // reuse remaining replicas in the same region so removing an earlier region
+  // shifts slots in place without detaching volumes.
+  for (const [index, machine] of byIndex) {
+    if (index < input.count && machine.region === regionOfReplica(input.regions, index)) {
+      slotByIndex.set(index, machine);
+      claimed.add(machine);
+    }
+  }
+  for (let index = 0; index < input.count; index++) {
+    if (slotByIndex.has(index)) continue;
+    const region = regionOfReplica(input.regions, index);
+    const match = [...byIndex.values()].find(
+      (machine) => !claimed.has(machine) && machine.region === region,
+    );
+    if (match === undefined) continue;
+    slotByIndex.set(index, match);
+    claimed.add(match);
+  }
+  const occupiedNames = new Set(
+    owned.flatMap((machine) =>
+      machine.name !== undefined && machine.name.length > 0 ? [machine.name] : [],
+    ),
   );
-  for (const [index] of scaleDown) byIndex.delete(index);
 
   // Volumes are regional: one group per disk and region, sized to the
   // replicas that run there.
@@ -1170,7 +1195,7 @@ const reconcileLeasedReplicas = Effect.fn(function* (
   const usedVolumeIds = new Set<string>();
   const live: FlyMachine[] = [];
   for (let index = 0; index < input.count; index++) {
-    const name = replicaMachineName(input.baseName, index, input.count);
+    const baseReplicaName = replicaMachineName(input.baseName, index, input.count);
     const region = regionOfReplica(input.regions, index);
     const metadata = {
       ...alchemy,
@@ -1179,30 +1204,36 @@ const reconcileLeasedReplicas = Effect.fn(function* (
         ? {}
         : { [alchemyMetadataKeys.secretsVersion]: String(input.minSecretsVersion) }),
     };
+    let current = slotByIndex.get(index);
     const prefer = input.preferVolumeIds?.[index] ?? [];
     const mounts: FlyMachineMount[] = [];
     for (const [diskIndex, group] of groups.entries()) {
+      const preferredVolumeId =
+        current?.config?.mounts?.find((mount) => mount.path === group.disk.path)?.volume ??
+        prefer[diskIndex];
       const volume = pickVolume(
         group.byRegion.get(region)?.volumes ?? [],
         usedVolumeIds,
-        prefer[diskIndex],
+        preferredVolumeId,
       );
       const volumeId = volume?.id;
       if (volumeId === undefined) {
-        return yield* new ReplicaNotCreated({ resourceName: name, appName: input.appName });
+        return yield* new ReplicaNotCreated({
+          resourceName: baseReplicaName,
+          appName: input.appName,
+        });
       }
       usedVolumeIds.add(volumeId);
       mounts.push({ volume: volumeId, path: group.disk.path });
     }
     const config = buildConfig({ index, mounts, metadata });
-    let current = byIndex.get(index);
-    // Fly cannot move a Machine between regions. Machine names are unique
-    // per App, so retire the old replica before creating it in its region.
-    if (current !== undefined && current.region !== region) {
-      yield* retireMachines(input.appName, [current], false, leases);
-      byIndex.delete(index);
-      current = undefined;
-    }
+    // Fly cannot move a Machine between regions. Outgoing replicas stay running
+    // until their replacements in the new region are healthy, using a
+    // region-qualified name when the base name is still held by an existing Machine.
+    const name =
+      current === undefined && occupiedNames.has(baseReplicaName)
+        ? regionalReplicaMachineName(input.baseName, index, input.count, region)
+        : baseReplicaName;
     if (current === undefined) {
       const created = yield* machines
         .createMachine({
@@ -1320,12 +1351,20 @@ const reconcileLeasedReplicas = Effect.fn(function* (
     leases,
   );
 
+  const extraVolumeIds = new Set<string>();
   for (const group of groups) {
     for (const extra of [...group.byRegion.values()].flatMap((placed) => placed.extras)) {
-      const volumeId = extra.id;
-      if (volumeId === undefined || usedVolumeIds.has(volumeId)) continue;
-      yield* deleteVolume(input.appName, volumeId);
+      if (extra.id !== undefined && extra.id.length > 0) extraVolumeIds.add(extra.id);
     }
+  }
+  for (const machine of owned) {
+    for (const mount of machine.config?.mounts ?? []) {
+      if (mount.volume !== undefined && mount.volume.length > 0) extraVolumeIds.add(mount.volume);
+    }
+  }
+  for (const volumeId of extraVolumeIds) {
+    if (usedVolumeIds.has(volumeId)) continue;
+    yield* deleteVolume(input.appName, volumeId);
   }
 
   const volumesById = new Map<string, FlyVolume>();

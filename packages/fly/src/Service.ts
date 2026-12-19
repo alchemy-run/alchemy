@@ -164,8 +164,11 @@ export interface ServiceProps extends PlatformProps {
    * Region or regions to run in (`"iad"`, `["iad", "lhr"]`). The
    * Service runs `count` Machines in each region behind one hostname;
    * Fly's proxy sends each request to the nearest healthy Machine.
-   * Adding or removing a region updates the Service in place: Machines
-   * in a removed region are deleted, new regions get new Machines.
+   * Adding or removing a region updates the Service in place: new
+   * regions launch replacement Machines (and {@link MountVolume}
+   * Volumes) before removed regions are retired, and Volumes in a
+   * removed region are deleted. Take a {@link VolumeSnapshot} first if
+   * you need to keep that data.
    *
    * @default "iad"
    */
@@ -328,7 +331,7 @@ export type Service = Resource<
     machineIds: string[];
     /** Logical base for generation-qualified Machine names. */
     baseName?: string;
-    /** Machine name of replica 0 (unique per App). Changes during blue/green deployment. */
+    /** Machine name of replica 0 (unique per App). Changes during blue/green deployment and rolling region moves. */
     name: string;
     /** Region of the first Machine. */
     region: string;
@@ -494,9 +497,16 @@ export type ServiceRuntimeContext = FlyHostRuntimeContext;
  * ```
  *
  * Adding or removing a region updates the Service in place and keeps
- * its App and hostname. Machines already in a kept region stay; a
- * removed region's Machines are deleted. Each Machine's Volume from
- * `MountVolume` is created in that Machine's region.
+ * its App and hostname. Machines already in a kept region stay attached
+ * to their Volumes; replacement Machines and Volumes in new regions
+ * start before removed regions are retired.
+ *
+ * :::caution[Removed regions delete their Volumes]
+ * Each Machine's Volume from {@link MountVolume} lives in that
+ * Machine's region and is deleted when the region is removed. Take a
+ * {@link VolumeSnapshot} first if you need to move stored data to
+ * another region.
+ * :::
  *
  * ### Set the port
  * `port` is the port the process listens on inside the Machine.

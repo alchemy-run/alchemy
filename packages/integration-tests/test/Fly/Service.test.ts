@@ -17,6 +17,7 @@ import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as pathe from "pathe";
 import { testName } from "../names.ts";
 import { doWork, OtelCollector, waitForWorkSpan, withCollectorUrl } from "../Utils/Telemetry.ts";
 import Api from "./fixtures/api.ts";
@@ -40,6 +41,7 @@ import UnhealthyApi, { UnhealthySite } from "./fixtures/unhealthy-api.ts";
 import { flyApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
 import { expectGeneratedAppName, longAppName } from "./names.ts";
+import { waitUntilVolumeGone } from "./volume.ts";
 
 const { test } = Test.make({
   limit: flyApi,
@@ -1148,6 +1150,150 @@ describe.concurrent("Service", () => {
         expect(yield* appGone(api.appName)).toBe(true);
       }).pipe(logLevel),
     { tags: ownedTags, timeout: 400_000 },
+  );
+
+  test.provider(
+    "moving a Service with MountVolume between regions launches the replacement before retiring the old Machine and deletes the old volume",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const activeVolumes = (appName: string) =>
+          machines
+            .listVolumes({ app_name: appName })
+            .pipe(
+              Effect.map((volumes) =>
+                volumes.filter(
+                  (volume) =>
+                    volume.state !== "destroyed" &&
+                    volume.state !== "pending_destroy" &&
+                    volume.state !== "scheduled_for_destruction",
+                ),
+              ),
+            );
+
+        const eventTimestamp = (
+          appName: string,
+          machineId: string,
+          pick: "first" | "last",
+          predicate: (event: machines.MachineEvent) => boolean,
+        ) =>
+          machines.listMachineEvents({ app_name: appName, machine_id: machineId }).pipe(
+            Effect.map((events) => {
+              const stamps = events
+                .filter(predicate)
+                .map((event) => event.timestamp)
+                .filter((stamp): stamp is number => typeof stamp === "number");
+              if (stamps.length === 0) return undefined;
+              return pick === "first" ? Math.min(...stamps) : Math.max(...stamps);
+            }),
+          );
+
+        const deploy = (region: Fly.Region | Array<Fly.Region>, body: string) =>
+          stack.deploy(
+            Fly.Service(
+              "MoveVolumeSvc",
+              {
+                main: pathe.resolve(import.meta.dirname, "fixtures/echo-server.ts"),
+                isExternal: true,
+                port: 3000,
+                region,
+                env: { ECHO_BODY: body },
+                guest: { cpuKind: "shared", cpus: 1, memoryMb: 256 },
+              },
+              Effect.gen(function* () {
+                yield* Fly.MountVolume({ path: "/data", sizeGb: 1 });
+                return {};
+              }).pipe(Effect.provide(Fly.MountVolumeLive)),
+            ),
+          );
+
+        const first = yield* deploy("fra", "fra-v1");
+        expect(first.regions).toEqual(["fra"]);
+        const firstVolumeId = first.mounts[0]!.volumeId;
+        const firstBody = yield* getText(first.url!);
+        expect(firstBody).toEqual("fra-v1");
+
+        // Single-replica move: new Machine & volume in iad launch before old fra Machine retires.
+        const moved = yield* deploy("iad", "iad-v2");
+        expect(moved.appName).toEqual(first.appName);
+        expect(moved.regions).toEqual(["iad"]);
+        expect(moved.machineId).not.toEqual(first.machineId);
+        const secondVolumeId = moved.mounts[0]!.volumeId;
+        expect(secondVolumeId).not.toEqual(firstVolumeId);
+        const movedBody = yield* getText(moved.url!);
+        expect(movedBody).toEqual("iad-v2");
+
+        const iadStarted = yield* eventTimestamp(
+          moved.appName,
+          moved.machineId,
+          "first",
+          (event) => event.type === "start" || event.status === "started",
+        );
+        const fraStopped = yield* eventTimestamp(
+          moved.appName,
+          first.machineId,
+          "last",
+          (event) => event.type === "stop" || event.status === "stopping",
+        );
+        expect(iadStarted).toBeDefined();
+        expect(fraStopped).toBeDefined();
+        expect(iadStarted!).toBeLessThanOrEqual(fraStopped!);
+
+        const firstVolGone = yield* waitUntilVolumeGone(moved.appName, firstVolumeId);
+        expect(firstVolGone).toEqual("gone");
+        const volsAfterMove = yield* activeVolumes(moved.appName);
+        expect(volsAfterMove.map((volume) => volume.id)).toEqual([secondVolumeId]);
+        expect(volsAfterMove[0]?.region).toEqual("iad");
+
+        // Multi-region first-slot removal: lhr shifts from slot 1 to slot 0 with
+        // its Machine and Volume intact while fra launches before iad retires.
+        const twoRegions = yield* deploy(["iad", "lhr"], "two-v3");
+        expect(twoRegions.regions).toEqual(["iad", "lhr"]);
+        const iadReplica = twoRegions.replicas.find((replica) => replica.region === "iad")!;
+        const lhrReplica = twoRegions.replicas.find((replica) => replica.region === "lhr")!;
+        expect(iadReplica.machineId).toEqual(moved.machineId);
+        expect(iadReplica.mounts[0]!.volumeId).toEqual(secondVolumeId);
+        const lhrVolumeId = lhrReplica.mounts[0]!.volumeId;
+
+        const shifted = yield* deploy(["lhr", "fra"], "shift-v4");
+        expect(shifted.regions).toEqual(["lhr", "fra"]);
+        const keptLhr = shifted.replicas.find((replica) => replica.region === "lhr")!;
+        const newFra = shifted.replicas.find((replica) => replica.region === "fra")!;
+        expect(keptLhr.machineId).toEqual(lhrReplica.machineId);
+        expect(keptLhr.mounts[0]!.volumeId).toEqual(lhrVolumeId);
+
+        const fraStarted = yield* eventTimestamp(
+          shifted.appName,
+          newFra.machineId,
+          "first",
+          (event) => event.type === "start" || event.status === "started",
+        );
+        const iadStopped = yield* eventTimestamp(
+          shifted.appName,
+          iadReplica.machineId,
+          "last",
+          (event) => event.type === "stop" || event.status === "stopping",
+        );
+        expect(fraStarted).toBeDefined();
+        expect(iadStopped).toBeDefined();
+        expect(fraStarted!).toBeLessThanOrEqual(iadStopped!);
+
+        const iadVolGone = yield* waitUntilVolumeGone(shifted.appName, secondVolumeId);
+        expect(iadVolGone).toEqual("gone");
+        const volsAfterShift = yield* activeVolumes(shifted.appName);
+        expect(volsAfterShift.map((volume) => volume.region).sort()).toEqual(["fra", "lhr"]);
+        expect(volsAfterShift.map((volume) => volume.id).sort()).toEqual(
+          [lhrVolumeId, newFra.mounts[0]!.volumeId].sort(),
+        );
+        const shiftedBody = yield* getText(shifted.url!);
+        expect(shiftedBody).toEqual("shift-v4");
+
+        yield* stack.destroy();
+        const destroyed = yield* appGone(first.appName);
+        expect(destroyed).toBe(true);
+      }).pipe(logLevel),
+    { tags: [...ownedTags, "provider:fly:volume"], timeout: 600_000 },
   );
 
   test.provider(
