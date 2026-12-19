@@ -1,38 +1,26 @@
 import type { WorkerLoader as _WorkerLoader } from "@cloudflare/workers-types";
 import { ALCHEMY_PHASE } from "alchemy/Phase";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { asEffect } from "alchemy/Util";
 import { taggedFunction } from "alchemy/Util/effect";
+import {
+  makeWorkerLoaderClient,
+  type WorkerLoaderWorkerCode,
+  type WorkerStub,
+} from "alchemy/Workers/Workerd/WorkerLoader";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { fromCloudflareFetcher, type Fetcher } from "../Fetcher.ts";
 import { makeRpcStub } from "./Rpc.ts";
 import { Worker, WorkerEnvironment } from "./Worker.ts";
 
 type WorkerLoaderTypeId = "Cloudflare.DynamicWorker";
 const WorkerLoaderTypeId: WorkerLoaderTypeId = "Cloudflare.DynamicWorker";
 
-export interface WorkerLoaderWorkerCode {
-  compatibilityDate: string;
-  compatibilityFlags?: string[];
-  allowExperimental?: boolean;
-  limits?: workerdResourceLimits;
-  mainModule: string;
-  modules: Record<string, WorkerLoaderModule | string>;
-  env?: any;
-  globalOutbound?: Fetcher | null;
-  tails?: Fetcher[];
-  streamingTails?: Fetcher[];
-}
-
-export type DynamicWorkerEntrypoint<Shape = unknown> = Fetcher & {
-  [K in keyof Shape]: Shape[K];
-};
-
-export interface WorkerStub extends Fetcher {
-  getEntrypoint<Shape = unknown>(name?: string): DynamicWorkerEntrypoint<Shape>;
-}
+export type {
+  DynamicWorkerEntrypoint,
+  WorkerLoaderWorkerCode,
+  WorkerStub,
+} from "alchemy/Workers/Workerd/WorkerLoader";
 
 export type WorkerLoader = {
   Type: WorkerLoaderTypeId;
@@ -280,28 +268,7 @@ export const WorkerLoader: WorkerLoaderClass = Object.assign(
         return {
           Type: WorkerLoaderTypeId,
           name,
-          load: (options) =>
-            Effect.sync(() => wrapWorkerStub(loader.load(unwrapWorkerLoader(options)))),
-          get: <Err = never, Req = never>(
-            name: string | null,
-            getCode: () => WorkerLoaderWorkerCode | Effect.Effect<WorkerLoaderWorkerCode, Err, Req>,
-          ) =>
-            Effect.flatMap(Effect.context<Req>(), (context) =>
-              Effect.sync(() =>
-                // Native get() returns a WorkerStub, not a Fetcher. The
-                // stub's fetcher is getEntrypoint(); wrapping the stub
-                // itself as a Fetcher makes worker.fetch throw
-                // "fetcher.fetch is not a function" (#1382).
-                wrapWorkerStub(
-                  loader.get(name, () =>
-                    asEffect(getCode()).pipe(
-                      Effect.map(unwrapWorkerLoader),
-                      Effect.runPromiseWith(context),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+          ...makeWorkerLoaderClient(loader, makeRpcStub),
         } satisfies WorkerLoader;
       }),
       {
@@ -316,30 +283,3 @@ export const WorkerLoader: WorkerLoaderClass = Object.assign(
       Layer.succeed(Context.Service()("Cloudflare.WorkerLoader"), loader),
   },
 ) as any;
-
-/**
- * Convert the Effect-level worker code into the shape the native
- * `env.LOADER.get()` API expects, unwrapping wrapped `Fetcher`s to their raw
- * Cloudflare fetchers. `globalOutbound: null` (disable network access for the
- * dynamic worker) must survive as `null` — `?.raw` alone would coerce it to
- * `undefined`, which the runtime treats as "default outbound", silently
- * re-enabling network access for workers meant to be sandboxed (#746).
- */
-const unwrapWorkerLoader = (loader: WorkerLoaderWorkerCode) => ({
-  ...loader,
-  globalOutbound: loader.globalOutbound === null ? null : loader.globalOutbound?.raw,
-  tails: loader.tails?.map((t) => t.raw),
-  streamingTails: loader.streamingTails?.map((t) => t.raw),
-});
-
-const wrapDynamicWorkerEntrypoint = <Shape>(raw: any): DynamicWorkerEntrypoint<Shape> =>
-  Object.assign(makeRpcStub<any>(raw), fromCloudflareFetcher(raw));
-
-const wrapWorkerStub = (raw: any): WorkerStub => {
-  const defaultEntrypoint = fromCloudflareFetcher(raw.getEntrypoint());
-  return {
-    ...defaultEntrypoint,
-    getEntrypoint: <Shape>(name?: string) =>
-      wrapDynamicWorkerEntrypoint<Shape>(name ? raw.getEntrypoint(name) : raw.getEntrypoint()),
-  };
-};

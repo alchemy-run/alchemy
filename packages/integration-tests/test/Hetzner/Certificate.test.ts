@@ -6,9 +6,11 @@ import * as actions from "@distilled.cloud/hetzner/actions";
 import * as certificates from "@distilled.cloud/hetzner/certificates";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "./lookup.ts";
 
 const { test } = Test.make({ providers: Hetzner.providers() });
 
@@ -151,11 +153,12 @@ test.provider(
         Effect.gen(function* () {
           return yield* Hetzner.Certificate("UploadedCert", {
             certificate: CERT_1,
-            privateKey: KEY_1,
+            privateKey: Redacted.make(KEY_1),
             labels: { env: "test" },
           });
         }),
       );
+      yield* expectFound(Hetzner.Certificate.lookup({ name: created.name }), created);
 
       expect(created.id).toEqual(expect.any(Number));
       expect(created.name).toEqual(expect.any(String));
@@ -177,7 +180,7 @@ test.provider(
           return yield* Hetzner.Certificate("UploadedCert", {
             name: `${created.name.slice(0, 55)}-renamed`,
             certificate: CERT_1,
-            privateKey: KEY_1,
+            privateKey: Redacted.make(KEY_1),
             labels: { env: "prod", role: "edge" },
           });
         }),
@@ -214,7 +217,7 @@ test.provider(
         Effect.gen(function* () {
           return yield* Hetzner.Certificate("ReplaceCert", {
             certificate: CERT_1,
-            privateKey: KEY_1,
+            privateKey: Redacted.make(KEY_1),
           });
         }),
       );
@@ -227,7 +230,7 @@ test.provider(
           return yield* Hetzner.Certificate("ReplaceCert", {
             name: created.name,
             certificate: CERT_2,
-            privateKey: KEY_2,
+            privateKey: Redacted.make(KEY_2),
           });
         }),
       );
@@ -262,7 +265,10 @@ test.provider(
 
       const deployed = yield* stack.deploy(
         Effect.gen(function* () {
-          return yield* Hetzner.Certificate("ListCert", { certificate: CERT_1, privateKey: KEY_1 });
+          return yield* Hetzner.Certificate("ListCert", {
+            certificate: CERT_1,
+            privateKey: Redacted.make(KEY_1),
+          });
         }),
       );
 

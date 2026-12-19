@@ -70,7 +70,7 @@ export type ProcessesRunsLineageEventProps = {
   lineageEventId?: string;
   /**
    * Region used when `run` / `process` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -410,13 +410,11 @@ export const ProcessesRunsLineageEventProvider = () =>
         const startTime = news.startTime ?? (yield* nowIso());
         const created = yield* datalineage
           .createProjectsLocationsProcessesRunsLineageEvents({
+            name,
+            startTime,
+            endTime: news.endTime,
+            links: linksOf(news.links),
             parent: run,
-            body: {
-              name,
-              startTime,
-              endTime: news.endTime,
-              links: linksOf(news.links),
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;

@@ -8,13 +8,14 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { getObjectText } from "./objects.ts";
 
 const { test } = Test.make({ providers: Archil.providers() });
 
 const users = (diskId: string) =>
   archil.getDisk({ id: diskId }).pipe(
     Effect.map(({ data }) => (data.authorizedUsers ?? []).map((u) => u.identifier)),
-    Effect.catchTag("DiskNotFound", () => Effect.succeed([] as Array<string | undefined>)),
+    Effect.catchTag("NotFound", () => Effect.succeed([] as Array<string | undefined>)),
   );
 
 /**
@@ -66,7 +67,7 @@ test.provider(
 const withKeys = (user: Archil.DiskUserAttributes) =>
   Effect.provide(
     Layer.mergeAll(
-      Objects.objectCredentialsFromKeys({
+      Objects.layerS3Keys({
         region: "aws-us-east-1",
         accessKeyId: user.accessKeyId!,
         secretAccessKey: user.secretAccessKey!,
@@ -116,17 +117,21 @@ test.provider(
       expect(Redacted.value(writer.secretAccessKey!).length).toBeGreaterThan(0);
       expect(reader.readOnly).toBe(true);
 
-      const ref = { disk: disk.diskId };
-      yield* Objects.putObject(ref, "keys.txt", "signed").pipe(withKeys(writer));
-      expect(yield* Objects.getObjectText(ref, "keys.txt").pipe(withKeys(reader))).toBe("signed");
-      expect(
-        yield* failureTag(Objects.putObject(ref, "nope.txt", "x").pipe(withKeys(reader))),
-      ).toBe("ObjectAccessDenied");
+      const Bucket = disk.diskId;
+      yield* Objects.putObject({ Bucket, Key: "keys.txt", Body: "signed" }).pipe(withKeys(writer));
+      expect(yield* getObjectText(Bucket, "keys.txt").pipe(withKeys(reader))).toBe("signed");
       expect(
         yield* failureTag(
-          Objects.putObject({ disk: other.diskId }, "nope.txt", "x").pipe(withKeys(writer)),
+          Objects.putObject({ Bucket, Key: "nope.txt", Body: "x" }).pipe(withKeys(reader)),
         ),
-      ).toBe("ObjectAccessDenied");
+      ).toBe("AccessDeniedException");
+      expect(
+        yield* failureTag(
+          Objects.putObject({ Bucket: other.diskId, Key: "nope.txt", Body: "x" }).pipe(
+            withKeys(writer),
+          ),
+        ),
+      ).toBe("AccessDeniedException");
 
       const observed = yield* archil.getDisk({ id: disk.diskId }).pipe(
         Effect.map(({ data }) =>
@@ -149,7 +154,9 @@ test.provider(
       const current = yield* usersWith(disk.diskId, widened.reader.identifier);
       expect(current).toContain(widened.reader.identifier);
       expect(current).not.toContain(reader.identifier);
-      yield* Objects.putObject(ref, "now.txt", "writable").pipe(withKeys(widened.reader));
+      yield* Objects.putObject({ Bucket, Key: "now.txt", Body: "writable" }).pipe(
+        withKeys(widened.reader),
+      );
 
       yield* stack.destroy();
       expect(yield* users(disk.diskId)).toEqual([]);

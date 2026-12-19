@@ -38,7 +38,7 @@ export type SacAttachmentProps = {
    * Region of the attachment (e.g. `us-central1`). Immutable — changing
    * it replaces the attachment. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -335,13 +335,11 @@ export const SacAttachmentProvider = () =>
       if (current === undefined) {
         const created = yield* networksecurity
           .createProjectsLocationsSacAttachments({
+            sacRealm,
+            nccGateway,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             sacAttachmentId,
-            body: {
-              sacRealm,
-              nccGateway,
-              labels: desiredLabels,
-            },
           })
           .pipe(
             Effect.retry({

@@ -63,7 +63,7 @@ export type PipelineProps = {
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * pipeline. `US-CENTRAL1` is accepted and normalized to `us-central1`.
    * Data Pipelines is only available in App Engine regions.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -347,17 +347,15 @@ export const PipelineProvider = () =>
       if (current === undefined) {
         const created = yield* datapipelines
           .createProjectsLocationsPipelines({
+            name,
+            displayName,
+            type,
+            state,
+            scheduleInfo,
+            schedulerServiceAccountEmail,
+            workload,
+            pipelineSources,
             parent,
-            body: {
-              name,
-              displayName,
-              type,
-              state,
-              scheduleInfo,
-              schedulerServiceAccountEmail,
-              workload,
-              pipelineSources,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getPipeline(name)));
         current = created ?? undefined;
@@ -385,14 +383,12 @@ export const PipelineProvider = () =>
 
       if (updateMask.length > 0) {
         current = yield* datapipelines.patchProjectsLocationsPipelines({
+          displayName,
+          scheduleInfo,
+          schedulerServiceAccountEmail,
+          workload,
           name: currentName,
           updateMask,
-          body: {
-            displayName,
-            scheduleInfo,
-            schedulerServiceAccountEmail,
-            workload,
-          },
         });
       }
 

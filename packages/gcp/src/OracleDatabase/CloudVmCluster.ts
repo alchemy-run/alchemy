@@ -94,7 +94,7 @@ export type CloudVmClusterProps = {
   cloudVmClusterId?: string;
   /**
    * Region. Immutable.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -483,9 +483,9 @@ export const CloudVmClusterProvider = () =>
       if (current === undefined) {
         const created = yield* oracle
           .createProjectsLocationsCloudVmClusters({
+            ...toCreateBody(news, desiredLabels, env.project),
             parent: parentOf(env.project, location),
             cloudVmClusterId,
-            body: toCreateBody(news, desiredLabels, env.project),
           })
           .pipe(
             retryQuota,

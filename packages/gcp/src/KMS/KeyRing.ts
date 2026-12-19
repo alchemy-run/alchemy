@@ -23,7 +23,7 @@ export type KeyRingProps = {
    * Cloud KMS location (`us-central1`, `global`, `us`, …). Immutable —
    * changing it replaces the key ring. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
 };
@@ -273,7 +273,6 @@ export const KeyRingProvider = () =>
           .createProjectsLocationsKeyRings({
             parent: `projects/${env.project}/locations/${location}`,
             keyRingId,
-            body: {},
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;

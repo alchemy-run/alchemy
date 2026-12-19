@@ -3,10 +3,6 @@ import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
 import { ProfileStoreLive } from "alchemy/Auth/Profile";
 import * as Command from "alchemy/Command";
 import * as Provider from "alchemy/Provider";
-import {
-  Server as WebsiteServer,
-  ServerProvider as WebsiteServerProvider,
-} from "alchemy/Website/Server";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import { ApiToken, ApiTokenProvider } from "./ApiToken.ts";
@@ -18,6 +14,7 @@ import { Disk, DiskProvider } from "./Disk.ts";
 import { DiskUser, DiskUserProvider } from "./DiskUser.ts";
 import { Image, ImageProvider } from "./Image.ts";
 import { DeployerKey, DeployerKeyProvider } from "./internal/DeployerKey.ts";
+import { PostgresDatabase, PostgresDatabaseProvider } from "./PostgresDatabase.ts";
 import { Sandbox, SandboxProvider } from "./Sandbox.ts";
 import { SandboxPortToken, SandboxPortTokenProvider } from "./SandboxPortToken.ts";
 
@@ -50,9 +47,9 @@ export const providers = () =>
       Disk,
       DiskUser,
       Image,
+      PostgresDatabase,
       Sandbox,
       SandboxPortToken,
-      WebsiteServer,
     ]),
   ).pipe(
     Layer.provide(
@@ -64,9 +61,9 @@ export const providers = () =>
         DiskProvider(),
         DiskUserProvider(),
         ImageProvider(),
+        PostgresDatabaseProvider(),
         SandboxProvider(),
         SandboxPortTokenProvider(),
-        WebsiteServerProvider(),
       ),
     ),
     Layer.provideMerge(Command.providers()),

@@ -1,5 +1,6 @@
 import * as ec2 from "@distilled.cloud/aws/ec2";
 import { Unowned } from "alchemy/AdoptPolicy";
+import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
 import { Resource } from "alchemy/Resource";
@@ -17,17 +18,35 @@ import * as Stream from "effect/Stream";
 import { AWSEnvironment, type AccountID } from "../Environment.ts";
 import { nameTagFilter, single } from "../internal/Lookup.ts";
 import { tagListRecord } from "../internal/Observe.ts";
+import { type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 import { getDefaultVpcScope } from "./defaultVpcScope.ts";
 import { retryWhileLingeringEnis } from "./LingeringEnis.ts";
 import type { VpcId } from "./Vpc.ts";
 
+export class AdoptedInternetGatewayNotFound extends Data.TaggedError(
+  "AdoptedInternetGatewayNotFound",
+)<{
+  readonly message: string;
+  readonly internetGatewayId: string;
+}> {}
+
 export type InternetGatewayId<ID extends string = string> = `igw-${ID}`;
 export const InternetGatewayId = <ID extends string>(id: ID): ID & InternetGatewayId<ID> =>
   `igw-${id}` as ID & InternetGatewayId<ID>;
 
 export interface InternetGatewayProps {
+  /**
+   * ID of an existing internet gateway to adopt, e.g. one created by another
+   * tool or in the console. The first deploy takes over this gateway instead
+   * of creating one, and destroying the stack deletes it. An id that does not
+   * exist fails with `AdoptedInternetGatewayNotFound` rather than creating a
+   * new gateway. Pointing at a different gateway later replaces with that
+   * one.
+   */
+  internetGatewayId?: string;
+
   /**
    * The VPC to attach the internet gateway to.
    * If provided, the internet gateway will be automatically attached to the VPC.
@@ -53,7 +72,7 @@ export interface InternetGateway extends Resource<
     /**
      * The Amazon Resource Name (ARN) of the internet gateway.
      */
-    internetGatewayArn: `arn:aws:ec2:${RegionID}:${AccountID}:internet-gateway/${string}`;
+    internetGatewayArn: `arn:${Partition}:ec2:${RegionID}:${AccountID}:internet-gateway/${string}`;
     /**
      * The ID of the VPC the internet gateway is attached to (if any).
      */
@@ -193,14 +212,33 @@ export const InternetGatewayProvider = () =>
   Provider.effect(
     InternetGateway,
     Effect.gen(function* () {
-      const findInternetGatewayByTags = Effect.fn(function* (id: string) {
+      const findInternetGatewayByTags = Effect.fn(function* (
+        id: string,
+        instanceId: string,
+        vpcId: string | undefined,
+      ) {
         const filters = yield* createAlchemyTagFilters(id);
         const pages = yield* ec2.describeInternetGateways
           .pages({ Filters: filters })
           .pipe(Stream.runCollect);
         return Array.from(pages)
           .flatMap((page) => page.InternetGateways ?? [])
-          .find((candidate) => candidate.InternetGatewayId !== undefined);
+          .find(
+            (candidate) =>
+              candidate.InternetGatewayId !== undefined &&
+              // A gateway another instance created (another namespace's
+              // resource with the same logical id, possibly mid-create and not
+              // attached yet) is not ours. Gateways from before the instance
+              // tag carry none.
+              (candidate.Tags?.find((tag) => tag.Key === "alchemy::instance")?.Value ??
+                instanceId) === instanceId &&
+              // An interrupted create left its gateway unattached or on this
+              // VPC. One live on another VPC belongs to another resource with
+              // the same logical id (e.g. in another namespace): never take it.
+              !candidate.Attachments?.some(
+                (a) => (a.State === "available" || a.State === "attaching") && a.VpcId !== vpcId,
+              ),
+          );
       });
 
       /**
@@ -216,7 +254,7 @@ export const InternetGatewayProvider = () =>
         const internetGatewayId = igw.InternetGatewayId as InternetGatewayId;
         return {
           internetGatewayId,
-          internetGatewayArn: `arn:aws:ec2:${region}:${accountId}:internet-gateway/${internetGatewayId}`,
+          internetGatewayArn: `arn:${partitionOf(region)}:ec2:${region}:${accountId}:internet-gateway/${internetGatewayId}`,
           vpcId: igw.Attachments?.find((a) => a.State === "available" || a.State === "attaching")
             ?.VpcId as VpcId | undefined,
           ownerId: igw.OwnerId,
@@ -258,20 +296,53 @@ export const InternetGatewayProvider = () =>
           if (!match?.InternetGatewayId) return undefined;
           return toAttributes(match, region, accountId);
         }),
-        read: Effect.fn(function* ({ id, output }) {
+        diff: Effect.fn(function* ({ news, olds, output }) {
+          if (!isResolved(news)) return;
+          // Pointing `internetGatewayId` at a gateway this resource doesn't
+          // track adopts it as a replacement.
+          if (
+            news.internetGatewayId !== undefined &&
+            news.internetGatewayId !== olds.internetGatewayId &&
+            news.internetGatewayId !== output?.internetGatewayId
+          ) {
+            return { action: "replace" };
+          }
+        }),
+        read: Effect.fn(function* ({ id, instanceId, olds, output, previous }) {
           const { accountId, region } = yield* AWSEnvironment.current;
-          const igw = output?.internetGatewayId
+          // A gateway named by `internetGatewayId` is adopted on purpose,
+          // whatever its tags say. A replacement whose pin is the generation
+          // being replaced creates a new gateway.
+          const adopting =
+            output === undefined &&
+            olds?.internetGatewayId !== undefined &&
+            olds.internetGatewayId !== previous?.internetGatewayId;
+          const trackedId =
+            output?.internetGatewayId ?? (adopting ? olds?.internetGatewayId : undefined);
+          const igw = trackedId
             ? (yield* ec2
-                .describeInternetGateways({ InternetGatewayIds: [output.internetGatewayId] })
+                .describeInternetGateways({ InternetGatewayIds: [trackedId] })
                 .pipe(
                   Effect.catchTag("InvalidInternetGatewayID.NotFound", () =>
                     Effect.succeed({ InternetGateways: [] }),
                   ),
                 )).InternetGateways?.[0]
-            : yield* findInternetGatewayByTags(id);
-          if (!igw?.InternetGatewayId) return undefined;
+            : yield* findInternetGatewayByTags(
+                id,
+                instanceId,
+                typeof olds?.vpcId === "string" ? olds.vpcId : undefined,
+              );
+          if (!igw?.InternetGatewayId) {
+            if (adopting) {
+              return yield* new AdoptedInternetGatewayNotFound({
+                message: `Internet gateway '${trackedId}' does not exist.`,
+                internetGatewayId: trackedId!,
+              });
+            }
+            return undefined;
+          }
           const attrs = toAttributes(igw, region, accountId);
-          return (yield* hasAlchemyTags(id, attrs.tags)) ? attrs : Unowned(attrs);
+          return adopting || (yield* hasAlchemyTags(id, attrs.tags)) ? attrs : Unowned(attrs);
         }),
 
         list: () =>
@@ -305,7 +376,7 @@ export const InternetGatewayProvider = () =>
                       return {
                         internetGatewayId,
                         internetGatewayArn:
-                          `arn:aws:ec2:${region}:${accountId}:internet-gateway/${internetGatewayId}` as const,
+                          `arn:${partitionOf(region)}:ec2:${region}:${accountId}:internet-gateway/${internetGatewayId}` as const,
                         vpcId: attachedVpcId,
                         ownerId: igw.OwnerId,
                         attachments: igw.Attachments?.map((a) => ({
@@ -348,7 +419,7 @@ export const InternetGatewayProvider = () =>
             // state persistence by stable stack/stage/logical-id ownership.
             // Older interrupted creates predate the instance tag, so requiring
             // it here would strand exactly the resources recovery must adopt.
-            igw = yield* findInternetGatewayByTags(id);
+            igw = yield* findInternetGatewayByTags(id, instanceId, news.vpcId);
           }
 
           // Ensure — create the IGW if missing.

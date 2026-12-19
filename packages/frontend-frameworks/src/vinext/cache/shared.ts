@@ -222,6 +222,7 @@ export const readEnvString = (
   const fromEnv = env?.[key];
   if (typeof fromEnv === "string" && fromEnv.length > 0) return fromEnv;
   if (typeof process === "undefined") return undefined;
+  // oxlint-disable-next-line node/no-process-env -- runs in the vinext server, outside Effect
   const fromProcess = process.env?.[key];
   if (typeof fromProcess === "string" && fromProcess.length > 0) {
     return fromProcess;

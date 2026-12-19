@@ -77,8 +77,10 @@ export type ShareProps = {
    */
   name?: string;
   /**
-   * Recipients of the share. The create API requires at least one. Changes
-   * are reconciled via the recipient sub-API (add/remove deltas). Do not mix
+   * Recipients of the share. The create API requires at least one. Account
+   * changes are reconciled via the recipient sub-API (add/remove deltas);
+   * changing the organization recipients replaces the share, because
+   * Cloudflare takes them only at creation. Do not mix
    * with standalone `ShareRecipient` resources on the same share — the Share
    * provider treats this list as the full desired set.
    */
@@ -229,7 +231,7 @@ export const ShareProvider = () =>
     // excluded since they no longer exist.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* resourceSharing.listResourceSharings
+      return yield* resourceSharing.listResourceSharing
         .pages({ accountId, kind: "sent", perPage: 50 })
         .pipe(
           Stream.runCollect,
@@ -242,10 +244,15 @@ export const ShareProvider = () =>
           ),
         );
     }),
-    diff: Effect.fn(function* ({ news, output }) {
+    diff: Effect.fn(function* ({ olds, news, output }) {
       if (!isResolved(news)) return undefined;
       const { accountId } = yield* yield* CloudflareEnvironment;
       if ((output?.accountId ?? accountId) !== accountId) {
+        return { action: "replace" } as const;
+      }
+      // Cloudflare takes organization recipients only when it creates the
+      // share; the recipient API adds accounts.
+      if (olds !== undefined && organizationRecipients(olds) !== organizationRecipients(news)) {
         return { action: "replace" } as const;
       }
       return undefined;
@@ -330,6 +337,8 @@ export const ShareProvider = () =>
         (r) => r.associationStatus !== "disassociated",
       );
       for (const desired of desiredRecipients) {
+        // Organization recipients are set when the share is created.
+        if (desired.accountId === undefined) continue;
         const match = liveRecipients.find(
           (r) => r.accountId === (desired.accountId ?? desired.organizationId),
         );
@@ -338,7 +347,6 @@ export const ShareProvider = () =>
             accountId: acct,
             shareId: observed.id,
             recipientAccountId: desired.accountId,
-            organizationId: desired.organizationId,
           });
         }
       }
@@ -440,7 +448,7 @@ const getShare = (accountId: string, shareId: string) =>
  * pick the oldest for determinism.
  */
 const findByName = (accountId: string, name: string) =>
-  resourceSharing.listResourceSharings({ accountId, kind: "sent", perPage: 50 }).pipe(
+  resourceSharing.listResourceSharing({ accountId, kind: "sent", perPage: 50 }).pipe(
     Effect.map((list) =>
       list.result
         .filter((s) => s.name === name && s.status !== "deleted")
@@ -448,6 +456,13 @@ const findByName = (accountId: string, name: string) =>
         .at(0),
     ),
   );
+
+/** The share's organization recipients as one comparable key. */
+const organizationRecipients = (props: { recipients: readonly ShareRecipientInput[] }) =>
+  props.recipients
+    .flatMap((r) => (r.organizationId === undefined ? [] : [r.organizationId]))
+    .sort()
+    .join(",");
 
 const createShareName = (id: string, name: string | undefined) =>
   Effect.gen(function* () {
@@ -458,7 +473,7 @@ const toAttributes = (
   share:
     | ObservedShare
     | resourceSharing.CreateResourceSharingResponse
-    | resourceSharing.ListResourceSharingsResponse["result"][number],
+    | resourceSharing.ShareObject,
   accountId: string,
 ): ShareAttributes => ({
   shareId: share.id,

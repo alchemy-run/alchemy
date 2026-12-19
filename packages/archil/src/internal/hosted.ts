@@ -1,9 +1,3 @@
-/**
- * Bundling and deploying the program of an `Archil.Sandbox` with `main`: a
- * Node process run as an Archil sandbox service (`archil-sandbox services
- * create`), which restarts when it crashes and starts whenever the sandbox
- * boots.
- */
 import * as archil from "@distilled.cloud/archil";
 import * as Process from "@distilled.cloud/archil/Process";
 import * as Bundle from "alchemy/Bundle/Bundle";
@@ -13,6 +7,13 @@ import {
   type PackageInstall,
 } from "alchemy/Bundle/InstalledPackages";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
+/**
+ * Bundling and deploying the program of an `Archil.Sandbox` with `main`: a
+ * Node process run as an Archil sandbox service (`archil-sandbox services
+ * create`), which restarts when it crashes and starts whenever the sandbox
+ * boots.
+ */
+import { envString } from "alchemy/RuntimeContext";
 import {
   contextRootOf,
   extraFileDestination,
@@ -22,12 +23,12 @@ import {
   resolveExtraSource,
 } from "alchemy/Util/extraFiles";
 import { sha256, sha256Object } from "alchemy/Util/sha256";
+import { shellQuote } from "alchemy/Util/shell";
 import { zipFiles } from "alchemy/Util/zip";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type * as rolldown from "rolldown";
 import { waitForSandbox } from "./archil.ts";
@@ -265,15 +266,7 @@ export const bundleProgram = Effect.fn(function* (
   } satisfies BundledProgram;
 });
 
-/** Single-quote a value for `sh`. */
-const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
-
-const envValue = (value: unknown): string =>
-  Redacted.isRedacted(value)
-    ? String(Redacted.value(value))
-    : typeof value === "string"
-      ? value
-      : JSON.stringify(value ?? null);
+const envValue = (value: unknown): string => envString(value) ?? "";
 
 /** Boot a sandbox that is paused or stopped, and wait until it runs. */
 export const ensureRunning = Effect.fn(function* (sid: string) {
@@ -281,11 +274,11 @@ export const ensureRunning = Effect.fn(function* (sid: string) {
   if (sandbox.status === "paused") {
     yield* archil
       .resumeSandbox({ sid })
-      .pipe(Effect.catchTag("SandboxStateConflict", () => Effect.void));
+      .pipe(Effect.catchTag("SandboxStartConflict", () => Effect.void));
   } else if (sandbox.status === "stopped" || sandbox.status === "exited") {
     yield* archil
       .startSandbox({ sid })
-      .pipe(Effect.catchTag("SandboxStateConflict", () => Effect.void));
+      .pipe(Effect.catchTag("SandboxStartConflict", () => Effect.void));
   }
   const ready = yield* waitForSandbox(sid);
   if (ready.status !== "running") {
@@ -391,7 +384,7 @@ export const deployProgram = Effect.fn(function* (input: {
 /** Stop the program and remove its files. Removing a missing one succeeds. */
 export const removeProgram = Effect.fn(function* (sid: string, name: string) {
   const sandbox = yield* waitForSandbox(sid).pipe(
-    Effect.catchTag("SandboxNotFound", () => Effect.undefined),
+    Effect.catchTag("NotFound", () => Effect.undefined),
   );
   if (sandbox === undefined || sandbox.status === "deleted") return;
   yield* ensureRunning(sid);

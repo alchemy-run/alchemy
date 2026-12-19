@@ -1,8 +1,10 @@
 import * as BuildPlan from "@alchemy.run/docker/BuildPlan";
 import * as archil from "@distilled.cloud/archil";
+import * as Process from "@distilled.cloud/archil/Process";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { deepEqual, isResolved } from "alchemy/Diff";
+import { TOKEN_HEADER as GATEWAY_TOKEN_HEADER } from "alchemy/Gateway";
 import {
   checkMountSupport,
   collectMountCapabilities,
@@ -12,13 +14,12 @@ import {
 } from "alchemy/Mount";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
-import type { Resource, ResourceBinding } from "alchemy/Resource";
-import {
-  createHostRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import type { LookupMethod, Resource, ResourceBinding } from "alchemy/Resource";
+import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
+import { sha256Object } from "alchemy/Util/sha256";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import type { Disk } from "./Disk.ts";
@@ -65,6 +66,19 @@ import {
 } from "./SandboxOptions.ts";
 
 /** A disk a binding mounts into a program sandbox (`MountDisk` inside one). */
+
+/** A sandbox's `run` command exited non-zero. */
+export class SandboxSetupFailed extends Data.TaggedError("Archil.SandboxSetupFailed")<{
+  readonly sandbox: string;
+  readonly command: string;
+  readonly exitCode: number;
+  readonly stderr: string;
+}> {
+  override get message() {
+    return `\`${this.command}\` exited ${this.exitCode} in sandbox ${this.sandbox}: ${this.stderr.slice(-2000)}`;
+  }
+}
+
 export interface SandboxMountBinding extends DiskMountOptions {
   readonly diskId: string;
 }
@@ -77,6 +91,12 @@ export interface SandboxMountBinding extends DiskMountOptions {
  */
 export interface SandboxBinding {
   env?: Record<string, any>;
+  /**
+   * The sandbox's gateway (see `alchemy/Gateway`). Its host is added to the
+   * egress policy's allowed destinations, with the token as a header Archil
+   * sets on requests to it.
+   */
+  gateway?: { url: string; token: Redacted.Redacted<string> };
   mounts?: ReadonlyArray<SandboxMountBinding | MountCapability>;
 }
 
@@ -140,6 +160,14 @@ export interface SandboxProps extends PlatformProps {
   /** Concurrent processes allowed. Changing it replaces the sandbox. */
   maxConcurrentExecs?: number;
   /**
+   * Shell commands run in the sandbox, in order, once it is created: clone
+   * a repository, install packages, warm a cache. A non-zero exit fails the
+   * deploy with `SandboxSetupFailed`. Changing them replaces the sandbox,
+   * so it starts again from its image and runs the new commands. Fork the
+   * result at run time with `Archil.CreateSandbox(sandbox)`.
+   */
+  run?: string[];
+  /**
    * A program to run in the sandbox. In the Effect form, `import.meta.url`
    * (the file is both the bundle entry and the program). In the async form,
    * a path to a module whose default export has `fetch(request, env)`.
@@ -202,6 +230,8 @@ export interface SandboxAttributes {
    * lines its bindings contribute), when it needed one.
    */
   derivedImage: { imageId: string; hash: string } | undefined;
+  /** Hash of the `run` commands the sandbox was set up with. */
+  setupHash: string | undefined;
 }
 
 export type Sandbox = Resource<
@@ -209,8 +239,18 @@ export type Sandbox = Resource<
   SandboxProps,
   SandboxAttributes,
   SandboxBinding,
-  Providers
+  Providers,
+  SandboxLookup
 >;
+
+/**
+ * Props for {@link Sandbox.lookup}: find a sandbox this stack
+ * doesn't manage by its name.
+ */
+export interface SandboxLookup {
+  /** Sandbox name. */
+  name: string;
+}
 
 export type SandboxShape = Main<ServerHost>;
 
@@ -279,6 +319,19 @@ export type SandboxShape = Main<ServerHost>;
  * });
  * ```
  *
+ * ### Setting Up at Deploy and Forking at Run Time
+ * **Example:** Clone a repository once, then fork the sandbox per task
+ * ```typescript
+ * export const Golden = Archil.Sandbox("Golden", {
+ *   run: ["git clone --depth 1 https://github.com/sindresorhus/is /work/is"],
+ * });
+ *
+ * // in a Worker or program:
+ * const sandboxes = yield* Archil.CreateSandbox(Golden);
+ * const task = yield* sandboxes.create({ name: "task-1" });
+ * const result = yield* task.exec("git log -1", { cwd: "/work/is" });
+ * ```
+ *
  * ### Running a Program
  * **Example:** An Effect program that reads a mounted disk
  * ```typescript
@@ -336,8 +389,10 @@ export type SandboxShape = Main<ServerHost>;
  *
  * ### Mounting Disks
  * Archil sandboxes mount disks natively. Each entry names the disk and a
- * `path`, with Archil's own options: `mode` (`exclusive`, `conditional`
- * or `read-only`), `subdirectory`, and `queueMs`.
+ * `path`, with Archil's own options: `mode`, `subdirectory`, and
+ * `queueMs`. Without a `mode`, Archil hands out write delegations by
+ * itself, so several sandboxes can mount and write one disk; `exclusive`
+ * holds the whole disk for one sandbox, and `read-only` never writes.
  *
  * **Example:** Mount two disks, one read-only
  * ```typescript
@@ -351,7 +406,7 @@ export type SandboxShape = Main<ServerHost>;
  *
  * **Example:** Mount from the program with `MountDisk`
  * ```typescript
- * const uploads = yield* Archil.MountDisk(Uploads, { path: "/uploads", mode: "conditional" });
+ * const uploads = yield* Archil.MountDisk(Uploads, { path: "/uploads" });
  * // runtime: the disk is already mounted at uploads.path
  * yield* fs.writeFileString(`${uploads.path}/${id}.txt`, body);
  * ```
@@ -433,10 +488,24 @@ export type SandboxShape = Main<ServerHost>;
  * });
  * ```
  *
- * ### Websites
- * **Example:** A framework site runs in its own sandbox
+ * **Example:** Forward an API's requests to a Worker gateway that adds the key
  * ```typescript
- * const site = yield* Archil.Website.Astro("Site", { sandbox: { vcpuCount: 2 } });
+ * const gateway = yield* MyGateway;
+ * const sandbox = yield* Archil.Sandbox("MySandbox", {
+ *   network: {
+ *     egress: {
+ *       default: "deny",
+ *       allow: [
+ *         {
+ *           target: "api.example.com",
+ *           // proves to the gateway that the request came through this policy
+ *           headers: { "X-Gateway-Token": Config.Redacted("GATEWAY_TOKEN") },
+ *           forwardUrl: gateway.url.as<string>(),
+ *         },
+ *       ],
+ *     },
+ *   },
+ * });
  * ```
  *
  * ### Using a Sandbox at Run Time
@@ -447,31 +516,44 @@ export type SandboxShape = Main<ServerHost>;
  * const fork = yield* preview.fork({ name: "pr-42" });
  * ```
  *
+ * ### Looking up an existing sandbox
+ * `Sandbox.lookup` references a sandbox Alchemy doesn't manage (created in
+ * the Archil console or by another stack). It is read during plan/deploy,
+ * never created, updated or deleted.
+ * Its program fields are `undefined`: they come from the deploy that started
+ * the sandbox's program.
+ *
+ * **Example:** Reference an existing sandbox
+ * ```typescript
+ * const box = Archil.Sandbox.lookup({ name: "research" });
+ * ```
+ *
  * @resource
  * @product Sandbox
  */
-export const Sandbox: Platform<Sandbox, ServerHost, SandboxShape, HostRuntimeContext> = Platform(
-  "Archil.Sandbox",
-  {
-    createRuntimeContext: createHostRuntimeContext("Archil.Sandbox"),
-    // `{ disk: Workspace }` at module scope is an Effect: yield it here so
-    // the disk is registered and `news.mounts[i].disk` resolves to its
-    // attributes.
-    transformProps: (_id, props) =>
-      Effect.gen(function* () {
-        if (globalThis.__ALCHEMY_RUNTIME__ || props?.mounts === undefined) return props;
-        const mounts: DiskMount[] = [];
-        for (const mount of props.mounts as DiskMount[]) {
-          mounts.push(
-            Effect.isEffect(mount.disk)
-              ? { ...mount, disk: yield* mount.disk as Effect.Effect<Disk, never, Providers> }
-              : mount,
-          );
-        }
-        return { ...props, mounts };
-      }),
-  },
-);
+export const Sandbox: Platform<Sandbox, ServerHost, SandboxShape, HostRuntimeContext> &
+  LookupMethod<Sandbox> = Platform("Archil.Sandbox", {
+  // Archil sets headers on requests leaving a sandbox, so a gateway's token
+  // is added there and never enters it.
+  createRuntimeContext: createHostRuntimeContext("Archil.Sandbox"),
+  sandbox: { egress: true },
+  // `{ disk: Workspace }` at module scope is an Effect: yield it here so
+  // the disk is registered and `news.mounts[i].disk` resolves to its
+  // attributes.
+  transformProps: (_id, props) =>
+    Effect.gen(function* () {
+      if (globalThis.__ALCHEMY_RUNTIME__ || props?.mounts === undefined) return props;
+      const mounts: DiskMount[] = [];
+      for (const mount of props.mounts as DiskMount[]) {
+        mounts.push(
+          Effect.isEffect(mount.disk)
+            ? { ...mount, disk: yield* mount.disk as Effect.Effect<Disk, never, Providers> }
+            : mount,
+        );
+      }
+      return { ...props, mounts };
+    }),
+});
 
 /**
  * Map a sandbox and its exposed ports to attributes. Archil lists port
@@ -499,6 +581,7 @@ export const toSandboxAttributes = (
     port: program?.port,
     code: program?.code,
     derivedImage: derivedImage && { imageId: derivedImage.imageId, hash: derivedImage.hash },
+    setupHash: undefined,
   };
 };
 
@@ -510,7 +593,7 @@ export const observeSandbox = Effect.fn(function* (
 ) {
   const ports = yield* archil.listSandboxPorts({ sid: sandbox.sandbox_id }).pipe(
     Effect.map(({ data }) => data.ports ?? []),
-    Effect.catchTag("SandboxNotFound", () => Effect.succeed([])),
+    Effect.catchTag("NotFound", () => Effect.succeed([])),
   );
   return toSandboxAttributes(sandbox, ports, program, derivedImage);
 });
@@ -542,10 +625,10 @@ const stopSandbox = Effect.fn(function* (sid: string) {
   const observed = yield* getSandbox(sid);
   if (observed === undefined || deletableSandboxStates.has(observed.status)) return;
   // Let a booting or pausing sandbox settle, then stop it.
-  yield* waitForSandbox(sid).pipe(Effect.catchTag("SandboxNotFound", () => Effect.undefined));
+  yield* waitForSandbox(sid).pipe(Effect.catchTag("NotFound", () => Effect.undefined));
   yield* archil.stopSandbox({ sid }).pipe(
     Effect.asVoid,
-    Effect.catchTag("SandboxNotFound", () => Effect.void),
+    Effect.catchTag("NotFound", () => Effect.void),
   );
   yield* waitForSandboxStopped(sid);
 });
@@ -561,7 +644,7 @@ export const deleteSandbox = Effect.fn(function* (sid: string) {
   yield* stopSandbox(sid);
   yield* archil.deleteSandbox({ sid }).pipe(
     Effect.asVoid,
-    Effect.catchTag("SandboxNotFound", () => Effect.void),
+    Effect.catchTag("NotFound", () => Effect.void),
   );
   yield* waitForSandboxGone(sid);
 });
@@ -707,6 +790,28 @@ const syncPorts = Effect.fn(function* (sid: string, desired: number[] | undefine
   }
 });
 
+/**
+ * The egress policy with the sandbox's gateway allowed, and its token set on
+ * requests to it. Without a policy of the sandbox's own, everything else
+ * stays allowed.
+ */
+const withGatewayEgress = (
+  egress: SandboxEgress | undefined,
+  bindings: ReadonlyArray<ResourceBinding<SandboxBinding>>,
+): SandboxEgress | undefined => {
+  const gateway = activeBindings(bindings).find((b) => b.data?.gateway !== undefined)?.data
+    ?.gateway;
+  if (gateway === undefined) return egress;
+  return {
+    ...egress,
+    default: egress?.default ?? "allow",
+    allow: [
+      ...(egress?.allow ?? []),
+      { target: new URL(gateway.url).host, headers: { [GATEWAY_TOKEN_HEADER]: gateway.token } },
+    ],
+  };
+};
+
 /** Converge a sandbox's egress policy. */
 const syncNetwork = Effect.fn(function* (sid: string, egress: SandboxEgress | undefined) {
   if (egress === undefined) return;
@@ -732,13 +837,14 @@ const createOnly = (props: SandboxProps | undefined) => ({
   env: props?.main === undefined ? toEnv(props?.env) : undefined,
   maxTtlSeconds: props?.maxTtlSeconds,
   maxConcurrentExecs: props?.maxConcurrentExecs,
+  run: props?.run ?? [],
 });
 
 /** Exclusive mounts in props whose disks are known: one sandbox at a time holds each. */
 const exclusiveDisks = (props: SandboxProps | undefined) =>
   new Set(
     (props?.mounts ?? [])
-      .filter((m) => (m.mode ?? "exclusive") === "exclusive")
+      .filter((m) => m.mode === "exclusive")
       .map((m) => mountDiskId(m.disk))
       .filter((id) => id !== undefined),
   );
@@ -781,7 +887,21 @@ export const SandboxProvider = () =>
             .map((sandbox) => toSandboxAttributes(sandbox, []));
         }),
         diff: Effect.fn(function* ({ id, olds, news, output, newBindings }) {
-          if (!isResolved(news)) return undefined;
+          if (!isResolved(news)) {
+            // A program class's props hold its implementation (`exports`),
+            // unresolved at plan. The bundle depends only on `main`,
+            // `handler` and `build`, which are plain, so a code change still
+            // redeploys the program in place.
+            const program = news as SandboxProps;
+            if (typeof program.main === "string" && output !== undefined) {
+              const { hash } = yield* bundleProgram(
+                program as SandboxProps & { main: string },
+                virtualEntryPlugin,
+              );
+              if (hash !== output.code?.hash) return { action: "update" } as const;
+            }
+            return undefined;
+          }
           const name = output?.name ?? (yield* sandboxName(id, olds?.name));
           if (news.name !== undefined && news.name !== name) {
             return { action: "replace" } as const;
@@ -824,6 +944,11 @@ export const SandboxProvider = () =>
           }
           return undefined;
         }),
+        lookup: Effect.fn(function* ({ name }) {
+          const sandbox = yield* findSandboxByName(name);
+          return sandbox ? yield* observeSandbox(sandbox) : undefined;
+        }),
+
         read: Effect.fn(function* ({ id, olds, output }) {
           const name = output?.name ?? (yield* sandboxName(id, olds?.name));
           const sandbox =
@@ -834,7 +959,10 @@ export const SandboxProvider = () =>
             output?.port !== undefined && output.code !== undefined
               ? { port: output.port, code: output.code }
               : undefined;
-          const attrs = yield* observeSandbox(sandbox, program, output?.derivedImage);
+          const attrs = {
+            ...(yield* observeSandbox(sandbox, program, output?.derivedImage)),
+            setupHash: output?.setupHash,
+          };
           if (output === undefined && olds?.name !== undefined && !isAlchemyName(sandbox.name)) {
             return Unowned(attrs);
           }
@@ -844,6 +972,7 @@ export const SandboxProvider = () =>
           const name = output?.name ?? (yield* sandboxName(id, news.name));
           const mounts = yield* desiredMounts(id, news.mounts, bindings);
           const capabilities = boundCapabilities(bindings);
+          const egress = withGatewayEgress(news.network?.egress, bindings);
           const hosted = news.main !== undefined;
           // Observe
           let sandbox =
@@ -868,21 +997,16 @@ export const SandboxProvider = () =>
                 ...news,
                 image: derivedImage?.imageId ?? news.image,
                 env: hosted ? undefined : news.env,
+                network: egress === undefined ? news.network : { egress },
               },
               mounts,
             );
             sandbox = yield* archil.createSandbox(request).pipe(
               Effect.map(({ data }) => data),
-              Effect.catchTag("SandboxAlreadyExists", () =>
+              Effect.catchTag("SandboxNameConflict", (conflict) =>
                 findSandboxByName(name).pipe(
                   Effect.flatMap((found) =>
-                    found
-                      ? Effect.succeed(found)
-                      : Effect.fail(
-                          new archil.SandboxAlreadyExists({
-                            error: `Sandbox ${name} exists but is not visible to this key`,
-                          }),
-                        ),
+                    found ? Effect.succeed(found) : Effect.fail(conflict),
                   ),
                 ),
               ),
@@ -895,7 +1019,7 @@ export const SandboxProvider = () =>
             yield* session.note(`Remounted disks on sandbox ${name}`);
             sandbox = yield* waitForSandbox(sid);
           }
-          yield* syncNetwork(sid, news.network?.egress);
+          yield* syncNetwork(sid, egress);
           const port = news.port ?? DEFAULT_PORT;
           yield* syncPorts(
             sid,
@@ -906,6 +1030,26 @@ export const SandboxProvider = () =>
             news.idleTtlSeconds !== sandbox.idle_ttl_seconds
           ) {
             yield* archil.setSandboxTimeout({ sid, idle_ttl_seconds: news.idleTtlSeconds });
+          }
+          // Setup: run once, on the sandbox as created. A change replaces the
+          // sandbox (see `createOnly`), so the commands always start clean.
+          const run = news.run ?? [];
+          const setupHash = run.length > 0 ? yield* sha256Object(run) : undefined;
+          if (setupHash !== undefined && setupHash !== output?.setupHash) {
+            for (const command of run) {
+              yield* session.note(`Running \`${command}\` in sandbox ${name}...`);
+              const result = yield* Process.exec(sid, command);
+              if (result.exitCode !== 0) {
+                return yield* new SandboxSetupFailed({
+                  sandbox: name,
+                  command,
+                  exitCode: result.exitCode ?? -1,
+                  stderr: result.stderr,
+                });
+              }
+            }
+            // Flush to disk, so a fork or a cold start sees what the commands wrote.
+            yield* Process.exec(sid, "sync");
           }
           let program: { port: number; code: { hash: string } } | undefined;
           if (hosted) {
@@ -921,7 +1065,7 @@ export const SandboxProvider = () =>
             if (output?.port !== undefined && output.port !== port) {
               yield* archil
                 .deleteSandboxPort({ sid, port: output.port })
-                .pipe(Effect.catchTag("SandboxNotFound", () => Effect.void));
+                .pipe(Effect.catchTag("NotFound", () => Effect.void));
             }
             yield* deployProgram({
               sid,
@@ -938,12 +1082,12 @@ export const SandboxProvider = () =>
             if (output.port !== undefined && !(news.ports ?? []).includes(output.port)) {
               yield* archil
                 .deleteSandboxPort({ sid, port: output.port })
-                .pipe(Effect.catchTag("SandboxNotFound", () => Effect.void));
+                .pipe(Effect.catchTag("NotFound", () => Effect.void));
             }
           }
           // Return
           const final = yield* getSandbox(sid);
-          return yield* observeSandbox(final ?? sandbox, program, derivedImage);
+          return { ...(yield* observeSandbox(final ?? sandbox, program, derivedImage)), setupHash };
         }),
         delete: Effect.fn(function* ({ output }) {
           yield* deleteSandbox(output.sandboxId);

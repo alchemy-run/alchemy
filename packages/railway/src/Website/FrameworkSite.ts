@@ -11,13 +11,14 @@ import {
   type WebsiteAssetsProps,
   type WebsiteNotFoundHandling,
 } from "alchemy/Website/assets";
+import { WEBSITE_HEALTH_PATH } from "alchemy/Website/Health";
 import { packSiteExtraFiles } from "alchemy/Website/packExtraFiles";
 import { Server as FrameworkServer, type ServerDevProps } from "alchemy/Website/Server";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { CustomDomain } from "../CustomDomain.ts";
 import type { ExtraFile } from "../hosted.ts";
 import { Project, type Project as ProjectResource } from "../Project.ts";
@@ -104,6 +105,12 @@ export interface FrameworkSiteProps {
    */
   environment?: Ref<EnvironmentResource | ProjectResource | { readonly environmentId: string }>;
   /**
+   * Name of the site's Railway Service. Unique per Project. If omitted, a
+   * unique name is generated from the stack, stage and logical ID.
+   * Changing it renames the Service in place.
+   */
+  name?: string;
+  /**
    * Project root directory (the directory containing `package.json`).
    * @default "."
    */
@@ -172,6 +179,8 @@ export interface WebsiteStaticConfig {
 
 /** Per-framework wiring for {@link makeFrameworkSite}. */
 export interface FrameworkSiteConfig {
+  /** The framework's default JS runtime for its dev server; `dev.runtime` overrides it. @default the engine's runtime */
+  runtime?: "node" | "bun";
   /** Display name used in error messages (e.g. `"SvelteKit"`). */
   name: string;
   /** Framework-integration module specifier. */
@@ -227,20 +236,6 @@ export class FrameworkServerError extends Data.TaggedError("Railway.Website.Fram
   readonly cause?: unknown;
 }> {}
 
-const envRecord = (
-  env:
-    | Record<string, string | Redacted.Redacted<string> | Output.Output<string | undefined>>
-    | undefined,
-): Record<string, string | Output.Output<string | undefined>> | undefined => {
-  if (env === undefined) return undefined;
-  return Object.fromEntries(
-    Object.entries(env).map(([key, value]) => [
-      key,
-      Redacted.isRedacted(value) ? Redacted.value(value) : value,
-    ]),
-  );
-};
-
 /**
  * Shared implementation behind the Railway framework website composites:
  * build the framework through its Node deploy target, then deploy one
@@ -269,8 +264,9 @@ const runFrameworkSite = Effect.fn("Railway.Website.FrameworkSite")(function* (
   const build = yield* FrameworkServer("Build", {
     framework: config.framework,
     target: config.target,
+    runtime: config.runtime,
     root: props.rootDir,
-    env: envRecord(props.env),
+    env: props.env,
     options: config.options,
     memo: props.memo,
     dev: props.dev,
@@ -335,13 +331,17 @@ const runFrameworkSite = Effect.fn("Railway.Website.FrameworkSite")(function* (
     ? yield* props.environment
     : (props.environment ?? project);
   const service = yield* Service("Service", {
+    // Run the site's own entrypoint: clear a start command the service had
+    // before the site took it over, which Railway would otherwise keep.
+    startCommand: null,
     project,
     environment,
+    name: props.name,
     main: main as unknown as string,
     port: WEBSITE_PORT,
-    healthcheck: "/health",
+    healthcheck: WEBSITE_HEALTH_PATH,
     isExternal: true,
-    env: envRecord(props.env),
+    env: props.env,
     extraFiles: extraFiles as unknown as ExtraFile[] | undefined,
     build: config.install !== undefined ? { install: config.install } : undefined,
   });

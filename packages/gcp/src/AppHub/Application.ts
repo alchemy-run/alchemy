@@ -47,7 +47,7 @@ export type ApplicationProps = {
    * replaces the application. `US-CENTRAL1` is accepted and normalized
    * to `us-central1`. Regional applications use `scope.type = REGIONAL`;
    * global applications use `scope.type = GLOBAL`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -312,14 +312,12 @@ export const ApplicationProvider = () =>
       if (current === undefined) {
         const created = yield* apphub
           .createProjectsLocationsApplications({
+            displayName,
+            description,
+            attributes: news.attributes,
+            scope,
             parent: locationParent(env.project, location),
             applicationId,
-            body: {
-              displayName,
-              description,
-              attributes: news.attributes,
-              scope,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -348,13 +346,11 @@ export const ApplicationProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* apphub.patchProjectsLocationsApplications({
+          displayName,
+          description,
+          attributes: news.attributes,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            displayName,
-            description,
-            attributes: news.attributes,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

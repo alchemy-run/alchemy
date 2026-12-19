@@ -48,7 +48,7 @@ export type RegionalEndpointProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * endpoint. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -367,17 +367,15 @@ export const RegionalEndpointProvider = () =>
       if (current === undefined) {
         const created = yield* networkconnectivity
           .createProjectsLocationsRegionalEndpoints({
+            targetGoogleApi: news.targetGoogleApi,
+            accessType: news.accessType,
+            network,
+            subnetwork,
+            address: news.address,
+            description: news.description,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             regionalEndpointId,
-            body: {
-              targetGoogleApi: news.targetGoogleApi,
-              accessType: news.accessType,
-              network,
-              subnetwork,
-              address: news.address,
-              description: news.description,
-              labels: desiredLabels,
-            },
           })
           .pipe(
             Effect.retry({

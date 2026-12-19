@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import path from "pathe";
@@ -79,13 +80,13 @@ export default AgentCoreTestFunction.make(
           {
             requestIdentifier: "rec-1",
             namespaces: [namespace],
-            content: { text: "The user's favorite color is teal." },
+            content: { text: Redacted.make("The user's favorite color is teal.") },
             timestamp: new Date(),
           },
           {
             requestIdentifier: "rec-2",
             namespaces: [namespace],
-            content: { text: "The user prefers window seats." },
+            content: { text: Redacted.make("The user prefers window seats.") },
             timestamp: new Date(),
           },
         ],
@@ -99,7 +100,7 @@ export default AgentCoreTestFunction.make(
           {
             memoryRecordId: first.memoryRecordId,
             timestamp: new Date(),
-            content: { text: "The user's favorite color is green." },
+            content: { text: Redacted.make("The user's favorite color is green.") },
             namespaces: [namespace],
           },
         ],
@@ -150,7 +151,7 @@ export default AgentCoreTestFunction.make(
               {
                 conversational: {
                   role: "USER",
-                  content: { text: body.text },
+                  content: { text: Redacted.make(body.text) },
                 },
               },
             ],
@@ -183,7 +184,7 @@ export default AgentCoreTestFunction.make(
               {
                 conversational: {
                   role: "USER",
-                  content: { text: "roundtrip event" },
+                  content: { text: Redacted.make("roundtrip event") },
                 },
               },
             ],
@@ -227,7 +228,7 @@ export default AgentCoreTestFunction.make(
           const result = yield* retrieveMemoryRecords({
             namespace: `facts/${url.searchParams.get("actorId")}`,
             searchCriteria: {
-              searchQuery: url.searchParams.get("query") ?? "anything",
+              searchQuery: Redacted.make(url.searchParams.get("query") ?? "anything"),
               topK: 3,
             },
           });

@@ -4,6 +4,7 @@ import { stripVTControlCharacters } from "node:util";
 import { expect, it } from "@alchemy.run/test";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -340,6 +341,23 @@ it(
 );
 
 it(
+  "prints long stack output arrays and strings in full",
+  () => {
+    const output = formatStatic(
+      stackOutputsView({
+        items: [...Array.from({ length: 100 }, (_, index) => index), "last array item"],
+        text: `${"x".repeat(10_000)}last string characters`,
+      }),
+      { columns: 120 },
+    );
+
+    expect(output).toContain("last array item");
+    expect(output).toContain("last string characters");
+  },
+  { tags: ["unit", "local"] },
+);
+
+it(
   "renders detailed plans as nested YAML",
   () => {
     const { service } = makeStatic();
@@ -354,6 +372,29 @@ it(
     expect(output).toContain("│ -     retries: 2");
     expect(output).toContain("│ +     retries: 3");
     expect(output).toContain("(Test.Resource)");
+  },
+  { tags: ["unit", "local"] },
+);
+
+it(
+  "names what an update deletes under its row in the plan review, one line each",
+  () => {
+    const classes = ["Counter", "Sessions", "Rooms", "Presence", "RateLimiter", "Jobs"];
+    const deletes = classes.map((name) => ({
+      name: `app_${name}`,
+      type: "Cloudflare.DurableObject",
+    }));
+    const tree = new PlanTree(
+      planWith([{ ...updateNode({ classes }, { classes: [] }, "App"), deletes }]),
+      { viewport: "full" },
+    );
+    const lines = formatStatic(<Plan tree={tree} />, { columns: 80 }).split("\n");
+    // The row keeps its name and type whole however many things it deletes,
+    // and each deletion is drawn under it like a deleted resource.
+    expect(lines).toContain("~ App (Test.Resource)");
+    for (const name of classes) {
+      expect(lines).toContain(`  - app_${name} (Cloudflare.DurableObject)`);
+    }
   },
   { tags: ["unit", "local"] },
 );
@@ -2064,6 +2105,39 @@ it.effect(
 );
 
 it.effect(
+  "shows the authorization URL in the frame as one line the terminal wraps",
+  () =>
+    Effect.gen(function* () {
+      const stdin = new InputStream();
+      const { service, stdout } = yield* makeLive({ stdin });
+      // Longer than the 80-column terminal, so an indented or hard-wrapped
+      // render would split it with spaces or line breaks.
+      const url = `https://signin.aws.amazon.com/v1/authorize?client_id=${"x".repeat(120)}&state=abc`;
+
+      const fiber = yield* service.prompt
+        .screen(
+          browserLoginScreen({
+            message: "AWS authorization",
+            waitingLabel: "Waiting",
+            url,
+            allowManualInput: false,
+          }),
+        )
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* Effect.promise(() => stdin.ready);
+      yield* Effect.promise(() => stdout.waitFor("AWS authorization"));
+
+      const output = stripVTControlCharacters(stdout.output);
+      // In the frame, below its heading, flush left and unbroken.
+      expect(output.slice(output.indexOf("AWS authorization")).split(/\r?\n/)).toContain(url);
+
+      yield* Effect.sync(() => stdin.write("\x1b"));
+      expect(yield* Fiber.join(fiber)).toBeInstanceOf(TerminalCancelled);
+    }),
+  { tags: ["unit", "local"] },
+);
+
+it.effect(
   "shows a device authorization code",
   () =>
     Effect.gen(function* () {
@@ -2662,6 +2736,8 @@ it.effect(
   { tags: ["unit", "local"] },
 );
 
+class ChildDeleteFailed extends Data.TaggedError("ChildDeleteFailed")<{ message: string }> {}
+
 it.effect(
   "renders nuke execution outcomes in the shared plan",
   () =>
@@ -2686,7 +2762,10 @@ it.effect(
           providerId: "Test.Child",
           displayName: "same-name",
           attributes: {},
-          provider: { ...provider, delete: () => Effect.fail("cannot delete child") },
+          provider: {
+            ...provider,
+            delete: () => Effect.fail(new ChildDeleteFailed({ message: "cannot delete child" })),
+          },
         },
         { key: "t5", providerId: "Test.Child", displayName: "same-name", attributes: {}, provider },
       ];

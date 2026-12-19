@@ -1,12 +1,9 @@
-import { AlchemyContext } from "alchemy/AlchemyContext";
 import type { MemoOptions } from "alchemy/Command/Memo";
 import type { InputProps } from "alchemy/Input";
 import type { Input } from "alchemy/Input";
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
-import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { normalizeDurationInput } from "alchemy/Util/Duration";
-import { Server, type ServerDevProps } from "alchemy/Website/Server";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { Table } from "../DynamoDB/Table.ts";
@@ -21,9 +18,11 @@ import { asRouterDomain, registerDevRouterRoute } from "./DevRouterRoute.ts";
 import {
   checkWebsiteRegions,
   siteEndpoint,
+  type FrameworkSiteBaseProps,
   type FunctionServerProps,
   type WebFunctionServerProps,
 } from "./FrameworkSite.ts";
+import { frameworkSiteMode } from "./internal.ts";
 import {
   normalizeWebsiteDomain,
   type WebsiteAssetsConfig,
@@ -55,10 +54,11 @@ export interface NextjsBaseProps {
    */
   memo?: MemoOptions | boolean;
   /**
-   * Options for the local dev server that runs this site under
-   * `alchemy dev`.
+   * Under `alchemy dev`, use the framework dev server (default), an external
+   * server, or `{ mode: "preview" }` to serve the production build in floci
+   * without HMR. Ignored by `alchemy deploy`.
    */
-  dev?: ServerDevProps;
+  dev?: FrameworkSiteBaseProps["dev"];
   /**
    * Maximum server request duration.
    * @default 30 seconds
@@ -166,9 +166,17 @@ export type NextjsProps = NextjsBaseProps & (WebFunctionServerProps | NextjsFunc
  * `@opennextjs/aws` for it; when the project has no `open-next.config.ts`,
  * a minimal streaming default is generated.
  *
- * During `alchemy dev` the site is Next's own dev server (`next dev`) and
+ * By default, `alchemy dev` runs Next's own dev server (`next dev`) and
  * no cloud resources are declared; `Alchemy.remote()` opts back into the
  * full live deployment.
+ *
+ * ### Previewing the Production Build
+ * **Example:** Serve the built site in floci without HMR
+ * ```typescript
+ * const site = yield* AWS.Website.Nextjs("Web", {
+ *   dev: { mode: "preview" },
+ * });
+ * ```
  *
  * ### Creating Next.js Sites
  * **Example:** Basic Next.js App
@@ -216,25 +224,20 @@ export const Nextjs = Effect.fn("AWS.Website.Nextjs")(
         ),
       );
     yield* checkWebsiteRegions(`AWS.Website.Nextjs "${id}"`, props);
-    const ctx = yield* AlchemyContext;
-    const remoted = yield* ProviderModePolicy;
-    // Mirrors the other Website composites: during `alchemy dev` the site
-    // is `next dev` (native HMR) and no cloud resources are declared;
-    // `Alchemy.remote()` opts back into the full live deployment.
-    const isLocal = ctx.dev && remoted !== true;
+    const mode = yield* frameworkSiteMode(props.dev);
     const onWebFunction = (props.server ?? "web-function") === "web-function";
 
-    const build = yield* Server("Build", {
+    const build = yield* mode.build({
       framework: NEXTJS_AWS_FRAMEWORK_SPECIFIER,
       target: NEXTJS_AWS_FRAMEWORK_SPECIFIER,
       options: { server: onWebFunction ? "web-function" : "function" },
       root: props.rootDir,
       env: props.env,
       memo: props.memo,
-      dev: props.dev,
+      dev: mode.dev,
     });
 
-    if (isLocal) {
+    if (mode.useDevServer) {
       // Router-attached sites register with the Router in dev exactly as they
       // do live — same resource types and ids — with `next dev` standing in
       // for the S3 + Lambda origins.

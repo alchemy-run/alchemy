@@ -2,6 +2,7 @@ import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as compute from "@distilled.cloud/gcp/compute_v1";
+import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -48,6 +49,8 @@ test.provider(
       expect(created.mtu).toEqual(1460);
       expect(created.routingMode).toEqual("REGIONAL");
       expect(created.selfLink).toEqual(expect.stringContaining("networks/"));
+      // Subnetworks change whenever a subnet is added to the VPC, so storing them would read as drift.
+      expect(created).not.toHaveProperty("subnetworks");
 
       const fetched = yield* compute.getNetworks({
         project: created.project,
@@ -106,6 +109,39 @@ test.provider(
       });
       expect(fetchedReplace.description).toContain("vpc replaced");
       expect(fetchedReplace.mtu).toEqual(1500);
+
+      // Attaching a subnetwork populates `subnetworks` on GCP; drift detection
+      // must still report the untouched network as unchanged.
+      const withSubnet = yield* stack.deploy(
+        Effect.gen(function* () {
+          const vpc = yield* GCP.Compute.Network("Vpc", {
+            networkName: created.networkName,
+            description: "vpc replaced",
+            autoCreateSubnetworks: false,
+            mtu: 1500,
+            routingMode: "GLOBAL",
+          });
+          const subnet = yield* GCP.Compute.Subnetwork("Subnet", {
+            network: vpc.networkName,
+            region: "us-central1",
+            ipCidrRange: "10.21.0.0/24",
+          });
+          return { vpc, subnet };
+        }),
+      );
+
+      const fetchedWithSubnet = yield* compute.getNetworks({
+        project: created.project,
+        network: created.networkName,
+      });
+      expect(fetchedWithSubnet.subnetworks?.length).toBeGreaterThan(0);
+
+      const drift = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+      );
+      expect(drift.resources.Vpc?.action).toEqual("unchanged");
+      expect(drift.resources.Subnet?.action).toEqual("unchanged");
+      expect(withSubnet.vpc).not.toHaveProperty("subnetworks");
 
       yield* stack.destroy();
 

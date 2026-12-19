@@ -93,10 +93,8 @@ export const makeAssumeRoleResolver = (options: {
       }
       return {
         accessKeyId: Redacted.make(creds.AccessKeyId),
-        secretAccessKey: Redacted.isRedacted(creds.SecretAccessKey)
-          ? creds.SecretAccessKey
-          : Redacted.make(creds.SecretAccessKey),
-        sessionToken: Redacted.make(creds.SessionToken),
+        secretAccessKey: creds.SecretAccessKey,
+        sessionToken: creds.SessionToken,
         region: options.region ?? "us-east-1",
         expiration: creds.Expiration?.getTime(),
       } satisfies ResolvedCredentials;

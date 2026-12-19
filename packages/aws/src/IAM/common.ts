@@ -1,6 +1,6 @@
 import type * as iam from "@distilled.cloud/aws/iam";
 import { toWireDays, toWireSeconds } from "alchemy/Util/Duration";
-import * as Redacted from "effect/Redacted";
+import type { Partition } from "../Partition.ts";
 import type { PolicyDocument } from "./Policy.ts";
 
 /**
@@ -59,29 +59,18 @@ export const normalizeIamPath = (value: string | undefined) => {
 };
 
 export const policyArnFromParts = ({
+  partition,
   accountId,
   path,
   policyName,
 }: {
+  partition: Partition;
   accountId: string;
   path: string | undefined;
   policyName: string;
-}) => `arn:aws:iam::${accountId}:policy${normalizeIamPath(path)}${policyName}`;
+}) => `arn:${partition}:iam::${accountId}:policy${normalizeIamPath(path)}${policyName}`;
 
 export const oldestNondefaultPolicyVersion = (versions: iam.PolicyVersion[] | undefined) =>
   [...(versions ?? [])]
     .filter((version) => !version.IsDefaultVersion && version.VersionId)
     .sort((a, b) => (a.CreateDate?.getTime() ?? 0) - (b.CreateDate?.getTime() ?? 0))[0];
-
-export const toRedactedString = (
-  value: string | Redacted.Redacted<string> | undefined,
-): Redacted.Redacted<string> | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? Redacted.make(value) : value;
-
-export const toRedactedBytes = (
-  value: Uint8Array<ArrayBufferLike> | Redacted.Redacted<Uint8Array<ArrayBufferLike>> | undefined,
-): Redacted.Redacted<Uint8Array<ArrayBufferLike>> | undefined =>
-  value === undefined ? undefined : value instanceof Uint8Array ? Redacted.make(value) : value;
-
-export const unwrapRedactedString = (value: string | Redacted.Redacted<string>): string =>
-  typeof value === "string" ? value : Redacted.value(value);

@@ -36,7 +36,7 @@ export type BackupProps = {
    * `clusterName` is a full resource name unless set explicitly.
    * Immutable — changing it replaces the backup. `US-CENTRAL1` is
    * accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -574,9 +574,9 @@ export const BackupProvider = () =>
         const parent = `projects/${env.project}/locations/${location}`;
         const created = yield* alloydb
           .createProjectsLocationsBackups({
+            ...toCreateBody(news, desiredLabels, ref.clusterName, backupType),
             parent,
             backupId,
-            body: toCreateBody(news, desiredLabels, ref.clusterName, backupType),
           })
           .pipe(
             // The cluster only accepts backups a few minutes after its
@@ -620,14 +620,11 @@ export const BackupProvider = () =>
 
         const patched = yield* alloydb
           .patchProjectsLocationsBackups({
+            labels: desiredLabels,
+            displayName: news.displayName,
+            annotations: news.annotations,
             name,
             updateMask: updateMask.join(","),
-            body: {
-              name,
-              labels: desiredLabels,
-              displayName: news.displayName,
-              annotations: news.annotations,
-            },
           })
           .pipe(
             Effect.retry({

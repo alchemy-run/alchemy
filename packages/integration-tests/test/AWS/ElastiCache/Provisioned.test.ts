@@ -18,6 +18,7 @@ import * as Output from "alchemy/Output";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import { interruptDestroy } from "../../interruptDestroy.ts";
 import {
   assertCacheClusterGone,
   assertReplicationGroupGone,
@@ -56,10 +57,7 @@ test(
       { replicasPerNodeGroup: 6 },
       { numNodeGroups: 0 },
       { port: 0 },
-      {
-        transitEncryptionEnabled: false,
-        transitEncryptionMode: "preferred" as const,
-      },
+      { transitEncryption: { enabled: false, mode: "preferred" as const } },
     ];
     for (const props of invalid) {
       const error = validateReplicationGroupProps({
@@ -247,7 +245,6 @@ test.provider.skipIf(!!process.env.FAST)(
               subnetGroupName: net.subnetGroupName,
               securityGroupIds: [net.securityGroupId],
               replicasPerNodeGroup: 0,
-              transitEncryptionEnabled: true,
               tags: { fixture: "elasticache-provisioned" },
             });
             return { cache };
@@ -276,7 +273,7 @@ test.provider.skipIf(!!process.env.FAST)(
 );
 
 test.provider.skipIf(!!process.env.FAST)(
-  "create, scale, verify, and destroy a provisioned Memcached cluster",
+  "create, scale, verify, and destroy a provisioned Memcached cluster through an interruption",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -308,6 +305,15 @@ test.provider.skipIf(!!process.env.FAST)(
       });
       expect(observed.CacheClusters?.[0]?.NumCacheNodes).toBe(2);
 
+      // The destroy is interrupted while the cluster is deleting. ElastiCache
+      // rejects a second delete of it, so the next destroy has to wait for
+      // the one already running.
+      yield* interruptDestroy(stack, {
+        status: ElastiCache.describeCacheClusters({ CacheClusterId: cache.cacheClusterId }).pipe(
+          Effect.map((response) => response.CacheClusters?.[0]?.CacheClusterStatus),
+        ),
+        deleting: "deleting",
+      });
       yield* stack.destroy();
       yield* assertCacheClusterGone(cache.cacheClusterId);
     }),
@@ -333,7 +339,6 @@ test.provider.skipIf(!!process.env.FAST)(
               subnetGroupName: net.subnetGroupName,
               securityGroupIds: [net.securityGroupId],
               replicasPerNodeGroup: 0,
-              transitEncryptionEnabled: true,
               port,
             });
             return { cache };
@@ -372,7 +377,6 @@ test.provider.skipIf(!!process.env.FAST)(
               securityGroupIds: [net.securityGroupId],
               replicasPerNodeGroup,
               automaticFailoverEnabled: replicasPerNodeGroup > 0,
-              transitEncryptionEnabled: true,
             });
             return { cache };
           }),
@@ -420,7 +424,6 @@ test.provider.skipIf(!!process.env.FAST)(
             subnetGroupName: net.subnetGroupName,
             securityGroupIds: [net.securityGroupId],
             replicasPerNodeGroup: 0,
-            transitEncryptionEnabled: true,
             finalSnapshotName,
           });
           return { cache };

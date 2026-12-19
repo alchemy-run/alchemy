@@ -53,6 +53,7 @@ export interface DBInstanceProps {
   engine: string;
   /**
    * Optional engine version. Changed in place via `modifyDBInstance`.
+   * A major version such as `16` is met by any `16.x` the instance runs.
    */
   engineVersion?: string;
   /**
@@ -585,6 +586,10 @@ export interface DBInstanceLookup {
   /** The db instance identifier of the existing DB instance. */
   dbInstanceIdentifier: string;
 }
+
+/** Whether the version RDS reports is the one asked for, or a minor of it. */
+const engineVersionMet = (desired: string, observed: string | undefined) =>
+  observed !== undefined && (observed === desired || observed.startsWith(`${desired}.`));
 
 /**
  * An RDS database instance — either a standalone (non-Aurora) database or a
@@ -2189,7 +2194,15 @@ export const DBInstanceProvider = () =>
               }
             };
             setIf("DBInstanceClass", news.dbInstanceClass, observed.DBInstanceClass); // prettier-ignore
-            setIf("EngineVersion", news.engineVersion, observed.EngineVersion);
+            // RDS reports the full version (`16.13`), so `16` is already met.
+            // Sending it anyway would re-apply the version on every update.
+            if (
+              news.engineVersion !== undefined &&
+              !engineVersionMet(news.engineVersion, observed.EngineVersion)
+            ) {
+              core.EngineVersion = news.engineVersion;
+              coreDirty = true;
+            }
             if (desiredStorage && !storageConverged(observed, desiredStorage)) {
               Object.assign(core, desiredStorage.request);
               core.MaxAllocatedStorage =
@@ -2465,7 +2478,24 @@ export const DBInstanceProvider = () =>
               SkipFinalSnapshot: skipFinalSnapshot,
               FinalDBSnapshotIdentifier: finalDBSnapshotIdentifier,
             })
-            .pipe(Effect.catchTag("DBInstanceNotFoundFault", () => Effect.void));
+            .pipe(
+              Effect.catchTags({
+                DBInstanceNotFoundFault: () => Effect.void,
+                // RDS rejects a delete of an instance that is already
+                // deleting: a destroy interrupted during the wait below and
+                // run again, or a delete started outside the stack. That
+                // delete is the one we want, so wait for it. Any other state
+                // is a real failure.
+                InvalidDBInstanceStateFault: (error) =>
+                  readInstance(output.dbInstanceIdentifier).pipe(
+                    Effect.flatMap((instance) =>
+                      instance === undefined || instance.DBInstanceStatus === "deleting"
+                        ? Effect.void
+                        : Effect.fail(error),
+                    ),
+                  ),
+              }),
+            );
           // Block until the instance is fully gone. RDS deletion is async; if we
           // return while it is still `deleting`, a dependent (e.g. a
           // DBSubnetGroup or VPC) is torn down next and AWS rejects it with

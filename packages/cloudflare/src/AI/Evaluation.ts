@@ -228,15 +228,17 @@ export const EvaluationProvider = () =>
       return toAttributes(created, accountId, { datasetIds, evaluationTypeIds });
     }),
     delete: Effect.fn(function* ({ output }) {
-      yield* aiGateway
-        .deleteEvaluation({
-          accountId: output.accountId,
-          gatewayId: output.gatewayId,
-          id: output.evaluationId,
-        })
-        // Cloudflare reports both a missing evaluation and a missing parent
-        // gateway with code 7002 — either way it's already gone.
-        .pipe(Effect.catchTag("EvaluationNotFound", () => Effect.void));
+      yield* (
+        aiGateway
+          .deleteEvaluation({
+            accountId: output.accountId,
+            gatewayId: output.gatewayId,
+            id: output.evaluationId,
+          })
+          // Cloudflare reports both a missing evaluation and a missing parent
+          // gateway with code 7002 — either way it's already gone.
+          .pipe(Effect.catchTag("EvaluationNotFound", () => Effect.void))
+      );
     }),
     // Evaluations are scoped under an AI Gateway, which itself is
     // account-scoped. Fan out: exhaustively paginate every gateway in the
@@ -249,7 +251,7 @@ export const EvaluationProvider = () =>
     // to the result-derived ids otherwise.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const gatewayIds = yield* aiGateway.listAiGateways.pages({ accountId }).pipe(
+      const gatewayIds = yield* aiGateway.listGateways.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) => (page.result ?? []).map((gateway) => gateway.id)),

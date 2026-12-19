@@ -3,7 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as sd from "@distilled.cloud/aws/servicediscovery";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -85,7 +87,9 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-namespace", {
-            value: AWS.CloudMap.HttpNamespace.lookup({ namespaceName: name }).namespaceId,
+            value: Redacted.make(
+              AWS.CloudMap.HttpNamespace.lookup({ namespaceName: name }).namespaceId,
+            ),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -107,8 +111,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-namespace-consumer", {
-              value: AWS.CloudMap.HttpNamespace.lookup({ namespaceName: attrs.namespaceName })
-                .namespaceId,
+              value: AWS.CloudMap.HttpNamespace.lookup({
+                namespaceName: attrs.namespaceName,
+              }).namespaceId.pipe(Output.map(Redacted.make)),
             });
           }),
         ),

@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { AlarmArn } from "./Alarm.ts";
 import { createName, readResourceTags, retryConcurrent, updateResourceTags } from "./common.ts";
@@ -20,6 +21,9 @@ export class CompositeAlarmUnexpectedResponse extends Data.TaggedError(
 }> {}
 
 export type CompositeAlarmName = string;
+
+/** A composite alarm as `describeAlarms` lists it. */
+type ListedCompositeAlarm = NonNullable<cloudwatch.DescribeAlarmsOutput["CompositeAlarms"]>[number];
 
 export interface CompositeAlarmProps extends Omit<
   cloudwatch.PutCompositeAlarmInput,
@@ -120,7 +124,7 @@ export const CompositeAlarmProvider = () =>
         AWSEnvironment.current.pipe(
           Effect.map(
             (env) =>
-              `arn:aws:cloudwatch:${env.region}:${env.accountId}:alarm:${alarmName}` as AlarmArn,
+              `arn:${partitionOf(env.region)}:cloudwatch:${env.region}:${env.accountId}:alarm:${alarmName}` as AlarmArn,
           ),
         );
 
@@ -235,7 +239,7 @@ export const CompositeAlarmProvider = () =>
                     (page.CompositeAlarms ?? []).filter(
                       (
                         candidate,
-                      ): candidate is cloudwatch.CompositeAlarm & {
+                      ): candidate is ListedCompositeAlarm & {
                         AlarmName: string;
                         AlarmArn: string;
                       } => candidate.AlarmName != null && candidate.AlarmArn != null,

@@ -3,10 +3,10 @@ import * as functions from "@distilled.cloud/modal/functions";
 import * as secret from "@distilled.cloud/modal/secret";
 import { isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
+import { envString } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import type { ContainerProps, Ref } from "../Container.ts";
 import { gpuConfig } from "../ImageBuild.ts";
 import { envNameOf, objectName, seconds } from "../internal.ts";
@@ -32,6 +32,12 @@ import {
   publishFunction,
 } from "./Deploy.ts";
 import { ENTRYPOINT_MODULE } from "./Entrypoint.ts";
+import { RPC_CALLERS_ENV, type RpcCallerBinding, rpcCallersOf } from "./RpcAuth.ts";
+
+/** What a runtime's bindings attach: mounts, and the keys of RPC callers. */
+type RuntimeBindings = ReadonlyArray<{
+  readonly data: { readonly mounts?: MountBindings[number]["data"]["mounts"] } & RpcCallerBinding;
+}>;
 
 /** Attributes shared by `Modal.Function` and `Modal.Server`. */
 export interface RuntimeAttributes {
@@ -110,12 +116,7 @@ const idOf = (value: unknown, key: string): string | undefined =>
     : undefined;
 
 /** An env value as a string, as the program's `process.env` sees it. */
-const envText = (value: unknown): string =>
-  typeof value === "string"
-    ? value
-    : Redacted.isRedacted(value)
-      ? String(Redacted.value(value))
-      : JSON.stringify(value ?? null);
+const envText = (value: unknown): string => envString(value) ?? "";
 
 /** The function definition fields every kind shares. */
 const baseDefinition = (
@@ -187,7 +188,7 @@ export const runtimeLifecycle = <P extends ContainerProps>(kind: RuntimeKind<P>)
   Effect.gen(function* () {
     const stack = yield* Stack;
 
-    const prepare = Effect.fn(function* (id: string, news: P, bindings: MountBindings) {
+    const prepare = Effect.fn(function* (id: string, news: P, bindings: RuntimeBindings) {
       const port = news.port ?? DEFAULT_PORT;
       const tag = news.name ?? id;
       const app = appOf(news.app);
@@ -221,6 +222,10 @@ export const runtimeLifecycle = <P extends ContainerProps>(kind: RuntimeKind<P>)
           Object.entries(news.env ?? {}).map(([key, value]) => [key, envText(value)]),
         ),
         ...kind.env?.(news),
+        // The callers whose keys open the program's RPC methods.
+        ...(rpcCallersOf(bindings).length > 0
+          ? { [RPC_CALLERS_ENV]: JSON.stringify(rpcCallersOf(bindings)) }
+          : {}),
       };
       const hash = yield* sha256Object({ image: image.hash, definition, secretIds, env });
       return { port, tag, app, image, definition, secretIds, env, hash };
@@ -237,7 +242,7 @@ export const runtimeLifecycle = <P extends ContainerProps>(kind: RuntimeKind<P>)
         id: string;
         news: Input<P>;
         output: RuntimeAttributes | undefined;
-        newBindings: Input<MountBindings>;
+        newBindings: Input<RuntimeBindings>;
       }) {
         if (!isResolved(news) || !isResolved(newBindings) || output === undefined) {
           return undefined;
@@ -265,7 +270,7 @@ export const runtimeLifecycle = <P extends ContainerProps>(kind: RuntimeKind<P>)
         news: P;
         output: RuntimeAttributes | undefined;
         session: { note: (message: string) => Effect.Effect<void> };
-        bindings: MountBindings;
+        bindings: RuntimeBindings;
       }) {
         const {
           port,

@@ -32,7 +32,7 @@ export type ServiceProps = {
    * Location of the service (e.g. `us-central1`). Used when `namespace`
    * is a bare id. Immutable — changing it replaces the service.
    * `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -444,11 +444,9 @@ export const ServiceProvider = () =>
       if (current === undefined) {
         const created = yield* servicedirectory
           .createProjectsLocationsNamespacesServices({
+            annotations: desiredAnnotations,
             parent: parent.parent,
             serviceId,
-            body: {
-              annotations: desiredAnnotations,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -462,12 +460,9 @@ export const ServiceProvider = () =>
       const { upsert, removed } = diffLabels(observedAnnotations, desiredAnnotations);
       if (upsert.length > 0 || removed.length > 0) {
         current = yield* servicedirectory.patchProjectsLocationsNamespacesServices({
+          annotations: desiredAnnotations,
           name,
           updateMask: "annotations",
-          body: {
-            name,
-            annotations: desiredAnnotations,
-          },
         });
       }
 

@@ -1,9 +1,8 @@
-import type * as runtime from "@cloudflare/workers-types";
+import { makeKVNamespaceHelpers as makeWorkerdKVNamespaceHelpers } from "alchemy/Workers/Workerd/KV";
 import * as Effect from "effect/Effect";
 import { Worker, WorkerEnvironment } from "../Workers/Worker.ts";
 import type { InstantNamespace } from "./InstantNamespace.ts";
 import type { Namespace } from "./Namespace.ts";
-import { NamespaceError } from "./NamespaceTypes.ts";
 
 /**
  * Shared scaffolding for the Worker-binding implementations of the KV
@@ -42,26 +41,4 @@ export const makeKVNamespaceBinding = <Client>(options: {
 export const makeKVNamespaceHelpers = (
   env: Record<string, any>,
   namespace: Namespace | InstantNamespace,
-) => {
-  const raw = Effect.sync(
-    // Lazy — the WorkerEnvironment binding is not populated until runtime.
-    () => (env as Record<string, runtime.KVNamespace>)[namespace.LogicalId]!,
-  );
-
-  const tryPromise = <T>(fn: () => Promise<T>): Effect.Effect<T, NamespaceError> =>
-    Effect.tryPromise({
-      try: fn,
-      catch: (error: any) =>
-        new NamespaceError({
-          message: error?.message ?? "Unknown error",
-          cause: error,
-        }),
-    });
-
-  const use = <T>(
-    fn: (raw: runtime.KVNamespace<string>) => Promise<T>,
-  ): Effect.Effect<T, NamespaceError> =>
-    raw.pipe(Effect.flatMap((raw) => tryPromise(() => fn(raw))));
-
-  return { raw, use, tryPromise };
-};
+) => makeWorkerdKVNamespaceHelpers(env, namespace.LogicalId);

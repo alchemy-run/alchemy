@@ -3,7 +3,6 @@ import type { ConfigError } from "effect/Config";
 import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Formatter from "effect/Formatter";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type { PlatformError } from "effect/PlatformError";
@@ -32,8 +31,8 @@ import {
   failCredentialsRequired,
   demandPlanCredentials,
 } from "./Auth/Demand.ts";
-import { havePropsChanged, isResolved, stripEffects, stripUnresolved } from "./Diff.ts";
-import { captureEmit, type ApplyEvent, type ApplyStatus } from "./Events.ts";
+import { deepEqual, havePropsChanged, isResolved, stripEffects, stripUnresolved } from "./Diff.ts";
+import { captureEmit, failureMessage, type ApplyEvent, type ApplyStatus } from "./Events.ts";
 import type { Input } from "./Input.ts";
 import { generateInstanceId } from "./InstanceId.ts";
 import * as Output from "./Output.ts";
@@ -67,6 +66,7 @@ import {
   type RunningActionState,
   type UpdatedResourceState,
   type UpdatingReourceState,
+  isStoredInOldForm,
   State,
   StateStoreError,
 } from "./State/index.ts";
@@ -511,7 +511,9 @@ const executePlan = Effect.fn(function* (
         // against final outputs once the cycle settles. A downstream
         // outside the cycle must still wait for reconcile: e.g. a queue
         // consumer cannot attach to a Worker's fetch-only precreate stub.
-        plan.cycleMembers.has(downstreamFqn) && plan.cycleMembers.has(fqn)
+        // So must a member of another cycle: the cycles form a DAG, so
+        // waiting across them cannot deadlock.
+        plan.cycles.get(downstreamFqn)?.has(fqn)
           ? Deferred.await(ready[fqn])
           : Deferred.await(readyStable[fqn]),
       { concurrency: "unbounded" },
@@ -559,7 +561,7 @@ const executePlan = Effect.fn(function* (
             stage,
             (fqns) => waitForDeps(fqn, fqns),
             failures,
-            plan.cycleMembers,
+            plan.cycles.get(fqn),
           ),
     { concurrency: "unbounded" },
   );
@@ -578,38 +580,6 @@ interface LifecycleFailure {
   type: string;
   cause: Cause.Cause<unknown>;
 }
-
-/**
- * First human-readable line of a lifecycle failure, for the per-resource
- * `fail` status event. The full cause is still aggregated and raised when
- * the whole apply settles — this exists so a failed row explains itself the
- * moment it fails instead of only after every sibling has finished.
- * `undefined` for interrupt-only causes (nothing failed, the run was
- * cancelled).
- */
-const failureMessage = (cause: Cause.Cause<unknown>): string | undefined => {
-  for (const reason of cause.reasons) {
-    const error = Cause.isFailReason(reason)
-      ? reason.error
-      : Cause.isDieReason(reason)
-        ? reason.defect
-        : undefined;
-    if (error === undefined) continue;
-    const tag =
-      Predicate.hasProperty(error, "_tag") && typeof error._tag === "string"
-        ? error._tag
-        : undefined;
-    const message =
-      Predicate.hasProperty(error, "message") && typeof error.message === "string"
-        ? error.message
-        : typeof error === "string"
-          ? error
-          : Formatter.format(error);
-    const line = message.split("\n", 1)[0]!;
-    return tag !== undefined && !line.includes(tag) ? `${tag}: ${line}` : line;
-  }
-  return undefined;
-};
 
 const executeNode = (
   fqn: string,
@@ -641,10 +611,11 @@ const executeNode = (
   stage: string,
   waitForDeps: (fqns: string[]) => Effect.Effect<void[], never, never>,
   failures: LifecycleFailure[],
-  cycleMembers: ReadonlySet<string>,
+  /** The members of this node's cycle, or `undefined` outside any cycle. */
+  cyclePeers: ReadonlySet<string> | undefined,
 ): Effect.Effect<void, never, never> =>
   Effect.gen(function* () {
-    const inCycle = cycleMembers.has(fqn);
+    const inCycle = cyclePeers !== undefined;
     const logicalId = node.resource.LogicalId;
     const namespace = node.resource.Namespace;
 
@@ -669,6 +640,7 @@ const executeNode = (
         value: {
           ...value,
           adoptionBlocked: value.adoptionBlocked ?? node.adoptionBlocked,
+          refs: node.refs ?? value.refs,
           propsIncomplete: propsIncomplete(value),
           props: stripUnresolved(value.props),
           bindings: stripUnresolved(value.bindings),
@@ -776,9 +748,21 @@ const executeNode = (
       //    persisted `downstream` of the resource being deleted, so without
       //    this commit a later destroy deletes B concurrently with the
       //    dependent that still references it (and needlessly waits on A).
+      // 4. Its stored form — the store read it with a secret in plaintext
+      //    while encrypting, or sealed while turning encryption off, and
+      //    holds no lock to write it back from the read.
       const policyChanged = node.state.removalPolicy !== node.resource.RemovalPolicy;
       const downstreamChanged = !sameSet(node.state.downstream ?? [], node.downstream);
-      if (node.state.resourceType !== node.resource.Type || policyChanged || downstreamChanged) {
+      if (
+        node.state.resourceType !== node.resource.Type ||
+        policyChanged ||
+        downstreamChanged ||
+        // 5. `refs` — a row from before state format 2 has none, and a prop
+        //    can come from a different resource while resolving to the same
+        //    value.
+        (node.refs !== undefined && !deepEqual(node.state.refs, node.refs)) ||
+        isStoredInOldForm(node.state)
+      ) {
         yield* commit({
           ...node.state,
           resourceType: node.resource.Type,
@@ -811,11 +795,12 @@ const executeNode = (
     };
 
     // A cycle precreates before its peers reconcile. An upstream outside the
-    // cycle cannot depend on it, so wait for those upstreams and resolve the
-    // props they determine: only values derived from cycle peers stay
-    // unresolved when precreate and `observe` run.
+    // cycle (in no cycle, or in another one) cannot depend on it, so wait for
+    // those upstreams and resolve the props they determine: only values
+    // derived from cycle peers stay unresolved when precreate and `observe`
+    // run.
     const resolvePrecreateProps = Effect.gen(function* () {
-      const outside = allUpstreamFqns().filter((upstream) => !cycleMembers.has(upstream));
+      const outside = allUpstreamFqns().filter((upstream) => !cyclePeers?.has(upstream));
       yield* waitForDeps(outside);
       return yield* Output.evaluateAvailable(
         node.props,
@@ -1025,6 +1010,7 @@ const executeNode = (
           session: scopedSession,
           olds: undefined,
           output: attr,
+          protected: node.resource.RemovalPolicy === "protect",
         })
         .pipe(instrumentLifecycle("create", fqn, node.resource.Type, logicalId, instanceId));
 
@@ -1149,6 +1135,7 @@ const executeNode = (
           session: scopedSession,
           olds: previousProps,
           output: node.state.attr,
+          protected: node.resource.RemovalPolicy === "protect",
         })
         .pipe(instrumentLifecycle("update", fqn, node.resource.Type, logicalId, instanceId));
 
@@ -1469,6 +1456,7 @@ const executeNode = (
           session: scopedSession,
           olds: undefined,
           output: attr,
+          protected: node.resource.RemovalPolicy === "protect",
         })
         .pipe(instrumentLifecycle("create", fqn, node.resource.Type, logicalId, instanceId));
 
@@ -1642,7 +1630,7 @@ const executeActionNode = (
 
     const skip = (state: RanActionState) =>
       Effect.gen(function* () {
-        if (!sameSet(state.downstream ?? [], node.downstream)) {
+        if (!sameSet(state.downstream ?? [], node.downstream) || isStoredInOldForm(state)) {
           yield* commit<RanActionState>({ ...state, downstream: node.downstream });
         }
         track(tracker, outputs, fqn, {
@@ -1844,6 +1832,7 @@ const converge = Effect.fn(function* (
           session: scopedSession,
           olds: oldProps,
           output: tracker[fqn].output,
+          protected: node.resource.RemovalPolicy === "protect",
         })
         .pipe(instrumentLifecycle("update", fqn, node.resource.Type, logicalId, instanceId));
 
@@ -2172,13 +2161,14 @@ const collectGarbage = Effect.fn(function* (plan: Plan, reportEvent: Reporter) {
             } as S,
           });
 
-        const report = (status: ApplyStatus) =>
+        const report = (status: ApplyStatus, message?: string) =>
           reportEvent({
             type: "apply.resource.status",
             fqn,
             id: logicalId,
             resourceType,
             status,
+            message,
             providerMode,
           });
 
@@ -2239,7 +2229,7 @@ const collectGarbage = Effect.fn(function* (plan: Plan, reportEvent: Reporter) {
                 Effect.gen(function* () {
                   unresolved.add(fqn);
                   failures.push({ fqn, logicalId, resourceType, cause });
-                  yield* report("fail");
+                  yield* report("fail", failureMessage(cause));
                   return "failed" as const;
                 }),
               ),
@@ -2425,6 +2415,7 @@ const collectGarbage = Effect.fn(function* (plan: Plan, reportEvent: Reporter) {
                   instanceId: node.instanceId,
                   resourceType: node.resourceType,
                   props: node.props,
+                  refs: node.refs,
                   providerVersion: node.providerVersion,
                   downstream: node.downstream,
                   bindings: excludeDeletedBindings(node.bindings),

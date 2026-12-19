@@ -45,7 +45,7 @@ export type ApiProps = {
   /**
    * Location (`us-central1`, …). Must match the ApiHub instance location.
    * Immutable — changing it replaces the API.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -323,11 +323,7 @@ export const ApiProvider = () =>
 
       if (current === undefined) {
         const created = yield* apihub
-          .createProjectsLocationsApis({
-            parent,
-            apiId,
-            body: desired,
-          })
+          .createProjectsLocationsApis({ ...desired, parent, apiId })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
       }
@@ -377,6 +373,7 @@ export const ApiProvider = () =>
         technicalChanged
       ) {
         current = yield* apihub.patchProjectsLocationsApis({
+          ...desired,
           name: currentName,
           updateMask: updateMaskOf(
             displayChanged ? "display_name" : undefined,
@@ -395,7 +392,6 @@ export const ApiProvider = () =>
             functionalChanged ? "api_functional_requirements" : undefined,
             technicalChanged ? "api_technical_requirements" : undefined,
           ),
-          body: { name: currentName, ...desired },
         });
       }
 

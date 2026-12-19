@@ -34,10 +34,13 @@ import { Bucket } from "@alchemy.run/aws/S3";
 import { Queue } from "@alchemy.run/aws/SQS";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as Output from "alchemy/Output";
+import { AwsV4Signer } from "aws4fetch";
 import * as Effect from "effect/Effect";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import { stageHash } from "../../stageHash.ts";
 
 const FLOCI_ENDPOINT = "http://localhost:4566";
 
@@ -49,9 +52,9 @@ const { test } = Test.make({ providers, dev: true });
 
 /**
  * Raw (non-distilled) call against the emulator gateway — out-of-band proof
- * that a resource exists IN THE EMULATOR, not the real cloud. The dummy
- * SigV4 Authorization header is never verified by the emulator; it only
- * carries the service/region/account scoping the gateway routes by.
+ * that a resource exists IN THE EMULATOR, not the real cloud. The emulator
+ * does not verify this dummy SigV4 Authorization header for SQS or DynamoDB;
+ * it only carries the service/region/account scoping the gateway routes by.
  */
 const rawAwsJson = Effect.fn(function* (options: {
   service: string;
@@ -74,16 +77,27 @@ const rawAwsJson = Effect.fn(function* (options: {
   );
 });
 
-/** Path-style S3 GET against the gateway (list the bucket's objects). */
+/**
+ * Path-style S3 GET against the gateway (list the bucket's objects). S3, like
+ * real S3 when the emulator enforces auth, checks the signature, so this one
+ * is signed for the emulator's dummy `test`/`test` credentials.
+ */
 const rawS3GetBucket = Effect.fn(function* (bucketName: string) {
   const client = yield* HttpClient.HttpClient;
+  const url = `${FLOCI_ENDPOINT}/${bucketName}`;
+  const signed = yield* Effect.tryPromise(() =>
+    new AwsV4Signer({
+      url,
+      method: "GET",
+      accessKeyId: "test",
+      secretAccessKey: "test",
+      service: "s3",
+      region: "us-east-1",
+    }).sign(),
+  );
   return yield* client.execute(
-    HttpClientRequest.get(`${FLOCI_ENDPOINT}/${bucketName}`).pipe(
-      HttpClientRequest.setHeaders({
-        "x-amz-date": "20260101T000000Z",
-        authorization:
-          "AWS4-HMAC-SHA256 Credential=test/20260101/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-date, Signature=dummy",
-      }),
+    HttpClientRequest.get(url).pipe(
+      HttpClientRequest.setHeaders(Object.fromEntries(signed.headers.entries())),
     ),
   );
 });
@@ -184,4 +198,58 @@ test.provider(
     tags: ["provider:aws", "provider:aws:dynamodb", "provider:aws:s3", "provider:aws:sqs", "local"],
     timeout: 240_000,
   },
+);
+
+test.provider(
+  "replaces an ACM certificate when its domain and Route 53 zone change together",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const suffix = `${stageHash(stack.stage)}.example.localhost`;
+      const deploy = (name: string, fromZone = false) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const zone = yield* AWS.Route53.HostedZone("Zone", { name });
+            const cert = yield* AWS.ACM.Certificate("Cert", {
+              domainName: fromZone ? zone.name.pipe(Output.map((n) => n.replace(/\.$/, ""))) : name,
+              hostedZoneId: zone.hostedZoneId,
+              dnsValidation: "external",
+            });
+            // An unknown tag alone must not replace a certificate.
+            const tagged = yield* AWS.ACM.Certificate("Tagged", {
+              domainName: `fixed.${suffix}`,
+              dnsValidation: "external",
+              tags: { Zone: zone.hostedZoneId },
+            });
+            return { cert, tagged };
+          }),
+        );
+
+      const first = yield* deploy(`a.${suffix}`);
+      const renamed = yield* deploy(`b.${suffix}`);
+      const derived = yield* deploy(`c.${suffix}`, true);
+      const repeated = yield* deploy(`c.${suffix}`, true);
+      const describe = (certificateArn: string) =>
+        rawAwsJson({
+          service: "acm",
+          region: regionOfArn(certificateArn),
+          target: "CertificateManager.DescribeCertificate",
+          contentType: "application/x-amz-json-1.1",
+          body: { CertificateArn: certificateArn },
+        });
+      const old = yield* describe(first.cert.certificateArn);
+      const current = yield* describe(derived.cert.certificateArn);
+      const detail = yield* current.json;
+      yield* stack.destroy();
+
+      expect(renamed.cert.certificateArn).not.toBe(first.cert.certificateArn);
+      expect(renamed.cert.domainName).toBe(`b.${suffix}`);
+      expect(renamed.tagged.certificateArn).toBe(first.tagged.certificateArn);
+      expect(derived.cert.certificateArn).not.toBe(renamed.cert.certificateArn);
+      expect(repeated.cert.certificateArn).toBe(derived.cert.certificateArn);
+      expect(old.status).toBe(404);
+      expect(detail).toMatchObject({ Certificate: { DomainName: `c.${suffix}` } });
+    }),
+  { tags: ["provider:aws", "provider:aws:acm", "provider:aws:route53", "local"], timeout: 120_000 },
 );

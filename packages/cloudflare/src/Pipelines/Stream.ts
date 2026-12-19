@@ -5,6 +5,7 @@ import type { PropsInput } from "alchemy/Input";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceClass } from "alchemy/Resource";
+import { isEffectOf } from "alchemy/Util/effect";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
 import * as Predicate from "effect/Predicate";
@@ -234,12 +235,8 @@ const constructStream = (id: string, props: unknown) =>
       recordSchema = n.recordSchema;
       return n.props;
     };
-    const normalized = Effect.isEffect(props)
-      ? // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- props are untyped; Effect-valued props are resolved by the engine
-        (props as Effect.Effect<unknown>).pipe(
-          Effect.flatMap(normalizeStreamProps),
-          Effect.map(capture),
-        )
+    const normalized = isEffectOf(props)
+      ? props.pipe(Effect.flatMap(normalizeStreamProps), Effect.map(capture))
       : capture(yield* normalizeStreamProps(props));
     const construct = StreamResource as unknown as (
       id: string,
@@ -370,6 +367,7 @@ export const Stream: StreamClass = Object.assign(
       ? Object.assign(Stream, args[0])
       : constructStream(args[0], (args as [string, unknown])[1]),
   StreamResource,
+  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the class is yieldable for its constructor; the Effect protocol erases its channels
   Effectable.Prototype({
     label: `Resource<${StreamTypeId}>`,
     evaluate: () => Effect.succeed((id: string, props: unknown) => constructStream(id, props)),
@@ -497,7 +495,7 @@ export const StreamProvider = () =>
       // 3. Sync — http and workerBinding are the only mutable aspects.
       //    Diff observed cloud state against the declared desired state
       //    and PATCH only the delta; skip the API entirely on a no-op.
-      const patch: pipelines.PatchStreamRequest = {
+      const patch: pipelines.UpdateStreamRequest = {
         accountId,
         streamId: observed.id,
       };
@@ -520,7 +518,7 @@ export const StreamProvider = () =>
         dirty = true;
       }
       if (dirty) {
-        observed = yield* pipelines.patchStream(patch);
+        observed = yield* pipelines.updateStream(patch);
       }
 
       return toAttributes(observed, accountId);

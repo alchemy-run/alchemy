@@ -15,6 +15,7 @@ import {
   Images,
   Json,
   KvNamespace,
+  Media,
   MtlsCertificate,
   Pipelines,
   Queue,
@@ -33,8 +34,8 @@ import {
   WorkerLoader,
   Workflows,
 } from "@alchemy.run/cloudflare-runtime/core/bindings";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { isInstantNamespaceLocalId } from "../KV/InstantNamespaceLocal.ts";
 import { isLocalId } from "../LocalRuntime.ts";
@@ -139,6 +140,10 @@ export const toRuntimeBinding = Effect.fn(function* (
             mode: isInstantNamespaceLocalId(b.namespaceId) ? "instant" : undefined,
           })
         : KvNamespace.remote(b.name, b.namespaceId);
+    case "media":
+      // Media Transformations has no local simulation, so the dev worker
+      // always proxies to the real service through the remote-binding bridge.
+      return Media.remote(b.name);
     case "mtls_certificate":
       return MtlsCertificate.remote(b.name, b.certificateId);
     case "pipelines":
@@ -171,7 +176,7 @@ export const toRuntimeBinding = Effect.fn(function* (
           binding: b.name,
           queueName: b.queueName,
           url,
-          token: typeof token === "string" ? token : Redacted.value(token),
+          token: reveal(token),
         });
       }
       return Queue.local({
@@ -211,7 +216,7 @@ export const toRuntimeBinding = Effect.fn(function* (
         keyJwk: b.keyJwk,
       });
     case "secret_text":
-      return Text.local(b.name, b.text);
+      return Text.local(b.name, reveal(b.text));
     case "secrets_store_secret":
       // A `dev:` store id belongs to a locally-emulated Secrets Store
       // (local Store/Secret providers seed the simulator); a real id is a
@@ -327,9 +332,11 @@ export const materializeRuntimeBindings = Effect.fn(function* (
     Text.local("ALCHEMY_STAGE", options.stack.stage),
     Text.local("ALCHEMY_CLOUDFLARE_ACCOUNT_ID", options.accountId),
     ...Object.entries(config.env ?? {})
-      .filter(([key]) => !descriptorNames.has(key))
+      // An undefined value binds nothing, as on a deploy: workerd rejects a
+      // binding without a value.
+      .filter(([key, value]) => !descriptorNames.has(key) && value !== undefined)
       .map(([key, value]) => {
-        const unredacted = Redacted.isRedacted(value) ? Redacted.value(value) : value;
+        const unredacted = reveal(value);
         return typeof unredacted === "string"
           ? Text.local(key, unredacted)
           : Json.local(key, unredacted);

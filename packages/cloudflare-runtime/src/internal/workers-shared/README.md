@@ -1,7 +1,7 @@
 # @distilled.cloud/vendor-workers-shared
 
 Private workspace package vendoring raw TypeScript source from
-[`@cloudflare/workers-shared`](https://github.com/cloudflare/workers-sdk/tree/8d98a15a05fa1f4d27654168ed16df1ff4ff1173/packages/workers-shared).
+[`@cloudflare/workers-shared`](https://github.com/cloudflare/workers-sdk/tree/b2bcd66cb72e37683f467be18117fe7b71964ec8/packages/workers-shared).
 This package does not bundle or publish; consumer packages in this monorepo
 import the `.ts` files directly and apply their own bundling.
 
@@ -28,7 +28,7 @@ project references:
 ## Provenance
 
 Sourced from [`cloudflare/workers-sdk`](https://github.com/cloudflare/workers-sdk)
-at commit [`8d98a15a05fa1f4d27654168ed16df1ff4ff1173`](https://github.com/cloudflare/workers-sdk/commit/8d98a15a05fa1f4d27654168ed16df1ff4ff1173) (path:
+at commit [`b2bcd66cb72e37683f467be18117fe7b71964ec8`](https://github.com/cloudflare/workers-sdk/commit/b2bcd66cb72e37683f467be18117fe7b71964ec8) (path:
 `packages/workers-shared`). Upstream license: MIT OR Apache-2.0.
 
 | Upstream path                                                                                         | Vendored path                                      |
@@ -41,6 +41,7 @@ at commit [`8d98a15a05fa1f4d27654168ed16df1ff4ff1173`](https://github.com/cloudf
 | `utils/helpers.ts`                                                                                    | `src/internal/workers-shared/node/helpers.ts`                              |
 | `utils/configuration/constructConfiguration.ts`                                                       | `src/internal/workers-shared/node/configuration/constructConfiguration.ts` |
 | `utils/tests/helpers.test.ts`                                                                         | `src/internal/workers-shared/node/tests/helpers.test.ts`                   |
+| `utils/tests/constructHeaders.test.ts`                                                                | `src/internal/workers-shared/node/tests/constructHeaders.test.ts`          |
 | `index.ts`                                                                                            | `src/internal/workers-shared/index.ts` (rewritten paths)                   |
 
 ## Consumer imports
