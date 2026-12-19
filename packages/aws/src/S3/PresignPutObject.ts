@@ -14,6 +14,30 @@ export interface PresignPutObjectRequest extends Omit<S3.PutObjectRequest, "Buck
 }
 
 /**
+ * Permissions the binding grants beyond `s3:PutObject` and
+ * `s3:PutObjectTagging`. A presigned URL can only do what its signer may, so
+ * a URL that sets `ACL`/`Grant*` or Object Lock fields needs these; without
+ * them S3 answers the upload with `AccessDenied`.
+ */
+export interface PresignPutObjectOptions {
+  /**
+   * Grant `s3:PutObjectAcl`, so URLs can set `ACL` and `Grant*`. This lets
+   * the host's credentials change any object's ACL, including making it
+   * public on a bucket that allows ACLs.
+   * @default false
+   */
+  acl?: boolean;
+  /**
+   * Grant `s3:PutObjectRetention` and `s3:PutObjectLegalHold`, so URLs can
+   * set `ObjectLockMode`, `ObjectLockRetainUntilDate` and
+   * `ObjectLockLegalHoldStatus`. Compliance-mode retention cannot be
+   * shortened or removed, even by the account owner.
+   * @default false
+   */
+  objectLock?: boolean;
+}
+
+/**
  * Mint presigned upload (PUT) URLs for objects in a {@link Bucket}.
  *
  * Takes the same input as `AWS.S3.PutObject`, without `Bucket` and `Body`.
@@ -26,11 +50,10 @@ export interface PresignPutObjectRequest extends Omit<S3.PutObjectRequest, "Buck
  * Presigning is a pure SigV4 computation performed client-side with the
  * Function's own credentials — no S3 API call is made. Because the URL
  * inherits the signer's IAM permissions, the binding grants the host
- * Function `s3:PutObject` on the bucket's objects, plus what the optional
- * fields need: `s3:PutObjectTagging` (`Tagging`), `s3:PutObjectAcl` (`ACL`,
- * `Grant*`), `s3:PutObjectRetention` (`ObjectLockMode`,
- * `ObjectLockRetainUntilDate`) and `s3:PutObjectLegalHold`
- * (`ObjectLockLegalHoldStatus`). A KMS key named by `SSEKMSKeyId` needs a
+ * Function `s3:PutObject` and `s3:PutObjectTagging` (`Tagging`) on the
+ * bucket's objects. `ACL`/`Grant*` and the Object Lock fields need wider
+ * permissions, granted only when asked for (see
+ * {@link PresignPutObjectOptions}). A KMS key named by `SSEKMSKeyId` needs a
  * grant of its own.
  *
  * ### Presigning Upload URLs
@@ -53,6 +76,16 @@ export interface PresignPutObjectRequest extends Omit<S3.PutObjectRequest, "Buck
  * // the browser sends: fetch(upload.url, { method: "PUT", headers: upload.headers, body })
  * ```
  *
+ * ### Object Lock and ACLs
+ * **Example:** Presign uploads that set a legal hold
+ * ```typescript
+ * const presignPutObject = yield* S3.PresignPutObject(bucket, { objectLock: true });
+ * const upload = yield* presignPutObject({
+ *   Key: "evidence/case-42.pdf",
+ *   ObjectLockLegalHoldStatus: "ON",
+ * });
+ * ```
+ *
  * @binding
  */
 export interface PresignPutObject extends Binding.Service<
@@ -60,6 +93,7 @@ export interface PresignPutObject extends Binding.Service<
   "AWS.S3.PresignPutObject",
   (
     bucket: Bucket,
+    options?: PresignPutObjectOptions,
   ) => Effect.Effect<
     (
       request: PresignPutObjectRequest,

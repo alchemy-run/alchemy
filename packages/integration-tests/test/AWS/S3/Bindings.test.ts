@@ -20,6 +20,9 @@ import PresignGetOnlyTestFunctionLive, {
   PresignGetOnlyTestFunction,
 } from "./fixtures/presign-get-only-handler.ts";
 import S3PresignTestFunctionLive, { S3PresignTestFunction } from "./fixtures/presign-handler";
+import PresignPutGrantsTestFunctionLive, {
+  PresignPutGrantsTestFunction,
+} from "./fixtures/presign-put-grants-handler.ts";
 
 const testOptions = { providers: AWS.providers() };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
@@ -38,6 +41,8 @@ let headBucket: { bucketName: string; bucketArn: string };
 let getOnlyUrl: string;
 let getOnlyRoleName: string;
 let getOnlyBucket: { bucketName: string; bucketArn: string };
+let putGrantsRoleName: string;
+let putGrantsBuckets: { plainArn: string; lockedArn: string };
 
 const policyDocument = Schema.fromJsonString(
   Schema.Struct({
@@ -232,6 +237,7 @@ describe(
               shared: yield* S3PresignTestFunction,
               head: yield* HeadObjectTestFunction,
               getOnly: yield* PresignGetOnlyTestFunction,
+              putGrants: yield* PresignPutGrantsTestFunction,
             };
           }).pipe(
             Effect.provide(
@@ -239,6 +245,7 @@ describe(
                 S3PresignTestFunctionLive,
                 HeadObjectTestFunctionLive,
                 PresignGetOnlyTestFunctionLive,
+                PresignPutGrantsTestFunctionLive,
               ),
             ),
           ),
@@ -252,6 +259,20 @@ describe(
         getOnlyRoleName = functions.getOnly.roleName;
         headBucket = yield* readBucketInfo(headUrl);
         getOnlyBucket = yield* readBucketInfo(getOnlyUrl);
+        putGrantsRoleName = functions.putGrants.roleName;
+        putGrantsBuckets = yield* HttpClient.get(functions.putGrants.functionUrl!).pipe(
+          Effect.flatMap((response) =>
+            response.status === 200
+              ? response.json
+              : Effect.fail(new Error(`Function not ready: ${response.status}`)),
+          ),
+          Effect.flatMap(
+            Schema.decodeUnknownEffect(
+              Schema.Struct({ plainArn: Schema.String, lockedArn: Schema.String }),
+            ),
+          ),
+          Effect.retry({ schedule: Schedule.spaced("1 second"), times: 10 }),
+        );
         const readinessUrl = `${baseUrl}/bucket-name`;
 
         yield* Effect.logInfo(`S3 test setup: probing readiness at ${readinessUrl}`);
@@ -283,7 +304,14 @@ describe(
         // (bucketName is captured in beforeAll; skip if setup never got there).
         // afterAll lacks the providers layer test bodies get, so provide it for
         // the out-of-band distilled call.
-        for (const name of [bucketName, headBucket?.bucketName, getOnlyBucket?.bucketName]) {
+        for (const name of [
+          bucketName,
+          headBucket?.bucketName,
+          getOnlyBucket?.bucketName,
+          // arn:aws:s3:::<name>
+          putGrantsBuckets?.plainArn.split(":").pop(),
+          putGrantsBuckets?.lockedArn.split(":").pop(),
+        ]) {
           if (name) {
             yield* Core.withProviders(assertBucketDeleted(name), testOptions, "S3Bindings");
           }
@@ -293,6 +321,28 @@ describe(
     );
 
     describe("PresignPutObject", () => {
+      test.provider(
+        "grants ACL and Object Lock permissions only when asked for",
+        () =>
+          Effect.gen(function* () {
+            const { plainArn, lockedArn } = putGrantsBuckets;
+            expect(yield* s3RolePermissions(putGrantsRoleName)).toEqual(
+              [
+                { effect: "Allow", action: "s3:PutObject", resource: `${plainArn}/*` },
+                { effect: "Allow", action: "s3:PutObjectTagging", resource: `${plainArn}/*` },
+                { effect: "Allow", action: "s3:PutObject", resource: `${lockedArn}/*` },
+                { effect: "Allow", action: "s3:PutObjectAcl", resource: `${lockedArn}/*` },
+                { effect: "Allow", action: "s3:PutObjectLegalHold", resource: `${lockedArn}/*` },
+                { effect: "Allow", action: "s3:PutObjectRetention", resource: `${lockedArn}/*` },
+                { effect: "Allow", action: "s3:PutObjectTagging", resource: `${lockedArn}/*` },
+              ].sort(
+                (a, b) => a.action.localeCompare(b.action) || a.resource.localeCompare(b.resource),
+              ),
+            );
+          }),
+        { tags: ["provider:aws:iam"] },
+      );
+
       test.provider(
         "uploads a body via a Lambda-minted presigned PUT URL",
         (_stack) =>
