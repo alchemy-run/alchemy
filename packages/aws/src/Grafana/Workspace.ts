@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import { sameValue } from "alchemy/Util/equal";
+import { toRedacted } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
@@ -53,9 +54,10 @@ export interface WorkspaceProps {
   /**
    * ARN of an IAM role the workspace uses to access AWS data sources and
    * notification channels. Required when `permissionType` is
-   * `CUSTOMER_MANAGED`.
+   * `CUSTOMER_MANAGED`. An `IAM.Role`'s `roleArn`; a `Redacted` value is
+   * accepted too.
    */
-  workspaceRoleArn?: Redacted.Redacted<string>;
+  workspaceRoleArn?: string | Redacted.Redacted<string>;
   /**
    * AWS services the workspace can query as data sources (e.g.
    * `PROMETHEUS`, `CLOUDWATCH`, `XRAY`).
@@ -228,7 +230,10 @@ export const WorkspaceProvider = () =>
               authenticationProviders: news!.authenticationProviders,
               workspaceName: news!.name,
               workspaceDescription: news!.description,
-              workspaceRoleArn: news!.workspaceRoleArn,
+              workspaceRoleArn:
+                news!.workspaceRoleArn === undefined
+                  ? undefined
+                  : toRedacted(news!.workspaceRoleArn),
               workspaceDataSources: news!.dataSources,
               grafanaVersion: news!.grafanaVersion,
               tags: desiredTags,
@@ -247,7 +252,10 @@ export const WorkspaceProvider = () =>
                 workspaceName: news!.name,
                 workspaceDescription: news!.description,
                 workspaceDataSources: news!.dataSources,
-                workspaceRoleArn: news!.workspaceRoleArn,
+                workspaceRoleArn:
+                  news!.workspaceRoleArn === undefined
+                    ? undefined
+                    : toRedacted(news!.workspaceRoleArn),
               });
               ws = yield* waitActive(ws.id);
             }
