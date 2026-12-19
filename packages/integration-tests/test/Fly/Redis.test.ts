@@ -592,6 +592,7 @@ describe.sequential("Redis", () => {
               Effect.gen(function* () {
                 return yield* Fly.Redis("Hardened", {
                   name: explicitName,
+                  primaryRegion: "fra",
                   orgSlug,
                   eviction: true,
                   readRegions: ["iad", "zzz"],
