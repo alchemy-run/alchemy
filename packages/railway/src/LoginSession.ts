@@ -37,12 +37,12 @@ export const RAILWAY_CLI_LOGIN_HOST = "https://railway.com";
  * ```
  */
 export const loginSessionUrl = (
-  code: string,
+  code: Redacted.Redacted<string>,
   options?: { hostname?: string; host?: string },
 ): string => {
   const hostname = options?.hostname ?? "alchemy";
   const host = (options?.host ?? RAILWAY_CLI_LOGIN_HOST).replace(/\/+$/, "");
-  const payload = `wordCode=${code}&hostname=${hostname}`;
+  const payload = `wordCode=${Redacted.value(code)}&hostname=${hostname}`;
   const encoded = Buffer.from(payload).toString("base64").replace(/\+/g, "-").replace(/\//g, "_");
   return `${host}/cli-login?d=${encoded}`;
 };
@@ -66,11 +66,17 @@ const LOGIN_POLL_TIMES = 300;
 
 export const createLoginSession = Query.fn(() => Railway.loginSessionCreate());
 
-export const cancelLoginSession = Query.fn((code: string) => Railway.loginSessionCancel({ code }));
+export const cancelLoginSession = Query.fn((code: Redacted.Redacted<string>) =>
+  Railway.loginSessionCancel({ code }),
+);
 
-const verifyLoginSession = Query.fn((code: string) => Railway.loginSessionVerify({ code }));
+const verifyLoginSession = Query.fn((code: Redacted.Redacted<string>) =>
+  Railway.loginSessionVerify({ code }),
+);
 
-const consumeLoginSession = Query.fn((code: string) => Railway.loginSessionConsume({ code }));
+const consumeLoginSession = Query.fn((code: Redacted.Redacted<string>) =>
+  Railway.loginSessionConsume({ code }),
+);
 
 /**
  * Poll `loginSessionVerify` then
@@ -82,7 +88,7 @@ const consumeLoginSession = Query.fn((code: string) => Railway.loginSessionConsu
  * Exhaustion returns `undefined` (not a failure) so the AuthProvider can
  * surface a timeout rather than a poll error.
  */
-export const pollLoginSessionToken = (code: string) =>
+export const pollLoginSessionToken = (code: Redacted.Redacted<string>) =>
   verifyLoginSession(code).pipe(
     Effect.catchTag("RailwayNotFound", () => Effect.succeed(false)),
     Effect.flatMap(() =>

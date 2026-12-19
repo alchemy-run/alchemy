@@ -1,9 +1,7 @@
 import {
   decodeWithSchema,
   encodeRecords,
-  fromBase64,
   fromConsumedRecords,
-  toBase64,
   toProduceRecords,
   wireSize,
 } from "@alchemy.run/cloudflare/K2/K2Codec";
@@ -23,6 +21,7 @@ import { describe, expect, it } from "@alchemy.run/test";
 import * as k2 from "@distilled.cloud/cloudflare/unstable/k2";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -62,12 +61,6 @@ const run = <A>(stream: Stream.Stream<A>, client: WriteStreamClient<A>) =>
   );
 
 describe("Cloudflare K2 records and StreamSink", { tags: ["unit", "local"] }, () => {
-  it("round-trips bytes through standard base64", () => {
-    const bytes = Uint8Array.from({ length: 70_000 }, (_, i) => i % 256);
-    expect(fromBase64(toBase64(bytes))).toEqual(bytes);
-    expect(toBase64(new TextEncoder().encode("hi?"))).toEqual("aGk/");
-  });
-
   it("encodes strings as UTF-8 and drops empty headers", () => {
     const [a, b] = encodeRecords([
       { content: "é", headers: {} },
@@ -82,7 +75,7 @@ describe("Cloudflare K2 records and StreamSink", { tags: ["unit", "local"] }, ()
   it.effect("decodes consumed JSON records with a schema", () =>
     Effect.gen(function* () {
       const consumed = fromConsumedRecords([
-        { timestampMs: 1000, content: toBase64(new TextEncoder().encode('{"id":7}')) },
+        { timestampMs: 1000, content: Base64.encode(new TextEncoder().encode('{"id":7}')) },
       ]);
       expect(consumed[0]!.timestamp.getTime()).toEqual(1000);
       expect(consumed[0]!.headers).toEqual({});
@@ -90,7 +83,7 @@ describe("Cloudflare K2 records and StreamSink", { tags: ["unit", "local"] }, ()
       expect(decoded!.value).toEqual({ id: 7 });
 
       const bad = fromConsumedRecords([
-        { timestampMs: 0, content: toBase64(new TextEncoder().encode("not json")) },
+        { timestampMs: 0, content: Base64.encode(new TextEncoder().encode("not json")) },
       ]);
       const error = yield* decodeWithSchema(Order)(bad).pipe(Effect.flip);
       expect(error._tag).toEqual("K2SchemaError");

@@ -3,6 +3,7 @@ import { sandboxOf } from "@alchemy.run/ai/Sandbox";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import type * as Layer from "effect/Layer";
@@ -25,14 +26,6 @@ export interface Desk {
   suspend(key: string): Effect.Effect<unknown, unknown, RuntimeContext>;
   remove(key: string): Effect.Effect<unknown, unknown, RuntimeContext>;
 }
-
-const toBase64 = (bytes: Uint8Array) => {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-};
 
 /** A Durable Object that uses the sandboxes of the Layer it is given, as a harness does. */
 export const desk = <E, R>(sandboxes: Layer.Layer<AI.Sandboxes, E, R>) =>
@@ -69,7 +62,9 @@ export const desk = <E, R>(sandboxes: Layer.Layer<AI.Sandboxes, E, R>) =>
         ),
       read: (key, path) =>
         Effect.flatMap(service.open(key), (sandbox) =>
-          Effect.map(sandboxOf(sandbox).readFile(path), (bytes) => ({ base64: toBase64(bytes) })),
+          Effect.map(sandboxOf(sandbox).readFile(path), (bytes) => ({
+            base64: Base64.encode(bytes),
+          })),
         ),
       suspend: (key) => service.suspend(key),
       remove: (key) => service.remove(key),

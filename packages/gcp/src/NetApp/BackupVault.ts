@@ -65,7 +65,7 @@ export type BackupVaultProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the vault. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
