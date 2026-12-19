@@ -1632,6 +1632,9 @@ const fillUndefined = <T>(desired: T, observed: T): T => {
   if (desired === undefined) return observed;
   if (
     desired === null ||
+    // A Redacted value (e.g. `Comment`) has no own keys: spreading it would
+    // yield a plain `{}` that the request encoder rejects.
+    Redacted.isRedacted(desired) ||
     typeof desired !== "object" ||
     Array.isArray(desired) ||
     observed === null ||
