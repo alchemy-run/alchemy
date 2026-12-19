@@ -48,7 +48,7 @@ import { type Assets, type AssetsConfig, type AssetsProps } from "./Assets.ts";
 import type { RetiringClass } from "./DurableObjectRetirement.ts";
 import { Request } from "./Request.ts";
 import type { ModuleRule } from "./Sources/Prebuilt.ts";
-import type { WorkerBuildOptions } from "./Sources/Rolldown.ts";
+import type { WorkerBuildOptions, WorkerRuntimeServicesOptions } from "./Sources/Rolldown.ts";
 import type { WorkerAccessConfig, WorkerAccessIdentity } from "./WorkerAccess.ts";
 import type { WorkerBinding, WorkerBindingResource } from "./WorkerBinding.ts";
 import { transformWorkerDomainProps } from "./WorkerDomainDns.ts";
@@ -61,6 +61,7 @@ import {
 
 export * from "./WorkerRuntime.ts";
 export { WorkerDomainDnsError } from "./WorkerDomainDns.ts";
+export type { WorkerBuildOptions, WorkerRuntimeServicesOptions };
 
 export const isWorker = <T>(value: T): value is T & Worker => isResourceOfType(value, WorkerTypeId);
 
@@ -2429,6 +2430,23 @@ const withDeclarationRef = <P extends Pick<ResourceClass<Worker>, "ref">>(platfo
  *   main: "./src/worker.ts",
  *   build: {
  *     pure: { packages: ["my-lib", "@my-scope/*"] },
+ *   },
+ * }
+ * ```
+ *
+ * **Example:** Leave out bridge services the Worker doesn't use
+ * An Effect Worker bundles `@effect/platform-node`, the OTLP exporters
+ * and a pretty console logger by default. Turn off the ones you don't
+ * need, or pass `runtimeServices: false` to drop all three.
+ * ```typescript
+ * {
+ *   main: import.meta.url,
+ *   build: {
+ *     runtimeServices: {
+ *       node: false, // FileSystem, Path, ChildProcessSpawner, ...
+ *       telemetry: false, // bound OTLP export; Telemetry.layer(...) still runs
+ *       logger: false, // Logger.consolePretty()
+ *     },
  *   },
  * }
  * ```
