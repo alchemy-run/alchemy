@@ -2952,7 +2952,9 @@ lifecycle(6, process.env.AWS_TEST_RDS_DBINSTANCE)(
         stack.deploy(program(replicas)).pipe(Effect.provideService(HttpClient.HttpClient, client));
       const sourceWrites = (sourceId: string) =>
         requests.filter(
-          (request) => request.instance === sourceId && request.action !== "DescribeDBInstances",
+          (request) =>
+            request.instance?.toLowerCase() === sourceId.toLowerCase() &&
+            request.action !== "DescribeDBInstances",
         );
 
       const first = yield* deploy();
@@ -2971,7 +2973,7 @@ lifecycle(6, process.env.AWS_TEST_RDS_DBINSTANCE)(
       expect(
         requests
           .filter((request) => request.action === "CreateDBInstanceReadReplica")
-          .map((request) => request.instance),
+          .map((request) => request.instance?.toLowerCase()),
       ).toEqual([added.replica!.dbInstanceIdentifier]);
       expect(added.replica!.readReplicaSourceDBInstanceIdentifier).toBe(sourceId);
       expect(added.replica!.endpointAddress).toBeDefined();
