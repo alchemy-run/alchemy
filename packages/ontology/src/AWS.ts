@@ -499,9 +499,12 @@ export const Athena = (options: {
           Effect.map(([database, name]) => `"${database}"."${name}"`),
         ),
         query: Effect.fn(function* (sql: string) {
-          const result = yield* runQuery({
-            QueryString: sql,
-            QueryExecutionContext: { Database: yield* database },
+          const { columns, rows } = yield* Effect.gen(function* () {
+            const result = yield* runQuery({
+              QueryString: sql,
+              QueryExecutionContext: { Database: yield* database },
+            });
+            return { columns: result.columns, rows: yield* Stream.runCollect(result.rows) };
           }).pipe(
             Effect.mapError(
               (cause) =>
@@ -511,11 +514,6 @@ export const Athena = (options: {
                 }),
             ),
           );
-          const { columns } = result;
-          // A SELECT's first row repeats its column names.
-          const rows = result.rows[0]?.every((cell, i) => cell === columns[i])
-            ? result.rows.slice(1)
-            : result.rows;
           return rows.map((row) =>
             Object.fromEntries(columns.map((column, i) => [column, row[i]])),
           );

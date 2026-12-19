@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Stream from "effect/Stream";
+import { presignRoutes } from "../../S3Presign.ts";
 
 export const BUCKET_PORT = 3000;
 export const OBJECT_KEY = "alchemy-marker.txt";
@@ -46,6 +47,8 @@ export default class BucketApi extends Fly.Service<BucketApi>()(
   Effect.gen(function* () {
     const putObject = yield* Fly.PutObject(Data);
     const getObject = yield* Fly.GetObject(Data);
+    const presignPutObject = yield* Fly.PresignPutObject(Data);
+    const presignGetObject = yield* Fly.PresignGetObject(Data);
 
     return {
       fetch: Effect.gen(function* () {
@@ -77,8 +80,18 @@ export default class BucketApi extends Fly.Service<BucketApi>()(
           });
         }
 
+        const presigned = presignRoutes(path, presignPutObject, presignGetObject);
+        if (presigned) return yield* presigned;
+
         return yield* HttpServerResponse.json({ ok: false }, { status: 404 });
       }),
     };
-  }).pipe(Effect.provide([Fly.PutObjectHttp, Fly.GetObjectHttp])),
+  }).pipe(
+    Effect.provide([
+      Fly.PutObjectHttp,
+      Fly.GetObjectHttp,
+      Fly.PresignPutObjectHttp,
+      Fly.PresignGetObjectHttp,
+    ]),
+  ),
 ) {}

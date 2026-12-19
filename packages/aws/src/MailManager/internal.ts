@@ -1,5 +1,6 @@
 import * as mm from "@distilled.cloud/aws/mailmanager";
 import { diffTags, tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 
@@ -60,24 +61,4 @@ export const repeatUntilMailManagerStable = <A, E, R>(
     times,
   });
 
-/**
- * Deep structural equality on JSON-ish values with key order and
- * `undefined`-valued members normalized away. Used to compare desired config
- * structs (rules, policy statements, authentication) against observed cloud
- * state.
- */
-const normalize = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(normalize);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, v]) => v !== undefined)
-        .sort(([l], [r]) => l.localeCompare(r))
-        .map(([k, v]) => [k, normalize(v)]),
-    );
-  }
-  return value;
-};
-
-export const sameShape = (l: unknown, r: unknown) =>
-  JSON.stringify(normalize(l)) === JSON.stringify(normalize(r));
+export const sameShape = (l: unknown, r: unknown) => stableJson(l) === stableJson(r);

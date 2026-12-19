@@ -1,0 +1,843 @@
+{
+  "Abacus.Abaci": {
+    "Abacus.ACountIsNeverNegative": "proved",
+    "Abacus.ACountNeverFalls": "proved",
+    "models reached": 1,
+    "taken for granted": [
+      "no instance of Abacus records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "AbacusSlipping.AbacusSlipping": {
+    "Abacus.ACountIsNeverNegative": "proved",
+    "Abacus.ACountNeverFalls": "proved",
+    "models reached": 1,
+    "taken for granted": [
+      "no instance of Abacus records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Basket.Baskets": {
+    "Basket.CountIsNotBelowNothing": "checked: Add is not shown to keep it",
+    "Basket.EveryItemIsAbove": "proved",
+    "Basket.CountIsHowMany": "checked: Add is not shown to keep it",
+    "Basket.TotalIsTheSum": "checked: Add is not shown to keep it",
+    "Basket.NoItemIsThree": "broken",
+    "Basket.HoldsAtMostOne": "broken",
+    "Basket.TheFirstIsAbove": "checked: the proof is not followed through the rule: line 43, a value read by its place, `list[i]` is something only a search runs"
+  },
+  "Board.Board": {
+    "Card.ACardKeepsItsAuthor": "broken",
+    "Tally.NeverOverThree": "proved",
+    "Tally.OnlyGoesUp": "proved",
+    "models reached": 3
+  },
+  "Booking.Booking": {
+    "OneTicketPerSeat": "broken",
+    "models reached": 61
+  },
+  "Booth.Booth": {
+    "OneTicketPerSeat": "broken",
+    "models reached": 61
+  },
+  "Brim.Bar": {
+    "Glass.ThreeGlassesAreNeverFiftySeven": "broken",
+    "Clock.NeverSeven": "proved"
+  },
+  "Chore.Chores": {
+    "EveryChoreIsDropped": "checked: it does not hold of where an instance starts",
+    "models reached": 88
+  },
+  "Chore.Lingering": {
+    "EveryChoreIsDropped": "broken",
+    "models reached": 13
+  },
+  "Club.Club": {
+    "AMemberIsInTheirSeat": "proved",
+    "ATakenSeatHasItsMember": "proved",
+    "models reached": 1
+  },
+  "Club.Vague": {
+    "ASeatedMembersSeatIsTaken": "checked: a step is not shown to keep it",
+    "models reached": 56
+  },
+  "Club.Careless": {
+    "AMemberIsInTheirSeat": "broken",
+    "models reached": 19
+  },
+  "Club.Park": {
+    "AMemberIsOnTheirBench": "broken",
+    "models reached": 19
+  },
+  "Counted.Tallies": {
+    "Tally.ATallyIsNeverNegative": "proved",
+    "models reached": 1
+  },
+  "Courier.Courier": {
+    "VatNeverOverdrawn": "checked: OpenVat is not shown to keep it",
+    "VatClosedEmpty": "broken",
+    "VatHoldsWhatCameIn": "broken",
+    "VatClosedCount": "checked: it reads Vat, and is proved only of whole numbers that are exact",
+    "NoTicketLeftAsked": "proved",
+    "TicketDoneAsksSomething": "proved",
+    "TicketDoneWasDrawn": "checked: FinishTicket is not shown to keep it",
+    "TicketDoneIsWhatWasDrawn": "checked: DrawVat is not shown to keep it",
+    "TicketEndsOnce": "proved",
+    "TicketAskedOfAStore": "checked: FinishTicket is not shown to keep it"
+  },
+  "Depot.Depots": {
+    "ACrateIsLoaded": "reached",
+    "AColdDepotOpens": "reached",
+    "Crate.HoldsNoMoreThanItsLimit": "broken",
+    "models reached": 90,
+    "not run": [
+      "SealDepot.seal is held to something no value is made for, and nothing with it is sent: give its schema `examples`, and they are what is tried"
+    ]
+  },
+  "Dial.Dials": {
+    "NoDialSticks": "broken",
+    "models reached": 19
+  },
+  "Dial.Switches": {
+    "NoSwitchBreaks": "proved",
+    "models reached": 1
+  },
+  "Echo.Echoes": {
+    "CaughtNoMoreThanPoured": "proved",
+    "EchoedIsWhatWasCalled": "broken",
+    "models reached": 329
+  },
+  "Emptied.Emptied": {
+    "WhatIsKeptIsTheBalance": "checked: the proof is not followed through DoubleDeposits: line 66, `.every(…)` is something only a search runs",
+    "SomethingWasWithdrawn": "reached",
+    "Coffer.NeverOverdrawn": "checked: a step is not shown to leave a state its schema allows",
+    "Coffer.CountsItsDeposits": "checked: a step is not shown to leave a state its schema allows"
+  },
+  "Errand.Errands": {
+    "NoErrandIsLeftAsked": "checked: Ask is not shown to keep it",
+    "EveryErrandEnds": "checked: it does not hold of where an instance starts"
+  },
+  "Errand.Careless": {
+    "NoErrandIsLeftAsked": "broken",
+    "models reached": 2123
+  },
+  "Errand.Echoing": {
+    "NoErrandIsLeftAsked": "broken",
+    "models reached": 1870
+  },
+  "Errand.Crowded": {
+    "NoErrandIsLeftAsked": "broken",
+    "models reached": 125
+  },
+  "Errand.Notes": {
+    "NoNoteStaysLapsed": "broken",
+    "models reached": 25
+  },
+  "Errands.Errands": {
+    "NoErrandLeftAsked": "proved",
+    "models reached": 1
+  },
+  "Errands.Stalled": {
+    "NoErrandLeftAsked": "broken",
+    "models reached": 109
+  },
+  "Errands.Handed": {
+    "NoErrandLeftAsked": "proved",
+    "models reached": 1
+  },
+  "Errands.Idle": {
+    "NoErrandLeftAsked": "broken",
+    "models reached": 19
+  },
+  "Errands.Cried": {
+    "NoErrandLeftAsked": "proved",
+    "models reached": 1
+  },
+  "Face.Faces": {
+    "Face.StaysOnTheFace": "proved",
+    "Face.LeftIsWithinFive": "proved",
+    "Face.LeftIsNotBelowNothing": "broken",
+    "Face.LabelSaysDial": "proved",
+    "Face.LabelIsShort": "checked: the proof is not followed through the rule: line 36, `.length` is something only a search runs",
+    "Face.LabelIsOnlyTheWord": "broken"
+  },
+  "Fleet.Fleet": {
+    "AGarageHoldsItsVans": "checked: the proof is not followed through ParkVan: line 111, `.some(…)` is something only a search runs",
+    "NoGarageIsKeptEmpty": "checked: the proof is not followed through ParkVan: line 121, `.every(…)` is something only a search runs",
+    "AFullGarageWasNoticed": "checked: the proof is not followed through ParkVan: line 123, `.every(…)` is something only a search runs",
+    "NoGarageHoldsTwo": "broken",
+    "models reached": 140
+  },
+  "Forget.Patrons": {
+    "WhoAskedIsForgotten": "checked: AskToForget is not shown to keep it",
+    "SomeoneIsForgotten": "reached",
+    "Patron.ForgottenOnlyWhenAsked": "checked: MarkForgotten is not shown to keep it"
+  },
+  "Foyer.Foyer": {
+    "NoPatronIsLeftQueued": "checked: ComeIn is not shown to keep it",
+    "NoHallSeatsTwo": "broken",
+    "AHallThatHadPatronsSeatedOne": "broken",
+    "models reached": 309
+  },
+  "Funnel.Funnel": {
+    "PurseNeverOverdrawn": "broken",
+    "PurseHoldsWhatCameIn": "broken",
+    "PurseDrawsNoMoreThanFills": "broken",
+    "CrateNeverOverdrawn": "checked: OpenCrate is not shown to keep it",
+    "CrateClosedEmpty": "broken",
+    "CrateHoldsWhatCameIn": "broken",
+    "CrateClosedCount": "checked: it reads Crate, and is proved only of whole numbers that are exact",
+    "CrateDrawsNoMoreThanFills": "checked: DrawCrate is not shown to keep it",
+    "CrateFilledNoMoreThanPurseDrawn": "checked: FillCrate is not shown to keep it"
+  },
+  "Gate.Gates": {
+    "NoGateFires": "checked: the proof is not followed through Arm: line 34, `LATE` is something only a search runs",
+    "models reached": 4,
+    "not run": [
+      "Gate.model.ts:34: LATE, which the engine did not make: Gate.model.ts:23: DateTime.makeUnsafe, which the engine has no model for"
+    ]
+  },
+  "Guestbook.LaterVisits": {
+    "SignedTheDayItOpened": "reached",
+    "SignedTheNextDay": "reached",
+    "models reached": 14
+  },
+  "Guestbook.Visits": {
+    "SignedTheDayItOpened": "reached",
+    "models reached": 14
+  },
+  "Hold.Wallets": {
+    "Wallet.NeverOverdrawn": "proved",
+    "Till.NeverOverdrawn": "broken",
+    "models reached": 51,
+    "taken for granted": [
+      "no instance of Till records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly",
+      "no instance of Wallet records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Idle.Springs": {
+    "Spring.IsWound": "checked: it does not hold of where an instance starts",
+    "Coil.WoundFurther": "proved",
+    "Pair.BothAreWoundFurther": "proved",
+    "taken for granted": [
+      "no instance of Coil records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly",
+      "no instance of Spring records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Jar.Pantry": {
+    "Jar.NeverBelowNothing": "broken",
+    "Jar.NeverOverThree": "broken",
+    "Jar.NeverLosesAny": "broken",
+    "Jar.ASealedJarKeepsWhatItHolds": "broken",
+    "Jar.SealedOnce": "broken",
+    "models reached": 132
+  },
+  "Journal.Journal": {
+    "EveryNoteIsLogged": "checked: the proof is not followed through Write: line 78, `.some(…)` is something only a search runs",
+    "Note.EditsAreCounted": "proved",
+    "not run": [
+      "what compacts Note is not run in a search: a view or a projection is built from its events"
+    ],
+    "taken for granted": [
+      "no instance of Note records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Judge.Race": {
+    "NobodyFinishesSecond": "broken",
+    "models reached": 239
+  },
+  "Kiosk.Kiosk": {
+    "SomethingIsSold": "reached",
+    "Shelf.NeverBelowZero": "proved",
+    "models reached": 16,
+    "taken for granted": [
+      "no instance of Shelf records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Kiosk.Shut": {
+    "SomethingIsSold": "unreached",
+    "Bare.NeverBelowZero": "proved",
+    "taken for granted": [
+      "no instance of Bare records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Kitty.Kitty": {
+    "PurseNeverOverdrawn": "checked: OpenPurse is not shown to keep it",
+    "PurseClosedEmpty": "proved",
+    "PurseHoldsWhatCameIn": "broken",
+    "PurseClosedCount": "checked: it reads Purse, and is proved only of whole numbers that are exact",
+    "PurseDrawsNoMoreThanFills": "checked: DrawPurse is not shown to keep it"
+  },
+  "Label.Shelf": {
+    "NoLabelSaysMoreThanTwo": "broken",
+    "models reached": 105
+  },
+  "Label.Still": {
+    "NoLabelSaysMoreThanTwo": "proved",
+    "models reached": 1
+  },
+  "Ladder.Ladder": {
+    "NobodyReachesTheTop": "broken",
+    "models reached": 41,
+    "taken for granted": [
+      "no instance of Climber records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Language.Language": {
+    "Page.AnEmptyTextIsFalse": "proved",
+    "Page.ATextOfNoughtIsTrue": "checked: the proof is not followed through the rule: line 141, a text written with `${…}` is something only a search runs",
+    "Page.AnEmptyListIsTrue": "proved",
+    "Page.AnObjectIsTrue": "proved",
+    "Page.NothingIsFalse": "proved",
+    "Page.OrGivesTheFirstThatIsTrue": "proved",
+    "Page.OrGivesTheLastWhereNoneIs": "proved",
+    "Page.AndGivesTheFirstThatIsFalse": "proved",
+    "Page.AndGivesTheLastWhereAllAre": "proved",
+    "Page.CoalesceKeepsWhatIsFalse": "proved",
+    "Page.CoalesceLeavesNothing": "checked: the proof is not followed through the rule: line 150, a value read by its place, `list[i]` is something only a search runs",
+    "Page.NotTurnsAround": "proved",
+    "Page.NothingIsNotWhatIsNotThere": "checked: the proof is not followed through the rule: line 153, a value read by its place, `list[i]` is something only a search runs",
+    "Page.WhatIsNotThereIsItself": "checked: the proof is not followed through the rule: line 154, a value read by its place, `list[i]` is something only a search runs",
+    "Page.NoPlaceIsPastTheEnd": "proved",
+    "Page.NoPlaceIsBeforeTheStart": "proved",
+    "Page.NoPlaceIsBetweenTwo": "proved",
+    "Page.AChainStopsAtNothing": "checked: the proof is not followed through the rule: line 159, a value read by its place, `list[i]` is something only a search runs",
+    "Page.AConditionalPicksOne": "proved",
+    "Page.AnObjectKeepsTheOrderItWasWrittenIn": "checked: the proof is not followed through the rule: line 164, `Object.keys(…)` is something only a search runs",
+    "Page.AnObjectListsItsValuesInOrder": "checked: the proof is not followed through the rule: line 165, `Object.values(…)` is something only a search runs",
+    "Page.AnObjectListsItsEntriesInOrder": "checked: the proof is not followed through the rule: line 167, `Object.entries(…)` is something only a search runs",
+    "Page.AnObjectHasAsManyKeysAsNames": "checked: the proof is not followed through the rule: line 169, `Object.keys(…)` is something only a search runs",
+    "Page.ALaterFieldWins": "proved",
+    "Page.AnEarlierSpreadLoses": "proved",
+    "Page.ASpreadKeepsTheRest": "proved",
+    "Page.AFieldThatIsNotThere": "proved",
+    "Page.AFieldByName": "proved",
+    "Page.AComputedName": "checked: the proof is not followed through the rule: line 175, an object written out is something only a search runs",
+    "Page.AShorthandField": "checked: the proof is not followed through the rule: line 176, `named(…)` is something only a search runs",
+    "Page.ANamedFieldAndTheRest": "proved",
+    "Page.AListSpreadsInPlace": "proved",
+    "Page.AListSpreadsInOrder": "checked: the proof is not followed through the rule: line 181, a value read by its place, `list[i]` is something only a search runs",
+    "Page.AListJoinsAnother": "proved",
+    "Page.AListMaps": "checked: the proof is not followed through the rule: line 183, a value read by its place, `list[i]` is something only a search runs",
+    "Page.AListKeeps": "proved",
+    "Page.AListFindsTheFirst": "checked: the proof is not followed through the rule: line 185, `.find(…)` is something only a search runs",
+    "Page.AListFindsNothing": "checked: the proof is not followed through the rule: line 186, `.find(…)` is something only a search runs",
+    "Page.AnEmptyListHasNoneAndAll": "proved",
+    "Page.AListFlattensOneLevel": "proved",
+    "Page.AListAddsUp": "proved",
+    "Page.AListOfTextHoldsOne": "checked: the proof is not followed through the rule: line 192, `.includes(…)` is something only a search runs",
+    "Page.TheMostOfAList": "checked: the proof is not followed through the rule: line 193, `...list` is something only a search runs",
+    "Page.AListTakenApart": "checked: the proof is not followed through the rule: line 194, `firstOf(…)` is something only a search runs",
+    "Page.AShortListTakenApart": "proved",
+    "Page.ATextJoins": "checked: the proof is not followed through the rule: line 198, `+` is something only a search runs",
+    "Page.ATextInATemplate": "proved",
+    "Page.ATextIsAsLongAsItIs": "checked: the proof is not followed through the rule: line 200, `.length` is something only a search runs",
+    "Page.ATextIsOrdered": "proved",
+    "Page.ASwitchRunsOnThroughTheNextCase": "proved",
+    "Page.ASwitchStopsAtABreak": "proved",
+    "Page.ASwitchFallsBackToDefaultAndRunsOn": "proved",
+    "Page.ASwitchMatchesAfterDefault": "proved",
+    "Page.ALoopStopsAtABreak": "proved",
+    "Page.ALoopSkipsAtAContinue": "proved",
+    "Page.ALoopCountsUp": "proved",
+    "Page.ALoopRunsWhileItHolds": "proved",
+    "Page.AnArgumentLeftOutTakesWhatItIsGiven": "checked: the proof is not followed through the rule: a function that takes `...rest` is something only a search runs",
+    "Page.AnArgumentThatIsNotThereTakesItToo": "proved",
+    "Page.TheRestOfTheArguments": "proved",
+    "Page.AFunctionKeepsWhatItWasMadeWith": "proved",
+    "Page.ATextIsText": "skipped",
+    "Page.AFunctionReturnsEarly": "proved",
+    "Blot.AnEmptyListIsFalse": "broken",
+    "Blot.OrGivesATruth": "broken",
+    "Blot.CoalesceDropsNought": "broken",
+    "Blot.AnObjectSortsItsKeys": "broken",
+    "Blot.AnEarlierFieldWins": "broken",
+    "Blot.ASwitchStopsAtEachCase": "broken",
+    "Blot.ADefaultRunsLast": "broken",
+    "Blot.ALoopRunsToItsEnd": "broken",
+    "Blot.AnArgumentLeftOutIsNothing": "broken",
+    "Blot.AListFindsTheLast": "broken",
+    "Blot.APlaceBeforeTheStartIsTheFirst": "broken",
+    "Blot.APlaceBetweenTwoIsTheFirst": "broken",
+    "models reached": 11,
+    "not run": [
+      "Page.ATextIsText is a rule the engine does not run: Language.model.ts:217: the operator typeof"
+    ]
+  },
+  "Language.Drafts": {
+    "Draft.HasFewMarks": "checked: the proof is not followed through EditDraft: line 288, `guarded(…)` is something only a search runs",
+    "models reached": 2,
+    "not run": ["Language.model.ts:274: a statement the engine does not run: TryStatement"]
+  },
+  "Language.Sheaves": {
+    "Sheaf.IsNeverWeighed": "broken",
+    "models reached": 3,
+    "not run": [".length read of null, which throws: write ?. where it may not be there"]
+  },
+  "Language.Stubs": {
+    "Stub.IsStampedByNobody": "checked: the proof is not followed through StampStub: it has something only a search runs",
+    "models reached": 2,
+    "not run": [".commandId of what a handler is given, which the engine does not give one"]
+  },
+  "Language.Folios": {
+    "Folio.HoldsOnlyWhatItsSchemaSays": "checked: the proof is not followed through the rule: line 395, `Object.keys(…)` is something only a search runs",
+    "models reached": 8
+  },
+  "LazyClub.LazyClub": {
+    "AMemberIsInTheirSeat": "proved",
+    "ATakenSeatHasItsMember": "proved",
+    "models reached": 1
+  },
+  "Lever.Levers": {
+    "Lever.NeverTripped": "broken",
+    "Lever.NeverBelowNothing": "broken",
+    "Lever.NeverRaisedByLessThanNothing": "checked: Raise is not shown to keep it",
+    "Lever.WhatWasRaisedStays": "checked: Raise is not shown to keep it",
+    "models reached": 54
+  },
+  "Loops.Loops": {
+    "Meter.FeesAreNeverBelowNothing": "proved",
+    "Meter.FeesAreNoMoreThanWhatWasPaid": "proved",
+    "Meter.FeesAreNoMoreThanSixACharge": "broken",
+    "Tally.NeverBelowNothing": "checked: the proof is not followed through Count: a loop that ends on a value that is not known is something only a search runs"
+  },
+  "Mall.Mall": {
+    "TakingsAreTheSales": "checked: the proof is not followed through Sell: line 109, `.reduce(…)` is something only a search runs",
+    "AShopWithASaleHasTakings": "checked: the proof is not followed through Sell: line 126, `.some(…)` is something only a search runs",
+    "BestIsAtLeastNow": "checked: the proof is not followed through Sell: line 130, `.some(…)` is something only a search runs",
+    "EverySaleHasAReceipt": "checked: the proof is not followed through Sell: line 136, `.some(…)` is something only a search runs",
+    "TakingsNeverFall": "broken",
+    "models reached": 630
+  },
+  "Meter.Meters": {
+    "NeverOverTheCapInAll": "broken",
+    "Meter.NeverOverTheCapInADay": "proved",
+    "models reached": 80
+  },
+  "Numbers.Numbers": {
+    "Tab.WritesAHugeNumberWithAnExponent": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.WritesALongNumberInFull": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.WritesATinyNumberWithAnExponent": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.WritesASmallNumberInFull": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.WritesTheMostANumberIs": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.WritesTheLeastANumberIs": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.WritesNegativeZeroAsZero": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.WritesInfinity": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.WritesNegativeInfinity": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.WritesNotANumber": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.WritesASumAsItRounds": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.WritesAWholeNumberBare": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.WritesAFraction": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.WritesTheEdge": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.JoinsANumberToText": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.JoinsTextToANumber": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.JoinsNegativeZeroAsZero": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.JoinsATruth": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.JoinsNothing": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.ZeroIsNegativeZero": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.ZeroIsNotOtherThanNegativeZero": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.NotANumberIsNotItself": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.NotANumberIsNeverTheSame": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.InfinityIsItself": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.AListHoldsNegativeZeroAsZero": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.AListHoldsNotANumber": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.AListHoldsAWholeNumber": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.NothingIsLooselyUndefined": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.ANumberIsNotLooselyNothing": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.NotANumberIsNeitherSide": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.InfinityIsPastEverything": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.NegativeZeroIsNotBelowZero": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.TextIsOrderedByLetter": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.TextIsOrderedByHalves": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.NotANumberIsFalse": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.NegativeZeroIsFalse": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.InfinityIsTrue": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.ASumRounds": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.PastTheEdgeNothingIsAdded": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.ARemainderKeepsTheSignOfWhatIsDivided": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.ARemainderOfAFraction": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.ARemainderByZeroIsNotANumber": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.DividingByZeroIsInfinity": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.InfinityLessInfinityIsNotANumber": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.NegatingZeroIsNegativeZero": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.RoundsAHalfUp": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.RoundsANegativeHalfUp": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.RoundsJustUnderAHalfDown": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.RoundsAWholeNumberToItself": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.RoundsToNegativeZero": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.CeilsToNegativeZero": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.TruncatesToNegativeZero": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.FloorsBelowZero": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.RoundsWhatIsNoNumber": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.TheMostOfNotANumberIsNotANumber": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.TheMostOfTheZeroesIsZero": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.TheLeastOfTheZeroesIsNegativeZero": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.TheMostOfNothingIsNegativeInfinity": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.TheSizeOfNegativeInfinity": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.APlaceBeforeTheFirstHoldsNothing": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.APlaceBetweenTwoHoldsNothing": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.APlaceThatIsNoNumberHoldsNothing": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.APlacePastTheLastHoldsNothing": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.APlaceHoldsWhatIsThere": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.APlaceInAText": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.ATextIsAsLongAsItsHalves": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.AListIsAsLongAsItIs": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.AListHandsEachPlace": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.AListKeepsByPlace": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.AListAddsUpFromItsFirst": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Tab.AListAddsUpItsPlaces": "checked: the proof is not followed through FillTab: line 97, a text written with `${…}` is something only a search runs",
+    "Smudge.WritesAHugeNumberInFull": "broken",
+    "Smudge.WritesNegativeZero": "broken",
+    "Smudge.WritesInfinityShort": "broken",
+    "Smudge.ZeroIsNotNegativeZero": "broken",
+    "Smudge.NotANumberIsItself": "broken",
+    "Smudge.NotANumberIsBelow": "broken",
+    "Smudge.RoundsAHalfDown": "broken",
+    "Smudge.APlaceBeforeTheFirstIsTheFirst": "broken",
+    "Smudge.ATextIsAsLongAsItsLetters": "broken",
+    "Smudge.ARemainderIsNeverNegative": "broken",
+    "Smudge.ASumIsExact": "broken",
+    "models reached": 11
+  },
+  "Numbers.Gauges": {
+    "Gauge.IsNeverBelowZero": "broken",
+    "Valve.IsNeverBelowZero": "proved",
+    "Tank.HoldsNoLessThanNothing": "broken",
+    "Stake.IsNeverOne": "broken",
+    "Notch.IsZeroOrAtLeastOne": "broken",
+    "Notch.IsNeverPastTen": "proved",
+    "Wheel.ARemainderIsNeverBelowZero": "broken",
+    "Wheel.IsWithinTen": "proved"
+  },
+  "Numbers.Sums": {
+    "ASumIsWorked": "reached",
+    "Sum.NothingIsWorkedOutWrong": "broken",
+    "models reached": 4
+  },
+  "Odometer.Garage": {
+    "Odometer.ADriveMoves": "broken",
+    "Trip.AHopMoves": "proved",
+    "models reached": 1
+  },
+  "Outlet.Outlet": {
+    "models reached": 1
+  },
+  "Pantry.Pantries": {
+    "ALabelSaysWhatItsTinHolds": "checked: it reads Tin, and is proved only of whole numbers that are exact",
+    "NoLabelIsBelowNothing": "checked: it reads Tin, and is proved only of whole numbers that are exact",
+    "TheStockroomHoldsEveryTin": "checked: it reads Tin, and is proved only of whole numbers that are exact",
+    "models reached": 1
+  },
+  "Pantry.Smudged": {
+    "ALabelSaysWhatItsTinHolds": "broken",
+    "TheStockroomHoldsEveryTin": "broken",
+    "models reached": 180
+  },
+  "Pantry.Noted": {
+    "ASlipForEveryChange": "checked: it reads Tin, and is proved only of whole numbers that are exact",
+    "models reached": 1
+  },
+  "Pantry.Unnoted": {
+    "ASlipForEveryChange": "broken",
+    "models reached": 90
+  },
+  "Pantry.Topped": {
+    "TheMostIsAtLeastNow": "checked: the proof is not followed through ShelveTin: line 277, `.every(…)` is something only a search runs",
+    "TheMostIsNow": "broken"
+  },
+  "Parcel.Post": {
+    "APrintedLabelHasAShippedParcel": "checked: the proof is not followed through Lose: line 72, `.some(…)` is something only a search runs",
+    "APrintedLabelHasAParcelThatIsNotLost": "broken",
+    "EveryParcelButTwoIsShipped": "checked: Lose is not shown to keep it",
+    "models reached": 48
+  },
+  "Patient.Patient": {
+    "APlacedOrderIsHeld": "checked: Place is not shown to keep it",
+    "models reached": 26,
+    "not run": ["Patient.model.ts:17: Effect.race, which the engine has no model for"]
+  },
+  "Peal.Belfry": {
+    "ChimedNoMoreThanRung": "broken",
+    "models reached": 1097
+  },
+  "Recast.Tray": {
+    "PouredIsAtLeastOneEach": "broken",
+    "models reached": 77
+  },
+  "Redo.Redo": {
+    "VatNeverOverdrawn": "checked: OpenVat is not shown to keep it",
+    "VatClosedEmpty": "broken",
+    "VatHoldsWhatCameIn": "broken",
+    "VatClosedCount": "checked: it reads Vat, and is proved only of whole numbers that are exact",
+    "NoTicketLeftAsked": "broken",
+    "TicketDoneAsksSomething": "proved",
+    "TicketDoneWasDrawn": "checked: FinishTicket is not shown to keep it",
+    "TicketDoneIsWhatWasDrawn": "checked: DrawVat is not shown to keep it",
+    "TicketEndsOnce": "proved",
+    "TicketAskedOfAStore": "checked: FinishTicket is not shown to keep it"
+  },
+  "Relay.Solo": {
+    "NobodyIsLeftRunning": "proved",
+    "models reached": 1
+  },
+  "Relay.Relay": {
+    "NobodyIsLeftRunning": "proved",
+    "models reached": 1
+  },
+  "Relay.Spiteful": {
+    "NobodyIsLeftRunning": "broken",
+    "models reached": 91
+  },
+  "Remit.Remit": {
+    "NothingIsLost": "checked: Draw is not shown to keep it",
+    "NoRemittanceLeftMoving": "proved",
+    "EveryRemittanceEnds": "proved",
+    "models reached": 1
+  },
+  "Remit.Bare": {
+    "NothingIsLost": "broken",
+    "models reached": 213758
+  },
+  "Remit.Leaky": {
+    "NothingIsLost": "broken",
+    "models reached": 49362
+  },
+  "Remit.Stuck": {
+    "NothingIsLost": "broken",
+    "models reached": 100679
+  },
+  "Remit.Reopened": {
+    "NoRemittanceLeftMoving": "checked: AskRemittance is not shown to keep it"
+  },
+  "Remit.Rushed": {
+    "NoRemittanceLeftMoving": "broken",
+    "models reached": 9061
+  },
+  "Remit.Unlapsed": {
+    "EveryRemittanceEnds": "broken",
+    "models reached": 465
+  },
+  "Remit.Hasty": {
+    "NoRemittanceLeftHeld": "broken",
+    "models reached": 1321
+  },
+  "Remit.Deaf": {
+    "NoRemittanceLeftMoving": "broken",
+    "models reached": 810
+  },
+  "Remit.Forgetful": {
+    "NothingIsLost": "checked: Draw is not shown to keep it",
+    "NoRemittanceLeftMoving": "broken",
+    "models reached": 333
+  },
+  "Rope.Ropes": {
+    "AnEarlySlackIsNeverPulledTaut": "broken",
+    "models reached": 321
+  },
+  "Roster.Roster": {
+    "SomeoneJoins": "reached",
+    "Member.TheNameIsTheirOwn": "proved",
+    "models reached": 6
+  },
+  "Row.Row": {
+    "TheLastIsGivenNoMoreThanTheFirst": "proved",
+    "models reached": 1
+  },
+  "Row.LongRow": {
+    "TheLastIsGivenNoMoreThanTheFirst": "checked: GiveLoft is not shown to keep it"
+  },
+  "Rush.Rush": {
+    "CrateNeverOverdrawn": "checked: OpenCrate is not shown to keep it",
+    "CrateHoldsWhatCameIn": "broken",
+    "DepotNeverOverdrawn": "checked: OpenDepot is not shown to keep it",
+    "DepotClosedEmpty": "proved",
+    "DepotHoldsWhatCameIn": "broken",
+    "DepotClosedCount": "checked: it reads Depot, and is proved only of whole numbers that are exact",
+    "DepotDrawsNoMoreThanFills": "checked: DrawDepot is not shown to keep it",
+    "NoOrderLeftAsked": "proved",
+    "OrderDoneAsksSomething": "proved",
+    "OrderDoneWasDrawn": "broken",
+    "NoOrderDoneInAHurry": "broken",
+    "OrderDoneIsWhatWasDrawn": "broken",
+    "OrderEndsOnce": "proved",
+    "OrderAskedOfAStore": "broken"
+  },
+  "Safe.Safe": {
+    "Coffer.NeverOverdrawn": "checked: Deposit is not shown to keep it",
+    "Coffer.CountsItsDeposits": "checked: Deposit is not shown to keep it",
+    "models reached": 1,
+    "not run": [
+      "what compacts Coffer is not run in a search: a view or a projection is built from its events"
+    ]
+  },
+  "Safe.Mirrored": {
+    "AHoldingSaysTheBalance": "checked: the proof is not followed through DoubleDeposits: line 118, `.every(…)` is something only a search runs",
+    "ReservesAreTheBalances": "checked: the proof is not followed through Open: line 128, `.reduce(…)` is something only a search runs",
+    "Coffer.NeverOverdrawn": "broken",
+    "Coffer.CountsItsDeposits": "checked: a step is not shown to leave a state its schema allows"
+  },
+  "Scale.Scale": {
+    "ThePansHoldWhatWasLoaded": "checked: it reads Pan2, and is proved only of whole numbers that are exact",
+    "TheRightPansHoldNothing": "broken",
+    "Loading.TheWholeWeightGoesOn": "broken",
+    "Loading.TheRightPanIsLeftAlone": "broken",
+    "models reached": 57
+  },
+  "Shop.Shop": {
+    "OnlyBigOrdersAreHeld": "checked: Hold is not shown to keep it",
+    "SpendIsTheTotal": "checked: the proof is not followed through Place: line 131, `.some(…)` is something only a search runs",
+    "NoOrderIsBig": "broken",
+    "NoOrderIsHeld": "broken",
+    "models reached": 194
+  },
+  "Shop.Hasty": {
+    "OnlyBigOrdersAreHeld": "broken",
+    "models reached": 49
+  },
+  "Sieve.Sieve": {
+    "PurseNeverOverdrawn": "broken",
+    "PurseUnderItsCap": "broken",
+    "PurseHoldsWhatCameIn": "broken",
+    "PurseDrawsNoMoreThanFills": "broken",
+    "models reached": 192
+  },
+  "Slips.Slips": {
+    "PaidIsWhatWasDrawn": "broken",
+    "models reached": 69391
+  },
+  "Split.Split": {
+    "PurseNeverOverdrawn": "checked: OpenPurse is not shown to keep it",
+    "NoPurseHoldsTwo": "broken",
+    "CountedWithALoop": "skipped",
+    "models reached": 25,
+    "not run": [
+      "CountedWithALoop is a rule the engine does not run: Split.model.ts:15: a statement the engine does not run: TryStatement"
+    ]
+  },
+  "Spout.Spout": {
+    "PurseNeverOverdrawn": "broken",
+    "PurseHoldsWhatCameIn": "broken",
+    "PurseDrawsNoMoreThanFills": "broken",
+    "CrateNeverOverdrawn": "checked: OpenCrate is not shown to keep it",
+    "CrateClosedEmpty": "broken",
+    "CrateHoldsWhatCameIn": "broken",
+    "CrateClosedCount": "checked: it reads Crate, and is proved only of whole numbers that are exact",
+    "CrateDrawsNoMoreThanFills": "checked: DrawCrate is not shown to keep it",
+    "CrateFilledNoMoreThanPurseDrawn": "checked: FillCrate is not shown to keep it"
+  },
+  "Stalls.Stalls": {
+    "EveryHorseIsInEveryBarn": "broken",
+    "EveryBarnHoldsEveryHorse": "broken",
+    "NoBarnIsCountedBelowNothing": "proved",
+    "models reached": 37
+  },
+  "Stamp.Office": {
+    "Form.AStampIsRecordedForEachOne": "proved",
+    "Form.EachCommandRecordsOne": "proved",
+    "Form.OnlyAManagerStamps": "broken",
+    "models reached": 7,
+    "taken for granted": [
+      "no instance of Form records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Stride.Paces": {
+    "Pacer.NeverOnAThousand": "checked: Pace is not shown to keep it",
+    "taken for granted": [
+      "no instance of Pacer records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Stride.Strides": {
+    "Stride.NeverOnFive": "proved",
+    "Stride.NeverBehind": "proved",
+    "Tag.NeverLong": "checked: the proof is not followed through the rule: line 43, `.length` is something only a search runs",
+    "models reached": 8,
+    "taken for granted": [
+      "no instance of Stride records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Strongroom.Strongroom": {
+    "Coffer.NeverOverdrawn": "checked: Deposit is not shown to keep it",
+    "Coffer.CountsItsDeposits": "checked: Deposit is not shown to keep it",
+    "models reached": 1
+  },
+  "Strongroom.Burgled": {
+    "Coffer.NeverOverdrawn": "broken",
+    "Coffer.CountsItsDeposits": "checked: a step is not shown to leave a state its schema allows"
+  },
+  "Tally.Tally": {
+    "AnOpenRoundScoresTwo": "broken",
+    "models reached": 21
+  },
+  "Ticket.Tickets": {
+    "OneTicketPerSeat": "broken",
+    "models reached": 25
+  },
+  "Till.Tills": {
+    "HoldsWhatWasStocked": "checked: the proof is not followed through Move: it reads two instances of Till, which could be one and the same, and that is something only a search runs",
+    "Till.NeverNegative": "checked: the proof is not followed through Move, which records on it: it reads two instances of Till, which could be one and the same, and that is something only a search runs",
+    "Move.MoneyIsConserved": "checked: the proof is not followed through Move: it reads two instances of Till, which could be one and the same, and that is something only a search runs",
+    "not run": ["Tithe is left out: yield* Move, which is no aggregate or saga"]
+  },
+  "Till.Leaky": {
+    "HoldsWhatWasStocked": "broken",
+    "Till.NeverNegative": "checked: the proof is not followed through Skim, which records on it: it reads two instances of Till, which could be one and the same, and that is something only a search runs",
+    "Skim.MoneyIsConserved": "broken"
+  },
+  "Usher.Theatre": {
+    "NoGuestIsLeftWaiting": "checked: Arrive is not shown to keep it",
+    "NoHallSeatsTwo": "broken",
+    "AHallThatHadGuestsSeatedOne": "broken",
+    "models reached": 309
+  },
+  "Vault.Vault": {
+    "ASlipForEveryDeposit": "checked: it reads Coffer, and is proved only of whole numbers that are exact",
+    "HoldsWhatWasPaidIn": "broken",
+    "Coffer.NeverOverdrawn": "checked: Deposit is not shown to keep it",
+    "Coffer.CountsItsDeposits": "checked: Deposit is not shown to keep it",
+    "models reached": 1
+  },
+  "Vault.Forgetting": {
+    "ASlipForEveryDeposit": "checked: it reads Coffer, and is proved only of whole numbers that are exact",
+    "HoldsWhatWasPaidIn": "broken",
+    "Coffer.NeverOverdrawn": "checked: Deposit is not shown to keep it",
+    "Coffer.CountsItsDeposits": "checked: Deposit is not shown to keep it",
+    "models reached": 1
+  },
+  "Vote.Election": {
+    "CastBallotsAreCounted": "proved",
+    "WeightIsWhatWasCast": "proved",
+    "AtMostTwoBallots": "checked: Cast is not shown to keep it",
+    "NoBallotWeighsLessThanNothing": "proved",
+    "ACopyHoldsAtMostTwo": "checked: Cast is not shown to keep it",
+    "ALoopCountsAtMostTwo": "checked: the proof is not followed through Cast: a loop over a list that is not known whole is something only a search runs",
+    "ArrayFromHoldsAtMostTwo": "skipped",
+    "TheFirstBallotIsLight": "checked: the proof is not followed through Cast: line 89, a value read by its place, `list[i]` is something only a search runs",
+    "Ballot.AnUncastBallotWeighsNothing": "proved",
+    "not run": [
+      "ArrayFromHoldsAtMostTwo is a rule the engine does not run: Vote.model.ts:87: Array.from, which the engine has no model for"
+    ]
+  },
+  "Wary.Wary": {
+    "APlacedOrderIsHeld": "checked: Place is not shown to keep it",
+    "models reached": 26,
+    "not run": ["Wary.model.ts:19: Duration.millis, which the engine has no model for"]
+  },
+  "Wire.Wires": {
+    "NoMoneyIsLostInFlight": "broken",
+    "ThePursesHoldWhatWasPutIn": "broken",
+    "Purse.NeverNegative": "checked: Fund is not shown to keep it",
+    "models reached": 167
+  },
+  "Spool.Renaming": {
+    "Renamed.NeverUnwound": "broken",
+    "models reached": 6,
+    "taken for granted": [
+      "no instance of Renamed records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Spool.Spacing": {
+    "Spaced.OneTurn": "broken",
+    "models reached": 6,
+    "taken for granted": [
+      "no instance of Spaced records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  }
+}

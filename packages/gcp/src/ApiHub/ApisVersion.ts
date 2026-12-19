@@ -47,7 +47,7 @@ export type ApisVersionProps = {
   versionId?: string;
   /**
    * Location used when `api` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**

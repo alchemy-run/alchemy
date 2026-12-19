@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -29,7 +30,7 @@ export type BucketProps = {
   /**
    * Location of the bucket (`US`, `EU`, `US-CENTRAL1`, …). Immutable —
    * changing it replaces the bucket.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -464,18 +465,6 @@ const toLifecycle = (
   if (rules === undefined || rules.length === 0) return undefined;
   return rules.map(normalizeLifecycleRule);
 };
-
-const stableJson = (value: unknown): string =>
-  JSON.stringify(value, (_key, current) => {
-    if (current && typeof current === "object" && !Array.isArray(current)) {
-      return Object.fromEntries(
-        Object.entries(current as Record<string, unknown>)
-          .filter(([, item]) => item !== undefined)
-          .sort(([a], [b]) => a.localeCompare(b)),
-      );
-    }
-    return current;
-  });
 
 const lifecycleKey = (rules: readonly storage.BucketLifecycleRuleItem[] | undefined) =>
   stableJson((rules ?? []).map(normalizeLifecycleRule));

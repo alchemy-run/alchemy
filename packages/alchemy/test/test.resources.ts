@@ -21,7 +21,7 @@ import { LOCAL_ID_PREFIX, type ProviderMode } from "@/ProviderMode.ts";
 import { Resource, type ResourceBinding } from "@/Resource";
 import { createHostRuntimeContext, type HostRuntimeContext } from "@/Runtime/Process.ts";
 import { type ServerHost } from "@/Runtime/ServerHost.ts";
-import { unpackEnvValue } from "@/RuntimeContext.ts";
+import { envString, unpackEnvValue } from "@/RuntimeContext.ts";
 import { Stack } from "@/Stack";
 import * as State from "@/State/index";
 import { reveal } from "@/Util/Redaction.ts";
@@ -1441,7 +1441,7 @@ export const capturedConfigHostProvider = () =>
     list: () => Effect.succeed([]),
     diff: () => Effect.succeed({ action: "noop" as const }),
     reconcile: Effect.fn(function* ({ news }) {
-      const mode = unpackEnvValue(news.env?.CAPTURED_MODE as string);
+      const mode = unpackEnvValue(envString(news.env?.CAPTURED_MODE));
       return { mode: reveal(mode) };
     }),
     delete: Effect.fn(function* () {}),

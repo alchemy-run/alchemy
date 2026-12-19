@@ -12,7 +12,7 @@ it.effect(
   "a model with sealed fields is verified: its rules read the subject, never the value",
   () =>
     Effect.gen(function* () {
-      const report = yield* Verify.model(Roster, {
+      const report = yield* Verify.replay(Roster, {
         apis: [RosterApi],
         source,
         story: Story.make(Roster),

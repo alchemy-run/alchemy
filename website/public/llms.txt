@@ -80,7 +80,7 @@ Stages, credential profiles, auth providers, secrets and config, local developme
 - [Auth Providers](https://alchemy.run/environments/auth-providers) — An Auth Provider produces the credentials for a cloud's API calls — resolved lazily as Effects, so tokens and role sessions can refresh instead of pinning one static key.
 - [Custom Auth Provider](https://alchemy.run/environments/custom-auth-provider) — Add profile and CI credentials for a third-party API with a generated AuthProvider.
 - [Secrets & Config](https://alchemy.run/environments/secrets) — Use effect/Config to read env vars at Construction time and have Alchemy automatically bind them onto the deploy target.
-- [Secret providers](https://alchemy.run/environments/secret-providers) — Configure a stack with dotenv files, environment variables, Doppler, or Infisical.
+- [Secret providers](https://alchemy.run/environments/secret-providers) — Configure a stack with dotenv files, environment variables, AWS Secrets Manager, Doppler, or Infisical.
 - [Doppler](https://alchemy.run/environments/doppler) — Load a Doppler config into your Stack — log in with the browser on your machine, use a service token in CI.
 - [Infisical](https://alchemy.run/environments/infisical) — Load an Infisical environment into your Stack — a machine identity on your machine, the platform's own OIDC token in CI.
 - [1Password](https://alchemy.run/environments/1password) — Read 1Password Environments and op:// vault references into Effect Config using desktop authorization or a service account token.
@@ -370,9 +370,20 @@ A linear five-part walkthrough from zero to a tested, CI-deployed AWS project. E
 - [RDS & Aurora](https://alchemy.run/aws/data/rds) — How RDS and Aurora run Postgres and MySQL inside your VPC, how the Aurora helper creates a cluster with its secret, subnets and instances, and how runtimes connect, migrate and scale it.
 - [S3](https://alchemy.run/aws/data/s3) — How S3 Buckets hold objects under keys, how a runtime reads and writes them through bindings, and how to share, react to and serve the objects you store.
 
-## AWS — AI
+## AWS — Bedrock
 
-- [Bedrock & Effect AI](https://alchemy.run/aws/ai/bedrock) — Drive Effect's LanguageModel service with Amazon Bedrock models from a Lambda Function — IAM-scoped bindings, streaming, and tool calling over the Converse API.
+- [AgentCore Harness](https://alchemy.run/aws/bedrock/agentcore-harness) — Run an AI process's sessions on an AgentCore Harness, AWS's own agent loop declared as configuration, with each session in a microVM and your tools answered by your program.
+- [AgentCore Runtime](https://alchemy.run/aws/bedrock/agentcore-runtime) — Host an AI process on AgentCore Runtime with a microVM for each session, run Claude Code in it, or use a Runtime's sessions as any harness's sandboxes.
+- [Claude Managed Agents](https://alchemy.run/aws/bedrock/managed-agents) — Run an AI process's sessions on Claude Managed Agents, where Bedrock runs Claude's own agent loop and Claude's commands run in a tool runner you own.
+- [Code Interpreter and Browser](https://alchemy.run/aws/bedrock/code-interpreter-and-browser) — Give an AI process tools that run code in an AgentCore Code Interpreter sandbox and browse in a cloud browser that can keep a signed-in profile.
+- [Evaluations](https://alchemy.run/aws/bedrock/evaluations) — Judge what your agents did from their traces with AgentCore evaluators, on a sample of live sessions or a dataset of cases.
+- [Gateway and Policies](https://alchemy.run/aws/bedrock/gateway) — Share tools between agents over MCP with an AgentCore Gateway, check every call against Cedar policies, and route and rate-limit its requests.
+- [Identity and Keys](https://alchemy.run/aws/bedrock/identity) — Keep the API keys and OAuth clients an AI process's tools need in AgentCore Identity, keep every key out of the session's sandbox, and name agents in IAM.
+- [Knowledge Bases](https://alchemy.run/aws/bedrock/knowledge-bases) — Give an AI process your documents with a Bedrock knowledge base, fed from S3 and searched by a tool the process mentions.
+- [Memory](https://alchemy.run/aws/bedrock/memory) — Let an AI process remember what it learns about a person across sessions with AgentCore Memory, through tools that record events and search the facts extracted from them.
+- [Models](https://alchemy.run/aws/bedrock/models) — Back an AI process's model with one Amazon Bedrock hosts, signed with the host's IAM role, or call a Bedrock model directly through Effect AI's LanguageModel.
+- [What is Bedrock?](https://alchemy.run/aws/bedrock/what-is-bedrock) — Amazon Bedrock's models, Claude Managed Agents and AgentCore, and where each fits when you run AI processes on AWS with Alchemy AI.
+- [Workspaces](https://alchemy.run/aws/bedrock/workspaces) — Keep each AI session's files on AgentCore Runtime, on session storage, EFS, S3 Files or an S3 bucket, and choose by what has to survive.
 
 ## AWS — Messaging & events
 
@@ -468,7 +479,7 @@ Google Cloud as Stack resources — Cloud Run services and jobs, Firestore, Pub/
 
 - [BigQuery](https://alchemy.run/gcp/data/bigquery) — Create BigQuery datasets and tables, stream rows in, and run parameterized queries from Cloud Run with ReadTable and WriteTable bindings.
 - [Cloud SQL](https://alchemy.run/gcp/data/cloud-sql) — Run Postgres on Cloud SQL, connect Cloud Run to it over the Cloud SQL socket with GCP.SQL.Connect, and query it with Drizzle.
-- [Cloud Storage](https://alchemy.run/gcp/data/storage) — Create Cloud Storage buckets, read and write objects from Cloud Run with Read, Write, and ReadWrite bindings, and hand out signed download URLs.
+- [Cloud Storage](https://alchemy.run/gcp/data/storage) — Create Cloud Storage buckets, read and write objects from Cloud Run with Read, Write, and ReadWrite bindings, and hand out signed download and upload URLs.
 - [Firestore](https://alchemy.run/gcp/data/firestore) — Create a Firestore database and read and write documents from Cloud Run with typed Read, Write, and ReadWrite bindings.
 - [Memorystore](https://alchemy.run/gcp/data/memorystore) — Create a Memorystore for Redis instance and reach it from Cloud Run over Direct VPC egress with the ReadWriteRedis binding.
 
@@ -497,6 +508,13 @@ Google Cloud as Stack resources — Cloud Run services and jobs, Firestore, Pub/
 
 - [Private services](https://alchemy.run/gcp/networking/private-services) — Keep a Cloud Run service private and call it from another service with GCP.Run.InvokeService and Google-signed identity tokens.
 - [VPC & private networking](https://alchemy.run/gcp/networking/vpc) — Give Cloud Run services Direct VPC egress to reach private IPs like Memorystore, and create your own VPC networks and subnets.
+
+## GCP — Google Workspace
+
+- [Domains](https://alchemy.run/gcp/workspace/domains) — The domains of a Workspace account — the primary domain it was created with, and secondary domains users and groups can have addresses on.
+- [Groups & members](https://alchemy.run/gcp/workspace/groups) — Workspace groups — a shared address that delivers to its members, and that Drive, Calendar and Google Cloud IAM can grant access to — and the users and groups in them.
+- [Users & organizational units](https://alchemy.run/gcp/workspace/users) — Workspace users and the organizational units they sit in — create users, place them in a tree of units, rename them in place, and adopt existing ones.
+- [Workspace & delegation](https://alchemy.run/gcp/workspace/delegation) — How GCP.Directory resources reach Google Workspace — a service account with domain-wide delegation acting as one of your Workspace administrators, signed by your GCP profile without a key.
 
 ## Azure
 
@@ -618,7 +636,7 @@ The Fly hub: overview, What is Fly? (organizations, Apps, Machines, regions, the
 - [What is Fly?](https://alchemy.run/fly/what-is-fly) — The concepts behind Fly.io — organizations, Apps, Machines, regions, the Fly proxy, private networking, Volumes, managed data, secrets and certificates — and how @alchemy.run/fly models each of them.
 - [Organizations and tokens](https://alchemy.run/fly/organizations-and-tokens) — How a Fly organization holds your Apps and billing, how an organization token decides where Alchemy deploys, and how to keep production in its own organization.
 - [Federated identity](https://alchemy.run/fly/federated-identity) — How a Fly Service reaches AWS and GCP with the OIDC tokens its Machines sign, instead of a stored access key or service account key.
-- [Setup](https://alchemy.run/fly/setup) — Create a Fly org, generate an API token, and store it in a profile.
+- [Setup](https://alchemy.run/fly/setup) — Install alchemy and sign in to Fly.io, which stores the tokens a profile needs.
 - [IPs & certificates](https://alchemy.run/fly/networking) — Public and private Fly Services, App addresses, and certificates for your own hostname.
 
 ## Fly — Tutorial
@@ -1058,16 +1076,18 @@ Work described as processes that run on any agent harness: prose that mentions t
 - [OpenCode](https://alchemy.run/ai/opencode) — Run sessions on OpenCode inside a Cloudflare Durable Object. Your models answer its requests and your tools run beside it, and a sandbox is only where tools find files and a shell.
 - [Sandboxes](https://alchemy.run/ai/sandboxes) — AI.Sandboxes maps each conversation to a sandbox on Boat, E2B, Daytona, Modal, Archil or Cloudflare Containers, and AI.Sandbox gives a tool that conversation's files and shell.
 - [Where sessions run](https://alchemy.run/ai/hosting) — Give a process's Layer to a host and each of its sessions runs in an object of its own. Policies, sagas and Workers hold a session by its key, send it work, and read where it stands and its transcript.
+- [Workspaces](https://alchemy.run/ai/workspaces) — AI.Workspaces says where each session's sandbox keeps its files, so a session's checkout and transcript outlive its machine and every deploy.
 - [Cloudflare](https://alchemy.run/ai/cloudflare) — Host a process on Cloudflare Durable Objects. Each session is one Durable Object of the Worker that provides the Layer, with its own storage and alarm.
+- [AWS](https://alchemy.run/ai/aws) — Run AI processes on AWS. Pick a Bedrock model, a harness (Claude Managed Agents, an AgentCore Harness or Claude Code), a host, sandboxes and workspaces, each a Layer that signs with an IAM role.
 - [Rivet](https://alchemy.run/ai/rivet) — Host a process on Rivet Durable Objects. Each session is an actor with its own SQLite, on nodes in the pool you give it.
 - [Effect Cluster](https://alchemy.run/ai/effect-cluster) — Host a process on Effect Cluster entities. Each session is an entity id, with its state in the cluster's Postgres, on runners in the pool you give it.
 - [In memory](https://alchemy.run/ai/in-memory) — Host a process in one program's memory with AI.MemorySessions, and play it with AI.scripted in place of a model, for tests and single-process apps.
 - [Boat](https://alchemy.run/ai/boat) — Run a harness's sandboxes on Boat with AIBoat.Sandboxes, each started from a Boat snapshot, found by a key label and stopped with its disk kept.
 - [E2B](https://alchemy.run/ai/e2b) — Run a harness's sandboxes on E2B with AIE2B.Sandboxes, each started from an E2B template, found by its key metadata and paused with its memory and files kept.
-- [Daytona](https://alchemy.run/ai/daytona) — Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, each started from a Daytona snapshot, named by its key and stopped with its disk kept.
-- [Modal](https://alchemy.run/ai/modal) — Run a harness's sandboxes on Modal with AIModal.Sandboxes, each started from a Modal image and named by its key. Modal has no pause, so an idle sandbox ends.
+- [Daytona](https://alchemy.run/ai/daytona) — Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, each started from a Daytona snapshot, named by its key and stopped with its disk kept. AIDaytona.VolumeWorkspaces keeps their files on a volume.
+- [Modal](https://alchemy.run/ai/modal) — Run a harness's sandboxes on Modal with AIModal.Sandboxes, each started from a Modal image and named by its key. Modal has no pause, so an idle sandbox ends; AIModal.VolumeWorkspaces keeps its files on a Volume.
 - [Archil](https://alchemy.run/ai/archil) — Run a harness's sandboxes on Archil with AIArchil.Sandboxes, each started from an Archil image, named by its key and paused with its memory and files kept.
-- [Cloudflare Containers](https://alchemy.run/ai/cloudflare-containers) — Run a harness's sandboxes on Cloudflare Containers with AICloudflare.Sandboxes, each a container of its own Durable Object, saved in a snapshot when idle and optionally kept in Durable Object storage.
+- [Cloudflare Containers](https://alchemy.run/ai/cloudflare-containers) — Run a harness's sandboxes on Cloudflare Containers with AICloudflare.Sandboxes, each a container of its own Durable Object, and keep their files in a disk snapshot or in Durable Object storage.
 - [Sandbox gateways](https://alchemy.run/ai/sandbox-gateway) — A sandbox runs code you don't trust. A gateway runs the sandbox's bindings outside it, so the program calls GitHub, S3 or any other binding without holding a credential.
 - [Build your own](https://alchemy.run/ai/custom-sandboxes) — Write an AI.Sandboxes Layer for a sandbox platform of your own, or one that finds, creates and suspends sandboxes differently from the Layers @alchemy.run/ai ships.
 - [Processes and Domain models](https://alchemy.run/ai/domain) — Mention a Domain model's commands and views in a process's prose, say who each session acts as, and let a policy hand it work. A process belongs to no model, can work with several, and reports by sending their commands.
@@ -1644,4 +1664,4 @@ Say what the words of a business mean: classes and properties defined over a Dom
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~370 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~374 KB) — only fetch it when you need to locate a specific resource's reference page.

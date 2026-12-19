@@ -1,6 +1,7 @@
 import * as Hetzner from "@alchemy.run/hetzner";
 import * as Output from "alchemy/Output";
 import { reveal } from "alchemy/Util/Redaction";
+import { shellQuote } from "alchemy/Util/shell";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -80,8 +81,6 @@ const networkZoneOf = (location: string) =>
       : location.startsWith("sin")
         ? "ap-southeast"
         : "eu-central";
-
-const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 /**
  * Boot one engine: mount its Volume, find its address on the private

@@ -157,8 +157,9 @@ remove any a contributor committed.
   or "0 tests" is an invocation bug (bad path, zsh word-splitting — use
   arrays or `xargs`), never a pass.
 - Credentials: for Cloudflare live, `set -a; source .env; set +a`
-  (`pnpm download:env` if missing). AWS live uses SSO; a ~100ms setup failure
-  means an expired session — ask the user to run `aws sso login`. Never set or
+  (`pnpm download:env` if missing). AWS live uses the stored access key in the
+  `testing` profile, so it needs no `aws sso login`; for raw `aws` CLI calls,
+  export that key instead of the SSO default profile. Never set or
   unset `CI` for tests: a profile-store migration can wipe `~/.alchemy`.
 - Flaky failures: re-run the file alone, run it on main, then alternate. Report
   a verdict table: `Failure | Re-run alone | On main | Verdict`. Lower

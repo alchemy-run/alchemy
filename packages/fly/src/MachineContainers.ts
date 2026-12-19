@@ -71,14 +71,49 @@ export const validateMachineContainers = (
       );
     names.add(container.name);
   }
-  for (const container of containers)
-    for (const dependency of container.dependsOn ?? [])
+  const dependenciesByName = new Map<string, string[]>();
+  for (const container of containers) {
+    const deps: string[] = [];
+    for (const dependency of container.dependsOn ?? []) {
       if (dependency == null || typeof dependency.name !== "string" || !names.has(dependency.name))
         return Effect.fail(
           new InvalidMachineContainers({
             message: `Container ${container.name} depends on an undeclared container.`,
           }),
         );
+      if (dependency.name === container.name)
+        return Effect.fail(
+          new InvalidMachineContainers({
+            message: `Container ${container.name} cannot depend on itself.`,
+          }),
+        );
+      deps.push(dependency.name);
+    }
+    dependenciesByName.set(container.name, deps);
+  }
+  const visited = new Set<string>();
+  const visiting = new Set<string>();
+  const findCycle = (name: string): string | undefined => {
+    if (visiting.has(name)) return name;
+    if (visited.has(name)) return undefined;
+    visiting.add(name);
+    for (const dep of dependenciesByName.get(name) ?? []) {
+      const cycle = findCycle(dep);
+      if (cycle !== undefined) return cycle;
+    }
+    visiting.delete(name);
+    visited.add(name);
+    return undefined;
+  };
+  for (const name of names) {
+    const cycle = findCycle(name);
+    if (cycle !== undefined)
+      return Effect.fail(
+        new InvalidMachineContainers({
+          message: `Container dependency cycle involving ${cycle}.`,
+        }),
+      );
+  }
   return Effect.void;
 };
 
@@ -115,6 +150,30 @@ export const toFlyContainers = (containers: MachineContainer[]): FlyContainerCon
     })),
   }));
 
+const canonicalHealthCheck = (check: NonNullable<FlyContainerConfig["healthchecks"]>[number]) => ({
+  name: check.name ?? undefined,
+  kind: check.kind ?? undefined,
+  interval: check.interval ?? undefined,
+  timeout: check.timeout ?? undefined,
+  grace_period: check.grace_period ?? undefined,
+  success_threshold: check.success_threshold ?? undefined,
+  failure_threshold: check.failure_threshold ?? undefined,
+  http:
+    check.http == null
+      ? undefined
+      : {
+          port: check.http.port ?? undefined,
+          path: check.http.path ?? undefined,
+          method: check.http.method ?? undefined,
+          scheme: check.http.scheme ?? undefined,
+          headers: check.http.headers ?? undefined,
+          tls_server_name: check.http.tls_server_name ?? undefined,
+          tls_skip_verify: check.http.tls_skip_verify ?? undefined,
+        },
+  tcp: check.tcp == null ? undefined : { port: check.tcp.port ?? undefined },
+  exec: check.exec == null ? undefined : { command: check.exec.command ?? undefined },
+});
+
 /** Canonical semantic config shared by drift detection and generation identity. */
 export const canonicalContainers = (containers: FlyContainerConfig[] | undefined) =>
   (containers ?? [])
@@ -129,18 +188,13 @@ export const canonicalContainers = (containers: FlyContainerConfig[] | undefined
       depends_on: [...(container.depends_on ?? [])]
         .map(({ name, condition }) => ({ name, condition }))
         .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "")),
-      healthchecks: (container.healthchecks ?? []).map((check) => ({
-        name: check.name,
-        kind: check.kind,
-        interval: check.interval,
-        timeout: check.timeout,
-        grace_period: check.grace_period,
-        success_threshold: check.success_threshold,
-        failure_threshold: check.failure_threshold,
-        http: check.http,
-        tcp: check.tcp,
-        exec: check.exec,
-      })),
+      healthchecks: (container.healthchecks ?? [])
+        .map(canonicalHealthCheck)
+        .sort(
+          (a, b) =>
+            (a.name ?? "").localeCompare(b.name ?? "") ||
+            JSON.stringify(a).localeCompare(JSON.stringify(b)),
+        ),
     }))
     .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
 

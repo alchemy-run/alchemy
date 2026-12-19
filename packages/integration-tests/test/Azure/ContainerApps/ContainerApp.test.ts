@@ -23,7 +23,7 @@ import {
   AppOrders,
 } from "./fixtures/app-resources.ts";
 import { AsyncApp, AsyncAppContainer } from "./fixtures/async-app-stack.ts";
-import EffectApp from "./fixtures/effect-app.ts";
+import EffectApp, { EFFECT_APP_TOKEN } from "./fixtures/effect-app.ts";
 import { logLevel, QUICKSTART_IMAGE, waitGone } from "./fixtures/shared.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -243,7 +243,15 @@ const RuntimeStack = Alchemy.Stack(
   { providers: Azure.providers(), state: Alchemy.localState() },
   Effect.gen(function* () {
     const environment = yield* AppEnvironment;
-    const effectApp = yield* EffectApp;
+    // Only the deploy reads the token; the app gets it through its binding.
+    const effectApp = yield* EffectApp.pipe(
+      Effect.provide(
+        ConfigProvider.layerAdd(
+          ConfigProvider.fromUnknown({ AZURE_CA_EFFECT_TOKEN: EFFECT_APP_TOKEN }),
+          { asPrimary: true },
+        ),
+      ),
+    );
     const asyncApp = yield* AsyncApp;
     const container = yield* AsyncAppContainer;
     const jobs = yield* AppJobs;
@@ -327,12 +335,10 @@ describe.sequential(
             ]),
           ).toEqual([[loginServer, "alchemy-registry"]]);
           const secrets = yield* listSecrets(out.resourceGroup, out.name);
+          // The secret holds the string the process reads.
           expect(
-            JSON.parse(
-              secrets.value.find((s) => s.name === "env-secret")?.value?.pipe(Redacted.value) ??
-                "{}",
-            ),
-          ).toEqual({ _tag: "Redacted", value: "s3cret" });
+            secrets.value.find((s) => s.name === "env-secret")?.value?.pipe(Redacted.value),
+          ).toBe("s3cret");
 
           // The image is the base plus one program layer, tagged with the code hash.
           const manifest = yield* acr.GetContainerRegistryManifest({
@@ -353,8 +359,15 @@ describe.sequential(
         Effect.gen(function* () {
           const out = (yield* runtime).effect;
           expect(yield* fetchOk(`${out.url}/hello`)).toBe("hello from container apps");
+          expect(yield* fetchOk(`${out.url}/token`)).toBe("match");
 
           const observed = yield* getApp(out.resourceGroup, out.name);
+          // A secret read with Config.Redacted is bound through a Container Apps secret.
+          expect(
+            observed.properties?.template?.containers?.[0]?.env?.find(
+              (e) => e.name === "AZURE_CA_EFFECT_TOKEN",
+            ),
+          ).toEqual({ name: "AZURE_CA_EFFECT_TOKEN", secretRef: "env-azure-ca-effect-token" });
           const scale = observed.properties?.template?.scale;
           expect(scale?.minReplicas).toBe(1);
           const rules = (scale?.rules ?? []).map((r) => ({

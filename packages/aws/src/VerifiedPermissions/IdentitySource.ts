@@ -3,6 +3,7 @@ import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { sameValue } from "alchemy/Util/equal";
+import { toRedacted } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -13,10 +14,12 @@ const sortedOrUndefined = (vs: readonly string[] | undefined) =>
   vs === undefined || vs.length === 0 ? undefined : [...vs].sort();
 
 /** {@link sortedOrUndefined} for sensitive values, ordered by their plain text. */
-const sortedRedactedOrUndefined = (vs: readonly Redacted.Redacted<string>[] | undefined) =>
+const sortedRedactedOrUndefined = (
+  vs: readonly (string | Redacted.Redacted<string>)[] | undefined,
+) =>
   vs === undefined || vs.length === 0
     ? undefined
-    : [...vs].sort((a, b) => Redacted.value(a).localeCompare(Redacted.value(b)));
+    : vs.map(toRedacted).sort((a, b) => Redacted.value(a).localeCompare(Redacted.value(b)));
 
 /**
  * Identity-source configuration backed by an Amazon Cognito user pool.
@@ -29,9 +32,10 @@ export interface CognitoUserPoolConfiguration {
   userPoolArn: string;
   /**
    * The user pool app client IDs to accept tokens from. When omitted, tokens
-   * from any of the pool's app clients are accepted.
+   * from any of the pool's app clients are accepted. A `Cognito.UserPoolClient`'s
+   * `clientId`, or a plain string.
    */
-  clientIds?: Redacted.Redacted<string>[];
+  clientIds?: (string | Redacted.Redacted<string>)[];
   /**
    * The Cedar entity type to map Cognito groups to (e.g.
    * `PhotoApp::UserGroup`). Enables group claims in policies.
@@ -90,8 +94,8 @@ export type OpenIdConnectTokenSelection =
       identityTokenOnly: {
         /** The claim to derive the principal entity ID from. @default "sub" */
         principalIdClaim?: Redacted.Redacted<string>;
-        /** The client IDs (`aud`) to accept tokens for. */
-        clientIds?: Redacted.Redacted<string>[];
+        /** The client IDs (`aud`) to accept tokens for, `Redacted` or plain. */
+        clientIds?: (string | Redacted.Redacted<string>)[];
       };
     };
 
@@ -181,7 +185,7 @@ export interface IdentitySourceLookup {
  *   openIdConnect: {
  *     issuer: "https://accounts.google.com",
  *     tokenSelection: {
- *       identityTokenOnly: { clientIds: [Redacted.make("my-oauth-client-id")] },
+ *       identityTokenOnly: { clientIds: ["my-oauth-client-id"] },
  *     },
  *   },
  * });
@@ -214,7 +218,7 @@ const toTokenSelection = (
     : {
         identityTokenOnly: {
           principalIdClaim: selection.identityTokenOnly.principalIdClaim,
-          clientIds: selection.identityTokenOnly.clientIds,
+          clientIds: selection.identityTokenOnly.clientIds?.map(toRedacted),
         },
       };
 
@@ -224,7 +228,7 @@ const toConfiguration = (news: IdentitySourceProps): avp.Configuration =>
     ? {
         cognitoUserPoolConfiguration: {
           userPoolArn: news.cognito.userPoolArn,
-          clientIds: news.cognito.clientIds,
+          clientIds: news.cognito.clientIds?.map(toRedacted),
           groupConfiguration:
             news.cognito.groupEntityType === undefined
               ? undefined

@@ -322,8 +322,8 @@ const SECTIONS: Section[] = [
     pages: { directory: "aws/data" },
   },
   {
-    heading: "AWS — AI",
-    pages: { directory: "aws/ai" },
+    heading: "AWS — Bedrock",
+    pages: { directory: "aws/bedrock" },
   },
   {
     heading: "AWS — Messaging & events",
@@ -392,6 +392,10 @@ const SECTIONS: Section[] = [
   {
     heading: "GCP — Networking",
     pages: { directory: "gcp/networking" },
+  },
+  {
+    heading: "GCP — Google Workspace",
+    pages: { directory: "gcp/workspace" },
   },
   {
     heading: "Azure",
@@ -810,7 +814,9 @@ const SECTIONS: Section[] = [
         "ai/opencode",
         "ai/sandboxes",
         "ai/hosting",
+        "ai/workspaces",
         "ai/cloudflare",
+        "ai/aws",
         "ai/rivet",
         "ai/effect-cluster",
         "ai/in-memory",

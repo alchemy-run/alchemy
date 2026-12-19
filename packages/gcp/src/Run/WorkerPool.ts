@@ -14,6 +14,7 @@ import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/
 import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
@@ -189,7 +190,7 @@ export type WorkerPoolProps = PlatformProps & {
    * Region (`us-central1`, `europe-west1`, …). Immutable — changing it
    * replaces the pool. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -691,18 +692,6 @@ const instanceSplitFingerprint = (splits: InstanceSplit[] | undefined) =>
     })),
   );
 
-const stable = (value: unknown): string =>
-  JSON.stringify(value, (_key, current) => {
-    if (current && typeof current === "object" && !Array.isArray(current)) {
-      return Object.fromEntries(
-        Object.entries(current as Record<string, unknown>)
-          .filter(([, item]) => item !== undefined)
-          .sort(([a], [b]) => a.localeCompare(b)),
-      );
-    }
-    return current;
-  });
-
 const templateNeedsSync = (
   desired: cloudrun.GoogleCloudRunV2WorkerPoolRevisionTemplate,
   observed: cloudrun.GoogleCloudRunV2WorkerPoolRevisionTemplate | undefined,
@@ -734,22 +723,25 @@ const templateNeedsSync = (
   }
   if (
     desired.vpcAccess !== undefined &&
-    stable(desired.vpcAccess) !== stable(current.vpcAccess ?? {})
+    stableJson(desired.vpcAccess) !== stableJson(current.vpcAccess ?? {})
   ) {
     return true;
   }
-  if (desired.volumes !== undefined && stable(desired.volumes) !== stable(current.volumes ?? [])) {
+  if (
+    desired.volumes !== undefined &&
+    stableJson(desired.volumes) !== stableJson(current.volumes ?? [])
+  ) {
     return true;
   }
   if (
     desired.nodeSelector !== undefined &&
-    stable(desired.nodeSelector) !== stable(current.nodeSelector ?? {})
+    stableJson(desired.nodeSelector) !== stableJson(current.nodeSelector ?? {})
   ) {
     return true;
   }
   if (
     desired.serviceMesh !== undefined &&
-    stable(desired.serviceMesh) !== stable(current.serviceMesh ?? {})
+    stableJson(desired.serviceMesh) !== stableJson(current.serviceMesh ?? {})
   ) {
     return true;
   }
@@ -1022,7 +1014,7 @@ const makeWorkerPoolProvider = () =>
         // WorkerPools list rejects the `-` wildcard; Services/Jobs accept it.
         return yield* listAt(env.project, "-", env.region).pipe(
           Effect.catchTag("LocationWildcardUnsupported", () =>
-            // `us-central1` was the default before `GCP.Region`; keep
+            // `us-central1` was the default before `GCP.region`; keep
             // listing it so older pools are still found.
             Effect.forEach([...new Set([env.region, "us-central1"])], (location) =>
               listAt(env.project, location, env.region),
@@ -1157,7 +1149,7 @@ const makeWorkerPoolProvider = () =>
         news.launchStage !== undefined && (current.launchStage ?? "GA") !== news.launchStage;
       const binaryAuthorizationChanged =
         news.binaryAuthorization !== undefined &&
-        stable(news.binaryAuthorization) !== stable(current.binaryAuthorization);
+        stableJson(news.binaryAuthorization) !== stableJson(current.binaryAuthorization);
       const scalingChanged =
         news.scaling !== undefined &&
         scalingFingerprint(current.scaling) !== scalingFingerprint(news.scaling);

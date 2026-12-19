@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson, stablePrunedValue } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -168,7 +169,7 @@ export type ClusterProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the cluster. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -509,29 +510,6 @@ const toId = (id: string, clusterId: string | undefined, existing?: string) =>
     );
   });
 
-const canonical = (value: unknown): unknown => {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === "boolean" || typeof value === "number") return value;
-  if (typeof value === "string") {
-    return value.length === 0 ? undefined : value;
-  }
-  if (Array.isArray(value)) {
-    const items = value.map(canonical).filter((item) => item !== undefined);
-    return items.length === 0 ? undefined : items;
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .map(([key, item]) => [key, canonical(item)] as const)
-      .filter(([, item]) => item !== undefined)
-      .sort(([left], [right]) => left.localeCompare(right));
-    if (entries.length === 0) return undefined;
-    return Object.fromEntries(entries);
-  }
-  return undefined;
-};
-
-const fingerprint = (value: unknown): string => JSON.stringify(canonical(value) ?? null);
-
 const specifiedEquals = (desired: unknown, observed: unknown): boolean => {
   if (desired === undefined) return true;
   if (
@@ -540,7 +518,7 @@ const specifiedEquals = (desired: unknown, observed: unknown): boolean => {
     typeof desired === "string" ||
     Array.isArray(desired)
   ) {
-    return fingerprint(desired) === fingerprint(observed);
+    return stablePrunedJson(desired) === stablePrunedJson(observed);
   }
   if (desired !== null && typeof desired === "object") {
     const obs =
@@ -551,7 +529,7 @@ const specifiedEquals = (desired: unknown, observed: unknown): boolean => {
       specifiedEquals(value, obs[key]),
     );
   }
-  return fingerprint(desired) === fingerprint(observed);
+  return stablePrunedJson(desired) === stablePrunedJson(observed);
 };
 
 const toNetworkConfig = (
@@ -607,14 +585,14 @@ const toAutomatedBackupPolicy = (
   policy: alloydb.AutomatedBackupPolicy | AutomatedBackupPolicy | undefined,
 ): AutomatedBackupPolicy | undefined => {
   if (policy === undefined) return undefined;
-  return canonical(policy) as AutomatedBackupPolicy | undefined;
+  return stablePrunedValue(policy) as AutomatedBackupPolicy | undefined;
 };
 
 const toContinuousBackupConfig = (
   config: alloydb.ContinuousBackupConfig | ContinuousBackupConfig | undefined,
 ): ContinuousBackupConfig | undefined => {
   if (config === undefined) return undefined;
-  return canonical(config) as ContinuousBackupConfig | undefined;
+  return stablePrunedValue(config) as ContinuousBackupConfig | undefined;
 };
 
 const isAvailable = (state: string | undefined) => {
@@ -962,7 +940,7 @@ export const ClusterProvider = () =>
       const displayNameChanged = (observedDisplayName ?? "") !== (news.displayName ?? "");
       const annotationsChanged =
         news.annotations !== undefined &&
-        fingerprint(stringMapOf(current.annotations)) !== fingerprint(news.annotations);
+        stablePrunedJson(stringMapOf(current.annotations)) !== stablePrunedJson(news.annotations);
       const backupChanged =
         news.automatedBackupPolicy !== undefined &&
         !specifiedEquals(news.automatedBackupPolicy, current.automatedBackupPolicy);

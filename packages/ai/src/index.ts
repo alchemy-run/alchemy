@@ -69,6 +69,14 @@ export {
 export { MemorySessions, ObjectSessions } from "./Host.ts";
 export { scripted, type Turn } from "./Scripted.ts";
 export { isModel, Model, type AnyModel, type ModelClass, type ModelOptions } from "./Model.ts";
+export { LocalSandboxes } from "./LocalSandboxes.ts";
+export {
+  DirectoryWorkspaces,
+  EphemeralWorkspaces,
+  Workspaces,
+  type Workspace,
+  type WorkspaceMount,
+} from "./Workspaces.ts";
 export {
   Sandbox,
   SandboxError,
