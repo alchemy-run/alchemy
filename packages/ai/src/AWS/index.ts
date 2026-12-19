@@ -10,6 +10,7 @@ export * from "./ManagedAgentsHarness.ts";
 export * from "./Model.ts";
 export * from "./AgentCoreSessions.ts";
 export * from "./AgentCoreSandboxes.ts";
+export * from "./EcsSandboxes.ts";
 export * from "./Storage.ts";
 export * from "./AgentCoreWorkspaces.ts";
 export * from "./BucketWorkspaces.ts";
