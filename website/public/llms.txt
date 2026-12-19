@@ -80,7 +80,7 @@ Stages, credential profiles, auth providers, secrets and config, local developme
 - [Auth Providers](https://alchemy.run/environments/auth-providers) — An Auth Provider produces the credentials for a cloud's API calls — resolved lazily as Effects, so tokens and role sessions can refresh instead of pinning one static key.
 - [Custom Auth Provider](https://alchemy.run/environments/custom-auth-provider) — Add profile and CI credentials for a third-party API with a generated AuthProvider.
 - [Secrets & Config](https://alchemy.run/environments/secrets) — Use effect/Config to read env vars at Construction time and have Alchemy automatically bind them onto the deploy target.
-- [Secret providers](https://alchemy.run/environments/secret-providers) — Configure a stack with dotenv files, environment variables, Doppler, or Infisical.
+- [Secret providers](https://alchemy.run/environments/secret-providers) — Configure a stack with dotenv files, environment variables, AWS Secrets Manager, Doppler, or Infisical.
 - [Doppler](https://alchemy.run/environments/doppler) — Load a Doppler config into your Stack — log in with the browser on your machine, use a service token in CI.
 - [Infisical](https://alchemy.run/environments/infisical) — Load an Infisical environment into your Stack — a machine identity on your machine, the platform's own OIDC token in CI.
 - [1Password](https://alchemy.run/environments/1password) — Read 1Password Environments and op:// vault references into Effect Config using desktop authorization or a service account token.
@@ -479,7 +479,7 @@ Google Cloud as Stack resources — Cloud Run services and jobs, Firestore, Pub/
 
 - [BigQuery](https://alchemy.run/gcp/data/bigquery) — Create BigQuery datasets and tables, stream rows in, and run parameterized queries from Cloud Run with ReadTable and WriteTable bindings.
 - [Cloud SQL](https://alchemy.run/gcp/data/cloud-sql) — Run Postgres on Cloud SQL, connect Cloud Run to it over the Cloud SQL socket with GCP.SQL.Connect, and query it with Drizzle.
-- [Cloud Storage](https://alchemy.run/gcp/data/storage) — Create Cloud Storage buckets, read and write objects from Cloud Run with Read, Write, and ReadWrite bindings, and hand out signed download URLs.
+- [Cloud Storage](https://alchemy.run/gcp/data/storage) — Create Cloud Storage buckets, read and write objects from Cloud Run with Read, Write, and ReadWrite bindings, and hand out signed download and upload URLs.
 - [Firestore](https://alchemy.run/gcp/data/firestore) — Create a Firestore database and read and write documents from Cloud Run with typed Read, Write, and ReadWrite bindings.
 - [Memorystore](https://alchemy.run/gcp/data/memorystore) — Create a Memorystore for Redis instance and reach it from Cloud Run over Direct VPC egress with the ReadWriteRedis binding.
 
