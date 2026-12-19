@@ -49,7 +49,7 @@ enum S {
     Effect(Arc<Function>, Scope, Vec<S>),
     /// `optic.modify(change)`, where `change` was written where it is used: called with a
     /// value, it changes the part the optic leads to.
-    Modify(Vec<Focus>, Box<S>),
+    Modify(Vec<Step>, Box<S>),
     /// A list only part of which is known: the model's instances, or what one recorded.
     List(Arc<SList>),
     /// Something a reaction does, not yet done, and a step given to `pipe`.
@@ -1586,7 +1586,7 @@ impl<'m> Run<'m> {
                             }
                         }
                         // `optic.modify(change)(whole)`: the part the optic leads to, changed.
-                        Lib::Modify(path, change) => {
+                        Lib::Modify(path, change, false) => {
                             let whole = args.into_iter().next().unwrap_or(S::Val(Value::Undef));
                             let change = S::Val(change.clone());
                             self.focus(path, &whole, &mut |run, part| run.call(&change, vec![part], line))
@@ -8511,10 +8511,30 @@ fn shape<'a>(program: &Program, ty: &'a Type, state: &S) -> Option<&'a indexmap:
     }
 }
 
+/// One step into a value a proof follows: its variant by tag, or a field.
+enum Focus {
+    Tag(Arc<str>),
+    Key(Sym),
+}
+
 impl Run<'_> {
     /// Change the part of a value an optic leads to. A value the optic does not lead into is
     /// left as it is: one of another kind, or without the field.
-    fn focus(&mut self, path: &[Focus], whole: &S, change: &mut dyn FnMut(&mut Self, S) -> P<S>) -> P<S> {
+    fn focus(&mut self, path: &[Step], whole: &S, change: &mut dyn FnMut(&mut Self, S) -> P<S>) -> P<S> {
+        // The fields on the way in and the kinds by tag are followed: any other step of an
+        // optic is only run.
+        let mut flat = Vec::with_capacity(path.len());
+        for step in path {
+            match step {
+                Step::Path(keys) => flat.extend(keys.iter().map(|key| Focus::Key(*key))),
+                Step::Tag(tag) => flat.push(Focus::Tag(tag.clone())),
+                _ => return Err(gave_up()),
+            }
+        }
+        self.focused(&flat, whole, change)
+    }
+
+    fn focused(&mut self, path: &[Focus], whole: &S, change: &mut dyn FnMut(&mut Self, S) -> P<S>) -> P<S> {
         let Some((step, rest)) = path.split_first() else {
             return change(self, whole.clone());
         };
@@ -8523,7 +8543,7 @@ impl Run<'_> {
         };
         match step {
             Focus::Tag(tag) => match self.member(whole, self.program.tag)? {
-                S::Val(Value::Str(own)) if own == *tag => self.focus(rest, whole, change),
+                S::Val(Value::Str(own)) if own == *tag => self.focused(rest, whole, change),
                 S::Val(_) => Ok(whole.clone()),
                 // Which kind it is, is the solver's to say: that is not followed.
                 _ => Err(gave_up()),
@@ -8532,12 +8552,16 @@ impl Run<'_> {
                 let Some((_, part)) = fields.iter().find(|(name, _)| name == key) else {
                     return Ok(whole.clone());
                 };
-                let changed = self.focus(rest, part, change)?;
                 let class = match whole {
                     S::Obj(obj) => obj.class,
                     S::Val(Value::Obj(obj)) => obj.class,
                     _ => None,
                 };
+                // A write into an instance of a class throws when it runs.
+                if class.is_some() {
+                    return Err(gave_up());
+                }
+                let changed = self.focused(rest, part, change)?;
                 Ok(S::Obj(Arc::new(SObj {
                     class,
                     fields: fields

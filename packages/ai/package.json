@@ -124,6 +124,7 @@
         "worker": "./src/Rivet/index.ts",
         "default": "./lib/Rivet/index.js"
       },
+      "./AWS/internal/*": null,
       "./internal/*": null,
       "./*": {
         "types": "./lib/*.d.ts",

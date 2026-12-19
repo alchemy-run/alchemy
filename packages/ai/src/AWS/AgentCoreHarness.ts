@@ -37,7 +37,7 @@ import { granting, Sandbox, Sandboxes, sandboxOf } from "../Sandbox.ts";
 import type { QueuedMessage, SessionEntry, SessionItem } from "../Session.ts";
 import { ThreadStateStore, threadStateStoreOf } from "../ThreadState.ts";
 import { ToolCall, type ToolTagClass } from "../Tool.ts";
-import { type RuntimeCommand, runtimeSessionSandbox } from "./Sandboxes.ts";
+import { type RuntimeCommand, runtimeSessionSandbox } from "./internal/RuntimeSession.ts";
 import { HarnessStorage } from "./Storage.ts";
 
 /** The name this harness's own tools are provided under. */

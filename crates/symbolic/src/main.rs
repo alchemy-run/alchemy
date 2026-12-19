@@ -11,6 +11,7 @@ mod ir;
 mod linked;
 mod lower;
 mod model;
+mod optic;
 mod oracle;
 mod prove;
 mod reads;

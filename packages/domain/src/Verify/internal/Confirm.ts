@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Script from "../../Explore/internal/Script.ts";
+import { timesOf } from "../../Native.ts";
 import { loose, probe, Story } from "../../Story.ts";
 import * as Histories from "./Histories.ts";
 
@@ -236,6 +237,11 @@ export const send = (
      * everything that reacts.
      */
     readonly through?: boolean;
+    /**
+     * The times the engine was given, in milliseconds after its clock starts: a sequence
+     * starts at the first. The engine's own times where left out.
+     */
+    readonly times?: ReadonlyArray<number>;
   },
 ): Effect.Effect<Sent> =>
   Effect.suspend(() => {
@@ -314,6 +320,9 @@ export const send = (
                 }
               });
             let at = 0;
+            // The engine starts a sequence at the first of its times, which need not be where
+            // a story's clock starts.
+            probed.advance((options.times?.length ? options.times : timesOf({}))[0]!);
             for (const step of steps) {
               if (step === "reaction") {
                 if (options.through) {

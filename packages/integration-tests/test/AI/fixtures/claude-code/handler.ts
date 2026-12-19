@@ -120,7 +120,7 @@ const Live = Layer.mergeAll(CoderLive, PlannerLive, TellerLive, PusherLive, Gitt
       Layer.provideMerge(
         Layer.mergeAll(
           // Session storage, mounted on the runtime the sandboxes are sessions of.
-          AIAWS.Sandboxes(Base).pipe(
+          AIAWS.AgentCoreSandboxes(Base).pipe(
             Layer.provide(AIAWS.AgentCoreWorkspaces({ path: "/mnt/workspace" })),
           ),
           AIAWS.Model(Fast, { model: "us.anthropic.claude-haiku-5-5" }),
