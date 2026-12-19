@@ -742,6 +742,7 @@ import {
   OrganizationSecurityPolicyProvider,
 } from "./Compute/OrganizationSecurityPolicy.ts";
 import { PacketMirroring, PacketMirroringProvider } from "./Compute/PacketMirroring.ts";
+import { ProjectMetadataItem, ProjectMetadataItemProvider } from "./Compute/ProjectMetadataItem.ts";
 import {
   PublicAdvertisedPrefix,
   PublicAdvertisedPrefixProvider,
@@ -3593,6 +3594,7 @@ const makeProviders = () =>
           WorkloadIdentityProvider,
           ProjectService,
           ConsumerQuotaOverride,
+          ProjectMetadataItem,
         ]) as unknown as Effect.Effect<{ providers: Record<string, any> }, never, never>).providers,
       );
       // An operation Google ends with a transient code (INTERNAL, UNAVAILABLE,
@@ -4725,6 +4727,7 @@ const makeProviders = () =>
                 WorkloadIdentityProviderProvider(),
                 ProjectServiceProvider(),
                 ConsumerQuotaOverrideProvider(),
+                ProjectMetadataItemProvider(),
                 SasportalSignedCustomersDeploymentsDeviceProvider(),
                 SasportalSignedNodesDeploymentsDeviceProvider(),
               ),

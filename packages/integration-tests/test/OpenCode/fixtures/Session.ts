@@ -113,7 +113,7 @@ const Advance = AI.Tool(
 const Base = Boat.Snapshot("OpenCodeBase", { run: ["node --version"] });
 
 /** Boat finds a sandbox by a label and stops it on `suspend`, keeping its disk. */
-const SandboxLive = AIBoat.Sandboxes(Base);
+const SandboxLive = AIBoat.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
 
 /** An MCP server, on another Worker of the same account. */
 class Codes extends AI.McpServer<Codes>()("codes") {}

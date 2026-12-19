@@ -23,12 +23,17 @@ import { sandboxGatewayRoute } from "@alchemy.run/cloudflare/Workers/SandboxGate
 import type { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as SandboxApi from "alchemy/Sandbox";
+import { base64ToBytes } from "alchemy/Util/base64";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { Sandboxes as SandboxesService, type SandboxHandle } from "../Sandbox.ts";
+import { mountWorkspaces, openWorkspace, removeWorkspace, type Workspaces } from "../Workspaces.ts";
+
+const USE = { platform: "AICloudflare.Sandboxes" };
 
 /** Options of {@link Sandboxes}. */
 export interface SandboxesOptions {
@@ -130,16 +135,6 @@ const TRUST_INTERCEPT_CA = {
   REQUESTS_CA_BUNDLE: INTERCEPT_CA,
 };
 
-const toBase64 = (bytes: Uint8Array) => {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-};
-
-const fromBase64 = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
-
 /** A shell line runs with the image's shell; an argument vector runs as it is. */
 const argv = (command: SandboxApi.Command): string[] =>
   typeof command === "string" ? ["sh", "-c", command] : [...command];
@@ -234,7 +229,7 @@ const sandboxObject = (
               yield* Effect.addFinalizer(() => Effect.sync(() => void started.delete(id)));
               const piece = (fd: WireOutput["fd"]) => (data: Uint8Array) => ({
                 fd,
-                data: toBase64(data),
+                data: Base64.encode(data),
               });
               // The first piece crosses at once, so the caller isn't held until the command prints.
               return Stream.concat(
@@ -269,7 +264,7 @@ const handleOf = (object: SandboxObject): SandboxHandle => ({
             if (piece.id !== undefined) id = piece.id;
             return piece.data !== "";
           }),
-          Stream.map((piece) => ({ fd: piece.fd, data: fromBase64(piece.data) })),
+          Stream.map((piece) => ({ fd: piece.fd, data: base64ToBytes(piece.data) })),
         ),
         // Ending the output kills a command that has not said its id yet.
         kill: () => Effect.suspend(() => (id === undefined ? Effect.void : object.kill(id))),
@@ -413,7 +408,7 @@ const handleOf = (object: SandboxObject): SandboxHandle => ({
 export const Sandboxes = <Req = never>(
   base: Container.Decl<any, any, string, Req, any>,
   options: SandboxesOptions = {},
-): Layer.Layer<SandboxesService, never, Worker | Providers | Req> =>
+): Layer.Layer<SandboxesService, never, Worker | Providers | Workspaces | Req> =>
   Layer.effect(
     SandboxesService,
     Effect.gen(function* () {
@@ -422,11 +417,18 @@ export const Sandboxes = <Req = never>(
         {},
         sandboxObject(base, options) as unknown as DurableObjectHostImpl,
       );
+      // A container has no host to mount on: its workspaces say where it works.
+      const workspaces = yield* mountWorkspaces();
       const object = (key: string) => namespace.getByName(key) as unknown as SandboxObject;
       return {
-        open: (key) => Effect.sync(() => handleOf(object(key))),
+        open: (key) => openWorkspace(workspaces, key, handleOf(object(key)), USE),
         suspend: (key) => object(key).suspend(),
-        remove: (key) => object(key).remove(),
+        remove: (key) =>
+          removeWorkspace(
+            workspaces,
+            key,
+            Effect.sync(() => handleOf(object(key))),
+          ).pipe(Effect.andThen(object(key).remove())),
       };
     }),
-  ) as Layer.Layer<SandboxesService, never, Worker | Providers | Req>;
+  ) as Layer.Layer<SandboxesService, never, Worker | Providers | Workspaces | Req>;

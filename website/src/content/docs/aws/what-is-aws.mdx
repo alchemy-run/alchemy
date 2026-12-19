@@ -223,6 +223,16 @@ Effect.provide(AWS.CloudWatch.Telemetry({ traces: true, metrics: true }));
 
 See [Observability on AWS](/aws/observability/overview).
 
+## AI: Bedrock
+
+**Amazon Bedrock** serves foundation models, like Claude, behind an API your roles call, and runs agents: Claude's own loop as a service, or yours on **AgentCore Runtime**, which starts a microVM for each session. A model is a binding like any other:
+
+```typescript
+const model = yield* AWS.Bedrock.LanguageModel("us.anthropic.claude-sonnet-5-5");
+```
+
+See [What is Bedrock?](/aws/bedrock/what-is-bedrock).
+
 ## State: Alchemy's record in your account
 
 Alchemy remembers what each Stack created, so the next deploy knows what to change. On AWS that record is a DynamoDB table, `alchemy-state`, in your own account. Deploys from your machine and from CI read the same one.
