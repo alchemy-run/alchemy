@@ -34,7 +34,7 @@ Without a `slug`, Alchemy generates one from the Stack, the stage and the logica
 
 ## Serve a prompt from an environment
 
-List the environments on the prompt. Every version Alchemy writes is assigned to them, so they follow each change:
+List the environments on the prompt. Each one serves the current version, so they follow each change:
 
 ```typescript title="alchemy.run.ts"
 const summarize = yield* Braintrust.Prompt("Summarize", {
@@ -50,9 +50,9 @@ const summarize = yield* Braintrust.Prompt("Summarize", {
 
 Your code then loads the prompt by environment, with the Braintrust SDK's `loadPrompt`, and gets whichever version the label points at.
 
-Braintrust's API can't unassign a prompt. Removing an environment from the list writes a new version without it, so that environment stays on the previous version and gets no newer ones. To take the prompt out of it entirely, run `bt prompts unassign` or use the Braintrust UI. Without `environments`, Alchemy leaves the assignments made in the UI alone.
+Removing an environment from the list takes the prompt out of it. Alchemy only removes environments it assigned, so without `environments` it leaves the assignments made in the UI alone.
 
-Two things stay in the UI or the `bt` CLI, because Braintrust's API description doesn't cover them: keeping an environment on an older version, and assigning functions.
+Two things stay in the UI or the `bt` CLI: keeping an environment on an older version, and assigning functions.
 
 ## Use an environment you didn't create
 
