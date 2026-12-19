@@ -8,6 +8,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as r2 from "@distilled.cloud/cloudflare/r2";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as Alchemy from "alchemy";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
@@ -207,7 +208,11 @@ test(
         yield* Effect.promise(async () => (await transport.files!.read(file.path)).text()),
       ).toBe("shared attachment");
     }).pipe(Effect.provide(Api.Credentials.fromConfig({ baseUrl: url, token })));
-    expect(Array.isArray(yield* subagents(transport).agents)).toBe(true);
+    expect(
+      Array.isArray(
+        yield* subagents(transport).agents.pipe(Effect.provide(RuntimeContext.phantom)),
+      ),
+    ).toBe(true);
     const attach = (hand: { url: string; token: string }) =>
       Effect.callback<string | number>((resume) => {
         const client = new WebSocket(hand.url, Remote.wireProtocols(hand.token));
