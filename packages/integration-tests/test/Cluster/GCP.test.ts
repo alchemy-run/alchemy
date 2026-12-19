@@ -8,8 +8,8 @@ import * as secretmanager from "@distilled.cloud/gcp/secretmanager_v1";
 import * as State from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { reveal } from "../Utils/Reveal.ts";
-import { conformanceTests, waitForReady } from "./conformance.ts";
+import * as Redacted from "effect/Redacted";
+import { conformanceTests, hostedConfig, waitForReady } from "./conformance.ts";
 import Front from "./fixtures/gcp/front.ts";
 import { Lives } from "./fixtures/gcp/index.ts";
 import { scheduledConformanceTests } from "./scheduled-conformance.ts";
@@ -44,7 +44,9 @@ const readVersion = (version: string) =>
   secretmanager
     .accessProjectsSecretsVersions({ name: version })
     .pipe(
-      Effect.map((res) => Buffer.from(reveal(res.payload?.data ?? ""), "base64").toString("utf8")),
+      Effect.map((res) =>
+        Buffer.from(res.payload?.data?.pipe(Redacted.value) ?? "", "base64").toString("utf8"),
+      ),
     );
 
 // The Effect Cluster conformance cases, against Postgres and runners on
@@ -60,7 +62,7 @@ describe.skipIf(!!process.env.FAST)(
           Effect.gen(function* () {
             const front = yield* Front;
             return { url: front.uri };
-          }).pipe(Effect.provide(Lives)),
+          }).pipe(Effect.provide(Lives), Effect.provide(hostedConfig)),
         );
         expect(url).toBeTruthy();
         baseUrl = String(url).replace(/\/+$/, "");
@@ -135,14 +137,18 @@ describe.skipIf(!!process.env.FAST)(
           expect(runners).toBe(3);
           // Runners call Counter and Journal, whose gateway tokens they hold.
           expect([...secretKeys].sort()).toEqual(
-            expect.arrayContaining(["CLUSTER_Counter_TOKEN", "CLUSTER_Journal_TOKEN"]),
+            expect.arrayContaining([
+              "CLUSTER_Counter_TOKEN",
+              "CLUSTER_Journal_TOKEN",
+              "TEST_TOKEN",
+            ]),
           );
         }),
       ),
       { timeout: 120_000 },
     );
 
-    conformanceTests(test as never, { baseUrl: () => baseUrl, kind: "live" });
+    conformanceTests(test as never, { stack: sharedStack, baseUrl: () => baseUrl, kind: "live" });
     workflowConformanceTests(test as never, { baseUrl: () => baseUrl, kind: "live" });
     scheduledConformanceTests(test as never, { baseUrl: () => baseUrl, kind: "live" });
   },

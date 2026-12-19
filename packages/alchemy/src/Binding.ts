@@ -304,14 +304,43 @@ const describeResolution = (plane: DataPlaneResolution): string => {
  * `host.bind` (e.g. Cloudflare's `isWorker`, or `AWSBindings.runsAsRole`);
  * both reject `undefined`.
  */
-export const Host: Effect.Effect<ResourceLike | undefined> = Effect.flatMap(
-  Gateway.installed,
-  (gateway) =>
-    // A sandbox's bindings attach to its gateway, not to the sandbox, and
-    // are built there under the same host.
-    gateway?.in === "deploy" || gateway?.in === "gateway"
-      ? Effect.succeed(gateway.self as ResourceLike)
-      : Effect.serviceOption(Self as unknown as Context.Service<ResourceLike, ResourceLike>).pipe(
-          Effect.map(Option.getOrUndefined),
+export const Host: Effect.Effect<ResourceLike | undefined> = Effect.suspend(() =>
+  Effect.flatMap(BoundHost, (bound) =>
+    bound !== undefined
+      ? Effect.succeed(bound)
+      : Effect.flatMap(Gateway.installed, (gateway) =>
+          // A sandbox's bindings attach to its gateway, not to the sandbox, and
+          // are built there under the same host.
+          gateway?.in === "deploy" || gateway?.in === "gateway"
+            ? Effect.succeed(gateway.self as ResourceLike)
+            : Effect.serviceOption(
+                Self as unknown as Context.Service<ResourceLike, ResourceLike>,
+              ).pipe(Effect.map(Option.getOrUndefined)),
         ),
+  ),
 );
+
+/** The host {@link withHost} names for the bindings made inside it. */
+const BoundHost: Context.Reference<ResourceLike | undefined> = Context.Reference(
+  "alchemy/Binding/BoundHost",
+  { defaultValue: (): ResourceLike | undefined => undefined },
+);
+
+/**
+ * Make the bindings acquired in `effect` attach to `host` instead of the
+ * resource the program deploys to: {@link Host} resolves to it.
+ *
+ * Use it for a binding that configures another resource than the one
+ * running the code. A Lambda that runs its agents' sandboxes on an AgentCore
+ * Runtime mounts their file system on that Runtime, not on itself:
+ *
+ * ```typescript
+ * const mounted = yield* AWS.EFS.Mount(accessPoint, { path: "/mnt/workspaces" }).pipe(
+ *   Binding.withHost(runtime),
+ * );
+ * ```
+ */
+export const withHost =
+  (host: ResourceLike) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    Effect.provideService(effect, BoundHost, host);

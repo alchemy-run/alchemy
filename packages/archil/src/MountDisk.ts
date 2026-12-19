@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -26,7 +26,7 @@ export interface MountAnyOptions extends Partial<DiskMountOptions> {
   /** The disk: a `DiskHandle`, or its id (`dsk-…`) as a job received it. */
   readonly disk: DiskRef | string;
   /** A disk token for that disk, e.g. from `DiskHandle.createToken`. */
-  readonly token: string | Redacted.Redacted<string>;
+  readonly token: Redacted.Redacted<string>;
   /** Region the disk lives in. @default the region bound at deploy */
   readonly region?: string;
 }
@@ -114,14 +114,13 @@ const bindClientCapability = Effect.gen(function* () {
   ).bind("Archil.MountDisk", { mounts: [archilClientCapability] });
 });
 
-const modeFlags = (mode: DiskMountOptions["mode"]) =>
-  mode === "shared"
-    ? ["--shared"]
-    : mode === "conditional"
-      ? ["--conditional"]
-      : mode === "read-only"
-        ? ["--read-only"]
-        : [];
+// Without a mode flag, Archil manages the mount's delegations itself.
+const modeFlags = (options: Partial<DiskMountOptions>) =>
+  options.mode === "exclusive"
+    ? ["--exclusive", ...(options.queueMs !== undefined ? [`--queue=${options.queueMs}ms`] : [])]
+    : options.mode === "read-only"
+      ? ["--read-only"]
+      : [];
 
 const run = (
   spawner: ChildProcessSpawner["Service"],
@@ -219,7 +218,7 @@ const mountFor = (
       path,
       "--region",
       input.region,
-      ...modeFlags(input.options.mode),
+      ...modeFlags(input.options),
       ...(input.options.branch ? ["--branch", input.options.branch] : []),
       ...(input.options.force ? ["--force"] : []),
     ];
@@ -351,7 +350,7 @@ export interface MountAnyDiskOptions {
  * ### Passing a Mount to a Sandbox
  * **Example:** Mount the same disk into a sandbox created per task
  * ```typescript
- * const workspace = yield* Archil.MountDisk(Workspace, { path: "/workspace", mode: "conditional" });
+ * const workspace = yield* Archil.MountDisk(Workspace, { path: "/workspace" });
  * const sandboxes = yield* Archil.CreateSandbox();
  * // runtime
  * const sandbox = yield* sandboxes.create({ name: `task-${id}`, mounts: [workspace] });
@@ -404,7 +403,7 @@ export const MountDiskLive = Layer.effect(
           mount: (input) =>
             mountFor(spawner, mounts, {
               disk: typeof input.disk === "string" ? input.disk : input.disk.diskId,
-              token: typeof input.token === "string" ? Redacted.make(input.token) : input.token,
+              token: input.token,
               region: input.region ?? options?.region ?? DEFAULT_REGION,
               options: input,
             }),

@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
+import { expectPresignedRoundTrip } from "../../S3Presign.ts";
 import { logLevel, skipSlow, waitForAppHost } from "../support.ts";
 import BindingsApp, { Files } from "./fixtures/bindings-app.ts";
 
@@ -48,6 +49,9 @@ test.provider.skipIf(skipSlow)(
       // DeleteObject removes it.
       expect((yield* call(url, "/delete?key=hello.txt")).text).toEqual("deleted");
       expect(JSON.parse((yield* call(url, "/list")).text)).toEqual({ keys: [] });
+      // PresignPutObject / PresignGetObject: a browser-style upload and
+      // download with no credentials of its own.
+      yield* expectPresignedRoundTrip(url);
 
       // Cron: the scheduled job runs the app's image and writes with its
       // bindings. It fires on the quarter hour, so the first run can be 15

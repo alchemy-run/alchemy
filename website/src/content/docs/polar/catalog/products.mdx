@@ -1,0 +1,142 @@
+---
+title: Products and pricing
+description: Declare Polar products — one-time purchases and subscriptions — with fixed, pay-what-you-want, per-seat, per-unit and metered prices, trials, currencies and tax behaviour.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+A Polar **product** is what a customer buys: once, or as a subscription that renews every so many days, weeks, months or years. Its **prices** say what it costs, and its [benefits](/polar/catalog/benefits) what the buyer gets. A product's interval is fixed when it's created, so monthly and yearly billing are two products.
+
+Prices are immutable. Changing one archives it and adds a new price, and every existing subscriber keeps the price they bought.
+
+<Tree
+  nodes={[
+    { id: "pro", label: "Pro", type: "Product · monthly", areas: ["metered metered", "old new"], phoneAreas: ["metered metered", "old new"] },
+    { id: "metered", label: "$0.00002 / token", type: "metered unit · current", parent: "pro" },
+    { id: "old", label: "$15 / month", type: "fixed · archived", parent: "pro", dashed: true, tone: "muted" },
+    { id: "new", label: "$20 / month", type: "fixed · current", parent: "pro", tone: "accent" },
+    { id: "sam", label: "user-17", type: "since March", icon: "circle-user-round" },
+    { id: "ana", label: "user-42", type: "since today", icon: "circle-user-round" },
+  ]}
+  areas={["pro pro", "sam ana"]}
+  phoneAreas={["pro pro", "sam ana"]}
+  links={[
+    { from: "sam", to: "old", label: "pays" },
+    { from: "ana", to: "new", label: "pays" },
+  ]}
+  caption="Raising the price archived $15 and added $20. The customer who subscribed in March still pays $15; new subscribers pay $20."
+/>
+
+## A subscription
+
+`recurringInterval` makes a product a subscription. Amounts are in cents:
+
+```typescript
+const pro = yield* Polar.Product("Pro", {
+  name: "Pro",
+  description: "Everything in Free, plus SSO",
+  recurringInterval: "month",
+  prices: [{ amountType: "fixed", priceAmount: 2000 }],
+});
+```
+
+`recurringIntervalCount: 3` with `month` bills quarterly. Changing `recurringInterval` or `recurringIntervalCount`, or switching between one-time and recurring, replaces the product, because Polar can't change them.
+
+## A one-time purchase
+
+Leave `recurringInterval` out:
+
+```typescript
+const lifetime = yield* Polar.Product("Lifetime", {
+  name: "Lifetime license",
+  prices: [{ amountType: "fixed", priceAmount: 9900 }],
+  benefits: [licenseKeys.id],
+});
+```
+
+A free product is a `fixed` price of `0`.
+
+## Pricing models
+
+`amountType` picks how a price charges.
+
+**Fixed:** a set amount per purchase or period.
+
+```typescript
+prices: [{ amountType: "fixed", priceAmount: 2000 }];
+```
+
+**Pay what you want:** the buyer chooses, within bounds.
+
+```typescript
+prices: [{ amountType: "custom", minimumAmount: 500, presetAmount: 1000 }];
+```
+
+**Per seat:** a team buys seats and assigns them to members. See [Seats](/polar/customers/seats).
+
+```typescript
+prices: [
+  {
+    amountType: "seat_based",
+    tiers: { type: "volume", tiers: [{ bound: 10, unitAmount: 1000 }, { unitAmount: 800 }] },
+  },
+];
+```
+
+`volume` charges every seat at the tier the total falls in; `graduated` charges each tier's seats at that tier's price.
+
+**Per unit:** the buyer picks a quantity at checkout, like credits or licenses.
+
+```typescript
+prices: [{ amountType: "unit_based", tiers: { type: "volume", tiers: [{ unitAmount: 500 }] } }];
+```
+
+**Metered:** a price per unit of a [meter](/polar/usage/meters), billed in arrears at the end of each period. `unitAmount` is in cents and may be fractional, so `"0.002"` is $0.00002. `capAmount` caps the charge per period, and `metered_tiers` tiers it:
+
+```typescript
+prices: [
+  { amountType: "fixed", priceAmount: 2000 },
+  { amountType: "metered_unit", meterId: aiTokens.id, unitAmount: "0.002", capAmount: 5000 },
+];
+```
+
+## Combining prices
+
+A product has at most one `fixed` price and one `seat_based` price, or a single `custom` price on its own, plus any number of metered prices. It can't combine seat-based and unit-based prices.
+
+## Currencies and tax
+
+Each price has a `priceCurrency` (default `usd`), and a product can have one price per currency and type. Checkout shows the price in the buyer's currency, from their country, and a subscription keeps the currency it started in.
+
+Polar works out tax at checkout from the buyer's location. `taxBehavior` says whether a price already includes it (`inclusive`) or has it added (`exclusive`); without it, the organization's default applies. See [Money flow](/polar/billing/money-flow).
+
+## Trials
+
+```typescript
+const pro = yield* Polar.Product("Pro", {
+  recurringInterval: "month",
+  prices: [{ amountType: "fixed", priceAmount: 2000 }],
+  trialInterval: "day",
+  trialIntervalCount: 14,
+});
+```
+
+A checkout link or session can override the product's trial. See [Subscriptions](/polar/billing/subscriptions#trials).
+
+## Visibility and media
+
+`visibility: "private"` hides a product from your storefront but still sells it through a link or session; `"draft"` isn't for sale. `medias` shows uploaded images on the checkout page, and `attachedCustomFields` asks the buyer [questions](/polar/customers/checkout#custom-fields).
+
+## Destroying a product
+
+Destroying deletes a product that has never been sold. Polar won't delete one with orders, subscriptions or discounts, so Alchemy archives it, and deploying the same logical id again restores it.
+
+## Products from the dashboard
+
+`Product.lookup` references a product the Stack doesn't manage, by id or external id:
+
+```typescript
+const legacy = Polar.Product.lookup({ externalId: "legacy-pro" });
+```
+
+Product names are 3–64 characters. See the [`Product` reference](/providers/polar/reference/product).

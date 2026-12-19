@@ -1,6 +1,8 @@
+import * as AI from "@alchemy.run/ai";
 import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { api, workspace } from "./workspace.ts";
 
 export class PiContainerBase extends Cloudflare.Container<PiContainerBase>()("PiContainerBase", {
@@ -8,7 +10,9 @@ export class PiContainerBase extends Cloudflare.Container<PiContainerBase>()("Pi
   image: "node:22-bookworm",
 }) {}
 
-const SandboxLive = AICloudflare.Sandboxes(PiContainerBase);
+const SandboxLive = AICloudflare.Sandboxes(PiContainerBase).pipe(
+  Layer.provide(AI.EphemeralWorkspaces),
+);
 
 export class PiContainerWorkspace extends Cloudflare.DurableObject<PiContainerWorkspace>()(
   "PiContainerWorkspace",

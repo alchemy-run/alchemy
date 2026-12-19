@@ -6,9 +6,6 @@ import * as avp from "@distilled.cloud/aws/verifiedpermissions";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
-const unwrap = (v: string | Redacted.Redacted<string> | undefined) =>
-  v === undefined ? undefined : Redacted.isRedacted(v) ? Redacted.value(v) : v;
-
 const { test } = Test.make({ providers: AWS.providers() });
 
 const findTemplate = (policyStoreId: string, policyTemplateId: string) =>
@@ -40,13 +37,16 @@ test.provider(
           });
           const template = yield* PolicyTemplate("ViewPhoto", {
             policyStoreId: store.policyStoreId,
-            statement: templateStatement,
-            description,
+            statement: Redacted.make(templateStatement),
+            description: Redacted.make(description),
           });
           const linked = yield* Policy("AliceCanView", {
             policyStoreId: store.policyStoreId,
             templateId: template.policyTemplateId,
-            principal: { entityType: "PhotoApp::User", entityId: "alice" },
+            principal: {
+              entityType: Redacted.make("PhotoApp::User"),
+              entityId: Redacted.make("alice"),
+            },
           });
           return { store, template, linked };
         });
@@ -58,8 +58,8 @@ test.provider(
 
       // out-of-band verify
       const created = yield* findTemplate(store.policyStoreId, template.policyTemplateId);
-      expect(unwrap(created?.statement)).toContain("?principal");
-      expect(unwrap(created?.description)).toBe("initial description");
+      expect(created?.statement?.pipe(Redacted.value)).toContain("?principal");
+      expect(created?.description?.pipe(Redacted.value)).toBe("initial description");
 
       const createdLinked = yield* findPolicy(store.policyStoreId, linked.policyId);
       expect(createdLinked?.policyType).toBe("TEMPLATE_LINKED");
@@ -70,7 +70,7 @@ test.provider(
       expect(updated.linked.policyId).toBe(linked.policyId);
 
       const afterUpdate = yield* findTemplate(store.policyStoreId, template.policyTemplateId);
-      expect(unwrap(afterUpdate?.description)).toBe("updated description");
+      expect(afterUpdate?.description?.pipe(Redacted.value)).toBe("updated description");
 
       // destroy — linked policy must delete before the template
       yield* stack.destroy();

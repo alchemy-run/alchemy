@@ -1,7 +1,7 @@
-import { Query } from "@distilled.cloud/core/query";
-import { Railway } from "@distilled.cloud/railway";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
+import { environmentPatchCommit, readEnvironmentConfig } from "./GraphQL.ts";
 import { withEnvironmentConfigLock } from "./transient.ts";
 
 /**
@@ -15,22 +15,19 @@ export interface ServiceLimits {
   readonly memoryBytes?: number;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
 /** `deploy.limitOverride.containers` for `serviceId` inside an environment config. */
 export const serviceLimitsOf = (config: unknown, serviceId: string): ServiceLimits | undefined => {
-  if (!isRecord(config)) return undefined;
+  if (!Predicate.isObject(config)) return undefined;
   const services = config.services;
-  if (!isRecord(services)) return undefined;
+  if (!Predicate.isObject(services)) return undefined;
   const service = services[serviceId];
-  if (!isRecord(service)) return undefined;
+  if (!Predicate.isObject(service)) return undefined;
   const deploy = service.deploy;
-  if (!isRecord(deploy)) return undefined;
+  if (!Predicate.isObject(deploy)) return undefined;
   const limitOverride = deploy.limitOverride;
-  if (!isRecord(limitOverride)) return undefined;
+  if (!Predicate.isObject(limitOverride)) return undefined;
   const containers = limitOverride.containers;
-  if (!isRecord(containers)) return undefined;
+  if (!Predicate.isObject(containers)) return undefined;
   const cpu = typeof containers.cpu === "number" ? containers.cpu : undefined;
   const memoryBytes =
     typeof containers.memoryBytes === "number" ? containers.memoryBytes : undefined;
@@ -57,15 +54,6 @@ export const serviceLimitsPatch = (
   }
   return Object.keys(patch).length === 0 ? undefined : patch;
 };
-
-const readEnvironmentConfig = Query.fn((args: { id: string; projectId?: string }) => ({
-  config: Railway.environment(args).config,
-}));
-
-const environmentPatchCommit = Query.fn(
-  (args: { environmentId: string; commitMessage: string; patch: unknown }) =>
-    Railway.environmentPatchCommit(args),
-);
 
 const readLimits = (input: { environmentId: string; projectId: string; serviceId: string }) =>
   readEnvironmentConfig(

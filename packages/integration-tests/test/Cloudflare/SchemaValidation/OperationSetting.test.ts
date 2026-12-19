@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as schemaValidation from "@distilled.cloud/cloudflare/schema-validation";
+import * as apiSecurity from "@distilled.cloud/cloudflare/api-security";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -26,7 +26,7 @@ const resolveZoneId = Effect.gen(function* () {
 
 // Retry 403 blips while the harness-minted scoped token propagates.
 const getOverrideOob = (zoneId: string, operationId: string) =>
-  schemaValidation.getSettingOperation({ zoneId, operationId }).pipe(
+  apiSecurity.getSchemaValidationSettingsOperation({ zoneId, operationId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -81,8 +81,8 @@ test.provider(
 
       // Destroy cleared the override (the operation itself is destroyed
       // too, which cascades — either way the override is gone).
-      const gone = yield* schemaValidation
-        .getSettingOperation({ zoneId, operationId })
+      const gone = yield* apiSecurity
+        .getSchemaValidationSettingsOperation({ zoneId, operationId })
         .pipe(Effect.flip);
       expect(gone._tag).toEqual("OperationNotFound");
     }).pipe(logLevel),

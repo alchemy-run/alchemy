@@ -45,18 +45,9 @@ import { upgrade } from "./WebSocket.ts";
 /** An object's storage over a Rivet Durable Object's. */
 const objectStorage = (storage: DurableObjectStorage): ObjectStorage => {
   const put = (keyOrEntries: string | Record<string, unknown>, value?: unknown) =>
-    typeof keyOrEntries === "string"
-      ? storage.put(keyOrEntries, value)
-      : Effect.forEach(Object.entries(keyOrEntries), ([key, entry]) => storage.put(key, entry), {
-          discard: true,
-        });
+    typeof keyOrEntries === "string" ? storage.put(keyOrEntries, value) : storage.put(keyOrEntries);
   const del = (keyOrKeys: string | ReadonlyArray<string>) =>
-    typeof keyOrKeys === "string"
-      ? storage.delete(keyOrKeys)
-      : Effect.map(
-          Effect.forEach(keyOrKeys, (key) => storage.delete(key)),
-          (deleted) => deleted.filter(Boolean).length,
-        );
+    typeof keyOrKeys === "string" ? storage.delete(keyOrKeys) : storage.delete(keyOrKeys);
   return {
     get: (key) => storage.get(key),
     put: put as ObjectStorage["put"],
@@ -131,10 +122,16 @@ const hostClassPhase = (name: string, classes: ReadonlyMap<string, ObjectImpl>) 
       const callbacks = storageCallbacks(storage, {
         set: (at) => state.storage.setAlarm(at),
         get: state.storage.getAlarm(),
+        // Set inside a transaction, the alarm is scheduled once it commits.
+        transactional: true,
       });
       const record = yield* build.pipe(
-        Effect.provideService(ObjectState, objectState(state, storage)),
-        Effect.provide(callbacks.callbacks),
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(ObjectState, objectState(state, storage)),
+            callbacks.callbacks,
+          ),
+        ),
       );
       return { ...record, alarm: () => callbacks.fire } satisfies HostShape;
     });

@@ -14,7 +14,11 @@ import {
   type DeployTarget,
   type DeployTargetInput,
 } from "../core/index.ts";
-import { DEFAULT_VITE_CONFIG_FILES, makeSvelteKitConfigPlugin } from "./UserConfig.ts";
+import {
+  adapterVitePlugins,
+  DEFAULT_VITE_CONFIG_FILES,
+  makeSvelteKitConfigPlugin,
+} from "./UserConfig.ts";
 
 /** The shape of the project's `@sveltejs/kit/vite` module. */
 interface KitViteModule {
@@ -72,6 +76,13 @@ export interface SvelteKitTargetConfig {
    * reconstruct the framework with the same options.
    */
   readonly kit?: Record<string, unknown> | undefined;
+  /**
+   * Source maps for the server bundle the target's finishing pass writes,
+   * chained through the maps kit's server build wrote
+   * ({@link SvelteKitOptions.sourcemap}).
+   * @default false
+   */
+  readonly sourcemap?: FrameworkCore.ServerSourcemap | undefined;
 }
 
 /** Inputs the framework passes when asking the target for a kit `Adapter`. */
@@ -211,6 +222,15 @@ export interface SvelteKitOptions {
   readonly vite?: ViteModule.InlineConfig | undefined;
   /** Adapter behavior forwarded to the target via its config. */
   readonly adapter?: SvelteKitAdapterOptions | undefined;
+  /**
+   * Source maps for the deployed server bundle. Kit's server build writes
+   * maps by default, and the target's finishing pass chains its own maps
+   * through them, so frames resolve to the project's `src/`. Client maps
+   * are unaffected: they follow the project's Vite config. `"hidden"`
+   * omits the `//# sourceMappingURL` comment.
+   * @default false
+   */
+  readonly sourcemap?: FrameworkCore.ServerSourcemap | undefined;
   readonly dev?:
     | {
         /** Default dev-server port (overridden by `FrameworkDevOptions.port`). */
@@ -370,6 +390,7 @@ export const make: (
       compatibilityFlags: options?.compatibilityFlags,
       adapter: options?.adapter,
       kit: options?.kit,
+      sourcemap: options?.sourcemap,
     };
 
     const resolveTarget = (root: string) =>
@@ -457,7 +478,9 @@ export const make: (
      *   including their `sveltekit(...)` call, all apply) and the inline
      *   config only injects `makeSvelteKitConfigPlugin`, which installs the
      *   deploy target's adapter (and `options.kit` overrides) into the
-     *   user's kit config before kit processes it.
+     *   user's kit config before kit processes it, plus the adapter's
+     *   own `vite.plugins` (kit only collects those from the adapter passed
+     *   to `sveltekit()`).
      * - No config file on disk: internal fallback — `configFile: false` with
      *   the `sveltekit()` plugin constructed programmatically from
      *   `options.kit` + the target's adapter.
@@ -490,6 +513,7 @@ export const make: (
           realign,
           ...(options?.vite?.plugins ?? []),
           makeSvelteKitConfigPlugin({ adapter, kit: options?.kit }),
+          ...adapterVitePlugins(adapter),
         ],
       } satisfies ViteModule.InlineConfig;
     });

@@ -21,7 +21,7 @@ const ModelsLive = AICloudflare.Model(Fast, {
 const Base = Boat.Snapshot("PiBase", { run: ["node --version"] });
 
 /** Boat finds a sandbox by a label and stops it on `suspend`, keeping its disk. */
-const SandboxLive = AIBoat.Sandboxes(Base);
+const SandboxLive = AIBoat.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
 
 /** A tool of our own that works in the conversation's sandbox, through `AI.Sandbox`. */
 class CountBytes extends AI.Tool<CountBytes>()(

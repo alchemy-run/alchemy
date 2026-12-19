@@ -220,8 +220,9 @@ export const StreamLive = Layer.effect(
                 bindings: [{ name: "STREAM", service: streamService }],
               },
               upstreamBindingName: "USER_WORKER",
-              // After the entry middleware (order 0), before the user worker.
-              order: 1,
+              // Between `plugin:entry` (-2) and `assets:router` (-1), so a
+              // Worker's static assets never answer a watch URL.
+              order: -1.5,
             };
             if (!hosting) return { middlewares: [router] };
             if (loopbackService === undefined) return {};

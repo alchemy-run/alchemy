@@ -70,29 +70,37 @@
   },
   "dependencies": {
     "@alchemy.run/docker": "workspace:*",
+    "@alchemy.run/sql": "workspace:*",
     "@distilled.cloud/archil": "workspace:*",
     "@distilled.cloud/core": "workspace:*",
+    "@distilled.cloud/s3": "workspace:*",
     "rolldown": "catalog:"
   },
   "devDependencies": {
     "@alchemy.run/aws": "workspace:*",
     "@effect/platform-node": "catalog:",
     "@types/bun": "catalog:",
+    "@types/pg": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
+    "pg": "catalog:",
     "typescript": "catalog:"
   },
   "peerDependencies": {
     "@alchemy.run/aws": "workspace:*",
     "@effect/platform-node": "catalog:",
     "alchemy": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "pg": "catalog:"
   },
   "peerDependenciesMeta": {
     "@alchemy.run/aws": {
       "optional": true
     },
     "@effect/platform-node": {
+      "optional": true
+    },
+    "pg": {
       "optional": true
     }
   },

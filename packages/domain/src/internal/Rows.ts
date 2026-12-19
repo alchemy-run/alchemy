@@ -6,6 +6,7 @@
  */
 import type { ListOptions, ObjectStorage } from "alchemy/Workers/ObjectHost";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 
 /**
  * What a row's fields are when it is read, in the order the row has them: a
@@ -19,18 +20,57 @@ export interface RowBase {
 /** Marks a row stored without its base: rows without it are read as they are. */
 const PACKED = "~";
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+/** The fields of an object JSON writes: those whose value is neither undefined nor a function. */
+const jsonKeys = (value: Record<string, unknown>) =>
+  Object.keys(value).filter((key) => value[key] !== undefined && typeof value[key] !== "function");
+
+/**
+ * Whether two values are written as the same JSON, fields in the same order,
+ * without writing either: `JSON.stringify(a) === JSON.stringify(b)`.
+ */
+export const sameJson = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (
+    typeof a !== "object" ||
+    typeof b !== "object" ||
+    a === null ||
+    b === null ||
+    "toJSON" in a ||
+    "toJSON" in b
+  ) {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    // JSON writes an array's undefined and function items as null.
+    const item = (value: unknown) =>
+      value === undefined || typeof value === "function" ? null : value;
+    for (let index = 0; index < a.length; index++) {
+      if (!sameJson(item(a[index]), item(b[index]))) return false;
+    }
+    return true;
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = jsonKeys(left);
+  const others = jsonKeys(right);
+  if (keys.length !== others.length) return false;
+  for (let index = 0; index < keys.length; index++) {
+    const key = keys[index]!;
+    if (key !== others[index] || !sameJson(left[key], right[key])) return false;
+  }
+  return true;
+};
 
 const leaveOut = (row: Record<string, unknown>, base: RowBase): Record<string, unknown> => {
   const kept: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(row)) {
     const known = base[field];
     if (known === undefined) kept[field] = value;
-    else if (isRecord(known) && isRecord(value)) {
+    else if (Predicate.isObject(known) && Predicate.isObject(value)) {
       const inner = leaveOut(value, known);
       if (Object.keys(inner).length > 0) kept[field] = inner;
-    } else if (JSON.stringify(known) !== JSON.stringify(value)) kept[field] = value;
+    } else if (!sameJson(known, value)) kept[field] = value;
   }
   return kept;
 };
@@ -41,8 +81,8 @@ const putBack = (kept: Record<string, unknown>, base: RowBase): Record<string, u
     const value = kept[field];
     if (known === undefined) {
       if (value !== undefined) row[field] = value;
-    } else if (isRecord(known)) {
-      row[field] = isRecord(value)
+    } else if (Predicate.isObject(known)) {
+      row[field] = Predicate.isObject(value)
         ? putBack(value, known)
         : value === undefined
           ? putBack({}, known)
@@ -59,9 +99,9 @@ const putBack = (kept: Record<string, unknown>, base: RowBase): Record<string, u
  * would add) is stored whole.
  */
 export const packRow = <A>(row: A, base: (row: Record<string, unknown>) => RowBase): unknown => {
-  if (!isRecord(row)) return row;
+  if (!Predicate.isObject(row)) return row;
   const packed = { [PACKED]: 1, ...leaveOut(row, base(row)) };
-  return JSON.stringify(unpackRow(packed, base)) === JSON.stringify(row) ? packed : row;
+  return sameJson(unpackRow(packed, base), row) ? packed : row;
 };
 
 /** A stored row as it was written, whichever way it was stored. */
@@ -69,7 +109,7 @@ export const unpackRow = <A>(
   stored: unknown,
   base: (row: Record<string, unknown>) => RowBase,
 ): A => {
-  if (!isRecord(stored) || stored[PACKED] !== 1) return stored as A;
+  if (!Predicate.isObject(stored) || stored[PACKED] !== 1) return stored as A;
   const { [PACKED]: _, ...kept } = stored;
   return putBack(kept, base(kept)) as A;
 };
@@ -80,7 +120,8 @@ const idOf = (stream: unknown) =>
     ? stream.slice(stream.indexOf("/") + 1)
     : undefined;
 
-const field = (row: unknown, name: string): unknown => (isRecord(row) ? row[name] : undefined);
+const field = (row: unknown, name: string): unknown =>
+  Predicate.isObject(row) ? row[name] : undefined;
 
 /**
  * An event's envelope at `seq` in its stream: its id is in the stream's

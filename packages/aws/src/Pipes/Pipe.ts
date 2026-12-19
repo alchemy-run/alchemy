@@ -5,11 +5,14 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { type RedactedTags, redactTagValues, revealTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -29,7 +32,7 @@ export interface PipeProps {
   /**
    * A description of the pipe.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The state the pipe should be in.
    * @default "RUNNING"
@@ -86,8 +89,9 @@ export interface PipeProps {
   kmsKeyIdentifier?: string;
   /**
    * Tags to apply to the pipe. Merged with internal Alchemy tags.
+   * EventBridge Pipes marks tag values sensitive.
    */
-  tags?: Record<string, string>;
+  tags?: Record<string, Redacted.Redacted<string>>;
 }
 
 export interface Pipe extends Resource<
@@ -156,7 +160,7 @@ export interface PipeLookup {
  * **Example:** Only deliver matching events
  * ```typescript
  * const pipe = yield* AWS.Pipes.from(queue)
- *   .filter(JSON.stringify({ body: { type: ["order.created"] } }))
+ *   .filter({ body: { type: ["order.created"] } })
  *   .toLambda(fn);
  * ```
  *
@@ -247,20 +251,6 @@ const TRANSITIONAL_STATES: ReadonlySet<string> = new Set([
 
 const isFailedState = (state: string) => state.includes("FAILED");
 
-const unwrap = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
-const unwrapTags = (
-  tags: { [key: string]: string | Redacted.Redacted<string> | undefined } | undefined,
-): Record<string, string> => {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(tags ?? {})) {
-    const plain = unwrap(value);
-    if (plain !== undefined) out[key] = plain;
-  }
-  return out;
-};
-
 /**
  * Bounded retry helpers with EXPLICIT `Effect.Effect<A, E, R>` annotations.
  * Inlining `Effect.retry` with options in provider lifecycle code leaves
@@ -326,8 +316,8 @@ const retryWhileConflicting = <A, E extends { _tag: string }, R>(
  */
 const subsetMatches = (desired: unknown, observed: unknown): boolean => {
   if (desired === undefined) return true;
-  const want = Redacted.isRedacted(desired) ? Redacted.value(desired) : desired;
-  const have = Redacted.isRedacted(observed) ? Redacted.value(observed) : observed;
+  const want = reveal(desired);
+  const have = reveal(observed);
   if (Array.isArray(want)) {
     if (!Array.isArray(have) || have.length !== want.length) return false;
     return want.every((item, i) => subsetMatches(item, have[i]));
@@ -341,13 +331,20 @@ const subsetMatches = (desired: unknown, observed: unknown): boolean => {
   return want === have;
 };
 
-const filterPatternsOf = (criteria: pipes.FilterCriteria | undefined): string[] =>
-  (criteria?.Filters ?? [])
-    .map((filter) => unwrap(filter.Pattern))
-    .filter((pattern): pattern is string => pattern !== undefined);
+const filterPatternsOf = (criteria: pipes.FilterCriteria | undefined) =>
+  (criteria?.Filters ?? []).flatMap((filter) =>
+    filter.Pattern === undefined ? [] : [filter.Pattern],
+  );
 
-const sameFilters = (a: string[], b: string[]) =>
-  a.length === b.length && a.every((pattern, i) => pattern === b[i]);
+const sameFilters = (a: Redacted.Redacted<string>[], b: Redacted.Redacted<string>[]) =>
+  a.length === b.length && a.every((pattern, i) => sameValue(pattern, b[i]));
+
+const fromWireTags = (tags: pipes.TagMap | undefined): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(tags ?? {}).flatMap(([key, value]) =>
+      value === undefined ? [] : [[key, Redacted.value(value)]],
+    ),
+  );
 
 const startingPositionOf = (params: pipes.PipeSourceParameters | undefined) =>
   params?.KinesisStreamParameters?.StartingPosition ??
@@ -519,7 +516,7 @@ export const PipeProvider = () =>
             pipeArn: described.Arn,
             currentState: described.CurrentState,
           };
-          const tags = unwrapTags(described.Tags);
+          const tags = fromWireTags(described.Tags);
           return (yield* hasAlchemyTags(id, tags)) ? attrs : Unowned(attrs);
         }),
 
@@ -546,9 +543,9 @@ export const PipeProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const pipeName = output?.pipeName ?? (yield* createName(id, news));
           const internalTags = yield* createInternalTags(id);
-          const desiredTags: Record<string, string> = {
+          const desiredTags: RedactedTags = {
             ...news.tags,
-            ...internalTags,
+            ...redactTagValues(internalTags),
           };
           const desiredState = news.desiredState ?? "RUNNING";
 
@@ -612,7 +609,8 @@ export const PipeProvider = () =>
           //    removal-sensitive; parameter objects compare user-specified
           //    fields only (AWS fills the rest with defaults).
           const needsUpdate =
-            (news.description !== undefined && unwrap(observed.Description) !== news.description) ||
+            (news.description !== undefined &&
+              !sameValue(observed.Description, news.description)) ||
             (observed.DesiredState ?? "RUNNING") !== desiredState ||
             observed.Target !== news.target ||
             (observed.Enrichment !== undefined && observed.Enrichment !== ""
@@ -662,12 +660,12 @@ export const PipeProvider = () =>
 
           // 3b. SYNC TAGS — diff against OBSERVED cloud tags so adoption
           //     converges (never against olds/output).
-          const observedTags = unwrapTags(observed.Tags);
-          const { upsert, removed } = diffTags(observedTags, desiredTags);
+          const observedTags = fromWireTags(observed.Tags);
+          const { upsert, removed } = diffTags(observedTags, revealTagValues(desiredTags));
           if (upsert.length > 0) {
             yield* pipes.tagResource({
               resourceArn: observed.Arn,
-              tags: Object.fromEntries(upsert.map((t) => [t.Key, t.Value])),
+              tags: Object.fromEntries(upsert.map((t) => [t.Key, Redacted.make(t.Value)])),
             });
           }
           if (removed.length > 0) {

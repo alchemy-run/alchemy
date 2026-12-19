@@ -1,4 +1,4 @@
-import * as emailSecurity from "@distilled.cloud/cloudflare/email-security";
+import * as emailSecurity from "@distilled.cloud/cloudflare/unstable/email_security";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -149,7 +149,7 @@ export const BlockSenderProvider = () =>
 
       // 2. Ensure — create when missing.
       if (!observed) {
-        const created = yield* emailSecurity.createSettingBlockSender({
+        const created = yield* emailSecurity.createBlockSender({
           accountId,
           pattern: news.pattern,
           patternType: news.patternType,
@@ -169,7 +169,7 @@ export const BlockSenderProvider = () =>
         return toAttributes(observed, accountId);
       }
 
-      const patched = yield* emailSecurity.patchSettingBlockSender({
+      const patched = yield* emailSecurity.editBlockSender({
         accountId,
         patternId: observed.id ?? "",
         pattern: news.pattern,
@@ -182,7 +182,7 @@ export const BlockSenderProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       yield* emailSecurity
-        .deleteSettingBlockSender({
+        .deleteBlockSender({
           accountId: output.accountId,
           patternId: output.blockSenderId,
         })
@@ -197,7 +197,7 @@ export const BlockSenderProvider = () =>
     // enumerate and yield an empty array.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* emailSecurity.listSettingBlockSenders.pages({ accountId }).pipe(
+      return yield* emailSecurity.listBlockSenders.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -212,14 +212,14 @@ export const BlockSenderProvider = () =>
     }),
   });
 
-type ObservedBlockSender = emailSecurity.GetSettingBlockSenderResponse;
+type ObservedBlockSender = emailSecurity.GetBlockSenderResponse;
 
 /**
  * Read a blocked sender by id, mapping "gone" (`BlockSenderNotFound`,
  * HTTP 404) to `undefined`.
  */
 const getBlockSender = (accountId: string, patternId: string) =>
-  emailSecurity.getSettingBlockSender({ accountId, patternId }).pipe(
+  emailSecurity.getBlockSender({ accountId, patternId }).pipe(
     Effect.map((entry): ObservedBlockSender | undefined => entry),
     Effect.catchTag("BlockSenderNotFound", () => Effect.undefined),
   );
@@ -230,7 +230,7 @@ const getBlockSender = (accountId: string, patternId: string) =>
  * oldest match for determinism.
  */
 const findByPattern = (accountId: string, pattern: string) =>
-  emailSecurity.listSettingBlockSenders.items({ accountId, pattern }).pipe(
+  emailSecurity.listBlockSenders.items({ accountId, pattern }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk)
@@ -243,9 +243,9 @@ const findByPattern = (accountId: string, pattern: string) =>
 const toAttributes = (
   entry:
     | ObservedBlockSender
-    | emailSecurity.CreateSettingBlockSenderResponse
-    | emailSecurity.PatchSettingBlockSenderResponse
-    | emailSecurity.ListSettingBlockSendersResponse["result"][number],
+    | emailSecurity.CreateBlockSenderResponse
+    | emailSecurity.EditBlockSenderResponse
+    | emailSecurity.BlockedSender,
   accountId: string,
 ): BlockSenderAttributes => ({
   blockSenderId: entry.id ?? "",

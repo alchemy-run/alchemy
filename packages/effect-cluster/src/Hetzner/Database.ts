@@ -1,6 +1,7 @@
 import * as Hetzner from "@alchemy.run/hetzner";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
+import { shellQuote } from "alchemy/Util/shell";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -44,8 +45,6 @@ const networkZoneOf = (location: string) =>
       : location.startsWith("sin")
         ? "ap-southeast"
         : "eu-central";
-
-const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 /** Mount the Volume and run Postgres on it, on the Server's own network. */
 const userData = (options: { volumeId: number; image: string; password: string }) => `#!/bin/bash

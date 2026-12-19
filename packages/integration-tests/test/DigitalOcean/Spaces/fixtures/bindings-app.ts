@@ -4,6 +4,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import { presignRoutes } from "../../../S3Presign.ts";
 import { TestRegistry } from "../../fixtures/app/shared.ts";
 
 /** The bucket every binding route reads and writes. */
@@ -23,6 +24,8 @@ export default class BindingsApp extends DigitalOcean.App<BindingsApp>()(
     const headObject = yield* DigitalOcean.Spaces.HeadObject(bucket);
     const listObjects = yield* DigitalOcean.Spaces.ListObjectsV2(bucket);
     const deleteObject = yield* DigitalOcean.Spaces.DeleteObject(bucket);
+    const presignPutObject = yield* DigitalOcean.Spaces.PresignPutObject(bucket);
+    const presignGetObject = yield* DigitalOcean.Spaces.PresignGetObject(bucket);
 
     // A scheduled job, at App Platform's shortest interval: record that it fired.
     yield* DigitalOcean.cron("*/15 * * * *", () =>
@@ -64,7 +67,10 @@ export default class BindingsApp extends DigitalOcean.App<BindingsApp>()(
             yield* deleteObject({ Key: key });
             return HttpServerResponse.text("deleted");
           default:
-            return HttpServerResponse.text("not found", { status: 404 });
+            return yield* (
+              presignRoutes(url.pathname, presignPutObject, presignGetObject) ??
+              Effect.succeed(HttpServerResponse.text("not found", { status: 404 }))
+            );
         }
       }).pipe(Effect.orDie),
     };
@@ -76,6 +82,8 @@ export default class BindingsApp extends DigitalOcean.App<BindingsApp>()(
         DigitalOcean.Spaces.HeadObjectHttp,
         DigitalOcean.Spaces.ListObjectsV2Http,
         DigitalOcean.Spaces.DeleteObjectHttp,
+        DigitalOcean.Spaces.PresignPutObjectHttp,
+        DigitalOcean.Spaces.PresignGetObjectHttp,
         DigitalOcean.CronLive,
       ),
     ),

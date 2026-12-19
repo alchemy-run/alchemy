@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -20,7 +21,7 @@ export type RegionSslCertificateSelfManaged = {
   /** PEM-encoded certificate chain. Leaf first, then intermediates. */
   certificate?: string;
   /** PEM-encoded private key. Write-only on insert. */
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
 };
 
 export type RegionSslCertificateManaged = {
@@ -42,7 +43,7 @@ export type RegionSslCertificateProps = {
    * Region the certificate lives in (e.g. `us-central1`). Immutable —
    * changing it replaces the resource. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -67,7 +68,7 @@ export type RegionSslCertificateProps = {
    * PEM private key for a self-managed certificate. Write-only; not
    * returned by the API. Immutable — changing it replaces the certificate.
    */
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
   /**
    * Nested self-managed payload. `certificate` / `privateKey` on the
    * resource take precedence when both are set.
@@ -282,7 +283,7 @@ const asType = (type: string | undefined): RegionSslCertificateType =>
 
 const selfManagedOf = (props: {
   certificate?: string;
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
   selfManaged?: RegionSslCertificateSelfManaged;
 }) => ({
   certificate: props.certificate ?? props.selfManaged?.certificate,
@@ -402,7 +403,9 @@ const immutableChanged = (
   if (
     nextMaterial.privateKey !== undefined &&
     previousMaterial.privateKey !== undefined &&
-    normalizePem(nextMaterial.privateKey) !== normalizePem(previousMaterial.privateKey)
+    // PEM text compares after normalizing line endings.
+    nextMaterial.privateKey.pipe(Redacted.value, normalizePem) !==
+      previousMaterial.privateKey.pipe(Redacted.value, normalizePem)
   ) {
     return true;
   }

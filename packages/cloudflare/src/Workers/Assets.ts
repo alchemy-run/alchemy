@@ -13,6 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -546,13 +547,13 @@ export const uploadAssets = Effect.fn(function* (
   const runSession = Effect.fn(function* () {
     yield* note("Checking assets...", { kind: "status" });
     const session = dispatchNamespace
-      ? yield* wfp.createDispatchNamespaceScriptAssetUpload({
+      ? yield* wfp.createDispatchNamespaceScriptAssetUploadSession({
           accountId,
           dispatchNamespace,
           scriptName: workerName,
           manifest: assets.manifest,
         })
-      : yield* workers.createScriptAssetUpload({
+      : yield* workers.createAssetUploadSession({
           accountId,
           scriptName: workerName,
           manifest: assets.manifest,
@@ -572,14 +573,15 @@ export const uploadAssets = Effect.fn(function* (
         workerName,
       });
     }
-    const uploadJwt = session.jwt;
+    // The upload request sends the token as a plain `Authorization` header.
+    const uploadJwt = Redacted.value(session.jwt);
     let uploaded = 0;
     const total = session.buckets.flat().length;
     yield* note(`Uploaded ${uploaded} of ${total} assets...`);
     // Cloudflare only returns the completion JWT on the last bucket it
     // receives, which under concurrency is not necessarily the last one
     // in the list — so every response is checked.
-    let jwt: string | undefined | null;
+    let jwt: Redacted.Redacted<string> | undefined | null;
     yield* Effect.forEach(
       session.buckets,
       Effect.fn(function* (bucket) {

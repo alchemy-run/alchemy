@@ -177,7 +177,7 @@ export const DomainProvider = () =>
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
 
-      const projectNames = yield* pages.listProjects.pages({ accountId }).pipe(
+      const projectNames = yield* pages.listPages.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) => (page.result ?? []).map((project) => project.name)),
@@ -187,7 +187,7 @@ export const DomainProvider = () =>
       const perProject = yield* Effect.forEach(
         projectNames,
         (projectName) =>
-          pages.listProjectDomains.pages({ accountId, projectName }).pipe(
+          pages.listDomains.pages({ accountId, projectName }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -233,7 +233,7 @@ export const DomainProvider = () =>
       //    tolerating the AlreadyExists race by re-reading.
       if (!observed) {
         observed = yield* pages
-          .createProjectDomain({
+          .createDomain({
             accountId,
             projectName,
             name: news.name,
@@ -260,7 +260,7 @@ export const DomainProvider = () =>
         //    stalled validation can be re-kicked. Tolerate the domain
         //    vanishing between observe and patch.
         observed = yield* pages
-          .patchProjectDomain({
+          .retryDomainValidation({
             accountId,
             projectName,
             domainName: news.name,
@@ -276,7 +276,7 @@ export const DomainProvider = () =>
       // project may already be gone (deleting a project detaches its
       // domains) — both count as success.
       yield* pages
-        .deleteProjectDomain({
+        .deleteDomain({
           accountId: output.accountId,
           projectName: output.projectName,
           domainName: output.name,
@@ -291,9 +291,9 @@ export const DomainProvider = () =>
   });
 
 type ObservedDomain =
-  | pages.GetProjectDomainResponse
-  | pages.CreateProjectDomainResponse
-  | pages.PatchProjectDomainResponse;
+  | pages.GetDomainResponse
+  | pages.CreateDomainResponse
+  | pages.RetryDomainValidationResponse;
 
 /**
  * Read a domain attachment, mapping "gone" to `undefined` — either the
@@ -301,7 +301,7 @@ type ObservedDomain =
  * whole project no longer exists (`ProjectNotFound`, code 8000007).
  */
 const getDomain = (accountId: string, projectName: string, domainName: string) =>
-  pages.getProjectDomain({ accountId, projectName, domainName }).pipe(
+  pages.getDomain({ accountId, projectName, domainName }).pipe(
     Effect.catchTags({
       PagesDomainNotFound: () => Effect.undefined,
       ProjectNotFound: () => Effect.undefined,
