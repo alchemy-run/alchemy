@@ -1,4 +1,5 @@
 import * as cloudcontrol from "@distilled.cloud/aws/cloudcontrol";
+import * as cloudformation from "@distilled.cloud/aws/cloudformation";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource as makeResource } from "alchemy/Resource";
@@ -146,13 +147,6 @@ const buildPatch = (
  * rather than describing persistent document state — resend it only
  * alongside an actual change.
  *
- * Cloud Control reads an `AWS::AutoScaling::AutoScalingGroup` back with a
- * `SuspendedProcesses: []` that is not part of the resource schema, and its
- * update handler rejects any update that leaves it in place with
- * `InvalidRequest: Setting SuspendedProcesses is currently not available`.
- * Removing it in the same patch is accepted, so every real change also sends a
- * `remove` for it.
- *
  * @see https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-ssm-document.html
  */
 const resourcePatch = (
@@ -160,12 +154,6 @@ const resourcePatch = (
   observed: Record<string, unknown>,
   desired: Record<string, unknown>,
 ) => {
-  if (typeName === "AWS::AutoScaling::AutoScalingGroup") {
-    const patch = buildPatch(observed, desired);
-    return patch.length > 0 && Object.prototype.hasOwnProperty.call(observed, "SuspendedProcesses")
-      ? [...patch, { op: "remove" as const, path: "/SuspendedProcesses" }]
-      : patch;
-  }
   if (typeName !== "AWS::SSM::Document") return buildPatch(observed, desired);
   const { UpdateMethod, ...document } = desired;
   const normalizeDocument = (value: Record<string, unknown>) =>
@@ -176,6 +164,37 @@ const resourcePatch = (
   return patch.length > 0 && UpdateMethod !== undefined
     ? [...patch, ...buildPatch(observed, { UpdateMethod })]
     : patch;
+};
+
+/**
+ * `remove` operations for observed top-level properties the type's schema does
+ * not declare. Cloud Control applies a patch to the state its read handler
+ * returns, and some read handlers return properties the schema doesn't have:
+ * an `AWS::AutoScaling::AutoScalingGroup` reads back with
+ * `SuspendedProcesses: []`, and its update handler rejects any model that
+ * still carries it (`InvalidRequest: Setting SuspendedProcesses is currently
+ * not available`). Removing them in the same patch is accepted.
+ */
+const removeUndeclared = (
+  observed: Record<string, unknown>,
+  declared: ReadonlySet<string>,
+): Array<{ op: "remove"; path: string }> =>
+  Object.keys(observed)
+    .filter((key) => !declared.has(key))
+    .map((key) => ({ op: "remove" as const, path: `/${escapePointer(key)}` }));
+
+/** The top-level property names a CloudFormation resource schema declares. */
+const parseSchemaProperties = (schema: string | undefined): ReadonlySet<string> | undefined => {
+  if (schema === undefined) return undefined;
+  try {
+    const parsed = JSON.parse(schema);
+    const properties = parsed?.properties;
+    return properties !== null && typeof properties === "object"
+      ? new Set(Object.keys(properties))
+      : undefined;
+  } catch {
+    return undefined;
+  }
 };
 
 export const CloudControlResourceProvider = () =>
@@ -276,12 +295,23 @@ export const CloudControlResourceProvider = () =>
           } else {
             // 3. Sync — patch only the drifted user-specified keys.
             identifier = description.Identifier!;
-            const patch = resourcePatch(
+            const observed = parseProperties(description.Properties);
+            const patch: Array<{ op: string; path: string; value?: unknown }> = resourcePatch(
               typeName,
-              parseProperties(description.Properties),
+              observed,
               news.desiredState,
             );
             if (patch.length > 0) {
+              // Only a real change pays for the schema lookup.
+              const { Schema } = yield* cloudformation.describeType({
+                Type: "RESOURCE",
+                TypeName: typeName,
+                VersionId: news.typeVersionId,
+              });
+              const declared = parseSchemaProperties(Schema);
+              if (declared !== undefined) {
+                patch.push(...removeUndeclared(observed, declared));
+              }
               const updated = yield* cloudcontrol.updateResource({
                 TypeName: typeName,
                 TypeVersionId: news.typeVersionId,
