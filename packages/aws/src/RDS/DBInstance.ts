@@ -63,17 +63,18 @@ export interface DBInstanceProps {
    * Source instance of a read replica in the same region: a `DBInstance`
    * declared in the stack, one found with `DBInstance.lookup` or
    * `DBInstance.ref`, or its identifier or ARN as a string. When set, the
-   * instance is created with `CreateDBInstanceReadReplica`
-   * and inherits the source's engine version, credentials, database name,
-   * encryption and subnet group, so the props that set those are rejected.
-   * The source itself is never modified.
+   * instance is created with `CreateDBInstanceReadReplica` and inherits the
+   * source's credentials, database name and encryption, so the props that set
+   * those are rejected. It starts on the source's engine version and in the
+   * source's subnet group. The source itself is never modified.
    *
    * The source must keep automated backups enabled and, except on SQL Server
    * and Db2, must not manage its master password in Secrets Manager (an AWS
    * limitation). Changing the source forces a new replica. Removing it from
    * an existing replica fails instead of replacing it, which would delete the
-   * replica and create an empty standalone database. Deleting a replica never
-   * takes a final snapshot.
+   * replica and create an empty standalone database; once the replica has
+   * been promoted, removing it keeps the instance as a standalone database.
+   * Deleting a replica never takes a final snapshot.
    */
   source?: string | DBInstanceSource;
   /**
@@ -392,8 +393,8 @@ export interface DBInstance extends Resource<
      */
     dbClusterIdentifier: string | undefined;
     /**
-     * Source instance this instance replicates from, if it is a read replica:
-     * its identifier in the same region, its ARN across regions.
+     * Identifier of the instance this instance replicates from, if it is a
+     * read replica.
      */
     readReplicaSourceDBInstanceIdentifier: string | undefined;
     /**
@@ -1711,13 +1712,17 @@ const validateReadReplica = Effect.fn(function* (props: DBInstanceProps) {
   }
 });
 
-// RDS reports a same-region source by identifier, and identifiers are
-// case-insensitive. A source may be declared by its ARN.
-const isReplicaOf = (instance: rds.DBInstance, source: string) => {
-  const observed = instance.ReadReplicaSourceDBInstanceIdentifier?.toLowerCase();
-  const declared = source.toLowerCase();
-  return observed !== undefined && (observed === declared || declared.endsWith(`:db:${observed}`));
+// Identifiers are case-insensitive, and a source may be named by its ARN.
+const sameSource = (a: string | undefined, b: string | undefined) => {
+  if (a === undefined || b === undefined) return a === b;
+  const [x, y] = [a.toLowerCase(), b.toLowerCase()];
+  return x === y || x.endsWith(`:db:${y}`) || y.endsWith(`:db:${x}`);
 };
+
+// RDS reports a same-region source by identifier.
+const isReplicaOf = (instance: rds.DBInstance, source: string) =>
+  instance.ReadReplicaSourceDBInstanceIdentifier !== undefined &&
+  sameSource(instance.ReadReplicaSourceDBInstanceIdentifier, source);
 
 // An instance found under a replica's identifier must replicate the declared
 // source, so a standalone instance or another source's replica is never
@@ -1925,25 +1930,37 @@ export const DBInstanceProvider = () =>
         );
       });
 
-      const waitForSecurity = Effect.fn(function* (
+      // RDS can keep reporting `available` while an accepted change is still
+      // pending, so wait for the change itself, not only for readiness.
+      const waitUntil = Effect.fn(function* <E>(
         instanceId: string,
-        desired: SecurityConfiguration,
+        converged: (instance: rds.DBInstance) => boolean,
+        pending: (last: rds.DBInstance | undefined) => E,
+        times = 10,
       ) {
+        const done = (instance: rds.DBInstance | undefined) =>
+          instanceReady(instance) && converged(instance);
         const instance = yield* observeReadiness(instanceId).pipe(
           Effect.repeat({
             schedule: Schedule.min([
               Schedule.exponential("5 seconds"),
               Schedule.spaced("1 minute"),
             ]),
-            times: 10,
-            until: (instance) => instanceReady(instance) && securityConverged(desired, instance),
+            times,
+            until: done,
           }),
         );
-        if (!instanceReady(instance) || !securityConverged(desired, instance)) {
-          return yield* new DBInstanceSecurityPending({ instanceId });
-        }
-        return instance;
+        return instanceReady(instance) && converged(instance)
+          ? instance
+          : yield* Effect.fail(pending(instance));
       });
+
+      const waitForSecurity = (instanceId: string, desired: SecurityConfiguration) =>
+        waitUntil(
+          instanceId,
+          (instance) => securityConverged(desired, instance),
+          () => new DBInstanceSecurityPending({ instanceId }),
+        );
 
       const waitForAssociations = Effect.fn(function* (instanceId: string, desired: Associations) {
         const instance = yield* observeReadiness(instanceId).pipe(
@@ -1976,70 +1993,43 @@ export const DBInstanceProvider = () =>
         return instance;
       });
 
-      const waitForPort = Effect.fn(function* (instanceId: string, port: number) {
-        const instance = yield* observeReadiness(instanceId).pipe(
-          Effect.repeat({
-            schedule: Schedule.min([
-              Schedule.exponential("5 seconds"),
-              Schedule.spaced("1 minute"),
-            ]),
-            times: 10,
-            until: (instance) => instanceReady(instance) && portConverged(instance, port),
-          }),
+      const waitForPort = (instanceId: string, port: number) =>
+        waitUntil(
+          instanceId,
+          (instance) => portConverged(instance, port),
+          (instance) =>
+            new InvalidDBInstancePort({
+              message: `DB instance '${instanceId}' listener did not converge (status: ${instance?.DBInstanceStatus}, desired: ${port}, observed: ${instance?.Endpoint?.Port}, pending: ${instance?.PendingModifiedValues?.Port})`,
+            }),
         );
-        if (!instanceReady(instance) || !portConverged(instance, port)) {
-          return yield* new InvalidDBInstancePort({
-            message: `DB instance '${instanceId}' listener did not converge (status: ${instance?.DBInstanceStatus}, desired: ${port}, observed: ${instance?.Endpoint?.Port}, pending: ${instance?.PendingModifiedValues?.Port})`,
-          });
-        }
-        return instance;
-      });
 
-      // RDS keeps reporting `available` for a while after accepting a class
-      // change, then resizes; return only once the instance runs the new class.
-      const waitForInstanceClass = Effect.fn(function* (instanceId: string, desired: string) {
-        const instance = yield* observeReadiness(instanceId).pipe(
-          Effect.repeat({
-            schedule: Schedule.min([
-              Schedule.exponential("5 seconds"),
-              Schedule.spaced("1 minute"),
-            ]),
-            times: 25,
-            until: (instance) => instanceReady(instance) && instance.DBInstanceClass === desired,
-          }),
+      // A read replica reports `available` for minutes after accepting a
+      // class change, then resizes: return only once it runs the new class.
+      const waitForInstanceClass = (instanceId: string, desired: string) =>
+        waitUntil(
+          instanceId,
+          (instance) => instance.DBInstanceClass === desired,
+          (instance) =>
+            new DBInstanceClassPending({
+              instanceId,
+              desired,
+              observed: instance?.DBInstanceClass,
+            }),
+          25,
         );
-        if (!instanceReady(instance) || instance.DBInstanceClass !== desired) {
-          return yield* new DBInstanceClassPending({
-            instanceId,
-            desired,
-            observed: instance?.DBInstanceClass,
-          });
-        }
-        return instance;
-      });
 
-      const waitForStorage = Effect.fn(function* (
+      const waitForStorage = (
         instanceId: string,
         converged: (instance: rds.DBInstance) => boolean,
-      ) {
-        // RDS can remain available while an accepted storage resize is pending.
-        const instance = yield* observeReadiness(instanceId).pipe(
-          Effect.repeat({
-            schedule: Schedule.min([
-              Schedule.exponential("5 seconds"),
-              Schedule.spaced("1 minute"),
-            ]),
-            times: 10,
-            until: (instance) => instanceReady(instance) && converged(instance),
-          }),
+      ) =>
+        waitUntil(
+          instanceId,
+          converged,
+          (instance) =>
+            new InvalidDBInstanceStorage({
+              message: `DB instance '${instanceId}' storage did not converge (status: ${instance?.DBInstanceStatus}, allocated: ${instance?.AllocatedStorage}, maximum: ${instance?.MaxAllocatedStorage}, pending allocation: ${instance?.PendingModifiedValues?.AllocatedStorage})`,
+            }),
         );
-        if (!instanceReady(instance) || !converged(instance)) {
-          return yield* new InvalidDBInstanceStorage({
-            message: `DB instance '${instanceId}' storage did not converge (status: ${instance?.DBInstanceStatus}, allocated: ${instance?.AllocatedStorage}, maximum: ${instance?.MaxAllocatedStorage}, pending allocation: ${instance?.PendingModifiedValues?.AllocatedStorage})`,
-          });
-        }
-        return instance;
-      });
 
       // ValidateResourcePolicy is authorized like PutResourcePolicy on its
       // target; without a SecretId the target is `*`, so an identity scoped to
@@ -2175,6 +2165,13 @@ export const DBInstanceProvider = () =>
             ),
           ),
         diff: Effect.fn(function* ({ id, olds, news, output }) {
+          const oldSource = olds && sourceIdentifierOf(olds);
+          // A source's identifier is stable across its updates, so an
+          // unresolved one means the source is being replaced: the replica
+          // moves with it.
+          if (oldSource !== undefined && "source" in news && !isResolved(news.source)) {
+            return { action: "replace" } as const;
+          }
           if (!isResolved(news)) return undefined;
           yield* validateMasterSecretPolicy(
             news.masterUserSecretResourcePolicy,
@@ -2187,15 +2184,22 @@ export const DBInstanceProvider = () =>
           ) {
             return { action: "replace" } as const;
           }
-          if (olds !== undefined && sourceIdentifierOf(olds) !== sourceIdentifierOf(news)) {
-            // A replacement would delete the replica and create an empty
+          const replicaSource = sourceIdentifierOf(news);
+          if (olds !== undefined && !sameSource(oldSource, replicaSource)) {
+            if (replicaSource !== undefined) return { action: "replace" } as const;
+            // A replica promoted outside the stack is a standalone database
+            // already, and dropping `source` accepts that. Otherwise a
+            // replacement would delete the replica and create an empty
             // standalone database in its place.
-            if (sourceIdentifierOf(news) === undefined) {
+            const instance = output && (yield* readInstance(output.dbInstanceIdentifier));
+            if (
+              !instance?.DBInstanceArn ||
+              instance.ReadReplicaSourceDBInstanceIdentifier !== undefined
+            ) {
               return yield* new InvalidDBInstanceReadReplica({
                 message: `Removing source from read replica '${id}' would replace it with an empty database; remove the instance instead`,
               });
             }
-            return { action: "replace" } as const;
           }
           // Immutable props — any change forces a fresh instance.
           if (
@@ -2227,7 +2231,6 @@ export const DBInstanceProvider = () =>
               return { action: "update" } as const;
             }
             // E.g. a replica promoted outside the stack: reconcile reports it.
-            const replicaSource = sourceIdentifierOf(news);
             if (replicaSource !== undefined && !isReplicaOf(instance, replicaSource)) {
               return { action: "update" } as const;
             }
@@ -2325,11 +2328,12 @@ export const DBInstanceProvider = () =>
           const monitoringIntervalSeconds = toWireSeconds(news.monitoringInterval);
 
           const storage = yield* toStorageConfiguration(news);
+          const sourceId = sourceIdentifierOf(news);
           // Observe — fetch live instance state.
           let observed = yield* observeReadiness(identifier);
           if (observed?.DBInstanceArn) {
             observed = yield* waitForInstance(identifier);
-            yield* validateReplicaIdentity(identifier, sourceIdentifierOf(news), observed);
+            yield* validateReplicaIdentity(identifier, sourceId, observed);
           }
           if (
             news.masterUserSecretResourcePolicy !== undefined &&
@@ -2344,7 +2348,6 @@ export const DBInstanceProvider = () =>
                 "A master secret resource policy requires an instance-managed secret; enable manageMasterUserPassword on a standalone DBInstance",
             });
           }
-          const sourceId = sourceIdentifierOf(news);
           // A replica yet to be created runs its source's engine version in
           // its source's network, and needs at least its source's storage.
           const source =

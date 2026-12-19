@@ -2900,14 +2900,19 @@ test.provider(
   },
 );
 
-lifecycle(6, process.env.AWS_TEST_RDS_DBINSTANCE)(
+lifecycle(6, process.env.FAST ? undefined : "1")(
   "read replica of an existing instance leaves its source untouched",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const adoptedId = stageIdentifier(stack.stage, "rds-adopted");
       const { client, requests } = yield* observeInstanceRequests;
-      const program = (replicas?: { replicaClass?: string; withSource?: boolean }) =>
+      const program = (replicas?: {
+        replicaClass?: string;
+        withSource?: boolean;
+        adoptedSource?: "arn" | "none";
+        sourceDbName?: string;
+      }) =>
         Effect.gen(function* () {
           const network = yield* Network("ReplicaNet", { cidrBlock: "10.57.0.0/16" });
           const subnetGroup = yield* DBSubnetGroup("ReplicaSubnets", {
@@ -2921,7 +2926,7 @@ lifecycle(6, process.env.AWS_TEST_RDS_DBINSTANCE)(
           const source = yield* DBInstance("ReplicaSource", {
             engine: "postgres",
             dbInstanceClass: "db.t4g.micro",
-            dbName: "app",
+            dbName: replicas?.sourceDbName ?? "app",
             masterUsername: "app",
             masterUserPassword: Redacted.make("ReplicaSourcePassw0rd"),
             backupRetentionPeriod: "1 day",
@@ -2941,7 +2946,14 @@ lifecycle(6, process.env.AWS_TEST_RDS_DBINSTANCE)(
           // accepted the create.
           const adopted = yield* DBInstance("AdoptedReplica", {
             dbInstanceIdentifier: adoptedId,
-            source: source.dbInstanceIdentifier,
+            ...(replicas.adoptedSource === "none"
+              ? {}
+              : {
+                  source:
+                    replicas.adoptedSource === "arn"
+                      ? source.dbInstanceArn
+                      : source.dbInstanceIdentifier,
+                }),
             engine: "postgres",
             dbInstanceClass: "db.t4g.micro",
             vpcSecurityGroupIds: [group.groupId],
@@ -2990,6 +3002,17 @@ lifecycle(6, process.env.AWS_TEST_RDS_DBINSTANCE)(
         AdoptedReplica: { action: "noop" },
       });
 
+      // The same source named by its ARN is not another source.
+      expect((yield* stack.plan(program({ adoptedSource: "arn" }))).resources).toMatchObject({
+        AdoptedReplica: { action: "update" },
+      });
+      // Replacing the source moves its replicas to the new one.
+      expect((yield* stack.plan(program({ sourceDbName: "app2" }))).resources).toMatchObject({
+        ReplicaSource: { action: "replace" },
+        Replica: { action: "replace" },
+        AdoptedReplica: { action: "replace" },
+      });
+
       // Dropping the source would replace the replica with an empty database.
       const detached = yield* stack.plan(program({ withSource: false })).pipe(Effect.result);
       expect(renderFailure(detached)).toContain("InvalidDBInstanceReadReplica");
@@ -2998,6 +3021,25 @@ lifecycle(6, process.env.AWS_TEST_RDS_DBINSTANCE)(
       const resized = yield* deploy({ replicaClass: "db.t4g.small" });
       expect(resized.replica!.dbInstanceClass).toBe("db.t4g.small");
       expect(resized.replica!.dbiResourceId).toBe(added.replica!.dbiResourceId);
+      expect(sourceWrites(sourceId)).toEqual([]);
+
+      // A replica promoted outside the stack is a standalone database:
+      // dropping its source keeps it.
+      yield* rds.promoteReadReplica({ DBInstanceIdentifier: adoptedId });
+      yield* rds.describeDBInstances({ DBInstanceIdentifier: adoptedId }).pipe(
+        Effect.map((response) => response.DBInstances![0]!),
+        Effect.repeat({
+          schedule: Schedule.spaced("20 seconds"),
+          times: 60,
+          until: (instance) =>
+            instance.DBInstanceStatus === "available" &&
+            instance.ReadReplicaSourceDBInstanceIdentifier === undefined,
+        }),
+      );
+      requests.length = 0;
+      const promoted = yield* deploy({ replicaClass: "db.t4g.small", adoptedSource: "none" });
+      expect(promoted.adopted!.dbiResourceId).toBe(outOfBand.DBInstance!.DbiResourceId);
+      expect(promoted.adopted!.readReplicaSourceDBInstanceIdentifier).toBeUndefined();
       expect(sourceWrites(sourceId)).toEqual([]);
 
       // Removing the replicas deletes only them.
@@ -3016,7 +3058,7 @@ lifecycle(6, process.env.AWS_TEST_RDS_DBINSTANCE)(
     }),
   {
     tags: ["provider:aws", "provider:aws:ec2", "provider:aws:rds", "live"],
-    timeout: LONG_INSTANCE_TIMEOUT,
+    timeout: 3_600_000,
   },
 );
 
