@@ -1,6 +1,5 @@
-import { fileURLToPath } from "node:url";
+import { readFile } from "node:fs/promises";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import { Board, Sql } from "nanocode-ts/postgres";
@@ -12,13 +11,12 @@ const connect = (url: string, options?: Sql.Options) =>
     Effect.promise(() => sql.close()),
   );
 
-const compile = Effect.fn(function* (asset: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const bytes = yield* fs
-    .readFile(fileURLToPath(import.meta.resolve("nanocode-ts/" + asset)))
-    .pipe(Effect.mapError(failure));
-  return yield* Effect.tryPromise({ try: () => WebAssembly.compile(bytes), catch: failure });
-});
+const compile = (asset: string) =>
+  Effect.tryPromise({
+    try: async () =>
+      WebAssembly.compile(await readFile(new URL(import.meta.resolve("nanocode-ts/" + asset)))),
+    catch: failure,
+  });
 
 /** A PostgreSQL-backed Board and its connection pool, closed with the Effect scope. */
 export const open = (

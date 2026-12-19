@@ -1,17 +1,13 @@
-import { fileURLToPath } from "node:url";
+import { readFile } from "node:fs/promises";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { Sql } from "nanocode-ts/node";
 import { Storage, failure } from "../Runtime.ts";
 
-const compile = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const bytes = yield* fs
-    .readFile(fileURLToPath(import.meta.resolve("nanocode-ts/nanocode_wasm.wasm")))
-    .pipe(Effect.mapError(failure));
-  return yield* Effect.tryPromise({ try: () => WebAssembly.compile(bytes), catch: failure });
-});
+const compile = async () =>
+  WebAssembly.compile(
+    await readFile(new URL(import.meta.resolve("nanocode-ts/nanocode_wasm.wasm"))),
+  );
 
 /**
  * Keep sessions in a SQLite file owned by one Node process. Pass `:memory:` for tests.
@@ -28,7 +24,7 @@ export const SqliteStorage = (path: string) =>
   Layer.effect(
     Storage,
     Effect.gen(function* () {
-      const module = yield* compile;
+      const module = yield* Effect.tryPromise({ try: compile, catch: failure });
       const sql = yield* Effect.acquireRelease(
         Effect.try({ try: () => Sql.open(path), catch: failure }),
         (db) => Effect.sync(() => db.close()),
