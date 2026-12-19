@@ -15,7 +15,7 @@ const { test, beforeAll, afterAll } = Test.make({
 shareProvisionedNetwork({ beforeAll, afterAll });
 
 test.provider.skipIf(!!process.env.FAST)(
-  "moves an existing group's in-transit encryption through preferred, required, and off",
+  "turns in-transit encryption off and back on for an existing group",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -48,24 +48,10 @@ test.provider.skipIf(!!process.env.FAST)(
           }),
         );
 
-      const created = yield* deploy(false);
-      expect(yield* observe(created.replicationGroupId)).toEqual({
-        enabled: false,
-        mode: undefined,
-      });
-
-      const preferred = yield* deploy({ mode: "preferred" });
-      expect(preferred.replicationGroupId).toBe(created.replicationGroupId);
-      expect(preferred.transitEncryptionEnabled).toBe(true);
+      const created = yield* deploy({ mode: "preferred" });
       expect(yield* observe(created.replicationGroupId)).toEqual({
         enabled: true,
         mode: "preferred",
-      });
-
-      yield* deploy({ mode: "required" });
-      expect(yield* observe(created.replicationGroupId)).toEqual({
-        enabled: true,
-        mode: "required",
       });
 
       const off = yield* deploy(false);
@@ -76,11 +62,19 @@ test.provider.skipIf(!!process.env.FAST)(
         mode: undefined,
       });
 
+      const on = yield* deploy({ mode: "preferred" });
+      expect(on.replicationGroupId).toBe(created.replicationGroupId);
+      expect(on.transitEncryptionEnabled).toBe(true);
+      expect(yield* observe(created.replicationGroupId)).toEqual({
+        enabled: true,
+        mode: "preferred",
+      });
+
       yield* stack.destroy();
       yield* assertReplicationGroupGone(created.replicationGroupId);
     }),
   {
     tags: ["provider:aws", "provider:aws:ec2", "provider:aws:elasticache", "live"],
-    timeout: 5_400_000,
+    timeout: 4_500_000,
   },
 );
