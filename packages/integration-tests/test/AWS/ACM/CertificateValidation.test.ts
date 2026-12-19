@@ -290,6 +290,8 @@ describe("domainCertificate through a non-Route 53 DNS host (live)", { tags }, (
           const message = Cause.pretty(exit.cause);
           expect(message).not.toContain("TimeoutError");
           expect(message).not.toContain("CertificatePendingValidation");
+          // The record's own error, typed.
+          expect(message).toContain("DnsRecordHostConflict");
         }
       }),
     { timeout: 600_000 },

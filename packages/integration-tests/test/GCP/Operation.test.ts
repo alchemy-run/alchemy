@@ -36,8 +36,10 @@ const runOnTestClock = Effect.fn(function* <A, E>(effect: Effect.Effect<A, E>) {
 });
 
 describe("retryTransientOperation", { tags: ["unit", "provider:gcp", "local"] }, () => {
-  it.effect("treats only server-side google.rpc.Codes as transient", () =>
+  it.effect("retries only codes whose HTTP status is retryable, and ABORTED", () =>
     Effect.sync(() => {
+      // DEADLINE_EXCEEDED (504), RESOURCE_EXHAUSTED (429), ABORTED,
+      // INTERNAL (500), UNAVAILABLE (503).
       for (const code of [4, 8, 10, 13, 14]) {
         expect(isTransientOperationFailure(failed(code))).toBe(true);
       }
@@ -47,6 +49,8 @@ describe("retryTransientOperation", { tags: ["unit", "provider:gcp", "local"] },
         expect(isTransientOperationFailure(failed(code))).toBe(false);
       }
       expect(isTransientOperationFailure(new Rejected())).toBe(false);
+      // The marks stay out of the error's own fields.
+      expect(Object.keys(failed(13)).some((key) => key.startsWith("@distilled.cloud"))).toBe(false);
     }),
   );
 
