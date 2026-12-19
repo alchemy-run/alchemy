@@ -218,6 +218,7 @@ describe("Plan", { tags: ["unit", "local"] }, () => {
         action: "delete",
       });
       expect(plan.actions.Sync).toBeUndefined();
+      expect(plan.deletions.Sync).toBeUndefined();
     }),
   );
 
