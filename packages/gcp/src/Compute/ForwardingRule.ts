@@ -639,6 +639,20 @@ export const ForwardingRuleProvider = () =>
     ],
 
     diff: Effect.fn(function* ({ news, olds, output }) {
+      // The rule's IP is immutable. An `ipAddress` still unresolved at plan
+      // time comes from an address this deploy creates or replaces (an
+      // address's `address` and `selfLink` are stable across updates), so
+      // the IP changes and the rule must be replaced with it, not updated in
+      // place on the old IP.
+      const props =
+        typeof news === "object" && news !== null && "ipAddress" in news ? news : undefined;
+      if (output !== undefined && props?.ipAddress !== undefined && !isResolved(props.ipAddress)) {
+        const renamed =
+          props.forwardingRuleName !== undefined &&
+          isResolved(props.forwardingRuleName) &&
+          props.forwardingRuleName !== output.forwardingRuleName;
+        return { action: "replace" as const, deleteFirst: !renamed };
+      }
       if (!isResolved(news)) return undefined;
       const env = yield* GcpEnvironment.current;
       const previousName = olds.forwardingRuleName ?? output?.forwardingRuleName;
