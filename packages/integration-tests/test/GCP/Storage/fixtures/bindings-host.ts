@@ -156,6 +156,7 @@ export default class StorageBindingsHost extends GCP.Function<StorageBindingsHos
             name: "put.bin",
             body: new TextEncoder().encode("hello from PutObject"),
             contentType: "application/octet-stream",
+            contentDisposition: 'attachment; filename="put.bin"',
             metadata: { source: "put-object" },
           }).pipe(
             Effect.map((object) => ({

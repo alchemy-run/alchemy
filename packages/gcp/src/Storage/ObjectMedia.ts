@@ -56,6 +56,12 @@ export interface PutObjectContent {
   metadata?: Record<string, string>;
   /** `Cache-Control` served with the object. */
   cacheControl?: string;
+  /**
+   * `Content-Disposition` served with the object, e.g.
+   * `attachment; filename="report.pdf"` to have a browser download it under
+   * that name.
+   */
+  contentDisposition?: string;
   /** Only write when the live generation matches (`0` = only if absent). */
   ifGenerationMatch?: string;
 }
@@ -178,6 +184,7 @@ export const makeObjectMedia = Effect.gen(function* () {
         contentType,
         metadata: options.metadata,
         cacheControl: options.cacheControl,
+        contentDisposition: options.contentDisposition,
       });
       const encoder = new TextEncoder();
       const head = encoder.encode(

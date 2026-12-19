@@ -43,7 +43,12 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const program = (key: string, content: string, cacheControl?: string) =>
+      const program = (
+        key: string,
+        content: string,
+        cacheControl?: string,
+        contentDisposition?: string,
+      ) =>
         Effect.gen(function* () {
           const bucket = yield* GCP.Storage.Bucket("Objects", {
             forceDestroy: true,
@@ -53,6 +58,7 @@ test.provider(
             key,
             content,
             cacheControl,
+            contentDisposition,
           });
           return { bucket, object };
         });
@@ -78,6 +84,22 @@ test.provider(
       const liveUpdated = yield* getObject(bucketName, "index.html");
       expect(liveUpdated?.cacheControl).toEqual("no-cache");
       expect(liveUpdated?.md5Hash).toEqual(updated.object.md5Hash);
+
+      // A Content-Disposition change alone re-uploads, keeping the other headers.
+      const disposition = 'attachment; filename="page.html"';
+      const named = yield* stack.deploy(
+        program("index.html", "<h1>v2</h1>", "no-cache", disposition),
+      );
+      expect(named.object.generation).not.toEqual(updated.object.generation);
+      expect(named.object.contentDisposition).toEqual(disposition);
+      const liveNamed = yield* getObject(bucketName, "index.html");
+      expect(liveNamed?.contentDisposition).toEqual(disposition);
+      expect(liveNamed?.cacheControl).toEqual("no-cache");
+
+      // Removing it clears the header.
+      const unnamed = yield* stack.deploy(program("index.html", "<h1>v2</h1>", "no-cache"));
+      expect(unnamed.object.contentDisposition).toBeUndefined();
+      expect((yield* getObject(bucketName, "index.html"))?.contentDisposition).toBeUndefined();
 
       // Moving the key replaces the object; the old key is deleted.
       const moved = yield* stack.deploy(program("home.html", "<h1>v2</h1>", "no-cache"));
