@@ -1590,12 +1590,13 @@ impl Program {
             max: None,
             xmin: None,
             xmax: None,
+            checks: Vec::new(),
         };
         match &**inner {
             Lib::Schema(described) => described.ty.clone(),
             Lib::Member(module, member) if self.names.text(*module) == "Schema" => {
                 match self.names.text(*member) {
-                    "String" => Type::String,
+                    "String" => Type::TEXT,
                     "Boolean" => Type::Bool,
                     "Null" => Type::Null,
                     "Undefined" => Type::Undef,
@@ -1639,10 +1640,7 @@ impl Program {
             for (name, schema) in &given.fields {
                 fields.insert(self.names.text(*name).to_string(), self.described(schema));
             }
-            Some(Type::Struct {
-                fields,
-                names: std::sync::OnceLock::new(),
-            })
+            Some(Type::record(fields))
         };
         type Bounds = (Option<f64>, Option<f64>, Option<f64>, Option<f64>);
         let bound = |at: fn(f64) -> Bounds| match args.first() {
@@ -1655,6 +1653,7 @@ impl Program {
                     max,
                     xmin,
                     xmax,
+                    checks: Vec::new(),
                 }))
             }
             _ => None,
@@ -1688,36 +1687,34 @@ impl Program {
                     ));
                 }
                 Some(Described {
-                    ty: Type::Union {
-                        of: cases.iter().map(|(_, case)| case.ty.clone()).collect(),
-                    },
+                    ty: Type::union(cases.iter().map(|(_, case)| case.ty.clone()).collect()),
                     tag: None,
                     cases,
                 })
             }
             "Union" => match args.first() {
-                Some(Value::Arr(members)) => Some(plain(Type::Union {
-                    of: members.iter().map(|member| self.described(member)).collect(),
-                })),
+                Some(Value::Arr(members)) => Some(plain(Type::union(
+                    members.iter().map(|member| self.described(member)).collect(),
+                ))),
                 _ => None,
             },
             "Literal" | "tag" => Some(plain(literal(args.first()?)?)),
             "Literals" => match args.first() {
-                Some(Value::Arr(values)) => Some(plain(Type::Union {
-                    of: values.iter().map(literal).collect::<Option<_>>()?,
-                })),
+                Some(Value::Arr(values)) => Some(plain(Type::union(
+                    values.iter().map(literal).collect::<Option<_>>()?,
+                ))),
                 _ => None,
             },
-            "Array" => Some(plain(Type::List {
-                of: Box::new(self.described(args.first()?)),
-            })),
-            "NullOr" => Some(plain(Type::Union {
-                of: vec![self.described(args.first()?), Type::Null],
-            })),
+            "Array" => Some(plain(Type::list(self.described(args.first()?)))),
+            "NullOr" => Some(plain(Type::union(vec![
+                self.described(args.first()?),
+                Type::Null,
+            ]))),
             // The field may be left out, or hold nothing: either way it reads as nothing.
-            "optional" => Some(plain(Type::Union {
-                of: vec![self.described(args.first()?), Type::Undef],
-            })),
+            "optional" => Some(plain(Type::union(vec![
+                self.described(args.first()?),
+                Type::Undef,
+            ]))),
             // A check on a number: what `schema.check(...)` holds its values to.
             "isGreaterThan" => bound(|limit| (None, None, Some(limit), None)),
             "isGreaterThanOrEqualTo" => bound(|limit| (Some(limit), None, None, None)),
@@ -1737,6 +1734,7 @@ impl Program {
             mut max,
             mut xmin,
             mut xmax,
+            checks: known,
         } = self.described(schema)
         else {
             return None;
@@ -1776,6 +1774,7 @@ impl Program {
                 max,
                 xmin,
                 xmax,
+                checks: known,
             },
             tag: None,
             cases: Vec::new(),
@@ -2542,11 +2541,27 @@ fn day_of(millis: f64) -> String {
 }
 
 /// Whether a value is what a schema says, where the schema is read whole: nothing where a
-/// part the answer turns on is not.
+/// part the answer turns on is not. Each check past its kind is the schema's own to answer.
 pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
+    let mut is = of_kind(ty, value, names)?;
+    if !is {
+        return Some(false);
+    }
+    for check in ty.checks() {
+        match crate::oracle::passes(&check.name, value, names) {
+            Some(true) => {}
+            Some(false) => return Some(false),
+            None => is = false,
+        }
+    }
+    is.then_some(true)
+}
+
+/// Whether a value is of the kind a schema says, within its bounds: its checks are not asked.
+fn of_kind(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
     Some(match (ty, value) {
         (Type::Any, _) => return None,
-        (Type::String, value) => matches!(value, Value::Str(_)),
+        (Type::String { .. }, value) => matches!(value, Value::Str(_)),
         (Type::Bool, value) => matches!(value, Value::Bool(_)),
         (Type::Null, value) => matches!(value, Value::Null),
         (Type::Undef, value) => matches!(value, Value::Undef),
@@ -2565,6 +2580,7 @@ pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
                 max,
                 xmin,
                 xmax,
+                ..
             },
             Value::Num(held),
         ) => {
@@ -2599,7 +2615,7 @@ pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
         // A list is an object too: it is a struct that asks for no field.
         (Type::Struct { fields, .. }, Value::Arr(_)) if fields.is_empty() => true,
         (Type::Struct { .. }, _) => false,
-        (Type::Union { of }, value) => {
+        (Type::Union { of, .. }, value) => {
             let mut is = Some(false);
             for inner in of {
                 match allows(inner, value, names) {
@@ -2610,7 +2626,11 @@ pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
             }
             return is;
         }
-        (Type::List { of }, Value::Arr(items)) => {
+        (Type::List { of, min, max, .. }, Value::Arr(items)) => {
+            let count = items.len() as f64;
+            if min.is_some_and(|least| count < least) || max.is_some_and(|most| count > most) {
+                return Some(false);
+            }
             let mut is = Some(true);
             for item in items.iter() {
                 match allows(of, item, names) {
@@ -2649,8 +2669,8 @@ fn whole(ty: &Type) -> bool {
     match ty {
         Type::Any => false,
         Type::Struct { fields, .. } => fields.values().all(whole),
-        Type::Union { of } => of.iter().all(whole),
-        Type::List { of } => whole(of),
+        Type::Union { of, .. } => of.iter().all(whole),
+        Type::List { of, .. } => whole(of),
         _ => true,
     }
 }

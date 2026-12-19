@@ -4,8 +4,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Baskets, BasketsApi } from "./fixtures/Basket.model.ts";
+import { Capped, CappedApi } from "./fixtures/Capped.model.ts";
 import { Tallies, TalliesApi } from "./fixtures/Counted.model.ts";
 import { Faces, FacesApi } from "./fixtures/Face.model.ts";
+import { Filtered, FilteredApi } from "./fixtures/Filtered.model.ts";
 import { Stalls, StallsApi } from "./fixtures/Stalls.model.ts";
 
 // What a proof follows, each with a rule beside it that is not so: one proved where the
@@ -294,6 +296,69 @@ it.effect(
       });
       expect(report.unread).toEqual([]);
       expect(said(report)).toEqual({ "Tally.ATallyIsNeverNegative": "proved" });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "a state its schema refuses, made from what a command lets through, is not proved",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Capped, {
+        source: fixture("Capped.model.ts"),
+        apis: [CappedApi],
+        proofs: true,
+        depth: 1,
+      });
+      expect(report.unread ?? []).toEqual([]);
+      expect(said(report)).toMatchObject({
+        // A text longer than its state's schema lets it be.
+        "Short.NeverNegative": expect.stringMatching(
+          /^checked: a step is not shown to leave a state its schema allows/,
+        ),
+        // A text its state's pattern refuses.
+        "Coding.NeverNegative": expect.stringMatching(
+          /^checked: a step is not shown to leave a state its schema allows/,
+        ),
+        // A number its state's `isMultipleOf` refuses.
+        "Even.NeverNegative": expect.stringMatching(
+          /^checked: a step is not shown to leave a state its schema allows/,
+        ),
+        // Held to the same pattern by the command: the state's lets it through.
+        "Keep.NeverNegative": "proved",
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "every check a state's schema makes is held: a record's filter, a list's length, a prefix, a known text",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Native.check(Filtered, {
+        source: fixture("Filtered.model.ts"),
+        apis: [FilteredApi],
+        proofs: true,
+        depth: 2,
+      });
+      // A search sends what makes `make` throw, and says so.
+      expect(report.unread).toEqual([
+        "a Dropped its schema refuses, which a platform throws on as it records it",
+      ]);
+      expect(said(report)).toMatchObject({
+        // `lo <= hi`, a filter of the model's own, on two numbers sent apart.
+        "Range.NeverNegative": expect.stringMatching(
+          /^checked: a step is not shown to leave a state its schema allows/,
+        ),
+        // One item at most, and a second is added.
+        "List.NeverNegative": expect.stringMatching(
+          /^checked: a step is not shown to leave a state its schema allows/,
+        ),
+        // `"a-" + name` starts with `a-`, as the solver says.
+        "Prefix.NeverNegative": "proved",
+        // `"seen"` passes the model's own filter, as the schema says.
+        "Labelling.NeverNegative": "proved",
+      });
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );
