@@ -1,5 +1,4 @@
 import * as S3 from "@distilled.cloud/s3";
-import { upload } from "@distilled.cloud/s3/Upload";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -107,18 +106,16 @@ export const WriteBucket = Binding.Service<WriteBucket>("Prisma.WriteBucket");
  * {@link ReadWriteBucket} so both levels run the same code.
  */
 export const writeBucketOperations = (access: BucketAccess): WriteBucketClient => ({
-  // `upload` sends each part with its length, which Prisma requires and
-  // `fetch` drops from a stream body: a body of up to 5 MiB is one
-  // `PutObject`, a larger stream a multipart upload.
   put: (key: string, value: BucketBody, options?: PutOptions) =>
     access.bucketName.pipe(
       Effect.flatMap((Bucket) =>
         access.authorize(
-          upload({
+          S3.putObject({
             Bucket,
             Key: key,
             Body: value,
             ContentType: options?.contentType,
+            ContentLength: options?.contentLength,
             CacheControl: options?.cacheControl,
             ContentDisposition: options?.contentDisposition,
             ContentEncoding: options?.contentEncoding,

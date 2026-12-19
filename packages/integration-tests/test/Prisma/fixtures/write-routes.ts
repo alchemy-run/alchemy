@@ -2,7 +2,6 @@ import type { WriteBucketClient } from "@alchemy.run/prisma/WriteBucket";
 import * as Effect from "effect/Effect";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as Stream from "effect/Stream";
 
 /**
  * Shared write-side routes so every method of {@link WriteBucketClient} is
@@ -10,7 +9,7 @@ import * as Stream from "effect/Stream";
  *
  * - `PUT /put?key=` — `put(key, body)` (returns the `BucketObject`, or the
  *   `BucketError` message). `as`
- *   picks the body kind (`bytes`, `stream`, `stream-sized`; text by default).
+ *   picks the body kind (`bytes`; text by default).
  *   `contentType`, `cacheControl`, `contentDisposition`, `metaKey` and
  *   `metaValue` travel as query params and are passed through as
  *   `PutOptions`, so the read side can observe them.
@@ -34,17 +33,11 @@ export const writeRoutes = (
       const metaKey = url.searchParams.get("metaKey");
       const as = url.searchParams.get("as");
       const bytes = new Uint8Array(yield* request.arrayBuffer);
-      const half = Math.ceil(bytes.length / 2);
       const body =
-        as === "bytes"
-          ? bytes
-          : as?.startsWith("stream")
-            ? Stream.make(bytes.slice(0, half), bytes.slice(half))
-            : yield* Effect.sync(() => new TextDecoder().decode(bytes));
+        as === "bytes" ? bytes : yield* Effect.sync(() => new TextDecoder().decode(bytes));
       const object = yield* store
         .put(key, body, {
           contentType: url.searchParams.get("contentType") ?? undefined,
-          contentLength: as === "stream-sized" ? bytes.length : undefined,
           cacheControl: url.searchParams.get("cacheControl") ?? undefined,
           contentDisposition: url.searchParams.get("contentDisposition") ?? undefined,
           metadata: metaKey ? { [metaKey]: url.searchParams.get("metaValue") ?? "" } : undefined,

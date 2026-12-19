@@ -111,8 +111,7 @@ export interface PutOptions {
    */
   contentType?: string;
   /**
-   * Byte length of the body, reported as the returned object's `size`. The
-   * upload measures the body itself, so a stream needs no length.
+   * Byte length of the body. Required by some stores for streaming bodies.
    */
   contentLength?: number;
   /**

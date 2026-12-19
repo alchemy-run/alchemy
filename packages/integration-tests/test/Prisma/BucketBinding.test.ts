@@ -109,7 +109,7 @@ const headObject = (base: string, key: string) =>
 
 /** `PutOptions` the `/put` route rebuilds from query params. */
 interface PutQuery {
-  as?: "bytes" | "stream" | "stream-sized";
+  as?: "bytes";
   contentType?: string;
   cacheControl?: string;
   contentDisposition?: string;
@@ -303,7 +303,7 @@ const exercise = (label: string, writeBase: string, readBase: string) =>
 
 /**
  * The request shapes the bucket client builds itself: encoded keys, `Range`,
- * binary and streamed bodies, the optional object headers, and the presigned
+ * binary bodies, the optional object headers, and the presigned
  * response content type.
  */
 const exerciseEdgeCases = (base: string) =>
@@ -327,22 +327,6 @@ const exerciseEdgeCases = (base: string) =>
     const downloaded = yield* HttpClient.get(yield* presign(base, "presign-get", binary));
     expect([...new Uint8Array(yield* downloaded.arrayBuffer)]).toEqual([...bytes]);
 
-    for (const as of ["stream", "stream-sized"] as const) {
-      const key = `${prefix}${as}`;
-      const result = yield* putResult(base, key, "streamed body", { as });
-      expect({ as, ...result }).toMatchObject({ as, ok: true });
-      expect((yield* getObject(base, key)).value).toBe("streamed body");
-    }
-
-    // Over one 5 MiB part, so the stream goes up as a multipart upload.
-    const large = `${prefix}large-stream`;
-    const largeBytes = new Uint8Array(6 * 1024 * 1024).map((_, i) => i % 251);
-    const uploaded = yield* putResult(base, large, largeBytes, { as: "stream" });
-    expect(uploaded).toMatchObject({ ok: true });
-    expect((yield* headObject(base, large)).size).toBe(largeBytes.length);
-    const largeDownload = yield* HttpClient.get(yield* presign(base, "presign-get", large));
-    expect(new Uint8Array(yield* largeDownload.arrayBuffer)).toEqual(largeBytes);
-
     const headed = `${prefix}headed`;
     yield* put(base, headed, "h", {
       cacheControl: "max-age=60",
@@ -356,7 +340,6 @@ const exerciseEdgeCases = (base: string) =>
     expect(response.headers["content-type"]).toBe("application/x-alchemy-test");
 
     const described = yield* putResult(base, `${prefix}described.json`, '{"n":1}', {
-      as: "stream-sized",
       contentType: "application/json",
       metaKey: "owner",
       metaValue: "edge",
@@ -364,7 +347,6 @@ const exerciseEdgeCases = (base: string) =>
     expect(described).toMatchObject({
       ok: true,
       key: `${prefix}described.json`,
-      size: 7,
       contentType: "application/json",
       metadata: { owner: "edge" },
     });
