@@ -143,13 +143,16 @@ const getById = (projectAutomationId: string) =>
     .getProjectAutomation({ project_automation_id: projectAutomationId })
     .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined));
 
-// The list has no project filter, so match the project client-side.
 const findByName = (projectId: string, name: string) =>
-  braintrust.listProjectAutomations.items({ project_automation_name: name }).pipe(
-    Stream.filter((automation) => automation.project_id === projectId && automation.name === name),
-    Stream.runHead,
-    Effect.map(Option.getOrUndefined),
-  );
+  braintrust.listProjectAutomations
+    .items({ project_id: projectId, project_automation_name: name })
+    .pipe(
+      Stream.filter(
+        (automation) => automation.project_id === projectId && automation.name === name,
+      ),
+      Stream.runHead,
+      Effect.map(Option.getOrUndefined),
+    );
 
 export const ProjectAutomationProvider = () =>
   Provider.effect(
