@@ -161,9 +161,10 @@ export const ImagesLive = Layer.effect(
             }),
           defer: Effect.gen(function* () {
             const hostsImages = used && loopbackService !== undefined;
-            // A candidate storage owner hosts the store even unbound, so it
-            // can serve other runtimes' images (see `SharedStorage`).
-            if (!hostsImages && !(yield* SharedStorage.hosting)) return {};
+            // The storage host serves every runtime's hosted images (see
+            // `SharedStorage`); the images service stays with the binding.
+            const hostsStore = yield* SharedStorage.hosts(used);
+            if (!hostsImages && !hostsStore) return {};
             const storageService = yield* makeStorageService;
             const storeSimulator: WorkerdConfig.Service = {
               name: SERVICE_IMAGES_STORE,
@@ -201,8 +202,9 @@ export const ImagesLive = Layer.effect(
                 ],
               },
             };
+            const storeServices = hostsStore ? [storageService, storeSimulator] : [];
             if (!hostsImages) {
-              return { services: [storageService, storeSimulator] };
+              return { services: storeServices };
             }
             const imagesService: WorkerdConfig.Service = {
               name: SERVICE_IMAGES,
@@ -223,8 +225,9 @@ export const ImagesLive = Layer.effect(
             };
             // Serve hosted variant URLs (`/__cf_local/imagedelivery/...`)
             // from the entry chain, mirroring Miniflare's core entry routing
-            // (`SERVICE_IMAGES_DELIVERY`). Sits inside the `plugin:entry`
-            // middleware (order 0) and before the user worker.
+            // (`SERVICE_IMAGES_DELIVERY`). Sits after `plugin:entry` and
+            // before `assets:router`, so a Worker's static assets never
+            // answer a variant URL.
             const deliveryMiddleware: Plugin.Middleware = {
               name: "images:delivery",
               worker: {
@@ -251,10 +254,11 @@ export const ImagesLive = Layer.effect(
                 bindings: [{ name: "IMAGES", service: { name: SERVICE_IMAGES } }],
               },
               upstreamBindingName: "UPSTREAM",
-              order: 1,
+              // Between `plugin:entry` (-2) and `assets:router` (-1)
+              order: -1.5,
             };
             return {
-              services: [storageService, storeSimulator, imagesService],
+              services: [...storeServices, imagesService],
               middlewares: [deliveryMiddleware],
             };
           }),

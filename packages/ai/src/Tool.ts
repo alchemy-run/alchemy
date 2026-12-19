@@ -8,7 +8,9 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import type { Checks, List, Provides } from "./Middleware.ts";
 import type { Sandbox, Sandboxes } from "./Sandbox.ts";
+import type { ThreadStateStore } from "./ThreadState.ts";
 
 const ToolTypeId = "~alchemy/AI/Tool" as const;
 
@@ -47,7 +49,23 @@ export interface ToolSpec {
    * @default "unsafe"
    */
   readonly replay?: "safe" | "unsafe";
+  /**
+   * Effect RPC middleware every call of the tool runs through, in list
+   * order: the first entry runs first, and what it provides (a
+   * `RequestContext` such as the current user) reaches later entries and
+   * the handler. An entry with a Layer where the process runs runs it; one
+   * without is answered by what the session was started as. A session of a
+   * process that mentions the tool must then be started `as` what the
+   * middleware provides. A middleware's failure reaches the model as the
+   * tool's error.
+   */
+  readonly middleware?: List;
 }
+
+/** What a tool's middleware provides its handler. */
+export type ProvidesOf<Spec extends ToolSpec> = Provides<Spec["middleware"]>;
+/** The middleware of a tool that checks something, and so needs a Layer. */
+export type ChecksOf<Spec extends ToolSpec> = Checks<Spec["middleware"]>;
 
 type SuccessOf<Spec extends ToolSpec> = Spec["success"]["Type"];
 type FailureOf<Spec extends ToolSpec> = Spec["failure"] extends Schema.Top
@@ -56,30 +74,35 @@ type FailureOf<Spec extends ToolSpec> = Spec["failure"] extends Schema.Top
 
 /**
  * A tool's implementation: one call's arguments in, its result out. A
- * handler runs in its harness and may use the call (`AI.ToolCall`) and the
- * sandbox of the call's conversation (`AI.Sandbox`).
+ * handler runs in its harness and may use the call (`AI.ToolCall`), the
+ * sandbox of the call's conversation (`AI.Sandbox`) and that session's
+ * state (`AI.ThreadState`).
  */
 export type ToolHandler<Spec extends ToolSpec> = (
   parameters: Spec["parameters"]["Type"],
-) => Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, ToolServices>;
+) => Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, ToolServices | ProvidesOf<Spec>>;
 
 /** A handler that uses the conversation's sandbox needs a harness that has sandboxes. */
 export type SandboxesFor<Uses> = [Uses] extends [never] ? never : Sandboxes;
 
 /** What a handler may require. */
-export type ToolServices = ToolCall | RuntimeContext | Sandbox;
+export type ToolServices = ToolCall | RuntimeContext | Sandbox | ThreadStateStore;
 
 /** A handler that leaves the conversation's sandbox alone. */
 export type PlainToolHandler<Spec extends ToolSpec> = (
   parameters: Spec["parameters"]["Type"],
-) => Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, ToolCall | RuntimeContext>;
+) => Effect.Effect<
+  SuccessOf<Spec>,
+  FailureOf<Spec>,
+  ToolCall | RuntimeContext | ThreadStateStore | ProvidesOf<Spec>
+>;
 
 /**
  * What `make` takes: the handler, or an Effect that builds it. A handler
  * returns an Effect or, when it needs none, the result itself. `Uses` is
  * what the handler's Effect requires, `R` what building it does.
  */
-export type ToolImpl<Spec extends ToolSpec, Uses extends ToolServices, R> =
+export type ToolImpl<Spec extends ToolSpec, Uses, R> =
   | ((
       parameters: Spec["parameters"]["Type"],
     ) => SuccessOf<Spec> | Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, Uses>)
@@ -122,7 +145,7 @@ export interface ToolClass<
    * A tool with nothing to build first passes the handler alone: an
    * `Effect.fn`, or a function that returns the result.
    */
-  make<Uses extends ToolServices = never, R = never>(
+  make<Uses extends ToolServices | ProvidesOf<Spec> = never, R = never>(
     impl: ToolImpl<Spec, Uses, R>,
   ): Layer.Layer<Self, never, ImplRequirements<Uses, R>>;
   make<R>(
@@ -173,17 +196,17 @@ export interface ToolConstructor {
     <const Name extends string, const Spec extends ToolSpec>(
       name: Name,
       spec: Spec,
-    ): ToolClass<Self, Name, Spec, Self>;
+    ): ToolClass<Self, Name, Spec, Self | ChecksOf<Spec>>;
     <const Name extends string, const Spec extends ToolSpec, R>(
       name: Name,
       spec: Spec,
       impl: Effect.Effect<PlainToolHandler<Spec>, never, R>,
-    ): ToolClass<Self, Name, Spec, Exclude<R, Scope.Scope>>;
+    ): ToolClass<Self, Name, Spec, Exclude<R, Scope.Scope> | ChecksOf<Spec>>;
     <const Name extends string, const Spec extends ToolSpec, R>(
       name: Name,
       spec: Spec,
       impl: Effect.Effect<ToolHandler<Spec>, never, R>,
-    ): ToolClass<Self, Name, Spec, Exclude<R, Scope.Scope> | Sandboxes>;
+    ): ToolClass<Self, Name, Spec, Exclude<R, Scope.Scope> | Sandboxes | ChecksOf<Spec>>;
   };
   <const Name extends string, const Spec extends ToolSpec>(
     name: Name,
@@ -297,9 +320,8 @@ export interface ToolConstructor {
  *
  * **Example:** A class with its implementation, and no Layer to provide
  * ```typescript
- * // The Effect binds what the tool uses and returns its handler. A plan
- * // lists the namespace under `save_note`, and at runtime the tool can use
- * // no binding the plan does not list under it.
+ * // The Effect binds what the tool uses and returns its handler. At runtime
+ * // the tool can use only the bindings it binds here.
  * export class SaveNote extends AI.Tool<SaveNote>()(
  *   "save_note",
  *   {
@@ -314,6 +336,25 @@ export interface ToolConstructor {
  *     });
  *   }),
  * ) {}
+ * ```
+ *
+ * **Example:** A tool that acts for the session's user
+ * ```typescript
+ * // `Session` provides `Customer`; a session is started `as` one.
+ * export class Refund extends AI.Tool<Refund>()("refund", {
+ *   description: "Refund one of the customer's orders.",
+ *   parameters: Schema.Struct({ orderId: Schema.String }),
+ *   success: Schema.Struct({ refunded: Schema.String }),
+ *   middleware: [Session],
+ * }) {}
+ *
+ * export const RefundLive = Refund.make(
+ *   Effect.fn(function* ({ orderId }) {
+ *     const customer = yield* Customer;
+ *     yield* Effect.log(`refunding ${orderId} for ${customer}`);
+ *     return { refunded: orderId };
+ *   }),
+ * );
  * ```
  *
  * **Example:** A value, for a tool that uses nothing
@@ -344,7 +385,7 @@ const lift =
 
 /**
  * A handler that runs as the tool `name`: a binding it uses must be one the
- * plan lists under that tool (alchemy's CapabilityGraph).
+ * tool binds while it is built (alchemy's CapabilityGraph).
  */
 const called =
   (name: string, handler: ToolHandler<ToolSpec>): ToolHandler<ToolSpec> =>
@@ -407,9 +448,61 @@ export interface ToolResult {
   readonly isError: boolean;
 }
 
-/** A tool's `parameters` as the JSON Schema a model is given. */
-export const parametersJsonSchema = (spec: ToolSpec): object =>
-  AiTool.getJsonSchemaFromSchema(spec.parameters) as object;
+/** The strings Effect also writes a number as for JSON: `"Infinity"`, `"-Infinity"`, `"NaN"`. */
+const isNumberString = (schema: unknown): boolean =>
+  schema !== null &&
+  typeof schema === "object" &&
+  (schema as { type?: unknown }).type === "string" &&
+  Array.isArray((schema as { enum?: unknown }).enum) &&
+  (schema as { enum: ReadonlyArray<unknown> }).enum.includes("NaN");
+
+const isNumber = (schema: unknown): boolean =>
+  schema !== null && typeof schema === "object" && (schema as { type?: unknown }).type === "number";
+
+/**
+ * A tool's arguments are decoded with its schema as it is, where a number
+ * is a number. Offered the strings too, Claude sends `"2"` for `2`, which
+ * does not decode: there the model is told a number is a number.
+ */
+const plainNumbers = (schema: unknown): unknown => {
+  if (Array.isArray(schema)) return schema.map(plainNumbers);
+  if (schema === null || typeof schema !== "object") return schema;
+  const record = schema as Readonly<Record<string, unknown>>;
+  const anyOf = record.anyOf;
+  if (Array.isArray(anyOf) && anyOf.some(isNumber) && anyOf.some(isNumberString)) {
+    const kept = anyOf.filter((member) => !isNumberString(member)).map(plainNumbers);
+    const { anyOf: _, ...rest } = record;
+    return kept.length === 1 ? { ...rest, ...(kept[0] as object) } : { ...rest, anyOf: kept };
+  }
+  return Object.fromEntries(
+    Object.entries(record).map(([key, value]) => [key, plainNumbers(value)]),
+  );
+};
+
+/**
+ * A tool's `parameters` as the JSON Schema a model is given. With
+ * `numbers: "plain"`, a number is offered as a number only: for a harness
+ * whose model answers the strings Effect also accepts (`"NaN"`,
+ * `"Infinity"`) with any number as a string. Other models are steered the
+ * wrong way by it, so it is the harness's to ask for. A tool that takes
+ * nothing is an object with no properties.
+ */
+export const parametersJsonSchema = (
+  spec: ToolSpec,
+  options?: { readonly numbers?: "plain" },
+): object => {
+  const ast = spec.parameters.ast;
+  // A struct with no fields is described as anything that is not null,
+  // which a service that checks the schema (Claude Managed Agents) refuses:
+  // a tool that takes nothing takes an object with no properties.
+  const schema =
+    ast._tag === "Objects" &&
+    ast.propertySignatures.length === 0 &&
+    ast.indexSignatures.length === 0
+      ? { type: "object", properties: {} }
+      : AiTool.getJsonSchemaFromSchema(spec.parameters);
+  return (options?.numbers === "plain" ? plainNumbers(schema) : schema) as object;
+};
 
 /** `value` without the object fields that are `null`, at any depth. */
 const withoutNulls = (value: unknown): unknown =>
@@ -522,11 +615,11 @@ export interface ToolTagClass<Self, Name extends string> extends Context.Service
    * yielded and returns the per-call handler; a handler that uses
    * `AI.Sandbox` makes the Layer require `AI.Sandboxes`.
    */
-  make<const Spec extends ToolSpec, R = never>(
+  make<const Spec extends ToolSpec & { readonly middleware?: never }, R = never>(
     spec: Spec,
-    impl: ToolImpl<Spec, ToolCall | RuntimeContext, R>,
+    impl: ToolImpl<Spec, ToolCall | RuntimeContext | ThreadStateStore, R>,
   ): Layer.Layer<Self, never, Exclude<R, Scope.Scope>>;
-  make<const Spec extends ToolSpec, R = never>(
+  make<const Spec extends ToolSpec & { readonly middleware?: never }, R = never>(
     spec: Spec,
     impl: ToolImpl<Spec, ToolServices, R>,
   ): Layer.Layer<Self, never, Exclude<R, Scope.Scope> | Sandboxes>;
@@ -585,7 +678,19 @@ export interface ToolGroup<Tools extends ReadonlyArray<unknown> = ReadonlyArray<
 export const isToolGroup = (u: unknown): u is ToolGroup =>
   typeof u === "object" && u !== null && ToolGroupTypeId in u;
 
-/** Group tools so one name lists them all. */
+/**
+ * Group tools so one name lists them all. In an `AI.Process` prompt,
+ * Domain commands and views expand to their tools, even inside nested groups.
+ *
+ * ### Reusing a group in a process
+ * **Example:** Offer the same tools directly and from a program
+ * ```typescript
+ * const notes = AI.ToolGroup(Pads.Note, Add);
+ * const ScribeLive = Scribe.toLayer({ description: "Take notes." })`
+ *   Use ${notes} for one note or ${AI.CodeMode(notes)} for a batch.
+ * `;
+ * ```
+ */
 export const ToolGroup = <const Tools extends ReadonlyArray<unknown>>(
   ...tools: Tools
 ): ToolGroup<Tools> => ({ [ToolGroupTypeId]: true, tools });

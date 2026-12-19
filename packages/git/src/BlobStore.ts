@@ -42,6 +42,8 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
+export const PACK_HEAD_CONCURRENCY = 6;
+
 /** Failure of a {@link BlobStore} operation. */
 export class BlobStoreError extends Data.TaggedError("BlobStoreError")<{
   readonly reason: string;
@@ -78,9 +80,11 @@ export interface BlobMultipart {
   readonly uploadPart: (
     partNumber: number,
     part: Uint8Array,
-  ) => Effect.Effect<UploadedPart, BlobStoreError>;
-  readonly complete: (parts: ReadonlyArray<UploadedPart>) => Effect.Effect<void, BlobStoreError>;
-  readonly abort: Effect.Effect<void, BlobStoreError>;
+  ) => Effect.Effect<UploadedPart, BlobStoreError, RuntimeContext>;
+  readonly complete: (
+    parts: ReadonlyArray<UploadedPart>,
+  ) => Effect.Effect<void, BlobStoreError, RuntimeContext>;
+  readonly abort: Effect.Effect<void, BlobStoreError, RuntimeContext>;
 }
 
 /** Sorts parts by number: stores validate the uniform-part rule against the list as given. */
@@ -91,6 +95,8 @@ export const orderedParts = (parts: ReadonlyArray<UploadedPart>): Array<Uploaded
 export interface BlobMeta {
   readonly key: string;
   readonly size: number;
+  /** When it was written (epoch ms), where the store reports it (listings). */
+  readonly uploaded?: number | undefined;
 }
 
 /** The service shape — see the module doc for semantics. */

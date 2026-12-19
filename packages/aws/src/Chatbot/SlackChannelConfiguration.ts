@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -36,7 +37,7 @@ export interface SlackChannelConfigurationProps {
   /**
    * Name of the Slack channel. Informational only.
    */
-  slackChannelName?: string;
+  slackChannelName?: Redacted.Redacted<string>;
   /**
    * ARN of the IAM role that defines the permissions for running commands
    * from this channel (the channel role). Must trust

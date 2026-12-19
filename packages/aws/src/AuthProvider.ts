@@ -30,13 +30,10 @@ import {
   getEnvRequired,
   mapPromptCancellation,
 } from "alchemy/Auth/Env";
-import {
-  storedSecret,
-  storedValueText,
-  validateFieldValues,
-} from "alchemy/Auth/StoredAuthProvider";
+import { storedSecret, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
 import { exec } from "alchemy/Util/exec";
+import { reveal } from "alchemy/Util/Redaction";
 import * as EffectConsole from "effect/Console";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -55,18 +52,11 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Endpoint from "./Endpoint.ts";
-import * as Floci from "./Local/Floci.ts";
 import * as Region from "./Region.ts";
 
-export const AWS_AUTH_PROVIDER_NAME = "AWS";
-export const DEFAULT_LOCAL_ENDPOINT = `http://localhost:${Floci.DEFAULT_FLOCI_PORT}`;
-
-/**
- * Dummy account stamped on every floci environment.
- * A custom `AWS_ENDPOINT_URL` on env/sso/login credentials does NOT use this —
- * those keep the real account from STS / `AWS_ACCOUNT_ID`.
- */
-export const LOCAL_ACCOUNT_ID = "000000000000";
+export { AWS_AUTH_PROVIDER_NAME } from "./AuthConstants.ts";
+export { DEFAULT_LOCAL_ENDPOINT, LOCAL_ACCOUNT_ID } from "./Local/FlociConstants.ts";
+import { AWS_AUTH_PROVIDER_NAME } from "./AuthConstants.ts";
 
 /**
  * distilled's SSO credential loader `Console.log`s its expired-token
@@ -420,7 +410,7 @@ export const AwsAuth = AuthProviderLayer<AwsAuthConfig, AwsResolvedCredentials>(
             const accessKeyId = storedSecret(values.accessKeyId);
             const secretAccessKey = storedSecret(values.secretAccessKey);
             const sessionToken = storedSecret(values.sessionToken);
-            const region = storedValueText(values.region) ?? "";
+            const region = reveal(values.region) ?? "";
             if (accessKeyId === undefined || secretAccessKey === undefined) {
               return yield* AuthError.make({
                 message: "AWS: required key fields are missing.",
@@ -444,23 +434,19 @@ export const AwsAuth = AuthProviderLayer<AwsAuthConfig, AwsResolvedCredentials>(
               accountId,
               accessKeyId: Redacted.value(accessKeyId),
               secretAccessKey: Redacted.value(secretAccessKey),
-              sessionToken: sessionToken === undefined ? undefined : Redacted.value(sessionToken),
+              sessionToken: reveal(sessionToken),
               region,
             };
           }),
         ),
         Match.when("sso", () =>
           validateFieldValues(AWS_AUTH_PROVIDER_NAME, ssoFields, input.values).pipe(
-            Effect.flatMap((values) =>
-              configureSso(profileName, storedValueText(values.ssoProfile) ?? ""),
-            ),
+            Effect.flatMap((values) => configureSso(profileName, reveal(values.ssoProfile) ?? "")),
           ),
         ),
         Match.when("console-login", () =>
           validateFieldValues(AWS_AUTH_PROVIDER_NAME, loginFields, input.values).pipe(
-            Effect.flatMap((values) =>
-              configureConsoleLogin(storedValueText(values.loginProfile) ?? ""),
-            ),
+            Effect.flatMap((values) => configureConsoleLogin(reveal(values.loginProfile) ?? "")),
           ),
         ),
         Match.when("aws-profile", () =>
@@ -470,7 +456,7 @@ export const AwsAuth = AuthProviderLayer<AwsAuthConfig, AwsResolvedCredentials>(
               awsProfileFields,
               input.values,
             );
-            const awsProfile = storedValueText(values.awsProfile) ?? "";
+            const awsProfile = reveal(values.awsProfile) ?? "";
             const method = yield* detectProfileMethod(awsProfile);
             if (method === "sso") return yield* configureSso(profileName, awsProfile);
             if (method === "console-login") return yield* configureConsoleLogin(awsProfile);

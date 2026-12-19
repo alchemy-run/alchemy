@@ -124,14 +124,28 @@ const skipsObject = (target: string) => `skips:${target}`;
 /** How long a pass of a migration run keeps at it before the root starts another. */
 const MIGRATION_PASS_MS = 5 * 60_000;
 
-/** The root and relay objects of a migration run. */
-const migrationStub = (classes: Classes, key: string) =>
-  makeRpcStub<Stub>(
-    (
-      classes.env?.[classes.className] as { getByName: (name: string) => unknown } | undefined
-    )?.getByName(`${MIGRATION_ROUTE}/${key}`) ??
-      classes.namespace.getByName(`${MIGRATION_ROUTE}/${key}`),
+/** A namespace's objects in `jurisdiction`: the namespace itself when there is none. */
+const inJurisdiction = <N extends { jurisdiction: (jurisdiction: any) => N }>(
+  namespace: N,
+  jurisdiction: string | undefined,
+): N => (jurisdiction === undefined ? namespace : namespace.jurisdiction(jurisdiction));
+
+/**
+ * The root, relay and page objects of a migration run, in the model's
+ * jurisdiction: the pages hold object ids.
+ */
+const migrationStub = (classes: Classes, key: string) => {
+  const binding = classes.env?.[classes.className] as
+    | { getByName: (name: string) => unknown; jurisdiction: (jurisdiction: string) => any }
+    | undefined;
+  return makeRpcStub<Stub>(
+    binding === undefined
+      ? inJurisdiction(classes.namespace, classes.jurisdiction).getByName(
+          `${MIGRATION_ROUTE}/${key}`,
+        )
+      : inJurisdiction(binding, classes.jurisdiction).getByName(`${MIGRATION_ROUTE}/${key}`),
   );
+};
 
 /** A listed object: its old class, route and hex id. */
 type ListedItem = Extract<MoveItem, { readonly id: string }>;
@@ -141,41 +155,40 @@ type ListedItem = Extract<MoveItem, { readonly id: string }>;
  * move its data, waiting up to `waitMillis` for the flip. `skipped` for an
  * object that knows neither its name nor its key.
  */
-const moveListed = (classes: Classes, item: ListedItem, waitMillis: number) =>
-  Effect.gen(function* () {
-    const legacy = classes.env?.[item.b ?? item.c];
-    const shared = classes.env?.[classes.className];
-    if (legacy === undefined || shared === undefined) {
-      yield* Effect.logWarning(
-        `domain move skipped ${JSON.stringify(item)}: ${legacy === undefined ? "no binding for its class" : `no binding for ${classes.className}`}`,
-      );
-      return {
-        skipped:
-          legacy === undefined ? "no binding for its class" : `no binding for ${classes.className}`,
-      };
-    }
-    const id = legacy.idFromString(item.id);
-    const asked = yield* makeRpcStub<Stub>(legacy.get(id)).domainName!().pipe(
-      Effect.map((name) => ({ name: name as string | null })),
-      // Sealed by an earlier move: its data is in the new object already.
-      Effect.catchCause((cause) =>
-        Cause.pretty(cause).includes(MOVED)
-          ? Effect.succeed({ moved: true } as const)
-          : Effect.die(cause.pipe(Cause.squash)),
-      ),
+const moveListed = Effect.fn(function* (classes: Classes, item: ListedItem, waitMillis: number) {
+  const legacy = classes.env?.[item.b ?? item.c];
+  const shared = classes.env?.[classes.className];
+  if (legacy === undefined || shared === undefined) {
+    yield* Effect.logWarning(
+      `domain move skipped ${JSON.stringify(item)}: ${legacy === undefined ? "no binding for its class" : `no binding for ${classes.className}`}`,
     );
-    if ("moved" in asked) return "moved" as const;
-    const name = asked.name;
-    if (name === null) {
-      yield* Effect.logWarning(`domain move skipped ${JSON.stringify(item)}: it knows no name`);
-      return { skipped: "it knows neither its name nor its key" };
-    }
-    const scoped = id.jurisdiction === undefined ? shared : shared.jurisdiction(id.jurisdiction);
-    const target = makeRpcStub<Stub>(scoped.getByName(`${item.r}/${name}`));
-    return (yield* orDie<boolean>(target.domainMove!(waitMillis)))
-      ? ("moved" as const)
-      : ("pending" as const);
-  });
+    return {
+      skipped:
+        legacy === undefined ? "no binding for its class" : `no binding for ${classes.className}`,
+    };
+  }
+  const id = legacy.idFromString(item.id);
+  const asked = yield* makeRpcStub<Stub>(legacy.get(id)).domainName!().pipe(
+    Effect.map((name) => ({ name: name as string | null })),
+    // Sealed by an earlier move: its data is in the new object already.
+    Effect.catchCause((cause) =>
+      Cause.pretty(cause).includes(MOVED)
+        ? Effect.succeed({ moved: true } as const)
+        : Effect.die(cause.pipe(Cause.squash)),
+    ),
+  );
+  if ("moved" in asked) return "moved" as const;
+  const name = asked.name;
+  if (name === null) {
+    yield* Effect.logWarning(`domain move skipped ${JSON.stringify(item)}: it knows no name`);
+    return { skipped: "it knows neither its name nor its key" };
+  }
+  const scoped = id.jurisdiction === undefined ? shared : shared.jurisdiction(id.jurisdiction);
+  const target = makeRpcStub<Stub>(scoped.getByName(`${item.r}/${name}`));
+  return (yield* orDie<boolean>(target.domainMove!(waitMillis)))
+    ? ("moved" as const)
+    : ("pending" as const);
+});
 
 /** Ask `route/key`'s object to move its data: `true` once it owns it. */
 const moveNamed = (resolver: Resolver, route: string, key: string, waitMillis: number) =>
@@ -208,34 +221,37 @@ const moveEntry = (
  * scanner in the consumer's run, and the stream keys a projection writes.
  * The source answers from its stored history whether or not it has moved.
  */
-const listConsumers = (resolver: Resolver, ref: Backfill.SourceRef, after: string | undefined) =>
-  Effect.gen(function* () {
-    const entry = resolver.entry(ref);
-    if (entry === undefined) return { entries: [] } satisfies FanOut.Listed<MoveItem>;
-    const source = resolver.namespace.getByName(`${entry.route}/${ref.id}`) as Stub;
-    const page = yield* orDie<{
-      readonly consumers: ReadonlyArray<{
-        readonly target: Delivery["target"];
-        readonly key: string;
-      }>;
-      readonly next: number | null;
-    }>(source.mgConsumers!(ref.id, after === undefined ? 0 : Number(after), CONSUMERS_PAGE));
-    const objects = new Map<string, { readonly r: string; readonly n: string }>();
-    const add = (r: string, n: string) => objects.set(`${r}/${n}`, { r, n });
-    for (const { target, key } of page.consumers) {
-      const routes = resolver.consumer(target);
-      if (routes === undefined) continue;
-      add(routes.keys, key);
-      // A scanner of this source in the consumer's run (policies have no run).
-      if (routes.run !== routes.keys) add(routes.run, resolver.scanner(ref));
-      if (target.kind === "projection")
-        for (const stream of resolver.streams(target.name)) add(stream, key);
-    }
-    return {
-      entries: [...objects.values()].map((ref) => ({ ref })),
-      ...(page.next === null ? {} : { next: String(page.next) }),
-    } satisfies FanOut.Listed<MoveItem>;
-  });
+const listConsumers = Effect.fn(function* (
+  resolver: Resolver,
+  ref: Backfill.SourceRef,
+  after: string | undefined,
+) {
+  const entry = resolver.entry(ref);
+  if (entry === undefined) return { entries: [] } satisfies FanOut.Listed<MoveItem>;
+  const source = resolver.namespace.getByName(`${entry.route}/${ref.id}`) as Stub;
+  const page = yield* orDie<{
+    readonly consumers: ReadonlyArray<{
+      readonly target: Delivery["target"];
+      readonly key: string;
+    }>;
+    readonly next: number | null;
+  }>(source.mgConsumers!(ref.id, after === undefined ? 0 : Number(after), CONSUMERS_PAGE));
+  const objects = new Map<string, { readonly r: string; readonly n: string }>();
+  const add = (r: string, n: string) => objects.set(`${r}/${n}`, { r, n });
+  for (const { target, key } of page.consumers) {
+    const routes = resolver.consumer(target);
+    if (routes === undefined) continue;
+    add(routes.keys, key);
+    // A scanner of this source in the consumer's run (policies have no run).
+    if (routes.run !== routes.keys) add(routes.run, resolver.scanner(ref));
+    if (target.kind === "projection")
+      for (const stream of resolver.streams(target.name)) add(stream, key);
+  }
+  return {
+    entries: [...objects.values()].map((ref) => ({ ref })),
+    ...(page.next === null ? {} : { next: String(page.next) }),
+  } satisfies FanOut.Listed<MoveItem>;
+});
 
 /**
  * What a path of a migration run lists: a directory node, a source's
@@ -244,74 +260,78 @@ const listConsumers = (resolver: Resolver, ref: Backfill.SourceRef, after: strin
  * within a Worker go, and calls into the root from deep in the tree would
  * leave its own work deep too.
  */
-const listPath = (classes: Classes, target: string, path: string, after: string | undefined) =>
-  Effect.gen(function* () {
-    // The model's directory: a node's own object, its child nodes and its entries.
-    if (path.startsWith(`${target}${DIRECTORY}`)) {
-      const resolver = classes.resolver;
-      if (resolver === undefined) return { entries: [] } satisfies FanOut.Listed<MoveItem>;
-      const node = path.slice(`${target}${DIRECTORY}`.length);
-      const page = yield* orDie<Backfill.Listing>(
-        (resolver.namespace.getByName(`${resolver.directory}/node:${node}`) as Stub).list!(
-          node,
-          after,
-        ),
-      );
-      return {
-        entries: [
-          ...(after === undefined ? [{ ref: { r: resolver.directory, n: `node:${node}` } }] : []),
-          ...page.children.map((child) => ({ path: `${target}${DIRECTORY}${child}` })),
-          ...page.rows.flatMap((ref): ReadonlyArray<FanOut.Entry<MoveItem>> => {
-            const item = {
-              s: ref.source,
-              i: ref.id,
-              ...(ref.generation === undefined ? {} : { g: ref.generation }),
-            };
-            return resolver.entry(ref)?.source
-              ? [{ ref: item }, { path: `${target}${CONSUMERS}${JSON.stringify(item)}` }]
-              : [{ ref: item }];
-          }),
-        ],
-        ...(page.next === undefined ? {} : { next: page.next }),
-      } satisfies FanOut.Listed<MoveItem>;
-    }
-    // A source's consumer objects, from its history.
-    if (path.startsWith(`${target}${CONSUMERS}`)) {
-      const resolver = classes.resolver;
-      if (resolver === undefined) return { entries: [] } satisfies FanOut.Listed<MoveItem>;
-      const item = JSON.parse(path.slice(`${target}${CONSUMERS}`.length)) as {
-        s: string;
-        i: string;
-        g?: number;
-      };
-      return yield* listConsumers(
-        resolver,
-        {
-          source: item.s,
-          id: item.i,
-          ...(item.g === undefined ? {} : { generation: item.g }),
-        },
+const listPath = Effect.fn(function* (
+  classes: Classes,
+  target: string,
+  path: string,
+  after: string | undefined,
+) {
+  // The model's directory: a node's own object, its child nodes and its entries.
+  if (path.startsWith(`${target}${DIRECTORY}`)) {
+    const resolver = classes.resolver;
+    if (resolver === undefined) return { entries: [] } satisfies FanOut.Listed<MoveItem>;
+    const node = path.slice(`${target}${DIRECTORY}`.length);
+    const page = yield* orDie<Backfill.Listing>(
+      (resolver.namespace.getByName(`${resolver.directory}/node:${node}`) as Stub).list!(
+        node,
         after,
-      );
-    }
-    // Every consumer's run: its root records how far its history got.
-    if (path === `${target}${RUNS}`) {
-      const runs = classes.resolver?.runs() ?? [];
-      return {
-        entries: runs.map((run) => ({ ref: { r: run, n: RUN_ROOT } })),
-      } satisfies FanOut.Listed<MoveItem>;
-    }
-    // A page of listed ids, kept in an object of its own.
-    const n = Number(path.slice(path.lastIndexOf("#") + 1));
-    const page = yield* orDie<StoredPage | undefined>(
-      migrationStub(classes, pageObject(target, n)).mgPage!(target, n),
+      ),
     );
     return {
-      entries: (page?.ids ?? []).map((id) => ({
-        ref: { c: page!.cls, ...(page!.bind ? { b: page!.bind } : {}), r: page!.route, id },
-      })),
+      entries: [
+        ...(after === undefined ? [{ ref: { r: resolver.directory, n: `node:${node}` } }] : []),
+        ...page.children.map((child) => ({ path: `${target}${DIRECTORY}${child}` })),
+        ...page.rows.flatMap((ref): ReadonlyArray<FanOut.Entry<MoveItem>> => {
+          const item = {
+            s: ref.source,
+            i: ref.id,
+            ...(ref.generation === undefined ? {} : { g: ref.generation }),
+          };
+          return resolver.entry(ref)?.source
+            ? [{ ref: item }, { path: `${target}${CONSUMERS}${JSON.stringify(item)}` }]
+            : [{ ref: item }];
+        }),
+      ],
+      ...(page.next === undefined ? {} : { next: page.next }),
     } satisfies FanOut.Listed<MoveItem>;
-  });
+  }
+  // A source's consumer objects, from its history.
+  if (path.startsWith(`${target}${CONSUMERS}`)) {
+    const resolver = classes.resolver;
+    if (resolver === undefined) return { entries: [] } satisfies FanOut.Listed<MoveItem>;
+    const item = JSON.parse(path.slice(`${target}${CONSUMERS}`.length)) as {
+      s: string;
+      i: string;
+      g?: number;
+    };
+    return yield* listConsumers(
+      resolver,
+      {
+        source: item.s,
+        id: item.i,
+        ...(item.g === undefined ? {} : { generation: item.g }),
+      },
+      after,
+    );
+  }
+  // Every consumer's run: its root records how far its history got.
+  if (path === `${target}${RUNS}`) {
+    const runs = classes.resolver?.runs() ?? [];
+    return {
+      entries: runs.map((run) => ({ ref: { r: run, n: RUN_ROOT } })),
+    } satisfies FanOut.Listed<MoveItem>;
+  }
+  // A page of listed ids, kept in an object of its own.
+  const n = Number(path.slice(path.lastIndexOf("#") + 1));
+  const page = yield* orDie<StoredPage | undefined>(
+    migrationStub(classes, pageObject(target, n)).mgPage!(target, n),
+  );
+  return {
+    entries: (page?.ids ?? []).map((id) => ({
+      ref: { c: page!.cls, ...(page!.bind ? { b: page!.bind } : {}), r: page!.route, id },
+    })),
+  } satisfies FanOut.Listed<MoveItem>;
+});
 
 /** How a migration run's relays list a page and move an object: see `FanOut`. */
 const migrationWork = (classes: Classes): FanOut.Work<MovePass, MoveItem> => ({
@@ -373,8 +393,8 @@ interface MigrationRun {
 }
 
 /** The objects of a migration run: its root, and its relays. */
-export const migrationObject = (classes: Classes): DomainObjectImpl =>
-  Effect.gen(function* () {
+export const migrationObject: (classes: Classes) => DomainObjectImpl = Effect.fn(
+  function* (classes) {
     const work = migrationWork(classes);
     const relay = FanOut.makeRelay(work);
     let run: MigrationRun | undefined;
@@ -419,15 +439,14 @@ export const migrationObject = (classes: Classes): DomainObjectImpl =>
       mgAdd: (target: string, n: number, page: StoredPage) =>
         storage.put({ [pageKey(target, n)]: page }),
       mgBegin: (target: string, plan: MovePlan) => run!.begin(target, plan),
-      mgProgress: (target: string) =>
-        Effect.gen(function* () {
-          const progress = yield* run!.progress(target);
-          const { skipped, reasons } = yield* orDie<{
-            readonly skipped: Record<string, number>;
-            readonly reasons: Record<string, ReadonlyArray<string>>;
-          }>(migrationStub(classes, skipsObject(target)).mgSkipped!(target));
-          return { ...progress, skipped, skipReasons: reasons };
-        }),
+      mgProgress: Effect.fn(function* (target: string) {
+        const progress = yield* run!.progress(target);
+        const { skipped, reasons } = yield* orDie<{
+          readonly skipped: Record<string, number>;
+          readonly reasons: Record<string, ReadonlyArray<string>>;
+        }>(migrationStub(classes, skipsObject(target)).mgSkipped!(target));
+        return { ...progress, skipped, skipReasons: reasons };
+      }),
       /** What a path lists: see `listPath`. */
       mgList: (target: string, path: string, after?: string) =>
         listPath(classes, target, path, after),
@@ -465,7 +484,8 @@ export const migrationObject = (classes: Classes): DomainObjectImpl =>
       mgRelay: (name: string, pass: MovePass, entries: ReadonlyArray<FanOut.Entry<MoveItem>>) =>
         relay.run(name, pass, entries),
     };
-  });
+  },
+);
 
 /** What the deploy asks the migration Workflow to do. */
 type MigrationParams =
@@ -491,14 +511,18 @@ type MigrationParams =
 
 /**
  * The deploy's channel into the Worker: it hands the run its pages, then
- * starts it and waits. The run itself goes on in Durable Objects.
+ * starts it and waits. The run itself goes on in Durable Objects, kept in
+ * `jurisdiction` like the objects it moves. A Worker has one Workflow per
+ * jurisdiction (see `Version.migrationWorkflowClass`).
  */
-export const migration = (params: MigrationParams) =>
-  Effect.gen(function* () {
+export const migration = (jurisdiction: string | undefined) =>
+  Effect.fn(function* (params: MigrationParams) {
     if (params.op === "mark") return {};
     const env = (yield* WorkerEnvironment) as Record<string, any>;
     const object = (key: string) =>
-      makeRpcStub<Stub>(env[params.cls].getByName(`${MIGRATION_ROUTE}/${key}`));
+      makeRpcStub<Stub>(
+        inJurisdiction(env[params.cls], jurisdiction).getByName(`${MIGRATION_ROUTE}/${key}`),
+      );
     const root = object(`run:${params.target}`);
     const call = <A>(what: string, effect: Effect.Effect<unknown, unknown>) =>
       effect.pipe(Effect.mapError(failed(what))) as Effect.Effect<A, DomainMoveFailed>;
@@ -643,7 +667,7 @@ const migrateModel = Effect.fn(function* ({
   // The old classes the upload kept, and their objects that may hold data. Models
   // that shared a class from before versions each bind it, and the upload keeps
   // only the binding of the model that keeps its data: the others move nothing.
-  const settings = yield* workers.getScriptScriptAndVersionSetting({
+  const settings = yield* workers.getLegacyScriptAndVersionSettings({
     accountId,
     scriptName: news.scriptName,
   });
@@ -719,7 +743,7 @@ const migrateModel = Effect.fn(function* ({
       ),
       (group) =>
         workflows
-          .bulkInstance({
+          .createInstanceBatch({
             accountId,
             workflowName,
             body: group.map(({ id, params }) => ({ instanceId: id, params })),
@@ -771,27 +795,26 @@ const migrateModel = Effect.fn(function* ({
    * doesn't have the uploaded Worker yet fails: it is started again, a
    * second earlier each time, which claims no more than this pass saw.
    */
-  const markOne = (className: string, marker = passMarker) =>
-    Effect.gen(function* () {
-      for (let attempt = 0; ; attempt++) {
-        const id = marker(className, news.namespaces[className]!, listedAt - attempt);
-        yield* create([{ id, params: { op: "mark" } }]);
-        const done = yield* instance(id).pipe(
-          Effect.repeat({
-            schedule: Schedule.spaced("1 second"),
-            until: (status) => status.status !== "queued" && status.status !== "running",
-            times: 60,
-          }),
-        );
-        if (done.status === "complete") return;
-        const elapsed = (yield* Clock.currentTimeMillis) - started;
-        if (worthRestarting(done.error?.message ?? "", elapsed) && attempt < MAX_RESTARTS) {
-          yield* Effect.sleep(RESTART_DELAY);
-          continue;
-        }
-        return yield* ended(id, done.status, done.error?.message ?? undefined);
+  const markOne = Effect.fn(function* (className: string, marker: typeof passMarker = passMarker) {
+    for (let attempt = 0; ; attempt++) {
+      const id = marker(className, news.namespaces[className]!, listedAt - attempt);
+      yield* create([{ id, params: { op: "mark" } }]);
+      const done = yield* instance(id).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("1 second"),
+          until: (status) => status.status !== "queued" && status.status !== "running",
+          times: 60,
+        }),
+      );
+      if (done.status === "complete") return;
+      const elapsed = (yield* Clock.currentTimeMillis) - started;
+      if (worthRestarting(done.error?.message ?? "", elapsed) && attempt < MAX_RESTARTS) {
+        yield* Effect.sleep(RESTART_DELAY);
+        continue;
       }
-    });
+      return yield* ended(id, done.status, done.error?.message ?? undefined);
+    }
+  });
   const mark = (skipped: Readonly<Record<string, number>>) =>
     Effect.forEach(
       live.filter(({ className }) => !unmovable.has(className)),
@@ -932,17 +955,20 @@ export interface RetiringDomainClass {
   readonly route: string;
   /** The model's class, `Billing.Domain`. */
   readonly domainClass: string;
+  /** The class of the model's migration Workflow, which follows its jurisdiction. */
+  readonly workflow?: string;
   /** How long a deploy waits for the move, in seconds. */
   readonly timeoutSeconds?: number;
   /** The class is from before Domain versions: that code listed none of its objects. */
   readonly beforeVersions?: boolean;
 }
 
-/** The deployed name of the Worker's migration Workflow, from its bindings. */
+/** The deployed name of the migration Workflow of the request's model, from the Worker's bindings. */
 const migrationWorkflowName = (request: RetirementRequest) => {
+  const workflow =
+    (request.classes[0]?.data as RetiringDomainClass | undefined)?.workflow ?? MIGRATION_WORKFLOW;
   const binding = request.bindings.find(
-    (item) =>
-      item.type === "workflow" && "className" in item && item.className === MIGRATION_WORKFLOW,
+    (item) => item.type === "workflow" && "className" in item && item.className === workflow,
   ) as { readonly workflowName?: unknown } | undefined;
   return typeof binding?.workflowName === "string" ? binding.workflowName : undefined;
 };

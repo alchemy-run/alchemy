@@ -89,7 +89,7 @@ export class Release extends AI.Process<Release>()("Release", {
 ` {}
 ```
 
-A harness can also be given tools directly, without a process. See [Tools on Pi](/pi/tools) and [Tools on OpenCode](/opencode/tools).
+A harness can also be given tools directly, without a process. See [Tools on Pi](/ai/pi#tools) and [Tools on OpenCode](/ai/opencode#tools).
 
 ## Work in the sandbox
 
@@ -185,22 +185,30 @@ The tool has no Layer to provide. Mention it, or list it on a harness, like any 
 
 ## A tool uses only what it binds
 
-A plan lists each tool with the bindings it binds while it is built:
-
-```
-[Session]   Tool save_note
-[Session]     · Cloudflare.KVNamespace.ReadWrite Cloudflare.KV.Namespace(Notes)
-```
-
-That list is also the limit when the tool runs. A handler that uses a client bound somewhere else, one it was handed or closed over, fails on that call:
+A tool may use only the bindings it binds while it is built. A handler that uses a client bound somewhere else, one it was handed or closed over, fails on that call:
 
 ```
 CapabilityDenied: Tool save_note used Cloudflare.KVNamespace.ReadWrite on
-Cloudflare.KV.Namespace(Notes), which the plan does not list under it.
+Cloudflare.KV.Namespace(Notes), which it does not bind where it is built.
 Bind it where the tool is built.
 ```
 
 So bind inside the tool: in the Effect given to `make`, or to the class. A service the tool looks up while it is built counts too, with whatever that service's Layer bound.
+
+## Guard it with middleware
+
+A tool may list Effect RPC middleware every call runs through. The handler reads what they provide, such as who the session works for:
+
+```typescript
+export class Refund extends AI.Tool<Refund>()("refund", {
+  description: "Refund one of the customer's orders.",
+  parameters: Schema.Struct({ orderId: Schema.String }),
+  success: Schema.Struct({ refunded: Schema.String }),
+  middleware: [Session],
+}) {}
+```
+
+A session of a process that mentions it is then started as a `Customer`. See [Delegation](/ai/delegation).
 
 ## Know which call is running
 
@@ -213,7 +221,7 @@ yield* Effect.log(`call ${call.callId} in conversation ${call.conversationId}`);
 
 ## Say whether a call may run twice
 
-A harness that resumes after a crash, as [Pi does](/pi/durability), may find a tool call that was cut off. `replay: "safe"` lets it run the call again. Without it the model is told the call was interrupted.
+A harness that resumes after a crash, as [Pi does](/ai/pi#surviving-a-crash), may find a tool call that was cut off. `replay: "safe"` lets it run the call again. Without it the model is told the call was interrupted.
 
 ```typescript
 export class RunTests extends AI.Tool<RunTests>()("run_tests", {

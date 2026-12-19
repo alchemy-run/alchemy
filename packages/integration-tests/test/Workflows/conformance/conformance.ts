@@ -560,6 +560,29 @@ export const conformance = (engine: Engine) => {
   );
 
   test(
+    "concurrent branches of activities keep their own results across a replay",
+    Effect.gen(function* () {
+      const id = yield* freshId("branches");
+      const run = yield* start("Branches", id);
+      expect(yield* awaitResult(run.status)).toEqual({
+        _tag: "Completed",
+        result: "3:stored,2:stored,1:stored,0:stored",
+      });
+      expect([...(yield* journal(id))].sort()).toEqual([
+        "fetch:0",
+        "fetch:1",
+        "fetch:2",
+        "fetch:3",
+        "store:0",
+        "store:1",
+        "store:2",
+        "store:3",
+      ]);
+    }),
+    { tags, timeout },
+  );
+
+  test(
     "a child's typed failure reaches its parent",
     Effect.gen(function* () {
       const id = yield* freshId("parent-failing");

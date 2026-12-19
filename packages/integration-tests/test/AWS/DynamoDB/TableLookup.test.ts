@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as dynamodb from "@distilled.cloud/aws/dynamodb";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { expectLookupConsumers } from "../lookup.ts";
 
@@ -64,7 +65,7 @@ test.provider(
       yield* expectDeployFails(
         stack.deploy(
           AWS.SSM.Parameter("missing-table", {
-            value: AWS.DynamoDB.Table.lookup({ tableName: name }).tableArn,
+            value: Redacted.make(AWS.DynamoDB.Table.lookup({ tableName: name }).tableArn),
           }),
         ),
         ["LookupNotFoundError", name],
@@ -87,7 +88,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-table-consumer", {
-              value: AWS.DynamoDB.Table.lookup({ tableName: attrs.tableName }).tableArn,
+              value: Redacted.make(
+                AWS.DynamoDB.Table.lookup({ tableName: attrs.tableName }).tableArn,
+              ),
             });
           }),
         ),

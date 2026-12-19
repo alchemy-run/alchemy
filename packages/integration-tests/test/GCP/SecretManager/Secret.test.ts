@@ -66,7 +66,7 @@ test.provider(
       const accessed = yield* secretmanager.accessProjectsSecretsVersions({
         name: `${created.name}/versions/latest`,
       });
-      expect(accessed.payload?.data).toEqual(payload);
+      expect(accessed.payload?.data?.pipe(Redacted.value)).toEqual(payload);
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
@@ -166,7 +166,9 @@ test.provider(
           .pipe(
             Effect.flatMap((response) =>
               Effect.sync(() =>
-                Buffer.from(response.payload?.data ?? "", "base64").toString("utf8"),
+                Buffer.from(response.payload?.data?.pipe(Redacted.value) ?? "", "base64").toString(
+                  "utf8",
+                ),
               ),
             ),
           );

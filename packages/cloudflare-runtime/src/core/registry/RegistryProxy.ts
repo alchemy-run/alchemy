@@ -45,11 +45,15 @@ export class RegistryProxy extends Plugin.Service<
     ) => Effect.Effect<ServiceDesignatorFromSubscriber<T>>;
     /**
      * Route a storage simulator service through the elected owner of the
-     * storage directory `target.scope`, and register this runtime as a
-     * candidate owner of it. Returns a designator for the registry proxy's
-     * `ExternalStorage` entrypoint.
+     * storage directory `target.scope`. Returns a designator for the
+     * registry proxy's `ExternalStorage` entrypoint.
      */
     readonly storage: (target: StorageTarget) => Effect.Effect<WorkerdConfig.ServiceDesignator>;
+    /**
+     * Register this runtime as a candidate owner of the storage directory
+     * `scope` once it starts (see `SharedStorage`).
+     */
+    readonly hostStorage: (scope: string) => Effect.Effect<void>;
   }
 >()("cloudflare-runtime/plugin/RegistryProxy") {}
 
@@ -178,15 +182,22 @@ export const RegistryProxyLive = Layer.effect(
                     data: new TextEncoder().encode(updateSecret),
                   },
                   { name: "REGISTRY_OWNER_ID", text: ownerId },
+                  {
+                    name: "STORAGE_CONNECTION",
+                    durableObjectNamespace: { className: "StorageConnection" },
+                  },
                 ],
                 durableObjectStorage: { inMemory: WorkerdConfig.kVoid },
-                durableObjectNamespaces: durableObjects.map((subscriber) => ({
-                  className: externalDurableObjectClassName(
-                    subscriber.scriptName,
-                    subscriber.className,
-                  ),
-                  uniqueKey: subscriber.uniqueKey,
-                })),
+                durableObjectNamespaces: [
+                  { className: "StorageConnection", uniqueKey: "alchemy-storage-connection" },
+                  ...durableObjects.map((subscriber) => ({
+                    className: externalDurableObjectClassName(
+                      subscriber.scriptName,
+                      subscriber.className,
+                    ),
+                    uniqueKey: subscriber.uniqueKey,
+                  })),
+                ],
               },
             };
             const socket: WorkerdConfig.Socket = {
@@ -280,13 +291,16 @@ export const RegistryProxyLive = Layer.effect(
               }),
             storage: (target) =>
               Effect.sync(() => {
-                storageScopes.add(target.scope);
                 subscribeOnce({ kind: "storage-owner", scope: target.scope });
                 return {
                   name: SERVICE_REGISTRY_PROXY,
                   entrypoint: "ExternalStorage",
                   props: { json: JSON.stringify(target) },
                 };
+              }),
+            hostStorage: (scope) =>
+              Effect.sync(() => {
+                storageScopes.add(scope);
               }),
             subscribe: <T extends Subscriber>(subscriber: T) =>
               Effect.sync<ServiceDesignatorFromSubscriber<T>>(() => {
@@ -349,7 +363,7 @@ const buildWorkerModules = async (
   const worker = await RegistryProxyWorker.worker();
   const main = [
     `import { makeExternalDurableObject, Target } from "./${worker.main}";`,
-    `export { default, ExternalService, ExternalStorage, ExternalWorkflow, ExternalQueueConsumer } from "./${worker.main}";`,
+    `export { default, ExternalService, ExternalStorage, ExternalWorkflow, ExternalQueueConsumer, StorageConnection } from "./${worker.main}";`,
     `Target.set(${JSON.stringify(targets)});`,
     ...durableObjects.map(
       (subscriber) =>

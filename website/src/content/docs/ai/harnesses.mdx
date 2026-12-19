@@ -23,7 +23,7 @@ export const Live = EngineerLive.pipe(
 );
 ```
 
-See [Pi](/pi).
+See [Pi](/ai/pi).
 
 ## Run them on OpenCode instead
 
@@ -40,7 +40,7 @@ export const Live = EngineerLive.pipe(
 );
 ```
 
-See [OpenCode](/opencode).
+See [OpenCode](/ai/opencode).
 
 ## Set the default model
 
@@ -60,4 +60,18 @@ Every process provided with the same `AI.Harness` Layer runs on one harness, whi
 
 A harness may name tools its own way. OpenCode calls a tool of yours `alchemy_<name>`, and its own coding tools by their OpenCode names. The prose a session reads has each mention under the name that harness gives it, so the same process reads correctly on both.
 
-Everything a harness has beyond processes stays on its own API: Pi's [extensions](/pi/extensions) and conversation forks, OpenCode's [own client](/opencode/api).
+Everything a harness has beyond processes stays on its own API: Pi's [extensions](/ai/pi#extensions) and conversation forks, OpenCode's [own client](/ai/opencode#opencodes-own-api).
+
+## Harnesses that drive a hosted agent
+
+Some agent loops run as a service, not in your program. Their `AI.Harness` Layer drives the service, and takes the resource the service needs:
+
+```typescript
+// Claude Managed Agents runs Claude's loop in Bedrock; `tools` is where it runs each session's commands
+AIAWS.ManagedAgentsHarness({ tools: AWS.Bedrock.ToolRunner("MyTools", { packages: ["git"] }) });
+
+// an AgentCore Harness is AWS's name for an agent declared as configuration; `agent` is the one to drive
+AIAWS.AgentCoreHarness({ agent: AWS.BedrockAgentCore.Harness("MyAgent", { executionRoleArn, model }) });
+```
+
+`AWS.BedrockAgentCore.Harness` is AWS's resource, the agent itself. `AIAWS.AgentCoreHarness` is the `AI.Harness` that runs your processes on it. See [Alchemy AI on AWS](/ai/aws).

@@ -89,13 +89,13 @@ State rules on the aggregate and verify them. A proved rule holds for every stat
 const TriageIdle = AI.scripted(Triage, Effect.succeed(() => Effect.succeed("")));
 const story = Story.make(Board, {
   layer: IssueWorkLive,
-  host: (board) => AI.layerInMemory(TriageIdle.pipe(Layer.provide(board))),
+  host: (board) => AI.MemorySessions(TriageIdle.pipe(Layer.provide(board))),
 });
 
 it.effect(
   "no command, from a person or a session, breaks the board's rules",
   () =>
-    Verify.model(Board, {
+    Verify.replay(Board, {
       apis: [BoardApi],
       story,
       require: { proved: ["Issue.OnlyLabelingChangesTheLabel"] },

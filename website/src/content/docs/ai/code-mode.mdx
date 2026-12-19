@@ -167,6 +167,16 @@ A default export that is a function is called. A model that sends the body of an
 
 The program is parsed before it runs. One with a syntax error fails with the line and column of the error, which the model reads and corrects.
 
+A program that throws fails with the error's message and where in the program it happened, by the line and column the model wrote:
+
+```
+Cannot read properties of undefined (reading 'name')
+    at read (program.js:2:29)
+    at program.js:4:16
+```
+
+A tool's failure that nothing catches is reported at the call that made it. Every `AI.Eval` and both forms report failures this way.
+
 ## Effect programs
 
 Under `AI.CodeModeEffect` the same tools are declared as Effects. A tool's failures are its error type, as `Data.TaggedError` classes, and it requires nothing:
@@ -231,7 +241,7 @@ const CodeModeLive = AI.CodeModeEffect.pipe(Layer.provide(AICloudflare.EvalWorke
 
 ## Run programs in QuickJS
 
-The other Layers run programs in a QuickJS VM. The VM interprets the program, so it is slower. In return it counts a program's steps and memory, and it is deterministic, which lets [Pi resume a program](/pi/code-mode#resume-after-a-crash) after a crash.
+The other Layers run programs in a QuickJS VM. The VM interprets the program, so it is slower. In return it counts a program's steps and memory, and it is deterministic, which lets [Pi resume a program](/ai/pi#code-mode) after a crash.
 
 `AICloudflare.EvalQuickJS()` runs the VM on the Durable Object's own thread, with no binding to add. A program that computes for a long time without calling a tool blocks the object, so it is stopped when it spends its `interruptBudget`, or after `timeoutMs`:
 
@@ -261,5 +271,5 @@ Changing where programs run changes this one Layer. The harness and its tools st
 
 Both harnesses take the same groups and the same Layers. What differs is what each platform can route:
 
-- [Code mode on Pi](/pi/code-mode): every tool can go through programs, Pi's own included, and a program in a QuickJS VM resumes after a crash.
-- [Code mode on OpenCode](/opencode/code-mode): your tools and MCP servers go through programs. OpenCode can also run them with its own code mode.
+- [Code mode on Pi](/ai/pi#code-mode): every tool can go through programs, Pi's own included, and a program in a QuickJS VM resumes after a crash.
+- [Code mode on OpenCode](/ai/opencode#code-mode): your tools and MCP servers go through programs. OpenCode can also run them with its own code mode.

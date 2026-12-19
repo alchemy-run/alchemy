@@ -365,7 +365,7 @@ export const BotManagementProvider = () =>
       //    sent (plan-shape validation + don't clobber dashboard config).
       const desired = pickSettings(news);
       if (!settingsEqual(desired, pickSettings(observed))) {
-        observed = yield* botManagement.putBotManagement({
+        observed = yield* botManagement.updateBotManagement({
           zoneId,
           ...desired,
         });
@@ -393,7 +393,7 @@ export const BotManagementProvider = () =>
         }
       }
       if (Object.keys(restore).length > 0) {
-        yield* botManagement.putBotManagement({
+        yield* botManagement.updateBotManagement({
           zoneId: output.zoneId,
           ...restore,
         });

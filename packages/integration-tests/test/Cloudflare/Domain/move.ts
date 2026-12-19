@@ -1,5 +1,5 @@
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
-import { passMarker } from "@alchemy.run/domain/Cloudflare/Version";
+import { MIGRATION_WORKFLOW, passMarker } from "@alchemy.run/domain/Cloudflare/Version";
 import { expect } from "@alchemy.run/test";
 import * as durableObjects from "@distilled.cloud/cloudflare/durable-objects";
 import * as workers from "@distilled.cloud/cloudflare/workers";
@@ -65,21 +65,27 @@ export const untilListed = (
     ),
   );
 
-/** The Worker's migration Workflow, by its binding. */
-export const migrationWorkflow = Effect.fn(function* (scriptName: string) {
+/**
+ * The Worker's migration Workflow, by its binding: `AlchemyDomainMigration`,
+ * or the one of a jurisdiction (`AlchemyDomainMigrationEu`).
+ */
+export const migrationWorkflow = Effect.fn(function* (
+  scriptName: string,
+  workflowClass: string = MIGRATION_WORKFLOW,
+) {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  const settings = yield* workers.getScriptScriptAndVersionSetting({ accountId, scriptName });
+  const settings = yield* workers.getLegacyScriptAndVersionSettings({ accountId, scriptName });
   const binding = (settings.bindings ?? []).find(
-    (binding) => binding.type === "workflow" && binding.name === "AlchemyDomainMigration",
+    (binding) => binding.type === "workflow" && binding.name === workflowClass,
   );
   expect(binding).toBeDefined();
   return (binding as { readonly workflowName: string }).workflowName;
 });
 
 /** How many objects the Worker's migration runs moved, from their complete instances. */
-export const movedBy = Effect.fn(function* (scriptName: string) {
+export const movedBy = Effect.fn(function* (scriptName: string, workflowClass?: string) {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  const workflowName = yield* migrationWorkflow(scriptName);
+  const workflowName = yield* migrationWorkflow(scriptName, workflowClass);
   const instances = yield* workflows.listInstances
     .items({ accountId, workflowName, status: "complete" })
     .pipe(Stream.runCollect);
@@ -218,7 +224,7 @@ export const depositsOf = (url: string, key: string, expected?: ReadonlyArray<nu
  */
 export const boundClasses = Effect.fn(function* (scriptName: string) {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  const settings = yield* workers.getScriptScriptAndVersionSetting({ accountId, scriptName });
+  const settings = yield* workers.getLegacyScriptAndVersionSettings({ accountId, scriptName });
   const classes: Record<string, string | undefined> = {};
   for (const binding of settings.bindings ?? [])
     if (binding.type === "durable_object_namespace" && "className" in binding && binding.className)
@@ -230,7 +236,7 @@ export const boundClasses = Effect.fn(function* (scriptName: string) {
 /** The Worker's Durable Object bindings: each binding's name, and the class it binds. */
 export const doBindings = Effect.fn(function* (scriptName: string) {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  const settings = yield* workers.getScriptScriptAndVersionSetting({ accountId, scriptName });
+  const settings = yield* workers.getLegacyScriptAndVersionSettings({ accountId, scriptName });
   const bindings: Record<string, string> = {};
   for (const binding of settings.bindings ?? [])
     if (binding.type === "durable_object_namespace" && "className" in binding && binding.className)

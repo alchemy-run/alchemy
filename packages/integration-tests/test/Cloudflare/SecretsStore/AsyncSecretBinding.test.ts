@@ -7,8 +7,22 @@ import * as HttpClient from "effect/http/HttpClient";
 import type { HttpClientResponse } from "effect/http/HttpClientResponse";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import { SECRET_VALUE } from "./fixtures/secret.ts";
+import { ApiKey, SECRET_VALUE } from "./fixtures/secret.ts";
 import Stack from "./fixtures/stack.ts";
+
+// Compile-time: a SecretsStore.Secret on an async Worker's `env` (direct,
+// Effect-wrapped, or a lookup) is Cloudflare's runtime `SecretsStoreSecret`.
+type SecretEnv = Cloudflare.InferEnv<{
+  DIRECT: Cloudflare.SecretsStore.Secret;
+  EFFECT: typeof ApiKey;
+  LOOKUP: ReturnType<typeof Cloudflare.SecretsStore.Secret.lookup>;
+}>;
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+type Assert<T extends true> = T;
+export type _DirectSecret = Assert<Equal<SecretEnv["DIRECT"], SecretsStoreSecret>>;
+export type _EffectSecret = Assert<Equal<SecretEnv["EFFECT"], SecretsStoreSecret>>;
+export type _LookupSecret = Assert<Equal<SecretEnv["LOOKUP"], SecretsStoreSecret>>;
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: Cloudflare.providers(),
@@ -45,7 +59,7 @@ const fetchWhenReady = (url: string) =>
           : Effect.fail(new WorkerNotReady({ status: res.status })),
       ),
       Effect.retry({
-        while: (e): e is WorkerNotReady => e instanceof WorkerNotReady,
+        while: (e) => e._tag === "WorkerNotReady",
         schedule: ready,
       }),
     );
@@ -67,7 +81,7 @@ const assertSecret = (url: string) =>
 
 // Style (1): `Cloudflare.SecretsStore.ReadSecret(secret)` inside the Worker
 // init, binding provided via `ReadSecretBinding`. Drives the full
-// `ReadSecretClient` surface (direct Effect, `.get()`, `.raw`).
+// `ReadSecretClient` surface (`.get()`, `.raw`).
 test(
   "effect-worker: ReadSecret client round-trips the secret value at runtime",
   Effect.gen(function* () {

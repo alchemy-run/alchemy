@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/convex",
-  "version": "2.0.0-beta.87",
+  "version": "2.0.0-beta.88",
   "description": "Convex Cloud and self-hosted Convex for Alchemy.",
   "keywords": [
     "alchemy",
@@ -21,7 +21,9 @@
   },
   "files": [
     "lib",
-    "src"
+    "src",
+    "NOTICE",
+    "THIRD_PARTY_LICENSES.md"
   ],
   "type": "module",
   "sideEffects": false,
@@ -63,7 +65,9 @@
   "dependencies": {
     "@distilled.cloud/convex": "workspace:*",
     "@distilled.cloud/core": "workspace:*",
-    "@noble/ciphers": "^2.3.0"
+    "@noble/ciphers": "^2.3.0",
+    "esbuild": "0.27.0",
+    "rolldown": "catalog:"
   },
   "devDependencies": {
     "@alchemy.run/aws": "workspace:*",
@@ -71,7 +75,7 @@
     "@distilled.cloud/aws": "workspace:*",
     "@types/bun": "catalog:",
     "alchemy": "workspace:*",
-    "convex": "1.49.0",
+    "convex": "1.51.2",
     "effect": "catalog:",
     "typescript": "catalog:"
   },
@@ -80,7 +84,7 @@
     "@alchemy.run/docker": "workspace:*",
     "@distilled.cloud/aws": "workspace:*",
     "alchemy": "workspace:*",
-    "convex": "^1.49.0",
+    "convex": "^1.51.2",
     "effect": "catalog:"
   },
   "peerDependenciesMeta": {

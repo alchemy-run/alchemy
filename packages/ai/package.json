@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/ai",
-  "version": "2.0.0-beta.87",
+  "version": "2.0.0-beta.88",
   "description": "What Alchemy's AI harnesses share: models, tools, skills, MCP servers and sandboxes, declared once and run on any harness.",
   "keywords": [
     "agents",
@@ -31,7 +31,9 @@
     ".": "./src/index.ts",
     "./Anthropic": "./src/Anthropic/index.ts",
     "./Archil": "./src/Archil/index.ts",
+    "./AWS": "./src/AWS/index.ts",
     "./Boat": "./src/Boat/index.ts",
+    "./ClaudeCode": "./src/ClaudeCode/index.ts",
     "./Cloudflare": "./src/Cloudflare/index.ts",
     "./Daytona": "./src/Daytona/index.ts",
     "./E2B": "./src/E2B/index.ts",
@@ -62,11 +64,23 @@
         "worker": "./src/Archil/index.ts",
         "default": "./lib/Archil/index.js"
       },
+      "./AWS": {
+        "types": "./lib/AWS/index.d.ts",
+        "bun": "./src/AWS/index.ts",
+        "worker": "./src/AWS/index.ts",
+        "default": "./lib/AWS/index.js"
+      },
       "./Boat": {
         "types": "./lib/Boat/index.d.ts",
         "bun": "./src/Boat/index.ts",
         "worker": "./src/Boat/index.ts",
         "default": "./lib/Boat/index.js"
+      },
+      "./ClaudeCode": {
+        "types": "./lib/ClaudeCode/index.d.ts",
+        "bun": "./src/ClaudeCode/index.ts",
+        "worker": "./src/ClaudeCode/index.ts",
+        "default": "./lib/ClaudeCode/index.js"
       },
       "./Cloudflare": {
         "types": "./lib/Cloudflare/index.d.ts",
@@ -131,6 +145,7 @@
   },
   "devDependencies": {
     "@alchemy.run/archil": "workspace:*",
+    "@alchemy.run/aws": "workspace:*",
     "@alchemy.run/boat": "workspace:*",
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/daytona": "workspace:*",
@@ -147,6 +162,7 @@
   },
   "peerDependencies": {
     "@alchemy.run/archil": "workspace:*",
+    "@alchemy.run/aws": "workspace:*",
     "@alchemy.run/boat": "workspace:*",
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/daytona": "workspace:*",
@@ -161,6 +177,9 @@
   },
   "peerDependenciesMeta": {
     "@alchemy.run/archil": {
+      "optional": true
+    },
+    "@alchemy.run/aws": {
       "optional": true
     },
     "@alchemy.run/boat": {

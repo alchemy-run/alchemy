@@ -107,9 +107,10 @@ test(
     const alexMain = yield* register(alex, "c-2", "alex");
 
     // a command's reply, computed from the committed state in the account's Durable Object
-    expect((yield* sam.DepositMoney({ accountId: samMain, amount: 100 })).reply).toEqual({
-      balance: 100,
-    });
+    const deposit = yield* sam.DepositMoney({ accountId: samMain, amount: 100 });
+    expect(deposit.reply).toEqual({ balance: 100 });
+    // its receipt is signed under the key made at deploy, so a refused read may wait for it
+    expect(deposit.sig).toMatch(/^[A-Za-z0-9_-]{43}$/);
 
     // a sealed field: stored under a key kept in D1, opened by a query for its owner alone
     const samId = CustomerId.make("c-1");

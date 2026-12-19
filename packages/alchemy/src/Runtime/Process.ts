@@ -1,4 +1,3 @@
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { FileSystem } from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -9,31 +8,15 @@ import type { Terminal } from "effect/Terminal";
 import type { HttpEffect } from "../Http.ts";
 import * as Http from "../Http.ts";
 import * as Output from "../Output.ts";
-import { packEnvValue, unpackEnvValue, type BaseRuntimeContext } from "../RuntimeContext.ts";
+import { packEnvValueKeepRedacted, RuntimeContext, readEnvValue } from "../RuntimeContext.ts";
 import { serveSandboxAgent, type SandboxAgentConfig } from "../SandboxAgent.ts";
 import { SANDBOX_IDLE_TIMEOUT_ENV, SANDBOX_TOKEN_ENV } from "../SandboxAgentClient.ts";
+import { optionalEnv } from "../Util/Env.ts";
 import { ManagedHttpShutdown } from "./ManagedHttpShutdown.ts";
 
 export type ProcessServices = ChildProcessSpawner | FileSystem | Path | Stdio | Terminal;
 
-export interface ProcessContext extends BaseRuntimeContext {
-  run: <Req = never, RunReq = never>(
-    effect: Effect.Effect<void, never, RunReq>,
-  ) => Effect.Effect<void, never, Req | RunReq>;
-}
-
-/**
- * Long-running host loop registration (`run`). Provided by `Platform` when the
- * execution context implements {@link ProcessContext} (i.e. carries `run`).
- *
- * `Platform` wires this automatically for every host runtime context that
- * implements `run` (EC2 instances, ECS tasks, processes), so an inline program
- * can `yield* ServerHost` and call `host.run(...)` during plan/deploy without
- * the caller providing the layer itself.
- */
-export class ServerHost extends Context.Service<ServerHost, Pick<ProcessContext, "run">>()(
-  "Alchemy::ServerHost",
-) {}
+import type { ProcessContext } from "./ServerHost.ts";
 
 /**
  * Deploy-time / plan-time host context for platforms that bundle a long-lived
@@ -69,26 +52,24 @@ export const createHostRuntimeContext =
     const runners: Effect.Effect<void, never, any>[] = [];
     const env: Record<string, any> = {};
 
-    return {
+    const context: HostRuntimeContext = {
       Type: type,
       id,
       env,
       set: (bindingId: string, output: Output.Output) =>
         Effect.sync(() => {
           const key = bindingId.replaceAll(/[^a-zA-Z0-9]/g, "_");
-          // `packEnvValue` marker-packs Redacted values so they survive the
-          // Output → env round-trip.
-          env[key] = output.pipe(Output.map(packEnvValue));
+          // A secret stays `Redacted` on the outside, so the state store
+          // encrypts it and the host's provider can route it to a secret
+          // store. The packed string inside carries the marker the runtime
+          // `get` rebuilds the `Redacted` from.
+          env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
           return key;
         }),
-      get: <T>(key: string) =>
-        // Read straight from `process.env` — see `unpackEnvValue` for why
-        // this must never resolve through `Config.String`.
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- must read process.env directly, never through Config (see unpackEnvValue)
-        Effect.sync(() => unpackEnvValue<T>(process.env[key]) as T),
+      get: <T>(key: string) => readEnvValue<T>(key) as Effect.Effect<T>,
       run: (effect: Effect.Effect<void, never, any>) =>
         Effect.sync(() => {
-          runners.push(effect);
+          runners.push(Effect.provideService(effect, RuntimeContext, context));
         }),
       serve: ((handler) =>
         Effect.sync(() => {
@@ -121,7 +102,8 @@ export const createHostRuntimeContext =
           }),
         ),
       })),
-    } satisfies HostRuntimeContext;
+    };
+    return context;
   };
 
 /**
@@ -140,7 +122,6 @@ export const createContainerRuntimeContext =
   (type: string) =>
   (id: string): HostRuntimeContext => {
     const base = createHostRuntimeContext(type)(id);
-    const sandbox = sandboxAgentConfig();
     // Capture the host serve BEFORE Object.assign overwrites `base.serve`
     // with the wrapper below — calling `base.serve` inside the wrapper would
     // resolve to the wrapper itself (property lookup happens at call time)
@@ -148,6 +129,7 @@ export const createContainerRuntimeContext =
     const serveBase = base.serve;
     const serve: HostRuntimeContext["serve"] = (handler, options) =>
       Effect.gen(function* () {
+        const sandbox = yield* sandboxAgentConfig;
         const shape = options?.shape;
         const run = shape?.run;
         if (Effect.isEffect(run)) {
@@ -174,22 +156,23 @@ export const createContainerRuntimeContext =
         }
       }) as Effect.Effect<void, never, never>;
     // A sandbox serves the agent even when its program returns nothing.
-    return Object.assign(base, { serve }, sandbox !== undefined ? { alwaysServe: true } : {});
+    return Object.assign(base, {
+      serve,
+      alwaysServe: Effect.map(sandboxAgentConfig, (sandbox) => sandbox !== undefined),
+    });
   };
 
 /**
  * The sandbox settings a binding passed this container when it started it.
  * Only a running container has them: a plan or deploy never serves the agent.
  */
-const sandboxAgentConfig = (): SandboxAgentConfig | undefined => {
+const sandboxAgentConfig: Effect.Effect<SandboxAgentConfig | undefined> = Effect.gen(function* () {
   if (!globalThis.__ALCHEMY_RUNTIME__) return undefined;
-  // The token arrives as a plain per-task environment override, so it is read
-  // from the process, not through Config.
-  const token = process.env[SANDBOX_TOKEN_ENV];
-  if (token === undefined || token === "") return undefined;
-  const idleTimeoutMs = Number(process.env[SANDBOX_IDLE_TIMEOUT_ENV]);
+  const token = yield* optionalEnv(SANDBOX_TOKEN_ENV);
+  if (token === undefined) return undefined;
+  const idleTimeoutMs = Number(yield* optionalEnv(SANDBOX_IDLE_TIMEOUT_ENV));
   return {
     token,
     idleTimeoutMs: Number.isFinite(idleTimeoutMs) && idleTimeoutMs > 0 ? idleTimeoutMs : undefined,
   };
-};
+});

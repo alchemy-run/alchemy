@@ -1,3 +1,4 @@
+export * from "./AccountAttributes.ts";
 export * from "./Cluster.ts";
 export * from "./ClusterParameterGroup.ts";
 export * from "./ClusterSubnetGroup.ts";
@@ -16,6 +17,8 @@ export * from "./DescribeClustersHttp.ts";
 export * from "./DescribeEvents.ts";
 export * from "./DescribeEventsHttp.ts";
 export * from "./EventSubscription.ts";
+export * from "./ModifyAccountAttributes.ts";
+export * from "./ModifyAccountAttributesHttp.ts";
 export * from "./PauseCluster.ts";
 export * from "./PauseClusterHttp.ts";
 export * from "./RebootCluster.ts";

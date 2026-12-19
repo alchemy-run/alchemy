@@ -18,9 +18,58 @@ const HarnessLive = Layer.mergeAll(OpenCode.HarnessLive, OpenCode.CodingTools).p
 
 More: [Run processes on Pi](https://alchemy.run/ai/harnesses#run-processes-on-pi), [Run them on OpenCode instead](https://alchemy.run/ai/harnesses#run-them-on-opencode-instead).
 
+## Run on Claude Managed Agents (AWS)
+
+Claude's own loop, run by Amazon Bedrock and signed for with the host's IAM role: no key. Claude's coding tools run in a container of the tool runner; your tools, MCP servers and code mode run in the host. Models must come from `AIAWS.Model`, and the host must run as a role (a Lambda Function, an ECS Task).
+
+```typescript
+const Tools = AWS.Bedrock.ToolRunner("MyTools", { packages: ["git"] });
+
+const HarnessLive = Layer.mergeAll(AIAWS.ManagedAgentsCodingTools, AI.DefaultModel(Smart)).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      AIAWS.ManagedAgentsHarness({ tools: Tools }),
+      AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
+    ),
+  ),
+);
+```
+
+Add `AIAWS.TableStorage(table)` wherever the host can restart.
+
+More: [Run the process on it](https://alchemy.run/aws/bedrock/managed-agents#run-the-process-on-it), [Keep sessions across restarts](https://alchemy.run/aws/bedrock/managed-agents#keep-sessions-across-restarts).
+
+## Run on an AgentCore Harness or Claude Code (AWS)
+
+`AIAWS.AgentCoreHarness({ agent: harness })` runs every process on one declared `AWS.BedrockAgentCore.Harness`, AWS's own loop in a microVM for each session. Provide `AIAWS.AgentCoreCodingTools` for `AI.Bash`, `AI.Read`, `AI.Edit` and `AI.Write`.
+
+`ClaudeCode.Harness()` runs the Claude Code CLI in each session's sandbox, from any `AI.Sandboxes` Layer whose image has it installed. On AWS the sandbox's role calls Claude on Bedrock, so no key is in the sandbox:
+
+```typescript
+const Base = AWS.Bedrock.ToolRunner("MyBase", {
+  packages: ["nodejs", "npm", "git"],
+  setup: ["npm install -g @anthropic-ai/claude-code"],
+  policyStatements: [/* bedrock:InvokeModel on the models */],
+});
+
+const HarnessLive = Layer.mergeAll(ClaudeCode.Harness(), ClaudeCode.CodingTools, AI.DefaultModel(Smart)).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      // every Sandboxes Layer takes an AI.Workspaces; this one mounts session storage on Base
+      AIAWS.Sandboxes(Base).pipe(Layer.provide(AIAWS.AgentCoreWorkspaces())),
+      AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
+    ),
+  ),
+);
+```
+
+On both, your tools, MCP servers and code mode run in the host: no credential of yours enters the microVM or the sandbox.
+
+More: [AgentCore Harness](https://alchemy.run/aws/bedrock/agentcore-harness#run-the-process-on-it), [Run Claude Code in each session](https://alchemy.run/aws/bedrock/agentcore-runtime#run-claude-code-in-each-session), [Your tools run in the microVM](https://alchemy.run/aws/bedrock/agentcore-runtime#your-tools-run-in-the-microvm).
+
 ## Host the model, then the process
 
-Host the model as any model is. Then give `AICloudflare.ProcessSessions` the prose of each process, provided with what a session runs on and the models it mentions. It gives back the same process, with one Durable Object for each session, named after its key. Do not write the object.
+Host the model as any model is. Then give `AICloudflare.DurableObjectSessions` the prose of each process, provided with what a session runs on and the models it mentions. It gives back the same process, with one Durable Object for each session, named after its key. Do not write the object.
 
 ```typescript
 // src/Worker.ts
@@ -34,7 +83,7 @@ const BoardLive = Board.layer(IssueWorkLive).pipe(
   Layer.provide(DomainCloudflare.layerDurableObjects()),
 );
 
-const TriageSessions = AICloudflare.ProcessSessions(
+const TriageSessions = AICloudflare.DurableObjectSessions(
   TriageLive.pipe(Layer.provide(Layer.mergeAll(Harness, BoardLive))),
 );
 
@@ -47,11 +96,11 @@ More: [Cloudflare](https://alchemy.run/ai/cloudflare#host-the-process), [One obj
 
 ## Host it on Rivet
 
-The process's Layer does not change. `AIRivet.ProcessSessions` (`@alchemy.run/ai/Rivet`) takes the class that holds the sessions, this file and the pool. Export it as default: the pool's nodes load it, and a caller imports it and provides it.
+The process's Layer does not change. `AIRivet.DurableObjectSessions` (`@alchemy.run/ai/Rivet`) takes the class that holds the sessions, this file and the pool. Export it as default: the pool's nodes load it, and a caller imports it and provides it.
 
 ```typescript
 // src/Sessions.ts
-export default AIRivet.ProcessSessions(
+export default AIRivet.DurableObjectSessions(
   "Sessions",
   { main: import.meta.url, pool: Default },
   TriageLive.pipe(Layer.provide(Harness)),
@@ -64,7 +113,7 @@ With a model, both share one host, written once below them:
 // src/Live.ts
 const BoardLive = Board.layer(IssueWorkLive).pipe(Layer.provide(DomainRivet.layerDurableObjects()));
 
-const TriageSessions = AI.layerObjects(
+const TriageSessions = AI.ObjectSessions(
   TriageLive.pipe(Layer.provide(Layer.mergeAll(Harness, BoardLive))),
 );
 
@@ -80,18 +129,18 @@ More: [Rivet](https://alchemy.run/ai/rivet).
 
 ## Host it on Effect Cluster
 
-The same two files with `AICluster.ProcessSessions` (`@alchemy.run/ai/EffectCluster`), and with a model, `DomainCluster.layerEntities()` on `Cluster.layerObjectHost`.
+The same two files with `AICluster.EntitySessions` (`@alchemy.run/ai/EffectCluster`), and with a model, `DomainCluster.layerEntities()` on `Cluster.layerObjectHost`.
 
 ```typescript
 // src/Sessions.ts
-export default AICluster.ProcessSessions(
+export default AICluster.EntitySessions(
   "Sessions",
   { main: import.meta.url, pool: Default },
   TriageLive.pipe(Layer.provide(Harness)),
 );
 ```
 
-Each session is an entity id on whichever runner holds its shard. Pi and OpenCode have no storage Layer for an entity: provide a harness of your own.
+Each session is an entity id on whichever runner holds its shard. On Pi, provide `PiCluster.EntityStorage` (`@alchemy.run/pi/EffectCluster`) to the harness: conversations live in Pi's tables in the cluster's Postgres (the Durable Object's SQLite on a `DurableObjectPool`) and follow its shard. OpenCode has no storage Layer for an entity: provide a harness of your own.
 
 More: [Effect Cluster](https://alchemy.run/ai/effect-cluster).
 
@@ -110,7 +159,7 @@ More: [Reach a session](https://alchemy.run/ai/hosting#reach-a-session).
 
 ## Run it in memory
 
-`Domain.InMemory` hosts the model in one process and `AI.layerInMemory` hosts the process beside it. `AI.scripted` plays a process in place of a model: it stores each message, runs your function as the turn, and stores its answer.
+`Domain.InMemory` hosts the model in one process and `AI.MemorySessions` hosts the process beside it. `AI.scripted` plays a process in place of a model: it stores each message, runs your function as the turn, and stores its answer.
 
 ```typescript
 const TriagePlayed = AI.scripted(
@@ -126,7 +175,7 @@ const TriagePlayed = AI.scripted(
 
 const BoardInMemory = Board.layer(IssueWorkLive).pipe(Layer.provide(Domain.InMemory));
 
-const TriageInMemory = AI.layerInMemory(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
+const TriageInMemory = AI.MemorySessions(TriagePlayed.pipe(Layer.provide(BoardInMemory)));
 
 const Live = BoardInMemory.pipe(Layer.provideMerge(TriageInMemory));
 ```
@@ -143,15 +192,17 @@ More: [Without a host](https://alchemy.run/ai/hosting#without-a-host).
 
 ```typescript
 // src/Sandbox.ts
+import * as AI from "@alchemy.run/ai";
 import * as AIBoat from "@alchemy.run/ai/Boat";
 import * as Boat from "@alchemy.run/boat";
+import * as Layer from "effect/Layer";
 
 export const SandboxLive = AIBoat.Sandboxes(
   Boat.Snapshot("Checkout", { run: ["git clone https://github.com/acme/widgets ~/repo"] }),
-);
+).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
-E2B, Daytona, Modal and Archil have the same Layer under `@alchemy.run/ai/<Platform>`. Only tools that use `AI.Sandbox`, and the coding tools, need one.
+E2B, Daytona, Modal, Archil and AWS (AgentCore Runtime sessions) have the same Layer under `@alchemy.run/ai/<Platform>`. On Cloudflare Containers it is `AICloudflare.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces))`, given a `Cloudflare.Container` a Durable Object schedules, and it needs no key. Only tools that use `AI.Sandbox`, and the coding tools, need one.
 
 More: [Say where sandboxes run](https://alchemy.run/ai/sandboxes#say-where-sandboxes-run).
 

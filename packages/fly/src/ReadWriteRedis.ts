@@ -1,11 +1,11 @@
+import type { ReadWriteClient } from "@alchemy.run/redis";
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
-import type { ReadRedisClient } from "./ReadRedis.ts";
 import type { Redis } from "./Redis.ts";
-import type { WriteRedisClient } from "./WriteRedis.ts";
 
 /**
- * Bind a {@link Redis} database with read + write access.
+ * Bind a {@link Redis} database with read + write access, including raw
+ * commands (`send`) and batched commands (`pipeline`).
  *
  * `ReadWriteRedis` is the Context tag, the type, and the callable —
  * `yield* Fly.ReadWriteRedis(Cache)`. Provide {@link ReadWriteRedisHttp}.
@@ -19,6 +19,17 @@ import type { WriteRedisClient } from "./WriteRedis.ts";
  * const value = yield* cache.get("marker");
  * ```
  *
+ * ### Raw commands and pipelines
+ * **Example:** Run `send` and `pipeline`
+ * ```typescript
+ * const cache = yield* Fly.ReadWriteRedis(Cache);
+ * const echoed = yield* cache.send("ECHO", ["hello"]);
+ * const replies = yield* cache.pipeline([
+ *   ["SET", "marker", "hello"],
+ *   ["GET", "marker"],
+ * ]);
+ * ```
+ *
  * @binding
  * @product Redis
  */
@@ -30,4 +41,4 @@ export interface ReadWriteRedis extends Binding.Service<
 
 export const ReadWriteRedis = Binding.Service<ReadWriteRedis>("Fly.ReadWriteRedis");
 
-export interface ReadWriteRedisClient extends ReadRedisClient, WriteRedisClient {}
+export type ReadWriteRedisClient = ReadWriteClient;

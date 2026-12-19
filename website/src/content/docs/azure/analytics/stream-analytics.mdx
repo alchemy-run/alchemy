@@ -1,0 +1,143 @@
+---
+title: Stream Analytics
+description: Query events as they arrive with Azure Stream Analytics — a streaming job, Event Hubs and Blob inputs, a SQL query with time windows, outputs to Storage and Event Hubs — and start it from a Function.
+---
+
+import Timeline from "../../../../components/diagrams/Timeline.astro";
+
+**Azure Stream Analytics** runs a SQL query continuously over events as
+they arrive. A **streaming job** has **inputs** (an Event Hub, an IoT
+Hub, or blobs as they land), **outputs** (Storage, Event Hubs, Service
+Bus, Cosmos DB, SQL), and one **query** that reads `FROM` the inputs and
+writes `INTO` the outputs. Windows like `TumblingWindow(minute, 5)` turn
+an endless stream into one result per period.
+
+<Timeline
+  end={15}
+  lanes={[
+    { id: "in", label: "events", type: "input" },
+    { id: "out", label: "archive", type: "output" },
+  ]}
+  bars={[
+    { lane: "in", start: 0.5, end: 0.8 },
+    { lane: "in", start: 1.6, end: 1.9 },
+    { lane: "in", start: 3.2, end: 3.5 },
+    { lane: "in", start: 6.1, end: 6.4 },
+    { lane: "in", start: 7.4, end: 7.7 },
+    { lane: "in", start: 11.2, end: 11.5 },
+    { lane: "in", start: 13.6, end: 13.9 },
+    { lane: "out", start: 0, end: 5, label: "avg 21.4" },
+    { lane: "out", start: 5, end: 10, label: "avg 22.0" },
+    { lane: "out", start: 10, end: 15, label: "avg 21.7" },
+  ]}
+  ticks={[{ at: 0, label: "12:00" }, { at: 5, label: "12:05" }, { at: 10, label: "12:10" }, { at: 15, label: "12:15" }]}
+  caption="A five-minute tumbling window groups the readings that arrive in each period and writes one average per device when the window closes."
+/>
+
+## Create a job
+
+```typescript
+// src/stream.ts
+import * as Azure from "@alchemy.run/azure";
+
+export const Telemetry = Azure.StreamAnalytics.StreamingJob("Telemetry", {
+  identity: "SystemAssigned",
+});
+```
+
+Alchemy deploys the job but never starts it. A job is billed per
+streaming unit only while it runs, so a deployed, stopped job costs
+nothing.
+
+## Read from Event Hubs
+
+```typescript
+const job = yield* Telemetry;
+yield* Azure.StreamAnalytics.Input("Events", {
+  streamingJob: job.jobName,
+  name: "events",
+  datasource: {
+    type: "Microsoft.ServiceBus/EventHub",
+    properties: {
+      serviceBusNamespace: namespace.namespaceName,
+      eventHubName: hub.eventHubName,
+      consumerGroupName: "$Default",
+      authenticationMode: "Msi",
+    },
+  },
+  serialization: { type: "Json", properties: { encoding: "UTF8" } },
+});
+```
+
+With `authenticationMode: "Msi"`, the job reads as its managed identity,
+which needs **Azure Event Hubs Data Receiver** on the hub. Assign it with
+`Azure.Authorization.RoleAssignment`.
+
+## Write to Blob Storage
+
+```typescript
+yield* Azure.StreamAnalytics.Output("Archive", {
+  streamingJob: job.jobName,
+  name: "archive",
+  datasource: {
+    type: "Microsoft.Storage/Blob",
+    properties: {
+      storageAccounts: [{ accountName: account.storageAccountName }],
+      container: "archive",
+      pathPattern: "{date}",
+      dateFormat: "yyyy/MM/dd",
+      authenticationMode: "Msi",
+    },
+  },
+  serialization: { type: "Json", properties: { encoding: "UTF8", format: "LineSeparated" } },
+});
+```
+
+The identity needs **Storage Blob Data Contributor** on the account.
+
+## Write the query
+
+A job has one query, named in input and output aliases:
+
+```typescript
+yield* Azure.StreamAnalytics.Transformation("Query", {
+  streamingJob: job.jobName,
+  streamingUnits: 3,
+  query: `
+    SELECT deviceId, AVG(temperature) AS avgTemperature
+    INTO [archive]
+    FROM [events] TIMESTAMP BY eventTime
+    GROUP BY deviceId, TumblingWindow(minute, 5)`,
+});
+```
+
+`TIMESTAMP BY` windows events by the time in the event, not by when they
+arrived. `HoppingWindow` and `SlidingWindow` give overlapping periods.
+
+## Start it
+
+Start the job in the portal, or from a runtime. `StartStreamingJob`
+assigns a custom role with only the start action, on this job:
+
+```typescript
+// init
+const startStreamingJob = yield* Azure.StreamAnalytics.StartStreamingJob(job);
+
+// runtime
+yield* startStreamingJob({ outputStartMode: "JobStartTime" });
+```
+
+Provide `Azure.StreamAnalytics.StartStreamingJobHttp`. The job reaches
+`Running` a minute or two later.
+
+:::caution[A running job rejects changes]
+Stop the job before you deploy changes to its inputs, outputs or query,
+with `StopStreamingJob` or in the portal.
+:::
+
+## Where next
+
+- [Event Hubs](/azure/messaging/event-hubs) and
+  [IoT Hub](/azure/messaging/iot-hub) — the streams a job reads.
+- [StreamAnalytics reference](/providers/azure/streamanalytics) — every
+  prop.

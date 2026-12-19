@@ -76,8 +76,8 @@ test.provider.skipIf(!process.env.AWS_TEST_IOT_MI)(
             authenticationMaterial: Redacted.make(ZIGBEE_QR_PAYLOAD),
             authenticationMaterialType: "ZIGBEE_QR_BAR_CODE",
             credentialLockerId: locker.credentialLockerId,
-            brand,
-            serialNumber: "SN-ALCHEMY-0001",
+            brand: Redacted.make(brand),
+            serialNumber: Redacted.make("SN-ALCHEMY-0001"),
             tags: { fixture: "iot-mi-managed-thing" },
           });
           return { thing };

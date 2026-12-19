@@ -40,7 +40,7 @@ export default class SecretKeyWorker extends Cloudflare.Worker<SecretKeyWorker>(
       format: "jwk",
       algorithm: { name: "HMAC", hash: "SHA-256" },
       usages: ["sign", "verify"],
-      keyJwk: HMAC_JWK,
+      keyJwk: Redacted.make(HMAC_JWK),
     });
     return {
       fetch: Effect.gen(function* () {

@@ -1,5 +1,14 @@
-import { Credentials, CredentialsFromEnv } from "@distilled.cloud/fly-io";
-import { lazyCredentials, orDieCredentialsUnavailable } from "alchemy/Auth/Resolve";
+import {
+  Credentials,
+  CredentialsFromEnv,
+  SpritesCredentials,
+  SpritesCredentialsFromEnv,
+} from "@distilled.cloud/fly-io";
+import {
+  CredentialsUnavailable,
+  lazyCredentials,
+  orDieCredentialsUnavailable,
+} from "alchemy/Auth/Resolve";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,6 +23,10 @@ export {
   DEFAULT_API_BASE_URL,
   normalizeApiBaseUrl,
   type Config as CredentialsConfig,
+  SpritesCredentials,
+  SpritesCredentialsFromEnv,
+  spritesCredentials,
+  type SpritesConfig,
 } from "@distilled.cloud/fly-io";
 
 /**
@@ -23,9 +36,8 @@ export {
  */
 export const bindFlyApiToken = (): Effect.Effect<void, never, Credentials> =>
   Effect.gen(function* () {
-    // Bound as Redacted so a Service that owns its App stores the token
-    // as an App secret, not plain Machine env. The runtime reads it back
-    // with `CredentialsFromEnv`.
+    // Bound as Redacted so a Service stores the token as a scoped App secret,
+    // not plain Machine env. The runtime reads it back with `CredentialsFromEnv`.
     const token = globalThis.__ALCHEMY_RUNTIME__
       ? Redacted.make("")
       : yield* Credentials.pipe(
@@ -47,9 +59,8 @@ export const bindFlyApiToken = (): Effect.Effect<void, never, Credentials> =>
  * `FLY_API_TOKEN` in its env once the token lives in the Alchemy profile.
  * Inside a deployed Machine there is no profile; `bindFlyApiToken`
  * has already `RuntimeContext.set` the org token, which reaches the
- * Machine as `FLY_API_TOKEN` (an App secret, or Machine env in a shared
- * App). So: reuse the ambient `Credentials` when present, otherwise read
- * it with {@link CredentialsFromEnv}.
+ * Machine as `FLY_API_TOKEN` via a scoped App secret. So: reuse the ambient
+ * `Credentials` when present, otherwise read it with {@link CredentialsFromEnv}.
  */
 export const CredentialsFromAmbientOrEnv: Layer.Layer<Credentials> = Layer.effect(
   Credentials,
@@ -79,4 +90,77 @@ export const fromAuthProvider = () =>
       apiKey: creds.apiKey,
       apiBaseUrl: creds.apiBaseUrl,
     })).pipe(Effect.map(Effect.orDie)),
+  );
+
+/**
+ * Capture the deployment's Sprites token as a named runtime Output, the
+ * Sprites counterpart of {@link bindFlyApiToken}. The deployed host reads it
+ * back as `SPRITES_TOKEN` with {@link SpritesCredentialsFromEnv}.
+ */
+export const bindSpritesToken = Effect.fn(function* () {
+  const token = globalThis.__ALCHEMY_RUNTIME__
+    ? Redacted.make("")
+    : yield* SpritesCredentials.pipe(
+        Effect.flatMap((resolve) => resolve),
+        Effect.map((cfg) => cfg.token),
+      );
+  yield* Output.named(Output.literal(token), "SPRITES_TOKEN").asEffect().pipe(Effect.asVoid);
+});
+
+/**
+ * `SpritesCredentials` for the Sprite HTTP binding layers (`ExecHttp`,
+ * `CheckpointHttp`): the ambient profile-backed service inside a stack,
+ * otherwise `SPRITES_TOKEN` from the host's env (see
+ * {@link CredentialsFromAmbientOrEnv}).
+ */
+export const SpritesCredentialsFromAmbientOrEnv: Layer.Layer<SpritesCredentials> = Layer.effect(
+  SpritesCredentials,
+  Effect.gen(function* () {
+    const ambient = yield* Effect.serviceOption(SpritesCredentials);
+    if (Option.isSome(ambient)) return ambient.value;
+    return yield* SpritesCredentials.pipe(Effect.provide(Layer.orDie(SpritesCredentialsFromEnv)));
+  }),
+);
+
+/**
+ * Build a `SpritesCredentials` layer from the current Alchemy profile's
+ * Fly `spritesToken`, or `SPRITES_TOKEN` in CI. The Sprites API rejects a
+ * Fly token, so a profile saved without a Sprites token mints one from its
+ * Fly token on the first Sprites call and saves it. In CI, a missing
+ * `SPRITES_TOKEN` fails that call with `CredentialsUnavailable`; nothing
+ * else needs one.
+ */
+export const spritesFromAuthProvider = () =>
+  Layer.effect(
+    SpritesCredentials,
+    lazyCredentials<FlyResolvedCredentials>()(FLY_AUTH_PROVIDER_NAME, (creds) => creds).pipe(
+      Effect.map((resolve) =>
+        resolve.pipe(
+          Effect.flatMap(({ spritesToken, mintSpritesToken }) =>
+            spritesToken !== undefined && Redacted.value(spritesToken).trim().length > 0
+              ? Effect.succeed({ token: spritesToken })
+              : mintSpritesToken !== undefined
+                ? mintSpritesToken.pipe(
+                    Effect.map((token) => ({ token })),
+                    Effect.mapError((cause) =>
+                      CredentialsUnavailable.make({
+                        provider: FLY_AUTH_PROVIDER_NAME,
+                        message: `Could not create a Sprites token: ${cause.message}`,
+                        cause,
+                      }),
+                    ),
+                  )
+                : Effect.fail(
+                    CredentialsUnavailable.make({
+                      provider: FLY_AUTH_PROVIDER_NAME,
+                      message:
+                        "Sprites need a Sprites token: the Sprites API rejects a Fly token. " +
+                        "Set `SPRITES_TOKEN` to one from `fly tokens create sprites`.",
+                    }),
+                  ),
+          ),
+          Effect.orDie,
+        ),
+      ),
+    ),
   );

@@ -8,7 +8,7 @@ import type { DockerfileBuild } from "@alchemy.run/docker/ImageSource";
 import * as templates from "@distilled.cloud/e2b/templates";
 import { Unowned } from "alchemy/AdoptPolicy";
 import type * as Bundle from "alchemy/Bundle/Bundle";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import {
   checkMountSupport,
   collectMountCapabilities,
@@ -19,11 +19,8 @@ import {
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { Resource, ResourceBinding } from "alchemy/Resource";
-import {
-  createContainerRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { envStrings } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -354,6 +351,7 @@ export const Template: Platform<Template, ServerHost, Main<ServerHost>, HostRunt
   lookup(props: { name: string }): Template;
 } = Platform("E2B.Template", {
   createRuntimeContext: createContainerRuntimeContext("E2B.Template"),
+  sandbox: {},
 });
 
 /** A template by id, or by name (alias). */
@@ -509,7 +507,8 @@ export const TemplateProvider = () =>
     Effect.gen(function* () {
       return {
         stables: ["templateId", "name"],
-        diff: Effect.fn(function* ({ id, olds, news, output }) {
+        diff: Effect.fn(function* ({ id, olds, news: desired, output }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news)) return undefined;
           const name = output?.name ?? (yield* e2bName(id, olds?.name));
           if (news.name !== undefined && news.name !== name) return { action: "replace" } as const;

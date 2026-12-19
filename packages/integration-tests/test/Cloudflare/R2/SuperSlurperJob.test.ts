@@ -124,8 +124,10 @@ test.provider(
       expect(missing._tag).toBe("SuperSlurperJobOperationFailed");
       expect(missing.message).toBe("Internal Server Error");
       const invalidSecret = {
-        accessKeyId: "00000000000000000000000000000000",
-        secretAccessKey: "0000000000000000000000000000000000000000000000000000000000000000",
+        accessKeyId: Redacted.make("00000000000000000000000000000000"),
+        secretAccessKey: Redacted.make(
+          "0000000000000000000000000000000000000000000000000000000000000000",
+        ),
       };
       const rejected = yield* r2
         .createSuperSlurperJob({
@@ -169,13 +171,13 @@ test.provider(
       yield* stack.destroy();
       const { accountId } = yield* yield* CloudflareEnvironment;
       const buckets = yield* stack.deploy(program({ job: false }));
-      yield* r2.uploadBucketObject({
+      yield* r2.putObject({
         accountId,
         bucketName: buckets.source.bucketName,
         objectName: "migration.txt",
         body: "super-slurper-source",
       });
-      yield* r2.uploadBucketObject({
+      yield* r2.putObject({
         accountId,
         bucketName: buckets.target.bucketName,
         objectName: "sentinel.txt",
@@ -263,12 +265,12 @@ test.provider(
         }),
       );
       expect(terminal(cancelled.status)).toBe(true);
-      const objects = yield* r2.listBucketObjects({
+      const objects = yield* r2.listObjects({
         accountId,
         bucketName: buckets.target.bucketName,
       });
       expect(objects.result.some((object) => object.key === "sentinel.txt")).toBe(true);
-      const sourceObjects = yield* r2.listBucketObjects({
+      const sourceObjects = yield* r2.listObjects({
         accountId,
         bucketName: buckets.source.bucketName,
       });
@@ -354,7 +356,7 @@ test.provider(
       yield* stack.destroy();
       const { accountId } = yield* yield* CloudflareEnvironment;
       const buckets = yield* stack.deploy(program({ job: false }));
-      yield* r2.uploadBucketObject({
+      yield* r2.putObject({
         accountId,
         bucketName: buckets.source.bucketName,
         objectName: "event.txt",
@@ -422,12 +424,14 @@ test.provider(
           yield* r2.resumeSuperSlurperJob(job).pipe(Retry.none, Effect.ignore);
         }
       }).pipe(
+        // An account-wide subscription takes up to a minute or more to start
+        // delivering under load.
         Effect.repeat({
           schedule: Schedule.spaced("5 seconds"),
-          times: 10,
+          times: 16,
           until: delivered,
         }),
-        Effect.timeout("60 seconds"),
+        Effect.timeout("90 seconds"),
       );
       expect(delivered()).toBe(true);
       yield* stack.deploy(program({ job: true, paused: true }));
@@ -450,7 +454,7 @@ test.provider(
       "provider:cloudflare:r2",
       "live",
     ],
-    timeout: 120_000,
+    timeout: 240_000,
     exclusive: "cloudflare:event-subscriptions",
   },
 );
@@ -463,7 +467,7 @@ test.provider.skipIf(process.env.CLOUDFLARE_TEST_SUPER_SLURPER_COMPLETION !== "1
       yield* stack.destroy();
       const { accountId } = yield* yield* CloudflareEnvironment;
       const buckets = yield* stack.deploy(program({ job: false }));
-      yield* r2.uploadBucketObject({
+      yield* r2.putObject({
         accountId,
         bucketName: buckets.source.bucketName,
         objectName: "migration.txt",
@@ -479,7 +483,7 @@ test.provider.skipIf(process.env.CLOUDFLARE_TEST_SUPER_SLURPER_COMPLETION !== "1
         }),
       );
       expect(completed.status).toBe("completed");
-      const migrated = yield* r2.listBucketObjects({
+      const migrated = yield* r2.listObjects({
         accountId,
         bucketName: buckets.target.bucketName,
       });

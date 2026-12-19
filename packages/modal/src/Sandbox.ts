@@ -3,16 +3,13 @@ import type { ContainerRuntime } from "@alchemy.run/docker/ContainerRuntime";
 import * as image from "@distilled.cloud/modal/image";
 import * as secret from "@distilled.cloud/modal/secret";
 import type * as Bundle from "alchemy/Bundle/Bundle";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved, stripExportEffects } from "alchemy/Diff";
 import { mountInstallLines } from "alchemy/Mount";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
-import {
-  createHostRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { envString } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { sha256Object } from "alchemy/Util/sha256";
@@ -255,6 +252,7 @@ export type SandboxRuntimeContext = HostRuntimeContext;
 export const Sandbox: Platform<Sandbox, SandboxServices, SandboxShape, SandboxRuntimeContext> =
   Platform("Modal.Sandbox", {
     createRuntimeContext: createHostRuntimeContext("Modal.Sandbox"),
+    sandbox: {},
     // `{ app: Coder }` at module scope is an Effect: yield it so the App is
     // registered and `news.app` is resolved attributes at reconcile.
     transformProps: (_id, props) =>
@@ -329,7 +327,8 @@ export const SandboxProvider = () =>
 
       return {
         stables: ["appId", "secretName"],
-        diff: Effect.fn(function* ({ news, output, newBindings }) {
+        diff: Effect.fn(function* ({ news: desired, output, newBindings }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news) || !isResolved(newBindings) || output === undefined) {
             return undefined;
           }

@@ -1,5 +1,6 @@
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -347,3 +348,10 @@ export const sendPayload = (
     ...(consistency === undefined ? {} : { consistency }),
   });
 };
+
+/** A handler waits for something that never comes: a promise, a timer of its own, a fiber that never ends. */
+export class NeverSettles extends Data.TaggedError("NeverSettles")<{}> {
+  override get message() {
+    return "the handler waits for something outside it, which a prediction does not run";
+  }
+}
