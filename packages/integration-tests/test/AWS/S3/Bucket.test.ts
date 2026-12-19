@@ -281,7 +281,7 @@ test.provider(
                 ? undefined
                 : {
                     sseAlgorithm: "aws:kms",
-                    kmsMasterKeyId: Redacted.make(key === "first" ? first.keyArn : second.keyArn),
+                    kmsMasterKeyId: key === "first" ? first.keyArn : second.keyArn,
                     bucketKeyEnabled,
                   },
           });
