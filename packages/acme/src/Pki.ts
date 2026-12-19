@@ -1,10 +1,12 @@
 import { Jose } from "@distilled.cloud/acme";
+import { base64ToBytes } from "alchemy/Util/base64";
 /**
  * Keys, PKCS#10 certificate requests and X.509 parsing for the ACME flow.
  * WebCrypto plus the tiny DER codec in `Der.ts` — no native code, so the
  * same code runs at deploy time and inside a Worker or Fly Service.
  */
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Redacted from "effect/Redacted";
 import * as Der from "./Der.ts";
 import { PkiError } from "./Errors.ts";
@@ -39,7 +41,7 @@ const signParams = (alg: KeyAlgorithm) =>
   alg === "RS256" ? { name: "RSASSA-PKCS1-v1_5" } : { name: "ECDSA", hash: "SHA-256" };
 
 const toPem = (label: string, der: Uint8Array): string => {
-  const b64 = btoa(String.fromCharCode(...der));
+  const b64 = Base64.encode(der);
   const lines = b64.match(/.{1,64}/g) ?? [];
   return `-----BEGIN ${label}-----\n${lines.join("\n")}\n-----END ${label}-----\n`;
 };
@@ -55,10 +57,7 @@ export const fromPem = (pem: string, index = 0): Uint8Array => {
     .replace(/-----BEGIN [^-]+-----/, "")
     .replace(/-----END [^-]+-----/, "")
     .replace(/\s+/g, "");
-  const binary = atob(body);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-  return out;
+  return base64ToBytes(body);
 };
 
 /** Every PEM block in a chain, leaf first. */

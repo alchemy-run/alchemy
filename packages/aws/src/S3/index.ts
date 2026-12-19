@@ -33,6 +33,7 @@ export * from "./ListMultipartUploads.ts";
 export * from "./ListMultipartUploadsHttp.ts";
 export * from "./ListObjectsV2.ts";
 export * from "./ListObjectsV2Http.ts";
+export * from "./MountBucket.ts";
 export * from "./ListObjectVersions.ts";
 export * from "./ListObjectVersionsHttp.ts";
 export * from "./ListParts.ts";
