@@ -254,7 +254,8 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 360_000 },
 );
 
-test.provider(
+// Each allocation takes AWS minutes to reach READY.
+test.provider.skipIf(!!process.env.FAST)(
   "provisioned concurrency: create, move version, remove, destroy",
   (stack) =>
     Effect.gen(function* () {
@@ -309,7 +310,7 @@ test.provider(
       expect(yield* getAliasOrUndefined(functionName, "live")).toBeUndefined();
       expect(yield* getProvisionedConcurrencyOrUndefined(functionName, "live")).toBeUndefined();
     }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
-  { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 600_000 },
+  { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 1_800_000 },
 );
 
 const getAliasOrUndefined = Effect.fn(function* (functionName: string, name: string) {

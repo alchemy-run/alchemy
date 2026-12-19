@@ -272,9 +272,11 @@ export const AliasProvider = () =>
       ) {
         const config = yield* getProvisionedConcurrency(functionName, qualifier).pipe(
           Effect.repeat({
-            schedule: Schedule.spaced("2 seconds"),
+            // AWS takes minutes to initialize environments; Terraform's
+            // provider waits up to 15 minutes for the same transition.
+            schedule: Schedule.spaced("5 seconds"),
             until: (current) => current?.Status === "READY" || current?.Status === "FAILED",
-            times: 45,
+            times: 180,
           }),
         );
         if (config?.Status === "FAILED") {
@@ -574,24 +576,20 @@ export const AliasProvider = () =>
             eventInvokeConfig: yield* observeEventInvokeConfig(functionName, attrs.aliasName),
           };
         }),
-        delete: Effect.fn(function* ({ olds, output }) {
-          if (
-            olds !== undefined &&
-            isResolved(olds) &&
-            resolvedProps(olds).provisionedConcurrentExecutions !== undefined
-          ) {
-            yield* Lambda.deleteProvisionedConcurrencyConfig({
-              FunctionName: output.functionName,
-              Qualifier: output.aliasName,
-            }).pipe(
-              Effect.retry({
-                while: (error) => error._tag === "ResourceConflictException",
-                schedule: Schedule.max([Schedule.exponential(500), Schedule.recurs(10)]),
-              }),
-              Effect.catchTag("ResourceNotFoundException", () => Effect.void),
-            );
-            yield* waitForProvisionedConcurrencyAbsent(output.functionName, output.aliasName);
-          }
+        delete: Effect.fn(function* ({ output }) {
+          // Capacity on the alias goes with it, so release it first; this also
+          // covers a create that failed before the config was recorded.
+          yield* Lambda.deleteProvisionedConcurrencyConfig({
+            FunctionName: output.functionName,
+            Qualifier: output.aliasName,
+          }).pipe(
+            Effect.retry({
+              while: (error) => error._tag === "ResourceConflictException",
+              schedule: Schedule.max([Schedule.exponential(500), Schedule.recurs(10)]),
+            }),
+            Effect.catchTag("ResourceNotFoundException", () => Effect.void),
+          );
+          yield* waitForProvisionedConcurrencyAbsent(output.functionName, output.aliasName);
           // The alias-scoped async config does not die with the alias — clear
           // it first so a later alias of the same name starts clean.
           yield* syncEventInvokeConfig({
