@@ -76,7 +76,21 @@ export const getOrganization = (slug: string) =>
     Fly.organization({ slug }).pipe(
       Query.map((org) => ({ id: org.id, slug: org.slug, rawSlug: org.rawSlug })),
     ),
-  )().pipe(Effect.map((org) => org ?? undefined));
+  )().pipe(
+    Effect.map((org) => org ?? undefined),
+    Effect.catchTag("FlyNotFound", () => Effect.undefined),
+  );
+
+/** Platform regions and the add-on provider's excluded region codes. */
+export const getProviderRegions = (providerName: string) =>
+  Query.fn(() => ({
+    regions: Fly.platform().regions.pipe(
+      Query.map((region) => ({ code: region.code, deprecated: region.deprecated })),
+    ),
+    excludedRegions: Fly.addOnProvider({ name: providerName }).excludedRegions.pipe(
+      Query.map((region) => region.code),
+    ),
+  }))();
 
 /** Whether the organization agreed to the add-on provider's terms of service. */
 export const agreedToProviderTos = (slug: string, providerName: string) =>
@@ -100,3 +114,22 @@ export const updateAddOn = (input: UpdateAddOnInput) =>
 
 export const deleteAddOn = (input: DeleteAddOnInput) =>
   Query.fn(() => Fly.deleteAddOn({ input }).deletedAddOnName)();
+
+/**
+ * Whether `next` names a different organization than the one an add-on is in.
+ * Fly reports a personal organization both as `personal` and by its raw slug,
+ * so two different strings can name the same organization.
+ */
+export const diffOrganization = Effect.fn(function* (
+  next: string | undefined,
+  current: string | undefined,
+) {
+  if (next === undefined || current === undefined || next === current) {
+    return { changed: false, missing: false };
+  }
+  const org = yield* getOrganization(next);
+  return {
+    changed: org === undefined || (current !== org.rawSlug && current !== org.slug),
+    missing: org === undefined,
+  };
+});
