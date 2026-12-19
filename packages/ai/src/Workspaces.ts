@@ -15,14 +15,6 @@ export interface Workspace {
    * `undefined` is the directory the platform starts its commands in.
    */
   readonly directory: string | undefined;
-  /**
-   * What the sandbox is created with, on a platform that mounts storage
-   * when it creates a sandbox rather than on what the sandbox starts from:
-   * entries of its `create({ mounts })`, such as the reference
-   * `Daytona.MountVolume` or `Modal.MountVolume` returns. A `Sandboxes`
-   * Layer of another platform refuses them.
-   */
-  readonly mounts?: ReadonlyArray<unknown>;
 }
 
 /** Workspaces, mounted where a `Sandboxes` Layer's sandboxes run. */
@@ -42,6 +34,15 @@ export interface WorkspaceMount {
    * refuses the workspaces when it is built.
    */
   readonly native?: { readonly platform: string; readonly options: unknown };
+  /**
+   * Set on a platform that mounts storage when it creates a sandbox rather
+   * than on what the sandbox starts from: the entries of its
+   * `create({ mounts })`, such as the reference `Daytona.MountVolume` or
+   * `Modal.MountVolume` returns. That platform's `Sandboxes` Layer creates
+   * every sandbox with them, and every other one refuses the workspaces
+   * when it is built.
+   */
+  readonly mounts?: { readonly platform: string; readonly entries: ReadonlyArray<unknown> };
 }
 
 /**

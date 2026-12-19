@@ -418,7 +418,7 @@ export const Sandboxes = <Req = never>(
       );
       const object = (key: string) => namespace.getByName(key) as unknown as SandboxObject;
       return {
-        open: (key) => openWorkspace(workspaces, key, handleOf(object(key)), USE),
+        open: (key) => openWorkspace(workspaces, key, handleOf(object(key))),
         suspend: (key) => object(key).suspend(),
         remove: (key) =>
           removeWorkspace(

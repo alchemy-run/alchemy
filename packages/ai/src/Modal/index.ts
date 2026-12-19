@@ -63,7 +63,7 @@ export const Sandboxes = <E, R>(
               name: key,
               idleTimeout: options.idleTimeout ?? "10 minutes",
             }));
-          return yield* openWorkspace(workspaces, key, sandbox, USE);
+          return yield* openWorkspace(workspaces, key, sandbox);
         }),
         suspend: () => Effect.void,
         remove: Effect.fn(function* (key) {

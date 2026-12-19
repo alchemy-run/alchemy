@@ -41,7 +41,7 @@ export const Sandboxes = <E, R>(base: Effect.Effect<Archil.Image, E, R>) =>
       return {
         open: (key) =>
           Effect.flatMap(sandboxes.create({ name: key }), (sandbox) =>
-            openWorkspace(workspaces, key, sandbox, USE),
+            openWorkspace(workspaces, key, sandbox),
           ),
         suspend: Effect.fn(function* (key) {
           const sandbox = yield* sandboxes.get(key);

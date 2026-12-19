@@ -11,7 +11,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 import { messageOf } from "./internal/HostTools.ts";
-import { mountWorkspaces, WorkspaceUnsupported } from "./internal/workspaces.ts";
+import { mountWorkspaces } from "./internal/workspaces.ts";
 import { SandboxError, Sandboxes, type SandboxHandle } from "./Sandbox.ts";
 
 interface RunOptions {
@@ -99,14 +99,6 @@ export const LocalSandboxes = () =>
         const workspace = yield* Effect.mapError(workspaces.open(key), (cause) =>
           failed("open")({ message: messageOf(cause) }),
         );
-        if ((workspace.mounts?.length ?? 0) > 0) {
-          return yield* Effect.die(
-            new WorkspaceUnsupported({
-              message:
-                "AI.LocalSandboxes creates no sandbox to mount on: provide a workspaces Layer that mounts on the program's host.",
-            }),
-          );
-        }
         return workspace.directory ?? `${root}/${key}`;
       });
 

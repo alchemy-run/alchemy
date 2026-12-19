@@ -62,7 +62,7 @@ export const Sandboxes = <E, R>(
           const sandbox = existing
             ? yield* sandboxes.connect(existing.sandboxID, { timeout })
             : yield* sandboxes.create({ metadata: { key }, timeout });
-          return yield* openWorkspace(workspaces, key, sandbox, USE);
+          return yield* openWorkspace(workspaces, key, sandbox);
         }),
         suspend: Effect.fn(function* (key) {
           const [existing] = yield* find(key);

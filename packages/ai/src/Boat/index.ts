@@ -68,11 +68,11 @@ export const Sandboxes = <E, R>(
               autoStop,
               labels: { key },
             });
-            return yield* openWorkspace(workspaces, key, created, USE);
+            return yield* openWorkspace(workspaces, key, created);
           }
           const sandbox = yield* sandboxes.connect(existing.id);
           yield* sandbox.resume({ autoStop });
-          return yield* openWorkspace(workspaces, key, sandbox, USE);
+          return yield* openWorkspace(workspaces, key, sandbox);
         }),
         suspend: Effect.fn(function* (key) {
           const [existing] = yield* find(key);
