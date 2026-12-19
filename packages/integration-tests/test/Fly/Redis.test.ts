@@ -435,7 +435,7 @@ describe.sequential("Redis", () => {
   );
 
   test.provider(
-    "stamps metadata, keeps orgSlug and omitted primaryRegion stable, propagates errors, and validates before deleteFirst",
+    "stamps metadata, keeps orgSlug stable, plans an omitted primaryRegion as the default, propagates errors, and validates before deleteFirst",
     (stack) =>
       Effect.gen(function* () {
         yield* stack.destroy();
@@ -531,20 +531,26 @@ describe.sequential("Redis", () => {
               });
             }),
           );
-          expect(omitRegionPlan.resources.Hardened?.action).not.toEqual("replace");
+          // An omitted primaryRegion means "iad", whatever region is deployed;
+          // the pinned name forces the old database out first.
+          expect(omitRegionPlan.resources.Hardened).toMatchObject({
+            action: "replace",
+            deleteFirst: true,
+          });
 
-          const omitRegionUpdated = yield* stack.deploy(
+          const evictionUpdated = yield* stack.deploy(
             Effect.gen(function* () {
               return yield* Fly.Redis("Hardened", {
                 name: explicitName,
+                primaryRegion: "fra",
                 orgSlug: aliasSlug,
                 eviction: true,
               });
             }),
           );
-          expect(omitRegionUpdated.redisId).toEqual(created.redisId);
-          expect(omitRegionUpdated.primaryRegion).toEqual("fra");
-          expect(omitRegionUpdated.eviction).toEqual(true);
+          expect(evictionUpdated.redisId).toEqual(created.redisId);
+          expect(evictionUpdated.primaryRegion).toEqual("fra");
+          expect(evictionUpdated.eviction).toEqual(true);
 
           const sameRegionReadReplicaPlan = yield* stack
             .plan(
@@ -658,6 +664,7 @@ describe.sequential("Redis", () => {
               Effect.gen(function* () {
                 const kept = yield* Fly.Redis("Hardened", {
                   name: explicitName,
+                  primaryRegion: "fra",
                   orgSlug,
                   eviction: true,
                 });
@@ -678,6 +685,7 @@ describe.sequential("Redis", () => {
               Effect.gen(function* () {
                 const kept = yield* Fly.Redis("Hardened", {
                   name: explicitName,
+                  primaryRegion: "fra",
                   orgSlug,
                   eviction: true,
                 });
