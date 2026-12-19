@@ -3,6 +3,7 @@ import { OwnedBySomeoneElse, unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type { Providers } from "../Providers.ts";
@@ -12,7 +13,7 @@ import {
   getUserIdByUserName,
   resolveIdentityStoreId,
   retryIdentityCenter,
-  unredact,
+
 } from "./common.ts";
 
 export class UserUnexpectedResponse extends Data.TaggedError("UserUnexpectedResponse")<{
@@ -333,7 +334,7 @@ const fromWireName = (name: identitystore.Name | undefined): UserName | undefine
   if (name === undefined) return undefined;
   const parts: UserName = Object.fromEntries(
     nameFields.flatMap(([field, wire]) => {
-      const value = unredact(name[wire]);
+      const value = reveal(name[wire]);
       return value === undefined ? [] : [[field, value]];
     }),
   );
@@ -348,9 +349,9 @@ const toWireEmail = (email: UserEmail): identitystore.Email => ({
 
 const fromWireEmails = (emails: identitystore.Email[] | undefined): UserEmail[] | undefined => {
   const values = (emails ?? []).flatMap((email): UserEmail[] => {
-    const value = unredact(email.Value);
+    const value = reveal(email.Value);
     if (value === undefined) return [];
-    const type = unredact(email.Type);
+    const type = reveal(email.Type);
     return [
       {
         value,
@@ -414,7 +415,7 @@ const readUserById = Effect.fn(function* (identityStoreId: string, userId: strin
       .describeUser({ IdentityStoreId: identityStoreId, UserId: userId })
       .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined)),
   );
-  const userName = unredact(response?.UserName);
+  const userName = reveal(response?.UserName);
   if (!response?.UserId || userName === undefined) {
     return undefined;
   }
@@ -424,7 +425,7 @@ const readUserById = Effect.fn(function* (identityStoreId: string, userId: strin
     // Sensitive-trait fields decode to Redacted at runtime — unwrap before
     // persisting into Attributes / diffing against desired props.
     userName,
-    displayName: unredact(response.DisplayName),
+    displayName: reveal(response.DisplayName),
     name: fromWireName(response.Name),
     emails: fromWireEmails(response.Emails),
   } satisfies User["Attributes"];
