@@ -13,7 +13,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { SandboxHandle } from "../Sandbox.ts";
-import { Workspaces, type Workspace, type WorkspaceMount } from "../Workspaces.ts";
+import { Workspaces, type WorkspaceMount } from "../Workspaces.ts";
 
 const under = (root: string) => {
   const base = root.replace(/\/+$/, "");
@@ -25,19 +25,37 @@ const under = (root: string) => {
  * (`AWS.EFS.Mount`, `AWS.S3Files.Mount`, …), one directory per sandbox key.
  * `mount` runs as the host of the sandboxes, so the binding attaches there.
  * A platform's workspaces Layer is this, over its own binding.
+ *
+ * Name `createdBy` on a platform whose sandboxes take their mounts when
+ * they are created: what the binding returns is then an entry of that
+ * `Sandboxes` Layer's `create({ mounts })`.
  */
 export const workspacesFromMount = <E, R>(
   mount: Effect.Effect<{ readonly path: string }, E, R>,
+  createdBy?: string,
 ): Layer.Layer<Workspaces, never, R> =>
   Layer.effect(
     Workspaces,
-    Effect.map(Effect.context<R>(), (context) => ({
+    Effect.gen(function* () {
+      const context = yield* Effect.context<R>();
+      // A mount a sandbox is created with is the creating program's to bind:
+      // its host is granted the storage, not what the sandbox starts from.
+      const creator = createdBy === undefined ? undefined : yield* Binding.Host;
       // What fails here is a declaration that failed: the deploy's to report.
-      mount: Effect.map(Effect.orDie(Effect.provideContext(mount, context)), ({ path }) => ({
-        lasting: true,
-        open: under(path),
-      })),
-    })),
+      const bound = Effect.orDie(Effect.provideContext(mount, context));
+      return {
+        mount: Effect.map(
+          creator === undefined ? bound : bound.pipe(Binding.withHost(creator)),
+          (mounted) => ({
+            lasting: true,
+            open: under(mounted.path),
+            ...(createdBy === undefined
+              ? {}
+              : { mounts: { platform: createdBy, entries: [mounted] } }),
+          }),
+        ),
+      };
+    }),
   );
 
 /**
@@ -45,7 +63,8 @@ export const workspacesFromMount = <E, R>(
  * sandboxes run. `host` is the resource they start from (a Runtime, a Task,
  * a template); leave it out when the sandbox is the machine the program
  * runs on. Call it once, as the Layer is built: it refuses workspaces
- * another platform keeps.
+ * another platform keeps, and mounts only another platform's sandboxes are
+ * created with.
  */
 export const mountWorkspaces = (
   use: WorkspaceUse,
@@ -61,6 +80,14 @@ export const mountWorkspaces = (
       return yield* Effect.die(
         new WorkspaceUnsupported({
           message: `${use.platform} cannot use workspaces that only ${native} keeps: provide a workspaces Layer of this platform, or AI.EphemeralWorkspaces.`,
+        }),
+      );
+    }
+    const created = mounted.mounts?.platform;
+    if (created !== undefined && created !== use.platform) {
+      return yield* Effect.die(
+        new WorkspaceUnsupported({
+          message: `${use.platform} cannot mount what only ${created} creates its sandboxes with: provide a workspaces Layer of this platform, or AI.EphemeralWorkspaces.`,
         }),
       );
     }
@@ -84,26 +111,11 @@ export const nativeWorkspaces = (
     }),
   });
 
-/** What a `Sandboxes` Layer's platform does with a workspace's `mounts`. */
+/** The `Sandboxes` Layer that mounts workspaces. */
 export interface WorkspaceUse {
-  /** The platform's name, for what it refuses. */
+  /** The Layer's name, for what it refuses and for the workspaces only it serves. */
   readonly platform: string;
-  /**
-   * Whether the platform takes mounts when it creates a sandbox. A Layer
-   * that says so passes `workspace.mounts` to its `create` itself.
-   * @default false
-   */
-  readonly mounts?: boolean;
 }
-
-const refused = (use: WorkspaceUse, workspace: Workspace): Effect.Effect<void> =>
-  use.mounts === true || (workspace.mounts?.length ?? 0) === 0
-    ? Effect.void
-    : Effect.die(
-        new WorkspaceUnsupported({
-          message: `${use.platform} sandboxes take no mounts when they are created: provide a workspaces Layer that mounts on what they start from, or AI.EphemeralWorkspaces.`,
-        }),
-      );
 
 /**
  * For a `Sandboxes` Layer's `open`: `sandbox`, working in the workspace of
@@ -114,11 +126,9 @@ export const openWorkspace = (
   workspaces: WorkspaceMount,
   key: string,
   sandbox: SandboxHandle,
-  use: WorkspaceUse,
 ): Effect.Effect<SandboxHandle, unknown, RuntimeContext> =>
   Effect.gen(function* () {
     const workspace = yield* workspaces.open(key);
-    yield* refused(use, workspace);
     const directory = workspace.directory;
     if (directory === undefined) return sandbox;
     const at = (path: string) => (path.startsWith("/") ? path : `${directory}/${path}`);

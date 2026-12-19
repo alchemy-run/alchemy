@@ -1,6 +1,6 @@
 ---
 title: Daytona
-description: Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, each started from a Daytona snapshot, named by its key and stopped with its disk kept.
+description: Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, each started from a Daytona snapshot, named by its key and stopped with its disk kept. AIDaytona.VolumeWorkspaces keeps their files on a volume.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
@@ -59,9 +59,42 @@ const Base = Daytona.Snapshot("Base", {
 +}).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
+## Keep a sandbox's files
+
+A stopped sandbox keeps its disk only until `autoDeleteInterval` deletes it. `AIDaytona.VolumeWorkspaces` keeps each sandbox's files on a [Daytona volume](/daytona/sandboxes/volumes) instead, which lasts until you delete it:
+
+```diff lang="typescript" title="src/Sandbox.ts"
+-import * as AI from "@alchemy.run/ai";
+import * as AIDaytona from "@alchemy.run/ai/Daytona";
+import * as Daytona from "@alchemy.run/daytona";
+import * as Layer from "effect/Layer";
+
+const Base = Daytona.Snapshot("Base", {
+  image: "node:22-bookworm",
+  cpu: 1,
+  memory: 1,
+  disk: 3,
+});
+
++const Files = Daytona.Volume("MyWorkspaces", {});
++
+-export const Sandbox = AIDaytona.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
++export const Sandbox = AIDaytona.Sandboxes(Base).pipe(
++  Layer.provide(AIDaytona.VolumeWorkspaces(Files)),
++);
+```
+
+Daytona mounts a volume when it creates a sandbox, so `AIDaytona.Sandboxes` creates each one with the volume at `/mnt/workspaces`, or the `path` you give. The sandbox `key` works in `/mnt/workspaces/<key>`, and `remove` deletes that directory.
+
+The files outlive a stop, a deleted sandbox, a deploy and a new snapshot. Every sandbox mounts the same volume, so a command can read another sandbox's directory: keep one tenant's sandboxes on one volume.
+
+A volume is backed by object storage, so it isn't a POSIX file system: writing a whole file works, and appending to an existing one doesn't. See [Volumes](/daytona/sandboxes/volumes).
+
+Only `AIDaytona.Sandboxes` can create a sandbox with a Daytona volume. Any other `Sandboxes` Layer given these workspaces fails its deploy and says so.
+
 ## Keys and suspending
 
-Daytona names a sandbox by its key. `open` creates the sandbox, or starts a stopped one. `suspend` stops it and keeps its disk, and so does Daytona after `autoStopInterval`. A sandbox Daytona deleted after `autoDeleteInterval` is gone, and the next `open` creates an empty one.
+Daytona names a sandbox by its key. `open` creates the sandbox, or starts a stopped one. `suspend` stops it and keeps its disk, and so does Daytona after `autoStopInterval`. A sandbox Daytona deleted after `autoDeleteInterval` is gone, and the next `open` creates a new one: empty, or on the same files with `AIDaytona.VolumeWorkspaces`.
 
 A removed sandbox keeps its name until Daytona has destroyed it, so an `open` right after a `remove` waits for the name to be free.
 

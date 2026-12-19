@@ -104,7 +104,7 @@ export const EcsSandboxes = <E, R, E2, R2>(
                   startTimeout: options.startTimeout ?? "4 minutes",
                 })
               : yield* sandboxes.connect(existing.taskArn);
-          return yield* openWorkspace(workspaces, key, sandbox, USE);
+          return yield* openWorkspace(workspaces, key, sandbox);
         }),
         // Without a workspace that lasts, stopping a task would take its files with it.
         suspend: Effect.fn(function* (key) {

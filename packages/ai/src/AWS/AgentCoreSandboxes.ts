@@ -83,7 +83,7 @@ export const AgentCoreSandboxes = <E, R>(runtime: Effect.Effect<AgentCore.Runtim
           Effect.catchTag("ResourceNotFoundException", () => Effect.void),
         );
       return {
-        open: (key) => openWorkspace(workspaces, key, session(key), USE),
+        open: (key) => openWorkspace(workspaces, key, session(key)),
         // Without a workspace that lasts, stopping a session would take its files with it.
         suspend: (key) => (workspaces.lasting ? end(key) : Effect.void),
         remove: (key) =>

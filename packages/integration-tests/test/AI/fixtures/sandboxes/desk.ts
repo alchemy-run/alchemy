@@ -74,7 +74,11 @@ export const desk = <E, R>(sandboxes: Layer.Layer<AI.Sandboxes, E, R>) =>
         ),
       suspend: (key) => service.suspend(key),
       remove: (key) => service.remove(key),
-      workspace: (action, key) => workspaceAction(service, action, key),
+      workspace: (action, key) =>
+        workspaceAction(service, action, key).pipe(
+          // A tagged error does not cross the call to the Worker: say what it was.
+          Effect.catchCause((cause) => Effect.die(new Error(Cause.pretty(cause)))),
+        ),
     } satisfies Desk);
   }).pipe(Effect.provide(sandboxes));
 
