@@ -1,9 +1,13 @@
 import * as machines from "@distilled.cloud/fly-io/machines";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { createInternalTags } from "alchemy/Tags";
 import { reveal } from "alchemy/Util/Redaction";
+import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -45,7 +49,8 @@ export interface RedisProps {
   name?: string;
   /**
    * Primary region (`iad`, `fra`, `sjc`, …). Fly cannot move a primary.
-   * Changing it replaces the database.
+   * Defaults to `"iad"` on create; omitting it on an existing database keeps
+   * its deployed primary region. Changing it replaces the database.
    *
    * @default "iad"
    */
@@ -161,13 +166,18 @@ export interface RedisLookup {
  * ```
  *
  * :::caution[Changing `name` replaces Redis]
- * Fly cannot rename an add-on. Alchemy deletes the old database first,
- * then creates the new one.
+ * Fly cannot rename an add-on. Alchemy creates the new database, then
+ * deletes the old one.
  * :::
  *
  * :::caution[Changing `primaryRegion` replaces Redis]
- * The primary region is immutable. The old database is deleted first
- * because the name cannot exist twice.
+ * The primary region is immutable. When `name` is pinned, the old database
+ * is deleted first because the name cannot exist twice.
+ * :::
+ *
+ * :::caution[Changing `orgSlug` replaces Redis]
+ * Upstash Redis cannot move between orgs. When `name` is pinned, the old
+ * database is deleted first because the name cannot exist twice.
  * :::
  *
  * ### Bind from a Service
@@ -262,6 +272,23 @@ export class RedisOrgMissing extends Data.TaggedError("Fly.RedisOrgMissing")<{
   orgSlug: string;
 }> {}
 
+export class RedisInvalidReadRegions extends Data.TaggedError("Fly.RedisInvalidReadRegions")<{
+  primaryRegion: string;
+  readRegions: readonly string[];
+}> {
+  override get message() {
+    return `Redis readRegions (${this.readRegions.join(", ")}) must not include primaryRegion (${this.primaryRegion})`;
+  }
+}
+
+export class RedisRegionUnsupported extends Data.TaggedError("Fly.RedisRegionUnsupported")<{
+  region: string;
+}> {
+  override get message() {
+    return `Upstash Redis cannot use region ${this.region}`;
+  }
+}
+
 class RedisPending extends Data.TaggedError("Fly.RedisPending")<{
   redisId: string;
   status: string;
@@ -353,6 +380,9 @@ const urlOf = (
   return previous;
 };
 
+const nonEmpty = (value: string | null | undefined): string | undefined =>
+  value != null && value.length > 0 ? value : undefined;
+
 const toAttrs = (
   row: ObservedRedis,
   fallback: {
@@ -371,7 +401,7 @@ const toAttrs = (
   planId: row.addOnPlanId ?? fallback.planId,
   planName: row.addOnPlanName ?? undefined,
   privateIp: row.privateIp ?? undefined,
-  orgSlug: row.orgSlug ?? fallback.orgSlug,
+  orgSlug: nonEmpty(row.orgRawSlug) ?? nonEmpty(row.orgSlug) ?? fallback.orgSlug,
   eviction: evictionOf(row.options),
   url: urlOf(row, fallback.url),
 });
@@ -599,25 +629,68 @@ export const attachRedisSecrets = Effect.fn(function* (
   return versions.length > 0 ? Math.max(...versions) : undefined;
 });
 
+const validateReadRegions = (primaryRegion: string, readRegions: readonly string[] | undefined) =>
+  readRegions !== undefined && readRegions.includes(primaryRegion)
+    ? Effect.fail(new RedisInvalidReadRegions({ primaryRegion, readRegions }))
+    : Effect.void;
+
+const validateRegions = Effect.fn(function* (regions: readonly string[]) {
+  const catalog = yield* AddOns.getProviderRegions(REDIS_PROVIDER);
+  const excluded = new Set(catalog.excludedRegions ?? []);
+  const available = new Set(
+    catalog.regions.filter((item) => !item.deprecated).map((item) => item.code),
+  );
+  for (const region of regions) {
+    if (excluded.has(region) || (available.size > 0 && !available.has(region))) {
+      return yield* new RedisRegionUnsupported({ region });
+    }
+  }
+});
+
 export const RedisProvider = () =>
   Provider.succeed(Redis, {
     stables: ["redisId", "name", "primaryRegion", "orgSlug"],
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (news === undefined || !isResolved(news)) return undefined;
-      if (output === undefined) return undefined;
-      const desiredName = news.name !== undefined ? sanitizeFlyAppName(news.name) : output.name;
-      const nameChanged = desiredName !== output.name;
-      const desiredRegion = news.primaryRegion ?? DEFAULT_REDIS_REGION;
-      const regionChanged = desiredRegion !== output.primaryRegion;
-      const orgChanged = news.orgSlug !== undefined && news.orgSlug !== output.orgSlug;
-      if (nameChanged || regionChanged || orgChanged) {
-        return {
-          action: "replace" as const,
-          deleteFirst: !nameChanged,
-        };
+      if (output === undefined || Output.isExpr(news) || Config.isConfig(news)) return undefined;
+      const fields = news as { [K in keyof RedisProps]?: Input<RedisProps[K]> };
+      // A prop that is still an Output is unknown, not changed: only a
+      // resolved value plans a replacement.
+      const nextName = isResolved(fields.name) ? fields.name : undefined;
+      const nameChanged = nextName !== undefined && sanitizeFlyAppName(nextName) !== output.name;
+      const nextRegion = isResolved(fields.primaryRegion) ? fields.primaryRegion : undefined;
+      const regionChanged = nextRegion !== undefined && nextRegion !== output.primaryRegion;
+      const nextOrgSlug = isResolved(fields.orgSlug) ? fields.orgSlug : undefined;
+      const org = yield* AddOns.diffOrganization(nextOrgSlug, output.orgSlug);
+      const nextReadRegions = isResolved(fields.readRegions) ? fields.readRegions : undefined;
+      if (
+        nextReadRegions !== undefined &&
+        (fields.primaryRegion === undefined || nextRegion !== undefined)
+      ) {
+        yield* validateReadRegions(nextRegion ?? output.primaryRegion, nextReadRegions);
       }
-      return undefined;
+      if (!nameChanged && !regionChanged && !org.changed) return undefined;
+      // The name cannot exist twice: a replacement that keeps (or may keep) a
+      // pinned name must delete the old database first, so check everything
+      // that could make the new one fail before planning that.
+      const deleteFirst = fields.name !== undefined && !nameChanged;
+      if (deleteFirst) {
+        if (org.missing && nextOrgSlug !== undefined) {
+          return yield* new RedisOrgMissing({ orgSlug: nextOrgSlug });
+        }
+        const nextPlan = isResolved(fields.plan) ? fields.plan : undefined;
+        if (nextPlan !== undefined) {
+          yield* resolvePlan(nextPlan, output.planId);
+        }
+        const regions = [
+          ...(regionChanged && nextRegion !== undefined ? [nextRegion] : []),
+          ...(nextReadRegions ?? []),
+        ];
+        if (regions.length > 0) {
+          yield* validateRegions(regions);
+        }
+      }
+      return { action: "replace" as const, deleteFirst };
     }),
 
     lookup: Effect.fn(function* ({ name }) {
@@ -638,9 +711,9 @@ export const RedisProvider = () =>
     read: Effect.fn(function* ({ id, olds, output }) {
       const name = yield* resolveName(id, olds?.name, output?.name);
       const found =
-        (output?.redisId !== undefined
-          ? yield* findRedisAddOn({ id: output.redisId, name: output.name })
-          : undefined) ?? (yield* findRedisAddOn({ name }));
+        output?.redisId !== undefined && output.redisId.length > 0
+          ? yield* findRedisAddOn({ id: output.redisId })
+          : yield* findRedisAddOn({ name });
       if (found === undefined) return undefined;
       const attrs = toAttrs(found, {
         name,
@@ -671,6 +744,7 @@ export const RedisProvider = () =>
       const props = news ?? {};
       const name = yield* resolveName(id, props.name, output?.name);
       const primaryRegion = props.primaryRegion ?? output?.primaryRegion ?? DEFAULT_REDIS_REGION;
+      yield* validateReadRegions(primaryRegion, props.readRegions);
       const orgSlug = props.orgSlug ?? (yield* resolveOrgSlug());
       const org = yield* resolveOrganization(orgSlug);
       if (org === undefined) {
@@ -678,13 +752,10 @@ export const RedisProvider = () =>
       }
 
       let current: ObservedRedis | undefined =
-        output?.redisId !== undefined
-          ? yield* findRedisAddOn({
-              id: output.redisId,
-              name: output.name,
-            })
+        output?.redisId !== undefined && output.redisId.length > 0
+          ? yield* findRedisAddOn({ id: output.redisId })
           : undefined;
-      if (current === undefined && (output === undefined || output.name !== name)) {
+      if (current === undefined && output === undefined) {
         current = yield* findRedisAddOn({ name });
       }
 
@@ -695,38 +766,24 @@ export const RedisProvider = () =>
 
       if (current === undefined) {
         yield* ensureTos(orgSlug, org.id);
-        const created = yield* Effect.result(
-          AddOns.createAddOn({
-            type: REDIS_ADDON_TYPE,
-            name,
-            organizationId: org.id,
-            planId: plan.id,
-            primaryRegion,
-            readRegions: props.readRegions ?? [],
-            options: desiredOptions(props, plan, undefined),
-          }),
-        );
-        if (Result.isSuccess(created)) {
-          current = created.success;
-        } else {
-          current = yield* findRedisAddOn({ name });
-          if (current === undefined) {
-            return yield* created.failure;
-          }
+        const created = yield* AddOns.createAddOn({
+          type: REDIS_ADDON_TYPE,
+          name,
+          organizationId: org.id,
+          planId: plan.id,
+          primaryRegion,
+          readRegions: props.readRegions ?? [],
+          options: desiredOptions(props, plan, undefined),
+        });
+        if (created === undefined || created.id.length === 0) {
+          return yield* new RedisNotCreated({ resourceName: name });
         }
-      }
-
-      if (current === undefined) {
-        return yield* new RedisNotCreated({ resourceName: name });
+        current = created;
       }
 
       if (pendingStatus(current.status)) {
         const ready = yield* waitUntilReady(current.id, name);
         if (ready !== undefined) current = ready;
-      }
-
-      if (current === undefined) {
-        return yield* new RedisNotCreated({ resourceName: name });
       }
 
       const observedOptions = recordOf(current.options);
@@ -738,28 +795,25 @@ export const RedisProvider = () =>
       const regionsChanged = !deepEqual(observedReadRegions, nextReadRegions);
       const optionsChanged = !deepEqual(observedOptions, nextOptions);
       const prodPackChanged = props.prodPack !== undefined && planChanged;
+      const internal = yield* createInternalTags(id);
+      const observedMeta = stringRecordOf(current.metadata);
+      const nextMeta = { ...observedMeta, ...internal };
+      const metaChanged = !deepEqual(observedMeta, nextMeta);
 
-      if (planChanged || regionsChanged || optionsChanged || prodPackChanged) {
-        const updated = yield* Effect.result(
-          AddOns.updateAddOn({
-            addOnId: current.id,
-            planId: plan.id,
-            readRegions: nextReadRegions,
-            options: nextOptions,
-            prodPack: prodPackChanged ? props.prodPack : undefined,
-          }),
-        );
-        if (Result.isSuccess(updated)) {
+      if (planChanged || regionsChanged || optionsChanged || prodPackChanged || metaChanged) {
+        const updated = yield* AddOns.updateAddOn({
+          addOnId: current.id,
+          planId: plan.id,
+          readRegions: nextReadRegions,
+          options: nextOptions,
+          metadata: metaChanged ? nextMeta : undefined,
+          prodPack: prodPackChanged ? props.prodPack : undefined,
+        });
+        if (updated !== undefined) {
           current = {
             ...current,
-            ...updated.success,
+            ...updated,
           };
-        } else {
-          const refreshed = yield* findRedisAddOn({
-            id: current.id,
-            name,
-          });
-          if (refreshed !== undefined) current = refreshed;
         }
       }
 
