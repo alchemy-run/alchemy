@@ -1055,6 +1055,31 @@ describe("Braintrust bindings", { tags }, () => {
       }),
       { tags, exclusive: true },
     );
+
+    test(
+      "streams an eval's progress, ending with its summary",
+      Effect.gen(function* () {
+        const { ids } = deployed;
+        const events = yield* inHost(deployed.ops, opsInit(bound), ({ launchEval }) =>
+          settled(
+            Stream.runCollect(
+              launchEval.stream({
+                data: { dataset_id: ids.datasetId },
+                task: { global_function: "ExactMatch" },
+                scores: [{ global_function: "ExactMatch" }],
+              }),
+            ),
+          ),
+        );
+        const names = events.map((event) => event.event);
+        expect(names[0]).toBe("progress_bar_start");
+        expect(names.at(-1)).toBe("summary");
+        const summary = events.at(-1)?.data as { projectId?: string; experimentUrl?: string };
+        expect(summary.projectId).toBe(ids.projectId);
+        expect(summary.experimentUrl).toContain("/experiments/");
+      }),
+      { tags, exclusive: true },
+    );
   });
 
   describe("InvokeFunction", () => {
