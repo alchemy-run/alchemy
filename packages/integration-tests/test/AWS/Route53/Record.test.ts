@@ -3,6 +3,7 @@ import { HostedZone, Record, Records } from "@alchemy.run/aws/Route53";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as route53 from "@distilled.cloud/aws/route-53";
+import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
 import * as Effect from "effect/Effect";
@@ -678,7 +679,7 @@ test.provider(
         const second = yield* HostedZone("TwinZoneB", { name: zoneName });
         return { first, second };
       });
-      const record = (hostedZoneId?: string) =>
+      const record = (hostedZoneId?: Input<string>) =>
         Record("TwinRecord", {
           hostedZoneId,
           name: `www.${zoneName}`,
