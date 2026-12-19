@@ -140,10 +140,23 @@ describe.skipIf(!runLive || runEmulated)(
             expect(origin?.CustomOriginConfig?.OriginReadTimeout).toBe(
               server === "web-function" ? 45 : 60,
             );
-            expect(distributionConfig.DistributionConfig?.CustomErrorResponses?.Items).toEqual(
+            // SSR errors pass through uncached: no replacement status or page
+            // (CloudFront reports the unset fields as empty strings).
+            expect(
+              distributionConfig.DistributionConfig?.CustomErrorResponses?.Items?.map(
+                ({ ErrorCode, ErrorCachingMinTTL, ResponseCode, ResponsePagePath }) => ({
+                  ErrorCode,
+                  ErrorCachingMinTTL,
+                  ResponseCode: ResponseCode || undefined,
+                  ResponsePagePath: ResponsePagePath || undefined,
+                }),
+              ),
+            ).toEqual(
               [400, 403, 404, 405, 414, 416, 500, 501, 502, 503, 504].map((ErrorCode) => ({
                 ErrorCode,
                 ErrorCachingMinTTL: 0,
+                ResponseCode: undefined,
+                ResponsePagePath: undefined,
               })),
             );
             if (server === "function") {
