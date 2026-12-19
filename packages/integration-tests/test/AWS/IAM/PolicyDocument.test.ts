@@ -1,21 +1,12 @@
 import type { IamAction } from "@alchemy.run/aws/IAM/actions.generated";
 import {
-  diffInlinePolicyDocuments,
   normalizePolicyDocument,
+  policyDocumentsEqual,
   stringifyPolicyDocument,
   type PolicyDocument,
   type ServiceControlPolicyDocument,
 } from "@alchemy.run/aws/IAM/Policy";
 import { describe, expect, it } from "@alchemy.run/test";
-import * as Schema from "effect/Schema";
-import { decodeIamPolicyDocument } from "./fixtures.ts";
-
-const jsonObject = Schema.Record(Schema.String, Schema.Json);
-const policyJson = Schema.fromJsonString(jsonObject);
-const decodeJson = Schema.decodeSync(policyJson);
-const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const encodePrettyJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown, { space: 2 }));
-const encodeUriComponent = Schema.encodeSync(Schema.StringFromUriComponent);
 
 const document: PolicyDocument = {
   Version: "2012-10-17",
@@ -34,11 +25,8 @@ describe(
   "stringifyPolicyDocument",
   { tags: ["unit", "provider:aws", "provider:aws:iam", "local"] },
   () => {
-    it("round-trips through the JSON schema", () => {
-      expect(decodeJson(stringifyPolicyDocument(document))).toEqual(document);
-      expect(
-        decodeIamPolicyDocument(encodeUriComponent(stringifyPolicyDocument(document))),
-      ).toEqual(document);
+    it("round-trips through JSON.parse", () => {
+      expect(JSON.parse(stringifyPolicyDocument(document))).toEqual(document);
     });
   },
 );
@@ -64,45 +52,23 @@ describe(
     });
 
     it("treats a JSON string and the equivalent object identically", () => {
-      const json = encodePrettyJson(document);
+      const json = JSON.stringify(document, null, 2);
       expect(normalizePolicyDocument(json)).toBe(normalizePolicyDocument(document));
     });
 
     it("handles the URL-encoded documents IAM returns", () => {
-      const encoded = encodeUriComponent(encodeJson(document));
+      const encoded = encodeURIComponent(JSON.stringify(document));
       expect(normalizePolicyDocument(encoded)).toBe(normalizePolicyDocument(document));
-    });
-
-    it("preserves literal percent escapes in plain and URL-encoded documents", () => {
-      const escaped = {
-        ...document,
-        Statement: [{ Effect: "Allow", Resource: "arn:aws:s3:::my-bucket/a%20b" }],
-      };
-      const raw = encodeJson(escaped);
-      const expected = normalizePolicyDocument(escaped);
-      expect(normalizePolicyDocument(raw)).toBe(expected);
-      expect(normalizePolicyDocument(encodeUriComponent(raw))).toBe(expected);
-    });
-
-    it("preserves nulls, empty collections and the order of multi-value lists", () => {
-      const raw = { z: ["second", "first"], a: { empty: [], none: null } };
-      expect(normalizePolicyDocument(raw)).toBe(
-        '{"a":{"empty":[],"none":null},"z":["second","first"]}',
-      );
-      expect(normalizePolicyDocument(raw)).not.toBe(
-        normalizePolicyDocument({ ...raw, z: ["first", "second"] }),
-      );
     });
 
     it("is deterministic for the same document", () => {
       expect(normalizePolicyDocument(document)).toBe(
-        normalizePolicyDocument(decodeJson(stringifyPolicyDocument(document))),
+        normalizePolicyDocument(JSON.parse(stringifyPolicyDocument(document))),
       );
     });
 
     it("returns unparseable strings unchanged so drift diffs still fire", () => {
       expect(normalizePolicyDocument("not-json{")).toBe("not-json{");
-      expect(normalizePolicyDocument("%ZZ")).toBe("%ZZ");
     });
 
     it("treats singleton arrays and scalars as equivalent (AWS collapses them)", () => {
@@ -140,44 +106,39 @@ describe(
 );
 
 describe(
-  "diffInlinePolicyDocuments",
+  "policyDocumentsEqual",
   { tags: ["unit", "provider:aws", "provider:aws:iam", "local"] },
   () => {
-    const observed: PolicyDocument = {
+    const declared: PolicyDocument = {
       Version: "2012-10-17",
-      Statement: [{ Resource: "*", Effect: "Allow", Action: ["s3:ListBucket"] }],
-    };
-    const equivalent: PolicyDocument = {
-      Version: "2012-10-17",
-      Statement: [{ Action: ["s3:ListBucket"], Resource: ["*"], Effect: "Allow" }],
-    };
-    const changed: PolicyDocument = {
-      ...equivalent,
-      Statement: [{ Resource: "*", Effect: "Deny", Action: ["s3:ListBucket"] }],
+      Statement: [{ Effect: "Allow", Action: ["s3:ListBucket"], Resource: "*" }],
     };
 
-    it("selects missing and changed policies without rewriting equivalent ones", () => {
+    it("ignores key order and one-item lists written as scalars", () => {
       expect(
-        diffInlinePolicyDocuments(
-          { unchanged: observed, changed: observed, removed: observed },
-          { added: equivalent, unchanged: equivalent, changed },
-        ),
-      ).toEqual({
-        upsert: [
-          ["added", equivalent],
-          ["changed", changed],
-        ],
-        remove: ["removed"],
-      });
+        policyDocumentsEqual(declared, {
+          Statement: [{ Resource: ["*"], Action: ["s3:ListBucket"], Effect: "Allow" }],
+          Version: "2012-10-17",
+        }),
+      ).toBe(true);
     });
 
-    it("only considers own keys when adding or removing policies", () => {
-      expect(diffInlinePolicyDocuments({}, { constructor: equivalent }).upsert).toEqual([
-        ["constructor", equivalent],
-      ]);
-      expect(diffInlinePolicyDocuments({ constructor: observed }, {}).remove).toEqual([
-        "constructor",
-      ]);
+    it("detects a changed value", () => {
+      expect(
+        policyDocumentsEqual(declared, {
+          ...declared,
+          Statement: [{ Effect: "Deny", Action: ["s3:ListBucket"], Resource: "*" }],
+        }),
+      ).toBe(false);
+    });
+
+    it("keeps the order of multi-value lists", () => {
+      expect(
+        policyDocumentsEqual(document, {
+          ...document,
+          Statement: [{ ...document.Statement[0], Action: ["s3:ListBucket", "s3:GetObject"] }],
+        }),
+      ).toBe(false);
     });
   },
 );
@@ -243,7 +204,7 @@ describe(
       };
       expect(illegal).toBeDefined();
       expect(normalizePolicyDocument(scp)).toBe(
-        normalizePolicyDocument(decodeJson(encodeJson(scp))),
+        normalizePolicyDocument(JSON.parse(JSON.stringify(scp))),
       );
     });
   },

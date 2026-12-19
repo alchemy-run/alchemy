@@ -1,19 +1,11 @@
 import * as iam from "@distilled.cloud/aws/iam";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, createTagsList, diffTags, hasTags } from "alchemy/Tags";
-import * as Arr from "effect/Array";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import { pipe } from "effect/Function";
-import * as Match from "effect/Match";
-import * as Option from "effect/Option";
-import * as Order from "effect/Order";
-import * as Predicate from "effect/Predicate";
-import * as Rec from "effect/Record";
-import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import type { AccountID } from "../Environment.ts";
 import { AWSEnvironment } from "../Environment.ts";
@@ -21,8 +13,6 @@ import { type Partition } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { IamAction } from "./actions.generated.ts";
 import {
-  decodePolicyJson,
-  encodePolicyJson,
   oldestNondefaultPolicyVersion,
   parsePolicyDocument,
   policyArnFromParts,
@@ -86,25 +76,6 @@ export interface ServiceControlPolicyDocument {
   Statement: ServiceControlPolicyStatement[];
 }
 
-const canonicalizePolicyValue: (value: unknown) => unknown = Match.type<unknown>().pipe(
-  Match.when(
-    (value: unknown): value is unknown[] => Arr.isArray(value),
-    (items) =>
-      items.length === 1
-        ? canonicalizePolicyValue(items[0])
-        : Arr.map(items, canonicalizePolicyValue),
-  ),
-  Match.when(Predicate.isObject, (record) =>
-    pipe(
-      Rec.toEntries(record),
-      Arr.sortWith(([key]) => key, Order.String),
-      Arr.map(([key, value]) => [key, canonicalizePolicyValue(value)] as const),
-      Rec.fromEntries,
-    ),
-  ),
-  Match.orElse((value) => value),
-);
-
 /**
  * Canonicalize an IAM policy document for drift comparison.
  *
@@ -124,30 +95,52 @@ const canonicalizePolicyValue: (value: unknown) => unknown = Match.type<unknown>
  * Unparseable strings are returned unchanged so a diff still fires (and shows
  * the offending value) instead of throwing inside a provider.
  */
-export const normalizePolicyDocument = (json: string | object): string =>
-  typeof json === "string"
-    ? decodePolicyJson(json).pipe(
-        Result.map((value) => encodePolicyJson(canonicalizePolicyValue(value))),
-        Result.getOrElse(() => json),
-      )
-    : encodePolicyJson(canonicalizePolicyValue(json));
+export const normalizePolicyDocument = (json: string | object): string => {
+  const stable = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.length === 1
+        ? stable(value[0])
+        : value.map(stable)
+      : value !== null && typeof value === "object"
+        ? Object.fromEntries(
+            Object.entries(value as Record<string, unknown>)
+              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+              .map(([k, v]) => [k, stable(v)]),
+          )
+        : value;
+  if (typeof json === "string") {
+    try {
+      return JSON.stringify(stable(JSON.parse(json)));
+    } catch {
+      try {
+        return JSON.stringify(stable(JSON.parse(decodeURIComponent(json))));
+      } catch {
+        return json;
+      }
+    }
+  }
+  return JSON.stringify(stable(json));
+};
 
-const policyDocumentChanged = (observed: Option.Option<PolicyDocument>, desired: PolicyDocument) =>
-  Option.match(observed, {
-    onNone: () => true,
-    onSome: (document) => normalizePolicyDocument(document) !== normalizePolicyDocument(desired),
-  });
+// IAM reads `["x"]` and `"x"` as the same value in any position.
+const collapseSingletons = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.length === 1
+      ? collapseSingletons(value[0])
+      : value.map(collapseSingletons)
+    : value !== null && typeof value === "object"
+      ? Object.fromEntries(
+          Object.entries(value).map(([key, nested]) => [key, collapseSingletons(nested)]),
+        )
+      : value;
 
-/** @internal Calculate the shared inline-policy changes for IAM users and groups. */
-export const diffInlinePolicyDocuments = (
-  observed: Readonly<Record<string, PolicyDocument>>,
-  desired: Readonly<Record<string, PolicyDocument>>,
-) => ({
-  upsert: Arr.filter(Rec.toEntries(desired), ([name, document]) =>
-    policyDocumentChanged(Rec.get(observed, name), document),
-  ),
-  remove: Arr.filter(Rec.keys(observed), (name) => !Rec.has(desired, name)),
-});
+/**
+ * Whether two IAM policy documents grant the same thing, ignoring key order
+ * and one-item lists written as scalars. Reconcile uses it so a policy that
+ * only changes formatting is not written again.
+ */
+export const policyDocumentsEqual = (a: PolicyDocument, b: PolicyDocument): boolean =>
+  deepEqual(collapseSingletons(a), collapseSingletons(b));
 
 export type PolicyName = string;
 export type PolicyArn = `arn:${Partition}:iam::${AccountID}:policy/${string}`;
@@ -163,8 +156,7 @@ export interface PolicyProps {
    */
   path?: string;
   /**
-   * The JSON IAM policy document. Key order and singleton-list formatting
-   * alone do not create a new policy version.
+   * The JSON IAM policy document.
    */
   policyDocument: PolicyDocument;
   /**
@@ -512,7 +504,8 @@ export const PolicyProvider = () =>
             versionId: observed?.DefaultVersionId,
           });
           if (
-            policyDocumentChanged(Option.fromUndefinedOr(observedDocument), news.policyDocument)
+            observedDocument === undefined ||
+            !policyDocumentsEqual(observedDocument, news.policyDocument)
           ) {
             yield* prunePolicyVersions(policyArn);
             const createdVersion = yield* iam.createPolicyVersion({
