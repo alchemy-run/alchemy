@@ -107,6 +107,7 @@ export default defineConfig({
     "effecttsgo/prefer-typed-schema-decoder": "error",
     "effecttsgo/prefer-unsafe-constructor": "error",
     "effecttsgo/process-env-in-effect": "error",
+    "node/no-process-env": "error",
     "effecttsgo/promise-in-effect-success": "error",
     "effecttsgo/provide-layer-succeed-to-provide-service": "error",
     "effecttsgo/race-first-with-sleep-to-timeout": "error",
@@ -192,6 +193,21 @@ export default defineConfig({
       },
     },
     {
+      // Tooling, not library code: scripts, benchmarks, the CLI launcher, test
+      // configs and the website build read their environment directly.
+      files: [
+        "scripts/**",
+        "benchmark/**",
+        "stacks/**",
+        "test/**",
+        "website/**",
+        "packages/*/scripts/**",
+        "packages/*/bin/**",
+        "packages/*/vitest.config.ts",
+      ],
+      rules: { "node/no-process-env": "off" },
+    },
+    {
       // Type-erasure boundaries: runtime bridges (Durable Objects, RPC,
       // workflow engines, binding hosts, host bootstraps that load the user's
       // program) and dynamic handler registries move effects across untyped
@@ -260,6 +276,7 @@ export default defineConfig({
       // still marks experimental. There is no stable client to use instead.
       files: [
         "packages/ai/src/McpServer.ts",
+        "packages/ai/src/internal/HostTools.ts",
         "packages/opencode/src/Harness.ts",
         "packages/pi/src/Harness.ts",
         "packages/pi/src/internal/mcp.ts",

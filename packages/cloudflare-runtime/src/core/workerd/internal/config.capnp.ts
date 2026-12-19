@@ -9,8 +9,9 @@ export class Config extends $.Struct {
   static readonly _capnp = {
     displayName: "Config",
     id: "8794486c76aaa7d6",
-    size: new $.ObjectSize(8, 7),
+    size: new $.ObjectSize(8, 8),
     defaultStructuredLogging: $.getBitMask(false, 0),
+    defaultShutdownDelayMs: $.getUint32Mask(0),
   };
   static _Services: $.ListCtor<Service>;
   static _Sockets: $.ListCtor<Socket>;
@@ -194,7 +195,17 @@ export class Config extends $.Struct {
     return $.utils.disown(this.cluster);
   }
   /**
-   * Set when this instance should join a cluster. Requires `--experimental`.
+   * Set when this instance should join a cluster. Requires `--experimental`. `workerd serve
+   * --cluster-addr=<addr>` joins a config without it, such as a wrangler config, to a cluster as if
+   * it were `(address = "<addr>")`: every other field at its default, so `key` and `bucket` come
+   * from the environment. A config compiled into a binary by `workerd compile` cannot join this
+   * way; compile one that sets `cluster`. Nor can a config without the writable disk service
+   * `do-storage`, which holds the Durable Objects of the cluster's deployments on each instance.
+   *
+   * A wrangler config joined this way defines the disk service `do-storage`, which holds its
+   * Durable Objects and those of the cluster's deployments, even if it has none of its own (see
+   * `ClusterConfig`), in `do/` of its state directory: `.wrangler/state/workerd` next to it, or
+   * the one that `--data-dir` names.
    *
    */
   get cluster(): ClusterConfig {
@@ -209,22 +220,71 @@ export class Config extends $.Struct {
   set cluster(value: ClusterConfig) {
     $.utils.copyFrom(value, $.utils.getPointer(6, this));
   }
+  _adoptTracing(value: $.Orphan<TracingOptions>): void {
+    $.utils.adopt(value, $.utils.getPointer(7, this));
+  }
+  _disownTracing(): $.Orphan<TracingOptions> {
+    return $.utils.disown(this.tracing);
+  }
+  /**
+   * Where the spans of Worker invocations are exported.
+   *
+   */
+  get tracing(): TracingOptions {
+    return $.utils.getStruct(7, TracingOptions, this);
+  }
+  _hasTracing(): boolean {
+    return !$.utils.isNull($.utils.getPointer(7, this));
+  }
+  _initTracing(): TracingOptions {
+    return $.utils.initStructAt(7, TracingOptions, this);
+  }
+  set tracing(value: TracingOptions) {
+    $.utils.copyFrom(value, $.utils.getPointer(7, this));
+  }
+  /**
+   * How long `workerd serve` keeps serving after SIGTERM (Ctrl-Break on Windows) before it drains.
+   * Load balancers can go on sending new connections for a while after they learn a server is
+   * stopping: a cloud load balancer in front of Kubernetes, for up to about 20 seconds. Until the
+   * delay ends, the listeners accept and serve connections as before; then the server drains as it
+   * does at once with the default of 0. A second SIGTERM starts the drain at once. So does a SIGTERM
+   * that arrives before the server serves: it was never ready, so nothing sends it traffic.
+   *
+   * `serve`, and a binary that `workerd compile` builds, take it from the environment variable
+   * `WORKERD_SHUTDOWN_DELAY_MS` instead when that is set; a blank variable counts as unset. The
+   * variable holds a whole number of milliseconds in digits, and trailing whitespace is ignored;
+   * any other value ends the process at startup. So does a delay above 3600000 (an hour), from the
+   * variable or, when that is unset, from here.
+   *
+   * A cluster instance keeps its lease, its membership and its Durable Objects through the delay,
+   * while `GET /ready` on its cluster port answers 503. `ClusterConfig.stopTimeoutMs` runs from the
+   * end of the delay, so the supervisor's grace period (Kubernetes' `terminationGracePeriodSeconds`)
+   * must cover the delay plus the stop timeout.
+   *
+   */
+  get shutdownDelayMs(): number {
+    return $.utils.getUint32(4, this, Config._capnp.defaultShutdownDelayMs);
+  }
+  set shutdownDelayMs(value: number) {
+    $.utils.setUint32(4, value, this, Config._capnp.defaultShutdownDelayMs);
+  }
   toString(): string {
     return "Config_" + super.toString();
   }
 }
 /**
  * workerd instances can work together in a cluster, to distribute Durable Objects among them.
- * Each Durable Object runs on one instance at a time, its owner; any instance routes requests
+ * Each Durable Object runs on one instance at a time, its leader; any instance routes requests
  * for it there.
  *
- * The cluster's shared state lives in a bucket, S3-compatible or Google Cloud Storage (`bucket`):
- * each instance renews a lease record naming its address, and each Durable Object's owner is a
- * record claimed by a conditional write. Taking an object over from an owner whose lease expired
- * bumps its ownership epoch. Instances need no shared filesystem: `durableObjectStorage.localDisk`
- * is each instance's own disk. Durable Objects stored in memory stay local to each instance. The
- * bucket's copy of an object replaces the instance's, so a `localDisk` already holding Durable
- * Objects from before cluster mode is refused at startup; they are not imported.
+ * The cluster's shared state lives in a bucket, S3-compatible, Google Cloud Storage or Azure Blob
+ * Storage (`bucket`): each instance renews a lease record naming its address, and each Durable
+ * Object's leader is a record claimed by a conditional write. Taking an object over from a
+ * leader whose lease expired bumps its leadership epoch. Instances need no shared filesystem:
+ * `durableObjectStorage.localDisk` is each instance's own disk. Durable Objects stored in memory
+ * stay local to each instance. The bucket's copy of an object replaces the instance's, so a
+ * `localDisk` already holding Durable Objects from before cluster mode is refused at startup; they
+ * are not imported.
  *
  * All instances in the cluster MUST have identical configuration: any instance may forward any
  * request to any other and it must produce the same result. During a rolling upgrade, instances
@@ -315,7 +375,17 @@ export class ClusterConfig extends $.Struct {
   };
   /**
    * The bucket that holds the cluster's shared state: `s3://bucket/prefix` for S3 or an
-   * S3-compatible store (R2, MinIO), or `gs://bucket/prefix` for Google Cloud Storage.
+   * S3-compatible store (R2, MinIO), `gs://bucket/prefix` for Google Cloud Storage, or
+   * `az://container/prefix` for a container of Azure Blob Storage. Give an S3 or Cloud Storage
+   * bucket a lifecycle rule that aborts incomplete multipart uploads: a `bucket` service's upload
+   * that is never completed or aborted, such as an R2 put cut off mid-stream, otherwise keeps its
+   * parts, and their storage, forever. Azure drops such an upload's parts after a week, but not its
+   * record (see below): give an Azure container a lifecycle management rule that deletes blobs
+   * under `<prefix>/uploads/` some days after they were last modified.
+   *
+   * `serve` takes it from the environment variable `WORKERD_CLUSTER_BUCKET` instead when that is
+   * set, ignoring trailing whitespace; a blank variable counts as unset. A bucket set nowhere is an
+   * error.
    *
    * A `gs://` bucket is reached through Cloud Storage's XML API, whose writes are conditional on
    * object generations. Its access tokens come from the service account key that
@@ -344,6 +414,39 @@ export class ClusterConfig extends $.Struct {
    * instead, without a token unless `GOOGLE_APPLICATION_CREDENTIALS` or `GCE_METADATA_HOST` is
    * set.
    *
+   * An `az://` container is reached through Blob Storage's REST API, whose writes are conditional
+   * on ETags. Requests are signed with the storage account's key when one is set; else they carry
+   * a Microsoft Entra ID token from AKS Workload Identity, which the instance requests with the
+   * pod's service account token (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
+   * `AZURE_FEDERATED_TOKEN_FILE`, and `AZURE_AUTHORITY_HOST`, which defaults to
+   * `https://login.microsoftonline.com/`), rereading the token file for each request. Without
+   * either, the instance stops with an error. The managed identity of a VM, through its instance
+   * metadata service, is not a source. The identity needs the role Storage Blob Data Contributor
+   * on the container or its account.
+   *
+   * Blob Storage has no S3 multipart uploads. A `bucket` service's multipart upload keeps each part
+   * as an uncommitted block of the object's own blob, and a small record of the upload, with the
+   * object's content headers and metadata, under `<prefix>/uploads/`, beside the cluster's state,
+   * which no listing shows. Its completion commits the blocks in one request, and deletes the
+   * record; an abort deletes the record, and Azure drops the blocks at the blob's next write, or
+   * after a week. It differs from S3's as follows. Any write or delete of the key, and the
+   * completion of another upload of it, discards an upload in progress, whose completion then fails
+   * with 400 `InvalidPart`. A `PUT` of over 8 MiB is such an upload, so it fails that way too when
+   * the key is written or deleted while it streams, where S3 keeps the last write. A part uploaded
+   * again with other bytes is kept beside the first, and listed beside it, and a completion may
+   * name either. The object's etag, S3's `<MD5 of the parts' MD5s>-<parts>`, is kept in the
+   * metadata `workerdetag`. The upload's metadata, with room for that etag, must fit Azure's 8 KiB,
+   * or the upload is refused when it begins.
+   *
+   * A metadata name of a `bucket` service write (`x-meta-<name>`) must be a C# identifier, ASCII
+   * letters, digits and `_`, not starting with a digit, and not `workerdetag`; any other is
+   * refused with 400 `InvalidArgument`. R2's custom metadata is not affected, as it travels in one
+   * record, `workerd-r2`, which Azure keeps as `workerdr2`: that name, in any case, is refused too.
+   * Names that differ only in case are one name on Azure, and a write that gives one name twice is
+   * refused. Azure lists names in the order of their UTF-16 code units,
+   * R2 in that of their UTF-8 bytes, which differ only for names that hold both a character beyond
+   * U+FFFF and one from U+E000 to U+FFFF.
+   *
    */
   get bucket(): string {
     return $.utils.getText(0, this);
@@ -358,19 +461,60 @@ export class ClusterConfig extends $.Struct {
     return $.utils.disown(this.bucketOptions);
   }
   /**
-   * `key=value` settings for an `s3://` bucket: `aws_endpoint=https://...`, `aws_region=auto`,
-   * `aws_access_key_id=...`, `aws_secret_access_key=...`, and `aws_token=...`. In place of the
-   * last three, `aws_credentials_file=<path>` names a file of `AWS_ACCESS_KEY_ID=`,
-   * `AWS_SECRET_ACCESS_KEY=` and `AWS_SESSION_TOKEN=` lines, reread whenever it changes, so
-   * short-lived credentials rotate without a restart. Replace it by rename, not in place. Each
-   * setting not given falls back to an environment variable: `AWS_ENDPOINT_URL`, `AWS_REGION`,
-   * `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_CREDENTIALS_FILE`.
+   * `key=value` settings for an `s3://` bucket: `aws_endpoint=https://...`,
+   * `aws_virtual_hosted_style_request=true` or `false` (or, in any case, `1`, `yes`, `y`, `on`, `0`,
+   * `no`, `n`, `off`), `aws_region=auto`, `aws_access_key_id=...`, `aws_secret_access_key=...`, and
+   * `aws_token=...`. In place of the last three, `aws_credentials_file=<path>` names a file of
+   * `AWS_ACCESS_KEY_ID=`, `AWS_SECRET_ACCESS_KEY=` and `AWS_SESSION_TOKEN=` lines, reread whenever
+   * it changes, so short-lived credentials rotate without a restart. Replace it by rename, not in
+   * place. Each omitted setting falls back as follows: `aws_endpoint` to `AWS_ENDPOINT_URL_S3`, then
+   * `AWS_ENDPOINT_URL`, then `https://s3.<region>.amazonaws.com`; `aws_virtual_hosted_style_request`
+   * to `AWS_VIRTUAL_HOSTED_STYLE_REQUEST`; and the other settings to `AWS_REGION`,
+   * `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, and `AWS_CREDENTIALS_FILE`,
+   * respectively. A setting given empty is unset, and so is an empty variable. Any other setting is
+   * an error that stops the instance.
+   *
+   * Requests name the bucket path-style, `<endpoint>/<bucket>/<key>`, or virtual-hosted-style,
+   * `<scheme>://<bucket>.<host>[:<port>][/<endpoint path>]/<key>`. With
+   * `aws_virtual_hosted_style_request=true`, they are virtual-hosted-style. An endpoint whose host
+   * starts with `<bucket>.` is used as given; otherwise, `<bucket>.` is prepended to its host. The
+   * host must be a name rather than an IP address, and the bucket name may contain only lowercase
+   * letters, digits, hyphens and dots. With `false`, requests are always path-style. When the
+   * setting is unset, requests are virtual-hosted-style only to the default AWS endpoint and only
+   * for a bucket whose name is 3 to 63 lowercase letters, digits and hyphens, starting and ending
+   * with a letter or digit. Other bucket names use path-style requests, as does every configured
+   * endpoint. Some S3-compatible stores, such as Volcengine TOS, take only virtual-hosted-style
+   * requests. At startup and during `workerd deploy`, workerd lists the probe object it writes to
+   * the bucket and fails if the listing does not show it, as when such a store gets path-style
+   * requests.
+   *
+   * Without keys or a credentials file, an instance gets temporary keys from the container
+   * credentials endpoint that the environment names, as the AWS SDKs do: EKS Pod Identity's
+   * (`AWS_CONTAINER_CREDENTIALS_FULL_URI` with `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`) or an
+   * ECS task role's (`AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`). It replaces them before they
+   * expire. A full URI over plain HTTP must be on a loopback address or the EKS or ECS endpoint.
    *
    * A `gs://` bucket takes no settings: any setting is an error that stops the instance, as
    * `workerd deploy --endpoint` or `--region` is for the command. The `AWS_*` environment
    * variables do not apply to it.
    *
-   * For either scheme, an entry without `=` is ignored.
+   * An `az://` container takes `azure_storage_account=...`, the storage account;
+   * `azure_endpoint=https://...`, by default `https://<account>.blob.core.windows.net`; and
+   * `azure_storage_key=...`, the account's base64 key. Each setting not given falls back to the
+   * environment variable the az CLI reads: `AZURE_STORAGE_ACCOUNT`,
+   * `AZURE_STORAGE_SERVICE_ENDPOINT`, `AZURE_STORAGE_KEY`. As for S3, a setting given empty is
+   * unset. Any other setting is an error that stops the instance. The endpoint may have a path,
+   * which comes before the container's, as for Azurite, which takes its account in the path:
+   * `http://127.0.0.1:10000/devstoreaccount1`. Azurite must be 3.37.0 or later: requests ask for API
+   * version 2025-11-05, and a listing that resumes after a key asks for `startFrom`, which older
+   * versions ignore, listing from the start again. The endpoint must be http or https, without a
+   * query or fragment, and a token goes over plain HTTP only to a loopback address. `workerd deploy`
+   * takes neither `--endpoint` nor `--region` for it.
+   *
+   * An `s3://` endpoint may have a path too, which comes before the bucket's and is signed with
+   * it.
+   *
+   * For any scheme, an entry without `=` is ignored.
    *
    */
   get bucketOptions(): $.List<string> {
@@ -416,11 +560,18 @@ export class ClusterConfig extends $.Struct {
   }
   /**
    * A secret known only to members of the cluster, at least 32 bytes: random, such as the output
-   * of `openssl rand -hex 32`. Each connection between instances opens with
-   * a MAC keyed by it, over the target, a timestamp and a nonce, so a header seen on the wire
-   * cannot be replayed; the instances' clocks must agree within 30 seconds. It also keys channel
-   * tokens, which pass service and Durable Object stubs over RPC. Traffic is not encrypted: run
-   * the cluster on a private network (a VPC, WireGuard, Tailscale).
+   * of `openssl rand -hex 32`. Each connection between instances opens with a MAC keyed by it,
+   * over the instance it is for, the target address, a timestamp and a nonce: a header seen on
+   * the wire cannot be replayed, and no other instance accepts it, such as one that took the
+   * address since or shares it. The instances' clocks must agree within 30 seconds. It also keys
+   * channel tokens, which pass service and Durable Object stubs over RPC. Traffic is not
+   * encrypted: run the cluster on a private network (a VPC, WireGuard, Tailscale).
+   *
+   * `serve` takes the key from the environment variable `WORKERD_CLUSTER_KEY` instead when that is
+   * set, or reads it at startup from the file that `WORKERD_CLUSTER_KEY_FILE` names, such as a
+   * mounted secret, ignoring trailing whitespace; a blank variable or file counts as unset. Set
+   * only one of the two. The key is text, so the file must be UTF-8. A config, or a binary that
+   * `workerd compile` builds, can then hold no key. A key set nowhere is an error.
    *
    * TODO(someday): Support some way to gradually roll out a rotated key.
    *
@@ -444,17 +595,21 @@ export class ClusterConfig extends $.Struct {
     $.utils.setBit(0, value, this, ClusterConfig._capnp.defaultUnsafePublicAddress);
   }
   /**
-   * How long an instance takes to stop, from SIGTERM to exit. Rather than leave its Durable Objects
-   * to wait for its lease to expire, a stopping instance hands them to its peers, busiest first,
-   * while it keeps serving the rest: each object takes no new requests but those that the work of
-   * an object being handed off makes, here or on a peer, directly or through other Durable Objects,
-   * its requests in flight finish, and it is released for the next request anywhere to claim.
-   * Requests that arrive meanwhile, other Durable Objects' calls included, wait for the object and
-   * then go where it runs next. While a Durable Object serves a call of a handoff's work, all the
-   * calls it makes count as that work. Then the instance leaves the cluster, keeps accepting
-   * requests until at least five seconds after SIGTERM (or until the handoff deadline, if that comes
-   * sooner), as load balancers take a while to stop sending them, lets its connections finish, and
-   * stops its containers' Docker containers.
+   * How long an instance takes to stop, from SIGTERM, or from the end of its shutdown delay
+   * (`Config.shutdownDelayMs`), to exit. Rather than leave its Durable Objects to wait for its lease
+   * to expire, a stopping instance hands them to its peers, busiest first, while it keeps serving
+   * the rest: each object takes no new requests but those that the work of an object being handed
+   * off makes, here or on a peer, directly or through other Durable Objects, its requests in flight
+   * finish, and it is released for the next request anywhere to claim. Requests that arrive
+   * meanwhile, other Durable Objects' calls included, wait for the object and then go where it runs
+   * next. While a Durable Object serves a call of a handoff's work, all the calls it makes count as
+   * that work. Then the instance leaves the cluster, keeps accepting requests until at least five
+   * seconds after SIGTERM or the end of the shutdown delay (or until the handoff deadline, if that
+   * comes sooner), as load balancers take a while to stop sending them, lets its connections finish,
+   * its peers' last, and then stops its containers' Docker containers. Once its other connections
+   * have finished, it starts none of its peers' requests, and closes each peer's connection once the
+   * requests it started on that connection have ended, so that the peer sends those it did not start
+   * where their Durable Objects run next.
    *
    * The time is spent in order: until half of it, requests in flight on an object being handed off
    * may finish, and are then cancelled, failing as requests that may have run, which are not sent
@@ -465,6 +620,11 @@ export class ClusterConfig extends $.Struct {
    * than from a Durable Object, waits like any other request, so a call from the object back to
    * itself that way ends only with the requests in flight. Stopping an object's Docker container
    * takes one of the few handoffs that run at once.
+   *
+   * A request to a Durable Object stays in flight until the body of its response is read, so a
+   * caller that checks `res.ok` and drops the response keeps the object busy, and its handoff waits
+   * for half of this timeout before it cancels the request. Read or cancel a body you don't use
+   * (`await res.body?.cancel()`).
    *
    * The default fits within the 10 seconds that `docker stop` and Docker Compose give a container,
    * and the 30 seconds that Kubernetes gives a pod (`terminationGracePeriodSeconds`). Raising this,
@@ -484,6 +644,18 @@ export class ClusterConfig extends $.Struct {
    *
    * `GET /ready` on the cluster port answers 200 while the instance serves, holds its lease and is
    * not stopping, and 503 otherwise: a readiness probe for a rolling restart.
+   *
+   * `Config.shutdownDelayMs` puts a delay between SIGTERM and all of this, during which the instance
+   * serves as before and keeps its objects, but `GET /ready` answers 503: for load balancers that go
+   * on sending requests for a while, as a cloud load balancer in front of Kubernetes does. The
+   * supervisor's grace period must then cover the delay plus this timeout.
+   *
+   * `serve`, and a binary that `workerd compile` builds, take this from the environment variable
+   * `WORKERD_CLUSTER_STOP_TIMEOUT_MS` instead when that is set, as they take
+   * `Config.shutdownDelayMs` from `WORKERD_SHUTDOWN_DELAY_MS`, so the two timings that the grace
+   * period must cover are set in one place. A blank variable counts as unset. It holds a whole
+   * number of milliseconds in digits, and trailing whitespace is ignored; any other value, or one
+   * above 3600000 (an hour), ends the process at startup.
    *
    */
   get stopTimeoutMs(): number {
@@ -510,6 +682,143 @@ export class ClusterConfig extends $.Struct {
   }
   toString(): string {
     return "ClusterConfig_" + super.toString();
+  }
+}
+export const TracingOptions_Protocol = {
+  /**
+   * `application/x-protobuf`.
+   *
+   */
+  HTTP_PROTOBUF: 0,
+  /**
+   * `application/json`, OTLP's JSON encoding.
+   *
+   */
+  HTTP_JSON: 1,
+} as const;
+export type TracingOptions_Protocol =
+  (typeof TracingOptions_Protocol)[keyof typeof TracingOptions_Protocol];
+/**
+ * Without `tracing` in the config, `workerd serve` fills it in from the environment.
+ * `WORKERD_OTEL=1` sends traces and logs to the bundled telemetry Worker,
+ * `/workerd/telemetry.js`, which writes them to the cluster's bucket, or without a cluster to
+ * `telemetry/` in a wrangler config's state directory (see its header); it requires
+ * `--experimental`. `OTEL_EXPORTER_OTLP_ENDPOINT` sends them as OTLP/HTTP to
+ * a collector at `<endpoint>/v1/traces` and `<endpoint>/v1/logs`, with
+ * `OTEL_EXPORTER_OTLP_HEADERS` (comma-separated `name=value`, values percent-encoded) on each
+ * request and `OTEL_EXPORTER_OTLP_PROTOCOL` (`http/protobuf`, the default, or `http/json`).
+ * Either way, `OTEL_TRACES_SAMPLER_ARG` sets `sampleRatio`. An invalid value is an error; with
+ * `tracing` set, valid ones are ignored with a warning.
+ *
+ */
+export class TracingOptions extends $.Struct {
+  static readonly Protocol = TracingOptions_Protocol;
+  static readonly _capnp = {
+    displayName: "TracingOptions",
+    id: "f6a0cf21c4a0536c",
+    size: new $.ObjectSize(16, 2),
+    defaultSampleRatio: $.getFloat64Mask(1),
+  };
+  _adoptOtlp(value: $.Orphan<ServiceDesignator>): void {
+    $.utils.adopt(value, $.utils.getPointer(0, this));
+  }
+  _disownOtlp(): $.Orphan<ServiceDesignator> {
+    return $.utils.disown(this.otlp);
+  }
+  /**
+   * Export spans to an OpenTelemetry collector. Every Worker invocation produces a trace: a span
+   * for the invocation itself, one for each subrequest and binding operation it performs, and any
+   * the Worker opens with `ctx.tracing.enterSpan()`. They are POSTed to `/v1/traces` on this
+   * service in the encoding `protocol` names, so the service is typically an `ExternalServer`
+   * pointing at a collector's OTLP/HTTP port. For example, to see traces in a local Jaeger:
+   *
+   *     services = [
+   *       ...,
+   *       (name = "jaeger", external = (address = "localhost:4318", http = ())),
+   *     ],
+   *     tracing = (otlp = "jaeger"),
+   *
+   * Use `HttpOptions.injectRequestHeaders` to send credentials along. The `service.name` resource
+   * attribute is the name of the Worker's service. A request arriving on a socket starts its trace
+   * with the Worker's invocation span. Traces without an upstream sampling decision are sampled at
+   * `sampleRatio`.
+   * Invocations of the designated service itself are not traced. While this is set, user spans are
+   * exported over OTLP instead of being delivered to streaming tail workers.
+   *
+   * The server allows 16 concurrent export POSTs and queues up to 4096 encoded requests, combining
+   * queued ones into batches of up to 1 MiB. Each POST, including its response body, has a
+   * 10-second timeout. Requests are dropped when the queue is
+   * full or delivery fails; there are no retries.
+   *
+   */
+  get otlp(): ServiceDesignator {
+    return $.utils.getStruct(0, ServiceDesignator, this);
+  }
+  _hasOtlp(): boolean {
+    return !$.utils.isNull($.utils.getPointer(0, this));
+  }
+  _initOtlp(): ServiceDesignator {
+    return $.utils.initStructAt(0, ServiceDesignator, this);
+  }
+  set otlp(value: ServiceDesignator) {
+    $.utils.copyFrom(value, $.utils.getPointer(0, this));
+  }
+  /**
+   * Also export the invocations' logs, their `console` calls and uncaught exceptions, to
+   * `/v1/logs` on the same service. Each record carries its invocation's trace and span ids.
+   *
+   */
+  get exportLogs(): boolean {
+    return $.utils.getBit(0, this);
+  }
+  set exportLogs(value: boolean) {
+    $.utils.setBit(0, value, this);
+  }
+  /**
+   * The encoding of each request.
+   *
+   */
+  get protocol(): TracingOptions_Protocol {
+    return $.utils.getUint16(2, this) as TracingOptions_Protocol;
+  }
+  set protocol(value: TracingOptions_Protocol) {
+    $.utils.setUint16(2, value, this);
+  }
+  /**
+   * The share of traces without an upstream sampling decision that are exported, chosen by trace
+   * ID. An invocation whose trace is not exported still exports its logs, with `exportLogs`.
+   *
+   */
+  get sampleRatio(): number {
+    return $.utils.getFloat64(8, this, TracingOptions._capnp.defaultSampleRatio);
+  }
+  set sampleRatio(value: number) {
+    $.utils.setFloat64(8, value, this, TracingOptions._capnp.defaultSampleRatio);
+  }
+  /**
+   * The path on `otlp` that `/v1/traces` and `/v1/logs` follow, such as `/otlp`.
+   *
+   */
+  get otlpPath(): string {
+    return $.utils.getText(1, this);
+  }
+  set otlpPath(value: string) {
+    $.utils.setText(1, value, this);
+  }
+  /**
+   * Milliseconds a request waits to be combined with later ones. Until then one POST at a time is
+   * made, and more only once a full batch is pending. `WORKERD_OTEL=1` sets 1000, so the bundled
+   * Worker, which writes a file per POST, writes about one a second per signal.
+   *
+   */
+  get batchDelay(): number {
+    return $.utils.getUint32(4, this);
+  }
+  set batchDelay(value: number) {
+    $.utils.setUint32(4, value, this);
+  }
+  toString(): string {
+    return "TracingOptions_" + super.toString();
   }
 }
 export class LoggingOptions extends $.Struct {
@@ -901,7 +1210,8 @@ export const Service_Which = {
    */
   DISK: 4,
   /**
-   * A directory in the cluster's bucket, served over HTTP. Requires `Config.cluster`.
+   * A directory of objects, served over HTTP: in the cluster's bucket, or without a cluster
+   * in a `disk` service's directory.
    *
    */
   BUCKET: 5,
@@ -910,6 +1220,12 @@ export const Service_Which = {
    *
    */
   ASSETS: 6,
+  /**
+   * The Cache API's backend, which a Worker's `cacheApiOutbound` names, its entries in a
+   * directory on disk.
+   *
+   */
+  CACHE: 7,
 } as const;
 export type Service_Which = (typeof Service_Which)[keyof typeof Service_Which];
 /**
@@ -925,6 +1241,7 @@ export class Service extends $.Struct {
   static readonly DISK = Service_Which.DISK;
   static readonly BUCKET = Service_Which.BUCKET;
   static readonly ASSETS = Service_Which.ASSETS;
+  static readonly CACHE = Service_Which.CACHE;
   static readonly _capnp = {
     displayName: "Service",
     id: "e5c88e8bb7bcb6b9",
@@ -1076,7 +1393,8 @@ export class Service extends $.Struct {
     return $.utils.disown(this.bucket);
   }
   /**
-   * A directory in the cluster's bucket, served over HTTP. Requires `Config.cluster`.
+   * A directory of objects, served over HTTP: in the cluster's bucket, or without a cluster
+   * in a `disk` service's directory.
    *
    */
   get bucket(): ClusterBucket {
@@ -1126,6 +1444,36 @@ export class Service extends $.Struct {
     $.utils.setUint16(0, 6, this);
     $.utils.copyFrom(value, $.utils.getPointer(1, this));
   }
+  _adoptCache(value: $.Orphan<CacheDirectory>): void {
+    $.utils.setUint16(0, 7, this);
+    $.utils.adopt(value, $.utils.getPointer(1, this));
+  }
+  _disownCache(): $.Orphan<CacheDirectory> {
+    return $.utils.disown(this.cache);
+  }
+  /**
+   * The Cache API's backend, which a Worker's `cacheApiOutbound` names, its entries in a
+   * directory on disk.
+   *
+   */
+  get cache(): CacheDirectory {
+    $.utils.testWhich("cache", $.utils.getUint16(0, this), 7, this);
+    return $.utils.getStruct(1, CacheDirectory, this);
+  }
+  _hasCache(): boolean {
+    return !$.utils.isNull($.utils.getPointer(1, this));
+  }
+  _initCache(): CacheDirectory {
+    $.utils.setUint16(0, 7, this);
+    return $.utils.initStructAt(1, CacheDirectory, this);
+  }
+  get _isCache(): boolean {
+    return $.utils.getUint16(0, this) === 7;
+  }
+  set cache(value: CacheDirectory) {
+    $.utils.setUint16(0, 7, this);
+    $.utils.copyFrom(value, $.utils.getPointer(1, this));
+  }
   toString(): string {
     return "Service_" + super.toString();
   }
@@ -1134,18 +1482,29 @@ export class Service extends $.Struct {
   }
 }
 /**
- * GET, PUT and DELETE on `/<file>` read, write and remove the object
- * `<cluster prefix>services/<path>/<file>` in the cluster's bucket (`Config.cluster`), so
- * that every instance sees the same files. The cluster keeps its own state outside
- * `services/`, where this service cannot reach it. A binding to this service grants only its
- * directory, as a writable `disk` does. Experimental: requires `--experimental`.
+ * A directory of objects served over a small HTTP API (the one workerd's R2 Worker
+ * uses): `/<key>` is the object `<key>`, the path percent-decoded whole, so keys may hold `/`
+ * and empty segments, but not a `.` or `..` segment, which is refused. HEAD, GET (with one
+ * `Range`), PUT (content headers, `x-meta-<name>` user metadata, `If-Match: <x-version>`,
+ * `If-None-Match: *`) and DELETE;
+ * `GET /?list&prefix=&start-after=&delimiter=&max=&token=`; multipart uploads with
+ * `POST /<key>?uploads`, `PUT /<key>?part=<n>&upload=<id>`, and `GET` (parts), `POST`
+ * (complete) and `DELETE` (abort) on `/<key>?upload=<id>`. Errors answer `{code, message}`
+ * JSON with the object store's error code, such as `NoSuchKey`.
+ *
+ * In a cluster (`Config.cluster`) the objects are `<cluster prefix>services/<path>/<key>` in
+ * the cluster's bucket, so that every instance sees the same ones. The cluster keeps its own
+ * state outside `services/`, where this service cannot reach it. Without a cluster they are
+ * in `localDisk`. A binding to this service grants only its directory, as a writable `disk`
+ * does. Experimental: requires `--experimental`.
  *
  */
 export class ClusterBucket extends $.Struct {
   static readonly _capnp = {
     displayName: "ClusterBucket",
     id: "e57b0dfad120bb10",
-    size: new $.ObjectSize(0, 1),
+    size: new $.ObjectSize(8, 2),
+    defaultMinPartSize: $.getUint64Mask(0x500000n),
   };
   /**
    * The directory below `services/`: one or more `/`-separated names, none `.` or `..`.
@@ -1156,6 +1515,31 @@ export class ClusterBucket extends $.Struct {
   }
   set path(value: string) {
     $.utils.setText(0, value, this);
+  }
+  /**
+   * Without `Config.cluster`, the name of a writable `disk` service whose directory
+   * `<disk>/<path>/` holds the objects: a JSON file per object under `objects/`, and its bytes
+   * under `blobs/`. Processes may share it, as `wrangler dev` and `wrangler r2 object put
+   * --local` do. Ignored in a cluster.
+   *
+   */
+  get localDisk(): string {
+    return $.utils.getText(1, this);
+  }
+  set localDisk(value: string) {
+    $.utils.setText(1, value, this);
+  }
+  /**
+   * The least size of a multipart upload's part but the last, checked at completion by the
+   * `localDisk` store; for tests, which use small parts. Ignored in a cluster, whose store has
+   * its own rule.
+   *
+   */
+  get minPartSize(): bigint {
+    return $.utils.getUint64(0, this, ClusterBucket._capnp.defaultMinPartSize);
+  }
+  set minPartSize(value: bigint) {
+    $.utils.setUint64(0, value, this, ClusterBucket._capnp.defaultMinPartSize);
   }
   toString(): string {
     return "ClusterBucket_" + super.toString();
@@ -1257,6 +1641,40 @@ export class AssetsService extends $.Struct {
   }
   toString(): string {
     return "AssetsService_" + super.toString();
+  }
+}
+/**
+ * Serves `caches.default` and `caches.open()` for the Workers whose `cacheApiOutbound` names
+ * it: a response is stored for as long as its `Cache-Control`, `Expires` or `Last-Modified`
+ * allows, and a match answers `Range`, `If-None-Match` and `If-Modified-Since`. Each entry is a
+ * file, so entries survive a restart, in a directory per cache: `default/` for `caches.default`,
+ * and for `caches.open(name)` the SHA-256 of `name` in lowercase hex, so that one cache can be
+ * removed by itself. With `Config.cluster`, the instances share one cache instead, which every
+ * instance must name the same: an entry lives on one instance, and the directory holds this
+ * instance's in `cluster-<instance>/`, emptied as it starts. While an instance drains, the keys
+ * it is home to, about 1/N, miss, and puts to them are not stored. Experimental: requires
+ * `--experimental`.
+ *
+ */
+export class CacheDirectory extends $.Struct {
+  static readonly _capnp = {
+    displayName: "CacheDirectory",
+    id: "bc3351c8a819a6a3",
+    size: new $.ObjectSize(0, 1),
+  };
+  /**
+   * The directory, as in `DiskDirectory`: relative to the current directory, and if not
+   * specified, given on the command line with `--directory-path <service-name>=<path>`.
+   *
+   */
+  get path(): string {
+    return $.utils.getText(0, this);
+  }
+  set path(value: string) {
+    $.utils.setText(0, value, this);
+  }
+  toString(): string {
+    return "CacheDirectory_" + super.toString();
   }
 }
 /**
@@ -1556,9 +1974,12 @@ export const Worker_Module_Which = {
   /**
    * An ES module whose source is bundled with workerd, by name: `/workerd/kv.js`, the KV
    * Worker, `/workerd/cron.js`, cron triggers, `/workerd/queues.js`, the Queues Worker,
-   * `/workerd/workflows.js`, a Workflows engine, or `/workerd/d1.js`, D1 databases (see each
-   * one's header for the config it takes). Unlike built-in modules such as `node:` ones, user
-   * code cannot import it; it is a Worker's source. Experimental.
+   * `/workerd/r2.js`, the R2 Worker, `/workerd/workflows.js`, a Workflows engine,
+   * `/workerd/d1.js`, D1 databases, `/workerd/ratelimit.js`, rate limiting,
+   * `/workerd/secrets-store.js`, Secrets Store secrets, or `/workerd/telemetry.js`, an OTLP
+   * collector writing to a bucket (see each one's header for the config it takes). Unlike
+   * built-in modules such as `node:` ones, user code cannot import it; it is a Worker's source.
+   * Experimental.
    *
    */
   BUNDLED: 9,
@@ -1761,9 +2182,12 @@ export class Worker_Module extends $.Struct {
   /**
    * An ES module whose source is bundled with workerd, by name: `/workerd/kv.js`, the KV
    * Worker, `/workerd/cron.js`, cron triggers, `/workerd/queues.js`, the Queues Worker,
-   * `/workerd/workflows.js`, a Workflows engine, or `/workerd/d1.js`, D1 databases (see each
-   * one's header for the config it takes). Unlike built-in modules such as `node:` ones, user
-   * code cannot import it; it is a Worker's source. Experimental.
+   * `/workerd/r2.js`, the R2 Worker, `/workerd/workflows.js`, a Workflows engine,
+   * `/workerd/d1.js`, D1 databases, `/workerd/ratelimit.js`, rate limiting,
+   * `/workerd/secrets-store.js`, Secrets Store secrets, or `/workerd/telemetry.js`, an OTLP
+   * collector writing to a bucket (see each one's header for the config it takes). Unlike
+   * built-in modules such as `node:` ones, user code cannot import it; it is a Worker's source.
+   * Experimental.
    *
    */
   get bundled(): string {

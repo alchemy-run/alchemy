@@ -1,7 +1,7 @@
 import { CurrentRuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { Connect, VectorDatabaseNotBound, type ConnectClient } from "./Connect.ts";
 import type { Database } from "./Database.ts";
 
@@ -30,26 +30,18 @@ export const ConnectHttp = Layer.succeed(
     // Read in the construction phase, where the host's runtime context is
     // present; request handlers close over the values.
     const runtime = globalThis.__ALCHEMY_RUNTIME__ ? yield* CurrentRuntimeContext : undefined;
-    const read = Effect.fn(function* (field: string) {
-      return runtime === undefined
-        ? undefined
-        : yield* runtime.get<string | Redacted.Redacted<string>>(envKey(db, field));
-    });
-    const http = yield* read("http");
-    const grpc = yield* read("grpc");
-    const key = yield* read("key");
+    const read = <T>(field: string) =>
+      runtime === undefined ? Effect.succeed(undefined) : runtime.get<T>(envKey(db, field));
+    const http = yield* read<string>("http");
+    const grpc = yield* read<string>("grpc");
+    const key = yield* read<Redacted.Redacted<string>>("key");
     const missing = new VectorDatabaseNotBound({ database: db.LogicalId });
-    const text = (value: string | Redacted.Redacted<string> | undefined) =>
-      value === undefined || value === ""
-        ? Effect.fail(missing)
-        : Effect.succeed(typeof value === "string" ? value : Redacted.value(value));
+    const text = (value: string | undefined) =>
+      value === undefined || value === "" ? Effect.fail(missing) : Effect.succeed(value);
     return {
       httpEndpoint: text(http),
       grpcEndpoint: text(grpc),
-      apiKey:
-        key === undefined
-          ? Effect.fail(missing)
-          : Effect.succeed(typeof key === "string" ? Redacted.make(key) : key),
+      apiKey: key === undefined ? Effect.fail(missing) : Effect.succeed(key),
     } satisfies ConnectClient;
   }),
 );

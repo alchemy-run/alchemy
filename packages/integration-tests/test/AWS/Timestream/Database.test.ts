@@ -6,6 +6,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as TSQ from "@distilled.cloud/aws/timestream-query";
 import * as TSW from "@distilled.cloud/aws/timestream-write";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -88,7 +89,9 @@ describe(
 
           const queried = yield* withQueryEndpoint(
             TSQ.query({
-              QueryString: `SELECT COUNT(*) FROM "${database.databaseName}"."${table.tableName}"`,
+              QueryString: Redacted.make(
+                `SELECT COUNT(*) FROM "${database.databaseName}"."${table.tableName}"`,
+              ),
             }),
           );
           expect(queried.Rows.length).toBeGreaterThan(0);

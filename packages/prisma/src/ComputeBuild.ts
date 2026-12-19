@@ -1,3 +1,5 @@
+import { reveal } from "alchemy/Util/Redaction";
+import { shellQuote } from "alchemy/Util/shell";
 import * as ByteSize from "effect/ByteSize";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -344,6 +346,7 @@ const buildProcessEnvironment = (
   explicitEnv: Record<string, string> = {},
 ): Record<string, string> => ({
   ...Object.fromEntries(
+    // oxlint-disable-next-line node/no-process-env -- the build gets this process's whole environment minus credentials, which Config can't list
     Object.entries(process.env).filter(
       (entry): entry is [string, string] =>
         entry[1] !== undefined &&
@@ -1676,9 +1679,7 @@ const processBuildEnv = (
 ) =>
   Object.fromEntries(
     Object.entries(env).flatMap(([key, value]) =>
-      value === undefined
-        ? []
-        : [[key, Redacted.isRedacted(value) ? Redacted.value(value) : value]],
+      value === undefined ? [] : [[key, reveal(value)]],
     ),
   ) as Record<string, string>;
 
@@ -1751,5 +1752,3 @@ const stripJsonComments = (content: string) => {
 
   return result;
 };
-
-const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;

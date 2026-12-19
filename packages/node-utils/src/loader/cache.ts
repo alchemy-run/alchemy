@@ -50,6 +50,7 @@ const defaultDirectory = () => {
 export const resolveCacheDirectory = (option: boolean | string | undefined): string | undefined => {
   if (option === false) return undefined;
   if (typeof option === "string") return option;
+  // oxlint-disable-next-line node/no-process-env -- runs inside Node's module loader hooks, before any Effect runtime
   const env = process.env[TRANSFORM_CACHE_ENV];
   if (env === "0" || env === "false") return undefined;
   if (env !== undefined && env !== "") return env;

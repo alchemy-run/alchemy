@@ -1,6 +1,7 @@
 import { mergeWithObservedConfig } from "@alchemy.run/aws/CloudFront/Distribution";
 import { describe, expect, test } from "@alchemy.run/test";
 import type * as cloudfront from "@distilled.cloud/aws/cloudfront";
+import * as Redacted from "effect/Redacted";
 
 /**
  * A live distribution config as returned by `GetDistributionConfig` for a
@@ -73,7 +74,7 @@ const observed: cloudfront.DistributionConfig = {
     ],
   },
   CustomErrorResponses: { Quantity: 0 },
-  Comment: "",
+  Comment: Redacted.make(""),
   Logging: { Enabled: false, IncludeCookies: false, Bucket: "", Prefix: "" },
   PriceClass: "PriceClass_100",
   Enabled: true,
@@ -142,7 +143,7 @@ const desired: cloudfront.DistributionConfig = {
       },
     ],
   },
-  Comment: "",
+  Comment: Redacted.make(""),
   Enabled: false,
   Restrictions: { GeoRestriction: { RestrictionType: "none", Quantity: 0 } },
   IsIPV6Enabled: true,

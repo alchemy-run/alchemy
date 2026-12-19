@@ -3,13 +3,15 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { lower, reveal, siteWhere } from "./common.ts";
+import { lower, siteWhere } from "./common.ts";
 
 export interface HybridConnectionProps {
   /** Resource group of the app. Changing it replaces the connection. */
@@ -42,7 +44,7 @@ export interface HybridConnectionProps {
    */
   sendKeyName?: string;
   /** Primary key of the `sendKeyName` authorization rule. */
-  sendKeyValue: string | Redacted.Redacted<string>;
+  sendKeyValue: Redacted.Redacted<string>;
   /**
    * DNS suffix of the Service Bus endpoint.
    * @default ".servicebus.windows.net"
@@ -162,7 +164,8 @@ export const HybridConnectionProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         lower(news.siteName) !== lower(output.siteName) ||
@@ -208,7 +211,7 @@ export const HybridConnectionProvider = () =>
       const { subscriptionId } = yield* AzureEnvironment.current;
       yield* ensureRegistered(subscriptionId, "Microsoft.Web");
       const { resourceGroup, siteName, slot, namespaceName, relayName } = news;
-      const sendKeyValue = reveal(news.sendKeyValue);
+      const sendKeyValue = news.sendKeyValue;
       const desired = {
         serviceBusNamespace: namespaceName,
         relayName,
@@ -216,7 +219,8 @@ export const HybridConnectionProvider = () =>
         hostname: news.hostname,
         port: news.port,
         sendKeyName: news.sendKeyName ?? "defaultSender",
-        sendKeyValue,
+        // The API takes the send key as a plain string.
+        sendKeyValue: Redacted.value(sendKeyValue),
         serviceBusSuffix: news.serviceBusSuffix ?? ".servicebus.windows.net",
       };
 
@@ -238,7 +242,7 @@ export const HybridConnectionProvider = () =>
         lower(observed.properties?.hostname) !== lower(desired.hostname) ||
         observed.properties?.port !== desired.port ||
         observed.properties?.sendKeyName !== desired.sendKeyName ||
-        sendKeyValue !== reveal(olds?.sendKeyValue);
+        !sameValue(sendKeyValue, olds?.sendKeyValue);
       const request = {
         ...siteWhere(subscriptionId, resourceGroup, siteName),
         namespaceName,

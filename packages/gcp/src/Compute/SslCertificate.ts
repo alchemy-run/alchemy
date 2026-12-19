@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -20,7 +21,7 @@ export type SslCertificateSelfManaged = {
   /** PEM-encoded certificate chain. Leaf first, then intermediates. */
   certificate?: string;
   /** PEM-encoded private key. Write-only on insert. */
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
 };
 
 export type SslCertificateManaged = {
@@ -60,7 +61,7 @@ export type SslCertificateProps = {
    * PEM private key for a self-managed certificate. Write-only; not
    * returned by the API. Immutable — changing it replaces the certificate.
    */
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
   /**
    * Nested self-managed payload. `certificate` / `privateKey` on the
    * resource take precedence when both are set.
@@ -261,7 +262,7 @@ const asType = (type: string | undefined): SslCertificateType =>
 
 const selfManagedOf = (props: {
   certificate?: string;
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
   selfManaged?: SslCertificateSelfManaged;
 }) => ({
   certificate: props.certificate ?? props.selfManaged?.certificate,
@@ -380,7 +381,9 @@ const immutableChanged = (
   if (
     nextMaterial.privateKey !== undefined &&
     previousMaterial.privateKey !== undefined &&
-    normalizePem(nextMaterial.privateKey) !== normalizePem(previousMaterial.privateKey)
+    // PEM text compares after normalizing line endings.
+    nextMaterial.privateKey.pipe(Redacted.value, normalizePem) !==
+      previousMaterial.privateKey.pipe(Redacted.value, normalizePem)
   ) {
     return true;
   }

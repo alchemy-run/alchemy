@@ -4,6 +4,7 @@ import * as IAM from "@alchemy.run/gcp/IAM";
 import * as SecretManager from "@alchemy.run/gcp/SecretManager";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
+import { shellQuote } from "alchemy/Util/shell";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -44,8 +45,6 @@ export interface DatabaseProps {
    */
   cidrBlock?: string;
 }
-
-const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 /**
  * Mount the data disk, then run Postgres on the host network.

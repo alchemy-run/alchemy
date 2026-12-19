@@ -15,7 +15,7 @@ import * as Redacted from "effect/Redacted";
 import type { Bucket } from "./Bucket.ts";
 import { attrOrRedactedString, attrOrString, devId, devProvider } from "./internal/DevStub.ts";
 import { physicalInstanceName } from "./internal/EnvName.ts";
-import { type ObservedBucketKey, requiredSecretValue } from "./internal/Observed.ts";
+import type { ObservedBucketKey } from "./internal/Observed.ts";
 import { PrismaPaginationError } from "./internal/Pagination.ts";
 import {
   concreteIdsChanged,
@@ -263,8 +263,9 @@ const ProviderLive = () =>
           return {
             bucketAccessKeyId: created.id,
             bucketId,
-            accessKeyId: requiredSecretValue(created.accessKeyId),
-            secretAccessKey: Redacted.make(requiredSecretValue(created.secretAccessKey)),
+            // The attribute is a plain string, so the SDK's redacted id is revealed.
+            accessKeyId: Redacted.value(created.accessKeyId),
+            secretAccessKey: created.secretAccessKey,
             endpoint: created.endpoint,
             bucketName: created.bucketName,
           } satisfies BucketAccessKey["Attributes"];

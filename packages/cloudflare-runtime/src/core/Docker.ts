@@ -28,7 +28,7 @@ import {
 } from "./DockerLoopback.ts";
 import { makeDockerLoopbackForwarders } from "./internal/docker-loopback-forwarders.ts";
 import { makeDockerUpgradeRouter } from "./internal/docker-upgrade-router.ts";
-import { listenOnLoopback } from "./internal/listen-on-loopback.ts";
+import { listenScoped } from "./internal/listen-on-loopback.ts";
 import { ConfigError, SystemError } from "./RuntimeError.shared.ts";
 import type * as WorkerdConfig from "./workerd/Config.ts";
 
@@ -726,16 +726,29 @@ export const DockerLive = Layer.effect(
         Effect.flatMap(
           Effect.fnUntraced(function* (socketPath) {
             const forwarders = yield* makeDockerLoopbackForwarders({ bin, socketPath });
-            const httpProxyPort = yield* listenOnLoopback(
-              makeDockerProxyServer(socketPath, forwarders),
-            );
+            const directory = yield* fs
+              .makeTempDirectoryScoped({ directory: "/tmp", prefix: "alchemy-docker-" })
+              .pipe(
+                Effect.mapError(
+                  dockerProxyError(
+                    "DockerProxyDirectory",
+                    "Failed to create the Docker socket directory.",
+                  ),
+                ),
+              );
+            const httpProxyPath = path.join(directory, "http.sock");
+            yield* listenScoped(makeDockerProxyServer(socketPath, forwarders), {
+              path: httpProxyPath,
+            });
             // workerd connects to the router, which forwards `docker exec`
             // streams to Docker directly and everything else to the proxy.
             const router = yield* makeDockerUpgradeRouter({
               dockerSocketPath: socketPath,
-              httpProxyPort,
+              httpProxyPath,
             });
-            return `127.0.0.1:${yield* listenOnLoopback(router)}`;
+            const routerPath = path.join(directory, "router.sock");
+            yield* listenScoped(router, { path: routerPath });
+            return `unix:${routerPath}`;
           }),
         ),
       ),
@@ -809,17 +822,18 @@ export const DockerLive = Layer.effect(
               `${name}=${value}`,
             ]),
             ...secrets.flatMap(({ id, variable }) => ["--secret", `id=${id},env=${variable}`]),
+            // Pass the Dockerfile by path, not on stdin: with `-f -` BuildKit
+            // cannot find the per-Dockerfile `<Dockerfile>.dockerignore` and
+            // falls back to the context root's `.dockerignore`.
             "-f",
-            "-",
+            image.context
+              ? path.resolve(image.context, image.dockerfile)
+              : path.resolve(image.dockerfile),
             path.resolve(image.context ?? path.dirname(image.dockerfile)),
           ];
           return run(
             args,
-            fs.stream(
-              image.context
-                ? path.resolve(image.context, image.dockerfile)
-                : path.resolve(image.dockerfile),
-            ),
+            undefined,
             secrets.length === 0
               ? undefined
               : Object.fromEntries(secrets.map(({ variable, value }) => [variable, value])),

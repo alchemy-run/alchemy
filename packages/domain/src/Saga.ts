@@ -503,8 +503,8 @@ export const client = (
     };
   };
   return {
-    start: (key, input) =>
-      Effect.gen(function* () {
+    start: Effect.fn(
+      function* (key, input) {
         const executionId = targetId(key);
         const trace = yield* Telemetry.currentTrace;
         const correlation = yield* Telemetry.correlationFor(executionId);
@@ -518,7 +518,9 @@ export const client = (
           discard: true,
         });
         return get(executionId);
-      }) as Effect.Effect<Run<unknown, unknown>>,
+      },
+      (effect) => effect as Effect.Effect<Run<unknown, unknown>>,
+    ),
     get,
   };
 };

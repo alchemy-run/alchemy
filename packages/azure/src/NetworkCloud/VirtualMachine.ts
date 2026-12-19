@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   collectAll,
   desiredTags,
@@ -18,6 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -87,12 +89,12 @@ export interface VirtualMachineProps {
    * Base64 cloud-init network data. Changing it replaces the virtual machine.
    * @default none
    */
-  networkDataContent?: string;
+  networkDataContent?: Redacted.Redacted<string>;
   /**
    * Base64 cloud-init user data. Changing it replaces the virtual machine.
    * @default none
    */
-  userDataContent?: string;
+  userDataContent?: Redacted.Redacted<string>;
   /**
    * Scheduling hints (affinity to racks/machines). Changing them replaces the virtual machine.
    * @default none
@@ -294,7 +296,8 @@ export const VirtualMachineProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         !sameArm(news.resourceGroup, output.resourceGroup) ||
         (news.name !== undefined && !sameArm(news.name, output.virtualMachineName)) ||

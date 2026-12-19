@@ -90,6 +90,11 @@ Import pulls from any public git URL. Both return at once with
 
 ## Deleting
 
+To reclaim space after deleting a branch or rewriting history without
+deleting the repository, run [garbage collection](/git/garbage-collection).
+
+To delete the entire repository:
+
 ```typescript
 yield* client.repos.delete({ params: { owner: "acme", repo: "web" } });
 ```

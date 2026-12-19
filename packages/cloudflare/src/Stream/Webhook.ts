@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
-import { toRedacted } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 
 const TypeId = "Cloudflare.Stream.Webhook" as const;
@@ -132,7 +131,7 @@ export const WebhookProvider = () =>
       if (observed !== undefined && observed.notificationUrl === news.notificationUrl) {
         return toAttributes(observed, acct);
       }
-      const updated = yield* stream.putWebhook({
+      const updated = yield* stream.replaceWebhook({
         accountId: acct,
         notificationUrl: news.notificationUrl,
       });
@@ -157,11 +156,11 @@ const getWebhook = (accountId: string) =>
   stream.getWebhook({ accountId }).pipe(Effect.catchTag("WebhookNotFound", () => Effect.undefined));
 
 const toAttributes = (
-  webhook: stream.GetWebhookResponse | stream.PutWebhookResponse,
+  webhook: stream.GetWebhookResponse | stream.ReplaceWebhookResponse,
   accountId: string,
 ): WebhookAttributes => ({
   accountId,
   notificationUrl: webhook.notificationUrl ?? "",
   modified: webhook.modified ?? undefined,
-  secret: toRedacted(webhook.secret ?? ""),
+  secret: webhook.secret ?? Redacted.make(""),
 });

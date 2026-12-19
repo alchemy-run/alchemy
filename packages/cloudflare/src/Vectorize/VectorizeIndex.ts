@@ -181,7 +181,7 @@ export const IndexProvider = () =>
     }),
     lookup: Effect.fn(function* (props) {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* vectorize.getIndex({ accountId, indexName: props.name }).pipe(
+      return yield* vectorize.getVectorize({ accountId, indexName: props.name }).pipe(
         Effect.map((index) => toAttributes(index, props.name, accountId)),
         Effect.catchTag(["NotFound", "Gone"], () => Effect.undefined),
       );
@@ -190,7 +190,7 @@ export const IndexProvider = () =>
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
       const name = output?.indexName ?? (yield* createIndexName(id, olds?.name));
-      return yield* vectorize.getIndex({ accountId: acct, indexName: name }).pipe(
+      return yield* vectorize.getVectorize({ accountId: acct, indexName: name }).pipe(
         Effect.map((index) => toAttributes(index, name, acct)),
         Effect.catchTag(["NotFound", "Gone"], () => Effect.undefined),
       );
@@ -205,7 +205,7 @@ export const IndexProvider = () =>
       // identifier; fall back through a NotFound to the create path so
       // we recover from out-of-band deletes or partial state-persistence.
       let observed = yield* vectorize
-        .getIndex({
+        .getVectorize({
           accountId,
           indexName,
         })
@@ -216,7 +216,7 @@ export const IndexProvider = () =>
       // re-reading it.
       if (!observed) {
         observed = yield* vectorize
-          .createIndex({
+          .createVectorize({
             accountId,
             name: indexName,
             config: buildConfig(news),
@@ -224,7 +224,7 @@ export const IndexProvider = () =>
           })
           .pipe(
             Effect.catchTag("IndexAlreadyExists", () =>
-              vectorize.getIndex({ accountId, indexName }),
+              vectorize.getVectorize({ accountId, indexName }),
             ),
           );
       }
@@ -233,7 +233,7 @@ export const IndexProvider = () =>
     }),
     delete: Effect.fn(function* ({ output }) {
       yield* vectorize
-        .deleteIndex({
+        .deleteVectorize({
           accountId: output.accountId,
           indexName: output.indexName,
         })
@@ -241,7 +241,7 @@ export const IndexProvider = () =>
     }),
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* vectorize.listIndexes.pages({ accountId }).pipe(
+      return yield* vectorize.listVectorize.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -261,7 +261,7 @@ export const IndexProvider = () =>
   });
 
 const toAttributes = (
-  index: vectorize.GetIndexResponse | vectorize.CreateIndexResponse,
+  index: vectorize.GetVectorizeResponse | vectorize.CreateVectorizeResponse,
   name: string,
   accountId: string,
 ): IndexAttributes => ({
@@ -280,7 +280,7 @@ const createIndexName = (id: string, name: string | undefined) =>
     return name ?? (yield* createPhysicalName({ id, lowercase: true }));
   });
 
-const buildConfig = (news: IndexProps): vectorize.CreateIndexRequest["config"] =>
+const buildConfig = (news: IndexProps): vectorize.CreateVectorizeRequestConfig =>
   news.preset !== undefined
     ? // `Preset` is intentionally open (`| (string & {})`) so
       // new Cloudflare presets aren't blocked by stale types. The
@@ -288,7 +288,7 @@ const buildConfig = (news: IndexProps): vectorize.CreateIndexRequest["config"] =
       // through for the API call.
       ({
         preset: news.preset as never,
-      } as vectorize.CreateIndexRequest["config"])
+      } as vectorize.CreateVectorizeRequestConfig)
     : {
         dimensions: news.dimensions!,
         metric: news.metric ?? DEFAULT_METRIC,

@@ -180,7 +180,7 @@ export const uploadVhd = (where: {
     const base = { subscriptionId, ...where };
     const cred = yield* hybridnetwork.ListArtifactManifestCredential(base);
     const sas = cred.containerCredentials?.[0]?.containerSasUri;
-    const sasUri = sas === undefined ? "" : Redacted.isRedacted(sas) ? Redacted.value(sas) : sas;
+    const sasUri = sas === undefined ? "" : Redacted.value(sas);
     const [prefix, token] = sasUri.split("?", 2);
     const blobUrl = `${prefix}/${vhd.name.slice(0, -4).replaceAll("-", "")}-${vhd.version}.vhd?${token}`;
     const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
@@ -224,12 +224,7 @@ export const uploadTemplate = (where: {
     const cred = yield* hybridnetwork.ListArtifactManifestCredential(base);
     const server = (cred.acrServerUrl ?? "").replace(/^https?:\/\//, "");
     const repo = template.name;
-    const password =
-      cred.acrToken === undefined
-        ? ""
-        : Redacted.isRedacted(cred.acrToken)
-          ? Redacted.value(cred.acrToken)
-          : cred.acrToken;
+    const password = cred.acrToken === undefined ? "" : Redacted.value(cred.acrToken);
     const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
     // Exchange the scoped token for a registry access token (docker auth).
     const tokenResponse = yield* client.execute(

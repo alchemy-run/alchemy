@@ -45,7 +45,7 @@ import {
 import { answerFramed, decodeFramedRequest } from "../Rpc.ts";
 import { runtimeConfigProvider } from "../Runtime.ts";
 import { entrypointLayer, stackFromEnv } from "../Runtime/Bootstrap.ts";
-import { unpackEnvValue, type BaseRuntimeContext } from "../RuntimeContext.ts";
+import { readEnvValue, unpackEnvValue, type BaseRuntimeContext } from "../RuntimeContext.ts";
 import { Identity } from "./Host.ts";
 import { originOf, originToken } from "./Token.ts";
 
@@ -220,8 +220,9 @@ export const serve = Effect.fnUntraced(function* (
   },
 ) {
   const host = yield* Effect.context<never>();
-  // Bound values are read raw, never through Config (see unpackEnvValue).
-  const env = options?.env ?? (process.env as Record<string, unknown>);
+  // A platform whose environment is an object of bindings (a Worker's) hands
+  // it in; a process host's is already the process environment.
+  const env = options?.env;
   // What this instance's Construction builds for the sandbox.
   const held = yield* makeHeld;
   // The services Construction built, once it has. A Construction that
@@ -230,9 +231,9 @@ export const serve = Effect.fnUntraced(function* (
   const building = yield* Semaphore.make(1);
 
   const construct = Effect.suspend(() => {
-    // Bindings read their values from the process environment.
-    for (const [key, value] of Object.entries(env)) {
-      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- written, for bindings that read bound values raw (see unpackEnvValue)
+    // Bindings and the runtime's ConfigProvider read the process environment.
+    for (const [key, value] of Object.entries(env ?? {})) {
+      // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- bootstrap: fills the environment the runtime's ConfigProvider reads
       if (typeof value === "string") process.env[key] = value;
     }
     const layer = entrypointLayer(entrypoint).pipe(
@@ -263,7 +264,10 @@ export const serve = Effect.fnUntraced(function* (
     const url = new URL(request.url, "http://gateway");
     // A load balancer's health check carries no token and learns nothing.
     if (request.method === "GET" && url.pathname === "/") return HttpServerResponse.text("ok");
-    const expected = unpackEnvValue<unknown>(env[TOKEN_KEY] as string | undefined);
+    const expected =
+      env !== undefined
+        ? unpackEnvValue<unknown>(env[TOKEN_KEY] as string | undefined)
+        : yield* readEnvValue<unknown>(TOKEN_KEY);
     const secret = Redacted.isRedacted(expected)
       ? String(Redacted.value(expected))
       : typeof expected === "string"

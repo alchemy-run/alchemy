@@ -20,6 +20,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -27,7 +28,6 @@ import {
   fingerprint,
   lower,
   matchesDesired,
-  reveal,
   sameLocation,
 } from "./common.ts";
 
@@ -56,7 +56,7 @@ export interface ConnectedEnvironmentProps {
   /** Static IP of the environment's ingress. Changing it replaces the environment. */
   staticIp?: string;
   /** Application Insights connection string Dapr exports telemetry to. */
-  daprAIConnectionString?: string | Redacted.Redacted<string>;
+  daprAIConnectionString?: Redacted.Redacted<string>;
   /** Custom DNS suffix and its certificate. */
   customDomainConfiguration?: app.CustomDomainConfigurationInput;
   /**
@@ -149,7 +149,7 @@ const toProperties = (
   props: ConnectedEnvironmentProps,
 ): app.ConnectedEnvironmentPropertiesInput => ({
   staticIp: props.staticIp,
-  daprAIConnectionString: reveal(props.daprAIConnectionString),
+  daprAIConnectionString: props.daprAIConnectionString,
   customDomainConfiguration: props.customDomainConfiguration,
 });
 
@@ -171,7 +171,8 @@ export const ConnectedEnvironmentProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         (news.name !== undefined && news.name !== output.environmentName) ||

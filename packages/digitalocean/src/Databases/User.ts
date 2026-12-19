@@ -7,7 +7,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
 import { ignoreNotFound, noneIfNotFound } from "../internal/notFound.ts";
-import { toRedactedOrUndefined } from "../internal/redacted.ts";
 import type { Providers } from "../Providers.ts";
 import { waitUntilOnline } from "./Cluster.ts";
 
@@ -89,7 +88,7 @@ const toAttrs = (clusterId: string, user: DO.DatabaseUser): UserAttributes => ({
   clusterId,
   name: user.name,
   role: user.role,
-  password: toRedactedOrUndefined(user.password),
+  password: user.password,
 });
 
 export const UserProvider = () =>
