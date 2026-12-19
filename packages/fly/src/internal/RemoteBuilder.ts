@@ -4,7 +4,7 @@ import {
   type RegistryCredentials,
 } from "@alchemy.run/docker/Docker";
 import { Query } from "@distilled.cloud/core/query";
-import { Fly, GraphQLLive } from "@distilled.cloud/fly-io/GraphQL";
+import { Fly } from "@distilled.cloud/fly-io/GraphQL";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -95,9 +95,7 @@ const depot = Effect.fn(function* <A>(
 });
 
 const basicAuth = ({ username, password }: RegistryCredentials) =>
-  Base64.encode(
-    `${username}:${Redacted.isRedacted(password) ? Redacted.value(password) : password}`,
-  );
+  Base64.encode(`${username}:${Redacted.value(password)}`);
 
 const platformOf = (platform: string) =>
   /arm|aarch/.test(platform) ? "BUILDER_PLATFORM_ARM64" : "BUILDER_PLATFORM_AMD64";
@@ -162,9 +160,7 @@ export const buildOnRemoteBuilder = Effect.fn(function* (input: RemoteBuildInput
 
 const buildOnce = Effect.fn(function* (input: RemoteBuildInput) {
   const note = input.note ?? ((_message: string) => Effect.void);
-  const { buildId, buildToken: token } = yield* ensureDepotRemoteBuilder(input.appName).pipe(
-    Effect.provide(GraphQLLive),
-  );
+  const { buildId, buildToken: token } = yield* ensureDepotRemoteBuilder(input.appName);
   if (buildId === null || token === null) {
     return yield* new RemoteBuilderError({
       operation: "ensureDepotRemoteBuilder",

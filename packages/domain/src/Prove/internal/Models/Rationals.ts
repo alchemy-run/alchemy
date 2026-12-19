@@ -37,8 +37,10 @@ export const make = (kit: Kit) => {
     fold: (a: Known, b: Known) => Known,
     formula: (a: string, b: string) => string,
   ): Model =>
-    dual(name, 2, ([self, that], site) =>
-      Effect.gen(function* () {
+    dual(
+      name,
+      2,
+      Effect.fn(function* ([self, that], site) {
         const a = yield* fractionOf(name, self, site);
         const b = yield* fractionOf(name, that, site);
         const known = both(a, b);
@@ -53,8 +55,10 @@ export const make = (kit: Kit) => {
     fold: (a: Known, b: Known) => boolean,
     operator: string,
   ): Model =>
-    dual(name, 2, ([self, that], site) =>
-      Effect.gen(function* () {
+    dual(
+      name,
+      2,
+      Effect.fn(function* ([self, that], site) {
         const a = yield* fractionOf(name, self, site);
         const b = yield* fractionOf(name, that, site);
         const known = both(a, b);
@@ -89,13 +93,20 @@ export const make = (kit: Kit) => {
           : wrongArguments(site, name);
 
   /** One fraction over another: nothing when the second is zero. */
-  const quotient = (name: string, a: Fraction, b: Fraction, site: Site): Eval<V | undefined> =>
-    Effect.gen(function* () {
-      const zero = Brands.isFraction(b)
-        ? Rational.isZero(b)
-        : yield* host.decide(Value.term("Bool", `(= ${b.text} 0.0)`), site);
-      return zero ? undefined : divided(a, b);
-    });
+  const quotient: (
+    name: string,
+
+    a: Fraction,
+
+    b: Fraction,
+
+    site: Site,
+  ) => Eval<V | undefined> = Effect.fn(function* (name, a, b, site) {
+    const zero = Brands.isFraction(b)
+      ? Rational.isZero(b)
+      : yield* host.decide(Value.term("Bool", `(= ${b.text} 0.0)`), site);
+    return zero ? undefined : divided(a, b);
+  });
   const divided = (a: Fraction, b: Fraction): V => {
     const known = both(a, b);
     return known
@@ -125,14 +136,12 @@ export const make = (kit: Kit) => {
           ),
         );
 
-  const made =
-    (name: string): Model =>
-    ([numerator, denominator], site) =>
-      Effect.gen(function* () {
-        const n = yield* bigOf(name, numerator, site);
-        const d = yield* bigOf(name, denominator, site);
-        return (yield* quotient(name, n, d, site)) ?? Value.undef;
-      });
+  const made = (name: string): Model =>
+    Effect.fn(function* ([numerator, denominator], site) {
+      const n = yield* bigOf(name, numerator, site);
+      const d = yield* bigOf(name, denominator, site);
+      return (yield* quotient(name, n, d, site)) ?? Value.undef;
+    });
 
   const sum = combining("Rational.sum", Rational.sum, (a, b) => `(+ ${a} ${b})`);
   const multiply = combining("Rational.multiply", Rational.multiply, (a, b) => `(* ${a} ${b})`);
@@ -223,16 +232,20 @@ export const make = (kit: Kit) => {
       (a, b) => `(- ${a} ${b})`,
     ),
     "effect/Rational:multiply": multiply,
-    "effect/Rational:divide": dual("Rational.divide", 2, ([self, that], site) =>
-      Effect.gen(function* () {
+    "effect/Rational:divide": dual(
+      "Rational.divide",
+      2,
+      Effect.fn(function* ([self, that], site) {
         const a = yield* fractionOf("Rational.divide", self, site);
         const b = yield* fractionOf("Rational.divide", that, site);
         const made = yield* quotient("Rational.divide", a, b, site);
         return made ? Value.some(made) : Value.none;
       }),
     ),
-    "effect/Rational:divideUnsafe": dual("Rational.divideUnsafe", 2, ([self, that], site) =>
-      Effect.gen(function* () {
+    "effect/Rational:divideUnsafe": dual(
+      "Rational.divideUnsafe",
+      2,
+      Effect.fn(function* ([self, that], site) {
         const a = yield* fractionOf("Rational.divideUnsafe", self, site);
         const b = yield* fractionOf("Rational.divideUnsafe", that, site);
         return (
@@ -302,15 +315,14 @@ export const make = (kit: Kit) => {
       Rational.isInteger,
       (a) => `(is_int ${a})`,
     ),
-    "effect/Rational:sign": ([self], site) =>
-      Effect.gen(function* () {
-        const a = yield* fractionOf("Rational.sign", self, site);
-        if (Brands.isFraction(a)) return a.pipe(Rational.sign, Value.num);
-        if (yield* host.decide(Value.term("Bool", `(< ${a.text} 0.0)`), site)) return Value.num(-1);
-        return (yield* host.decide(Value.term("Bool", `(> ${a.text} 0.0)`), site))
-          ? Value.num(1)
-          : Value.num(0);
-      }),
+    "effect/Rational:sign": Effect.fn(function* ([self], site) {
+      const a = yield* fractionOf("Rational.sign", self, site);
+      if (Brands.isFraction(a)) return a.pipe(Rational.sign, Value.num);
+      if (yield* host.decide(Value.term("Bool", `(< ${a.text} 0.0)`), site)) return Value.num(-1);
+      return (yield* host.decide(Value.term("Bool", `(> ${a.text} 0.0)`), site))
+        ? Value.num(1)
+        : Value.num(0);
+    }),
     "effect/Rational:sumAll": all("Rational.sumAll", sum, 0n),
     "effect/Rational:multiplyAll": all("Rational.multiplyAll", multiply, 1n),
     "effect/Rational:format": known("Rational.format", (a) => a.pipe(Rational.format, Value.str)),

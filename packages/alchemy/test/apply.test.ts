@@ -824,6 +824,20 @@ describe("basic operations", { tags: ["unit", "local"] }, () => {
     }),
   );
 
+  test.provider("a stage-dependent field resolves through Output.fromEffect (#1220)", (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const string = yield* Effect.gen(function* () {
+        const B = yield* TestResource("B", {
+          string: Output.fromEffect(Stack.useSync((s) => `site-${s.stage}`)),
+        });
+        return B.string;
+      }).pipe(stack.deploy);
+      expect(string).toEqual(`site-${stack.stage}`);
+      yield* stack.destroy();
+    }),
+  );
+
   test.provider("a mapEffect read by many props runs once per deploy", (stack) =>
     Effect.gen(function* () {
       let runs = 0;
@@ -1953,6 +1967,56 @@ describe("circularity via bindings", { tags: ["unit", "local"] }, () => {
         expect(bSawAUpdated).toEqual([true]);
         expect(output.A.env).toEqual({ PEER: "b" });
         expect(output.B.env).toEqual({ PEER: "a-v2" });
+      }),
+    );
+
+    // Two separate cycles, `A <-> APeer` and `B <-> BPeer`, where `B` reads
+    // `A`'s changing `string`. `A` and `B` are both cycle members, but not of
+    // the same cycle: `B` must wait for `A`'s update instead of starting
+    // against the previous output `A` publishes early for its own peer.
+    test.provider("an update in one cycle waits for its upstream in another cycle", (stack) =>
+      Effect.gen(function* () {
+        const program = (version: string) =>
+          Effect.gen(function* () {
+            const A = yield* BindingTarget("A", { name: "a", string: `a-${version}` });
+            const APeer = yield* BindingTarget("APeer", { name: "ap", string: A.string });
+            yield* A.bind("FromAPeer", { env: { PEER: APeer.string } });
+            const B = yield* BindingTarget("B", { name: "b", string: A.string });
+            const BPeer = yield* BindingTarget("BPeer", { name: "bp", string: B.string });
+            yield* B.bind("FromBPeer", { env: { PEER: BPeer.string } });
+            return { A, B };
+          });
+
+        yield* stack.deploy(program("v1"));
+
+        const plan = yield* stack.plan(program("v2"));
+        expect([...plan.cycleMembers].sort()).toEqual(["A", "APeer", "B", "BPeer"]);
+        expect(plan.cycles.get("B")?.has("A")).toBe(false);
+
+        let aUpdated = false;
+        const bSaw: Array<{ aUpdated: boolean; string: unknown }> = [];
+        const output = yield* program("v2").pipe(
+          stack.deploy,
+          hook({
+            update: (id, props) =>
+              id === "A"
+                ? // Give B every chance to run first if nothing orders it.
+                  Effect.sleep("50 millis").pipe(
+                    Effect.andThen(
+                      Effect.sync(() => {
+                        aUpdated = true;
+                      }),
+                    ),
+                  )
+                : id === "B"
+                  ? Effect.sync(() => void bSaw.push({ aUpdated, string: props.string }))
+                  : Effect.void,
+          }),
+        );
+
+        // B's first update ran after A's, against A's new output.
+        expect(bSaw[0]).toEqual({ aUpdated: true, string: "a-v2" });
+        expect(output.B.string).toEqual("a-v2");
       }),
     );
 
@@ -4184,6 +4248,103 @@ describe("dependent resources (A -> B)", { tags: ["unit", "local"] }, () => {
 // THREE-LEVEL DEPENDENCY CHAIN (A -> B -> C where C depends on B, B depends on A)
 // =============================================================================
 
+// #4080: `drift` re-resolves saved props from these after it recreates A.
+describe("references persisted with a resource", { tags: ["unit", "local"] }, () => {
+  test.provider("a deploy saves where each prop and binding value came from", (stack) =>
+    Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "a-value" });
+        yield* TestResource("B", { string: A.string });
+        const target = yield* BindingTarget("Target", { name: "target" });
+        yield* target.bind("Env", { env: { A: A.string } });
+      }).pipe(stack.deploy);
+
+      expect(yield* getState("B")).toMatchObject({
+        status: "created",
+        props: { string: "a-value" },
+        refs: { props: [{ path: ["string"], fqn: "A", attr: ["string"] }], bindings: {} },
+      });
+      expect((yield* getState("Target")).refs).toEqual({
+        props: [],
+        bindings: { Env: [{ path: ["env", "A"], fqn: "A", attr: ["string"] }] },
+      });
+      expect((yield* getState("A")).refs).toEqual({ props: [], bindings: {} });
+    }),
+  );
+
+  test.provider("an update saves the references of the new props", (stack) =>
+    Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "a-value" });
+        yield* TestResource("C", { string: "c-value" });
+        yield* TestResource("B", { string: A.string });
+      }).pipe(stack.deploy);
+
+      yield* Effect.gen(function* () {
+        yield* TestResource("A", { string: "a-value" });
+        const C = yield* TestResource("C", { string: "c-value" });
+        yield* TestResource("B", { string: C.string });
+      }).pipe(stack.deploy);
+
+      expect(yield* getState("B")).toMatchObject({
+        status: "updated",
+        props: { string: "c-value" },
+        refs: { props: [{ path: ["string"], fqn: "C", attr: ["string"] }], bindings: {} },
+      });
+    }),
+  );
+
+  // Nothing to reconcile, but the row would otherwise keep pointing at A.
+  test.provider("a prop that moves to another resource with the same value is saved", (stack) =>
+    Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "same" });
+        yield* TestResource("C", { string: "same" });
+        yield* TestResource("B", { string: A.string });
+      }).pipe(stack.deploy);
+
+      const plan = Effect.gen(function* () {
+        yield* TestResource("A", { string: "same" });
+        const C = yield* TestResource("C", { string: "same" });
+        yield* TestResource("B", { string: C.string });
+      });
+      expect(actionOfPlan(yield* stack.plan(plan), "B")).toEqual("noop");
+      yield* stack.deploy(plan);
+
+      expect(yield* getState("B")).toMatchObject({
+        status: "created",
+        refs: { props: [{ path: ["string"], fqn: "C", attr: ["string"] }] },
+      });
+    }),
+  );
+
+  // A row from before state format 2 has no `refs`.
+  test.provider("a deploy records the references of a row that has none", (stack) =>
+    Effect.gen(function* () {
+      const program = Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "a-value" });
+        yield* TestResource("B", { string: A.string });
+      });
+      yield* stack.deploy(program);
+      const state = yield* yield* State;
+      const row = yield* getState("B");
+      yield* state.set({
+        stack: stack.name,
+        stage: stack.stage,
+        fqn: "B",
+        value: { ...row, refs: undefined },
+      });
+
+      expect(actionOfPlan(yield* stack.plan(program), "B")).toEqual("noop");
+      yield* stack.deploy(program);
+      expect((yield* getState("B")).refs).toEqual({
+        props: [{ path: ["string"], fqn: "A", attr: ["string"] }],
+        bindings: {},
+      });
+    }),
+  );
+});
+
 describe("three-level dependency chain (A -> B -> C)", { tags: ["unit", "local"] }, () => {
   describe("happy path", () => {
     test.provider("create A then B then C", (stack) =>
@@ -6161,6 +6322,42 @@ describe("Redacted props/outputs survive deploy", { tags: ["unit", "local"] }, (
       expect(Redacted.value(created.redactedArray![0]!)).toBe("a");
       expect(Redacted.isRedacted(created.redactedArray![1]!)).toBe(true);
       expect(Redacted.value(created.redactedArray![1]!)).toBe("b");
+    }),
+  );
+
+  // `Redacted.make(output)` used to reach the provider as the Output itself:
+  // a Redacted is a leaf to the engine, so nothing inside it was resolved and
+  // it added no dependency (an S3 bucket was created before its KMS key).
+  test.provider("resolves an Output wrapped in Redacted, and orders its source first", (stack) =>
+    Effect.gen(function* () {
+      const output = yield* Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "key-arn" });
+        const B = yield* TestResource("B", {
+          string: "y",
+          redacted: Redacted.make(A.string),
+          redactedArray: [Redacted.make(Output.interpolate`${A.string}-2`)],
+        });
+        return { A, B };
+      }).pipe(stack.deploy);
+
+      expect(Redacted.isRedacted(output.B.redacted)).toBe(true);
+      expect(Redacted.value(output.B.redacted!)).toBe("key-arn");
+      expect(Redacted.value(output.B.redactedArray![0]!)).toBe("key-arn-2");
+
+      const bState = yield* getState("B");
+      expect(Redacted.isRedacted((bState!.props as any).redacted)).toBe(true);
+      expect(Redacted.value((bState!.props as any).redacted)).toBe("key-arn");
+
+      // Redeploying the same program is a no-op.
+      const plan = yield* Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "key-arn" });
+        yield* TestResource("B", {
+          string: "y",
+          redacted: Redacted.make(A.string),
+          redactedArray: [Redacted.make(Output.interpolate`${A.string}-2`)],
+        });
+      }).pipe(stack.plan);
+      expect(plan.resources.B?.action).toBe("noop");
     }),
   );
 
@@ -10771,6 +10968,42 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
       yield* stack.destroy();
     }),
   );
+
+  // Like the cases above and below, but `Name` sits in a cycle of its own (a
+  // self-binding). It is still outside `Subject`'s cycle, so `Subject` waits
+  // for it and checks the resolved name before precreate (and before a
+  // delete-first replacement deletes the previous generation).
+  for (const deleteFirst of [false, true]) {
+    test.provider(
+      `a cyclic replacement checks a name from another cycle first (deleteFirst=${deleteFirst})`,
+      (stack) =>
+        Effect.gen(function* () {
+          const crossCycle = (name: string) =>
+            Effect.gen(function* () {
+              const source = yield* BindingTarget("Name", { string: name });
+              yield* source.bind("Self", { env: { SELF: source.string } });
+              return yield* named({ name: source.string }, true);
+            });
+          const cloud = yield* Cloud;
+          yield* stack.destroy();
+          cloud.owners.clear();
+          cloud.crash.clear();
+          cloud.deleteFirst = false;
+          yield* stack.deploy(crossCycle("old"));
+          cloud.events.length = 0;
+          cloud.outputs.length = 0;
+          cloud.deleteFirst = deleteFirst;
+
+          yield* stack.deploy(crossCycle("fresh"));
+          expect(cloud.events).toEqual(
+            deleteFirst
+              ? ["read fresh", "delete old", "precreate fresh", "reconcile fresh"]
+              : ["read fresh", "precreate fresh", "reconcile fresh", "delete old"],
+          );
+          yield* stack.destroy();
+        }),
+    );
+  }
 
   test.provider(
     "a cyclic delete-first replacement checks a name from outside its cycle first",

@@ -1,6 +1,7 @@
 import type * as agentcore from "@distilled.cloud/aws/bedrock-agentcore";
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
+import type { Harness } from "./Harness.ts";
 import type { Runtime } from "./Runtime.ts";
 
 export interface InvokeAgentRuntimeCommandRequest extends Omit<
@@ -42,7 +43,7 @@ export interface InvokeAgentRuntimeCommandRequest extends Omit<
 export interface InvokeAgentRuntimeCommand extends Binding.Service<
   InvokeAgentRuntimeCommand,
   "AWS.BedrockAgentCore.InvokeAgentRuntimeCommand",
-  <R extends Runtime>(
+  <R extends Runtime | Harness>(
     runtime: R,
   ) => Effect.Effect<
     (

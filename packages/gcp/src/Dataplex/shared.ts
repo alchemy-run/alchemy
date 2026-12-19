@@ -184,7 +184,7 @@ const emptyOnMissing = <A, E extends { readonly _tag: string }, R>(
     ),
   );
 
-// `us-central1` was the fixed default before `GCP.Region`; list paths keep
+// `us-central1` was the fixed default before `GCP.region`; list paths keep
 // it alongside the stack region so resources created under it are found.
 const listLocations = (region: string) => [...new Set([region, "us-central1"])];
 

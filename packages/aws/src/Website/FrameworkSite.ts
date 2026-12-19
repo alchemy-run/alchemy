@@ -1,10 +1,8 @@
 import { createHash } from "node:crypto";
-import { AlchemyContext } from "alchemy/AlchemyContext";
 import type { MemoOptions } from "alchemy/Command/Memo";
 import type { Input, InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
-import { ProviderModePolicy } from "alchemy/ProviderMode";
-import { Server, type ServerDevProps } from "alchemy/Website/Server";
+import type { ServerDevProps } from "alchemy/Website/Server";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -12,6 +10,7 @@ import { Function as LambdaFunction, type FunctionProps } from "../Lambda/Functi
 import { WebFunction } from "../Lambda/WebFunction.ts";
 import { WebFunctionEndpoint } from "../Lambda/WebFunctionEndpoint.ts";
 import { asRouterDomain, registerDevRouterRoute } from "./DevRouterRoute.ts";
+import { frameworkSiteMode } from "./internal.ts";
 import {
   normalizeWebsiteDomain,
   type WebsiteAssetsConfig,
@@ -48,10 +47,11 @@ export interface FrameworkSiteBaseProps {
    */
   assets?: WebsiteAssetsConfig;
   /**
-   * Options for the local dev server that runs this site under
-   * `alchemy dev`.
+   * Under `alchemy dev`, use the framework dev server (default), an external
+   * server, or `{ mode: "preview" }` to serve the production build in floci
+   * without HMR. Ignored by `alchemy deploy`.
    */
-  dev?: ServerDevProps;
+  dev?: ServerDevProps | { mode: "preview" };
   /**
    * Optional custom domain. A string is shorthand for `{ name }`; `null`
    * explicitly clears a previously set domain. Set `domain.router` to
@@ -90,6 +90,22 @@ export interface FrameworkSiteBaseProps {
    * User-defined tags applied to created resources.
    */
   tags?: Record<string, string>;
+  /**
+   * Send the SSR server's outbound traffic through your VPC, e.g. to reach
+   * a database that only accepts private connections. Works with both
+   * servers. Use at least two subnets in different Availability Zones;
+   * private subnets need a NAT gateway to reach the internet. Can't be
+   * combined with `regions`.
+   */
+  vpc?: WebsiteServerVpc;
+}
+
+/** Subnets and security groups the SSR server's outbound traffic uses. */
+export interface WebsiteServerVpc {
+  /** Subnets the server's network interfaces are created in. */
+  subnetIds: string[];
+  /** Security groups applied to the server's network interfaces. */
+  securityGroupIds: string[];
 }
 
 /** The SSR server on a Lambda Web Function (the default). */
@@ -159,19 +175,37 @@ export class WebsiteRegionsRequireWebFunction extends Data.TaggedError(
   "WebsiteRegionsRequireWebFunction",
 )<{ site: string; message: string }> {}
 
-/** Fail at plan when `regions` is combined with `server: "function"`. */
+/** `vpc` was combined with `regions`; VPC egress works only in the home Region. */
+export class WebsiteVpcRequiresHomeRegion extends Data.TaggedError("WebsiteVpcRequiresHomeRegion")<{
+  site: string;
+  message: string;
+}> {}
+
+/**
+ * Fail at plan when `regions` is combined with `server: "function"` or
+ * with `vpc`.
+ */
 export const checkWebsiteRegions = (
   site: string,
-  props: { server?: "web-function" | "function"; regions?: string[] },
+  props: { server?: "web-function" | "function"; regions?: string[]; vpc?: WebsiteServerVpc },
 ) =>
-  props.server === "function" && props.regions !== undefined && props.regions.length > 0
-    ? Effect.die(
-        new WebsiteRegionsRequireWebFunction({
-          site,
-          message: `"${site}": regions needs the Web Function server. Remove server: "function", or remove regions.`,
-        }),
-      )
-    : Effect.void;
+  props.regions === undefined || props.regions.length === 0
+    ? Effect.void
+    : props.server === "function"
+      ? Effect.die(
+          new WebsiteRegionsRequireWebFunction({
+            site,
+            message: `"${site}": regions needs the Web Function server. Remove server: "function", or remove regions.`,
+          }),
+        )
+      : props.vpc !== undefined
+        ? Effect.die(
+            new WebsiteVpcRequiresHomeRegion({
+              site,
+              message: `"${site}": vpc works only in the home Region. Remove vpc, or remove regions.`,
+            }),
+          )
+        : Effect.void;
 
 /**
  * The endpoint CloudFront reaches a Web Function server through. Without
@@ -274,9 +308,7 @@ export const makeFrameworkSite = Effect.fn("AWS.Website.FrameworkSite")(function
   // fields is unsupported, same as on the Cloudflare side.
   const props = propsIn as FrameworkSiteProps;
   yield* checkWebsiteRegions(`AWS.Website.${config.name} "${id}"`, props);
-  const ctx = yield* AlchemyContext;
-  const remoted = yield* ProviderModePolicy;
-  const isLocal = ctx.dev && remoted !== true;
+  const mode = yield* frameworkSiteMode(props.dev);
 
   const routerDomain = asRouterDomain(normalizeWebsiteDomain(props.domain));
 
@@ -288,13 +320,13 @@ export const makeFrameworkSite = Effect.fn("AWS.Website.FrameworkSite")(function
   // unless the caller asked for a specific host. Standalone dev sites, and
   // `mode: "external"` (we start nothing), keep the framework's default.
   const dev: ServerDevProps | undefined =
-    isLocal && routerDomain && props.dev?.mode !== "external"
-      ? { ...props.dev, host: props.dev?.host ?? "0.0.0.0" }
-      : props.dev;
+    mode.useDevServer && routerDomain && mode.dev?.mode !== "external"
+      ? { ...mode.dev, host: mode.dev?.host ?? "0.0.0.0" }
+      : mode.dev;
 
   const onWebFunction =
     config.webTarget !== undefined && (props.server ?? "web-function") === "web-function";
-  const build = yield* Server("Build", {
+  const build = yield* mode.build({
     framework: config.framework,
     target: onWebFunction ? config.webTarget! : config.target,
     root: props.rootDir,
@@ -304,7 +336,7 @@ export const makeFrameworkSite = Effect.fn("AWS.Website.FrameworkSite")(function
     dev,
   });
 
-  if (isLocal) {
+  if (mode.useDevServer) {
     // Router-attached sites register with the Router in dev exactly as they
     // do live — same resource types and ids — with the framework's dev
     // server standing in for the S3 + Lambda origins.
@@ -360,6 +392,7 @@ export const makeFrameworkSite = Effect.fn("AWS.Website.FrameworkSite")(function
       ...(config.webPrebuilt ? { bundle: false as const } : {}),
       authType: "ApplicationManaged",
       env: props.env,
+      vpc: props.vpc,
       timeout: props.timeout ?? Duration.seconds(30),
       ...(props.server === "function"
         ? {}
@@ -397,6 +430,7 @@ export const makeFrameworkSite = Effect.fn("AWS.Website.FrameworkSite")(function
     runtime: (props.server === "function" ? props.runtime : undefined) ?? "nodejs24.x",
     architecture: props.server === "function" ? props.architecture : undefined,
     memorySize: (props.server === "function" ? props.memorySize : undefined) ?? 1024,
+    vpc: props.vpc,
     timeout: props.timeout ?? Duration.seconds(30),
     env: props.env,
     functionUrl: {

@@ -5,9 +5,17 @@ export * from "./Environment.ts";
 export * as AWSBindings from "./AWSBindings.ts";
 export * from "./Providers.ts";
 export * from "./SandboxSigner.ts";
+export {
+  AwsSecretsError,
+  AwsSecretsProvider,
+  Secrets,
+  type AwsSecretsFailure,
+  type AwsSecretsOptions,
+} from "./SecretsProvider.ts";
 export * from "./StateStore/index.ts";
 
 export { Region } from "@distilled.cloud/aws/Region";
+export { region } from "./Region.ts";
 
 export * as AccessAnalyzer from "./AccessAnalyzer/index.ts";
 export * as Account from "./Account/index.ts";
@@ -147,6 +155,7 @@ export * as MemoryDB from "./MemoryDB/index.ts";
 export * as Neptune from "./Neptune/index.ts";
 export * as NeptuneGraph from "./NeptuneGraph/index.ts";
 export * as NetworkFirewall from "./NetworkFirewall/index.ts";
+export * as NetworkManager from "./NetworkManager/index.ts";
 export * as Notifications from "./Notifications/index.ts";
 export * as NotificationsContacts from "./NotificationsContacts/index.ts";
 export * as OAM from "./OAM/index.ts";

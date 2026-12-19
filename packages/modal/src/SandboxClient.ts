@@ -1,5 +1,5 @@
-import * as persistent from "@distilled.cloud/modal/persistent";
 import * as sandbox from "@distilled.cloud/modal/sandbox";
+import * as sx from "@distilled.cloud/modal/sx";
 import * as router from "@distilled.cloud/modal/task_command_router";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Sandbox from "alchemy/Sandbox";
@@ -21,7 +21,7 @@ import * as Stream from "effect/Stream";
 import { buildImage, gpuConfig, ImageBuildOps, type ImageBuildSpec } from "./ImageBuild.ts";
 import { environmentOf, type ErrorOf, operations, seconds } from "./internal.ts";
 import { connectTcp } from "./internal/TcpConnect.ts";
-import { streamRouter, withRouter } from "./ModalBindings.ts";
+import { type RouterAccess, streamRouter, withRouter } from "./ModalBindings.ts";
 import { type ModalMounts, modalMountsOf, type SandboxMount } from "./Mounts.ts";
 
 /** A sandbox ended (or never became ready) before the call could finish. */
@@ -676,10 +676,10 @@ export const SandboxOps = operations({
   wait: sandbox.sandboxWaitV2,
   terminate: sandbox.sandboxTerminateV2,
   usage: sandbox.sandboxGetTimeRangeStats,
-  createPersistent: persistent.createPersistentSandbox,
-  getPersistent: persistent.getPersistentSandbox,
-  resumePersistent: persistent.resumePersistentSandbox,
-  terminatePersistent: persistent.terminatePersistentSandbox,
+  createPersistent: sx.createSxSandbox,
+  getPersistent: sx.getSxSandbox,
+  resumePersistent: sx.resumeSxSandbox,
+  terminatePersistent: sx.terminateSxSandbox,
   images: ImageBuildOps,
   http: HttpClient.HttpClient,
 });
@@ -690,7 +690,7 @@ export type SandboxOps = Effect.Success<typeof SandboxOps>;
 const routerOps = {
   execStart: withRouter(router.taskExecStart),
   execStdinWrite: withRouter(router.taskExecStdinWrite),
-  execStdioRead: withRouter(router.taskExecStdioRead),
+  execStdioRead: streamRouter(router.taskExecStdioRead),
   execWait: withRouter(router.taskExecWait),
   // A running command's output, each chunk as the router sends it; the
   // stream ends when the command closes the descriptor.
@@ -756,7 +756,7 @@ export const sandboxHandle = (
   });
 
   const viaRouter = <Op, A, E>(
-    resolve: (access: { readonly url: string; readonly jwt: string }) => Effect.Effect<Op>,
+    resolve: (access: RouterAccess) => Effect.Effect<Op>,
     f: (op: Op, taskId: string) => Effect.Effect<A, E>,
   ) =>
     Effect.gen(function* () {
@@ -827,8 +827,8 @@ export const sandboxHandle = (
       });
     }
     const read = (fileDescriptor: router.TaskExecStdioFileDescriptor) =>
-      stdioRead({ taskId: id, execId, offset: "0", fileDescriptor }).pipe(
-        Effect.map(({ items }) => streamText(items)),
+      Stream.runCollect(stdioRead({ taskId: id, execId, offset: "0", fileDescriptor })).pipe(
+        Effect.map(streamText),
       );
     const [stdout, stderr, exit] = yield* Effect.all(
       [
@@ -1346,7 +1346,7 @@ export interface PersistentSandboxHandleOf<R> {
   /** Terminate the box for good. */
   terminate(): Effect.Effect<
     void,
-    Exclude<SandboxOpError<"terminatePersistent">, { readonly _tag: "PersistentSandboxNotFound" }>,
+    Exclude<SandboxOpError<"terminatePersistent">, { readonly _tag: "SxSandboxNotFound" }>,
     R
   >;
 }
@@ -1362,7 +1362,7 @@ export const persistentSandboxHandle = (
 ): RawPersistentSandboxHandle => ({
   persistentSandboxId,
   session: Effect.fn(function* () {
-    const { currentSandboxId } = yield* ops.getPersistent({ persistentSandboxId });
+    const { currentSandboxId } = yield* ops.getPersistent({ sxId: persistentSandboxId });
     // `currentSandboxId` is the most recent session, running or finished. A
     // zero-timeout wait reports a result only once that session has ended.
     if (currentSandboxId) {
@@ -1371,9 +1371,9 @@ export const persistentSandboxHandle = (
     }
     // A paused box resumes from its last session's filesystem. Modal answers
     // busy while the previous session is still saving it.
-    const resumed = yield* ops.resumePersistent({ persistentSandboxId }).pipe(
+    const resumed = yield* ops.resumePersistent({ sxId: persistentSandboxId }).pipe(
       Effect.retry({
-        while: (error) => error._tag === "PersistentSandboxBusy",
+        while: (error) => error._tag === "SxSandboxBusy",
         schedule: Schedule.spaced("1 second"),
         times: 60,
       }),
@@ -1387,8 +1387,8 @@ export const persistentSandboxHandle = (
   }),
   terminate: Effect.fn(function* () {
     yield* ops
-      .terminatePersistent({ persistentSandboxId })
-      .pipe(Effect.catchTag("PersistentSandboxNotFound", () => Effect.void));
+      .terminatePersistent({ sxId: persistentSandboxId })
+      .pipe(Effect.catchTag("SxSandboxNotFound", () => Effect.void));
   }),
 });
 
@@ -1407,10 +1407,10 @@ export const createPersistentSandbox = Effect.fn(function* (
       yield* modalMountsOf(options.mounts),
     ),
   });
-  if (!created.persistentSandboxId) {
+  if (!created.sxId) {
     return yield* new SandboxUnexpectedResponse({
       message: "Modal returned no persistent sandbox id",
     });
   }
-  return persistentSandboxHandle(ops, created.persistentSandboxId, target);
+  return persistentSandboxHandle(ops, created.sxId, target);
 });

@@ -16,6 +16,7 @@ import { Random } from "alchemy/Random";
 import { packEnvValue, unpackEnvValue } from "alchemy/RuntimeContext";
 import { Self } from "alchemy/Self";
 import { Stack } from "alchemy/Stack";
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -77,11 +78,11 @@ export interface PoolSettings {
    */
   shardGroups?: string[];
   /**
-   * At most how many connections each runner holds in each of its pools to
-   * the cluster's database: the cluster's own, and a Domain model's storage
-   * when the runner hosts one. Every runner, old and new, holds its pools
-   * during a rollout, so keep `2 × replicas × 2 × databaseConnections` (for
-   * every pool on the database) under the database's `max_connections`.
+   * At most how many connections each runner holds to the cluster's
+   * database, for the cluster's own work and the storage of the objects it
+   * hosts. Every runner, old and new, holds them during a rollout, so keep
+   * `2 × replicas × databaseConnections` (for every pool on the database)
+   * under the database's `max_connections`.
    * @default 10 (the Postgres client's default)
    */
   databaseConnections?: number;
@@ -195,6 +196,16 @@ export const makePoolLayer = <
   /** Where callers reach the gateway, declaring what it needs; before the pool's service. */
   readonly gateway: (name: string, network: Network) => Effect.Effect<Gateway, never, Req>;
   readonly nodes: (nodes: PoolNodes<Network, Gateway>) => Effect.Effect<void, never, Req>;
+  /**
+   * What the platform gives the Layers built for the classes the pool
+   * hosts. `deploy` is read after `nodes` has run: what the runners run as,
+   * so a binding grants that. `runner` is built on a runner: the
+   * platform's own credentials.
+   */
+  readonly hostServices?: {
+    readonly deploy?: Effect.Effect<Context.Context<never>>;
+    readonly runner?: Layer.Layer<any, any>;
+  };
 }): Layer.Layer<PoolHost, never, Database | Stack | Providers | Req | OwnReq> =>
   Layer.effect(
     PoolHost,
@@ -207,9 +218,17 @@ export const makePoolLayer = <
       const hostsSelf = self !== undefined && HOSTED_TYPES.has(self.Type);
       if (globalThis.__ALCHEMY_RUNTIME__) {
         if (hostsSelf) yield* (self as unknown as HostedClass).provideServices(services);
+        const scope = yield* Effect.scope;
+        const runner = options.hostServices?.runner;
         return {
           host: (hosted) => hosted.provideServices(services),
           deployExternal: () => Effect.void,
+          services:
+            runner === undefined
+              ? Effect.succeed(Context.empty() as Context.Context<never>)
+              : (Layer.buildWithScope(runner, scope).pipe(Effect.orDie) as Effect.Effect<
+                  Context.Context<never>
+                >),
         } satisfies PoolHost["Service"];
       }
       const network =
@@ -246,11 +265,11 @@ export const makePoolLayer = <
             bytes: 32,
           }) as unknown as Effect.Effect<Random, never, Providers>;
           // The hosting runners route the entity to its own shard group.
-          yield* pool.bind`${hosted.name}`({
-            entities: [hosted],
-            env:
-              hosted.program === undefined ? { ...env, [shardGroupKey(hosted.name)]: group } : env,
-          });
+          // The same record the class's runtime context keeps: what is set
+          // on it after this, by a Layer built for the class, still reaches
+          // the runners.
+          if (hosted.program === undefined) env[shardGroupKey(hosted.name)] = group;
+          yield* pool.bind`${hosted.name}`({ entities: [hosted], env });
           // Alchemy entities live in the pool's own shard group; an
           // external program keeps the groups its entities use.
           const groups =
@@ -346,6 +365,8 @@ export const makePoolLayer = <
 
       return {
         host,
+        services:
+          options.hostServices?.deploy ?? Effect.succeed(Context.empty() as Context.Context<never>),
         deployExternal: ({ type, main, handler, program, resource }) =>
           // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- `bind` is typed `any`; what it needs is the providers in `context`
           deploy(

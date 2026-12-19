@@ -53,6 +53,7 @@ export interface DBInstanceProps {
   engine: string;
   /**
    * Optional engine version. Changed in place via `modifyDBInstance`.
+   * A major version such as `16` is met by any `16.x` the instance runs.
    */
   engineVersion?: string;
   /**
@@ -585,6 +586,10 @@ export interface DBInstanceLookup {
   /** The db instance identifier of the existing DB instance. */
   dbInstanceIdentifier: string;
 }
+
+/** Whether the version RDS reports is the one asked for, or a minor of it. */
+const engineVersionMet = (desired: string, observed: string | undefined) =>
+  observed !== undefined && (observed === desired || observed.startsWith(`${desired}.`));
 
 /**
  * An RDS database instance — either a standalone (non-Aurora) database or a
@@ -2061,10 +2066,15 @@ export const DBInstanceProvider = () =>
           // The hash is salted with the (stable) instance identifier so the
           // persisted digest is not rainbow-table-lookupable, and kept
           // `Redacted` so it never leaks in plaintext through state/logs.
+          // RDS lowercases identifiers: a generated name keeps the logical
+          // id's case at create, but `output` holds the lowercased one, so
+          // salt with the lowercase form or every update resends the password.
           const passwordFingerprint =
             news.masterUserPassword !== undefined
               ? Redacted.make(
-                  yield* sha256(`${identifier}:${Redacted.value(news.masterUserPassword)}`),
+                  yield* sha256(
+                    `${identifier.toLowerCase()}:${Redacted.value(news.masterUserPassword)}`,
+                  ),
                 )
               : undefined;
           const internalTags = yield* createInternalTags(id);
@@ -2189,7 +2199,15 @@ export const DBInstanceProvider = () =>
               }
             };
             setIf("DBInstanceClass", news.dbInstanceClass, observed.DBInstanceClass); // prettier-ignore
-            setIf("EngineVersion", news.engineVersion, observed.EngineVersion);
+            // RDS reports the full version (`16.13`), so `16` is already met.
+            // Sending it anyway would re-apply the version on every update.
+            if (
+              news.engineVersion !== undefined &&
+              !engineVersionMet(news.engineVersion, observed.EngineVersion)
+            ) {
+              core.EngineVersion = news.engineVersion;
+              coreDirty = true;
+            }
             if (desiredStorage && !storageConverged(observed, desiredStorage)) {
               Object.assign(core, desiredStorage.request);
               core.MaxAllocatedStorage =

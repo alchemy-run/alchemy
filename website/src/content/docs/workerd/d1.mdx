@@ -1,0 +1,95 @@
+---
+title: D1
+description: A D1 database on a workerd pool is a SQLite database in one Durable Object — declare it, query it with prepared statements or Effect SQL, and create its schema.
+---
+
+D1 is a SQLite database a Worker queries through a binding. On workerd a database lives in one Durable Object, so it replicates to the pool's bucket as an object does, and every query runs on its one copy.
+
+## Declare a database
+
+```typescript title="src/resources.ts"
+import * as Workerd from "@alchemy.run/workerd";
+
+export const App = Workerd.D1.Database("App");
+```
+
+A database is a name. workerd creates it the first time a Worker uses it.
+
+## Query it
+
+```typescript title="src/api.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { App } from "./resources.ts";
+import { Default } from "./cluster.ts";
+
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const db = yield* Workerd.D1.QueryDatabase(App);
+
+    return {
+      fetch: Effect.gen(function* () {
+        yield* db.exec("CREATE TABLE IF NOT EXISTS notes (text TEXT NOT NULL)");
+        yield* db.prepare("INSERT INTO notes (text) VALUES (?)").bind("hello").run();
+        const row = yield* db.prepare("SELECT count(*) AS n FROM notes").first<{ n: number }>();
+        return HttpServerResponse.text(String(row?.n ?? 0));
+      }),
+    };
+  }).pipe(Effect.provide(Layer.mergeAll(Default, Workerd.D1.QueryDatabaseBinding))),
+) {}
+```
+
+## Use Effect SQL
+
+`Workerd.D1.SQL` is a `SqlClient` over the same binding:
+
+```typescript title="src/api.ts"
+const db = yield* Workerd.D1.QueryDatabase(App);
+const sql = yield* Workerd.D1.SQL(db);
+const notes = yield* sql<{ text: string }>`SELECT text FROM notes`;
+```
+
+See [Effect SQL on D1](/sql/effect-sql/d1).
+
+## Run several statements together
+
+`batch` runs its statements in one transaction:
+
+```typescript title="src/api.ts"
+yield* db.batch([
+  db.prepare("INSERT INTO notes (text) VALUES (?)").bind("one"),
+  db.prepare("INSERT INTO notes (text) VALUES (?)").bind("two"),
+]);
+```
+
+## Apply migrations
+
+Point `migrations` at a directory of SQL files, and yield the database where the Worker binds it:
+
+```typescript title="src/api.ts"
+const db = yield* Workerd.D1.QueryDatabase(
+  yield* Workerd.D1.Database("App", { migrations: "./migrations" }),
+);
+```
+
+A deploy applies the files that haven't run yet, in order, each in one transaction, and records them in the database's `__alchemy_migrations` table. A file that was applied can't be edited or removed: add a new one. See [SQL migrations](/sql/effect-sql/migrations) for the layouts the directory can have.
+
+## How a deploy reaches the database
+
+workerd has no API to run SQL on a D1 database from outside the cluster. So each pool runs one more Worker beside yours, an admin Worker on a port of its own, and the deploy sends the migrations to it once the pool's instances are rolled out.
+
+The admin Worker reaches only the databases that declared `migrations`, and answers only a request that carries the pool's admin token: 32 random bytes the pool creates, which its instances read as a secret.
+
+The deploy has to reach that port. It can wherever a Worker's `url` is reachable from the machine that deploys: a Docker swarm's published ports, or an internet-facing load balancer on AWS. A Kubernetes pool behind a `ClusterIP` Service, or an AWS pool with `scheme: "internal"`, needs the deploy to run inside that network.
+
+Your new code can serve requests for a moment before its migrations have run, while the instances roll out. Write a release so it works on the schema from before it.
+
+A Durable Object's own database has migrations too: see [Durable Objects](/workerd/durable-objects#apply-migrations).
+
+## Limits
+
+A database has the write throughput of one Durable Object. Use more databases to write more. There are no read replicas, no Time Travel, and SQLite's limits apply in place of D1's.

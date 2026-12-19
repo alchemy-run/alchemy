@@ -18,6 +18,55 @@ const HarnessLive = Layer.mergeAll(OpenCode.HarnessLive, OpenCode.CodingTools).p
 
 More: [Run processes on Pi](https://alchemy.run/ai/harnesses#run-processes-on-pi), [Run them on OpenCode instead](https://alchemy.run/ai/harnesses#run-them-on-opencode-instead).
 
+## Run on Claude Managed Agents (AWS)
+
+Claude's own loop, run by Amazon Bedrock and signed for with the host's IAM role: no key. Claude's coding tools run in a container of the tool runner; your tools, MCP servers and code mode run in the host. Models must come from `AIAWS.Model`, and the host must run as a role (a Lambda Function, an ECS Task).
+
+```typescript
+const Tools = AWS.Bedrock.ToolRunner("MyTools", { packages: ["git"] });
+
+const HarnessLive = Layer.mergeAll(AIAWS.ManagedAgentsCodingTools, AI.DefaultModel(Smart)).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      AIAWS.ManagedAgentsHarness({ tools: Tools }),
+      AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
+    ),
+  ),
+);
+```
+
+Add `AIAWS.TableStorage(table)` wherever the host can restart.
+
+More: [Run the process on it](https://alchemy.run/aws/bedrock/managed-agents#run-the-process-on-it), [Keep sessions across restarts](https://alchemy.run/aws/bedrock/managed-agents#keep-sessions-across-restarts).
+
+## Run on an AgentCore Harness or Claude Code (AWS)
+
+`AIAWS.AgentCoreHarness({ agent: harness })` runs every process on one declared `AWS.BedrockAgentCore.Harness`, AWS's own loop in a microVM for each session. Provide `AIAWS.AgentCoreCodingTools` for `AI.Bash`, `AI.Read`, `AI.Edit` and `AI.Write`.
+
+`ClaudeCode.Harness()` runs the Claude Code CLI in each session's sandbox, from any `AI.Sandboxes` Layer whose image has it installed. On AWS the sandbox's role calls Claude on Bedrock, so no key is in the sandbox:
+
+```typescript
+const Base = AWS.Bedrock.ToolRunner("MyBase", {
+  packages: ["nodejs", "npm", "git"],
+  setup: ["npm install -g @anthropic-ai/claude-code"],
+  policyStatements: [/* bedrock:InvokeModel on the models */],
+});
+
+const HarnessLive = Layer.mergeAll(ClaudeCode.Harness(), ClaudeCode.CodingTools, AI.DefaultModel(Smart)).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      // every Sandboxes Layer takes an AI.Workspaces; this one mounts session storage on Base
+      AIAWS.Sandboxes(Base).pipe(Layer.provide(AIAWS.AgentCoreWorkspaces())),
+      AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
+    ),
+  ),
+);
+```
+
+On both, your tools, MCP servers and code mode run in the host: no credential of yours enters the microVM or the sandbox.
+
+More: [AgentCore Harness](https://alchemy.run/aws/bedrock/agentcore-harness#run-the-process-on-it), [Run Claude Code in each session](https://alchemy.run/aws/bedrock/agentcore-runtime#run-claude-code-in-each-session), [Your tools run in the microVM](https://alchemy.run/aws/bedrock/agentcore-runtime#your-tools-run-in-the-microvm).
+
 ## Host the model, then the process
 
 Host the model as any model is. Then give `AICloudflare.DurableObjectSessions` the prose of each process, provided with what a session runs on and the models it mentions. It gives back the same process, with one Durable Object for each session, named after its key. Do not write the object.
@@ -143,15 +192,17 @@ More: [Without a host](https://alchemy.run/ai/hosting#without-a-host).
 
 ```typescript
 // src/Sandbox.ts
+import * as AI from "@alchemy.run/ai";
 import * as AIBoat from "@alchemy.run/ai/Boat";
 import * as Boat from "@alchemy.run/boat";
+import * as Layer from "effect/Layer";
 
 export const SandboxLive = AIBoat.Sandboxes(
   Boat.Snapshot("Checkout", { run: ["git clone https://github.com/acme/widgets ~/repo"] }),
-);
+).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
-E2B, Daytona, Modal and Archil have the same Layer under `@alchemy.run/ai/<Platform>`. On Cloudflare Containers it is `AICloudflare.Sandboxes(Base)`, given a `Cloudflare.Container` a Durable Object schedules, and it needs no key. Only tools that use `AI.Sandbox`, and the coding tools, need one.
+E2B, Daytona, Modal, Archil and AWS (AgentCore Runtime sessions) have the same Layer under `@alchemy.run/ai/<Platform>`. On Cloudflare Containers it is `AICloudflare.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces))`, given a `Cloudflare.Container` a Durable Object schedules, and it needs no key. Only tools that use `AI.Sandbox`, and the coding tools, need one.
 
 More: [Say where sandboxes run](https://alchemy.run/ai/sandboxes#say-where-sandboxes-run).
 

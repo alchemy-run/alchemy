@@ -1,0 +1,97 @@
+---
+title: IoT Hub
+description: Connect devices to Azure IoT Hub — create a hub, give each reading service its own consumer group on the built-in Event Hubs endpoint, tune cloud-to-device messaging, and export the device registry from a runtime.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+**Azure IoT Hub** is the gateway devices connect to. Each device has an
+identity in the hub's **device registry** and sends telemetry over MQTT,
+AMQP or HTTPS. The hub writes that telemetry to a built-in endpoint,
+`events`, that speaks the Event Hubs protocol, so any Event Hubs consumer
+can read it. The hub also sends **cloud-to-device** messages back.
+
+<Tree
+  areas={["devices hub", ". hub"]}
+  phoneAreas={["devices", "hub"]}
+  colGap={4}
+  nodes={[
+    { id: "devices", label: "sensor-17", type: "device · MQTT", icon: "cpu" },
+    { id: "hub", label: "Devices", type: "IoT Hub · S1", tone: "accent", icon: "radio-tower", areas: ["events"] },
+    { id: "events", label: "events", type: "built-in endpoint · 4 partitions", parent: "hub", icon: "send", areas: ["analytics alerts"], phoneAreas: ["analytics", "alerts"], colGap: 1 },
+    { id: "analytics", label: "analytics", type: "consumer group", parent: "events", icon: "users", dashed: true },
+    { id: "alerts", label: "alerts", type: "consumer group", parent: "events", icon: "users", dashed: true },
+  ]}
+  links={[{ from: "devices", to: "hub", label: "telemetry" }]}
+  caption="Devices send telemetry to the hub, which keeps it on its built-in events endpoint. Each reading service gets its own consumer group, so each reads every message at its own pace."
+/>
+
+## Create a hub
+
+```typescript
+// src/devices.ts
+import * as Azure from "@alchemy.run/azure";
+
+export const Devices = Azure.IoTHub.IotHub("Devices");
+```
+
+You get a Standard `S1` hub. For trying things out, `sku: "F1"` is free,
+one per subscription.
+
+:::caution[Changing `name`, `location` or `partitionCount` replaces the hub]
+The new hub has new keys and an empty device registry, so every device
+has to be registered again. Moving to or from `F1` replaces it too.
+:::
+
+## Give each reader a consumer group
+
+```typescript
+const hub = yield* Devices;
+const analytics = yield* Azure.IoTHub.ConsumerGroup("Analytics", {
+  iotHub: hub.iotHubName,
+});
+```
+
+Point an Event Hubs client at `hub.eventHubConnectionString` with
+`analytics.consumerGroupName`. The connection string is a key, so keep it
+`Redacted`. Telemetry stays on the endpoint for `retentionTimeInDays`.
+
+## Tune messaging
+
+```typescript
+export const Devices = Azure.IoTHub.IotHub("Devices", {
+  sku: "S1",
+  retentionTimeInDays: 3,
+  cloudToDevice: {
+    maxDeliveryCount: 20,
+    defaultTtlAsIso8601: "PT2H",
+  },
+});
+```
+
+`routing` sends messages to your own Event Hubs, Service Bus, Storage or
+Cosmos DB endpoints instead of only `events`. See the
+[IoTHub reference](/providers/azure/iothub#iothub).
+
+## Export the device registry
+
+`ExportDevices` starts a job that writes every device identity to a blob
+container. It assigns a custom role with only that action, on this hub:
+
+```typescript
+// init
+const exportDevices = yield* Azure.IoTHub.ExportDevices(hub);
+
+// runtime
+yield* exportDevices({ exportBlobContainerUri: sasUri, excludeKeys: true });
+```
+
+Provide `Azure.IoTHub.ExportDevicesHttp`. The hub writes the blob itself,
+so pass a container SAS URI it can write to. `ImportDevices` loads
+identities back the same way.
+
+## Where next
+
+- [Event Hubs](/azure/messaging/event-hubs) — the protocol the built-in
+  endpoint speaks.
+- [IoTHub reference](/providers/azure/iothub) — every prop.

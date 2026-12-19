@@ -5,7 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import type { CertificateAuthority } from "./CertificateAuthority.ts";
 import { accountLayer, type AccountCredentials } from "./Client.ts";
 import type { KeyAlgorithm } from "./Pki.ts";
@@ -15,7 +15,7 @@ export interface ExternalAccountBinding {
   /** The key id the CA issued (ZeroSSL: `eab_kid`). */
   keyId: string;
   /** The base64url HMAC key the CA issued (ZeroSSL: `eab_hmac_key`). */
-  hmacKey: Redacted.Redacted<string> | string;
+  hmacKey: Redacted.Redacted<string>;
 }
 
 export interface AccountProps {
@@ -129,17 +129,6 @@ export class AccountUrlMissing extends Data.TaggedError("ACME.AccountUrlMissing"
   readonly directoryUrl: string;
 }> {}
 
-/**
- * Normalize to exactly one `Redacted` layer: a value that already came
- * redacted (an SDK's sensitive field) wrapped again by the caller would
- * otherwise sign with an object instead of the key.
- */
-const unwrap = (value: Redacted.Redacted<string> | string) => {
-  let inner: unknown = value;
-  while (Redacted.isRedacted(inner)) inner = Redacted.value(inner);
-  return Redacted.make(String(inner));
-};
-
 const credentialsOf = (
   props: Pick<AccountProps, "ca" | "eab">,
   accountKey: Redacted.Redacted<string>,
@@ -149,9 +138,7 @@ const credentialsOf = (
   accountKey,
   accountUrl,
   externalAccountBinding:
-    props.eab === undefined
-      ? undefined
-      : { keyId: props.eab.keyId, hmacKey: unwrap(props.eab.hmacKey) },
+    props.eab === undefined ? undefined : { keyId: props.eab.keyId, hmacKey: props.eab.hmacKey },
 });
 
 /** `newAccount` with `onlyReturnExisting` — the account, or `undefined`. */

@@ -1,3 +1,4 @@
+import * as zeroTrustUnstable from "@distilled.cloud/cloudflare/unstable/zero_trust";
 import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
@@ -58,7 +59,7 @@ export type IdentityProviderType =
  * ({@link OidcConfig}, {@link SamlConfig}, {@link AzureADConfig}, …) —
  * they are enforced by the discriminated {@link IdentityProviderProps}.
  */
-export type IdentityProviderConfig = zeroTrust.CreateIdentityProviderForAccountRequest["config"];
+export type IdentityProviderConfig = zeroTrustUnstable.IdentityProviderConfig;
 
 /**
  * OAuth client credentials shared by every OAuth/OIDC-based IdP type.
@@ -69,13 +70,12 @@ export interface OAuthClientConfig {
    */
   clientId: string;
   /**
-   * OAuth client secret. Pass a `Redacted` value (e.g.
-   * `yield* Config.Redacted("GITHUB_CLIENT_SECRET")`) to keep it out of
-   * plan output and state. Cloudflare masks this field on read, so it
-   * diffs against the previously declared props rather than observed
-   * cloud state.
+   * OAuth client secret, e.g.
+   * `yield* Config.Redacted("GITHUB_CLIENT_SECRET")`. Cloudflare masks
+   * this field on read, so it diffs against the previously declared props
+   * rather than observed cloud state.
    */
-  clientSecret: string | Redacted.Redacted<string>;
+  clientSecret: Redacted.Redacted<string>;
 }
 
 /**
@@ -614,7 +614,7 @@ export type IdentityProviderLookup = {
  *   type: "oidc",
  *   config: {
  *     clientId: "my-client-id",
- *     clientSecret: "my-client-secret",
+ *     clientSecret: Redacted.make("my-client-secret"),
  *     authUrl: "https://idp.example.com/authorize",
  *     tokenUrl: "https://idp.example.com/token",
  *     certsUrl: "https://idp.example.com/keys",
@@ -640,7 +640,7 @@ export type IdentityProviderLookup = {
  *   type: "azureAD",
  *   config: {
  *     clientId: "my-client-id",
- *     clientSecret: "my-client-secret",
+ *     clientSecret: Redacted.make("my-client-secret"),
  *     directoryId: "my-tenant-id",
  *     supportGroups: true,
  *   },
@@ -654,7 +654,7 @@ export type IdentityProviderLookup = {
  *   type: "github",
  *   config: {
  *     clientId: "my-client-id",
- *     clientSecret: "my-client-secret",
+ *     clientSecret: Redacted.make("my-client-secret"),
  *   },
  * });
  * ```
@@ -802,7 +802,7 @@ export const IdentityProviderProvider = () =>
       // identity providers and hydrate each into the `read` Attributes
       // shape. The SCIM secret is masked by the API on list, so it is
       // carried as undefined (there is no prior state to thread through).
-      const accountIdps = yield* zeroTrust.listIdentityProvidersForAccount
+      const accountIdps = yield* zeroTrust.listAccessIdentityProvidersForAccount
         .pages({ accountId })
         .pipe(
           Stream.runCollect,
@@ -822,7 +822,7 @@ export const IdentityProviderProvider = () =>
       const zoneGroups = yield* Effect.forEach(
         zones,
         (zone) =>
-          zeroTrust.listIdentityProvidersForZone.pages({ zoneId: zone.id }).pipe(
+          zeroTrust.listAccessIdentityProvidersForZone.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -947,8 +947,8 @@ const samlCertificateSetIdOf = (props: IdentityProviderProps | undefined): strin
 
 const createIdp = (zoneId: string | undefined, accountId: string, body: IdpBody) =>
   zoneId !== undefined
-    ? zeroTrust.createIdentityProviderForZone({ zoneId, ...body })
-    : zeroTrust.createIdentityProviderForAccount({ accountId, ...body });
+    ? zeroTrustUnstable.createAccessIdentityProviderForZone({ zoneId, ...body })
+    : zeroTrust.createAccessIdentityProviderForAccount({ accountId, ...body });
 
 const updateIdp = (
   zoneId: string | undefined,
@@ -957,12 +957,12 @@ const updateIdp = (
   body: IdpBody,
 ) =>
   zoneId !== undefined
-    ? zeroTrust.updateIdentityProviderForZone({
+    ? zeroTrustUnstable.updateAccessIdentityProviderForZone({
         zoneId,
         identityProviderId,
         ...body,
       })
-    : zeroTrust.updateIdentityProviderForAccount({
+    : zeroTrust.updateAccessIdentityProviderForAccount({
         accountId,
         identityProviderId,
         ...body,
@@ -970,8 +970,8 @@ const updateIdp = (
 
 const deleteIdp = (zoneId: string | undefined, accountId: string, identityProviderId: string) =>
   zoneId !== undefined
-    ? zeroTrust.deleteIdentityProviderForZone({ zoneId, identityProviderId })
-    : zeroTrust.deleteIdentityProviderForAccount({
+    ? zeroTrust.deleteAccessIdentityProviderForZone({ zoneId, identityProviderId })
+    : zeroTrust.deleteAccessIdentityProviderForAccount({
         accountId,
         identityProviderId,
       });

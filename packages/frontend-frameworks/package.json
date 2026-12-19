@@ -34,6 +34,12 @@
       "worker": "./dist/*/neon.js",
       "import": "./dist/*/neon.js"
     },
+    "./*/azure": {
+      "types": "./dist/*/azure.d.ts",
+      "bun": "./dist/*/azure.js",
+      "worker": "./dist/*/azure.js",
+      "import": "./dist/*/azure.js"
+    },
     "./aws-lambda": {
       "types": "./dist/aws-lambda/index.d.ts",
       "bun": "./dist/aws-lambda/index.js",
@@ -574,17 +580,17 @@
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "@octanejs/vite-plugin": "catalog:frontend-peer",
-    "@opennextjs/cloudflare": "catalog:",
+    "@opennextjs/cloudflare": "catalog:frontend-peer",
     "@sveltejs/kit": "catalog:frontend-peer",
-    "@vitejs/plugin-react": "catalog:",
+    "@vitejs/plugin-react": "catalog:frontend-peer",
     "astro": "catalog:frontend-peer",
     "effect": "catalog:",
-    "hono": "catalog:",
+    "hono": "catalog:frontend-peer",
     "nuxt": "catalog:frontend-peer",
-    "vinext": "catalog:",
+    "vinext": "catalog:frontend-peer",
     "vite": "catalog:frontend-peer",
     "vocs": "catalog:",
-    "waku": "catalog:"
+    "waku": "catalog:frontend-peer"
   },
   "peerDependenciesMeta": {
     "@effect/platform-bun": {

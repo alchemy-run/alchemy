@@ -1,6 +1,7 @@
 import * as DurableObjects from "@alchemy.run/domain/DurableObjects";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { type InputGateShape, makeInputGate } from "alchemy/Workers/InputGate";
+import { instanceWorkLeases, WorkLeases } from "alchemy/Workers/ObjectHost";
 import { storageCallbacks } from "alchemy/Workers/StorageCallbacks";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -16,6 +17,8 @@ export interface Stats {
   rowsRead: number;
   /** When set, counts what each put writes: the key's and the value's JSON length. */
   bytesWritten?: number;
+  /** When set, counts the rows each put writes and each delete removes, as Durable Object billing does. */
+  rowsWritten?: number;
 }
 
 /** Answers true for a key a put should fail to write, as a storage error would. */
@@ -34,6 +37,7 @@ const makeStorage = (
     if (stats.bytesWritten !== undefined) {
       stats.bytesWritten += key.length + (value === undefined ? 0 : JSON.stringify(value).length);
     }
+    if (stats.rowsWritten !== undefined) stats.rowsWritten += 1;
     data.set(key, clone(value));
   };
   const storage: DurableObjects.ObjectStorage = {
@@ -51,8 +55,15 @@ const makeStorage = (
       })) as DurableObjects.ObjectStorage["put"],
     delete: ((keyOrKeys: string | ReadonlyArray<string>) =>
       Effect.sync(() => {
-        if (typeof keyOrKeys === "string") return data.delete(keyOrKeys);
-        return keyOrKeys.filter((key) => data.delete(key)).length;
+        const remove = (key: string) => {
+          const had = data.delete(key);
+          if (had && stats.rowsWritten !== undefined) stats.rowsWritten += 1;
+          return had;
+        };
+        if (typeof keyOrKeys === "string") return remove(keyOrKeys);
+        // And at most 128 a delete.
+        if (keyOrKeys.length > 128) throw new Error("more than 128 keys");
+        return keyOrKeys.filter(remove).length;
       })) as DurableObjects.ObjectStorage["delete"],
     list: <T>(options: DurableObjects.ListOptions = {}) =>
       Effect.sync(() => {
@@ -138,6 +149,11 @@ export const simHost = (
     readonly inputGate?: boolean;
     /** Fail the puts it answers true for, inside or outside a transaction. */
     readonly failPut?: FailPut;
+    /**
+     * Each instance's storage, in place of the one in memory: a host's own,
+     * over a real database, behind the instance's input gate.
+     */
+    readonly storage?: (object: string, gate: InputGateShape) => DurableObjects.ObjectStorage;
   } = {},
 ) => {
   const disk = options.disk ?? { objects: new Map() };
@@ -150,45 +166,59 @@ export const simHost = (
     if (built === undefined) {
       const saved = disk.objects.get(id) ?? { data: new Map(), alarm: undefined, cls, name };
       disk.objects.set(id, saved);
-      const inputGate = options.inputGate ? Effect.runSync(makeInputGate) : undefined;
+      const inputGate =
+        options.inputGate || options.storage ? Effect.runSync(makeInputGate) : undefined;
       const asCall = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         inputGate === undefined ? effect : inputGate.call(effect);
       const stored = makeStorage(stats, saved.data, options.failPut);
-      const storage = inputGate === undefined ? stored : gatedStorage(stored, inputGate);
+      const storage =
+        options.storage !== undefined
+          ? options.storage(id, inputGate!)
+          : inputGate === undefined
+            ? stored
+            : gatedStorage(stored, inputGate);
       const gate = Semaphore.makeUnsafe(1);
       const scope = Scope.makeUnsafe();
       scopes.set(id, scope);
       const services = Effect.gen(function* () {
         let timer: { readonly at: number; readonly fiber: Fiber.Fiber<void> } | undefined;
-        const set = (at: number) =>
-          Effect.gen(function* () {
-            const previous = timer;
-            // Due at `at` on the instance's clock, also when a test moves that clock on.
-            const due: Effect.Effect<void> = Effect.gen(function* () {
-              const now = yield* Clock.currentTimeMillis;
-              if (now < at) yield* Effect.andThen(Effect.sleep(Math.min(at - now, 50)), due);
-            });
-            const fiber = yield* due.pipe(
-              Effect.andThen(
-                Effect.suspend(() => {
-                  timer = undefined;
-                  // Like Cloudflare's, the alarm stays until its handler returns: an object
-                  // evicted while it runs gets it again.
-                  return callbacks.fire.pipe(
-                    Effect.tap(() =>
-                      Effect.sync(() => {
-                        if (saved.alarm === at) saved.alarm = undefined;
-                      }),
-                    ),
-                  );
-                }),
-              ),
-              Effect.forkIn(scope),
-            );
-            timer = { at, fiber };
-            saved.alarm = at;
-            if (previous) yield* Fiber.interrupt(previous.fiber);
+        const set = Effect.fn(function* (at: number) {
+          const previous = timer;
+          // Due at `at` on the instance's clock, also when a test moves that clock on.
+          const due: Effect.Effect<void> = Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            if (now < at) yield* Effect.andThen(Effect.sleep(Math.min(at - now, 50)), due);
           });
+          const fiber = yield* due.pipe(
+            Effect.andThen(
+              Effect.suspend(() => {
+                timer = undefined;
+                // Like Cloudflare's, the alarm stays until its handler returns: an object
+                // evicted while it runs gets it again.
+                return asCall(callbacks.fire).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      if (saved.alarm === at) saved.alarm = undefined;
+                    }),
+                  ),
+                );
+              }),
+            ),
+            // A host's own storage is set inside its transaction: the alarm is an
+            // event of its own, as a host delivers it, and inherits none of that.
+            options.storage === undefined
+              ? Effect.forkIn(scope)
+              : (alarm) =>
+                  Effect.tap(
+                    // Started after `timer` is set below: a fiber run here starts at once.
+                    Effect.sync(() => Effect.runFork(Effect.andThen(Effect.yieldNow, alarm))),
+                    (forked) => Scope.addFinalizer(scope, Fiber.interrupt(forked)),
+                  ),
+          );
+          timer = { at, fiber };
+          saved.alarm = at;
+          if (previous) yield* Fiber.interrupt(previous.fiber);
+        });
         const callbacks = storageCallbacks(storage, {
           get: Effect.sync(() => timer?.at ?? null),
           set,
@@ -198,7 +228,11 @@ export const simHost = (
         return {
           state: {
             storage,
-            exclusive: (effect) => gate.withPermits(1)(effect),
+            // A host's own storage holds its transactions on the input gate, as the host does.
+            exclusive: (effect) =>
+              options.storage !== undefined
+                ? inputGate!.exclusive(effect)
+                : gate.withPermits(1)(effect),
             waitUntil: (effect) => Effect.asVoid(Effect.forkIn(effect, scope)),
           } satisfies DurableObjects.ObjectStateShape,
           runtime: {
@@ -213,15 +247,17 @@ export const simHost = (
       });
       built = Effect.gen(function* () {
         const { state, runtime, callbacks } = yield* services;
-        const record = yield* classes
-          .get(cls)!
-          .pipe(
-            asCall,
-            Effect.provideService(DurableObjects.ObjectState, state),
-            Effect.provideService(RuntimeContext, runtime),
-            Effect.provideService(Scope.Scope, scope),
-            Effect.provide(callbacks),
-          );
+        const record = yield* classes.get(cls)!.pipe(
+          asCall,
+          Effect.provideService(DurableObjects.ObjectState, state),
+          // A host's own storage refuses a stale copy's writes, as that host says.
+          options.storage === undefined
+            ? (effect) => effect
+            : Effect.provideService(WorkLeases, instanceWorkLeases),
+          Effect.provideService(RuntimeContext, runtime),
+          Effect.provideService(Scope.Scope, scope),
+          Effect.provide(callbacks),
+        );
         // Each call runs as its own event, with the instance's runtime.
         const methods: Record<string, unknown> = {};
         for (const [method, value] of Object.entries(record)) {

@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,6 +11,8 @@ import {
   Callbacks,
   nextCallbackRun,
   resolveCallbackSchedule,
+  type Wake,
+  type WakeFactory,
 } from "../Callback.ts";
 
 /** The key-value storage jobs are kept in, as a Durable Object's. */
@@ -24,6 +27,19 @@ export interface CallbackStorage {
 export interface Alarm {
   readonly set: (at: number) => Effect.Effect<void>;
   readonly get: Effect.Effect<number | null>;
+  /**
+   * Whether a handler died of the storage itself and not of its own work
+   * (another copy of the instance wrote first). Such a run is not counted
+   * as a failed attempt: the pass stops and dies with the cause, the job
+   * stays as it was, and the host decides when to run it again.
+   */
+  readonly storageFailed?: (cause: Cause.Cause<never>) => boolean;
+  /**
+   * Whether a `set` inside a storage transaction commits or rolls back with
+   * it, as a Durable Object's alarm. Only then are wakes offered: a wake
+   * keeps no row, so the alarm is all that remembers it.
+   */
+  readonly transactional?: boolean;
 }
 
 /** A pending callback job, stored under {@link jobKey}. */
@@ -55,10 +71,14 @@ const HOUR = 60 * 60 * 1000;
  * (Rivet, Effect Cluster, Domain's Durable Object hosts). Jobs are rows in the instance's storage; the alarm
  * is set for the soonest, and `fire` (the instance's alarm handler) runs the
  * due ones. A job whose handler dies is redelivered from 2 seconds doubling,
- * then hourly, and never dropped. Delivery is at least once.
+ * then hourly, and never dropped. A run cut off by an interrupt is no failed
+ * attempt: the job stays due. Delivery is at least once.
  *
  * Handlers run in Node processes here, not workerd, so `fire` keeps an
  * in-memory flag to run one pass at a time.
+ *
+ * Where the alarm is transactional, wakes (`alchemy/Callback`'s `Wake`) set
+ * it with no job row, and each pass runs them first.
  */
 export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
   const handlers = new Map<
@@ -76,6 +96,37 @@ export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
     Effect.all([Clock.currentTimeMillis, Random.nextInt]),
     ([now, n]) => `${now.toString(36)}-${(n >>> 0).toString(36)}`,
   );
+
+  /** Handlers woken by a {@link Wake}, by name. */
+  const wakes = new Map<string, Effect.Effect<void>>();
+  /**
+   * A wake was asked for since the wakes last started, so the pass that is
+   * running sets the alarm again when it ends. Only a running pass reads it:
+   * the wake itself is remembered by the alarm it set, which commits with
+   * the transaction that asked for it.
+   */
+  let woken = false;
+  const makeWake: WakeFactory | undefined = alarm.transactional
+    ? (name, handler) =>
+        Effect.gen(function* () {
+          const context = yield* Effect.context<never>();
+          wakes.set(
+            name,
+            // The context the wake was registered in provides what the handler needs.
+            Effect.scoped(handler).pipe(
+              Effect.provide(context),
+              Effect.asVoid,
+            ) as unknown as Effect.Effect<void>,
+          );
+          const wake: Wake = {
+            wake: Effect.gen(function* () {
+              woken = true;
+              yield* arm(yield* Clock.currentTimeMillis);
+            }),
+          };
+          return wake;
+        })
+    : undefined;
 
   const make: CallbackFactory = (name, handler) =>
     Effect.gen(function* () {
@@ -129,6 +180,24 @@ export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
   let firing = false;
   let again = false;
   const pass = Effect.gen(function* () {
+    // Wakes first, on every pass: the alarm may have been set by an earlier
+    // instance, which remembered the wake in nothing else. Each finds its own
+    // work. One asked for while they run sets `woken` again, and the alarm is
+    // set for it below.
+    woken = false;
+    for (const run of wakes.values()) {
+      const exit = yield* Effect.exit(run);
+      if (exit._tag === "Failure") {
+        // Cut off, or refused by the storage: the host runs the alarm again.
+        if (
+          Cause.hasInterruptsOnly(exit.cause) ||
+          alarm.storageFailed?.(exit.cause as Cause.Cause<never>)
+        ) {
+          return yield* Effect.failCause(exit.cause as Cause.Cause<never>);
+        }
+        yield* Effect.logError("Wake failed", exit.cause);
+      }
+    }
     const now = yield* Clock.currentTimeMillis;
     // Due jobs run in order of when they are due, then by key, as Cloudflare's run.
     const jobs = [...(yield* storage.list<CallbackJob>({ prefix: JOB_PREFIX })).entries()]
@@ -139,6 +208,16 @@ export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
       // Not registered by this code: keep it for code that registers it.
       if (handler === undefined) continue;
       const exit = yield* Effect.exit(handler.run(job.payload));
+      // Cut off (the instance shutting down interrupts it) or refused by the
+      // storage: no failed attempt. The job stays as it was, due now, for
+      // the next pass, or the next instance, to run at once.
+      if (
+        exit._tag === "Failure" &&
+        (Cause.hasInterruptsOnly(exit.cause) ||
+          alarm.storageFailed?.(exit.cause as Cause.Cause<never>))
+      ) {
+        return yield* Effect.failCause(exit.cause as Cause.Cause<never>);
+      }
       const after = yield* storage.get<CallbackJob>(key);
       // Scheduled again (or cancelled) while it ran: that stands.
       if (after?.token !== job.token) continue;
@@ -162,8 +241,9 @@ export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
       yield* Effect.logError(`Callback ${jobName(key)} failed; retrying`, exit.cause);
       yield* storage.put(key, { ...job, attempts, due: (yield* Clock.currentTimeMillis) + wait });
     }
-    // Arm the alarm for the soonest job left.
-    let next = Infinity;
+    // Arm the alarm for the soonest job left, or at once for a wake asked
+    // for while this pass ran.
+    let next = woken ? yield* Clock.currentTimeMillis : Infinity;
     for (const job of (yield* storage.list<CallbackJob>({ prefix: JOB_PREFIX })).values())
       next = Math.min(next, job.due);
     if (Number.isFinite(next)) yield* alarm.set(next);
@@ -187,5 +267,24 @@ export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
       ),
     );
   });
-  return { callbacks: Layer.succeed(Callbacks, { make }), fire };
+  /**
+   * When the soonest stored job this code can run is due; `undefined` when
+   * there is none. A job no handler is registered for waits for code that
+   * registers one.
+   */
+  const next: Effect.Effect<number | undefined> = Effect.map(
+    storage.list<CallbackJob>({ prefix: JOB_PREFIX }),
+    (jobs) => {
+      let soonest = Infinity;
+      for (const [key, job] of jobs) {
+        if (handlers.has(jobName(key))) soonest = Math.min(soonest, job.due);
+      }
+      return Number.isFinite(soonest) ? soonest : undefined;
+    },
+  );
+  return {
+    callbacks: Layer.succeed(Callbacks, makeWake === undefined ? { make } : { make, makeWake }),
+    fire,
+    next,
+  };
 };

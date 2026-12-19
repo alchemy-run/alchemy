@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Random from "effect/Random";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import type { CreateSandboxOptions, SandboxesClient, SandboxHandle } from "./CreateSandbox.ts";
 import {
   autoPauseOf,
@@ -89,9 +89,7 @@ export const makeSandboxesBinding = Effect.succeed(
     // present; request handlers close over the values.
     const runtime = globalThis.__ALCHEMY_RUNTIME__ ? yield* CurrentRuntimeContext : undefined;
     const boundToken =
-      runtime === undefined
-        ? undefined
-        : yield* runtime.get<string | Redacted.Redacted<string>>(TOKEN_ENV);
+      runtime === undefined ? undefined : yield* runtime.get<Redacted.Redacted<string>>(TOKEN_ENV);
     const boundBaseValue = runtime === undefined ? undefined : yield* runtime.get<string>(BASE_ENV);
 
     const resolve = Effect.gen(function* () {
@@ -99,9 +97,7 @@ export const makeSandboxesBinding = Effect.succeed(
       const boundBase = boundBaseValue;
       if (token === undefined || boundBase === undefined)
         return yield* new SandboxBindingNotConfigured();
-      const credentials = fromApiKey({
-        apiKey: typeof token === "string" ? Redacted.make(token) : token,
-      });
+      const credentials = fromApiKey({ apiKey: token });
       const withToken = <A, E>(effect: Effect.Effect<A, E, DO.DigitalOceanOpContext>) =>
         asSandboxError(
           effect.pipe(Effect.provide(Layer.mergeAll(credentials, FetchHttpClient.layer))),

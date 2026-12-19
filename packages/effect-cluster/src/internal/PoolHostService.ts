@@ -14,6 +14,12 @@ export class PoolHost extends Context.Service<
   {
     /** Host a class (an entity, a workflow) on the pool: its Construction phase is running. */
     readonly host: (self: HostedClass) => Effect.Effect<void>;
+    /**
+     * What the pool's platform gives the Layers built for the classes it
+     * hosts: at deploy, what its runners run as; on a runner, the
+     * platform's own credentials. Read once the pool is declared.
+     */
+    readonly services?: Effect.Effect<Context.Context<never>>;
     readonly deployExternal: (entity: {
       readonly type: string;
       readonly main: string;

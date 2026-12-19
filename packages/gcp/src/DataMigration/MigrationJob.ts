@@ -60,7 +60,7 @@ export type MigrationJobProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the job.
    * `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -294,7 +294,7 @@ export interface MigrationJobLookup {
  *     host: "10.0.0.8",
  *     port: 3306,
  *     username: "dms",
- *     password: process.env.MYSQL_PASSWORD,
+ *     password: yield* Config.redacted("MYSQL_PASSWORD"),
  *   },
  * });
  * const dest = yield* GCP.DataMigration.ConnectionProfile("MysqlDest", {
@@ -303,7 +303,7 @@ export interface MigrationJobLookup {
  *       sourceId: source.name,
  *       databaseVersion: "MYSQL_8_0",
  *       tier: "db-n1-standard-1",
- *       rootPassword: process.env.MYSQL_ROOT_PASSWORD,
+ *       rootPassword: yield* Config.redacted("MYSQL_ROOT_PASSWORD"),
  *     },
  *   },
  * });

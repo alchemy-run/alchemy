@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -87,6 +88,86 @@ export class ObjectState extends Context.Service<ObjectState, ObjectStateShape>(
   "alchemy/Workers/ObjectState",
 ) {}
 
+/**
+ * A lease on one piece of an instance's work, which keeps it to one run at
+ * a time.
+ */
+export interface WorkLease {
+  /** `undefined` once taken, or when the lease another run holds ends. */
+  readonly acquire: Effect.Effect<number | undefined>;
+  /** Keep it longer. Call in the transaction of the work it covers. */
+  readonly renew: Effect.Effect<void>;
+  readonly release: Effect.Effect<void>;
+  /** Whether a run holds it now. */
+  readonly held: Effect.Effect<boolean>;
+}
+
+/**
+ * How an instance keeps a piece of its work to one run at a time. Without
+ * it, work that must run alone takes a lease in the instance's storage,
+ * which a run that dies leaves behind until it ends.
+ */
+export class WorkLeases extends Context.Service<
+  WorkLeases,
+  { readonly lease: (name: string) => WorkLease }
+>()("alchemy/Workers/WorkLeases") {}
+
+/**
+ * Leases held in the instance's memory, for a host where only callbacks run
+ * work that must run alone, one at a time, and whose storage refuses what an
+ * out-of-date copy of the instance writes. A run that dies leaves nothing to
+ * wait out.
+ */
+export const instanceWorkLeases: WorkLeases["Service"] = {
+  lease: () => {
+    let held = false;
+    return {
+      acquire: Effect.sync(() => {
+        held = true;
+        return undefined;
+      }),
+      renew: Effect.void,
+      release: Effect.sync(() => {
+        held = false;
+      }),
+      held: Effect.sync(() => held),
+    };
+  },
+};
+
+/**
+ * Leases held in the instance's memory that keep a piece of work to one run
+ * at a time, for a host whose storage refuses what an out-of-date copy of the
+ * instance writes (a Durable Object), where calls and the alarm may each
+ * start one. A lease another run holds ends after `ms`, so a run that hangs
+ * doesn't hold it for good; one whose instance dies leaves nothing behind.
+ * The lease guards no data: what a run writes is in storage, and a run cut
+ * off is started again by its job or the alarm.
+ */
+export const exclusiveWorkLeases = (ms: number): WorkLeases["Service"] => ({
+  lease: () => {
+    let until = 0;
+    return {
+      acquire: Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        Effect.sync(() => {
+          if (until > now) return until;
+          until = now + ms;
+          return undefined;
+        }),
+      ),
+      renew: Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        Effect.sync(() => {
+          until = now + ms;
+        }),
+      ),
+      release: Effect.sync(() => {
+        until = 0;
+      }),
+      held: Effect.map(Clock.currentTimeMillis, (now) => until > now),
+    };
+  },
+});
+
 /** One object: every method is a call that returns an Effect. */
 export interface Stub {
   readonly [method: string]: (...args: ReadonlyArray<any>) => Effect.Effect<unknown, unknown>;
@@ -134,6 +215,27 @@ export class ObjectHost extends Context.Service<
       impl: ObjectImpl,
       options?: DeclareOptions,
     ) => Effect.Effect<Namespace>;
+    /**
+     * Set where the objects run in another resource than the one declaring
+     * them: a pool of runners behind a caller. Absent where the declaring
+     * resource runs its own objects.
+     */
+    readonly elsewhere?: {
+      /**
+       * That resource's services, at deploy and on the resource itself. A
+       * Layer built for the objects is built with them, so what it binds
+       * and reads lands on the resource that runs it. `undefined` in a
+       * caller once deployed: it holds none of that, and does not build
+       * the Layer.
+       */
+      readonly services: Context.Context<never> | undefined;
+      /**
+       * The names of what a Layer built for the objects provides. A deploy
+       * records them where its callers read them back, since a caller does
+       * not build the Layer to find out.
+       */
+      readonly provides: (built: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>>;
+    };
     /**
      * A class by name, which code that does not declare it (another isolate
      * of the same deploy) can still reach. Absent where every runtime
