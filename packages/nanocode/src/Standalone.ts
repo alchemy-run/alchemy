@@ -31,6 +31,7 @@ import * as Stream from "effect/Stream";
 import { Transport } from "nanocode-ts/client";
 import { AuthorizationError, ModelUnavailable, harnessError } from "./Errors.ts";
 import type { ManagedSession, ImageAttachment } from "./Harness.ts";
+import { SubagentsTypeId, type ManagesSubagents, type Subagents } from "./Subagents.ts";
 
 export interface MessageOptions {
   readonly requestId?: string;
@@ -89,21 +90,25 @@ type Defaults<M, T> = {
   readonly instructions?: string;
 };
 
-export interface StandaloneSession extends Pick<
-  ManagedSession,
-  | "exists"
-  | "steer"
-  | "withdraw"
-  | "interrupt"
-  | "history"
-  | "events"
-  | "delete"
-  | "snapshot"
-  | "compact"
-  | "sideQuestion"
-  | "preconnect"
-  | "settings"
-> {
+/** Pass the session to `Nanocode.subagents` to control its child agents. */
+export interface StandaloneSession
+  extends
+    ManagesSubagents,
+    Pick<
+      ManagedSession,
+      | "exists"
+      | "steer"
+      | "withdraw"
+      | "interrupt"
+      | "history"
+      | "events"
+      | "delete"
+      | "snapshot"
+      | "compact"
+      | "sideQuestion"
+      | "preconnect"
+      | "settings"
+    > {
   state<S extends AnyThreadState>(declared: S): ThreadStateOf<S["spec"]["initial"], HarnessError>;
   readonly status: NonNullable<EngineSession["state"]>;
   open(): ReturnType<EngineSession["open"]>;
@@ -273,7 +278,20 @@ export const Harness = <
             ? Effect.succeed(session)
             : Effect.fail(new HarnessError({ message: "Open the session first" })),
         );
+        const children: Subagents = {
+          agents: Effect.flatMap(opened, (s) => s.subagents.agents),
+          agentsPage: (o) => Effect.flatMap(opened, (s) => s.subagents.agentsPage(o)),
+          events: (id, o) => Effect.flatMap(opened, (s) => s.subagents.events(id, o)),
+          sendUserMessage: (id, text, priority) =>
+            Effect.flatMap(opened, (s) => s.subagents.sendUserMessage(id, text, priority)),
+          sideQuestion: (id, question) =>
+            Effect.flatMap(opened, (s) => s.subagents.sideQuestion(id, question)),
+          setBudget: (id, usd) => Effect.flatMap(opened, (s) => s.subagents.setBudget(id, usd)),
+          interrupt: (id) => Effect.flatMap(opened, (s) => s.subagents.interrupt(id)),
+          close: (id) => Effect.flatMap(opened, (s) => s.subagents.close(id)),
+        };
         return {
+          [SubagentsTypeId]: children,
           exists: Effect.flatMap(existing, (s) => s?.exists ?? Effect.succeed(false)),
           snapshot: Effect.flatMap(
             existing,

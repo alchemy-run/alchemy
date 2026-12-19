@@ -22,6 +22,7 @@ import type * as Context from "effect/Context";
 import { SecureRandom } from "effect/crypto";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
@@ -31,12 +32,19 @@ import * as Stream from "effect/Stream";
 import type { Contracts } from "nanocode-ts";
 import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "../Errors.ts";
 import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
+import * as Retry from "../internal/retry.ts";
 import { refused, remoteFailure, runnerClient } from "../internal/runnerClient.ts";
 import { stateStore, type Operation } from "../internal/sessionState.ts";
 import type { Snapshot } from "../internal/splitIndex.ts";
 import { SplitLog, childSequence } from "../internal/splitLog.ts";
 import { serveSession } from "../internal/splitSocket.ts";
 import { contextWindow } from "../Models.ts";
+import {
+  SubagentsTypeId,
+  type AgentsPageOptions,
+  type ManagesSubagents,
+  type Subagents,
+} from "../Subagents.ts";
 
 /** How each turn of a session runs on the Split runner. */
 export interface SplitSessionsOptions<R> {
@@ -360,6 +368,55 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           return report;
         });
 
+      // A session that acts as someone must be started, by this caller, before it is used.
+      const started = (key: string) =>
+        Effect.gen(function* () {
+          if (!keys.length) return;
+          const response = yield* runner.read(nameOf(key));
+          if (response.status === 412)
+            return yield* new NotStarted({ process: process.processName, key });
+          if (response.status !== 200) return yield* refused(response.status, response.text);
+        });
+
+      const children = (key: string): Subagents => {
+        const agent = (agentId: number) => ({ session: nameOf(key), agentId });
+        const call = <A, E>(
+          operation: Effect.Effect<A, E, Remote.Credentials | HttpClient.HttpClient>,
+        ) => Effect.andThen(started(key), remote(operation).pipe(Effect.mapError(remoteFailure)));
+        // Like the SDK's own client, resend only reads.
+        const read = <A, E>(
+          operation: Effect.Effect<A, E, Remote.Credentials | HttpClient.HttpClient>,
+        ) =>
+          Effect.andThen(
+            started(key),
+            Retry.retryTransient(remote(operation)).pipe(Effect.mapError(remoteFailure)),
+          );
+        const agentsPage = ({ after, limit }: AgentsPageOptions = {}) =>
+          read(Remote.listSubagents({ session: nameOf(key), after, limit }));
+        return {
+          agents: Stream.paginate(undefined as number | undefined, (after) =>
+            Effect.map(agentsPage({ after }), (page) => [
+              page.agents,
+              Option.fromNullishOr(page.next_after_agent_id),
+            ]),
+          ).pipe(
+            Stream.runCollect,
+            Effect.map((agents) => Array.from(agents)),
+          ),
+          agentsPage,
+          events: (id, options = {}) =>
+            read(Remote.listSubagentEvents({ ...agent(id), ...options })),
+          sendUserMessage: (id, message, priority) =>
+            call(Remote.sendSubagentMessage({ ...agent(id), message, priority })),
+          sideQuestion: (id, question) =>
+            call(Remote.askSubagentSideQuestion({ ...agent(id), question })),
+          setBudget: (id, budgetUsd) =>
+            Effect.map(call(Remote.setSubagentBudget({ ...agent(id), budgetUsd })), (r) => r.agent),
+          interrupt: (id) => Effect.map(call(Remote.interruptSubagent(agent(id))), (r) => r.agents),
+          close: (id) => Effect.map(call(Remote.closeSubagent(agent(id))), (r) => r.agents),
+        };
+      };
+
       const submit = (
         key: string,
         text: string,
@@ -367,12 +424,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         delivery: "send" | "steer" | "prompt" = "send",
       ) =>
         Effect.gen(function* () {
-          if (keys.length) {
-            const response = yield* runner.read(nameOf(key));
-            if (response.status === 412)
-              return yield* new NotStarted({ process: process.processName, key });
-            if (response.status !== 200) return yield* refused(response.status, response.text);
-          }
+          yield* started(key);
           const model = yield* select(key, given?.model, !!given?.model);
           const requestId = given?.requestId ?? SecureRandom.uuidV4Unsafe();
           // The SDK accepts steers for an idle session while its lease is warm.
@@ -385,16 +437,12 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             ...(steer ? { steer: true } : {}),
           };
           const session = nameOf(key);
+          // A steer the runner rejects is sent again as an ordinary turn, with the same retries.
           const send = (input: typeof Remote.TurnBody.Type) =>
-            remote(Remote.createTurn({ session, body: input }));
-          return yield* (delivery === "prompt" ? promptTurn(session, body) : send(body)).pipe(
-            Effect.retry({
-              schedule: Schedule.spaced("500 millis"),
-              while: (error) =>
-                error instanceof Remote.ServiceUnavailable ||
-                error instanceof Remote.RunnerLeaseMoved,
-              times: 4,
-            }),
+            Retry.retryTransient(remote(Remote.createTurn({ session, body: input })));
+          return yield* (
+            delivery === "prompt" ? Retry.retryTransient(promptTurn(session, body)) : send(body)
+          ).pipe(
             Effect.catchTag("SteeringUnavailable", (error) =>
               steer ? send({ ...body, steer: false }) : Effect.fail(error),
             ),
@@ -412,7 +460,8 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         );
       };
 
-      const session = (key: string): Session => ({
+      const session = (key: string): Session & ManagesSubagents => ({
+        [SubagentsTypeId]: children(key),
         send: (text, given) => Effect.asVoid(submit(key, text, given)),
         steer: (text, given) => Effect.asVoid(submit(key, text, given, "steer")),
         prompt: (text, given) =>
@@ -477,22 +526,24 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
               const catchUp = Stream.fromEffect(Effect.sleep("2 seconds")).pipe(
                 Stream.flatMap(() => replay(key, log)),
               );
-              let retries = 0;
+              let attempt = 0;
               let cursor = log.cursor;
               return Stream.concat(
                 Stream.fromArray(initial),
                 Stream.merge(updates, catchUp).pipe(
                   Stream.filter((update) => update.type !== "item" || update.seq > after),
+                  // Reconnect while the log advances between failures, within Retry.retries otherwise.
                   Stream.retry(
-                    Schedule.spaced("500 millis").pipe(
+                    Schedule.forever.pipe(
                       Schedule.while(({ input }: { input: HarnessError }) => {
                         if (input.cause instanceof AuthorizationError) return false;
                         if (cursor !== log.cursor) {
                           cursor = log.cursor;
-                          retries = 0;
+                          attempt = 0;
                         }
-                        return ++retries <= 4;
+                        return ++attempt <= Retry.retries;
                       }),
+                      Schedule.modifyDelay(() => Effect.succeed(Retry.backoff(attempt))),
                     ),
                   ),
                 ),

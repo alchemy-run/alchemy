@@ -69,6 +69,12 @@ session that can retain its connection, use `yield* session.preconnect` to warm 
 without adding a turn. `yield* session.compact` returns `{ compacted: true }` or
 `{ busy: true }`.
 
+`Nanocode.subagents(session)` controls an opened session's child agents under
+the session's lock. It works the same on a standalone session and on a
+`SplitSessions` session. Page the directory with `agentsPage({ after, limit })`,
+then message, ask, budget, interrupt or close a child by its ID. Only the
+Cloudflare runner keeps child event history, so `events` fails on a local runtime.
+
 When handling `AI.HarnessError`, inspect its `cause` for `AuthorizationError`,
 `ModelUnavailable`, `StorageError` or `RecoveryError` where applicable.
 The [GitHub issue bot](../../examples/cloudflare-nanocode-github)
