@@ -6,7 +6,39 @@ import type * as Effect from "effect/Effect";
 import type { Bucket } from "./Bucket.ts";
 import type { PresignError } from "./BucketTypes.ts";
 
-export interface PresignPutObjectRequest extends Omit<S3.PutObjectRequest, "Bucket" | "Body"> {
+/**
+ * `PutObject` fields R2 refuses: ACLs and grants, tagging, Object Lock,
+ * KMS server-side encryption, website redirects, request payer and expected
+ * bucket owner. See [R2's S3 API
+ * compatibility](https://developers.cloudflare.com/r2/api/s3/api/).
+ */
+type UnsupportedPutObjectField =
+  | "ACL"
+  | "GrantFullControl"
+  | "GrantRead"
+  | "GrantReadACP"
+  | "GrantWriteACP"
+  | "Tagging"
+  | "ObjectLockMode"
+  | "ObjectLockRetainUntilDate"
+  | "ObjectLockLegalHoldStatus"
+  | "ServerSideEncryption"
+  | "SSEKMSKeyId"
+  | "SSEKMSEncryptionContext"
+  | "BucketKeyEnabled"
+  | "WebsiteRedirectLocation"
+  | "RequestPayer"
+  | "ExpectedBucketOwner";
+
+export interface PresignPutObjectRequest extends Omit<
+  S3.PutObjectRequest,
+  "Bucket" | "Body" | "StorageClass" | UnsupportedPutObjectField
+> {
+  /**
+   * Storage class of the uploaded object.
+   * @default "STANDARD"
+   */
+  StorageClass?: "STANDARD" | "STANDARD_IA";
   /**
    * Number of seconds the URL remains valid (at most 7 days).
    * @default 900
@@ -23,8 +55,9 @@ export interface PresignPutObjectRequest extends Omit<S3.PutObjectRequest, "Buck
  * input without `Bucket` and `Body`. `x-amz-*` fields (`Metadata`, ...) are
  * signed into the URL, the others (`ContentType`, `ContentLength`,
  * `IfNoneMatch`, `ContentMD5`, checksums, ...) come back in `headers`, which
- * the uploader must send as they are or R2 rejects the upload. R2
- * implements a subset of S3's fields. See [R2's S3 API
+ * the uploader must send as they are or R2 rejects the upload. Fields R2
+ * does not implement (ACLs, tagging, Object Lock, KMS encryption, ...) are
+ * left out of the type. See [R2's S3 API
  * compatibility](https://developers.cloudflare.com/r2/api/s3/api/).
  *
  * Presigning is a pure SigV4 computation against R2's S3-compatible API — no

@@ -80,6 +80,8 @@ export const Containers = {
   leases: container("BlobLeases"),
   /** BlobContainerRead / Write / ReadWrite clients. */
   clients: container("BlobClients"),
+  /** Storage Blob Data Reader + custom `blobs/write`, `blobs/add/action`: the SAS bindings. */
+  signed: container("BlobSigned"),
   /** Public-read sources for the `…FromUrl` operations (no binding). */
   sources: container("BlobSources", "Blob"),
   /** Tagged blobs `FindBlobsByTagsInAccount` finds (no container-level binding). */
@@ -159,6 +161,7 @@ export default class BlobBindingsFunction extends Azure.Functions.Function<BlobB
     const meta = yield* Containers.meta;
     const leases = yield* Containers.leases;
     const clients = yield* Containers.clients;
+    const signed = yield* Containers.signed;
     const serviceAccount = yield* ServiceAccount;
     const S = Azure.Storage;
 
@@ -203,6 +206,9 @@ export default class BlobBindingsFunction extends Azure.Functions.Function<BlobB
       UploadPagesFromUrl: yield* S.UploadPagesFromUrl(writes),
 
       StartCopyBlob: yield* S.StartCopyBlob(copies),
+
+      SignGetBlobUrl: yield* S.SignGetBlobUrl(signed),
+      SignPutBlobUrl: yield* S.SignPutBlobUrl(signed),
 
       DeleteBlob: yield* S.DeleteBlob(deletes),
 
@@ -332,6 +338,8 @@ export default class BlobBindingsFunction extends Azure.Functions.Function<BlobB
         Azure.Storage.BlobContainerReadHttp,
         Azure.Storage.BlobContainerWriteHttp,
         Azure.Storage.BlobContainerReadWriteHttp,
+        Azure.Storage.SignGetBlobUrlHttp,
+        Azure.Storage.SignPutBlobUrlHttp,
       ),
     ),
   ),
