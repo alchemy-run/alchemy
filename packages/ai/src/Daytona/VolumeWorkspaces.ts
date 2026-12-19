@@ -31,10 +31,12 @@ export interface VolumeWorkspacesOptions {
  *
  * Every sandbox mounts the same volume and works in a directory of its
  * own, `<path>/<key>`. Nothing stops a command from reading another
- * sandbox's directory, so keep one tenant's sandboxes on one volume. The
- * volume is mounted over FUSE on object storage: it holds files and
- * directories, and is slower than the sandbox's disk, so a build with many
- * small files is better run on the disk and copied in.
+ * sandbox's directory, so keep one tenant's sandboxes on one volume.
+ *
+ * The volume is backed by object storage, so it is not a POSIX file
+ * system: writing a whole file works, and appending to an existing one
+ * does not. Tools that append, such as a log written with `>>`, need the
+ * sandbox's own disk.
  *
  * **Example:** Workspaces that outlive their sandboxes
  * ```typescript
