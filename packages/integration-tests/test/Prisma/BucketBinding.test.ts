@@ -341,7 +341,7 @@ const exerciseEdgeCases = (base: string) =>
     const bytes = new Uint8Array([0, 1, 2, 254, 255]);
     yield* put(base, binary, bytes, { as: "bytes" });
     expect((yield* headObject(base, binary)).size).toBe(5);
-    const downloaded = yield* HttpClient.get(yield* presign(base, "presign-get", binary));
+    const downloaded = yield* HttpClient.get((yield* presign(base, "presign-get", binary)).url);
     expect([...new Uint8Array(yield* downloaded.arrayBuffer)]).toEqual([...bytes]);
 
     const headed = `${prefix}headed`;
@@ -349,8 +349,10 @@ const exerciseEdgeCases = (base: string) =>
       cacheControl: "max-age=60",
       contentDisposition: 'attachment; filename="report.txt"',
     });
-    const withType = yield* presign(base, "presign-get", headed, "application/x-alchemy-test");
-    const response = yield* HttpClient.get(withType);
+    const withType = yield* presign(base, "presign-get", headed, {
+      contentType: "application/x-alchemy-test",
+    });
+    const response = yield* HttpClient.get(withType.url);
     expect(response.status).toBe(200);
     expect(response.headers["cache-control"]).toBe("max-age=60");
     expect(response.headers["content-disposition"]).toBe('attachment; filename="report.txt"');

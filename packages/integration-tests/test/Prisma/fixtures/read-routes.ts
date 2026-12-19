@@ -73,10 +73,12 @@ export const readRoutes = (store: ReadBucketClient, url: URL) =>
     if (url.pathname === "/presign-get") {
       const key = url.searchParams.get("key") ?? "";
       const expiresIn = url.searchParams.get("expiresIn");
+      const contentType = url.searchParams.get("contentType");
       const contentDisposition = url.searchParams.get("contentDisposition");
       const presigned = yield* store
         .presignGet(key, {
           expiresIn: expiresIn ? Number(expiresIn) : undefined,
+          ResponseContentType: contentType ?? undefined,
           ResponseContentDisposition: contentDisposition ?? undefined,
         })
         .pipe(Effect.orDie);
