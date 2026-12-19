@@ -300,9 +300,6 @@ it.effect(
   60_000,
 );
 
-const refused = (aggregate: string) =>
-  `a state of ${aggregate} its schema refuses, which a platform throws on as it writes it down`;
-
 it.effect(
   "a state its schema refuses, made from what a command lets through, is not proved",
   () =>
@@ -313,8 +310,7 @@ it.effect(
         proofs: true,
         depth: 1,
       });
-      // A search sends what makes `make` throw, and says so.
-      expect(report.unread).toEqual([refused("Short"), refused("Coding"), refused("Even")]);
+      expect(report.unread ?? []).toEqual([]);
       expect(said(report)).toMatchObject({
         // A text longer than its state's schema lets it be.
         "Short.NeverNegative": expect.stringMatching(
@@ -345,7 +341,10 @@ it.effect(
         proofs: true,
         depth: 2,
       });
-      expect(report.unread).toEqual([refused("Range"), refused("List")]);
+      // A search sends what makes `make` throw, and says so.
+      expect(report.unread).toEqual([
+        "a Dropped its schema refuses, which a platform throws on as it records it",
+      ]);
       expect(said(report)).toMatchObject({
         // `lo <= hi`, a filter of the model's own, on two numbers sent apart.
         "Range.NeverNegative": expect.stringMatching(

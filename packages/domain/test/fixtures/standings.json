@@ -166,6 +166,15 @@
     "Face.LabelIsShort": "checked: the proof is not followed through the rule: line 36, `.length` is something only a search runs",
     "Face.LabelIsOnlyTheWord": "broken"
   },
+  "Filtered.Filtered": {
+    "Range.NeverNegative": "checked: a step is not shown to leave a state its schema allows",
+    "List.NeverNegative": "checked: a step is not shown to leave a state its schema allows",
+    "Prefix.NeverNegative": "proved",
+    "Labelling.NeverNegative": "proved",
+    "Drop.NeverNegative": "checked: a step is not shown to leave a state its schema allows",
+    "models reached": 32,
+    "not run": ["a Dropped its schema refuses, which a platform throws on as it records it"]
+  },
   "Fleet.Fleet": {
     "AGarageHoldsItsVans": "checked: the proof is not followed through ParkVan: line 111, `.some(…)` is something only a search runs",
     "NoGarageIsKeptEmpty": "checked: the proof is not followed through ParkVan: line 121, `.every(…)` is something only a search runs",
@@ -334,7 +343,7 @@
     "Page.TheMostOfAList": "checked: the proof is not followed through the rule: line 193, `...list` is something only a search runs",
     "Page.AListTakenApart": "checked: the proof is not followed through the rule: line 194, `firstOf(…)` is something only a search runs",
     "Page.AShortListTakenApart": "proved",
-    "Page.ATextJoins": "checked: the proof is not followed through the rule: line 198, `+` is something only a search runs",
+    "Page.ATextJoins": "proved",
     "Page.ATextInATemplate": "proved",
     "Page.ATextIsAsLongAsItIs": "checked: the proof is not followed through the rule: line 200, `.length` is something only a search runs",
     "Page.ATextIsOrdered": "proved",

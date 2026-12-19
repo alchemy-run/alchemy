@@ -2,8 +2,9 @@ import * as Domain from "@alchemy.run/domain";
 import * as S from "effect/Schema";
 
 // Checks past a text's or a number's: a filter of the model's own on a record, a list's
-// length, a prefix the solver says, and a filter on a text that is known. `Ranged` and
-// `Listed` leave states their schemas refuse; `Prefixed` and `Labelled` never do.
+// length, a prefix the solver says, and a filter on a text that is known. `Range` and
+// `List` come to states their schemas refuse; `Prefix` and `Labelling` never do. `Drop`
+// records an event its schema refuses, which a platform throws on.
 
 const Ordered = S.Struct({ n: S.Natural, lo: S.Int, hi: S.Int }).check(
   S.makeFilter((range) => range.lo <= range.hi),
@@ -40,7 +41,10 @@ export class List extends Domain.Aggregate("List", {
   initial: { n: 0, items: [] },
   invariants: { NeverNegative: (s) => s.n >= 0 },
   events: [Listed],
-  evolve: { Listed: (s, e) => ({ n: e.n, items: [...s.items, e.item] }) },
+  // Two at most, so a search ends: the second is already one too many.
+  evolve: {
+    Listed: (s, e) => ({ n: e.n, items: s.items.length < 2 ? [...s.items, e.item] : s.items }),
+  },
 }) {}
 
 export class AddItem extends Domain.Command("AddItem", {
@@ -103,14 +107,37 @@ export class Labelling_ extends Domain.Decision(Label_, {
   decide: ({ labelling }, cmd) => [labelling.record(Labelled.make({ n: cmd.n }))],
 }) {}
 
+export class Dropped extends Domain.Event("Dropped", { n: S.Natural }) {}
+
+export class Drop extends Domain.Aggregate("Drop", {
+  id: S.String,
+  state: S.Struct({ n: S.Natural }),
+  initial: { n: 0 },
+  invariants: { NeverNegative: (s) => s.n >= 0 },
+  events: [Dropped],
+  evolve: { Dropped: (_s, e) => ({ n: e.n }) },
+}) {}
+
+export class DropOne extends Domain.Command("DropOne", {
+  input: { n: S.Natural },
+  events: [Dropped],
+  rejects: [],
+}) {}
+
+export class Dropping extends Domain.Decision(DropOne, {
+  reads: { drop: Drop },
+  keyOf: () => ({ drop: "drop" }),
+  decide: ({ drop }, cmd) => [drop.record(Dropped.make({ n: cmd.n - 1 }))],
+}) {}
+
 export class Filtered extends Domain.Model("Filtered", {
-  aggregates: [Range, List, Prefix, Labelling],
-  decisions: [Ranging, Listing, Renaming, Labelling_],
+  aggregates: [Range, List, Prefix, Labelling, Drop],
+  decisions: [Ranging, Listing, Renaming, Labelling_, Dropping],
 }) {}
 
 export class FilteredApi extends Domain.Api("FilteredApi", {
   model: Filtered,
-  commands: ["SetRange", "AddItem", "Rename", "Label"],
+  commands: ["SetRange", "AddItem", "Rename", "Label", "DropOne"],
   views: [],
   streams: [],
   queries: [],
