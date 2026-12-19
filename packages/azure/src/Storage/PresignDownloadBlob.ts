@@ -4,7 +4,6 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type { BlobContainer } from "./BlobContainer.ts";
-import type { DownloadBlob } from "./DownloadBlob.ts";
 
 export interface PresignDownloadBlobRequest {
   /** Blob name (key) to mint a signed download URL for. */
@@ -42,7 +41,7 @@ export class PresignBlobFailed extends Data.TaggedError("Azure.Storage.PresignBl
 export type PresignBlobError = PresignBlobFailed | blob.GetServiceUserDelegationKeyError;
 
 /**
- * Presign {@link DownloadBlob}: mint download (GET) URLs for blobs in a
+ * Presign `DownloadBlob`: mint download (GET) URLs for blobs in a
  * {@link BlobContainer}, so a browser can fetch a private blob without Azure
  * credentials. A SAS signs the blob and the response overrides, not request
  * headers, so the request takes those fields only.

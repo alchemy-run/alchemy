@@ -3,7 +3,6 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { BlobContainer } from "./BlobContainer.ts";
 import type { PresignBlobError, PresignedBlobRequest } from "./PresignDownloadBlob.ts";
-import type { UploadBlockBlob } from "./UploadBlockBlob.ts";
 
 export interface PresignUploadBlockBlobRequest {
   /** Blob name (key) to mint a signed upload URL for. */
@@ -22,7 +21,7 @@ export interface PresignUploadBlockBlobRequest {
 }
 
 /**
- * Presign {@link UploadBlockBlob}: mint upload (PUT) URLs for block blobs in
+ * Presign `UploadBlockBlob`: mint upload (PUT) URLs for block blobs in
  * a {@link BlobContainer}, so a browser can upload straight to the container
  * without Azure credentials and without routing the body through the host.
  *
