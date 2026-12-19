@@ -666,6 +666,23 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
         )));
     };
     crate::scope::made(aggregate, id);
+    // A platform writes each event down through its schema: one its schema refuses, a check
+    // of it and all, it throws on, and nothing is recorded.
+    for event in events {
+        let tag = program.tag_of(event).and_then(|tag| names.find(&tag));
+        let declared = defined.events.iter().find(|(_, of, _)| Some(*of) == tag);
+        if let Some((_, tag, ty)) = declared
+            && crate::eval::allows(ty, event, names) == Some(false)
+        {
+            return Err(Stop::Unread(Unread {
+                line: 0,
+                what: format!(
+                    "a {} its schema refuses, which a platform throws on as it records it",
+                    names.text(*tag)
+                ),
+            }));
+        }
+    }
     let place = state
         .instances
         .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &**id)));
