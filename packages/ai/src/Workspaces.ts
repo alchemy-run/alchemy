@@ -35,6 +35,13 @@ export interface WorkspaceMount {
   readonly lasting: boolean;
   /** The workspace of the sandbox `key`. Called each time the sandbox opens. */
   readonly open: (key: string) => Effect.Effect<Workspace, unknown, RuntimeContext>;
+  /**
+   * Set when the files are kept by one platform's own sandboxes rather than
+   * by a mount: a snapshot of the sandbox's disk, a store beside it. Only
+   * that platform's `Sandboxes` Layer reads `options`, and every other one
+   * refuses the workspaces when it is built.
+   */
+  readonly native?: { readonly platform: string; readonly options: unknown };
 }
 
 /**

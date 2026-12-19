@@ -73,7 +73,7 @@ export const AgentCoreSandboxes = <E, R>(runtime: Effect.Effect<AgentCore.Runtim
     Effect.gen(function* () {
       const resolved = yield* runtime;
       // The sandboxes are the runtime's sessions: their workspaces mount on it.
-      const workspaces = yield* mountWorkspaces(resolved);
+      const workspaces = yield* mountWorkspaces(USE, resolved);
       const command = yield* AgentCore.InvokeAgentRuntimeCommand(resolved);
       const stop = yield* AgentCore.StopRuntimeSession(resolved);
       const session = (key: string) => runtimeSessionSandbox(command, sessionOf(key));
