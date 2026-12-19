@@ -60,7 +60,7 @@ export type StreamProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * stream. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -205,7 +205,7 @@ export interface StreamLookup {
  *   mysqlProfile: {
  *     hostname: "10.0.0.8",
  *     username: "datastream",
- *     password: process.env.MYSQL_PASSWORD,
+ *     password: yield* Config.redacted("MYSQL_PASSWORD"),
  *   },
  *   force: true,
  * });

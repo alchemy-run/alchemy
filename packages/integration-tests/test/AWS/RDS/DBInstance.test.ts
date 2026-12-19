@@ -548,8 +548,8 @@ lifecycle(1, process.env.RDS_TEST_LIFECYCLE)(
     Effect.gen(function* () {
       yield* stack.destroy();
       const identifier = stageIdentifier(stack.stage, "alchemy-pitr");
-      const restoredId = `${identifier}-restored`;
-      const displacedId = `${identifier}-old`;
+      const restoredId = stageIdentifier(stack.stage, "alchemy-pitr-restored");
+      const displacedId = stageIdentifier(stack.stage, "alchemy-pitr-old");
 
       const describeInstance = (id: string) =>
         rds.describeDBInstances({ DBInstanceIdentifier: id }).pipe(
@@ -905,7 +905,9 @@ const observeInstanceRequests = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
   const requests: Array<{
     action: string;
+    instance: string | null;
     port: string | null;
+    engineVersion: string | null;
     parameterGroup: string | null;
     securityGroups: string[];
     iamAuthentication: string | null;
@@ -930,11 +932,17 @@ const observeInstanceRequests = Effect.gen(function* () {
         const action = parameters.get("Action");
         if (
           action === "CreateDBInstance" ||
+          action === "CreateDBInstanceReadReplica" ||
           action === "ModifyDBInstance" ||
+          action === "RebootDBInstance" ||
+          action === "PromoteReadReplica" ||
+          action === "DeleteDBInstance" ||
           action === "DescribeDBInstances"
         ) {
           requests.push({
             action,
+            instance: parameters.get("DBInstanceIdentifier"),
+            engineVersion: parameters.get("EngineVersion"),
             iamAuthentication: parameters.get("EnableIAMDatabaseAuthentication"),
             publiclyAccessible: parameters.get("PubliclyAccessible"),
             deletionProtection: parameters.get("DeletionProtection"),
@@ -959,7 +967,7 @@ const observeInstanceRequests = Effect.gen(function* () {
               .filter(([key]) => key.startsWith("VpcSecurityGroupIds."))
               .map(([, value]) => value)
               .sort(),
-            port: parameters.get(action === "CreateDBInstance" ? "Port" : "DBPortNumber"),
+            port: parameters.get(action.startsWith("CreateDBInstance") ? "Port" : "DBPortNumber"),
           });
         }
       }),
@@ -968,7 +976,7 @@ const observeInstanceRequests = Effect.gen(function* () {
   return { client: observedClient, requests };
 });
 
-const portProgram = (port?: number, round = "ports", identifier?: string) =>
+const portProgram = (port?: number, round = "ports", identifier?: string, engineVersion?: string) =>
   Effect.gen(function* () {
     const network = yield* Network("PortNet", { cidrBlock: "10.45.0.0/16" });
     const subnetGroup = yield* DBSubnetGroup("PortSubnetGroup", {
@@ -987,6 +995,7 @@ const portProgram = (port?: number, round = "ports", identifier?: string) =>
       skipFinalSnapshot: true,
       publiclyAccessible: false,
       ...(port === undefined ? {} : { port }),
+      ...(engineVersion === undefined ? {} : { engineVersion }),
       tags: { round },
     });
   });
@@ -1051,6 +1060,23 @@ lifecycle(4, process.env.RDS_TEST_LIFECYCLE)(
       yield* deploy(5432, "same-port");
       expect(requests.some((request) => request.action === "DescribeDBInstances")).toBe(true);
       expect(writes()).toEqual([]);
+
+      // A major version is met by the minor RDS runs, so an update never resends it.
+      const major = created.engineVersion!.split(".")[0]!;
+      requests.length = 0;
+      const versioned = yield* stack
+        .deploy(portProgram(5432, "major-version", undefined, major))
+        .pipe(Effect.provideService(HttpClient.HttpClient, client));
+      expect(versioned.engineVersion).toBe(created.engineVersion);
+      expect(
+        requests.filter(
+          (request) => request.action === "ModifyDBInstance" && request.engineVersion !== null,
+        ),
+      ).toEqual([]);
+      expect(
+        (yield* stack.plan(portProgram(5432, "major-version", undefined, major))).resources
+          .PortInstance,
+      ).toMatchObject({ action: "noop" });
 
       requests.length = 0;
       const changed = yield* deploy(5433);
@@ -2435,7 +2461,6 @@ lifecycle(2, process.env.RDS_TEST_LIFECYCLE)(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const identifier = stageIdentifier(stack.stage, "rds-fingerprint");
       const startedAt = yield* Effect.sync(() => new Date());
 
       // The testing account has no default VPC/subnets — provision a network
@@ -2455,8 +2480,9 @@ lifecycle(2, process.env.RDS_TEST_LIFECYCLE)(
         stack.deploy(
           Effect.gen(function* () {
             const { dbSubnetGroupName } = yield* network;
+            // A generated identifier keeps the logical id's case, which RDS
+            // lowercases: the fingerprint must match across that.
             return yield* DBInstance("FingerprintInstance", {
-              dbInstanceIdentifier: identifier,
               engine: "postgres",
               dbInstanceClass: "db.t3.micro",
               allocatedStorage: 20,
@@ -2473,19 +2499,20 @@ lifecycle(2, process.env.RDS_TEST_LIFECYCLE)(
           }),
         );
 
-      const resetEvents = rds
-        .describeEvents({
-          SourceIdentifier: identifier,
-          SourceType: "db-instance",
-          StartTime: startedAt,
-        })
-        .pipe(
-          Effect.map((response) =>
-            (response.Events ?? []).filter((event) =>
-              /reset master credentials/i.test(event.Message ?? ""),
+      const resetEvents = (identifier: string) =>
+        rds
+          .describeEvents({
+            SourceIdentifier: identifier,
+            SourceType: "db-instance",
+            StartTime: startedAt,
+          })
+          .pipe(
+            Effect.map((response) =>
+              (response.Events ?? []).filter((event) =>
+                /reset master credentials/i.test(event.Message ?? ""),
+              ),
             ),
-          ),
-        );
+          );
 
       const created = yield* deployInstance("FingerprintPass1", "one");
       const createdFingerprint = created.masterUserPasswordFingerprint;
@@ -2512,7 +2539,7 @@ lifecycle(2, process.env.RDS_TEST_LIFECYCLE)(
       // The reset event lands when the modify applies; poll bounded for it,
       // then assert the count over the whole run is exactly 1 — proving
       // round "two" (unchanged password) never triggered a reset.
-      const events = yield* resetEvents.pipe(
+      const events = yield* resetEvents(created.dbInstanceIdentifier).pipe(
         Effect.repeat({
           schedule: Schedule.min([Schedule.exponential("5 seconds"), Schedule.spaced("1 minute")]),
           until: (found) => found.length > 0,
@@ -2838,6 +2865,223 @@ lifecycle(4, process.env.AWS_TEST_RDS_DBINSTANCE)(
   {
     tags: ["provider:aws", "provider:aws:ec2", "provider:aws:rds", "live"],
     timeout: LONG_INSTANCE_TIMEOUT,
+  },
+);
+
+// Both checks fail before any create, so nothing is provisioned.
+test.provider(
+  "read replica rejects inherited props and a missing source",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const replica = (props: Partial<DBInstanceProps>) =>
+        DBInstance("ProbeReplica", {
+          source: stageIdentifier(stack.stage, "rds-missing-source"),
+          engine: "postgres",
+          dbInstanceClass: "db.t4g.micro",
+          ...props,
+        });
+
+      const inherited = yield* stack
+        .deploy(replica({ dbName: "app", masterUsername: "app" }))
+        .pipe(Effect.result);
+      expect(renderFailure(inherited)).toContain("InvalidDBInstanceReadReplica");
+      expect(renderFailure(inherited)).toContain("dbName, masterUsername");
+
+      const missing = yield* stack.deploy(replica({})).pipe(Effect.result);
+      expect(renderFailure(missing)).toContain("InvalidDBInstanceReadReplica");
+      expect(renderFailure(missing)).toContain("was not found");
+
+      yield* stack.destroy();
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:rds", "live"],
+    timeout: 120_000,
+  },
+);
+
+lifecycle(6, process.env.FAST ? undefined : "1")(
+  "read replica of an existing instance leaves its source untouched",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const adoptedId = stageIdentifier(stack.stage, "rds-adopted");
+      const { client, requests } = yield* observeInstanceRequests;
+      const program = (replicas?: {
+        replicaClass?: string;
+        withSource?: boolean;
+        adoptedSource?: "arn" | "none";
+        sourceDbName?: string;
+        replicas?: false;
+      }) =>
+        Effect.gen(function* () {
+          const network = yield* Network("ReplicaNet", { cidrBlock: "10.57.0.0/16" });
+          const subnetGroup = yield* DBSubnetGroup("ReplicaSubnets", {
+            description: "alchemy read replica lifecycle",
+            subnetIds: network.privateSubnetIds,
+          });
+          const group = yield* SecurityGroup("ReplicaGroup", {
+            vpcId: network.vpcId,
+            description: "alchemy read replica lifecycle",
+          });
+          const source = yield* DBInstance("ReplicaSource", {
+            engine: "postgres",
+            dbInstanceClass: "db.t4g.micro",
+            dbName: replicas?.sourceDbName ?? "app",
+            masterUsername: "app",
+            masterUserPassword: Redacted.make("ReplicaSourcePassw0rd"),
+            backupRetentionPeriod: "1 day",
+            dbSubnetGroupName: subnetGroup.dbSubnetGroupName,
+            vpcSecurityGroupIds: [group.groupId],
+          });
+          if (replicas === undefined || replicas.replicas === false) {
+            return { source, replica: undefined, adopted: undefined };
+          }
+          const replica = yield* DBInstance("Replica", {
+            ...(replicas.withSource === false ? {} : { source }),
+            engine: "postgres",
+            dbInstanceClass: replicas.replicaClass ?? "db.t4g.micro",
+            vpcSecurityGroupIds: [group.groupId],
+          });
+          // Created out of band below, as if a deploy died after RDS
+          // accepted the create.
+          const adopted = yield* DBInstance("AdoptedReplica", {
+            dbInstanceIdentifier: adoptedId,
+            ...(replicas.adoptedSource === "none"
+              ? {}
+              : {
+                  source:
+                    replicas.adoptedSource === "arn"
+                      ? source.dbInstanceArn
+                      : source.dbInstanceIdentifier,
+                }),
+            engine: "postgres",
+            dbInstanceClass: "db.t4g.micro",
+            vpcSecurityGroupIds: [group.groupId],
+          });
+          return { source, replica, adopted };
+        });
+      const deploy = (replicas?: Parameters<typeof program>[0]) =>
+        stack.deploy(program(replicas)).pipe(Effect.provideService(HttpClient.HttpClient, client));
+      const sourceWrites = (sourceId: string) =>
+        requests.filter(
+          (request) =>
+            request.instance?.toLowerCase() === sourceId.toLowerCase() &&
+            request.action !== "DescribeDBInstances",
+        );
+
+      const first = yield* deploy();
+      const sourceId = first.source.dbInstanceIdentifier;
+      const outOfBand = yield* rds.createDBInstanceReadReplica({
+        DBInstanceIdentifier: adoptedId,
+        SourceDBInstanceIdentifier: sourceId,
+        DBInstanceClass: "db.t4g.micro",
+      });
+
+      // Adding replicas creates the missing one and finds the existing one.
+      requests.length = 0;
+      const added = yield* deploy({});
+      expect(added.source.dbiResourceId).toBe(first.source.dbiResourceId);
+      expect(sourceWrites(sourceId)).toEqual([]);
+      expect(
+        requests
+          .filter((request) => request.action === "CreateDBInstanceReadReplica")
+          .map((request) => request.instance?.toLowerCase()),
+      ).toEqual([added.replica!.dbInstanceIdentifier]);
+      expect(added.replica!.readReplicaSourceDBInstanceIdentifier).toBe(sourceId);
+      expect(added.replica!.endpointAddress).toBeDefined();
+      expect(added.adopted!.dbiResourceId).toBe(outOfBand.DBInstance!.DbiResourceId);
+      expect(added.adopted!.readReplicaSourceDBInstanceIdentifier).toBe(sourceId);
+      const listed = (yield* rds.describeDBInstances({ DBInstanceIdentifier: sourceId }))
+        .DBInstances![0]!.ReadReplicaDBInstanceIdentifiers;
+      expect([...(listed ?? [])].sort()).toEqual(
+        [added.replica!.dbInstanceIdentifier, adoptedId].sort(),
+      );
+      expect((yield* stack.plan(program({}))).resources).toMatchObject({
+        ReplicaSource: { action: "noop" },
+        Replica: { action: "noop" },
+        AdoptedReplica: { action: "noop" },
+      });
+
+      // The same source named by its ARN is not another source.
+      expect((yield* stack.plan(program({ adoptedSource: "arn" }))).resources).toMatchObject({
+        AdoptedReplica: { action: "update" },
+      });
+      // Replacing the source moves its replicas to the new one.
+      expect((yield* stack.plan(program({ sourceDbName: "app2" }))).resources).toMatchObject({
+        ReplicaSource: { action: "replace" },
+        Replica: { action: "replace" },
+        AdoptedReplica: { action: "replace" },
+      });
+
+      // Dropping the source would replace the replica with an empty database.
+      const detached = yield* stack.plan(program({ withSource: false })).pipe(Effect.result);
+      expect(renderFailure(detached)).toContain("InvalidDBInstanceReadReplica");
+
+      requests.length = 0;
+      const resized = yield* deploy({ replicaClass: "db.t4g.small" });
+      expect(resized.replica!.dbInstanceClass).toBe("db.t4g.small");
+      expect(resized.replica!.dbiResourceId).toBe(added.replica!.dbiResourceId);
+      expect(sourceWrites(sourceId)).toEqual([]);
+
+      // A replica promoted outside the stack is a standalone database:
+      // dropping its source keeps it.
+      yield* rds.promoteReadReplica({ DBInstanceIdentifier: adoptedId });
+      yield* rds.describeDBInstances({ DBInstanceIdentifier: adoptedId }).pipe(
+        Effect.map((response) => response.DBInstances![0]!),
+        Effect.repeat({
+          schedule: Schedule.spaced("20 seconds"),
+          times: 60,
+          until: (instance) =>
+            instance.DBInstanceStatus === "available" &&
+            instance.ReadReplicaSourceDBInstanceIdentifier === undefined,
+        }),
+      );
+      requests.length = 0;
+      const promoted = yield* deploy({ replicaClass: "db.t4g.small", adoptedSource: "none" });
+      expect(promoted.adopted!.dbiResourceId).toBe(outOfBand.DBInstance!.DbiResourceId);
+      expect(promoted.adopted!.readReplicaSourceDBInstanceIdentifier).toBeUndefined();
+      expect(sourceWrites(sourceId)).toEqual([]);
+
+      // Replacing the source replaces its replica with one of the new source.
+      requests.length = 0;
+      const moved = yield* deploy({
+        replicaClass: "db.t4g.small",
+        adoptedSource: "none",
+        sourceDbName: "app2",
+      });
+      const movedSourceId = moved.source.dbInstanceIdentifier;
+      expect(moved.source.dbiResourceId).not.toBe(first.source.dbiResourceId);
+      expect(moved.replica!.dbiResourceId).not.toBe(added.replica!.dbiResourceId);
+      expect(moved.replica!.readReplicaSourceDBInstanceIdentifier).toBe(movedSourceId);
+      expect(moved.adopted!.dbiResourceId).toBe(outOfBand.DBInstance!.DbiResourceId);
+      expect(sourceWrites(movedSourceId).map((request) => request.action)).toEqual([
+        "CreateDBInstance",
+      ]);
+      for (const id of [sourceId, added.replica!.dbInstanceIdentifier]) {
+        const gone = yield* rds
+          .describeDBInstances({ DBInstanceIdentifier: id })
+          .pipe(Effect.result);
+        expect(Result.isFailure(gone) && gone.failure._tag).toBe("DBInstanceNotFoundFault");
+      }
+
+      // Removing the replicas deletes only them.
+      requests.length = 0;
+      const removed = yield* deploy({ sourceDbName: "app2", replicas: false });
+      expect(removed.source.dbiResourceId).toBe(moved.source.dbiResourceId);
+      expect(sourceWrites(movedSourceId)).toEqual([]);
+      for (const id of [moved.replica!.dbInstanceIdentifier, adoptedId]) {
+        const gone = yield* rds
+          .describeDBInstances({ DBInstanceIdentifier: id })
+          .pipe(Effect.result);
+        expect(Result.isFailure(gone) && gone.failure._tag).toBe("DBInstanceNotFoundFault");
+      }
+
+      yield* stack.destroy();
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:ec2", "provider:aws:rds", "live"],
+    timeout: 5_400_000,
   },
 );
 

@@ -95,9 +95,11 @@ export const update = (model: Model, message: Message) =>
       model:
         event.type === "status"
           ? modifyFields(model, { status: () => event.status, queued: () => event.queued })
-          : modifyFields(model, {
-              items: (items) => [...items, { seq: event.seq, item: event.item }],
-            }),
+          : event.type === "item"
+            ? modifyFields(model, {
+                items: (items) => [...items, { seq: event.seq, item: event.item }],
+              })
+            : model,
     }),
     CompletedAct: () => ({ model }),
     FailedSession: ({ reason }) => ({

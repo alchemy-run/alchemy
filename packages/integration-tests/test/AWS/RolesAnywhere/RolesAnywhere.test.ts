@@ -6,6 +6,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as rolesanywhere from "@distilled.cloud/aws/rolesanywhere";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { CA1_CERTIFICATE_PEM, CA2_CERTIFICATE_PEM, CRL1_PEM, CRL2_PEM } from "./fixtures/certs.ts";
 
@@ -85,7 +86,7 @@ test.provider(
                       threshold: props.anchorANotificationThreshold,
                     },
                   ],
-            tags: { fixture: "rolesanywhere" },
+            tags: { fixture: Redacted.make("rolesanywhere") },
           });
           const anchorB = yield* TrustAnchor("AnchorB", { certificateBundle: CA2_CERTIFICATE_PEM });
           const profile = yield* Profile("Profile", {
@@ -101,13 +102,13 @@ test.provider(
                       mappingRules: props.subjectSpecifiers.map((specifier) => ({ specifier })),
                     },
                   ],
-            tags: { fixture: "rolesanywhere" },
+            tags: { fixture: Redacted.make("rolesanywhere") },
           });
           const crl = yield* Crl("Crl", {
             crlData: props.crlData,
             trustAnchorArn: props.crlOnAnchorB ? anchorB.trustAnchorArn : anchorA.trustAnchorArn,
             enabled: props.crlEnabled,
-            tags: { fixture: "rolesanywhere" },
+            tags: { fixture: Redacted.make("rolesanywhere") },
           });
           return { role, anchorA, anchorB, profile, crl };
         });

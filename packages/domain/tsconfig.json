@@ -14,6 +14,9 @@
   },
   "references": [
     {
+      "path": "../symbolic/tsconfig.json"
+    },
+    {
       "path": "../alchemy/tsconfig.json"
     },
     {
@@ -30,6 +33,9 @@
     },
     {
       "path": "../rivet/tsconfig.json"
+    },
+    {
+      "path": "../workerd/tsconfig.json"
     },
     {
       "path": "../../submodules/distilled/packages/cloudflare/tsconfig.json"

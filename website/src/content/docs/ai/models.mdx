@@ -159,7 +159,7 @@ export const FastLive = Layer.unwrap(
 ).pipe(Layer.provide(Cloudflare.Workers.AIBinding));
 ```
 
-The Effect runs where the harness is yielded, so the binding it declares is part of the deploy. See [Effect AI on Cloudflare](/cloudflare/ai/effect-ai), [Bedrock](/aws/ai/bedrock) and [Vertex AI](/gcp/ai/vertex-ai).
+The Effect runs where the harness is yielded, so the binding it declares is part of the deploy. See [Effect AI on Cloudflare](/cloudflare/ai/effect-ai), [Bedrock](/aws/bedrock/models) and [Vertex AI](/gcp/ai/vertex-ai).
 
 ## Set the default model
 
@@ -192,6 +192,20 @@ export class Engineer extends AI.Process<Engineer>()("Engineer", {
 ```
 
 Each mentioned model's Layer is a requirement of the process. See [Mention a model](/ai/process-graphs#mention-a-model).
+
+## Run every round through middleware
+
+A model may list Effect RPC middleware. Each round, one call of its `LanguageModel`, runs through it as the round's session acts, so a usage meter or a spend cap counts it against the right person:
+
+```typescript
+export class Smart extends AI.Model<Smart>()("smart", { middleware: [Session, SpendCap] }) {}
+
+export const SmartLive = Smart.layer(languageModel).pipe(Layer.provide(SpendCapLive));
+```
+
+A refusal fails the round. See [Delegation](/ai/delegation#meter-or-cap-each-users-spend).
+
+A harness that hands the model's rounds to a service runs it once for each thing it hands over. See [Bedrock models](/aws/bedrock/models#meter-and-check-a-turn).
 
 ## List models on a harness
 

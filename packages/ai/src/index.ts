@@ -34,18 +34,24 @@ export {
   type EngineSessionOptions,
   type EngineValues,
   HistoryOptions,
+  LiveTool,
   QueuedMessage,
   type Reply,
   type SendOptions,
   SessionEntry,
   SessionEvent,
+  SessionCompaction,
   SessionItem,
+  SessionLive,
+  SessionNotice,
   SessionPage,
   SessionState,
   SessionStatus,
+  SessionUsage,
+  StopReason,
+  ToolCallStatus,
 } from "./Harness.ts";
 export {
-  Acting,
   DefaultModel,
   isProcess,
   NotStarted,
@@ -60,15 +66,30 @@ export {
   type StartOptions,
   type Stored,
 } from "./Process.ts";
-export { layerInMemory, layerObjects } from "./Host.ts";
+export { MemorySessions, ObjectSessions } from "./Host.ts";
 export { scripted, type Turn } from "./Scripted.ts";
 export { isModel, Model, type AnyModel, type ModelClass, type ModelOptions } from "./Model.ts";
+export { LocalSandboxes } from "./LocalSandboxes.ts";
+export {
+  DirectoryWorkspaces,
+  EphemeralWorkspaces,
+  MountedWorkspaces,
+  mountWorkspaces,
+  openWorkspace,
+  removeWorkspace,
+  Workspaces,
+  WorkspaceUnsupported,
+  type Workspace,
+  type WorkspaceMount,
+  type WorkspaceUse,
+} from "./Workspaces.ts";
 export {
   Sandbox,
   SandboxError,
   Sandboxes,
   type ExecOptions,
   type ExecResult,
+  type SandboxGrantEnv,
   type SandboxHandle,
 } from "./Sandbox.ts";
 export {
@@ -79,6 +100,15 @@ export {
   type McpServerService,
 } from "./McpServer.ts";
 export { Bash, CodingTools, Edit, Glob, Grep, Read, Write } from "./CodingTools.ts";
+export {
+  isThreadState,
+  ThreadState,
+  ThreadStateStore,
+  type AnyThreadState,
+  type ThreadStateClass,
+  type ThreadStateOf,
+  type ThreadStateSpec,
+} from "./ThreadState.ts";
 export {
   isTool,
   isToolTag,

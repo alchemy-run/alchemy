@@ -38,7 +38,7 @@ export type BackupPlansBackupProps = {
   backupPlan: string;
   /**
    * Region used when `backupPlan` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**

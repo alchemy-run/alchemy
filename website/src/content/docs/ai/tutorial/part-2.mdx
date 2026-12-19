@@ -200,7 +200,7 @@ export const BoardLive = Board.layer(Layer.empty).pipe(
   Layer.provide(DomainCloudflare.layerDurableObjects()),
 );
 
-export const TriageSessions = AICloudflare.ProcessSessions(
+export const TriageSessions = AICloudflare.DurableObjectSessions(
 -  TriageLive.pipe(Layer.provide(Harness)),
 +  TriageLive.pipe(Layer.provide(Layer.mergeAll(Harness, BoardLive))),
 );

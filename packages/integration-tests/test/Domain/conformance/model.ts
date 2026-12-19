@@ -14,11 +14,20 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
 import { Activity } from "effect/workflow";
-import { latencyAggregates, latencyViews } from "./latency-model.ts";
+import {
+  latencyAggregates,
+  latencyProjections,
+  latencyStreams,
+  latencyViews,
+  LagMeterLive,
+  LoggedWriterLive,
+} from "./latency-model.ts";
 
 export class Incremented extends Domain.Event("Incremented", { by: Schema.Int }) {}
 export class TooBig extends Domain.Rejection("TooBig", { max: Schema.Int }) {}
@@ -42,6 +51,39 @@ export class Give extends Domain.Command("Give", {
   reply: { total: Schema.Int },
 }) {}
 
+/** Whose counter a caller's own commands are for. */
+export class Owner extends Domain.RequestContext<Owner>()("Conformance/Owner", Schema.String) {}
+export class Unsigned extends Domain.Rejection("Unsigned") {}
+
+/** Says who is calling, from the `x-owner` header. */
+export class OwnerSession extends RpcMiddleware.Service<OwnerSession, { provides: Owner }>()(
+  "Conformance/OwnerSession",
+  { error: Unsigned },
+) {}
+
+export const OwnerSessionLive = Layer.succeed(OwnerSession, (effect, { headers }) => {
+  const owner = headers["x-owner"];
+  return owner === undefined
+    ? Effect.fail(new Unsigned())
+    : Effect.provideService(effect, Owner, owner);
+});
+
+/** Add to the caller's own counter: its input names no counter. */
+export class IncrementOwn extends Domain.Command("IncrementOwn", {
+  middleware: [OwnerSession],
+  input: { by: Schema.Int },
+  events: [Incremented],
+}) {}
+
+/** Move part of the caller's own counter's total to another. */
+export class GiveOwn extends Domain.Command("GiveOwn", {
+  middleware: [OwnerSession],
+  input: { to: Schema.String, by: Schema.Int },
+  events: [Taken, Received],
+  rejects: [Short],
+  reply: { total: Schema.Int },
+}) {}
+
 /** A command whose handler dies, with internals in the defect a client must never see. */
 export class Explode extends Domain.Command("Explode", {
   input: { id: Schema.String },
@@ -55,10 +97,15 @@ export class Counter extends Domain.Aggregate("Counter", {
   id: Schema.String,
   state: Schema.Struct({ total: Schema.Int }),
   initial: { total: 0 },
-  commands: [Increment, Explode],
-  keyOf: (command) => command.id,
+  commands: [Increment, Explode, IncrementOwn],
+  // `IncrementOwn` is for its caller's counter. The others have no caller, and name theirs.
+  keyOf: Effect.fn(function* (command) {
+    if (!Predicate.isTagged(command, "IncrementOwn")) return command.id;
+    return Option.getOrThrow(yield* Effect.serviceOption(Owner));
+  }),
   events: [Taken, Received],
   decide: {
+    IncrementOwn: (_, command) => [new Incremented({ by: command.by })],
     Increment: (_, command) =>
       command.by > 10 ? new TooBig({ max: 10 }) : [new Incremented({ by: command.by })],
     Explode: () => Effect.die(new Error(SECRET)),
@@ -76,6 +123,19 @@ export class Counter extends Domain.Aggregate("Counter", {
 export class Giving extends Domain.Decision(Give, {
   reads: { from: Counter, to: Counter },
   keyOf: (command) => ({ from: command.from, to: command.to }),
+  decide: ({ from, to }, command) =>
+    command.by > from.state.total
+      ? new Short({ total: from.state.total })
+      : [from.record(new Taken({ by: command.by })), to.record(new Received({ by: command.by }))],
+  reply: ({ from }) => ({ total: from.total }),
+}) {}
+
+/** {@link Giving} out of the caller's own counter: `keyOf` reads whose it is. */
+export class GivingOwn extends Domain.Decision(GiveOwn, {
+  reads: { from: Counter, to: Counter },
+  keyOf: Effect.fn(function* (command) {
+    return { from: yield* Owner, to: command.to };
+  }),
   decide: ({ from, to }, command) =>
     command.by > from.state.total
       ? new Short({ total: from.state.total })
@@ -304,6 +364,56 @@ const TallyWriterV1Live = TallyWriterV1.toLayer(
   { version: 1 },
 );
 
+/** An order run's key, for a counter of the rebuild case (`order-<run>.<counter>`); other counters have none. */
+export const orderKey = (counter: string): string | undefined =>
+  counter.startsWith("order-") && counter.includes(".") ? counter.split(".")[0] : undefined;
+
+export class OrderLogged extends Domain.Event("OrderLogged", { counter: Schema.String }) {}
+
+/**
+ * Every increment of an order run's counters, in one key per run (see
+ * {@link orderKey}). The key numbers its entries in the order it applies
+ * them, and each entry keeps its event's time: the two can disagree.
+ */
+export class OrderLog extends Domain.View("OrderLog", {
+  from: [Counter],
+  key: Schema.String,
+  keyOf: { Incremented: ({ source }) => orderKey(source.id) },
+  events: [OrderLogged],
+  emit: { Incremented: (_, { source }) => new OrderLogged({ counter: source.id }) },
+}) {}
+
+export class OrderSeen extends Domain.Event("OrderSeen", { counter: Schema.String }) {}
+
+/** What {@link OrderWriter} handled, one key per order run. */
+export class Ordered extends Domain.Stream("Ordered", {
+  key: Schema.String,
+  entries: [OrderSeen],
+}) {}
+
+/**
+ * Added by the model's next version over {@link OrderLog}'s entries: its
+ * backfill takes every entry of a run's key, whatever their times.
+ */
+export class OrderWriter extends Domain.Projection("OrderWriter", {
+  from: [OrderLog],
+  key: Schema.String,
+  keyOf: { OrderLogged: ({ event }) => orderKey(event.counter) },
+  on: [OrderLogged],
+  writes: [Ordered],
+}) {}
+
+const OrderWriterLive = OrderWriter.toLayer(
+  Effect.gen(function* () {
+    const ordered = yield* Ordered;
+    return Effect.fn(function* (batch) {
+      for (const input of batch) {
+        yield* ordered.append(input, new OrderSeen({ counter: input.event.counter }));
+      }
+    });
+  }),
+);
+
 /** A backlog run's key, for a counter of the backlog case (`<run>.<n>`); other counters have none. */
 export const backlogKey = (counter: string): string | undefined =>
   counter.startsWith("backlog-") && counter.includes(".") ? counter.split(".")[0] : undefined;
@@ -392,9 +502,12 @@ export const HOLD_WINDOW = "4 seconds";
 /**
  * How long every platform's front keeps command receipts: short, so the
  * retention case sees one expire. Long enough that nothing else in the
- * suite sends a command again after it.
+ * suite sends a command again after it: a saga step that a killed runner
+ * left unfinished runs again, and sends its commands again, only once
+ * Effect Cluster gives the runner's shards to another, after its shard
+ * locks expire (`shardLockExpiration`, 35 seconds).
  */
-export const RECEIPT_RETENTION = "30 seconds";
+export const RECEIPT_RETENTION = "60 seconds";
 /** The command id a hold's expiry is scheduled under. */
 export const EXPIRY = "expire";
 
@@ -564,10 +677,18 @@ const PassOnLive = PassOn.toLayer(
 
 export class Conformance extends Domain.Model("Conformance", {
   aggregates: [Counter, Echo, Hold, Hop, Memo, ...latencyAggregates],
-  decisions: [Giving],
-  views: [CounterTotal, CounterTimes, HiddenTotal, TicketedTotal, MemoText, ...latencyViews],
-  projections: [TotalWriter, TallyWriter, BacklogWriter],
-  streams: [Recorded, Tallies, Drained],
+  decisions: [Giving, GivingOwn],
+  views: [
+    CounterTotal,
+    CounterTimes,
+    HiddenTotal,
+    TicketedTotal,
+    MemoText,
+    OrderLog,
+    ...latencyViews,
+  ],
+  projections: [TotalWriter, TallyWriter, BacklogWriter, ...latencyProjections],
+  streams: [Recorded, Tallies, Drained, ...latencyStreams],
   policies: [StartMirror, HoldDeadline, PassOn],
   sagas: [MirrorFirst],
   rewrites: [Redact],
@@ -576,39 +697,52 @@ export class Conformance extends Domain.Model("Conformance", {
 
 /**
  * The model's next version: {@link TallyWriterV1} in place of {@link TallyWriter},
- * and a view it adds, {@link CounterReplay}.
+ * a view it adds, {@link CounterReplay}, and a projection it adds over a view's
+ * entries, {@link OrderWriter}.
  */
 export class ConformanceV1 extends Domain.Model("Conformance", {
   aggregates: [Counter, Echo, Hold, Hop, Memo, ...latencyAggregates],
-  decisions: [Giving],
+  decisions: [Giving, GivingOwn],
   views: [
     CounterTotal,
     CounterTimes,
     HiddenTotal,
     TicketedTotal,
     MemoText,
+    OrderLog,
     CounterReplay,
     ...latencyViews,
   ],
-  projections: [TotalWriter, TallyWriterV1, BacklogWriter],
-  streams: [Recorded, Tallies, Drained],
+  projections: [TotalWriter, TallyWriterV1, BacklogWriter, OrderWriter, ...latencyProjections],
+  streams: [Recorded, Tallies, Drained, Ordered, ...latencyStreams],
   policies: [StartMirror, HoldDeadline, PassOn],
   sagas: [MirrorFirst],
   rewrites: [Redact],
   compactions: [MemoForward],
 }) {}
 
-/** The model's Api: its counter and views, served at the front's `/api` (with {@link TicketLive}). */
+/**
+ * The model's Api: its counter and views, served at the front's `/api` (with
+ * {@link TicketLive} and {@link OwnerSessionLive}).
+ */
 export class ConformanceApi extends Domain.Api("ConformanceApi", {
   model: Conformance,
-  commands: ["Increment", "Explode", "Give"],
+  commands: ["Increment", "Explode", "Give", "IncrementOwn", "GiveOwn"],
   views: ["CounterTotal", "HiddenTotal", "TicketedTotal"],
 }) {}
 
 /** What the latency benchmark sends and reads: see `latency-model.ts`. */
 export class LatencyApi extends Domain.Api("LatencyApi", {
   model: Conformance,
-  commands: ["Increment", "TickBare", "TickOne", "TickFour", "TickChain", "TickShared"],
+  commands: [
+    "Increment",
+    "TickBare",
+    "TickOne",
+    "TickFour",
+    "TickChain",
+    "TickShared",
+    "TickLagged",
+  ],
   views: ["CounterTotal", "OneView", "ChainSecond", "SharedByGroup"],
 }) {}
 
@@ -622,6 +756,8 @@ const handlers = Layer.mergeAll(
   TotalWriterLive,
   BacklogWriterLive,
   MemoForwardLive,
+  LoggedWriterLive,
+  LagMeterLive,
 );
 
 /**
@@ -641,8 +777,8 @@ export const ConformanceLive = Conformance.layer(Layer.merge(handlers, TallyWrit
 
 /**
  * The next version's Layer: deployed over {@link ConformanceLive}, it rebuilds
- * the tallies and backfills {@link CounterReplay}.
+ * the tallies and backfills {@link CounterReplay} and {@link OrderWriter}.
  */
-export const ConformanceLiveV1 = ConformanceV1.layer(Layer.merge(handlers, TallyWriterV1Live)).pipe(
-  Layer.provideMerge(ConformanceVault),
-);
+export const ConformanceLiveV1 = ConformanceV1.layer(
+  Layer.mergeAll(handlers, TallyWriterV1Live, OrderWriterLive),
+).pipe(Layer.provideMerge(ConformanceVault));

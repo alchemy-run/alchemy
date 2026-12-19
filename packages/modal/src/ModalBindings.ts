@@ -212,7 +212,7 @@ const operationContext = Effect.gen(function* () {
   const runtime = yield* CurrentRuntimeContext;
   if (globalThis.__ALCHEMY_RUNTIME__ && runtime !== undefined) {
     const tokenId = yield* runtime.get<string>(TOKEN_ENV.id);
-    const tokenSecret = yield* runtime.get<string | Redacted.Redacted<string>>(TOKEN_ENV.secret);
+    const tokenSecret = yield* runtime.get<Redacted.Redacted<string>>(TOKEN_ENV.secret);
     if (tokenId !== undefined && tokenSecret !== undefined) {
       const serverUrl = yield* runtime.get<string>(TOKEN_ENV.serverUrl);
       return yield* Layer.build(
@@ -220,9 +220,7 @@ const operationContext = Effect.gen(function* () {
           withAuthTokens(
             credentials({
               tokenId: Redacted.make(tokenId),
-              tokenSecret: Redacted.isRedacted(tokenSecret)
-                ? tokenSecret
-                : Redacted.make(tokenSecret),
+              tokenSecret,
               apiBaseUrl: serverUrl,
             }),
           ),
@@ -251,12 +249,17 @@ const operationContext = Effect.gen(function* () {
     Credentials,
     Option.isSome(ambientCredentials)
       ? ambientCredentials.value
-      : yield* Credentials.pipe(
-          Effect.provide(withAuthTokens(CredentialsFromEnv)),
-          // Without the token pair the env layer fails when it is built; this
-          // context is typed as never failing, so that dies.
-          orDieCredentialsUnavailable("Modal"),
-        ),
+      : globalThis.__ALCHEMY_GATEWAY__
+        ? // A sandbox gateway builds its host's whole program, and holds the
+          // token only of the bindings it serves: one it does not serve is
+          // built here without a token, and never called.
+          Effect.die(new Error("This Modal binding runs on its host, not in the host's gateway."))
+        : yield* Credentials.pipe(
+            Effect.provide(withAuthTokens(CredentialsFromEnv)),
+            // Without the token pair the env layer fails when it is built; this
+            // context is typed as never failing, so that dies.
+            orDieCredentialsUnavailable("Modal"),
+          ),
   ).pipe(
     Context.add(
       HttpClient.HttpClient,
@@ -314,5 +317,5 @@ export const streamRouter =
 /** A task's command router: its URL and JWT, from `sandboxGetCommandRouterAccess`. */
 export interface RouterAccess {
   readonly url: string;
-  readonly jwt: string;
+  readonly jwt: Redacted.Redacted<string>;
 }

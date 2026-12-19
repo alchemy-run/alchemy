@@ -2,12 +2,12 @@ import { Sandboxes, type SandboxHandle } from "@alchemy.run/ai/Sandbox";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Connection } from "@earendil-works/pi-env";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { messageOf } from "alchemy/Util/error";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { EnvError, type EnvTarget } from "./Env.ts";
 import { openDaemon } from "./internal/daemon.ts";
 import { StreamConnection } from "./internal/pienv.ts";
-import { messageOf } from "./internal/promise.ts";
 
 /** pi-env, the daemon that serves Pi's file and shell operations inside the sandbox. */
 const PI_ENV = {
@@ -86,7 +86,11 @@ export const LocalEnv = (options: { readonly cwd: string }): Layer.Layer<Sandbox
  */
 export const makeEnvFor = (sandboxes: Sandboxes["Service"]) => {
   const installed = new WeakSet<object>();
-  return (target: EnvTarget): Effect.Effect<ExecutionEnv, EnvError, RuntimeContext> =>
+  return (
+    target: EnvTarget,
+    /** Added to the environment of every command the conversation runs. */
+    shellEnv?: Readonly<Record<string, string>>,
+  ): Effect.Effect<ExecutionEnv, EnvError, RuntimeContext> =>
     Effect.gen(function* () {
       const sandbox = yield* sandboxes.open(sandboxKey(target.instanceId, target.conversationId));
       if (MachineTypeId in sandbox) {
@@ -95,6 +99,7 @@ export const makeEnvFor = (sandboxes: Sandboxes["Service"]) => {
         );
         return new NodeExecutionEnv({
           cwd: target.cwd ?? (sandbox[MachineTypeId] as string),
+          ...(shellEnv === undefined ? {} : { shellEnv: { ...shellEnv } }),
         }) as ExecutionEnv;
       }
       if (!installed.has(sandbox)) {
@@ -120,6 +125,7 @@ export const makeEnvFor = (sandboxes: Sandboxes["Service"]) => {
         connection: connection as unknown as Connection,
         id: `alchemy-sandbox:${target.conversationId}`,
         cwd,
+        ...(shellEnv === undefined ? {} : { shellEnv: { ...shellEnv } }),
       }) as unknown as ExecutionEnv;
     }).pipe(
       Effect.mapError(

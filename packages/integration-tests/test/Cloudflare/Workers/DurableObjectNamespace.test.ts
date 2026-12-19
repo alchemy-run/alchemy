@@ -37,7 +37,7 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
     const scriptName = new URL(deployed.value.url).hostname.split(".")[0]!;
     yield* Effect.gen(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const deleted = yield* workers.getScript({ accountId, scriptName }).pipe(
+      const deleted = yield* workers.getLegacyScript({ accountId, scriptName }).pipe(
         Effect.as(false),
         Effect.catchTag("WorkerNotFound", () => Effect.succeed(true)),
         Effect.repeat({ while: (gone) => !gone, schedule: Schedule.spaced("1 second"), times: 8 }),
@@ -918,10 +918,10 @@ export default { async fetch() { return new Response("v4"); } };
           const physicalName = testName("alchemy-test-do-adopt");
 
           yield* workers
-            .deleteScript({ accountId, scriptName: physicalName, force: true })
+            .deleteLegacyScript({ accountId, scriptName: physicalName, force: true })
             .pipe(Effect.catchTag("WorkerNotFound", () => Effect.void));
 
-          yield* workers.putScript({
+          yield* workers.updateLegacyScript({
             accountId,
             scriptName: physicalName,
             metadata: {
@@ -987,12 +987,12 @@ export default { async fetch() { return new Response("v4"); } };
           const script = `${hostWorkerScript}\nexport class Unbound extends DurableObject {}\n`;
 
           yield* workers
-            .deleteScript({ accountId, scriptName: physicalName, force: true })
+            .deleteLegacyScript({ accountId, scriptName: physicalName, force: true })
             .pipe(Effect.catchTag("WorkerNotFound", () => Effect.void));
 
           // Phase 1: the Wrangler-shaped deploy — declarative `exports`, no
           // migrations, no Alchemy tags.
-          yield* workers.putScript({
+          yield* workers.updateLegacyScript({
             accountId,
             scriptName: physicalName,
             metadata: {
@@ -1865,7 +1865,7 @@ export default { async fetch() { return new Response("${version}"); } };
           expect(Object.keys(v2.worker.durableObjectNamespaces)).toEqual(["Paged0"]);
 
           // Out-of-band: the Worker's settings bind only the kept class.
-          const settings = yield* workers.getScriptScriptAndVersionSetting({
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: v2.worker.workerName,
           });
@@ -2047,7 +2047,7 @@ export default { async fetch() { return new Response("v1"); } };
           // settings patch against the `exports` it carries, so the live
           // classes are re-declared alongside the tags.
           const deployedTags = yield* getWorkerTags(scriptName, accountId);
-          yield* workers.patchScriptScriptAndVersionSetting({
+          yield* workers.editLegacyScriptAndVersionSettings({
             accountId,
             scriptName,
             settings: {

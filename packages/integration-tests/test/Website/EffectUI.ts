@@ -75,6 +75,7 @@ const requestOnce = (url: string, init?: RequestInit) =>
         status: response.status,
         body: await response.text(),
         type: response.headers.get("content-type"),
+        cacheControl: response.headers.get("cache-control"),
       };
     },
     catch: (cause) => new RequestFailed({ url, cause }),
@@ -114,11 +115,13 @@ const rendered = (body: string, page: string, count: number) =>
  * Exercise the public origin: assets, prerendered pages, and the deployed
  * server handler. `runtime` matches the server's `navigator.userAgent`
  * (`/Cloudflare-Workers/`, `/Node\.js/`), which proves where pages render.
+ * `immutableAssets` checks the generated Node serve entry's caching: hashed
+ * Vite assets are immutable, unhashed `public/` files are `no-cache`.
  */
 export const verifyEffectUIRendering = (
   origin: string,
   mode: EffectUIMode,
-  options: { readonly runtime?: RegExp } = {},
+  options: { readonly runtime?: RegExp; readonly immutableAssets?: boolean } = {},
 ) =>
   Effect.gen(function* () {
     const base = origin.replace(/\/+$/, "");
@@ -141,6 +144,11 @@ export const verifyEffectUIRendering = (
     const assetHead = yield* request(`${base}/effect-ui-probe.txt`, { method: "HEAD" });
     expect(assetHead.status).toBe(200);
     expect(assetHead.body).toBe("");
+    const immutable = "public, max-age=31536000, immutable";
+    if (options.immutableAssets) {
+      const probe = yield* request(`${base}/effect-ui-probe.txt`);
+      expect(probe.cacheControl).toBe("no-cache");
+    }
 
     for (const route of routes(mode)) {
       const response = yield* request(base + route.path);
@@ -166,12 +174,22 @@ export const verifyEffectUIRendering = (
       const javascript = yield* request(new URL(script![1]!, base + route.path).href);
       expect(javascript.status).toBe(200);
       expect(javascript.type).toMatch(/javascript/);
+      if (options.immutableAssets) expect(javascript.cacheControl).toBe(immutable);
       const stylesheet = response.body.match(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/);
       expect(stylesheet).not.toBeNull();
       const css = yield* request(new URL(stylesheet![1]!, base + route.path).href);
       expect(css.status).toBe(200);
       expect(css.type).toMatch(/text\/css/);
-      const head = yield* request(base + route.path, { method: "HEAD" });
+      if (options.immutableAssets) expect(css.cacheControl).toBe(immutable);
+      // A fresh URL can still 404 on an edge that hasn't seen the deploy,
+      // after another edge served the GET above.
+      const head = yield* request(base + route.path, { method: "HEAD" }).pipe(
+        Effect.repeat({
+          until: (response) => response.status !== 404,
+          schedule: Schedule.spaced("2 seconds"),
+          times: 10,
+        }),
+      );
       expect({ head: route.path, status: head.status }).toEqual({ head: route.path, status: 200 });
       expect(head.body).toBe("");
     }

@@ -1,5 +1,7 @@
 import * as Hetzner from "@alchemy.run/hetzner";
 import * as Output from "alchemy/Output";
+import { reveal } from "alchemy/Util/Redaction";
+import { shellQuote } from "alchemy/Util/shell";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -15,7 +17,7 @@ import { Namespace } from "../Namespace.ts";
 export { ObjectStorageRequired, type ObjectStorage } from "../internal/ObjectStorage.ts";
 
 /** The engine release `RivetHetzner.ServerControlPlane` runs by default. */
-export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.1";
+export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.2-rc.12";
 
 /** Hetzner's Ubuntu image with Docker preinstalled. */
 const DOCKER_IMAGE = "docker-ce";
@@ -48,7 +50,7 @@ export interface ServerControlPlaneProps {
   diskSize?: number;
   /**
    * Engine image.
-   * @default "rivetdev/engine:3.1.1"
+   * @default "rivetdev/engine:3.1.2-rc.12"
    */
   image?: string;
   /**
@@ -79,8 +81,6 @@ const networkZoneOf = (location: string) =>
       : location.startsWith("sin")
         ? "ap-southeast"
         : "eu-central";
-
-const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 /**
  * Boot one engine: mount its Volume, find its address on the private
@@ -145,7 +145,7 @@ const edgeEndpoint = (ipv4: string | undefined) =>
   `https://${(ipv4 ?? "").replaceAll(".", "-")}.sslip.io`;
 
 /** A storage value as a string for the engine's environment. */
-const plain = (value: unknown) => (Redacted.isRedacted(value) ? Redacted.value(value) : value);
+const plain = (value: unknown) => reveal(value);
 
 /**
  * A Rivet control plane on Hetzner Cloud, as a `Rivet.Cluster` Layer:

@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as control from "@distilled.cloud/aws/bedrock-agentcore-control";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -43,7 +44,7 @@ test.provider(
       const { browser } = yield* stack.deploy(
         Effect.gen(function* () {
           const browser = yield* BrowserCustom("AgentBrowser", {
-            description: "alchemy agentcore browser test",
+            description: Redacted.make("alchemy agentcore browser test"),
             tags: { fixture: "agentcore-browser" },
           });
           return { browser };

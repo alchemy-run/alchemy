@@ -15,7 +15,12 @@ import type { DurableObjectExport } from "../DurableObject.ts";
 import { makeDurableObjectInstance, type DurableObjectInstance } from "../DurableObjectBridge.ts";
 import type { Pin, WorkerBuild } from "../Worker.ts";
 import { dispatchAlarmCallbacks, initializeAlarmCallbacks } from "./AlarmCallback.ts";
-import { counted, OwnsAlarmCallbacks } from "./DurableObjectMove.ts";
+import {
+  countedAlarm,
+  makeMoveTracker,
+  MoveTracking,
+  OwnsAlarmCallbacks,
+} from "./DurableObjectMove.ts";
 import { makeRequestEffect } from "./HttpServer.ts";
 import { fromWebSocket } from "./WebSocket.ts";
 
@@ -77,7 +82,8 @@ export const makeDurableObjectBridge =
         this.#core = makeDurableObjectInstance({
           build,
           initialize: () => initializeAlarmCallbacks(state),
-          services: adapter.services(state, env),
+          // This instance's part in a move: read by its storage, `waitUntil` and alarms.
+          services: Context.add(adapter.services(state, env), MoveTracking, makeMoveTracker()),
           waitUntil: (promise) => void (state as any).waitUntil?.(promise),
           dispatch,
           target: this,
@@ -112,8 +118,7 @@ export const makeDurableObjectBridge =
         const state = this.#state;
         await this.#core.execute((instance) =>
           // On an object being moved, the alarm is work under way: its seal waits for it.
-          counted(
-            state.storage,
+          countedAlarm(
             // An object whose stored callbacks belong to code it no longer runs
             // (its data is moving to another object) handles the alarm itself.
             (Object.hasOwn(instance, OwnsAlarmCallbacks)

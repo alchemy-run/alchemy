@@ -15,6 +15,7 @@ import { SiftFraudCheck } from "./Fraud/SiftFraudCheck.ts";
 import { D1LedgerStore } from "./Ledger/D1LedgerStore.ts";
 import { MfaChallengeLive } from "./MfaChallenge.ts";
 import { Observability } from "./Observability.ts";
+import { ReceiptKeyLive } from "./Receipts.ts";
 import { actorOf, SessionKey, SessionKeyLive, SessionLive, sessionRoute } from "./Session.ts";
 import { StripePayments } from "./Settlement/StripePayments.ts";
 import { StripeSettlements } from "./Settlement/StripeSettlements.ts";
@@ -30,6 +31,7 @@ const BankLive = Layer.mergeAll(
   MfaChallengeLive,
   Stripe.ConsumeEventsLive,
   Observability,
+  ReceiptKeyLive,
 ).pipe(
   Layer.provideMerge(SessionKeyLive),
   Layer.provideMerge(Bank.layer(BankHandlers)),
@@ -69,7 +71,7 @@ export default class BankWorker extends Cloudflare.Worker<BankWorker>()(
     // Claims POST /webhooks/stripe and provisions the Stripe webhook endpoint.
     yield* StripeSettlements;
     return {
-      // The foldkit app reaches /api through its own Worker, on its own origin,
+      // The Effect UI app reaches /api through its own Worker, on its own origin,
       // so the session cookie needs no cross-origin allowances.
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;

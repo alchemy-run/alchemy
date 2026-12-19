@@ -7,6 +7,9 @@ import * as Archil from "@alchemy.run/archil";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Sandboxes as SandboxesService } from "../Sandbox.ts";
+import { mountWorkspaces, openWorkspace, removeWorkspace } from "../Workspaces.ts";
+
+const USE = { platform: "AIArchil.Sandboxes" };
 
 /**
  * Run a harness's sandboxes on Archil, each started from `base`. A sandbox
@@ -30,17 +33,26 @@ export const Sandboxes = <E, R>(base: Effect.Effect<Archil.Image, E, R>) =>
   Layer.effect(
     SandboxesService,
     Effect.gen(function* () {
-      const sandboxes = yield* Archil.CreateSandbox(yield* base);
+      const image = yield* base;
+      // What a sandbox starts from is what its workspaces mount on.
+      const workspaces = yield* mountWorkspaces(image);
+      const sandboxes = yield* Archil.CreateSandbox(image);
 
       return {
-        open: (key) => sandboxes.create({ name: key }),
+        open: (key) =>
+          Effect.flatMap(sandboxes.create({ name: key }), (sandbox) =>
+            openWorkspace(workspaces, key, sandbox, USE),
+          ),
         suspend: Effect.fn(function* (key) {
           const sandbox = yield* sandboxes.get(key);
           if (sandbox === undefined) return;
           const { status } = yield* sandbox.refresh();
           if (status === "running") yield* sandbox.pause();
         }),
-        remove: (key) => sandboxes.delete(key),
+        remove: (key) =>
+          removeWorkspace(workspaces, key, sandboxes.create({ name: key })).pipe(
+            Effect.andThen(sandboxes.delete(key)),
+          ),
       };
     }),
   ).pipe(Layer.provide(Archil.CreateSandboxHttp));

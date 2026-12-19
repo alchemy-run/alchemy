@@ -10,14 +10,17 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import type * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import { simHost } from "./sim-host.ts";
@@ -72,7 +75,7 @@ class Totals extends Domain.View("Totals", {
   evolve: { Incremented: (s, e) => ({ total: s.total + e.by }) },
 }) {}
 
-// A view no caller may read: its reads with `atLeast` wait out the refused pad.
+// A view no caller may read: its reads with a signed `atLeast` wait for the caller's write.
 class Hidden extends Domain.Rejection("Hidden") {}
 class HiddenTotals extends Domain.View("HiddenTotals", {
   from: [Counter],
@@ -131,6 +134,9 @@ const Implementations = Layer.mergeAll(
   ),
 );
 
+/** Signs each command's receipt, so a refused caller waits for its own write. */
+const Receipts = Domain.SecretReceiptKey(Redacted.make("read-interrupt-receipt-key"));
+
 /**
  * A platform that delivers nothing until `settle` runs, so a write's view
  * never catches up and a read `atLeast` it waits the whole 10 seconds. Every
@@ -171,13 +177,13 @@ const held = () => {
   const layer = Counters.layer(Implementations).pipe(
     Layer.provide(counting),
     Layer.provideMerge(hosted.layer),
-    Layer.provideMerge(ObservedLive),
+    Layer.provideMerge(Layer.mergeAll(ObservedLive, Receipts)),
   );
   return { layer, settle };
 };
 
 type Client = Effect.Success<typeof CounterApi.client>;
-type Receipt = { readonly stream: string; readonly version: number };
+type Receipt = { readonly stream: string; readonly version: number; readonly sig?: string };
 
 /** The reads whose wait the client gives up on, by what they read. */
 const reads: ReadonlyArray<{
@@ -187,13 +193,20 @@ const reads: ReadonlyArray<{
   { name: "view get", read: (api, key, atLeast) => api.Totals.get(key, { atLeast }) },
   { name: "view snapshot", read: (api, key, atLeast) => api.Totals.snapshot(key, { atLeast }) },
   { name: "stream peek", read: (api, key, atLeast) => api.Bumps.peek(key, { atLeast }) },
-  // Refused now, the read waits for its write at most a second, then pads to it.
+  // Refused now, the read waits for its own write, which its signed receipt names.
   { name: "refused view get", read: (api, key, atLeast) => api.HiddenTotals.get(key, { atLeast }) },
 ];
 
+/** Checks `done` until it holds, failing the test if it never does. */
+const until = (done: () => boolean) =>
+  Effect.sync(done).pipe(
+    Effect.repeat({ until: (holds) => holds, schedule: Schedule.spaced("5 millis") }),
+    Effect.timeout("5 seconds"),
+  );
+
 /**
- * Commit a write the platform never delivers, read `atLeast` it, give up
- * after 200ms, and check on the server that the read's wait stopped.
+ * Commit a write the platform never delivers, read `atLeast` it, give up once
+ * the server is waiting on it, and check on the server that the wait stopped.
  */
 const givesUp = Effect.fn(function* (
   key: string,
@@ -203,17 +216,19 @@ const givesUp = Effect.fn(function* (
   yield* settle;
   const api = yield* CounterApi.Client;
   const receipt = yield* api.Increment({ id: key, by: 1 });
-  const atLeast = { stream: receipt.stream, version: receipt.version };
+  const atLeast = { stream: receipt.stream, version: receipt.version, sig: receipt.sig };
   const before = polls.get(key) ?? 0;
-  const result = yield* read(atLeast).pipe(Effect.timeout("200 millis"), Effect.flip);
-  expect(result).toMatchObject({ _tag: "TimeoutError" });
-  const atGiveUp = polls.get(key) ?? 0;
-  // The server was waiting: it polled the key while the client did.
-  expect(atGiveUp - before).toBeGreaterThan(2);
-  yield* Effect.sleep("600 millis");
-  // A poll may be in flight as the client gives up; none start after.
-  expect((polls.get(key) ?? 0) - atGiveUp).toBeLessThanOrEqual(1);
+  const reading = yield* Effect.forkChild(read(atLeast));
+  // The server is waiting: it polls the key while the client does.
+  yield* until(() => (polls.get(key) ?? 0) - before > 2);
+  yield* Fiber.interrupt(reading);
+  expect(Exit.hasInterrupts(yield* Fiber.await(reading))).toBe(true);
+  yield* until(() => ended.has(key));
   expect(ended.get(key)).toEqual({ interrupted: true });
+  const atEnd = polls.get(key) ?? 0;
+  yield* Effect.sleep("600 millis");
+  // A poll may be in flight as the handler ends; none start after.
+  expect((polls.get(key) ?? 0) - atEnd).toBeLessThanOrEqual(1);
 });
 
 const InProcess = (platform: ReturnType<typeof held>["layer"]) =>
@@ -302,7 +317,7 @@ describe(
           const client = yield* HttpClient.HttpClient;
           yield* givesUp(key, platform.settle, (atLeast) =>
             client.get(
-              `/${path}/${encodeURIComponent(key)}?stream=${encodeURIComponent(atLeast.stream)}&version=${atLeast.version}`,
+              `/${path}/${encodeURIComponent(key)}?stream=${encodeURIComponent(atLeast.stream)}&version=${atLeast.version}&sig=${atLeast.sig}`,
             ),
           );
         }).pipe(Effect.scoped, Effect.provide(HttpApiOver(platform.layer)));
@@ -338,7 +353,7 @@ const heldObjects = (key: string) => {
   ).host;
   const layer = Layer.effect(CounterApi.Client, CounterApi.clientInProcess).pipe(
     Layer.provideMerge(Counters.layer(Implementations)),
-    Layer.provideMerge(ObservedLive),
+    Layer.provideMerge(Layer.mergeAll(ObservedLive, Receipts)),
     Layer.provideMerge(DurableObjects.makePlatform(host)),
     Layer.provideMerge(SecureRandom.layerWebCrypto),
   );

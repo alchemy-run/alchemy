@@ -135,13 +135,13 @@ export const applyWorkerEnvToProcess = (
   Effect.sync(() => {
     for (const [key, value] of Object.entries(env ?? {})) {
       if (typeof value === "string") {
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- exports Worker env into process.env for the build, not config reading
+        // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- exports Worker env into process.env for the build, not config reading
         process.env[key] = value;
       } else if (Redacted.isRedacted(value) && typeof Redacted.value(value) === "string") {
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- exports Worker env into process.env for the build, not config reading
+        // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- exports Worker env into process.env for the build, not config reading
         process.env[key] = Redacted.value(value) as string;
       } else if (typeof value === "number" || typeof value === "boolean") {
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- exports Worker env into process.env for the build, not config reading
+        // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- exports Worker env into process.env for the build, not config reading
         process.env[key] = String(value);
       }
     }

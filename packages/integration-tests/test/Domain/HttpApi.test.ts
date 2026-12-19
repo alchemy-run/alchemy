@@ -4,12 +4,14 @@ import { InMemory } from "@alchemy.run/domain/InMemory";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Sse from "effect/encoding/Sse";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import type * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as OpenApi from "effect/http-api/OpenApi";
@@ -245,45 +247,49 @@ interface SendOptions {
   readonly headers?: Record<string, string>;
 }
 
-const execute = (method: "GET" | "POST" | "QUERY", path: string, options: SendOptions) =>
-  Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient;
-    let request = HttpClientRequest.make(method)(path).pipe(
-      HttpClientRequest.setHeaders(options.headers ?? {}),
-    );
-    if (options.owner) request = HttpClientRequest.setHeader(request, "x-owner", options.owner);
-    if (options.body !== undefined)
-      request = HttpClientRequest.bodyJsonUnsafe(request, options.body);
-    return yield* client.execute(request);
-  });
+const execute = Effect.fn(function* (
+  method: "GET" | "POST" | "QUERY",
+  path: string,
+  options: SendOptions,
+) {
+  const client = yield* HttpClient.HttpClient;
+  let request = HttpClientRequest.make(method)(path).pipe(
+    HttpClientRequest.setHeaders(options.headers ?? {}),
+  );
+  if (options.owner) request = HttpClientRequest.setHeader(request, "x-owner", options.owner);
+  if (options.body !== undefined) request = HttpClientRequest.bodyJsonUnsafe(request, options.body);
+  return yield* client.execute(request);
+});
 
-const send = (method: "GET" | "POST" | "QUERY", path: string, options: SendOptions = {}) =>
-  Effect.gen(function* () {
-    const response = yield* execute(method, path, options);
-    const text = yield* response.text;
-    return { status: response.status, body: text === "" ? undefined : JSON.parse(text) };
-  });
+const send = Effect.fn(function* (
+  method: "GET" | "POST" | "QUERY",
+  path: string,
+  options: SendOptions = {},
+) {
+  const response = yield* execute(method, path, options);
+  const text = yield* response.text;
+  return { status: response.status, body: text === "" ? undefined : JSON.parse(text) };
+});
 
 /**
  * Open a live read. The status arrives once the read has its first value, so
  * the read is subscribed when this returns; `take(n)` collects the next `n`
  * SSE events, each with its parsed `data`.
  */
-const listen = (path: string, options: SendOptions = {}) =>
-  Effect.gen(function* () {
-    const response = yield* execute("GET", path, options);
-    const contentType = response.headers["content-type"];
-    const take = (n: number) =>
-      response.stream.pipe(
-        Stream.decodeText,
-        Stream.pipeThroughChannel(Sse.decode()),
-        Stream.take(n),
-        Stream.map((event) => ({ event: event.event, data: JSON.parse(event.data) })),
-        Stream.runCollect,
-        Effect.timeout("5 seconds"),
-      );
-    return { status: response.status, contentType, take };
-  });
+const listen = Effect.fn(function* (path: string, options: SendOptions = {}) {
+  const response = yield* execute("GET", path, options);
+  const contentType = response.headers["content-type"];
+  const take = (n: number) =>
+    response.stream.pipe(
+      Stream.decodeText,
+      Stream.pipeThroughChannel(Sse.decode()),
+      Stream.take(n),
+      Stream.map((event) => ({ event: event.event, data: JSON.parse(event.data) })),
+      Stream.runCollect,
+      Effect.timeout("5 seconds"),
+    );
+  return { status: response.status, contentType, take };
+});
 
 const at = "2026-10-25T12:00:00.000Z";
 
@@ -505,6 +511,84 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     }).pipe(Effect.provide(Served)),
   );
 
+  it.live("an HttpApiClient over the published api calls each endpoint with its types", () =>
+    Effect.gen(function* () {
+      const client = yield* HttpApiClient.make(WalletHttp.api, {
+        transformClient: HttpClient.mapRequest(HttpClientRequest.setHeader("x-owner", "lee")),
+      });
+      const walletId = Schema.decodeSync(WalletId)("w-client");
+
+      // The command's input and reply keep their transforms: `at` is a DateTime both ways.
+      const receipt = yield* client.WalletApi.Deposit({
+        payload: { input: { walletId, amount: 30, at: DateTime.makeUnsafe(at) } },
+      });
+      expect(receipt.reply.balance).toBe(30);
+      expect(receipt.reply.at && DateTime.formatIso(receipt.reply.at)).toBe(at);
+
+      // A rejection fails the call with its typed failure.
+      const refused = yield* Effect.flip(
+        client.WalletApi.Deposit({
+          payload: { input: { walletId, amount: 500, at: DateTime.makeUnsafe(at) } },
+        }),
+      );
+      expect(refused._tag === "OverLimit" && refused.limit).toBe(100);
+
+      // A read waits for the receipt's write, given as its query.
+      const balance = yield* client.WalletApi["Balance.get"]({
+        params: { key: walletId },
+        query: { stream: receipt.stream, version: receipt.version },
+      });
+      expect(balance).toEqual({ owner: "lee", balance: 30 });
+
+      // A query takes its input and page in the body.
+      const page = yield* client.WalletApi.Rates({ payload: { input: { base: "USD" }, take: 2 } });
+      expect(page).toEqual({ entries: rates.slice(0, 2), cursor: "GBP" });
+
+      // `snapshot` and `list` answer as the Api's own client does.
+      const snapshot = yield* client.WalletApi["Balance.snapshot"]({
+        params: { key: walletId },
+        query: {},
+      });
+      expect(snapshot.state).toEqual({ owner: "lee", balance: 30 });
+      expect(snapshot.position).toEqual({ stream: "Wallet/w-client", seq: 1 });
+      const listed = yield* client.WalletApi["Balance.list"]({
+        params: { key: walletId },
+        query: { order: "desc", take: 1 },
+      });
+      expect(listed.entries.map((entry) => entry.state?.balance)).toEqual([30]);
+
+      // A live read is a Stream of its frames: the state, then every change.
+      const watch = yield* client.WalletApi["Balance.watch"]({ params: { key: walletId } });
+      const frames = yield* watch.pipe(
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.timeout("5 seconds"),
+        Effect.forkChild,
+      );
+      // `events` resumes after a cursor: history, a CaughtUp frame, then live events.
+      const events = yield* client.WalletApi["Balance.events"]({
+        params: { key: walletId },
+        query: { after: 0 },
+      });
+      const entries = yield* events.pipe(
+        Stream.take(3),
+        Stream.runCollect,
+        Effect.timeout("5 seconds"),
+        Effect.forkChild,
+      );
+      yield* Effect.sleep("100 millis");
+      yield* client.WalletApi.Deposit({
+        payload: { input: { walletId, amount: 5, at: DateTime.makeUnsafe(at) } },
+      });
+      expect((yield* Fiber.join(frames)).map((frame) => frame.state?.balance)).toEqual([30, 35]);
+      expect(
+        (yield* Fiber.join(entries)).map((entry) =>
+          "state" in entry ? entry.state?.balance : entry._tag,
+        ),
+      ).toEqual([30, "CaughtUp", 35]);
+    }).pipe(Effect.provide(Served)),
+  );
+
   it.live("a live read's middleware and validate answer with their status before it streams", () =>
     Effect.gen(function* () {
       yield* send("POST", "/Deposit", {
@@ -718,6 +802,7 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     const balance = spec.paths["/Balance/{key}"]!.get!;
     expect(balance.parameters.map((p) => [p.name, p.in]).sort()).toEqual([
       ["key", "path"],
+      ["sig", "query"],
       ["stream", "query"],
       ["version", "query"],
     ]);

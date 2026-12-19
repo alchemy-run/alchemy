@@ -12,10 +12,13 @@ import {
   hasAlchemyTags,
   type Tags,
 } from "alchemy/Tags";
+import { isPlainData } from "alchemy/Util/data";
 import { toWireSeconds } from "alchemy/Util/Duration";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { AWSEnvironment, type AccountID } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
@@ -93,6 +96,53 @@ export interface S3DestinationProps {
   compressionFormat?: CompressionFormat;
 }
 
+export interface HttpEndpointDestinationProps {
+  /**
+   * URL Firehose POSTs batches of records to.
+   */
+  url: string;
+  /**
+   * Display name of the endpoint.
+   */
+  name?: string;
+  /**
+   * Access key Firehose sends to the endpoint in `X-Amz-Firehose-Access-Key`.
+   * Firehose never returns it, so a change is detected from the previous
+   * deploy's value. Set this or `secretArn`, not both.
+   */
+  accessKey?: Redacted.Redacted<string>;
+  /**
+   * ARN of a Secrets Manager secret holding the endpoint's access key as
+   * `{"api_key": "..."}`. Firehose reads it at delivery time and sends it in
+   * `X-Amz-Firehose-Access-Key`; the auto-created role is granted
+   * `secretsmanager:GetSecretValue` on it. A role you pass as
+   * `destination.roleArn` needs that permission itself. Set this or
+   * `accessKey`, not both.
+   */
+  secretArn?: string;
+  /**
+   * Content encoding of the request body.
+   * @default "NONE"
+   */
+  contentEncoding?: "NONE" | "GZIP";
+  /**
+   * Buffering interval before a POST, from 0 to 900 seconds.
+   * @default "300 seconds"
+   */
+  bufferingInterval?: Duration.Input;
+  /**
+   * Buffering size in MiB before a POST, from 1 to 64.
+   * @default 5
+   */
+  bufferingSizeInMBs?: number;
+  /**
+   * Which records go to the `destination` bucket: only those the endpoint
+   * rejected after Firehose's retries, or all of them.
+   * @default "FailedDataOnly"
+   */
+  s3BackupMode?: "FailedDataOnly" | "AllData";
+}
+
 export type DeliveryStreamEncryptionKeyType = "AWS_OWNED_CMK" | "CUSTOMER_MANAGED_CMK";
 
 export type DeliveryStreamEncryptionStatus =
@@ -130,10 +180,20 @@ export interface DeliveryStreamProps {
    */
   source?: KinesisStreamSourceProps;
   /**
-   * S3 destination configuration (Firehose "extended S3" destination).
+   * S3 destination configuration (Firehose "extended S3" destination), or the
+   * backup bucket of an `httpEndpoint` stream.
    * Destination settings update in place via `UpdateDestination`.
    */
   destination: S3DestinationProps;
+  /**
+   * Deliver to an HTTP endpoint instead of S3; `destination` then names the
+   * bucket for the records `s3BackupMode` selects, whose buffering interval
+   * must then be at least 60 seconds. Its settings update in place. Adding or
+   * removing it replaces the delivery stream, because Firehose can't change a
+   * stream's destination type: records still buffered in the old stream are
+   * not delivered, so stop producers and let it drain first.
+   */
+  httpEndpoint?: HttpEndpointDestinationProps;
   /**
    * Server-side encryption (SSE) for records at rest inside the delivery
    * stream. Only supported for `DirectPut` streams — streams with a Kinesis
@@ -181,6 +241,10 @@ export interface DeliveryStream extends Resource<
      * ARN of the destination S3 bucket.
      */
     bucketArn: string;
+    /**
+     * URL of the HTTP endpoint, for `httpEndpoint` streams.
+     */
+    httpEndpointUrl: string | undefined;
     /**
      * ARN of the IAM role Firehose assumes to write to the destination.
      */
@@ -249,7 +313,7 @@ export interface DeliveryStreamLookup {
 
 /**
  * An Amazon Data Firehose delivery stream that buffers records and delivers
- * them to an S3 bucket.
+ * them to an S3 bucket or an HTTP endpoint.
  *
  * `DeliveryStream` owns the stream's lifecycle and mutable destination
  * configuration (buffering hints, compression, prefixes, tags). The stream is
@@ -299,6 +363,51 @@ export interface DeliveryStreamLookup {
  * const stream = yield* AWS.Firehose.DeliveryStream("ClickstreamArchive", {
  *   source: { kinesisStreamArn: source.streamArn },
  *   destination: { bucketArn: bucket.bucketArn },
+ * });
+ * ```
+ *
+ * ### Delivering to an HTTP endpoint
+ * Set `httpEndpoint` to POST batches of records to a URL (an observability
+ * vendor, your own collector); `destination` then names the bucket that keeps
+ * the records the endpoint rejected. Endpoint settings update in place;
+ * adding or removing `httpEndpoint` replaces the stream, and records still
+ * buffered in the old one are not delivered.
+ *
+ * **Example:** Deliver to an endpoint, with its access key in Secrets Manager
+ * ```typescript
+ * const apiKey = yield* AWS.SecretsManager.Secret("CollectorKey", {
+ *   secretString: Redacted.make(JSON.stringify({ api_key: "..." })),
+ * });
+ * const stream = yield* AWS.Firehose.DeliveryStream("Telemetry", {
+ *   destination: { bucketArn: backup.bucketArn },
+ *   httpEndpoint: {
+ *     url: "https://collector.example.com/firehose",
+ *     secretArn: apiKey.secretArn, // sent as X-Amz-Firehose-Access-Key
+ *     contentEncoding: "GZIP",
+ *   },
+ * });
+ * ```
+ *
+ * **Example:** Pass the access key directly
+ * ```typescript
+ * const stream = yield* AWS.Firehose.DeliveryStream("Telemetry", {
+ *   destination: { bucketArn: backup.bucketArn },
+ *   httpEndpoint: {
+ *     url: "https://collector.example.com/firehose",
+ *     accessKey: yield* Config.redacted("COLLECTOR_ACCESS_KEY"),
+ *   },
+ * });
+ * ```
+ *
+ * **Example:** Keep a copy of every record in the bucket
+ * ```typescript
+ * const stream = yield* AWS.Firehose.DeliveryStream("Telemetry", {
+ *   destination: { bucketArn: backup.bucketArn, prefix: "telemetry/" },
+ *   httpEndpoint: {
+ *     url: "https://collector.example.com/firehose",
+ *     bufferingInterval: "1 minute",
+ *     s3BackupMode: "AllData",
+ *   },
  * });
  * ```
  *
@@ -471,7 +580,8 @@ const toAttrs = ({
   roleName: string | undefined;
 }): DeliveryStream["Attributes"] => {
   const destination = description.Destinations[0];
-  const s3 = destination?.ExtendedS3DestinationDescription;
+  const http = destination?.HttpEndpointDestinationDescription;
+  const s3 = destination?.ExtendedS3DestinationDescription ?? http?.S3DestinationDescription;
   const encryption = description.DeliveryStreamEncryptionConfiguration;
   return {
     deliveryStreamName: description.DeliveryStreamName,
@@ -481,7 +591,8 @@ const toAttrs = ({
     versionId: description.VersionId,
     destinationId: destination?.DestinationId,
     bucketArn: s3?.BucketARN ?? "",
-    roleArn: s3?.RoleARN ?? "",
+    httpEndpointUrl: reveal(http?.EndpointConfiguration?.Url),
+    roleArn: http?.RoleARN ?? s3?.RoleARN ?? "",
     roleName,
     kinesisStreamArn: description.Source?.KinesisStreamSourceDescription?.KinesisStreamARN,
     prefix: s3?.Prefix || undefined,
@@ -618,11 +729,13 @@ export const DeliveryStreamProvider = () =>
         roleName,
         bucketArn,
         kinesisStreamArn,
+        secretArn,
       }: {
         id: string;
         roleName: string;
         bucketArn: string;
         kinesisStreamArn: string | undefined;
+        secretArn: string | undefined;
       }) {
         const tags = yield* createInternalTags(id);
         yield* iam
@@ -670,6 +783,13 @@ export const DeliveryStreamProvider = () =>
               "kinesis:ListShards",
             ],
             Resource: [kinesisStreamArn],
+          });
+        }
+        if (secretArn) {
+          statements.push({
+            Effect: "Allow",
+            Action: ["secretsmanager:GetSecretValue"],
+            Resource: [secretArn],
           });
         }
 
@@ -737,6 +857,16 @@ export const DeliveryStreamProvider = () =>
         }),
 
         diff: Effect.fn(function* ({ id, news, olds }) {
+          // Firehose rejects a switch to or from an HTTP endpoint destination
+          // ("Changing the destination type to or from HttpEndpoint is not
+          // supported at this time"), so it takes a new stream. Whether
+          // `httpEndpoint` is set is known before its fields resolve (a
+          // secret created in the same deploy).
+          const declaresHttpEndpoint =
+            isPlainData(news) && "httpEndpoint" in news && news.httpEndpoint !== undefined;
+          if (isPlainData(news) && (olds?.httpEndpoint !== undefined) !== declaresHttpEndpoint) {
+            return { action: "replace" } as const;
+          }
           if (!isResolved(news)) return undefined;
           const oldName = yield* createDeliveryStreamName(id, olds ?? {});
           const newName = yield* createDeliveryStreamName(id, news ?? {});
@@ -755,12 +885,17 @@ export const DeliveryStreamProvider = () =>
           }
         }),
 
-        reconcile: Effect.fn(function* ({ id, news, output, session }) {
+        reconcile: Effect.fn(function* ({ id, news, olds, output, session }) {
           const { accountId, partition } = yield* AWSEnvironment.current;
 
           if (!news?.destination?.bucketArn) {
             return yield* new DeliveryStreamValidationError({
               message: `DeliveryStream "${id}" requires destination.bucketArn`,
+            });
+          }
+          if (news.httpEndpoint?.accessKey && news.httpEndpoint.secretArn) {
+            return yield* new DeliveryStreamValidationError({
+              message: `DeliveryStream "${id}" sets both httpEndpoint.accessKey and httpEndpoint.secretArn — Firehose takes the access key from one or the other`,
             });
           }
           if (news.encryption && news.source) {
@@ -800,6 +935,7 @@ export const DeliveryStreamProvider = () =>
               roleName,
               bucketArn: news.destination.bucketArn,
               kinesisStreamArn: news.source?.kinesisStreamArn,
+              secretArn: news.httpEndpoint?.secretArn,
             });
           }
 
@@ -834,11 +970,52 @@ export const DeliveryStreamProvider = () =>
             SizeInMBs: news.destination.bufferingSizeInMBs ?? defaultBufferingSizeInMBs,
           };
           const desiredCompression = news.destination.compressionFormat ?? defaultCompressionFormat;
+          const desiredAccessKey = news.httpEndpoint?.accessKey
+            ? reveal(news.httpEndpoint.accessKey)
+            : undefined;
+          const previousAccessKey = olds?.httpEndpoint?.accessKey
+            ? reveal(olds.httpEndpoint.accessKey)
+            : undefined;
+          const desiredHttp = news.httpEndpoint
+            ? {
+                EndpointConfiguration: {
+                  Url: Redacted.make(news.httpEndpoint.url),
+                  Name: news.httpEndpoint.name,
+                },
+                SecretsManagerConfiguration: news.httpEndpoint.secretArn
+                  ? {
+                      Enabled: true,
+                      SecretARN: news.httpEndpoint.secretArn,
+                      RoleARN: destinationRoleArn,
+                    }
+                  : undefined,
+                RequestConfiguration: {
+                  ContentEncoding: news.httpEndpoint.contentEncoding ?? "NONE",
+                },
+                BufferingHints: {
+                  IntervalInSeconds:
+                    toWireSeconds(news.httpEndpoint.bufferingInterval) ??
+                    defaultBufferingIntervalInSeconds,
+                  SizeInMBs: news.httpEndpoint.bufferingSizeInMBs ?? defaultBufferingSizeInMBs,
+                },
+                RoleARN: destinationRoleArn,
+                S3BackupMode: news.httpEndpoint.s3BackupMode ?? "FailedDataOnly",
+              }
+            : undefined;
+          const desiredS3 = {
+            RoleARN: destinationRoleArn,
+            BucketARN: news.destination.bucketArn,
+            Prefix: news.destination.prefix,
+            ErrorOutputPrefix: news.destination.errorOutputPrefix,
+            BufferingHints: desiredBufferingHints,
+            CompressionFormat: desiredCompression,
+          };
 
           // Ensure — create the stream if it's missing. Tolerate the
           // already-exists race (`ResourceInUseException`) and retry through
           // the fresh role's IAM propagation window.
-          if (observed === undefined) {
+          const created = observed === undefined;
+          if (created) {
             yield* retryThroughRolePropagation(
               firehose
                 .createDeliveryStream({
@@ -856,14 +1033,20 @@ export const DeliveryStreamProvider = () =>
                         KeyARN: news.encryption.keyArn,
                       }
                     : undefined,
-                  ExtendedS3DestinationConfiguration: {
-                    RoleARN: destinationRoleArn,
-                    BucketARN: news.destination.bucketArn,
-                    Prefix: news.destination.prefix,
-                    ErrorOutputPrefix: news.destination.errorOutputPrefix,
-                    BufferingHints: desiredBufferingHints,
-                    CompressionFormat: desiredCompression,
-                  },
+                  ExtendedS3DestinationConfiguration: desiredHttp ? undefined : desiredS3,
+                  HttpEndpointDestinationConfiguration: desiredHttp
+                    ? {
+                        ...desiredHttp,
+                        EndpointConfiguration: {
+                          ...desiredHttp.EndpointConfiguration,
+                          AccessKey:
+                            desiredAccessKey === undefined
+                              ? undefined
+                              : Redacted.make(desiredAccessKey),
+                        },
+                        S3Configuration: desiredS3,
+                      }
+                    : undefined,
                   Tags: createTagsList(desiredTags),
                 })
                 .pipe(Effect.catchTag("ResourceInUseException", () => Effect.void)),
@@ -882,10 +1065,37 @@ export const DeliveryStreamProvider = () =>
             const description = yield* describeDeliveryStream(deliveryStreamName);
             if (!description) return;
             const destination = description.Destinations[0];
-            const s3 = destination?.ExtendedS3DestinationDescription;
+            const http = destination?.HttpEndpointDestinationDescription;
+            const s3 =
+              destination?.ExtendedS3DestinationDescription ?? http?.S3DestinationDescription;
             if (!destination || !s3) return;
 
+            // Firehose never returns the access key, so the previous deploy's
+            // value is the only baseline. A stream this deploy created already
+            // has it; an adopted one (no `olds`) is sent it once.
+            const accessKeyDelta =
+              !created &&
+              (olds === undefined
+                ? desiredAccessKey !== undefined
+                : desiredAccessKey !== previousAccessKey);
+            const httpDelta =
+              desiredHttp !== undefined &&
+              (http === undefined ||
+                accessKeyDelta ||
+                reveal(http.EndpointConfiguration?.Url) !== news.httpEndpoint?.url ||
+                (http.EndpointConfiguration?.Name ?? undefined) !==
+                  desiredHttp.EndpointConfiguration.Name ||
+                (http.SecretsManagerConfiguration?.SecretARN ?? undefined) !==
+                  desiredHttp.SecretsManagerConfiguration?.SecretARN ||
+                (http.RequestConfiguration?.ContentEncoding ?? "NONE") !==
+                  desiredHttp.RequestConfiguration.ContentEncoding ||
+                http.BufferingHints?.IntervalInSeconds !==
+                  desiredHttp.BufferingHints.IntervalInSeconds ||
+                http.BufferingHints?.SizeInMBs !== desiredHttp.BufferingHints.SizeInMBs ||
+                http.RoleARN !== desiredHttp.RoleARN ||
+                http.S3BackupMode !== desiredHttp.S3BackupMode);
             const delta =
+              httpDelta ||
               s3.RoleARN !== destinationRoleArn ||
               s3.BucketARN !== news.destination.bucketArn ||
               (s3.Prefix ?? "") !== (news.destination.prefix ?? "") ||
@@ -894,6 +1104,35 @@ export const DeliveryStreamProvider = () =>
               s3.BufferingHints.SizeInMBs !== desiredBufferingHints.SizeInMBs ||
               s3.CompressionFormat !== desiredCompression;
             if (!delta) return;
+
+            if (desiredHttp) {
+              yield* firehose.updateDestination({
+                DeliveryStreamName: deliveryStreamName,
+                CurrentDeliveryStreamVersionId: description.VersionId,
+                DestinationId: destination.DestinationId,
+                HttpEndpointDestinationUpdate: {
+                  ...desiredHttp,
+                  EndpointConfiguration: {
+                    ...desiredHttp.EndpointConfiguration,
+                    // An empty key clears one a previous deploy set.
+                    AccessKey:
+                      accessKeyDelta && !desiredHttp.SecretsManagerConfiguration
+                        ? Redacted.make(desiredAccessKey ?? "")
+                        : undefined,
+                  },
+                  SecretsManagerConfiguration: desiredHttp.SecretsManagerConfiguration ?? {
+                    Enabled: false,
+                  },
+                  S3Update: {
+                    ...desiredS3,
+                    Prefix: news.destination.prefix ?? "",
+                    ErrorOutputPrefix: news.destination.errorOutputPrefix ?? "",
+                  },
+                },
+              });
+              yield* session.note(`Updated destination settings for ${deliveryStreamName}`);
+              return;
+            }
 
             yield* firehose.updateDestination({
               DeliveryStreamName: deliveryStreamName,

@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/gcp",
-  "version": "2.0.0-beta.87",
+  "version": "2.0.0-beta.88",
   "description": "Google Cloud resources, Cloud Run, Cloud Functions and GKE for Alchemy.",
   "keywords": [
     "alchemy",
@@ -99,6 +99,7 @@
     "./DeploymentManager": "./src/DeploymentManager/index.ts",
     "./DeveloperConnect": "./src/DeveloperConnect/index.ts",
     "./Dialogflow": "./src/Dialogflow/index.ts",
+    "./Directory": "./src/Directory/index.ts",
     "./DiscoveryEngine": "./src/DiscoveryEngine/index.ts",
     "./DLP": "./src/DLP/index.ts",
     "./DNS": "./src/DNS/index.ts",
@@ -553,6 +554,11 @@
         "bun": "./src/Dialogflow/index.ts",
         "default": "./lib/Dialogflow/index.js"
       },
+      "./Directory": {
+        "types": "./lib/Directory/index.d.ts",
+        "bun": "./src/Directory/index.ts",
+        "default": "./lib/Directory/index.js"
+      },
       "./DiscoveryEngine": {
         "types": "./lib/DiscoveryEngine/index.d.ts",
         "bun": "./src/DiscoveryEngine/index.ts",
@@ -999,6 +1005,7 @@
         "default": "./lib/Workstations/index.js"
       },
       "./Container/internal/*": null,
+      "./Storage/internal/*": null,
       "./internal/*": null,
       "./*/internal": null,
       "./*": {

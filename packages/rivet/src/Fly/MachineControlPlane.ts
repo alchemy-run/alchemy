@@ -9,7 +9,7 @@ import { minSecretsVersion } from "../internal/FlySecrets.ts";
 import { Namespace } from "../Namespace.ts";
 
 /** The engine release `RivetFly.MachineControlPlane` runs by default. */
-export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.1";
+export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.2-rc.12";
 
 const DATA_PATH = "/var/lib/rivet";
 const API_PORT = 6420;
@@ -39,7 +39,7 @@ export interface MachineControlPlaneProps {
   diskSize?: number;
   /**
    * Engine image.
-   * @default "rivetdev/engine:3.1.1"
+   * @default "rivetdev/engine:3.1.2-rc.12"
    */
   image?: string;
 }
@@ -138,7 +138,7 @@ export const MachineControlPlane = (id: string, props: MachineControlPlaneProps 
           yield* Fly.Machine(`${id}Engine${i}`, {
             app,
             region: props.region ?? "iad",
-            image: props.image ?? "rivetdev/engine:3.1.1",
+            image: props.image ?? DEFAULT_ENGINE_IMAGE,
             init: { entrypoint: ENTRYPOINT },
             guest: props.guest ?? { cpus: 2, memoryMb: 4096 },
             mounts: [{ path: DATA_PATH, sizeGb: props.diskSize ?? 10 }],

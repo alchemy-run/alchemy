@@ -2,6 +2,7 @@ import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as compute from "@distilled.cloud/gcp/compute_v1";
+import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -42,7 +43,6 @@ test.provider(
       expect(created.addressType).toEqual("EXTERNAL");
       expect(created.networkTier).toEqual("PREMIUM");
       expect(created.labels).toMatchObject({ env: "test" });
-      expect(created.status).toEqual(expect.stringMatching(/RESERVED|IN_USE/));
 
       const fetched = yield* compute.getAddresses({
         project: created.project,
@@ -81,4 +81,49 @@ test.provider(
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 90_000 },
+);
+
+// #3854: GCP moves `status` to IN_USE and adds the forwarding rule to `users`
+// when a rule takes the address. That is not drift on the address.
+test.provider(
+  "drift reads an address as unchanged after a forwarding rule takes it",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const ip = yield* stack.deploy(
+        Effect.gen(function* () {
+          const ip = yield* GCP.Compute.Address("Ip", { region: "us-central1" });
+          const pool = yield* GCP.Compute.TargetPool("Pool", { region: "us-central1" });
+          yield* GCP.Compute.ForwardingRule("Rule", {
+            region: "us-central1",
+            ipAddress: ip.address.as<string>(),
+            target: pool.selfLink.as<string>(),
+            ipProtocol: "TCP",
+            portRange: "80",
+          });
+          return ip;
+        }),
+      );
+
+      const live = yield* compute
+        .getAddresses({ project: ip.project, region: ip.region, address: ip.addressName })
+        .pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("2 seconds"),
+            until: (address) => address.status === "IN_USE",
+            times: 15,
+          }),
+        );
+      expect(live.users ?? []).toHaveLength(1);
+
+      const drift = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+      );
+      expect(drift.resources.Ip?.action).toEqual("unchanged");
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(ip.project, ip.region, ip.addressName)).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 180_000 },
 );

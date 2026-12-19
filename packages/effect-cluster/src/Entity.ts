@@ -595,7 +595,7 @@ const clientOf = (entity: AnyEntity, declaration: Effect.Effect<Entity, never, a
     const url = (yield* bind<string>("GATEWAY", resource?.gateway)) ?? "";
     // The pool's shard group, for Effect Cluster's own client (`.entity.client`).
     yield* bind<string>("SHARD_GROUP", resource?.pool);
-    const token = yield* bind<Redacted.Redacted<string> | string>("TOKEN", resource?.token);
+    const token = yield* bind<Redacted.Redacted<string>>("TOKEN", resource?.token);
     // A Worker calling a gateway Worker reaches it through a service binding.
     const service = sanitizeKey(`CLUSTER_${entity.type}_SERVICE`);
     // And opens WebSockets to its instances' objects, where they are Durable Objects.
@@ -603,7 +603,7 @@ const clientOf = (entity: AnyEntity, declaration: Effect.Effect<Entity, never, a
     if (!globalThis.__ALCHEMY_RUNTIME__) yield* bindRoute(entity.type, service, objects);
     return makeNamespace(entity, {
       url,
-      token: token === undefined ? "" : Redacted.isRedacted(token) ? Redacted.value(token) : token,
+      token: token === undefined ? "" : Redacted.value(token),
       service,
       objects,
     }) as unknown as EntityNamespace<Rpc.Any>;

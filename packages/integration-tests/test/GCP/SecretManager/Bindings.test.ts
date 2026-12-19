@@ -4,8 +4,12 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as secretmanager from "@distilled.cloud/gcp/secretmanager_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectProbe } from "../bindingHost.ts";
 import SecretManagerBindingsHost, {
+  MOUNT_PATH,
+  MOUNTED_VALUE,
+  MountedSecret,
   OpsSecret,
   ReadOnlySecret,
   ReadWriteOnlySecret,
@@ -26,6 +30,7 @@ let secrets: {
   readOnly: string;
   writeOnly: string;
   readWrite: string;
+  mounted: string;
 };
 
 const hostRoles = (policy: secretmanager.Policy) =>
@@ -82,6 +87,7 @@ describe(
               readOnly: (yield* ReadOnlySecret).name,
               writeOnly: (yield* WriteOnlySecret).name,
               readWrite: (yield* ReadWriteOnlySecret).name,
+              mounted: (yield* MountedSecret).name,
             };
           }),
         );
@@ -93,12 +99,31 @@ describe(
           readOnly: out.readOnly,
           writeOnly: out.writeOnly,
           readWrite: out.readWrite,
+          mounted: out.mounted,
         };
       }),
       { timeout: 900_000 },
     );
 
     afterAll(sharedStack.destroy(), { timeout: 600_000 });
+
+    describe("MountSecret", () => {
+      test.provider(
+        "mounts the latest version as a file, granted secretAccessor on the secret only",
+        (_stack) =>
+          Effect.gen(function* () {
+            const out = yield* expectProbe<{ file: string; text: string }>(baseUrl, "mountSecret");
+            expect(out).toEqual({ file: `${MOUNT_PATH}/token`, text: MOUNTED_VALUE });
+            expect(yield* secretRoles(secrets.mounted)).toEqual([
+              "roles/secretmanager.secretAccessor",
+            ]);
+          }),
+        {
+          tags: ["provider:gcp", "provider:gcp:secretmanager", "live"],
+          timeout: 600_000,
+        },
+      );
+    });
 
     describe("AddSecretVersion / AccessSecretVersion", () => {
       test.provider(
@@ -162,7 +187,7 @@ describe(
         (_stack) =>
           Effect.gen(function* () {
             yield* secretmanager.addVersionProjectsSecrets({
-              payload: { data: btoa(SEEDED) },
+              payload: { data: Redacted.make(btoa(SEEDED)) },
               parent: secrets.readOnly,
             });
             const out = yield* expectProbe<{

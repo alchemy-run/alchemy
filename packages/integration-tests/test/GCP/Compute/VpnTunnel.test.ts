@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as compute from "@distilled.cloud/gcp/compute_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
@@ -53,7 +54,7 @@ test.provider(
             peerExternalGateway: peer.externalVpnGatewayName,
             peerExternalGatewayInterface: 0,
             router: router.routerName,
-            sharedSecret: SHARED_SECRET,
+            sharedSecret: Redacted.make(SHARED_SECRET),
             description: "ha vpn tunnel",
             labels: { env: "test" },
           });
@@ -127,7 +128,7 @@ test.provider(
             peerExternalGateway: peer.externalVpnGatewayName,
             peerExternalGatewayInterface: 0,
             router: router.routerName,
-            sharedSecret: SHARED_SECRET,
+            sharedSecret: Redacted.make(SHARED_SECRET),
             description: "ha vpn tunnel",
             labels: { env: "prod", role: "vpn" },
           });

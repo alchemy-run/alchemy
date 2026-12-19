@@ -389,6 +389,69 @@ type ContainerShape<Shape> = {
  * when needed. Scope closure kills an unfinished exec process, but does not
  * signal its descendants. Use an Effect timeout to bound a command's lifetime.
  *
+ * ### Keeping a Container's files
+ * A stopped container loses its disk. `snapshots()` returns the container
+ * with its files kept: it saves the whole filesystem once no command has
+ * run for 10 seconds, and restores it the next time the container starts.
+ * Run commands through what it returns: it starts the container when
+ * needed, and holds a command that arrives while a snapshot is being taken.
+ * Call it once per instance, in the Durable Object's inner Effect.
+ *
+ * **Example:** A Container that is saved when idle
+ * ```typescript
+ * export class Shell extends Cloudflare.DurableObject<Shell>()(
+ *   "Shell",
+ *   Effect.gen(function* () {
+ *     const node = yield* Node;
+ *     return Effect.gen(function* () {
+ *       const kept = yield* node.snapshots({ start: { instance: "basic", enableInternet: true } });
+ *       return {
+ *         run: (cmd: string[]) =>
+ *           Effect.scoped(Effect.flatMap(kept.exec(cmd), (process) => process.output())),
+ *         // Save now and stop. The next `run` restores the files.
+ *         sleep: () => kept.suspend,
+ *         // Stop and forget what was saved.
+ *         wipe: () => kept.reset,
+ *       };
+ *     }).pipe(Effect.provide(Cloudflare.DurableObjectCallbacks));
+ *   }),
+ * ) {}
+ * ```
+ *
+ * `Cloudflare.DurableObjectCallbacks` makes the wait an alarm, so an idle
+ * container is saved even after its Durable Object is evicted. Without it
+ * the wait is held in memory, and an evicted instance skips that snapshot.
+ *
+ * A snapshot restores only onto the image it was taken on, and expires 30
+ * days after it was last restored. A `workspace` keeps one directory in the
+ * Durable Object's SQLite storage as well, for good. What a command changed
+ * is copied out as it ends and back in when the container starts, with
+ * `find`, `stat` and `tar`, so nothing is installed in the image. Each
+ * command then waits for one listing of the directory, which takes longer
+ * the more files it has: `sync: "idle"` copies only when the container is
+ * idle. While the container is stopped, `files` reads and writes them
+ * without starting it.
+ *
+ * **Example:** Source in storage, everything else in the snapshot
+ * ```typescript
+ * const kept = yield* node.snapshots({
+ *   after: "30 seconds",
+ *   workspace: { directory: "/workspace", exclude: ["node_modules", ".venv"] },
+ * });
+ *
+ * // Answered from storage while the container is stopped.
+ * const readme = yield* kept.files.readText("/workspace/README.md");
+ * yield* kept.files.write("/workspace/notes.md", "Read before the next run.");
+ * ```
+ *
+ * **Example:** Only a workspace, with no snapshot
+ * ```typescript
+ * const kept = yield* node.snapshots({
+ *   snapshot: false,
+ *   workspace: { directory: "/workspace" },
+ * });
+ * ```
+ *
  * ### Effect-native Containers in a Durable Object
  * An Effect-native Container (`main`) is Durable Object-managed unless it
  * names a fleet policy. Alchemy bundles the program into the Container's
@@ -708,7 +771,8 @@ type ContainerShape<Shape> = {
  *
  * Alchemy pulls an `image` as `linux/amd64` on every deploy and every
  * `alchemy dev` start, so a mutable tag like `:latest` picks up a newly
- * pushed image. A private registry needs a `docker login` first.
+ * pushed image. A private registry needs `registry` credentials or a
+ * `docker login` first.
  *
  * **Example:** Image built on this machine
  * ```typescript
@@ -727,6 +791,19 @@ type ContainerShape<Shape> = {
  * Alchemy fails with the image name and the commands that fix it. The
  * image name alone is the identity, so rebuilding under the same tag does
  * not redeploy; give each build its own tag.
+ *
+ * **Example:** Private remote image (`image` with `registry`)
+ * ```typescript
+ * // The pull authenticates with these credentials; no `docker login` needed.
+ * export class Sandbox extends Cloudflare.Container<Sandbox>()("Sandbox", {
+ *   image: "ghcr.io/acme/sandbox:latest",
+ *   registry: {
+ *     server: "ghcr.io",
+ *     username: "octocat",
+ *     password: Config.Redacted("GHCR_TOKEN"),
+ *   },
+ * }) {}
+ * ```
  *
  * **Example:** Reaching an arbitrary image's port from a Durable Object
  * ```typescript

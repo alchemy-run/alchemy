@@ -11,6 +11,8 @@ export default defineConfig({
     "submodules/**",
     "packages/alchemy/test/**",
     "packages/integration-tests/test/**",
+    "packages/domain/test/**",
+    "packages/symbolic/test/**",
     "packages/alchemy-test/**",
     "examples/**",
     "demos/**",
@@ -106,6 +108,7 @@ export default defineConfig({
     "effecttsgo/prefer-typed-schema-decoder": "error",
     "effecttsgo/prefer-unsafe-constructor": "error",
     "effecttsgo/process-env-in-effect": "error",
+    "node/no-process-env": "error",
     "effecttsgo/promise-in-effect-success": "error",
     "effecttsgo/provide-layer-succeed-to-provide-service": "error",
     "effecttsgo/race-first-with-sleep-to-timeout": "error",
@@ -191,6 +194,22 @@ export default defineConfig({
       },
     },
     {
+      // Tooling, not library code: scripts, benchmarks, the CLI launcher, test
+      // configs and the website build read their environment directly.
+      files: [
+        "scripts/**",
+        "benchmark/**",
+        "stacks/**",
+        "test/**",
+        "website/**",
+        "packages/*/scripts/**",
+        "packages/*/bench/**",
+        "packages/*/bin/**",
+        "packages/*/vitest.config.ts",
+      ],
+      rules: { "node/no-process-env": "off" },
+    },
+    {
       // Type-erasure boundaries: runtime bridges (Durable Objects, RPC,
       // workflow engines, binding hosts, host bootstraps that load the user's
       // program) and dynamic handler registries move effects across untyped
@@ -219,6 +238,12 @@ export default defineConfig({
         "packages/aws/src/Lambda/MicrovmProvider.ts",
         "packages/aws/src/Lambda/MicrovmRuntimeContext.ts",
         "packages/aws/src/StepFunctions/Asl/simulate.ts",
+        "packages/azure/src/AzureBindings.ts",
+        "packages/azure/src/ContainerApps/JobEventSources.ts",
+        "packages/azure/src/Functions/DurableEngine.ts",
+        "packages/azure/src/Functions/host/internal.ts",
+        "packages/azure/src/Providers.ts",
+        "packages/azure/src/StackResourceGroup.ts",
         "packages/cloudflare/src/Containers/ContainerPlatform.ts",
         "packages/cloudflare/src/LocalGateway.ts",
         "packages/cloudflare/src/Workers/Rpc.ts",
@@ -231,6 +256,8 @@ export default defineConfig({
         "packages/opencode/src/**",
         "packages/pi/src/**",
         "packages/domain/src/**",
+        // The prover reads code whose errors it does not know: a model's failure is whatever the code fails with.
+        "packages/symbolic/src/**",
         // An object's stub: what a call fails with in transit is the platform's.
         "packages/alchemy/src/Workers/ObjectHost.ts",
         "packages/effect-cluster/src/**",
@@ -242,10 +269,18 @@ export default defineConfig({
       rules: { "effecttsgo/any-unknown-in-error-context": "off" },
     },
     {
+      // The Container Apps schedule loop runs the handler under the app's
+      // context, not its init context, so its requirements are cast away
+      // where it starts (see the comment in the file).
+      files: ["packages/azure/src/ContainerApps/AppEventSources.ts"],
+      rules: { "effecttsgo/unsafe-effect-type-assertion": "off" },
+    },
+    {
       // MCP servers are reached through Effect AI's `McpClient`, which Effect
       // still marks experimental. There is no stable client to use instead.
       files: [
         "packages/ai/src/McpServer.ts",
+        "packages/ai/src/internal/HostTools.ts",
         "packages/opencode/src/Harness.ts",
         "packages/pi/src/Harness.ts",
         "packages/pi/src/internal/mcp.ts",

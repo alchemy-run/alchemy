@@ -157,7 +157,7 @@ const registration = yield* Registration;
 yield* registration.send(new RegisterCustomer({ customerId, name: "Sam", username }));
 ```
 
-- **`reads` is static, `keyOf` depends only on the command.** `reads` maps a key to an aggregate; `keyOf` gives each key an id, or an array of ids for several instances. Each instance arrives in `decide` under its key, with `id`, `state`, `version` and `record`. Reading an aggregate the model leaves out is a type error.
+- **`reads` is static, `keyOf` depends only on the command and its context.** `keyOf` may be an `Effect.fn` that reads what the command's middleware provides (`from: (yield* CurrentOwner).account`), so the command names no id for the caller's own instance. `reads` maps a key to an aggregate, or to `Schema.Array(Aggregate)` for several instances; `keyOf` gives each key an id, or an array of ids for a `Schema.Array` key. Each instance arrives in `decide` under its key, with `id`, `state`, `version` and `record`. Reading an aggregate the model leaves out is a type error.
 - **`record` puts an event on one instance**, which folds it with its own `evolve`. An aggregate lists such events in `events`. Views and policies see them like any other.
 - **`decide` follows an aggregate's rules:** events, `[]`, or a declared rejection; pure, or an `Effect.fn` that reads only middleware context. A command with a `reply` needs the decision's `reply`, from each instance's state after the events.
 - **List it in the model's `decisions`.** Every command has one implementation, an aggregate or a decision; a second is a type error.
@@ -166,7 +166,7 @@ yield* registration.send(new RegisterCustomer({ customerId, name: "Sam", usernam
 - **State what it must keep in `transitions`:** `({ before, after, command, events }) => boolean`, with each state under its key in `reads`. Verification proves them, and that the decision keeps each aggregate's own rules.
 - **Use a saga instead** when the process waits, takes time, or calls an external system.
 
-More: [Decision](https://alchemy.run/domain/decision), [Decision: How it commits](https://alchemy.run/domain/decision#how-it-commits), [Decision: Say what it must keep](https://alchemy.run/domain/decision#say-what-it-must-keep), [Unique values](https://alchemy.run/domain/unique-values).
+More: [Decision](https://alchemy.run/domain/decision), [Decision: How it commits](https://alchemy.run/domain/decision#how-it-commits), [Decision: Say what it must keep](https://alchemy.run/domain/decision#say-what-it-must-keep), [Decision: Read the caller's own instance](https://alchemy.run/domain/decision#read-the-callers-own-instance), [Unique values](https://alchemy.run/domain/unique-values).
 
 ## Request context and middleware
 
@@ -194,7 +194,24 @@ A `RequestContext` has a schema, so its value travels with the command to the ag
 
 The middleware's server half asks your auth library who is signed in, such as better-auth's `auth.getSession(headers)`. See [Sign in with better-auth](https://alchemy.run/domain/better-auth) and `examples/cloudflare-domain-better-auth`.
 
-More: [Sessions and middleware](https://alchemy.run/domain/sessions), [Sign in with better-auth](https://alchemy.run/domain/better-auth).
+A command that is always for the caller's own instance leaves the id out of its input, and the aggregate's `keyOf` reads it from the context:
+
+```ts
+keyOf: Effect.fn(function* () {
+  return (yield* CurrentTenant).id; // AddSeats takes { seats } on every surface
+}),
+```
+
+`keyOf` may require only the context every command of the aggregate provides. Read what only some provide with `Effect.serviceOption`:
+
+```ts
+keyOf: Effect.fn(function* (command) {
+  if (Predicate.isTagged(command, "GrantSeats")) return command.tenant; // no session
+  return Option.getOrThrow(yield* Effect.serviceOption(CurrentTenant)).id;
+}),
+```
+
+More: [Sessions and middleware](https://alchemy.run/domain/sessions), [Route a command by who is asking](https://alchemy.run/domain/sessions#route-a-command-by-who-is-asking), [Sign in with better-auth](https://alchemy.run/domain/better-auth).
 
 ## View
 
@@ -381,7 +398,8 @@ yield* vault.shred(customerId);
 - Stores: `Domain.HostKeyStore` (the model's own host), `DomainCloudflare.D1KeyStore`, `DomainAWS.DynamoKeyStore`, `DomainGCP.FirestoreKeyStore`, `SqlKeyStore`, `Domain.MemoryKeyStore`.
 - Wraps: `DomainCloudflare.SecretKeyWrap`, `DomainAWS.KmsKeyWrap`, `DomainGCP.KmsKeyWrap`, `Domain.RootKeyWrap`, `Domain.NoKeyWrap`. Any store pairs with any wrap.
 - A KMS wrap calls KMS on every seal and open. `KmsKeyWrap(RootKey, { intermediateKey: { keep: "5 minutes" } })` calls it once per process instead; it puts an intermediate key in memory and drops per-subject KMS logs. Shredding is unchanged.
-- A restored backup of the key store brings shredded keys back: keep its backups off or expiring.
+- A shred is for good: sealing for the subject again fails with `SubjectShredded`, so a late command stores nothing. `vault.shred(id, { reuse: true })` lets the subject get a new key.
+- A backup restored over the key store brings shredded keys back: keep its backups off or expiring, or restore only the rows the live store lacks.
 - Stories run with a test Vault: expect values with `Domain.sealedInTest(Address, subject, value)`, shred with `Story.shred(subject)`.
 
 More: [Sealed Value](https://alchemy.run/domain/sealed-value), [Crypto-shredding](https://alchemy.run/domain/crypto-shredding), [Choose where the keys are kept](https://alchemy.run/domain/crypto-shredding#choose-where-the-keys-are-kept), [Call KMS less often](https://alchemy.run/domain/crypto-shredding#call-kms-less-often), [Erasing personal data: Or seal it under a key you can delete](https://alchemy.run/domain/erasing-personal-data#or-seal-it-under-a-key-you-can-delete).
@@ -580,6 +598,6 @@ export const BankHandlers = Layer.mergeAll(
 
 `Bank.layer(BankHandlers)` hosts the model on whatever platform is provided: `Domain.InMemory` or `DomainCloudflare.layerDurableObjects()`.
 
-An AI process is not a member, and Domain knows nothing of one. A policy holds it (`yield* Assistant`), so the policy's Layer requires it. A host gives it each session, `AICloudflare.ProcessSessions` or `AI.layerInMemory`, and is given the model its prose mentions. That prose and the model lead to each other, so the model takes its members as a thunk, `Domain.Model("Bank", () => ({ ... }))`. See the `alchemy-ai` skill's `references/domain.md`.
+An AI process is not a member, and Domain knows nothing of one. A policy holds it (`yield* Assistant`), so the policy's Layer requires it. A host gives it each session, `AICloudflare.DurableObjectSessions` or `AI.MemorySessions`, and is given the model its prose mentions. That prose and the model lead to each other, so the model takes its members as a thunk, `Domain.Model("Bank", () => ({ ... }))`. See the `alchemy-ai` skill's `references/domain.md`.
 
 More: [Domain Model: Declare the model](https://alchemy.run/domain/model#declare-the-model), [Processes and Domain models](https://alchemy.run/ai/domain).

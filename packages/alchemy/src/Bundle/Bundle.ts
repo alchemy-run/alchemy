@@ -14,6 +14,7 @@ import { dotAlchemyDirectory } from "../AlchemyContext.ts";
 import { encodeFqn } from "../FQN.ts";
 import { ResourceContext } from "../ResourceContext.ts";
 import { StackContext } from "../StackContext.ts";
+import { optionalEnv } from "../Util/Env.ts";
 import { LogAnnotation } from "../Util/LogAnnotation.ts";
 import { sha256, sha256Object } from "../Util/sha256.ts";
 import { bundleAnalyzerPlugin, type BundleAnalyzerPluginOptions } from "./BundleAnalyzerPlugin.ts";
@@ -175,6 +176,14 @@ const ALCHEMY_DEFINE: Record<string, string> = {
 };
 
 /**
+ * `globalThis.__ALCHEMY_GATEWAY__` says whether the bundle is a sandbox
+ * gateway's. It is folded to `false` in every bundle but a gateway's, whose
+ * build sets it to `true` (`Gateway.programPlugin`), so the half of a
+ * binding that runs only in a gateway ships only there.
+ */
+const GATEWAY_DEFINE = "globalThis.__ALCHEMY_GATEWAY__";
+
+/**
  * Default rolldown `moduleTypes` applied to every bundle, mirroring the
  * `Text` module rules Wrangler applies to Workers (and alchemy's own
  * {@link defaultModuleRules} for prebuilt bundles): importing a `.sql`,
@@ -210,6 +219,7 @@ const withAlchemyDefine = (inputOptions: rolldown.InputOptions): rolldown.InputO
   transform: {
     ...inputOptions.transform,
     define: {
+      [GATEWAY_DEFINE]: "false",
       ...inputOptions.transform?.define,
       ...ALCHEMY_DEFINE,
     },
@@ -342,11 +352,18 @@ const resolveOutputOptions = (outputOptions?: rolldown.OutputOptions) =>
  * dev session starting one watcher per function) peaks at gigabytes of RSS.
  * Override with `ALCHEMY_BUNDLE_CONCURRENCY`.
  */
-const bundleConcurrency = (() => {
-  const configured = Number(process.env.ALCHEMY_BUNDLE_CONCURRENCY);
-  return Number.isInteger(configured) && configured > 0 ? configured : 4;
-})();
-const buildPermits = Semaphore.makeUnsafe(bundleConcurrency);
+let permits: Semaphore.Semaphore | undefined;
+const buildPermits: Effect.Effect<Semaphore.Semaphore> = Effect.suspend(() =>
+  permits !== undefined
+    ? Effect.succeed(permits)
+    : Effect.map(optionalEnv("ALCHEMY_BUNDLE_CONCURRENCY"), (value) => {
+        const configured = Number(value);
+        permits ??= Semaphore.makeUnsafe(
+          Number.isInteger(configured) && configured > 0 ? configured : 4,
+        );
+        return permits;
+      }),
+);
 
 /**
  * Rolldown's own logs (warnings such as `UNRESOLVED_IMPORT`, plugin timings)
@@ -413,7 +430,7 @@ export const build = (
           return result.output;
         },
         catch: bundleErrorFromUnknown,
-      }).pipe(buildPermits.withPermits(1)),
+      }).pipe((build) => Effect.flatMap(buildPermits, (permits) => permits.withPermits(1)(build))),
     ),
     Effect.flatMap(Effect.forEach(bundleFileFromOutputChunk)),
     Effect.flatMap(bundleOutputFromFiles),
@@ -431,12 +448,28 @@ export const watch = (
   extra?: BundleExtraOptions,
 ): Stream.Stream<BundleWatchEvent> =>
   Stream.unwrap(
-    Effect.zipWith(
-      resolveOutputOptions(outputOptions),
-      Effect.context<never>(),
-      (options, context) => watchResolved(withRolldownLogs(inputOptions, context), extra)(options),
-    ),
+    Effect.gen(function* () {
+      const options = yield* resolveOutputOptions(outputOptions);
+      const context = yield* Effect.context<never>();
+      const polling = yield* watchPolling;
+      return watchResolved({ input: withRolldownLogs(inputOptions, context), extra, polling })(
+        options,
+      );
+    }),
   );
+
+/**
+ * Set `ALCHEMY_WATCH_POLLING=1` (or `true`) to make {@link watch} poll for changes
+ * instead of holding native OS watches. On macOS, rolldown's native watcher
+ * holds a directory handle for every watched directory and each of its
+ * ancestors, so a dozen watched Workers in a monorepo can pass the 10,240 fd
+ * limit; past it, child processes such as workerd start without stdio
+ * (#3769). Polling holds none, at the cost of some idle CPU.
+ */
+const watchPolling: Effect.Effect<boolean> = Effect.map(
+  optionalEnv("ALCHEMY_WATCH_POLLING"),
+  (value) => value === "1" || value?.toLowerCase() === "true",
+);
 
 /**
  * The framework's own sources, when alchemy runs from its source checkout
@@ -463,8 +496,35 @@ const frameworkSourceGlobs = (() => {
   return [`${repoRoot}/packages/*/src/**`, `${repoRoot}/submodules/**`];
 })();
 
+/**
+ * Rolldown watches only the files its own loader reads: a module whose
+ * contents a plugin's `load` hook returned (a `.sql` or `.graphql` loader)
+ * would never trigger a rebuild when edited. Watch every module's file,
+ * whoever loaded it, as Rollup does. The watcher's `exclude` still applies,
+ * so dependencies and the framework's sources stay unwatched.
+ */
+const watchLoadedFiles: rolldown.Plugin = {
+  name: "alchemy:watch-loaded-files",
+  transform: {
+    filter: { id: { exclude: [/^\0/, /[\\/]node_modules[\\/]/] } },
+    handler(_code, id) {
+      // `./schema.sql?raw` is the file `./schema.sql`.
+      const file = id.replace(/\?.*$/s, "");
+      if (pathe.isAbsolute(file)) this.addWatchFile(file);
+      return null;
+    },
+  },
+};
+
+interface WatchResolvedOptions {
+  readonly input: rolldown.InputOptions;
+  readonly extra: BundleExtraOptions | undefined;
+  /** Poll for changes instead of holding native OS watches (see {@link watchPolling}). */
+  readonly polling: boolean;
+}
+
 const watchResolved =
-  (inputOptions: rolldown.InputOptions, extra: BundleExtraOptions | undefined) =>
+  ({ input: inputOptions, extra, polling }: WatchResolvedOptions) =>
   (outputOptions: rolldown.OutputOptions): Stream.Stream<BundleWatchEvent> =>
     Stream.callback<
       | BundleWatchEvent.Start
@@ -481,6 +541,7 @@ const watchResolved =
           plugins: [
             inputOptions.plugins,
             await builtInPlugins(extra),
+            watchLoadedFiles,
             // The watcher event listener does not receive the bundle output, so we grab it using a plugin.
             {
               name: "alchemy:watch-bundle",
@@ -507,6 +568,7 @@ const watchResolved =
             // `node_modules`), so they stay watched; the framework's sources
             // in an alchemy checkout do not (see `frameworkSourceGlobs`).
             exclude: ["**/node_modules/**", ...frameworkSourceGlobs],
+            ...(polling ? { watcher: { usePolling: true, pollInterval: 500 } } : {}),
             // `generateBundle` still fires, so the output is captured either way.
             skipWrite: !hasOutputLocation(outputOptions),
           },
@@ -531,13 +593,14 @@ const watchResolved =
       return Effect.acquireRelease(
         Effect.gen(function* () {
           // Hold a build permit until the watcher's initial build settles.
-          yield* buildPermits.take(1);
+          const permits = yield* buildPermits;
+          yield* permits.take(1);
           const context = yield* Effect.context();
           let initialBuildSettled = false;
           const settleInitialBuild = () => {
             if (initialBuildSettled) return;
             initialBuildSettled = true;
-            Effect.runForkWith(context)(buildPermits.release(1));
+            Effect.runForkWith(context)(permits.release(1));
           };
           const watcher = yield* Effect.promise(() => createWatcher(settleInitialBuild)).pipe(
             Effect.onError(() => Effect.sync(settleInitialBuild)),

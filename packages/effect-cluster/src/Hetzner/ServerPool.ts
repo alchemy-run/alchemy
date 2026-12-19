@@ -119,7 +119,7 @@ export const ServerPool = (id: string, options: ServerPoolOptions = {}) =>
                 ...env,
                 CLUSTER_RUNNER_NETWORK: network.ipRange,
               })),
-            ) as unknown as Record<string, string>,
+            ),
           });
         }
       }),
