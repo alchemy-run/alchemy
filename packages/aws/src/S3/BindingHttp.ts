@@ -1,3 +1,5 @@
+import type * as Credentials from "@distilled.cloud/aws/Credentials";
+import * as Presign from "@distilled.cloud/aws/Presign";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as AWSBindings from "../AWSBindings.ts";
@@ -20,10 +22,15 @@ import type { Bucket } from "./Bucket.ts";
  *   operation is resolved with `AWSBindings.withCredentials`, so a host with
  *   a created key signs with the assumed Role in the bucket's region.
  *
- * Genuinely-different bindings stay bespoke: `PresignGetObject` /
- * `PresignPutObject` (SigV4 presigners, not API operations).
+ * The presign bindings pass their operation through {@link presign}.
  */
-export const makeBucketHttpBinding = <I extends { Bucket?: string }, A, E, R>(options: {
+export const makeBucketHttpBinding = <
+  I extends { Bucket?: string },
+  A,
+  E,
+  R,
+  BindOptions = never,
+>(options: {
   /** Fully-qualified binding tag, e.g. `AWS.S3.GetObject`. */
   tag: string;
   /**
@@ -32,8 +39,11 @@ export const makeBucketHttpBinding = <I extends { Bucket?: string }, A, E, R>(op
    * signing in the bucket's region on a host with a created key.
    */
   operation: Effect.Effect<(input: I) => Effect.Effect<A, E>, never, R>;
-  /** IAM actions granted on the bound bucket. */
-  actions: readonly string[];
+  /**
+   * IAM actions granted on the bound bucket, or a function of the options
+   * passed to the binding beside the bucket.
+   */
+  actions: readonly string[] | ((bindOptions: BindOptions | undefined) => readonly string[]);
   /**
    * Which ARNs the actions are granted on:
    * - `"objects"` (default): `${bucketArn}/*` — object-level actions
@@ -53,7 +63,9 @@ export const makeBucketHttpBinding = <I extends { Bucket?: string }, A, E, R>(op
 }) =>
   Effect.gen(function* () {
     const bind = yield* AWSBindings.Bind;
-    return Effect.fn(function* <B extends Bucket>(bucket: B) {
+    return Effect.fn(function* <B extends Bucket>(bucket: B, bindOptions?: BindOptions) {
+      const actions =
+        typeof options.actions === "function" ? options.actions(bindOptions) : options.actions;
       const BucketName = yield* bucket.bucketName;
       const BucketRegion = yield* bucket.region;
       // resolved per bind because a host with a created key signs in the bucket's own region
@@ -66,7 +78,7 @@ export const makeBucketHttpBinding = <I extends { Bucket?: string }, A, E, R>(op
           policyStatements: [
             {
               Effect: "Allow",
-              Action: [...options.actions],
+              Action: [...actions],
               Resource:
                 options.iamResources === "bucket"
                   ? [bucket.bucketArn]
@@ -91,3 +103,21 @@ export const makeBucketHttpBinding = <I extends { Bucket?: string }, A, E, R>(op
       });
     });
   });
+
+/**
+ * `operation` presigned instead of sent, in the shape `makeBucketHttpBinding`
+ * takes: the callable takes the operation's input without `Body`, plus
+ * `expiresIn`, and returns the presigned request, signed with the host's
+ * credentials.
+ */
+export const presign = <I, O, E, R>(
+  operation: Parameters<typeof Presign.presignRequest<I, O, E, R>>[0],
+) =>
+  Effect.map(
+    Effect.context<Credentials.Credentials>(),
+    (context) =>
+      ({ expiresIn, ...input }: Omit<I, "Body"> & { expiresIn?: number }) =>
+        Presign.presignRequest(operation, input as unknown as Omit<I, "Body">, {
+          expiresIn,
+        }).pipe(Effect.provideContext(context)),
+  );

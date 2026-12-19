@@ -1,5 +1,5 @@
 import * as iam from "@distilled.cloud/aws/iam";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -121,6 +121,26 @@ export const normalizePolicyDocument = (json: string | object): string => {
   }
   return JSON.stringify(stable(json));
 };
+
+// IAM reads `["x"]` and `"x"` as the same value in any position.
+const collapseSingletons = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.length === 1
+      ? collapseSingletons(value[0])
+      : value.map(collapseSingletons)
+    : value !== null && typeof value === "object"
+      ? Object.fromEntries(
+          Object.entries(value).map(([key, nested]) => [key, collapseSingletons(nested)]),
+        )
+      : value;
+
+/**
+ * Whether two IAM policy documents grant the same thing, ignoring key order
+ * and one-item lists written as scalars. Reconcile uses it so a policy that
+ * only changes formatting is not written again.
+ */
+export const policyDocumentsEqual = (a: PolicyDocument, b: PolicyDocument): boolean =>
+  deepEqual(collapseSingletons(a), collapseSingletons(b));
 
 export type PolicyName = string;
 export type PolicyArn = `arn:${Partition}:iam::${AccountID}:policy/${string}`;
@@ -483,7 +503,10 @@ export const PolicyProvider = () =>
             policyArn,
             versionId: observed?.DefaultVersionId,
           });
-          if (JSON.stringify(observedDocument ?? null) !== JSON.stringify(news.policyDocument)) {
+          if (
+            observedDocument === undefined ||
+            !policyDocumentsEqual(observedDocument, news.policyDocument)
+          ) {
             yield* prunePolicyVersions(policyArn);
             const createdVersion = yield* iam.createPolicyVersion({
               PolicyArn: policyArn,

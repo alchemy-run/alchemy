@@ -2066,10 +2066,15 @@ export const DBInstanceProvider = () =>
           // The hash is salted with the (stable) instance identifier so the
           // persisted digest is not rainbow-table-lookupable, and kept
           // `Redacted` so it never leaks in plaintext through state/logs.
+          // RDS lowercases identifiers: a generated name keeps the logical
+          // id's case at create, but `output` holds the lowercased one, so
+          // salt with the lowercase form or every update resends the password.
           const passwordFingerprint =
             news.masterUserPassword !== undefined
               ? Redacted.make(
-                  yield* sha256(`${identifier}:${Redacted.value(news.masterUserPassword)}`),
+                  yield* sha256(
+                    `${identifier.toLowerCase()}:${Redacted.value(news.masterUserPassword)}`,
+                  ),
                 )
               : undefined;
           const internalTags = yield* createInternalTags(id);
