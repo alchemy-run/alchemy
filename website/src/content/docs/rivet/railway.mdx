@@ -1,0 +1,83 @@
+---
+title: Railway
+description: Run a Rivet control plane and pools of nodes on Railway, all in one Railway project.
+---
+
+Host all of Rivet in one Railway project: the control plane is the engine on a Railway Service with a volume, and each pool is a Railway Service with no public domain that reaches the engine over the project's private network.
+
+```typescript title="src/cluster.ts"
+import * as Railway from "@alchemy.run/railway";
+import * as RivetRailway from "@alchemy.run/rivet/Railway";
+import * as Layer from "effect/Layer";
+
+export const Project = Railway.Project("Rooms");
+
+export const Cluster = RivetRailway.ServiceControlPlane("Rivet", { project: Project });
+
+export const Default = RivetRailway.ServicePool("Default").pipe(Layer.provide(Cluster));
+```
+
+Install `@alchemy.run/railway` and finish [Railway setup](/railway/setup).
+
+## The control plane
+
+You get one engine on a Railway Service, with its data on a Railway Volume, and a namespace for the stage. Railway gives a service one volume, shared by all its replicas, so the control plane is one engine. Size and place it like any Railway Service:
+
+```typescript title="src/cluster.ts"
+export const Cluster = RivetRailway.ServiceControlPlane("Rivet", {
+  project: Project,
+  region: "europe-west4-drams3a",
+  limits: { cpu: 4, memoryBytes: 8 * 1024 ** 3 },
+});
+```
+
+Pass any other engine setting as a `RIVET__` variable in `env`.
+
+The engine's `*.up.railway.app` domain is its public endpoint. Deploys create the namespace and pools through it, and pools and callers outside the project reach the engine there with the admin token. Railway's API can't seal a variable, so the token is readable by anyone who can read the project's variables.
+
+## The pool
+
+A pool given no `project` runs in the control plane's project and connects to `http://{engine}.railway.internal:6420`. Scale its nodes with `replicas` and `limits`:
+
+```typescript title="src/cluster.ts"
+export const Default = RivetRailway.ServicePool("Default", {
+  replicas: 2,
+  limits: { cpu: 2, memoryBytes: 2 * 1024 ** 3 },
+}).pipe(Layer.provide(Cluster));
+```
+
+A pool works with a control plane on another cloud, or [Rivet Cloud](/rivet/rivet-cloud), too: it gets a Railway Project of its own and connects to the control plane's public endpoint.
+
+```typescript title="src/cluster.ts"
+export const Cluster = RivetHetzner.ServerControlPlane("Rivet");
+
+export const Default = RivetRailway.ServicePool("Default").pipe(Layer.provide(Cluster));
+```
+
+## Rivet Services
+
+`ServicesPool` runs [Rivet Services](/rivet/durable-streams) as a Railway service with no public domain, in the control plane's project:
+
+```typescript title="src/cluster.ts"
+export const Services = RivetRailway.ServicesPool("Services").pipe(Layer.provide(Cluster));
+```
+
+## Call it from a Railway Service
+
+```typescript title="src/api.ts"
+export default class Api extends Railway.Service<Api>()(
+  "Api",
+  { project: Project, main: import.meta.url },
+  Effect.gen(function* () {
+    const rooms = yield* Room;
+    return {
+      fetch: Effect.gen(function* () {
+        const visitors = yield* rooms.getByName("lobby").join();
+        return yield* HttpServerResponse.json({ visitors });
+      }),
+    };
+  }),
+) {}
+```
+
+Every option, with its default, is in the reference: [ServiceControlPlane](/providers/rivet/railway#servicecontrolplane), [ServicePool](/providers/rivet/railway#servicepool) and [ServicesPool](/providers/rivet/railway#servicespool).

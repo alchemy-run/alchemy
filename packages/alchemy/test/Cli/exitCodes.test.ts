@@ -11,6 +11,8 @@ const CLI = fileURLToPath(new URL("../../bin/cli.js", import.meta.url));
 const DESTROY_FIXTURE = fileURLToPath(
   new URL("./fixtures/destroy-skips-program.ts", import.meta.url),
 );
+const DRIFT_FIXTURE = fileURLToPath(new URL("./fixtures/drift-exit-codes.ts", import.meta.url));
+const READ_ONLY_FIXTURE = fileURLToPath(new URL("./fixtures/read-only-store.ts", import.meta.url));
 
 /**
  * Run the CLI with no TTY on any stdio and return its exit code. Each
@@ -42,7 +44,11 @@ const exitCodeOf = (
   }).pipe(Effect.scoped, Effect.provide(PlatformServices));
 
 /** Like {@link exitCodeOf}, but from an empty project directory with output captured. */
-const runInEmptyProject = (args: ReadonlyArray<string>, runtime = "bun") =>
+const runInEmptyProject = (
+  args: ReadonlyArray<string>,
+  runtime = "bun",
+  env: Record<string, string> = {},
+) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped({
@@ -53,7 +59,7 @@ const runInEmptyProject = (args: ReadonlyArray<string>, runtime = "bun") =>
     });
     const handle = yield* ChildProcess.make(runtime, [CLI, ...args], {
       cwd: project,
-      env: { ALCHEMY_HOME: home },
+      env: { ALCHEMY_HOME: home, ...env },
       extendEnv: true,
       stdin: "ignore",
       stdout: "pipe",
@@ -135,6 +141,72 @@ describe("CLI exit codes", { tags: ["unit", "local"] }, () => {
     }),
   );
 
+  // #2987, #3525: a scheduled `alchemy drift` must tell drift (2) from a clean
+  // stage (0), a failed check (1) and an interrupted deploy it could not
+  // check (3) without parsing the printed plan. A resource whose provider has
+  // no `read` never fails the check.
+  it.live("drift exits 0 in sync, 2 on drift, 1 if it fails, 3 if unchecked", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-exit-codes-" });
+      const project = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-drift-project-" });
+      const run = (args: ReadonlyArray<string>, cloud?: string, stuck = false) =>
+        Effect.gen(function* () {
+          const handle = yield* ChildProcess.make(
+            "bun",
+            [CLI, ...args, "--config", DRIFT_FIXTURE, "--stage", "cli_drift"],
+            {
+              cwd: project,
+              env: {
+                ALCHEMY_HOME: home,
+                ...(cloud ? { DRIFT_FIXTURE_CLOUD: cloud } : {}),
+                ...(stuck ? { DRIFT_FIXTURE_STUCK: "true" } : {}),
+              },
+              extendEnv: true,
+              stdin: "ignore",
+              stdout: "pipe",
+              stderr: "pipe",
+              killSignal: "SIGTERM",
+              forceKillAfter: "1 second",
+            },
+          );
+          const [output, exitCode] = yield* Effect.all(
+            [
+              Stream.merge(handle.stdout, handle.stderr).pipe(Stream.decodeText, Stream.mkString),
+              handle.exitCode,
+            ],
+            { concurrency: 2 },
+          );
+          return { exitCode, output };
+        }).pipe(Effect.scoped);
+
+      const exitCodes = {
+        deploy: (yield* run(["deploy", "--yes"])).exitCode,
+        inSync: (yield* run(["drift"])).exitCode,
+        drifted: (yield* run(["drift"], "missing")).exitCode,
+        unreadable: (yield* run(["drift"], "broken")).exitCode,
+        repaired: (yield* run(["drift", "--repair", "--yes"], "missing")).exitCode,
+        interruptedDeploy: (yield* run(["deploy", "--yes"], undefined, true)).exitCode,
+        unchecked: (yield* run(["drift"])).exitCode,
+        driftedAndUnchecked: (yield* run(["drift"], "missing")).exitCode,
+        repairedButUnchecked: (yield* run(["drift", "--repair", "--yes"], "missing")).exitCode,
+        destroy: (yield* run(["destroy", "--yes"])).exitCode,
+      };
+      expect(exitCodes).toEqual({
+        deploy: 0,
+        inSync: 0,
+        drifted: 2,
+        unreadable: 1,
+        repaired: 0,
+        interruptedDeploy: 1,
+        unchecked: 3,
+        driftedAndUnchecked: 2,
+        repairedButUnchecked: 3,
+        destroy: 0,
+      });
+    }).pipe(Effect.scoped, Effect.provide(PlatformServices)),
+  );
+
   it.live("bare `profile` without a terminal prints help and exits 1", () =>
     Effect.gen(function* () {
       expect(yield* exitCodeOf(["profile"])).toBe(1);
@@ -210,5 +282,48 @@ describe("CLI exit codes", { tags: ["unit", "local"] }, () => {
           stderr: exitCode === 0 ? "" : stderr,
         }).toEqual({ exitCode: 0, stderr: "" });
       }).pipe(Effect.scoped, Effect.provide(PlatformServices)),
+  );
+});
+
+// A command that only reads never provisions its stack's state store: it
+// fails naming the bootstrap command. A deploy still provisions it.
+describe("commands that only read a missing state store", { tags: ["unit", "local"] }, () => {
+  const run = (args: ReadonlyArray<string>) =>
+    runInEmptyProject(
+      [
+        ...args,
+        "--config",
+        READ_ONLY_FIXTURE,
+        // `state` commands open the store for no stage.
+        ...(args[0] === "state" ? [] : ["--stage", "cli_read_only"]),
+      ],
+      "bun",
+      { CI: "false" },
+    );
+
+  for (const args of [
+    ["plan"],
+    ["deploy", "--dry-run"],
+    ["drift"],
+    ["logs"],
+    ["state", "ls"],
+    ["state", "read"],
+  ]) {
+    it.live(`${args.join(" ")} refuses to provision it`, () =>
+      Effect.gen(function* () {
+        const { stdout, stderr, exitCode } = yield* run(args);
+        expect(stdout + stderr).not.toContain("FIXTURE_STORE_DEPLOYED");
+        expect(stdout + stderr).toContain("this run is read-only");
+        expect(exitCode).toBe(1);
+      }),
+    );
+  }
+
+  it.live("deploy provisions it", () =>
+    Effect.gen(function* () {
+      const { stdout, stderr, exitCode } = yield* run(["deploy", "--yes"]);
+      expect(stdout + stderr).toContain("FIXTURE_STORE_DEPLOYED");
+      expect(exitCode).toBe(0);
+    }),
   );
 });

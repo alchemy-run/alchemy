@@ -7,9 +7,12 @@ import * as Provider from "alchemy/Provider";
 import { poll } from "alchemy/Util/poll";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -83,40 +86,40 @@ test.provider(
 
       const namespace = yield* stack.deploy(
         Cloudflare.WorkersForPlatforms.DispatchNamespace("Namespace", {
-          name: "alchemy-wfp-test-ns",
+          name: testName("alchemy-wfp-test-ns"),
         }),
       );
 
       expect(namespace.namespaceId).toBeTruthy();
-      expect(namespace.name).toEqual("alchemy-wfp-test-ns");
+      expect(namespace.name).toEqual(testName("alchemy-wfp-test-ns"));
       expect(namespace.accountId).toEqual(accountId);
       expect(namespace.scriptCount).toEqual(0);
 
       // Read-after-create: a brand-new namespace can briefly 404 from the
       // out-of-band read under load — ride that out before asserting.
-      const live = yield* getNamespace(accountId, "alchemy-wfp-test-ns").pipe(
+      const live = yield* getNamespace(accountId, testName("alchemy-wfp-test-ns")).pipe(
         Effect.retry({
           while: (e) => e._tag === "DispatchNamespaceNotFound",
           schedule: Schedule.exponential("500 millis"),
           times: 8,
         }),
       );
-      expect(live.namespaceName).toEqual("alchemy-wfp-test-ns");
+      expect(live.namespaceName).toEqual(testName("alchemy-wfp-test-ns"));
       expect(live.namespaceId).toEqual(namespace.namespaceId);
 
       // The name is the namespace's identity — changing it must replace.
       const replaced = yield* stack.deploy(
         Cloudflare.WorkersForPlatforms.DispatchNamespace("Namespace", {
-          name: "alchemy-wfp-test-ns-v2",
+          name: testName("alchemy-wfp-test-ns-v2"),
         }),
       );
       expect(replaced.namespaceId).not.toEqual(namespace.namespaceId);
-      expect(replaced.name).toEqual("alchemy-wfp-test-ns-v2");
-      yield* expectNamespaceGone(accountId, "alchemy-wfp-test-ns");
+      expect(replaced.name).toEqual(testName("alchemy-wfp-test-ns-v2"));
+      yield* expectNamespaceGone(accountId, testName("alchemy-wfp-test-ns"));
 
       yield* stack.destroy();
 
-      yield* expectNamespaceGone(accountId, "alchemy-wfp-test-ns-v2");
+      yield* expectNamespaceGone(accountId, testName("alchemy-wfp-test-ns-v2"));
     }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:workersforplatforms", "live"],
@@ -124,8 +127,8 @@ test.provider(
   },
 );
 
-const namespaceName = "alchemy-wfp-test-script-ns";
-const scriptName = "alchemy-wfp-customer-a";
+const namespaceName = testName("alchemy-wfp-test-script-ns");
+const scriptName = testName("alchemy-wfp-customer-a");
 
 // One program deploying the namespace and a user script into it. The
 // script's props reference the namespace's output name, so the engine
@@ -166,7 +169,137 @@ test.provider(
   },
 );
 
-const assetsNamespaceName = "alchemy-wfp-assets-test-ns";
+const secretsNamespaceName = testName("alchemy-wfp-secrets-test-ns");
+
+// Cloudflare keeps a `secret_text` binding that a script upload omits, so a
+// secret removed from a user Worker's `env` stayed bound. As for an account
+// Worker, the cleanup must not touch a secret set outside Alchemy.
+test.provider(
+  "a namespaced worker's secret removed from env is unbound; one set outside Alchemy is kept",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+
+      yield* stack.destroy();
+
+      const program = (env: Record<string, Redacted.Redacted<string>>) =>
+        Effect.gen(function* () {
+          const namespace = yield* Cloudflare.WorkersForPlatforms.DispatchNamespace("SecretsNs", {
+            name: secretsNamespaceName,
+          });
+          return yield* Cloudflare.Worker("RemovedSecretUserWorker", {
+            namespace,
+            script: `export default { fetch: () => new Response("ok") };`,
+            env,
+          });
+        });
+      const secretBindings = (scriptName: string) =>
+        wfp
+          .getDispatchNamespaceScriptSettings({
+            accountId,
+            dispatchNamespace: secretsNamespaceName,
+            scriptName,
+          })
+          .pipe(
+            Effect.map((settings) =>
+              (settings.bindings ?? [])
+                .filter((binding) => binding.type === "secret_text")
+                .map((binding) => binding.name)
+                .sort(),
+            ),
+          );
+
+      const v1 = yield* stack.deploy(
+        program({ DROPPED: Redacted.make("dropped"), KEPT: Redacted.make("kept") }),
+      );
+      expect(yield* secretBindings(v1.workerName)).toEqual(["DROPPED", "KEPT"]);
+      yield* wfp.updateDispatchNamespaceScriptSecret({
+        accountId,
+        dispatchNamespace: secretsNamespaceName,
+        scriptName: v1.workerName,
+        name: "OUTSIDE",
+        text: Redacted.make("set-outside-alchemy"),
+        type: "secret_text",
+      });
+
+      const v2 = yield* stack.deploy(program({ KEPT: Redacted.make("kept") }));
+      // The settings read can still list a secret for a moment after its delete
+      // returns (measured: once, a second later); read until it settles.
+      const settled = yield* secretBindings(v2.workerName).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("2 seconds"),
+          until: (names) => !names.includes("DROPPED"),
+          times: 15,
+        }),
+      );
+      expect(settled).toEqual(["KEPT", "OUTSIDE"]);
+      expect(v2.secretNames).toEqual(["KEPT"]);
+
+      yield* stack.destroy();
+      yield* expectNamespaceGone(accountId, secretsNamespaceName);
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:workersforplatforms", "live"],
+    timeout: 180_000,
+  },
+);
+
+const doNamespaceName = testName("alchemy-wfp-do-list-test-ns");
+
+// A user Worker with a Durable Object reads the account's Durable Object
+// namespaces on every deploy. An account can hold hundreds, so the listing
+// asks for Cloudflare's largest page (1000) rather than its default.
+test.provider(
+  "user worker deploy lists DO namespaces in pages of 1000",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+
+      yield* stack.destroy();
+
+      // Forward every request unchanged and note the DO namespace listings.
+      const fetch = yield* FetchHttpClient.Fetch;
+      const listings: URL[] = [];
+      const forwarding = ((input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.pathname.endsWith("/durable_objects/namespaces")) listings.push(url);
+        return fetch(input, init);
+      }) as typeof globalThis.fetch;
+
+      yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            const namespace = yield* Cloudflare.WorkersForPlatforms.DispatchNamespace("DoListNs", {
+              name: doNamespaceName,
+            });
+            return yield* Cloudflare.Worker("DoUserWorker", {
+              namespace,
+              script: `import { DurableObject } from "cloudflare:workers";
+export class Counter extends DurableObject { ping() { return "pong"; } }
+export default { fetch: () => new Response("ok") };`,
+              env: {
+                COUNTER: Cloudflare.DurableObject("Counter", { className: "Counter" }),
+              },
+            });
+          }),
+        )
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, forwarding));
+
+      expect(listings.length).toBeGreaterThan(0);
+      expect(listings.map((url) => url.searchParams.get("per_page"))).toEqual(
+        listings.map(() => "1000"),
+      );
+
+      yield* stack.destroy();
+      yield* expectNamespaceGone(accountId, doNamespaceName);
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:workersforplatforms", "live"],
+    timeout: 180_000,
+  },
+);
+
+const assetsNamespaceName = testName("alchemy-wfp-assets-test-ns");
 
 // Read-after-create: a just-uploaded script can briefly 404 (or come back
 // with `script: null`) from the out-of-band read — poll (bounded) until the
@@ -262,7 +395,7 @@ test.provider(
 
       const deployed = yield* stack.deploy(
         Cloudflare.WorkersForPlatforms.DispatchNamespace("ListNs", {
-          name: "alchemy-wfp-test-list-ns",
+          name: testName("alchemy-wfp-test-list-ns"),
         }),
       );
 
@@ -281,12 +414,12 @@ test.provider(
 
       const match = all.find((ns) => ns.namespaceId === deployed.namespaceId);
       expect(match).toBeDefined();
-      expect(match?.name).toEqual("alchemy-wfp-test-list-ns");
+      expect(match?.name).toEqual(testName("alchemy-wfp-test-list-ns"));
       expect(match?.accountId).toEqual(accountId);
 
       yield* stack.destroy();
 
-      yield* expectNamespaceGone(accountId, "alchemy-wfp-test-list-ns");
+      yield* expectNamespaceGone(accountId, testName("alchemy-wfp-test-list-ns"));
     }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:workersforplatforms", "live"],

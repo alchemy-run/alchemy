@@ -1,5 +1,5 @@
 import * as cci from "@distilled.cloud/gcp/contactcenterinsights_v1";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -40,7 +41,7 @@ export type DashboardProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * dashboard.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -104,8 +105,30 @@ export type Dashboard = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  DashboardLookup
 >;
+
+/**
+ * Props for {@link Dashboard.lookup}: find a dashboard this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface DashboardLookup {
+  /**
+   * Dashboard id (the `{dashboard}` segment).
+   */
+  dashboardId: string;
+  /**
+   * Region (`us-central1`, …).
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Contact Center Insights dashboard of conversation charts.
@@ -128,6 +151,18 @@ export type Dashboard = Resource<
  * const dashboard = yield* GCP.ContactCenterInsights.Dashboard("Overview", {
  *   dashboardId: "quality-overview",
  *   displayName: "quality",
+ * });
+ * ```
+ *
+ * ### Looking up an existing dashboard
+ * `Dashboard.lookup` references a dashboard Alchemy doesn't manage (created
+ * in the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared dashboard.
+ *
+ * **Example:** Reference an existing dashboard
+ * ```typescript
+ * const dashboard = GCP.ContactCenterInsights.Dashboard.lookup({
+ *   dashboardId: "my-dashboard",
  * });
  * ```
  *
@@ -228,7 +263,16 @@ export const DashboardProvider = () =>
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ id, olds, output }) {
+    lookup: Effect.fn(function* ({ dashboardId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = lookupLocation ?? env.region;
+      const name = resourceName(locationParent(env.project, location), dashboardId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
+    read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const dashboardId = yield* toResourceId(id, olds?.dashboardId, output?.dashboardId);
       const location = olds?.location ?? output?.location ?? env.region;
@@ -236,7 +280,9 @@ export const DashboardProvider = () =>
       const existing = yield* getByName(name);
       if (existing === undefined) return undefined;
       const attrs = toAttrs(existing, env.project);
-      return (yield* ownedByAlchemy(id, existing.description)) ? attrs : Unowned(attrs);
+      return (yield* ownedByAlchemy(id, existing.description))
+        ? attrs
+        : unownedUnlessPrevious(attrs, previous, "name");
     }),
 
     list: () =>
@@ -260,15 +306,13 @@ export const DashboardProvider = () =>
       if (current === undefined) {
         const created = yield* cci
           .createProjectsLocationsDashboards({
+            displayName,
+            description,
+            filter: news.filter,
+            dateRangeConfig: news.dateRangeConfig,
+            rootContainer: news.rootContainer,
             parent,
             dashboardId,
-            body: {
-              displayName,
-              description,
-              filter: news.filter,
-              dateRangeConfig: news.dateRangeConfig,
-              rootContainer: news.rootContainer,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -292,6 +336,11 @@ export const DashboardProvider = () =>
         rootChanged
       ) {
         current = yield* cci.patchProjectsLocationsDashboards({
+          displayName,
+          description,
+          filter: news.filter,
+          dateRangeConfig: news.dateRangeConfig,
+          rootContainer: news.rootContainer,
           name: current.name ?? name,
           updateMask: [
             displayChanged ? "display_name" : undefined,
@@ -302,14 +351,6 @@ export const DashboardProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: {
-            name: current.name ?? name,
-            displayName,
-            description,
-            filter: news.filter,
-            dateRangeConfig: news.dateRangeConfig,
-            rootContainer: news.rootContainer,
-          },
         });
       }
 

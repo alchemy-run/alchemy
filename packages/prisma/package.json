@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/prisma",
-  "version": "2.0.0-beta.84",
+  "version": "2.0.0-beta.88",
   "description": "Prisma Postgres, Compute and ORM for Alchemy.",
   "keywords": [
     "alchemy",
@@ -77,9 +77,9 @@
     "build:package": "node scripts/build.ts"
   },
   "dependencies": {
-    "@distilled.cloud/aws": "workspace:*",
     "@distilled.cloud/core": "workspace:*",
     "@distilled.cloud/prisma": "workspace:*",
+    "@distilled.cloud/s3": "workspace:*",
     "@prisma/dev": "catalog:",
     "rolldown": "catalog:"
   },

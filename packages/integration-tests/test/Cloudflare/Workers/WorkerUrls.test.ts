@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { stageSuffix } from "../../names.ts";
 import { expectUrlContains, waitForDns } from "../Utils/Http.ts";
 import { waitForWorkerToBeDeleted } from "../Utils/Worker.ts";
 
@@ -63,7 +64,7 @@ const expectRedirect = Effect.fn(function* (from: string, expectedLocation: stri
 /** Our redirect rules in the zone's dynamic-redirect phase entrypoint. */
 const listWorkerRedirectRules = Effect.fn(function* (zoneId: string, scriptName: string) {
   const entrypoint = yield* rulesets
-    .getPhasForZone({ zoneId, rulesetPhase: "http_request_dynamic_redirect" })
+    .getEntrypointForZone({ zoneId, rulesetPhase: "http_request_dynamic_redirect" })
     .pipe(Effect.catchTag("RulesetNotFound", () => Effect.succeed(undefined)));
   return (entrypoint?.rules ?? []).flatMap((rule) =>
     (rule.description ?? "").startsWith(`alchemy:worker:${scriptName}:redirect:`)
@@ -108,7 +109,7 @@ describe.concurrent(
       (stack) =>
         Effect.gen(function* () {
           const { accountId } = yield* yield* CloudflareEnvironment;
-          const suffix = process.env.PULL_REQUEST ?? process.env.USER ?? "local";
+          const suffix = stageSuffix();
           const mainHost = `alchemy-rdr-a-${suffix}.${customDomainZone}`;
           const oldHost = `alchemy-rdr-b-${suffix}.${customDomainZone}`;
           const aliasHost = `alchemy-rdr-c-${suffix}.${customDomainZone}`;
@@ -188,7 +189,7 @@ describe.concurrent(
       "domain string shorthand resolves to { name }",
       (stack) =>
         Effect.gen(function* () {
-          const suffix = process.env.PULL_REQUEST ?? process.env.USER ?? "local";
+          const suffix = stageSuffix();
           const host = `alchemy-shorthand-${suffix}.${customDomainZone}`;
 
           yield* stack.destroy();

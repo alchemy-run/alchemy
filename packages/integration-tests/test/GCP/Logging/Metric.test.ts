@@ -5,6 +5,7 @@ import * as logging from "@distilled.cloud/gcp/logging_v2";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -35,6 +36,7 @@ test.provider(
           });
         }),
       );
+      yield* expectFound(GCP.Logging.Metric.lookup({ metricId: created.metricId }), created);
 
       expect(created.metricId).toEqual(expect.any(String));
       expect(created.name).toContain("/metrics/");
@@ -108,6 +110,52 @@ test.provider(
       yield* stack.destroy();
 
       const gone = yield* waitUntilGone(replaced.name);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:logging", "live"], timeout: 90_000 },
+);
+
+test.provider(
+  "manage a metric whose id holds a slash",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // Cloud Logging treats `/` in a metric id as a hierarchy separator.
+      const metricId = `${stack.stage}/server-errors`;
+
+      const created = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.Logging.Metric("Nested", {
+            metricId,
+            filter: "severity>=ERROR",
+          });
+        }),
+      );
+      const metricName = `projects/${created.project}/metrics/${encodeURIComponent(metricId)}`;
+
+      expect(created.metricId).toEqual(metricId);
+      expect(created.name).toEqual(metricName);
+      yield* expectFound(GCP.Logging.Metric.lookup({ metricId }), created);
+
+      const updated = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.Logging.Metric("Nested", {
+            metricId,
+            filter: "severity>=WARNING",
+          });
+        }),
+      );
+      expect(updated.name).toEqual(metricName);
+      expect(updated.filter).toEqual("severity>=WARNING");
+
+      const fetched = yield* logging.getProjectsMetrics({ metricName });
+      expect(fetched.name).toEqual(metricId);
+      expect(fetched.filter).toEqual("severity>=WARNING");
+
+      yield* stack.destroy();
+
+      const gone = yield* waitUntilGone(metricName);
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:logging", "live"], timeout: 90_000 },

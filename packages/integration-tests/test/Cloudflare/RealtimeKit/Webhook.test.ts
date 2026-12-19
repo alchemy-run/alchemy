@@ -2,12 +2,13 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as realtimeKit from "@distilled.cloud/cloudflare/realtime-kit";
+import * as realtime from "@distilled.cloud/cloudflare/unstable/realtime";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -18,14 +19,14 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // the App suite pins the typed tag.
 const probeEntitlement = Effect.gen(function* () {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  return yield* realtimeKit.getApp({ accountId }).pipe(
+  return yield* realtime.listKitApps({ accountId }).pipe(
     Effect.as(true),
     Effect.catchTag("Forbidden", () => Effect.succeed(false)),
   );
 });
 
 const getWebhook = (accountId: string, appId: string, webhookId: string) =>
-  realtimeKit.getWebhookByIdWebhook({ accountId, appId, webhookId }).pipe(
+  realtime.getKitWebhook({ accountId, appId, webhookId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -55,8 +56,8 @@ const expectGone = (accountId: string, appId: string, webhookId: string) =>
 // same app. RealtimeKit enforces a unique webhook url per app, so two suites
 // sharing a url race to a 409 (a shared name alone is not enough to collide).
 const APP_NAME = "alchemy-rtk-test-app";
-const LIFECYCLE_WEBHOOK_NAME = "alchemy-rtk-test-webhook-lifecycle";
-const LIST_WEBHOOK_NAME = "alchemy-rtk-test-webhook-list";
+const LIFECYCLE_WEBHOOK_NAME = testName("alchemy-rtk-test-webhook-lifecycle");
+const LIST_WEBHOOK_NAME = testName("alchemy-rtk-test-webhook-list");
 const LIFECYCLE_WEBHOOK_URL = "https://example.com/alchemy-rtk-webhook-lifecycle";
 const LIST_WEBHOOK_URL = "https://example.com/alchemy-rtk-webhook-list";
 

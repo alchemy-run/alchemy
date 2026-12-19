@@ -64,7 +64,7 @@ export type RepositoriesWorkflowConfigProps = {
   repository: string;
   /**
    * Region used when `repository` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -297,15 +297,13 @@ export const RepositoriesWorkflowConfigProvider = () =>
       if (current === undefined) {
         const created = yield* retryTransient(
           dataform.createProjectsLocationsRepositoriesWorkflowConfigs({
+            releaseConfig: resolvedRelease,
+            cronSchedule: news.cronSchedule,
+            timeZone: news.timeZone,
+            disabled,
+            invocationConfig,
             parent: repository,
             workflowConfigId,
-            body: {
-              releaseConfig: resolvedRelease,
-              cronSchedule: news.cronSchedule,
-              timeZone: news.timeZone,
-              disabled,
-              invocationConfig,
-            },
           }),
         ).pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -327,6 +325,10 @@ export const RepositoriesWorkflowConfigProvider = () =>
       if (releaseChanged || cronChanged || zoneChanged || disabledChanged) {
         current = yield* retryTransient(
           dataform.patchProjectsLocationsRepositoriesWorkflowConfigs({
+            releaseConfig: resolvedRelease,
+            cronSchedule: news.cronSchedule,
+            timeZone: news.timeZone,
+            disabled,
             name: currentName,
             updateMask: updateMaskOf(
               releaseChanged ? "releaseConfig" : undefined,
@@ -334,12 +336,6 @@ export const RepositoriesWorkflowConfigProvider = () =>
               zoneChanged ? "timeZone" : undefined,
               disabledChanged ? "disabled" : undefined,
             ),
-            body: {
-              releaseConfig: resolvedRelease,
-              cronSchedule: news.cronSchedule,
-              timeZone: news.timeZone,
-              disabled,
-            },
           }),
         );
       }

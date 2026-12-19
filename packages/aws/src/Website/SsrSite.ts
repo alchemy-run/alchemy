@@ -339,7 +339,7 @@ export const SsrSite = (id: string, props: SsrSiteProps) =>
     const viewerCertificateArn = managed?.certificateArn ?? domain?.cert;
 
     const distribution = yield* Distribution("Distribution", {
-      aliases: domain ? [domain.name, ...(domain.aliases ?? [])] : undefined,
+      aliases: domain ? [domain.name, ...(domain.aliases ?? [])] : [],
       origins: [
         {
           id: "server",
@@ -426,6 +426,7 @@ export const SsrSite = (id: string, props: SsrSiteProps) =>
               // is pinned.
               dns.alias(`AliasRecord${index + 1}`, {
                 name,
+                ipv6: true,
                 target: {
                   hostname: distribution.domainName,
                   route53Alias: { hostedZoneId: distribution.hostedZoneId },

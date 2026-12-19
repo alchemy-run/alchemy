@@ -2,11 +2,12 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as aisearch from "@distilled.cloud/cloudflare/aisearch";
+import * as aiSearch from "@distilled.cloud/cloudflare/unstable/ai_search";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { stageSuffix } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -17,7 +18,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // (`Forbidden`, declared in the distilled error union) on the test's
 // own out-of-band verification calls.
 const getNamespace = (accountId: string, name: string) =>
-  aisearch.readNamespace({ accountId, name }).pipe(
+  aiSearch.getNamespace({ accountId, name }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),
@@ -131,7 +132,7 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const user = (process.env.USER ?? "test").toLowerCase();
+      const user = stageSuffix();
       const nameA = `${user}-alch-ais-ns-a`;
       const nameB = `${user}-alch-ais-ns-b`;
 
@@ -228,7 +229,7 @@ test.provider(
       // is a planner no-op, so change a mutable prop to force reconcile —
       // it must observe the namespace as missing and recreate it instead
       // of failing on a 404.
-      yield* aisearch.deleteNamespace({ accountId, name: initial.namespace.name }).pipe(
+      yield* aiSearch.deleteNamespace({ accountId, name: initial.namespace.name }).pipe(
         Effect.retry({
           while: (e) => e._tag === "Forbidden",
           schedule: Schedule.exponential("500 millis"),

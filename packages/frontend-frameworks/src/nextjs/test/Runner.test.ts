@@ -1,3 +1,6 @@
+import { createRequire } from "node:module";
+import * as NodePath from "node:path";
+import { pathToFileURL } from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -5,7 +8,7 @@ import * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
 import { describe, expect, it } from "vitest";
-import { resolveConfigPath, runOpenNextBuild } from "../Runner.ts";
+import { makeWranglerConfig, resolveConfigPath, runOpenNextBuild } from "../Runner.ts";
 import source from "../source.ts";
 
 const run = <A, E>(
@@ -71,10 +74,7 @@ describe("optional OpenNext configuration", () => {
     run(
       Effect.gen(function* () {
         const { fs, path, root } = yield* fixture;
-        const provider = yield* source.make({
-          root,
-          memo: { include: ["app/**"] },
-        });
+        const provider = yield* source.make({ memo: { include: ["app/**"] } }, { rootDir: root });
         const context = {
           id: "Site",
           workerName: "site",
@@ -92,10 +92,10 @@ describe("optional OpenNext configuration", () => {
           relocated.path.join(relocated.root, "open-next.config.ts"),
           "export default { default: {} };\n",
         );
-        const relocatedProvider = yield* source.make({
-          root: relocated.root,
-          memo: { include: ["app/**"] },
-        });
+        const relocatedProvider = yield* source.make(
+          { memo: { include: ["app/**"] } },
+          { rootDir: relocated.root },
+        );
         expect((yield* relocatedProvider.hash(context, undefined)).input).toBe(created.input);
         yield* fs.writeFileString(configPath, "export default { default: { minify: true } };\n");
         expect((yield* hash()).input).not.toBe(created.input);
@@ -142,4 +142,40 @@ describe("optional OpenNext configuration", () => {
         for (const directory of directories) expect(yield* fs.exists(directory)).toBe(false);
       }),
     ));
+});
+
+describe("wrangler config stand-in", () => {
+  const wranglerConfig = makeWranglerConfig({ compatibilityDate: "2026-08-31" });
+
+  it("mirrors the worker alchemy deploys", () => {
+    expect(wranglerConfig).toEqual({
+      compatibility_date: "2026-08-31",
+      assets: { run_worker_first: true, html_handling: "none", not_found_handling: "none" },
+      durable_objects: { bindings: [] },
+      services: [{ binding: "WORKER_SELF_REFERENCE" }],
+    });
+  });
+
+  // @opennextjs/cloudflare >= 1.21 validates the wrangler config in `build()`;
+  // older versions have no validators (and ignore the extra fields).
+  const cfRoot = NodePath.resolve(
+    NodePath.dirname(createRequire(import.meta.url).resolve("@opennextjs/cloudflare")),
+    "..",
+    "..",
+  );
+  const validator = (name: string) =>
+    import(pathToFileURL(NodePath.join(cfRoot, `dist/cli/build/utils/${name}.js`)).href).catch(
+      () => undefined,
+    );
+
+  it("passes the installed OpenNext's assets and queue validation", async () => {
+    const assets = await validator("ensure-assets-config");
+    const queue = await validator("ensure-queue-config");
+    if (assets !== undefined) {
+      expect(() => assets.ensureAssetsConfig(wranglerConfig.assets)).not.toThrow();
+    }
+    if (queue !== undefined) {
+      expect(() => queue.ensureQueueConfig(wranglerConfig)).not.toThrow();
+    }
+  });
 });

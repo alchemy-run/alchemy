@@ -36,6 +36,16 @@ export const DATE_MARKER = "__date__";
  */
 export const BYTES_MARKER = "__bytes__";
 
+/**
+ * JSON marker used to tag a `bigint` (and so an `effect/ByteSize`) when
+ * writing state. JSON has no bigint, so the value is persisted as its
+ * decimal string and the reviver rebuilds the `bigint`.
+ */
+export const BIGINT_MARKER = "__bigint__";
+
+const decodeBigInt = (encoded: unknown): bigint | undefined =>
+  typeof encoded === "string" && /^-?\d+$/.test(encoded) ? BigInt(encoded) : undefined;
+
 const decodeDate = (encoded: unknown): Date | undefined => {
   if (typeof encoded !== "string") return undefined;
   const date = new Date(encoded);
@@ -87,6 +97,7 @@ export const encodeState = (value: unknown): unknown => {
     typeof value === "boolean"
   )
     return value;
+  if (typeof value === "bigint") return { [BIGINT_MARKER]: value.toString() };
   if (Redacted.isRedacted(value)) {
     return {
       [REDACTED_MARKER]: value.pipe(Redacted.value, encodeState),
@@ -163,6 +174,10 @@ export const reviveState = (_key: string, value: unknown): unknown => {
     ) {
       return base64ToBytes(obj[BYTES_MARKER]);
     }
+    if (BIGINT_MARKER in obj && Object.keys(obj).length === 1) {
+      const decoded = decodeBigInt(obj[BIGINT_MARKER]);
+      if (decoded !== undefined) return decoded;
+    }
   }
   return value;
 };
@@ -192,6 +207,10 @@ export const reviveStateRecursive = (value: unknown): unknown => {
   }
   if (keys.length === 1 && keys[0] === BYTES_MARKER && typeof obj[BYTES_MARKER] === "string") {
     return base64ToBytes(obj[BYTES_MARKER]);
+  }
+  if (keys.length === 1 && keys[0] === BIGINT_MARKER) {
+    const decoded = decodeBigInt(obj[BIGINT_MARKER]);
+    if (decoded !== undefined) return decoded;
   }
   const result: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obj)) {

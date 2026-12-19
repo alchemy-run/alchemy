@@ -33,8 +33,8 @@ export default IdentityCenterBindingsFunction.make(
     });
     const group = yield* IdentityCenter.Group("IdcBindingsGroup", {
       identityStoreId: instance.identityStoreId,
-      displayName: "alchemy-idc-bindings-group",
-      description: "Group used by the IdentityCenter Bindings E2E fixture",
+      displayName: Redacted.make("alchemy-idc-bindings-group"),
+      description: Redacted.make("Group used by the IdentityCenter Bindings E2E fixture"),
     });
     const permissionSet = yield* IdentityCenter.PermissionSet("IdcBindingsPermissionSet", {
       instanceArn: instance.instanceArn,
@@ -99,24 +99,16 @@ export default IdentityCenterBindingsFunction.make(
     const TEST_USER_NAME = "alchemy-idc-bindings-user";
 
     /**
-     * distilled types Identity Store PII (user names, display names) as
-     * sensitive (`string | Redacted<string>`); unwrap before JSON-encoding
-     * so the E2E assertions see the plain value.
-     */
-    const unwrap = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-      Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
-    /**
      * Create the deterministic test user, tolerating a leftover from a
      * previously crashed run by resolving the existing user's id instead.
      */
     const ensureTestUser = Effect.gen(function* () {
       const created = yield* Effect.result(
         createUser({
-          UserName: TEST_USER_NAME,
-          DisplayName: "Alchemy Bindings Test User",
-          Name: { GivenName: "Alchemy", FamilyName: "Test" },
-          Emails: [{ Value: "alchemy-idc-test@example.com", Primary: true }],
+          UserName: Redacted.make(TEST_USER_NAME),
+          DisplayName: Redacted.make("Alchemy Bindings Test User"),
+          Name: { GivenName: Redacted.make("Alchemy"), FamilyName: Redacted.make("Test") },
+          Emails: [{ Value: Redacted.make("alchemy-idc-test@example.com"), Primary: true }],
         }),
       );
       if (Result.isSuccess(created) && created.success.UserId) {
@@ -148,14 +140,14 @@ export default IdentityCenterBindingsFunction.make(
         if (request.method === "GET" && pathname === "/groups") {
           const { Groups } = yield* listGroups({ MaxResults: 50 });
           return yield* HttpServerResponse.json({
-            displayNames: (Groups ?? []).map((g) => unwrap(g.DisplayName)),
+            displayNames: (Groups ?? []).map((g) => g.DisplayName?.pipe(Redacted.value)),
           });
         }
 
         if (request.method === "GET" && pathname === "/users") {
           const { Users } = yield* listUsers({ MaxResults: 50 });
           return yield* HttpServerResponse.json({
-            userNames: (Users ?? []).map((u) => unwrap(u.UserName)),
+            userNames: (Users ?? []).map((u) => u.UserName?.pipe(Redacted.value)),
           });
         }
 
@@ -202,9 +194,9 @@ export default IdentityCenterBindingsFunction.make(
           return yield* HttpServerResponse.json({
             userId,
             resolvedMatches: resolvedId === userId,
-            userName: unwrap(before.UserName),
-            displayNameBefore: unwrap(before.DisplayName),
-            displayNameAfter: unwrap(after.DisplayName),
+            userName: before.UserName?.pipe(Redacted.value),
+            displayNameBefore: before.DisplayName?.pipe(Redacted.value),
+            displayNameAfter: after.DisplayName?.pipe(Redacted.value),
           });
         }
 

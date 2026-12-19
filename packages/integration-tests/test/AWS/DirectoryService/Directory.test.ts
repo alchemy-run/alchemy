@@ -133,7 +133,7 @@ test.provider(
       const error = yield* Effect.flip(
         ds.createDirectory({
           Name: "closed-probe.alchemy-test.internal",
-          Password: "AlchemyTest123!",
+          Password: Redacted.make("AlchemyTest123!"),
           Size: "Small",
           VpcSettings: {
             VpcId: "vpc-00000000000000000",

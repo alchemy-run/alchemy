@@ -2,6 +2,9 @@ import * as AWS from "@alchemy.run/aws";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as cloudfront from "@distilled.cloud/aws/cloudfront";
+import * as lambda from "@distilled.cloud/aws/lambda";
+import * as lambdacore from "@distilled.cloud/aws/lambda-core";
+import * as LambdaWeb from "@distilled.cloud/aws/lambda-web";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -229,6 +232,86 @@ describe.skipIf(!runLive)(
       { timeout: 2_400_000 },
     );
 
+    test.provider.skipIf(runEmulated)(
+      "vpc attaches either server to the VPC",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
+          const rootDir = yield* cloneFixture(fixtureDir, {
+            prefix: "alchemy-nuxt-aws-vpc-",
+            tempRoot,
+            entries: fixtureEntries,
+          });
+          const deploy = (server: "function" | undefined) =>
+            stack.deploy(
+              Effect.gen(function* () {
+                const network = yield* AWS.EC2.Network("SiteVpc", {
+                  cidrBlock: "10.62.0.0/16",
+                  availabilityZones: 2,
+                });
+                const sg = yield* AWS.EC2.SecurityGroup("SiteVpcSg", { vpcId: network.vpcId });
+                const site = yield* AWS.Website.Nuxt("NuxtVpcSite", {
+                  rootDir,
+                  ...(server === "function" ? { server: "function" as const } : {}),
+                  vpc: { subnetIds: network.privateSubnetIds, securityGroupIds: [sg.groupId] },
+                  forceDestroy: true,
+                  invalidation: { paths: "all", wait: true },
+                });
+                return {
+                  site,
+                  subnetIds: network.privateSubnetIds,
+                  securityGroupId: sg.groupId,
+                };
+              }),
+            );
+
+          // server: "function" — the Lambda Function runs in the VPC.
+          const onFunction = yield* deploy("function");
+          expect(onFunction.site.serverUrl).toContain(".lambda-url.");
+          const configuration = yield* lambda.getFunctionConfiguration({
+            FunctionName: onFunction.site.server!.functionName,
+          });
+          expect([...(configuration.VpcConfig?.SubnetIds ?? [])].sort()).toEqual(
+            [...onFunction.subnetIds].sort(),
+          );
+          expect(configuration.VpcConfig?.SecurityGroupIds).toEqual([onFunction.securityGroupId]);
+          const url = `${onFunction.site.url!}/`;
+          yield* expectUrlContains(url, "NUXT_AWS_PAGE_MARKER", {
+            timeout: "180 seconds",
+            label: "SSR from the Lambda Function in the VPC",
+          });
+
+          // The Web Function (default) — its revision egresses through a
+          // network connector in the VPC.
+          const onWebFunction = yield* deploy(undefined);
+          expect(onWebFunction.site.serverUrl).toContain(".lambda-web.");
+          const webServer = onWebFunction.site.server as unknown as {
+            functionName: string;
+            revisionId: string;
+          };
+          const revision = yield* LambdaWeb.getWebFunctionRevision({
+            functionName: webServer.functionName,
+            revisionId: webServer.revisionId,
+          });
+          const connectorArn = revision.serviceConfig.egressNetworkConnectorArn!;
+          expect(connectorArn).toMatch(/:network-connector:.+:\d+$/);
+          const connector = yield* lambdacore.getNetworkConnector({
+            Identifier: connectorArn.split(":").at(-2)!,
+          });
+          expect(connector.State).toBe("ACTIVE");
+          yield* expectUrlContains(url, "NUXT_AWS_PAGE_MARKER", {
+            timeout: "180 seconds",
+            label: "SSR from the Web Function in the VPC",
+          });
+
+          const distributionId = onWebFunction.site.distribution!.distributionId;
+          yield* stack.destroy();
+          yield* assertDistributionDeleted(distributionId);
+        }),
+      { timeout: 2_400_000, tags: ["provider:aws:ec2"] },
+    );
+
     test.provider(
       "serves SSR through a shared Router distribution with Lambda env applied",
       (stack) =>
@@ -381,7 +464,27 @@ test.provider(
         "regions needs the Web Function server",
       );
     }),
-  { tags: ["provider:aws", "provider:aws:website"] },
+  { tags: ["provider:aws", "provider:aws:website", "live"] },
+);
+
+test.provider(
+  "vpc with regions fails at plan",
+  (stack) =>
+    Effect.gen(function* () {
+      const exit = yield* stack
+        .plan(
+          AWS.Website.Nuxt("VpcWithRegions", {
+            vpc: { subnetIds: ["subnet-0"], securityGroupIds: ["sg-0"] },
+            regions: ["us-east-1"],
+          }),
+        )
+        .pipe(Effect.exit);
+      expect(exit._tag).toBe("Failure");
+      expect(exit._tag === "Failure" ? String(Cause.squash(exit.cause)) : "").toContain(
+        "vpc works only in the home Region",
+      );
+    }),
+  { tags: ["provider:aws", "provider:aws:website", "live"] },
 );
 
 // Type-level: each server form only accepts its own props.

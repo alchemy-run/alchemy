@@ -3,7 +3,8 @@ import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { defaultProviderMode } from "alchemy/ProviderMode";
 import type { ResourceBinding } from "alchemy/Resource";
-import { isYieldableEffectLike } from "alchemy/Util/effect";
+import { isYieldableEffectLike, yieldDeclared } from "alchemy/Util/effect";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type { Json } from "effect/Schema";
@@ -44,22 +45,34 @@ import { maybeQueueShim } from "../Queues/QueueShim.ts";
 import { isBucket } from "../R2/Bucket.ts";
 import { bindS3Credentials, isS3Credentials, resolveBucket } from "../R2/S3CredentialsBinding.ts";
 import { isSecret } from "../SecretsStore/Secret.ts";
+import { isMedia } from "../Stream/Media.ts";
 import { isStream } from "../Stream/Stream.ts";
 import { isIndex } from "../Vectorize/VectorizeIndex.ts";
 import { isVpcService } from "../VpcService/VpcService.ts";
-import type { VpcServiceLookup } from "../VpcService/VpcServiceLookup.ts";
 import { isDispatchNamespace } from "../WorkersForPlatforms/DispatchNamespace.ts";
-import { isWorkflowLike, WorkflowResource, type WorkflowBinding } from "../Workflows/Workflow.ts";
-import { asScriptNameOutput, makeWorkflowName } from "../Workflows/WorkflowName.ts";
+import { isDispatchBinding } from "../WorkersForPlatforms/Get.ts";
+import {
+  dispatchNamespaceBinding,
+  resolveOutboundWorker,
+} from "../WorkersForPlatforms/internal/outbound.ts";
+import {
+  isWorkflowLike,
+  isWorkflowResource,
+  WorkflowResource,
+  type WorkflowBinding,
+} from "../Workflows/Workflow.ts";
+import { asNameOutput } from "../Workflows/WorkflowName.ts";
 import { isAI } from "./AI.ts";
 import { isAssets } from "./Assets.ts";
 import { isBinding as isWorkerOnlyBinding } from "./Binding.ts";
 import { isBrowser } from "./Browser.ts";
 import {
   type DurableObjectLike,
+  hostNamespaceOf,
   isDurableObjectLike,
   normalizeTransferredFrom,
 } from "./DurableObject.ts";
+import { isFederatedCredential } from "./FederatedCredential.ts";
 import { isRateLimit } from "./RateLimit.ts";
 import { isSecretKey } from "./SecretKey.ts";
 import { isVersionMetadata } from "./VersionMetadata.ts";
@@ -103,7 +116,7 @@ export const bindWorkerAsyncBindings = Effect.fn(function* (
     // then discriminate.
     const access = (
       isYieldableEffectLike(accessInput) && !Output.isOutput(accessInput)
-        ? yield* accessInput as Effect.Effect<unknown>
+        ? yield* yieldDeclared<unknown>(accessInput)
         : accessInput
     ) as AccessApplication | InputProps<WorkerAccessApplication>;
     const application = isApplication(access)
@@ -145,6 +158,8 @@ export const bindWorkerAsyncBindings = Effect.fn(function* (
       const bindingEff = props.env?.[bindingName] as
         | WorkerBindingResource
         | Effect.Effect<WorkerBindingResource>;
+      // An `undefined` entry is no binding.
+      if (bindingEff === undefined) continue;
       // A Container bound directly in `env` declares a container-backed
       // Durable Object class: the Container IS the DO namespace binding plus
       // its ContainerApplication. Handled before the generic Effect
@@ -166,6 +181,23 @@ export const bindWorkerAsyncBindings = Effect.fn(function* (
           yield* resolveBucket(bindingEff.bucket),
           bindingEff.access,
         );
+        continue;
+      }
+      // `Cloudflare.WorkersForPlatforms.Get(namespace, …)` is also an Effect
+      // (its Effect-native form yields the dispatch client): bind it under
+      // the env key instead of yielding it.
+      if (isDispatchBinding(bindingEff)) {
+        env[bindingName] = bindingEff;
+        yield* resource.bind`${bindingName}`({
+          bindings: [
+            dispatchNamespaceBinding(
+              bindingName,
+              yield* yieldDeclared(bindingEff.namespace),
+              yield* resolveOutboundWorker(bindingEff.options),
+              bindingEff.options,
+            ),
+          ],
+        });
         continue;
       }
       // Bindings can be passed as a plain resource value, an Effect that
@@ -232,47 +264,42 @@ export const bindWorkerAsyncBindings = Effect.fn(function* (
         if (isWorkflowLike(binding)) {
           const className = binding.className ?? binding.name;
           const scriptName = binding.scriptName ?? resource.workerName;
-          const workflowName = binding.workflowName ?? makeWorkflowName(scriptName, className);
-          resolvedBindingMeta = {
-            ...resolvedBindingMeta,
-            workflowName,
-          };
 
           // A locally-hosted Workflow (no `scriptName`) must be registered
           // with Cloudflare via `putWorkflow` once the host Worker exists.
-          // Cross-script references are binding-only; both sides use the
-          // explicit physical name when supplied, or derive the same default
-          // from the host script and class.
+          // Cross-script references are binding-only, by the name the host gave.
           const workflow = binding.scriptName
             ? undefined
             : yield* WorkflowResource(binding.name, {
-                workflowName: binding.workflowName,
+                workflowName: binding.workflowName as string | undefined,
                 className,
                 scriptName: binding.workflowName === undefined ? resource.workerName : undefined,
                 limits: binding.limits,
                 schedules: binding.schedules,
                 jurisdiction: binding.jurisdiction,
               });
-          if (workflow) {
-            // Host linkage must not block the named identity's adoption probe.
-            if (binding.workflowName !== undefined) {
-              yield* workflow.bind`${resource}`({
-                scriptName: resource.workerName,
-              });
-            }
-            resolvedBindingMeta = {
-              ...resolvedBindingMeta,
-              workflowName: binding.workflowName ?? workflow.workflowName,
-            };
+          // Host linkage must not block the named identity's adoption probe.
+          if (workflow && binding.workflowName !== undefined) {
+            yield* workflow.bind`${resource}`({
+              scriptName: resource.workerName,
+            });
           }
+          // Another script's Workflow has a generated name only its host knows.
+          const workflowName = binding.workflowName ?? workflow?.workflowName;
+          if (workflowName === undefined) {
+            return yield* Effect.die(
+              `Workflow "${binding.name}" is hosted by another script: pass its workflowName (the host's env.<NAME>.workflowName)`,
+            );
+          }
+          resolvedBindingMeta = { ...resolvedBindingMeta, workflowName };
 
           // Local outputs depend on registration and preserve deployed identity.
           env[bindingName] = {
             kind: binding.kind,
             name: binding.name,
             className,
-            workflowName: workflow ? workflow.workflowName : Output.asOutput(workflowName),
-            scriptName: workflow ? workflow.scriptName : asScriptNameOutput(scriptName),
+            workflowName: workflow ? workflow.workflowName : asNameOutput(workflowName),
+            scriptName: workflow ? workflow.scriptName : asNameOutput(scriptName),
           } satisfies WorkflowBinding;
         }
 
@@ -295,7 +322,8 @@ export const bindWorkerAsyncBindings = Effect.fn(function* (
           // binding value; contribute it as binding data so the wire binding
           // stays pure.
           devRemote:
-            (isWorkerOnlyBinding(binding) || isSendEmail(binding)) && binding.devRemote
+            ((isWorkerOnlyBinding(binding) || isSendEmail(binding)) && binding.devRemote) ||
+            isLookedUpWorker(binding)
               ? { [bindingName]: true }
               : undefined,
         });
@@ -310,7 +338,51 @@ export const bindWorkerAsyncBindings = Effect.fn(function* (
   if (resource.Props?.isExternal === true) {
     Object.assign(resource, { env });
   }
+  // A `Worker.ref` in `env` is a service binding, which records the
+  // target's `workerName`. Left in props as well, the ref is a prop
+  // dependency on the target's whole output, whose `versionId` changes on
+  // every upload. A ref is the only way a Worker's props can reach a Worker
+  // that depends back on it (a direct reference needs the declaration
+  // first), so two Workers that bind each other this way form a cycle through
+  // props instead of bindings: plans deadlock and the first deploy re-uploads
+  // both until it gives up (#3112). Drop the ref from props, so the cycle
+  // runs through bindings. The upload and `alchemy dev` both skip `env` keys
+  // a binding covers. A direct reference stays: its prop dependency is what
+  // orders a deploy after the Worker it binds.
+  const refKeys = Object.keys(env).filter((key) => {
+    const value = env[key];
+    const target = isWorkerEntrypoint(value) ? value.worker : value;
+    return (
+      (isWorker(target) && Output.isRefExpr(target)) ||
+      // A federated credential names a role whose trust names this Worker's
+      // id. The binding carries the role, so the cycle runs through bindings
+      // too: the Worker is pre-created, the role trusts its id, and the
+      // upload then names the role.
+      isFederatedCredential(value)
+    );
+  });
+  if (refKeys.length > 0 && resource.Props?.env) {
+    const kept = Object.fromEntries(
+      Object.entries(resource.Props.env as Record<string, unknown>).filter(
+        ([key]) => !refKeys.includes(key),
+      ),
+    );
+    resource.Props = { ...resource.Props, env: kept } as typeof resource.Props;
+  }
 });
+
+/**
+ * A service binding to a `Worker.lookup(...)`: the target is deployed, never
+ * run by `alchemy dev`, so the dev worker reaches it remotely.
+ */
+const isLookedUpWorker = (binding: unknown): boolean =>
+  // A looked-up Workflow binds like the `scriptName` form, which carries no
+  // flag; the dev runtime ignores it on `workflow` bindings, and adding it
+  // would make switching between the two forms plan an update.
+  (Output.isLookupExpr(binding) && !isWorkflowResource(binding)) ||
+  (isWorkerEntrypoint(binding) &&
+    binding.worker !== undefined &&
+    Output.isLookupExpr(binding.worker));
 
 /**
  * Structural check for a `Cloudflare.Container` class declaration. Keyed on
@@ -457,7 +529,7 @@ const bindDurableObjectContainers = Effect.fn(function* (
       return yield* Effect.die(
         new DurableObjectContainerBindingError({
           bindingName,
-          message: `Cloudflare.DurableObject("${className}", { containers }) lists a Container that is not Durable Object-managed. Declare it with schedulingPolicy: "durable_object" and an image source (image, or context/dockerfile).`,
+          message: `Cloudflare.DurableObject("${className}", { containers }) lists a Container that is not Durable Object-managed. Declare it with schedulingPolicy: "durable_object" and an image source (main, image, or context/dockerfile).`,
         }),
       );
     }
@@ -495,11 +567,13 @@ const toValueBinding = (
     };
   }
   if (Redacted.isRedacted(value)) {
+    // Keep the secret `Redacted`: the binding data is persisted in state,
+    // and a `StateEncryption` seals only `Redacted` values.
     const val = Redacted.value(value);
     return {
       type: "secret_text",
       name: bindingName,
-      text: typeof val === "string" ? val : JSON.stringify(val),
+      text: Redacted.make(typeof val === "string" ? val : JSON.stringify(val)),
     };
   }
   return {
@@ -555,6 +629,11 @@ const toBinding = (
       type: "stream",
       name: bindingName,
     };
+  } else if (isMedia(binding)) {
+    return {
+      type: "media",
+      name: bindingName,
+    };
   } else if (isApp(binding)) {
     return {
       type: "flagship",
@@ -567,6 +646,8 @@ const toBinding = (
       name: bindingName,
       dataset: binding.dataset,
     };
+  } else if (isFederatedCredential(binding)) {
+    return { ...binding.toWorkerBinding(), name: bindingName };
   } else if (isRateLimit(binding)) {
     return {
       type: "ratelimit",
@@ -598,8 +679,21 @@ const toBinding = (
       name: bindingName,
       className: binding.className ?? binding.name,
       scriptName: binding.scriptName,
+      hostNamespace: hostNamespaceOf(binding.scriptName, binding.className ?? binding.name),
       transferredFrom: normalizeTransferredFrom(binding.transferredFrom),
+      ...(binding.renamedFrom !== undefined &&
+        binding.scriptName === undefined && { renamedFrom: binding.renamedFrom }),
       storage: binding.storage,
+    };
+  } else if (isWorkflowResource(binding)) {
+    // `Workflow.lookup`: a Workflow another script hosts, bound by the class
+    // and script Cloudflare reported for it.
+    return {
+      type: "workflow",
+      name: bindingName,
+      workflowName: binding.workflowName,
+      className: binding.className,
+      scriptName: binding.scriptName,
     };
   } else if (isWorkflowLike(binding)) {
     return {
@@ -774,17 +868,8 @@ const toBinding = (
       stream: binding.streamId,
     };
   } else if (Output.isOutput(binding)) {
-    return Output.map(binding, (value: Json | Redacted.Redacted<Json> | VpcServiceLookup) =>
-      // A `VpcService.lookup(...)` data source resolves to the service's
-      // attributes branded with the resource `Type`; classify it like the
-      // managed resource instead of a plain json env value.
-      isVpcService(value)
-        ? {
-            type: "vpc_service" as const,
-            name: bindingName,
-            serviceId: (value as VpcServiceLookup).serviceId,
-          }
-        : toValueBinding(bindingName, value as Json | Redacted.Redacted<Json>),
+    return Output.map(binding, (value: Json | Redacted.Redacted<Json>) =>
+      toValueBinding(bindingName, value),
     );
   } else {
     return {
@@ -823,20 +908,83 @@ const DEFAULT_OBSERVABILITY: WorkerObservability = {
 };
 
 /**
- * Resolve the observability metadata to upload. An explicit
- * `news.observability.traces` wins; otherwise the traces contributed by
- * `Cloudflare.Telemetry()` (a single binding row — rows are collapsed by
- * sid) fill in without clobbering the logs config. A cache-style `??` on
- * the whole object would drop the default `logs.invocationLogs`.
+ * `Cloudflare.Telemetry()` and the Worker's `observability` props both set
+ * the same field to different values. Set it in one place.
  */
-export const resolveObservability = (
+export class ObservabilityConflictError extends Data.TaggedError("ObservabilityConflictError")<{
+  key: "traces" | "logs";
+  field: string;
+  worker: unknown;
+  telemetry: unknown;
+}> {
+  override get message() {
+    return (
+      `observability.${this.key}.${this.field} is ${JSON.stringify(this.worker)} on the Worker ` +
+      `but ${JSON.stringify(this.telemetry)} in Cloudflare.Telemetry(). Set it in one place.`
+    );
+  }
+}
+
+type Traces = NonNullable<WorkerObservability["traces"]>;
+type Logs = NonNullable<WorkerObservability["logs"]>;
+
+const mergeObservability = <T extends Traces | Logs>(
+  key: "traces" | "logs",
+  worker: T | undefined,
+  telemetry: Partial<T>,
+  defaults: T,
+): Effect.Effect<T, ObservabilityConflictError> => {
+  if (worker === undefined) return Effect.succeed({ ...defaults, ...telemetry });
+  for (const [field, value] of Object.entries(telemetry)) {
+    const explicit = (worker as Record<string, unknown>)[field];
+    if (explicit !== undefined && JSON.stringify(explicit) !== JSON.stringify(value)) {
+      return Effect.fail(
+        new ObservabilityConflictError({ key, field, worker: explicit, telemetry: value }),
+      );
+    }
+  }
+  return Effect.succeed({ ...telemetry, ...worker });
+};
+
+/**
+ * Resolve the observability metadata to upload. `Cloudflare.Telemetry()`
+ * binds only the traces/logs fields its caller set. Where the Worker's
+ * props omit `traces` / `logs`, those fill in over the defaults (traces
+ * and logs on); where the props set them, the two merge field by field,
+ * and a field set to different values in both fails the deploy. A
+ * cache-style `??` on the whole object would drop the default
+ * `logs.invocationLogs`.
+ */
+export const resolveObservability = Effect.fn(function* (
   news: Pick<WorkerProps, "observability">,
   bindings: ReadonlyArray<ResourceBinding<Worker["Binding"]>>,
-): WorkerObservability => {
+) {
   const observability = news.observability ?? DEFAULT_OBSERVABILITY;
-  const bound = bindings.find((b) => b.data.observability?.traces != null)?.data.observability
-    ?.traces;
-  return observability.traces != null || bound == null
-    ? observability
-    : { ...observability, traces: bound };
-};
+  const bound = bindings.find((b) => b.data.observability != null)?.data.observability;
+  if (bound === undefined) return observability;
+  const resolved: WorkerObservability = {
+    ...observability,
+    ...(bound.traces !== undefined && {
+      traces: yield* mergeObservability<Traces>(
+        "traces",
+        observability.traces ?? undefined,
+        bound.traces,
+        {
+          enabled: true,
+        },
+      ),
+    }),
+    ...(bound.logs !== undefined && {
+      logs: yield* mergeObservability<Logs>(
+        "logs",
+        news.observability?.logs ?? undefined,
+        bound.logs,
+        {
+          enabled: true,
+          invocationLogs: true,
+        },
+      ),
+    }),
+  };
+  return resolved;
+});

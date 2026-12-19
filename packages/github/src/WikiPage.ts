@@ -2,6 +2,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { dedent } from "alchemy/Util/dedent";
+import { optionalEnv } from "alchemy/Util/Env";
 import { exec } from "alchemy/Util/exec";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -321,9 +322,12 @@ const gitEnvironment = Effect.fn(function* (repository: WikiRepository, director
   const fs = yield* FileSystem.FileSystem;
   const config = path.join(directory, "gitconfig");
   yield* fs.writeFileString(config, "");
+  // Git runs with `extendEnv: false`, so it needs this process's PATH.
+  const gitPath = yield* optionalEnv("PATH");
+  const systemRoot = yield* optionalEnv("SystemRoot");
   return yield* Effect.sync(() => ({
-    PATH: process.env.PATH,
-    SystemRoot: process.env.SystemRoot,
+    PATH: gitPath,
+    SystemRoot: systemRoot,
     HOME: directory,
     LC_ALL: "C",
     GIT_TERMINAL_PROMPT: "0",

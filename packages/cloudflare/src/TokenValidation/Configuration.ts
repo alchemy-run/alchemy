@@ -1,4 +1,4 @@
-import * as tokenValidation from "@distilled.cloud/cloudflare/token-validation";
+import * as apiSecurity from "@distilled.cloud/cloudflare/api-security";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -209,7 +209,7 @@ export const TokenConfigurationProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          tokenValidation.listConfigurations.items({ zoneId: zone.id }).pipe(
+          apiSecurity.listTokenValidationConfigurations.items({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) => Array.from(chunk).map((c) => toAttributes(c, zone.id))),
             // JWT validation is entitlement-gated and freshly minted tokens
@@ -271,7 +271,7 @@ export const TokenConfigurationProvider = () =>
       //    full desired body. Titles are not unique on Cloudflare's side,
       //    so there is no AlreadyExists race to tolerate.
       if (!observed) {
-        observed = yield* tokenValidation.createConfiguration({
+        observed = yield* apiSecurity.createTokenValidationConfiguration({
           zoneId,
           title,
           description: news.description ?? "",
@@ -290,7 +290,7 @@ export const TokenConfigurationProvider = () =>
         observed.description !== desiredDescription ||
         !sameStrings(observed.tokenSources, news.tokenSources);
       if (metadataDirty) {
-        yield* tokenValidation.patchConfiguration({
+        yield* apiSecurity.editTokenValidationConfiguration({
           zoneId,
           configId: observed.id,
           title,
@@ -303,7 +303,7 @@ export const TokenConfigurationProvider = () =>
       //    one by full key material; PUT the full set on any difference
       //    (the credentials endpoint replaces the whole key set).
       if (!sameKeys(observed.credentials.keys, news.keys)) {
-        yield* tokenValidation.putConfigurationCredential({
+        yield* apiSecurity.updateTokenValidationConfigurationCredentials({
           zoneId,
           configId: observed.id,
           keys: news.keys,
@@ -321,8 +321,8 @@ export const TokenConfigurationProvider = () =>
       // first and treat missing as done.
       const observed = yield* getConfiguration(output.zoneId, output.configId);
       if (!observed) return;
-      yield* tokenValidation
-        .deleteConfiguration({
+      yield* apiSecurity
+        .deleteTokenValidationConfiguration({
           zoneId: output.zoneId,
           configId: output.configId,
         })
@@ -330,14 +330,14 @@ export const TokenConfigurationProvider = () =>
     }),
   });
 
-type ObservedConfiguration = tokenValidation.GetConfigurationResponse;
+type ObservedConfiguration = apiSecurity.GetTokenValidationConfigurationResponse;
 
 /**
  * Read a configuration by UUID, mapping "gone"
  * (`TokenConfigurationNotFound`, HTTP 404) to `undefined`.
  */
 const getConfiguration = (zoneId: string, configId: string) =>
-  tokenValidation.getConfiguration({ zoneId, configId }).pipe(
+  apiSecurity.getTokenValidationConfiguration({ zoneId, configId }).pipe(
     Effect.map((c): ObservedConfiguration | undefined => c),
     Effect.catchTag("TokenConfigurationNotFound", () => Effect.undefined),
   );
@@ -347,7 +347,7 @@ const getConfiguration = (zoneId: string, configId: string) =>
  * Cloudflare's side; if several match, pick the oldest for determinism.
  */
 const findByTitle = (zoneId: string, title: string) =>
-  tokenValidation.listConfigurations.items({ zoneId }).pipe(
+  apiSecurity.listTokenValidationConfigurations.items({ zoneId }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk)

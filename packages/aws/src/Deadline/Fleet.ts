@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import { toWireHours, toWireSeconds } from "alchemy/Util/Duration";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -14,7 +15,6 @@ import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import {
-  asPlain,
   deadlineArnOf,
   fetchDeadlineTags,
   retryThroughIamPropagation,
@@ -127,7 +127,7 @@ export interface FleetHostConfiguration {
   /**
    * The script body executed when a worker host starts.
    */
-  scriptBody: string | Redacted.Redacted<string>;
+  scriptBody: Redacted.Redacted<string>;
   /**
    * Maximum time the startup script may run before the worker is marked
    * unhealthy (wire: `scriptTimeoutSeconds`).
@@ -181,8 +181,12 @@ const toWireHostConfiguration = (
   config: FleetHostConfiguration | undefined,
 ): deadline.HostConfiguration | undefined => {
   if (config === undefined) return undefined;
-  const { scriptTimeout, ...rest } = config;
-  return { ...rest, scriptTimeoutSeconds: toWireSeconds(scriptTimeout) };
+  const { scriptTimeout, scriptBody, ...rest } = config;
+  return {
+    ...rest,
+    scriptBody,
+    scriptTimeoutSeconds: toWireSeconds(scriptTimeout),
+  };
 };
 
 export interface FleetProps {
@@ -199,7 +203,7 @@ export interface FleetProps {
   /**
    * A description of the fleet.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * ARN of the IAM role fleet workers assume (trusted by
    * `credentials.deadline.amazonaws.com`).
@@ -275,8 +279,27 @@ export interface Fleet extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  FleetLookup
 > {}
+
+/**
+ * Props for {@link Fleet.lookup}: find a fleet this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export type FleetLookup =
+  | {
+      /** The farm it belongs to. */
+      farmId: string;
+      /** The id of the existing fleet. */
+      fleetId: string;
+    }
+  | {
+      /** The farm it belongs to. */
+      farmId: string;
+      /** The display name of the existing fleet. */
+      displayName: string;
+    };
 
 /**
  * An AWS Deadline Cloud fleet — a group of workers (customer-managed hosts
@@ -325,6 +348,16 @@ export interface Fleet extends Resource<
  *     },
  *   },
  * });
+ * ```
+ *
+ * ### Looking up an existing fleet
+ * `Fleet.lookup` references a fleet Alchemy doesn't manage (created in the
+ * console or by another stack), found by `farmId` with `fleetId` or `displayName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing fleet
+ * ```typescript
+ * const existing = AWS.Deadline.Fleet.lookup({ farmId, displayName: "main" });
  * ```
  *
  * @resource
@@ -463,6 +496,14 @@ export const FleetProvider = () =>
         stables: ["farmId", "fleetId", "fleetArn", "roleArn"],
         // Keyed by a parent farm — sub-resource list() convention.
         list: () => Effect.succeed([]),
+        lookup: Effect.fn(function* (props) {
+          const arnOf = yield* deadlineArnOf;
+          const state =
+            "fleetId" in props
+              ? yield* readFleetById(props.farmId, props.fleetId, arnOf)
+              : yield* findFleetByDisplayName(props.farmId, props.displayName, arnOf);
+          return state?.attrs;
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const arnOf = yield* deadlineArnOf;
           const farmId = output?.farmId ?? olds?.farmId;
@@ -524,7 +565,7 @@ export const FleetProvider = () =>
           const needsUpdate =
             displayName !== described.displayName ||
             (news.description !== undefined &&
-              news.description !== (asPlain(described.description) ?? "")) ||
+              !sameValue(news.description, described.description)) ||
             news.roleArn !== described.roleArn ||
             (news.minWorkerCount !== undefined &&
               news.minWorkerCount !== described.minWorkerCount) ||

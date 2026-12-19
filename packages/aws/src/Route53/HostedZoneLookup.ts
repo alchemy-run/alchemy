@@ -7,7 +7,10 @@ export class HostedZoneLookupInvalidProps extends Data.TaggedError("HostedZoneLo
   readonly cause?: unknown;
 }> {}
 
-/** A same-name public-zone collision cannot be resolved safely by inference. */
+/**
+ * More than one public hosted zone has the name a hostname resolves to, so
+ * inference can't tell which one the domain is delegated to.
+ */
 export class AmbiguousHostedZone extends Data.TaggedError("AmbiguousHostedZone")<{
   readonly domainName: string;
   readonly zoneName: string;
@@ -15,113 +18,17 @@ export class AmbiguousHostedZone extends Data.TaggedError("AmbiguousHostedZone")
   readonly message: string;
 }> {}
 
-export const normalizeHostedZoneName = (name: string): string =>
-  `${name.replace(/\.+$/, "").toLowerCase()}.`;
-
-/** Longest-to-shortest parent candidates, excluding a TLD-only candidate. */
-export const hostedZoneNameCandidates = (domainName: string): string[] => {
-  const labels = domainName
-    .replace(/\.+$/, "")
-    .split(".")
-    .filter((label) => label.length > 0);
-  return Array.from({ length: Math.max(0, labels.length - 1) }, (_, index) =>
-    normalizeHostedZoneName(labels.slice(index).join(".")),
-  );
-};
-
-export type HostedZoneListByName<R = never> = (
-  request: route53.ListHostedZonesByNameRequest,
-) => Effect.Effect<route53.ListHostedZonesByNameResponse, route53.ListHostedZonesByNameError, R>;
-
-export interface PublicHostedZone {
-  readonly id: string;
-  readonly name: string;
-}
-
-const normalizeHostedZoneId = (id: string): string => id.replace(/^\/hostedzone\//, "");
-
-const findPublicHostedZoneWith = Effect.fn("findPublicHostedZoneWith")(function* <R>(
-  domainName: string,
-  list: HostedZoneListByName<R>,
-) {
-  for (const candidate of hostedZoneNameCandidates(domainName)) {
-    const matches: PublicHostedZone[] = [];
-    let request: route53.ListHostedZonesByNameRequest = {
-      DNSName: candidate,
-      MaxItems: 100,
-    };
-    const cursors = new Set<string>();
-
-    while (true) {
-      const response = yield* list(request);
-      for (const zone of response.HostedZones ?? []) {
-        if (
-          zone.Id !== undefined &&
-          zone.Name !== undefined &&
-          normalizeHostedZoneName(zone.Name) === candidate &&
-          zone.Config?.PrivateZone !== true
-        ) {
-          matches.push({
-            id: normalizeHostedZoneId(zone.Id),
-            name: normalizeHostedZoneName(zone.Name),
-          });
-        }
-      }
-
-      const nextName = response.NextDNSName;
-      const nextId = response.NextHostedZoneId;
-      if (
-        !response.IsTruncated ||
-        nextName === undefined ||
-        normalizeHostedZoneName(nextName) !== candidate ||
-        nextId === undefined
-      ) {
-        break;
-      }
-      const cursor = `${nextName}\0${nextId}`;
-      if (cursors.has(cursor)) {
-        return yield* new HostedZoneLookupInvalidProps({
-          message: `Route 53 hosted-zone pagination repeated cursor ${cursor}`,
-        });
-      }
-      cursors.add(cursor);
-      request = { DNSName: nextName, HostedZoneId: nextId, MaxItems: 100 };
-    }
-
-    if (matches.length > 1) {
-      return yield* new AmbiguousHostedZone({
-        domainName,
-        zoneName: candidate,
-        hostedZoneIds: matches.map((match) => match.id),
-        message:
-          `Multiple public Route 53 hosted zones match "${candidate}" ` +
-          `for "${domainName}" (${matches.map((match) => match.id).join(", ")}); ` +
-          "pass hostedZoneId explicitly.",
-      });
-    }
-    if (matches.length === 1) return matches[0];
-  }
-  return undefined;
-});
-
-/** Testable lookup boundary; production callers use {@link findPublicHostedZone}. */
-export const findPublicHostedZoneFrom = findPublicHostedZoneWith;
-
-export const findPublicHostedZoneIdFrom = Effect.fn("findPublicHostedZoneIdFrom")(function* <R>(
-  domainName: string,
-  list: HostedZoneListByName<R>,
-) {
-  const match = yield* findPublicHostedZoneFrom(domainName, list);
-  return match?.id;
-});
+/** A zone name as Route 53 lists it: lowercase, one trailing dot. */
+const normalizeZoneName = (name: string): string => `${name.replace(/\.+$/, "").toLowerCase()}.`;
 
 /**
  * Find the most specific PUBLIC Route 53 hosted zone containing
  * `domainName`, walking up its labels (`svc.api.example.com` →
- * `api.example.com` → `example.com`). Wildcard labels (`*`) never name a
- * zone, so they fall through to the parent naturally. Returns the bare
- * zone id (no `/hostedzone/` prefix), or `undefined` when no public zone
- * matches.
+ * `api.example.com` → `example.com`). Names compare case-insensitively.
+ * Wildcard labels (`*`) never name a zone, so they fall through to the
+ * parent naturally. Returns the bare zone id (no `/hostedzone/` prefix), or
+ * `undefined` when no public zone matches. Fails with
+ * {@link AmbiguousHostedZone} when two public zones share the matching name.
  *
  * Shared by every provider that infers a hosted zone from a hostname
  * (Route 53 Record/Records, ACM Certificate validation, ECS Service DNS).
@@ -129,7 +36,39 @@ export const findPublicHostedZoneIdFrom = Effect.fn("findPublicHostedZoneIdFrom"
 export const findPublicHostedZoneId = Effect.fn("findPublicHostedZoneId")(function* (
   domainName: string,
 ) {
-  return yield* findPublicHostedZoneIdFrom(domainName, route53.listHostedZonesByName);
+  const labels = normalizeZoneName(domainName)
+    .split(".")
+    .filter((label) => label.length > 0);
+  for (let i = 0; i < labels.length - 1; i++) {
+    const candidate = `${labels.slice(i).join(".")}.`;
+    // Every zone with this name, public and private, in one page: a private
+    // zone may be listed before the public one.
+    const listed = yield* route53.listHostedZonesByName({
+      DNSName: candidate,
+      MaxItems: 100,
+    });
+    const ids = (listed.HostedZones ?? []).flatMap((zone) =>
+      zone.Id !== undefined &&
+      zone.Name !== undefined &&
+      normalizeZoneName(zone.Name) === candidate &&
+      zone.Config?.PrivateZone !== true
+        ? [zone.Id.replace(/^\/hostedzone\//, "")]
+        : [],
+    );
+    if (ids.length > 1) {
+      return yield* new AmbiguousHostedZone({
+        domainName,
+        zoneName: candidate,
+        hostedZoneIds: ids,
+        message:
+          `${ids.length} public Route 53 hosted zones are named "${candidate}" ` +
+          `(${ids.join(", ")}), so the zone for "${domainName}" is ambiguous — ` +
+          `pass "hostedZoneId" explicitly.`,
+      });
+    }
+    if (ids.length === 1) return ids[0];
+  }
+  return undefined;
 });
 
 /**

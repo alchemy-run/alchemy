@@ -5,6 +5,7 @@ import * as compute from "@distilled.cloud/gcp/compute_v1";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -40,6 +41,7 @@ test.provider(
                 action: "deny(403)",
                 priority: 1000,
                 description: "block scanner",
+                preview: true,
                 match: {
                   versionedExpr: "SRC_IPS_V1",
                   config: { srcIpRanges: ["9.9.9.0/24"] },
@@ -49,12 +51,17 @@ test.provider(
           });
         }),
       );
+      yield* expectFound(
+        GCP.Compute.SecurityPolicy.lookup({ securityPolicyName: created.securityPolicyName }),
+        created,
+      );
 
       expect(created.securityPolicyName).toEqual(expect.any(String));
       expect(created.type).toEqual("CLOUD_ARMOR");
       expect(created.description).toEqual("deny scanner");
       expect(created.labels).toMatchObject({ env: "test" });
       expect(ruleAt(created.rules, 1000)?.action).toEqual("deny(403)");
+      expect(ruleAt(created.rules, 1000)?.preview).toEqual(true);
       expect(ruleAt(created.rules, 2147483647)?.action).toEqual("allow");
 
       const fetched = yield* compute.getSecurityPolicies({
@@ -94,6 +101,7 @@ test.provider(
                 action: "deny(403)",
                 priority: 1000,
                 description: "block scanners",
+                preview: false,
                 match: {
                   versionedExpr: "SRC_IPS_V1",
                   config: { srcIpRanges: ["9.9.9.0/24", "8.8.8.8/32"] },
@@ -118,6 +126,7 @@ test.provider(
       expect(updated.labels).toMatchObject({ env: "prod", role: "waf" });
       expect(updated.advancedOptionsConfig?.jsonParsing).toEqual("STANDARD");
       expect(updated.advancedOptionsConfig?.logLevel).toEqual("VERBOSE");
+      expect(ruleAt(updated.rules, 1000)?.preview).toEqual(false);
       expect(ruleAt(updated.rules, 1000)?.match?.config?.srcIpRanges?.sort()).toEqual([
         "8.8.8.8/32",
         "9.9.9.0/24",
@@ -131,6 +140,7 @@ test.provider(
       expect(fetchedUpdate.labels?.env).toEqual("prod");
       expect(fetchedUpdate.labels?.role).toEqual("waf");
       expect(fetchedUpdate.advancedOptionsConfig?.jsonParsing).toEqual("STANDARD");
+      expect(ruleAt(fetchedUpdate.rules, 1000)?.preview).toEqual(false);
 
       const replaced = yield* stack.deploy(
         Effect.gen(function* () {

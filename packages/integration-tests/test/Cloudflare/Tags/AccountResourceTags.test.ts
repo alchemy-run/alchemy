@@ -2,22 +2,23 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as resourceTagging from "@distilled.cloud/cloudflare/resource-tagging";
+import * as tagsUnstable from "@distilled.cloud/cloudflare/unstable/tags";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 // Deterministic names — the same on every run (never Date.now()/random).
-const KV_TITLE_CRUD = "alchemy-account-tags-crud";
-const KV_TITLE_REPLACE_A = "alchemy-account-tags-replace-a";
-const KV_TITLE_REPLACE_B = "alchemy-account-tags-replace-b";
+const KV_TITLE_CRUD = testName("alchemy-account-tags-crud");
+const KV_TITLE_REPLACE_A = testName("alchemy-account-tags-replace-a");
+const KV_TITLE_REPLACE_B = testName("alchemy-account-tags-replace-b");
 
 // The scoped API token the test harness mints propagates eventually-
 // consistently across Cloudflare's edge — ride out 403 blips
@@ -30,7 +31,7 @@ const forbiddenRetry = {
 } as const;
 
 const getTags = (accountId: string, resourceId: string, resourceType: string) =>
-  resourceTagging.getAccountTag({ accountId, resourceId, resourceType }).pipe(
+  tagsUnstable.getTagsForAccount({ accountId, resourceId, resourceType }).pipe(
     Effect.map((r) => r.tags as Record<string, string>),
     Effect.retry(forbiddenRetry),
   );
@@ -170,14 +171,14 @@ test.provider(
       yield* stack.destroy();
       // Normalize the baseline — clear any leftover tags on the account
       // from interrupted runs.
-      yield* resourceTagging
-        .deleteAccountTag({ accountId, resourceId: accountId, resourceType: "account" })
+      yield* tagsUnstable
+        .deleteTagsForAccount({ accountId, resourceId: accountId, resourceType: "account" })
         .pipe(Effect.retry(forbiddenRetry));
 
       // Tag the account out-of-band so the stack has no state of its own
       // for it — exactly the "tags already exist" scenario.
-      const pre = yield* resourceTagging
-        .putAccountTag({
+      const pre = yield* tagsUnstable
+        .updateTagsForAccount({
           accountId,
           resourceId: accountId,
           resourceType: "account",
@@ -228,7 +229,7 @@ test.provider(
   { tags: ["provider:cloudflare", "provider:cloudflare:tags", "live"] },
 );
 
-const KV_TITLE_LIST = "alchemy-account-tags-list";
+const KV_TITLE_LIST = testName("alchemy-account-tags-list");
 
 test.provider(
   "list enumerates account-wide tagged resources",

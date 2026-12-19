@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { Base64 } from "effect/encoding";
@@ -6,6 +7,8 @@ import type * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as Layer from "effect/Layer";
 import type {
   CompactRepo,
+  GetGc,
+  StartGc,
   Compare,
   CreatePull,
   CreateRepo,
@@ -219,7 +222,7 @@ export const makeOperations = Effect.gen(function* () {
   const resolveCached = (owner: string, repo: string) =>
     Effect.gen(function* () {
       const key = cacheKey(owner, repo);
-      const now = yield* Effect.sync(() => Date.now());
+      const now = yield* Clock.currentTimeMillis;
       const hit = resolveCache.get(key);
       if (hit !== undefined && hit.expires > now) return hit.entry;
       const entry = yield* registryStub().resolve(owner, repo);
@@ -447,6 +450,10 @@ export const makeOperations = Effect.gen(function* () {
         // soft-deleted. A second DELETE mid-drain is an idempotent 204,
         // and re-arming is what recovers a purge whose alarm was lost
         // (crash between markDeleted and the first alarm run).
+        const removeRegistryRow = () =>
+          registryStub()
+            .removeRow(entry.repoId)
+            .pipe(Effect.catchTag("StoreError", (error) => Effect.die(error)));
         yield* repos
           .getByName(entry.repoId)
           .startPurge()
@@ -457,10 +464,7 @@ export const makeOperations = Effect.gen(function* () {
               // orphan, or a purge that already wiped storage. There is
               // nothing to purge, so free the name directly (never 404:
               // the caller can see this repo, so DELETE must remove it).
-              RepoNotFound: () =>
-                registryStub()
-                  .removeRow(entry.repoId)
-                  .pipe(Effect.catchTag("StoreError", (error) => Effect.die(error))),
+              RepoNotFound: removeRegistryRow,
             }),
           );
         yield* registryStub()
@@ -552,6 +556,39 @@ export const makeOperations = Effect.gen(function* () {
                 ),
             }),
           );
+      }),
+    gc: ({
+      params,
+      payload,
+    }: Pick<HttpApiEndpoint.Request<typeof StartGc>, "params" | "payload">) =>
+      Effect.gen(function* () {
+        const entry = yield* resolveOrNotFound(params.owner, params.repo);
+        const status = yield* repos
+          .getByName(entry.repoId)
+          .startGc({ graceMs: payload.graceMs })
+          .pipe(
+            Effect.catchTags({
+              StoreError: (error) => Effect.die(error),
+              RepoNotFound: () =>
+                Effect.fail(RepoNotFound.make({ owner: params.owner, repo: params.repo })),
+            }),
+          );
+        return status;
+      }),
+    gcStatus: ({ params }: Pick<HttpApiEndpoint.Request<typeof GetGc>, "params">) =>
+      Effect.gen(function* () {
+        const entry = yield* resolveOrNotFound(params.owner, params.repo);
+        const status = yield* repos
+          .getByName(entry.repoId)
+          .readGcStatus()
+          .pipe(
+            Effect.catchTags({
+              StoreError: (error) => Effect.die(error),
+              RepoNotFound: () =>
+                Effect.fail(RepoNotFound.make({ owner: params.owner, repo: params.repo })),
+            }),
+          );
+        return status;
       }),
     import: ({ payload }: Pick<HttpApiEndpoint.Request<typeof ImportRepo>, "payload">) =>
       Effect.gen(function* () {

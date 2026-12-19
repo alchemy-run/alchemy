@@ -24,7 +24,7 @@ import { logChildOutput } from "../core/ChildOutput.ts";
  *
  * - **`build`** runs the project's `next build` in a disposable child
  *   (cwd = project root), then writes the shared Node serve entry
- *   (`GET /health`, listens on `PORT`, default 3000) around
+ *   (`GET /__alchemy/health`, listens on `PORT`, default 3000) around
  *   {@link NEXT_PRODUCTION_APP_SOURCE}: `next({ dev: false }).prepare()`
  *   over the resolved build config + `getRequestHandler()`.
  * - **`dev`** runs the real `next dev` CLI (plain Node), scoped.
@@ -106,13 +106,13 @@ const resolveNextCli = (root: string) =>
 const runNextBuild = (options: { readonly root: string; readonly cli: string }) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const env = yield* Effect.sync(() => ({ ...process.env, NODE_ENV: "production" }));
       const child = yield* ChildProcess.make("node", [options.cli, "build"], {
         cwd: options.root,
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
-        env,
+        env: { NODE_ENV: "production" },
+        extendEnv: true,
       }).pipe(
         Effect.mapError(failFramework("Failed to spawn the next build CLI (is `node` on PATH?)")),
       );
@@ -317,19 +317,21 @@ const spawnNextDev = (options: {
         catch: failFramework("Failed to spawn the next dev CLI (is `node` on PATH?)"),
       }),
     ),
-    ({ child }) =>
-      Effect.callback<void>((resume) => {
-        if (child.exitCode !== null) {
-          resume(Effect.void);
-          return;
-        }
-        const killTimer = setTimeout(() => child.kill("SIGKILL"), 3000);
-        child.once("exit", () => {
-          clearTimeout(killTimer);
-          resume(Effect.void);
+    ({ child }) => {
+      const stop = (signal: NodeJS.Signals) =>
+        Effect.callback<void>((resume) => {
+          if (child.exitCode !== null || child.signalCode !== null) {
+            resume(Effect.void);
+            return;
+          }
+          child.once("exit", () => resume(Effect.void));
+          child.kill(signal);
         });
-        child.kill("SIGTERM");
-      }),
+      return stop("SIGTERM").pipe(
+        Effect.interruptible,
+        Effect.timeoutOrElse({ duration: "3 seconds", orElse: () => stop("SIGKILL") }),
+      );
+    },
   ).pipe(Effect.map(({ handle }) => handle));
 
 /**

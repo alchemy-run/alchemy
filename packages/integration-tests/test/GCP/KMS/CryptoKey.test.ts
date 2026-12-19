@@ -4,7 +4,9 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as kms from "@distilled.cloud/gcp/cloudkms_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
+import { expectFound } from "../lookup.ts";
 import { KEY_RING_ID, kmsTestId } from "./common.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
@@ -50,6 +52,14 @@ test.provider(
             labels: { env: "test" },
           });
         }),
+      );
+      yield* expectFound(
+        GCP.KMS.CryptoKey.lookup({
+          cryptoKeyId: created.cryptoKeyId,
+          keyRing: created.keyRing,
+          location: created.location,
+        }),
+        created,
       );
 
       expect(created.cryptoKeyId).toEqual(expect.any(String));
@@ -108,14 +118,11 @@ const roundTrip = (name: string, text: string) =>
   Effect.gen(function* () {
     const plaintext = yield* Effect.sync(() => Buffer.from(text, "utf8").toString("base64"));
     const { ciphertext } = yield* kms.encryptProjectsLocationsKeyRingsCryptoKeys({
+      plaintext,
       name,
-      body: { plaintext },
     });
-    const decrypted = yield* kms.decryptProjectsLocationsKeyRingsCryptoKeys({
-      name,
-      body: { ciphertext },
-    });
-    return decrypted.plaintext === plaintext;
+    const decrypted = yield* kms.decryptProjectsLocationsKeyRingsCryptoKeys({ ciphertext, name });
+    return (decrypted.plaintext?.pipe(Redacted.value) ?? "") === plaintext;
   });
 
 test.provider(

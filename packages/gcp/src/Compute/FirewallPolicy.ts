@@ -1,6 +1,6 @@
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
 import * as compute from "@distilled.cloud/gcp/compute_v1";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -523,8 +523,8 @@ const syncRules = (
           firewallPolicyId,
           parentId,
           compute.addRuleFirewallPolicies({
+            ...toRuleBody(rule),
             firewallPolicy: firewallPolicyId,
-            body: toRuleBody(rule),
           }),
           { ignoreAlreadyExists: true },
         );
@@ -535,9 +535,9 @@ const syncRules = (
           firewallPolicyId,
           parentId,
           compute.patchRuleFirewallPolicies({
+            ...toRuleBody(rule),
             firewallPolicy: firewallPolicyId,
-            priority,
-            body: toRuleBody(rule),
+            rulePriority: priority,
           }),
         );
       }
@@ -600,7 +600,7 @@ export const FirewallPolicyProvider = () =>
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ id, olds, output }) {
+    read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const shortName = yield* toName(id, olds?.shortName, output?.shortName);
       const parent = yield* resolveParent(olds ?? {}, output).pipe(
@@ -612,7 +612,9 @@ export const FirewallPolicyProvider = () =>
       if (existing === undefined) return undefined;
       const attrs = toAttrs(existing, env.project);
       const { labels } = parseDescription(existing.description);
-      return (yield* hasAlchemyLabels(id, labels)) ? attrs : Unowned(attrs);
+      return (yield* hasAlchemyLabels(id, labels))
+        ? attrs
+        : unownedUnlessPrevious(attrs, previous, "shortName");
     }),
 
     list: () =>
@@ -653,10 +655,7 @@ export const FirewallPolicyProvider = () =>
 
       if (current === undefined) {
         const inserted = yield* compute
-          .insertFirewallPolicies({
-            parentId,
-            body: insertBody(shortName, news, desiredDescription),
-          })
+          .insertFirewallPolicies({ ...insertBody(shortName, news, desiredDescription), parentId })
           .pipe(
             Effect.flatMap((operation) =>
               waitOrganizationOperation(operation, parentId, {
@@ -687,11 +686,9 @@ export const FirewallPolicyProvider = () =>
           firewallPolicyId,
           parentId,
           compute.patchFirewallPolicies({
+            description: desiredDescription,
+            fingerprint: current.fingerprint,
             firewallPolicy: firewallPolicyId,
-            body: {
-              description: desiredDescription,
-              fingerprint: current.fingerprint,
-            },
           }),
         );
         current = (yield* getById(firewallPolicyId)) ?? current;

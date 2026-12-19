@@ -1,38 +1,41 @@
 import * as Fly from "@alchemy.run/fly";
-import { expect } from "@alchemy.run/test";
+import { expect, describe } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as addons from "@distilled.cloud/fly-io/addons";
+import { Query } from "@distilled.cloud/core/query";
+import { Fly as FlyGraphQL, GraphQLLive } from "@distilled.cloud/fly-io/GraphQL";
 import * as machines from "@distilled.cloud/fly-io/machines";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
+import { Random } from "alchemy/Random";
+import { isActionState, State } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
+import { testName } from "../names.ts";
+import { expectPresignedRoundTrip } from "../S3Presign.ts";
 import BucketApi, { BucketIp, BucketSite, Data, OBJECT_BODY } from "./fixtures/bucket-api.ts";
+import { flyApi } from "./limit.ts";
+import { expectFound } from "./lookup.ts";
 
-const { test } = Test.make({ providers: Fly.providers() });
+const { test } = Test.make({ limit: flyApi, providers: Fly.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
 const listTigris = () =>
-  Effect.gen(function* () {
-    const rows: Array<{ id: string; name: string | null; options: unknown }> = [];
-    let after: string | undefined;
-    for (let i = 0; i < 8; i++) {
-      const page = yield* addons.addOns({
-        type: "tigris",
-        first: 50,
-        after,
-      });
-      for (const edge of page.edges ?? []) {
-        if (edge?.node != null) rows.push(edge.node);
-      }
-      if (!page.pageInfo.hasNextPage) break;
-      after = page.pageInfo.endCursor ?? undefined;
-      if (after === undefined || after.length === 0) break;
-    }
-    return rows;
-  });
+  Query.items(
+    FlyGraphQL.addOns({ type: "tigris", first: 50 }).pipe(
+      Query.map((addOn) => ({
+        id: addOn.id,
+        name: addOn.name,
+        options: addOn.options,
+        metadata: addOn.metadata,
+      })),
+    ),
+  ).pipe(Stream.runCollect, Effect.provide(GraphQLLive));
 
 const findAddOn = (addOnId: string, name: string) =>
   listTigris().pipe(
@@ -74,181 +77,393 @@ const listedSecrets = (appName: string) =>
       Effect.catchTag("NotFound", () => Effect.succeed(new Set<string>())),
     );
 
-test.provider(
-  "create, update, and destroy a tigris bucket",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
+// Every case deploys its own stack, so they run concurrently; the flyApi limit
+// caps the load on Fly.
+describe.concurrent("Bucket", () => {
+  test.provider(
+    "create, update, and destroy a tigris bucket",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
 
-      const created = yield* stack.deploy(
-        Effect.gen(function* () {
-          return yield* Fly.Bucket("Data");
-        }),
-      );
+        const created = yield* stack.deploy(
+          Effect.gen(function* () {
+            return yield* Fly.Bucket("Data");
+          }),
+        );
+        yield* expectFound(Fly.Bucket.lookup({ name: created.name }), created, {
+          // Tigris returns a bucket's keys only from the create call.
+          ignore: ["accessKeyId", "secretAccessKey", "endpoint", "region"],
+        });
 
-      expect(created.addOnId).toEqual(expect.any(String));
-      expect(created.addOnId.length).toBeGreaterThan(0);
-      expect(created.name).toEqual(expect.any(String));
-      expect(created.name.length).toBeGreaterThan(0);
-      expect(created.public).toEqual(false);
+        expect(created.addOnId).toEqual(expect.any(String));
+        expect(created.addOnId.length).toBeGreaterThan(0);
+        expect(created.name).toEqual(expect.any(String));
+        expect(created.name.length).toBeGreaterThan(0);
+        expect(created.public).toEqual(false);
 
-      const fetched = yield* findAddOn(created.addOnId, created.name);
-      expect(fetched).toBeDefined();
-      expect(fetched?.id).toEqual(created.addOnId);
-      expect(fetched?.name).toEqual(created.name);
+        const fetched = yield* findAddOn(created.addOnId, created.name);
+        expect(fetched).toBeDefined();
+        expect(fetched?.id).toEqual(created.addOnId);
+        expect(fetched?.name).toEqual(created.name);
+        expect(fetched?.metadata).toMatchObject({ "alchemy::stack": stack.name });
 
-      const updated = yield* stack.deploy(
-        Effect.gen(function* () {
-          return yield* Fly.Bucket("Data", {
-            public: true,
-          });
-        }),
-      );
-
-      expect(updated.addOnId).toEqual(created.addOnId);
-      expect(updated.name).toEqual(created.name);
-
-      const refetched = yield* findAddOn(updated.addOnId, updated.name);
-      expect(refetched).toBeDefined();
-      expect(refetched?.id).toEqual(created.addOnId);
-
-      const provider = yield* Provider.findProvider(Fly.Bucket);
-      const all = yield* provider.list();
-      const listed = all.find((row) => row.addOnId === created.addOnId);
-      expect(listed).toBeDefined();
-      expect(listed?.name).toEqual(created.name);
-
-      yield* stack.destroy();
-
-      const gone = yield* waitUntilBucketGone(created.addOnId, created.name);
-      expect(gone).toEqual("gone");
-    }).pipe(logLevel),
-  { tags: ["provider:fly", "provider:fly:bucket", "live"], timeout: 120_000 },
-);
-
-test.provider(
-  "replace when the name changes",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-
-      const created = yield* stack.deploy(
-        Effect.gen(function* () {
-          return yield* Fly.Bucket("Data");
-        }),
-      );
-
-      const nextName = sanitizeReplaceName(created.name);
-      const replaced = yield* stack.deploy(
-        Effect.gen(function* () {
-          return yield* Fly.Bucket("Data", {
-            name: nextName,
-          });
-        }),
-      );
-
-      expect(replaced.name).toEqual(nextName);
-      expect(replaced.addOnId).not.toEqual(created.addOnId);
-
-      const oldGone = yield* findAddOn(created.addOnId, created.name);
-      expect(oldGone).toBeUndefined();
-      const next = yield* findAddOn(replaced.addOnId, replaced.name);
-      expect(next).toBeDefined();
-      expect(next?.name).toEqual(nextName);
-
-      yield* stack.destroy();
-
-      const gone = yield* waitUntilBucketGone(replaced.addOnId, replaced.name);
-      expect(gone).toEqual("gone");
-    }).pipe(logLevel),
-  { tags: ["provider:fly", "provider:fly:bucket", "live"], timeout: 120_000 },
-);
-
-test.provider(
-  "a Service puts and gets an object on Tigris",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-
-      const out = yield* stack.deploy(
-        Effect.gen(function* () {
-          const app = yield* BucketSite;
-          const bucket = yield* Data;
-          const ip = yield* BucketIp;
-          const api = yield* BucketApi;
-          return { app, bucket, ip, api };
-        }),
-      );
-
-      expect(out.api.url).toEqual(`https://${out.app.appName}.fly.dev`);
-
-      const names = yield* listedSecrets(out.app.appName).pipe(
-        Effect.flatMap((set) =>
-          set.has("BUCKET_NAME") && set.has("AWS_ACCESS_KEY_ID")
-            ? Effect.succeed(set)
-            : Effect.fail(new Error(`missing Tigris secrets: ${[...set].join(",") || "(none)"}`)),
-        ),
-        Effect.retry({
-          schedule: Schedule.spaced("2 seconds"),
-          times: 8,
-        }),
-      );
-      expect(names.has("BUCKET_NAME")).toEqual(true);
-      expect(names.has("AWS_ACCESS_KEY_ID")).toEqual(true);
-
-      const untilOk = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        effect.pipe(
-          Effect.retry({
-            schedule: Schedule.spaced("4 seconds"),
-            times: 10,
+        const updated = yield* stack.deploy(
+          Effect.gen(function* () {
+            return yield* Fly.Bucket("Data", {
+              public: true,
+            });
           }),
         );
 
-      const put = yield* untilOk(
-        HttpClient.get(`${out.api.url}/put`).pipe(
-          Effect.flatMap((res) =>
-            res.status === 200 ? res.json : Effect.fail(new Error(`api returned ${res.status}`)),
+        expect(updated.addOnId).toEqual(created.addOnId);
+        expect(updated.name).toEqual(created.name);
+
+        const refetched = yield* findAddOn(updated.addOnId, updated.name);
+        expect(refetched).toBeDefined();
+        expect(refetched?.id).toEqual(created.addOnId);
+
+        const provider = yield* Provider.findProvider(Fly.Bucket);
+        const all = yield* provider.list();
+        const listed = all.find((row) => row.addOnId === created.addOnId);
+        expect(listed).toBeDefined();
+        expect(listed?.name).toEqual(created.name);
+
+        yield* stack.destroy();
+
+        const gone = yield* waitUntilBucketGone(created.addOnId, created.name);
+        expect(gone).toEqual("gone");
+      }).pipe(logLevel),
+    { tags: ["provider:fly", "provider:fly:bucket", "live"], timeout: 120_000 },
+  );
+
+  test.provider(
+    "replace when the name changes",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const created = yield* stack.deploy(
+          Effect.gen(function* () {
+            return yield* Fly.Bucket("Data");
+          }),
+        );
+
+        const nextName = sanitizeReplaceName(created.name);
+        const replaced = yield* stack.deploy(
+          Effect.gen(function* () {
+            return yield* Fly.Bucket("Data", {
+              name: nextName,
+            });
+          }),
+        );
+
+        expect(replaced.name).toEqual(nextName);
+        expect(replaced.addOnId).not.toEqual(created.addOnId);
+
+        const oldGone = yield* findAddOn(created.addOnId, created.name);
+        expect(oldGone).toBeUndefined();
+        const next = yield* findAddOn(replaced.addOnId, replaced.name);
+        expect(next).toBeDefined();
+        expect(next?.name).toEqual(nextName);
+        expect(next?.metadata).toMatchObject({ "alchemy::stack": stack.name });
+
+        const provider = yield* Provider.findProvider(Fly.Bucket);
+        const listed = yield* provider.list();
+        expect(listed.some((row) => row.addOnId === replaced.addOnId)).toEqual(true);
+
+        yield* stack.destroy();
+
+        const gone = yield* waitUntilBucketGone(replaced.addOnId, replaced.name);
+        expect(gone).toEqual("gone");
+      }).pipe(logLevel),
+    { tags: ["provider:fly", "provider:fly:bucket", "live"], timeout: 120_000 },
+  );
+
+  test.provider(
+    "a Service puts, gets and presigns objects on Tigris",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const out = yield* stack.deploy(
+          Effect.gen(function* () {
+            const app = yield* BucketSite;
+            const bucket = yield* Data;
+            const ip = yield* BucketIp;
+            const api = yield* BucketApi;
+            return { app, bucket, ip, api };
+          }),
+        );
+
+        expect(out.api.url).toEqual(`https://${out.app.appName}.fly.dev`);
+
+        const names = yield* listedSecrets(out.app.appName).pipe(
+          Effect.flatMap((set) =>
+            set.has("BUCKET_NAME") && set.has("AWS_ACCESS_KEY_ID")
+              ? Effect.succeed(set)
+              : Effect.fail(new Error(`missing Tigris secrets: ${[...set].join(",") || "(none)"}`)),
           ),
-          Effect.map((value) => value as { ok: boolean }),
-        ),
-      );
-      expect(put.ok).toEqual(true);
+          Effect.retry({
+            schedule: Schedule.spaced("2 seconds"),
+            times: 8,
+          }),
+        );
+        expect(names.has("BUCKET_NAME")).toEqual(true);
+        expect(names.has("AWS_ACCESS_KEY_ID")).toEqual(true);
 
-      const got = yield* untilOk(
-        HttpClient.get(`${out.api.url}/get`).pipe(
-          Effect.flatMap((res) =>
-            res.status === 200 ? res.json : Effect.fail(new Error(`api returned ${res.status}`)),
+        const untilOk = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(
+            Effect.retry({
+              schedule: Schedule.spaced("4 seconds"),
+              times: 10,
+            }),
+          );
+
+        const put = yield* untilOk(
+          HttpClient.get(`${out.api.url}/put`).pipe(
+            Effect.flatMap((res) =>
+              res.status === 200 ? res.json : Effect.fail(new Error(`api returned ${res.status}`)),
+            ),
+            Effect.map((value) => value as { ok: boolean }),
           ),
-          Effect.map((value) => value as { ok: boolean; text: string }),
-        ),
-      );
-      expect(got.ok).toEqual(true);
-      expect(got.text).toEqual(OBJECT_BODY);
+        );
+        expect(put.ok).toEqual(true);
 
-      yield* stack.destroy();
+        const got = yield* untilOk(
+          HttpClient.get(`${out.api.url}/get`).pipe(
+            Effect.flatMap((res) =>
+              res.status === 200 ? res.json : Effect.fail(new Error(`api returned ${res.status}`)),
+            ),
+            Effect.map((value) => value as { ok: boolean; text: string }),
+          ),
+        );
+        expect(got.ok).toEqual(true);
+        expect(got.text).toEqual(OBJECT_BODY);
 
-      const bucketGone = yield* waitUntilBucketGone(out.bucket.addOnId, out.bucket.name);
-      expect(bucketGone).toEqual("gone");
-      const appGone = yield* waitUntilAppGone(out.app.appName);
-      expect(appGone).toEqual("gone");
-    }).pipe(logLevel),
-  {
-    tags: [
-      "provider:fly",
-      "provider:fly:app",
-      "provider:fly:bucket",
-      "provider:fly:ipassignment",
-      "provider:fly:machine",
-      "provider:fly:service",
-      "live",
-    ],
-    // Deploys a Fly Service (image build + push + machine health checks)
-    // and a Tigris bucket, then destroys both: measured 336–380s.
-    timeout: 600_000,
-  },
-);
+        yield* expectPresignedRoundTrip(out.api.url!);
 
-const sanitizeReplaceName = (name: string): string => {
-  const clipped = name.length >= 30 ? name.slice(0, 29) : name;
-  return `${clipped}x`.replace(/[^a-z0-9-]/g, "-").slice(0, 63);
-};
+        yield* stack.destroy();
+
+        const bucketGone = yield* waitUntilBucketGone(out.bucket.addOnId, out.bucket.name);
+        expect(bucketGone).toEqual("gone");
+        const appGone = yield* waitUntilAppGone(out.app.appName);
+        expect(appGone).toEqual("gone");
+      }).pipe(logLevel),
+    {
+      tags: [
+        "provider:fly",
+        "provider:fly:app",
+        "provider:fly:bucket",
+        "provider:fly:ipassignment",
+        "provider:fly:machine",
+        "provider:fly:service",
+        "live",
+      ],
+      // Deploys a Fly Service (image build + push + machine health checks)
+      // and a Tigris bucket, then destroys both: measured 336–380s.
+      timeout: 600_000,
+    },
+  );
+
+  test.provider(
+    "keeps orgSlug stable, propagates create and update errors, and diffs resolved name changes",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const orgSlug = yield* Fly.resolveOrgSlug();
+        const org = yield* Query.fn(() =>
+          FlyGraphQL.organization({ slug: orgSlug }).pipe(
+            Query.map((row) => ({ slug: row.slug, rawSlug: row.rawSlug })),
+          ),
+        )().pipe(Effect.provide(GraphQLLive));
+        const aliasSlug = org?.slug ?? orgSlug;
+
+        const created = yield* stack.deploy(
+          Effect.gen(function* () {
+            return yield* Fly.Bucket("OrgStable");
+          }),
+        );
+
+        yield* Effect.gen(function* () {
+          expect(created.orgSlug).toEqual(orgSlug);
+
+          const omitToAliasPlan = yield* stack.plan(
+            Effect.gen(function* () {
+              return yield* Fly.Bucket("OrgStable", { orgSlug: aliasSlug });
+            }),
+          );
+          expect(omitToAliasPlan.resources.OrgStable?.action).not.toEqual("replace");
+
+          const pinnedAlias = yield* stack.deploy(
+            Effect.gen(function* () {
+              return yield* Fly.Bucket("OrgStable", { orgSlug: aliasSlug });
+            }),
+          );
+          expect(pinnedAlias.addOnId).toEqual(created.addOnId);
+
+          const sameOrgPlan = yield* stack.plan(
+            Effect.gen(function* () {
+              return yield* Fly.Bucket("OrgStable", { orgSlug: aliasSlug });
+            }),
+          );
+          expect(sameOrgPlan.resources.OrgStable?.action).toEqual("noop");
+
+          const aliasToRawPlan = yield* stack.plan(
+            Effect.gen(function* () {
+              return yield* Fly.Bucket("OrgStable", { orgSlug });
+            }),
+          );
+          expect(aliasToRawPlan.resources.OrgStable?.action).not.toEqual("replace");
+
+          const unresolvedSiblingPlan = yield* stack.plan(
+            Effect.gen(function* () {
+              const seed = yield* Random("Seed", { bytes: 8 });
+              return yield* Fly.Bucket("OrgStable", {
+                name: sanitizeReplaceName(created.name),
+                orgSlug,
+                domainName: Output.map(seed.text, (text) => `${Redacted.value(text)}.example.com`),
+              });
+            }),
+          );
+          expect(unresolvedSiblingPlan.resources.OrgStable?.action).toEqual("replace");
+
+          const unresolvedNamePlan = yield* stack.plan(
+            Effect.gen(function* () {
+              const seed = yield* Random("NameSeed", { bytes: 4 });
+              return yield* Fly.Bucket("OrgStable", {
+                name: Output.map(seed.text, (text) => sanitizeReplaceName(Redacted.value(text))),
+                orgSlug,
+              });
+            }),
+          );
+          // An unresolved name is unknown, not changed: the bucket stays.
+          expect(unresolvedNamePlan.resources.OrgStable?.action).not.toEqual("replace");
+
+          const unresolvedOrgPlan = yield* stack.plan(
+            Effect.gen(function* () {
+              const seed = yield* Random("OrgSeed", { bytes: 4 });
+              return yield* Fly.Bucket("OrgStable", {
+                orgSlug: Output.map(seed.text, (text) => Redacted.value(text)),
+              });
+            }),
+          );
+          expect(unresolvedOrgPlan.resources.OrgStable?.action).not.toEqual("replace");
+
+          const pinnedMissingOrgPlan = yield* stack
+            .plan(
+              Effect.gen(function* () {
+                return yield* Fly.Bucket("OrgStable", {
+                  name: created.name,
+                  orgSlug: testName("missing-org"),
+                });
+              }),
+            )
+            .pipe(Effect.result);
+          expect(Result.isFailure(pinnedMissingOrgPlan)).toEqual(true);
+          if (Result.isFailure(pinnedMissingOrgPlan)) {
+            expect(pinnedMissingOrgPlan.failure).toMatchObject({ _tag: "Fly.BucketOrgMissing" });
+          }
+
+          const invalidUpdate = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                return yield* Fly.Bucket("OrgStable", {
+                  orgSlug,
+                  domainName: "not a valid domain!!!",
+                });
+              }),
+            )
+            .pipe(Effect.result);
+          expect(Result.isFailure(invalidUpdate)).toEqual(true);
+          if (Result.isFailure(invalidUpdate)) {
+            expect(invalidUpdate.failure).toMatchObject({ _tag: "FlyUnprocessable" });
+          }
+
+          const badDomainName = testName("fly-bkt-bad");
+          const invalidCreate = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                const kept = yield* Fly.Bucket("OrgStable", { orgSlug });
+                const bad = yield* Fly.Bucket("InvalidCreate", {
+                  name: badDomainName,
+                  orgSlug,
+                  domainName: "not a valid domain!!!",
+                });
+                return { kept, bad };
+              }),
+            )
+            .pipe(Effect.result);
+          expect(Result.isFailure(invalidCreate)).toEqual(true);
+          if (Result.isFailure(invalidCreate)) {
+            expect(invalidCreate.failure).toMatchObject({ _tag: "FlyUnprocessable" });
+          }
+          expect(yield* findAddOn("", badDomainName)).toBeUndefined();
+
+          const missingOrg = yield* stack
+            .deploy(
+              Effect.gen(function* () {
+                const kept = yield* Fly.Bucket("OrgStable", { orgSlug });
+                const missing = yield* Fly.Bucket("MissingOrg", {
+                  orgSlug: testName("missing-org"),
+                });
+                return { kept, missing };
+              }),
+            )
+            .pipe(Effect.result);
+          expect(Result.isFailure(missingOrg)).toEqual(true);
+          if (Result.isFailure(missingOrg)) {
+            expect(missingOrg.failure).toMatchObject({ _tag: "Fly.BucketOrgMissing" });
+          }
+        }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie)));
+
+        const gone = yield* waitUntilBucketGone(created.addOnId, created.name);
+        expect(gone).toEqual("gone");
+      }).pipe(logLevel),
+    { tags: ["provider:fly", "provider:fly:bucket", "live"], timeout: 120_000 },
+  );
+
+  test.provider(
+    "refuses to resume an interrupted create without credentials and destroys the bucket",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const program = Effect.gen(function* () {
+          return yield* Fly.Bucket("Recovered");
+        });
+        const created = yield* stack.deploy(program);
+        expect(created.accessKeyId).toBeDefined();
+
+        // Reproduce a crash after the bucket was created and stamped but before
+        // state committed the one-time S3 credentials.
+        yield* Effect.gen(function* () {
+          const state = yield* yield* State;
+          const address = { stack: stack.name, stage: stack.stage, fqn: "Recovered" };
+          const stored = yield* state.get(address);
+          if (!stored || isActionState(stored) || stored.status !== "created") {
+            return yield* Effect.die(new Error("Expected a created bucket row"));
+          }
+          const { attr: _attr, ...creating } = stored;
+          yield* state.set({ ...address, value: { ...creating, status: "creating" } });
+        }).pipe(Effect.provide(stack.state));
+
+        const resumed = yield* stack.deploy(program).pipe(Effect.result);
+        expect(Result.isFailure(resumed)).toEqual(true);
+        if (Result.isFailure(resumed)) {
+          expect(resumed.failure).toMatchObject({ _tag: "Fly.TigrisCredentialsMissing" });
+        }
+
+        yield* stack.destroy();
+        const gone = yield* waitUntilBucketGone(created.addOnId, created.name);
+        expect(gone).toEqual("gone");
+      }).pipe(logLevel),
+    { tags: ["provider:fly", "provider:fly:bucket", "live"], timeout: 120_000 },
+  );
+
+  const sanitizeReplaceName = (name: string): string => {
+    const clipped = name.length >= 30 ? name.slice(0, 29) : name;
+    return `${clipped}x`.replace(/[^a-z0-9-]/g, "-").slice(0, 63);
+  };
+});

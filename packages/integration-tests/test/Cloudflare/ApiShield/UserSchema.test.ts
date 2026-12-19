@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as apiGateway from "@distilled.cloud/cloudflare/api-gateway";
+import * as apiSecurity from "@distilled.cloud/cloudflare/api-security";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
@@ -12,6 +12,7 @@ import * as Path from "effect/Path";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -20,9 +21,9 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 const zoneName = process.env.CLOUDFLARE_TEST_DNS_ZONE_NAME ?? "alchemy-test-2.us";
 
 // Deterministic per-test schema names.
-const NAME_DEFAULT = "alch-userschema-default";
-const NAME_REPLACE = "alch-userschema-replace";
-const NAME_LIST = "alch-userschema-list";
+const NAME_DEFAULT = testName("alch-userschema-default");
+const NAME_REPLACE = testName("alch-userschema-replace");
+const NAME_LIST = testName("alch-userschema-list");
 
 const resolveZoneId = Effect.gen(function* () {
   const { accountId } = yield* yield* CloudflareEnvironment;
@@ -47,8 +48,8 @@ const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 // Read a schema out-of-band; `undefined` when gone.
 const getSchema = (zoneId: string, schemaId: string) =>
-  apiGateway.getUserSchema({ zoneId, schemaId }).pipe(
-    Effect.map((schema): apiGateway.GetUserSchemaResponse | undefined => schema),
+  apiSecurity.getSchemaValidationLegacySchema({ zoneId, schemaId }).pipe(
+    Effect.map((schema): apiSecurity.GetSchemaValidationLegacySchemaResponse | undefined => schema),
     Effect.catchTag("SchemaNotFound", () => Effect.succeed(undefined)),
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
@@ -59,14 +60,14 @@ const getSchema = (zoneId: string, schemaId: string) =>
 
 // Purge schemas left over from interrupted runs so each test starts clean.
 const purgeSchemasNamed = (zoneId: string, name: string) =>
-  apiGateway.listUserSchemas.items({ zoneId, omitSource: true }).pipe(
+  apiSecurity.listSchemaValidationLegacySchemas.items({ zoneId, omitSource: true }).pipe(
     Stream.runCollect,
     Effect.flatMap((chunk) =>
       Effect.forEach(
         Array.from(chunk).filter((schema) => schema.name === name),
         (schema) =>
-          apiGateway
-            .deleteUserSchema({ zoneId, schemaId: schema.schemaId })
+          apiSecurity
+            .deleteSchemaValidationLegacySchema({ zoneId, schemaId: schema.schemaId })
             .pipe(Effect.catchTag("SchemaNotFound", () => Effect.void)),
       ),
     ),

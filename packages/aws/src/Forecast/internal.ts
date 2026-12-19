@@ -2,20 +2,20 @@ import * as forecast from "@distilled.cloud/aws/forecast";
 import { diffTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import { type RedactedTags, revealTagValues } from "../internal/RedactedTags.ts";
 
 /**
- * Unwrap a Forecast `SensitiveString` (decoded as `Redacted`) to its plain
- * string value. `String(redacted)` would yield `"<redacted>"`, not the value.
- */
-export const unredact = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
-/**
- * Coerce a Forecast wire tag list (`{ Key, Value }[]`, values decode as
- * `Redacted`) into a plain `Record<string, string>`.
+ * Coerce a Forecast wire tag list (`{ Key, Value }[]`, both `Redacted` because
+ * the model marks tags sensitive) into a plain `Record<string, string>`.
  */
 export const toTagRecord = (tags: forecast.Tag[] | undefined): Record<string, string> =>
-  Object.fromEntries((tags ?? []).map((t) => [unredact(t.Key), unredact(t.Value)] as const));
+  Object.fromEntries(
+    (tags ?? []).map((t) => [Redacted.value(t.Key), Redacted.value(t.Value)] as const),
+  );
+
+/** A desired tag record as the Forecast wire tag list. */
+export const toWireTags = (tags: RedactedTags): forecast.Tag[] =>
+  Object.entries(tags).map(([Key, Value]) => ({ Key: Redacted.make(Key), Value }));
 
 /**
  * Read the observed tags of a Forecast resource by ARN. Tag reads are
@@ -32,21 +32,16 @@ export const readForecastTags = Effect.fn(function* (arn: string) {
  * Sync tags on a Forecast resource: diff the OBSERVED cloud tags against the
  * desired set and apply only the delta.
  */
-export const syncForecastTags = Effect.fn(function* (
-  arn: string,
-  desiredTags: Record<string, string>,
-) {
+export const syncForecastTags = Effect.fn(function* (arn: string, desiredTags: RedactedTags) {
   const observedTags = yield* readForecastTags(arn);
-  const { removed, upsert } = diffTags(observedTags, desiredTags);
+  const { removed, upsert } = diffTags(observedTags, revealTagValues(desiredTags));
   if (upsert.length > 0) {
     yield* forecast.tagResource({
       ResourceArn: arn,
-      Tags: upsert.map((t) => ({ Key: t.Key, Value: t.Value })),
+      Tags: upsert.map((t) => ({ Key: Redacted.make(t.Key), Value: Redacted.make(t.Value) })),
     });
   }
   if (removed.length > 0) {
-    // TagKeys decodes as SensitiveString — wrap in Redacted for the encoder
-    // (which unwraps back to the plain string on the wire).
     yield* forecast.untagResource({
       ResourceArn: arn,
       TagKeys: removed.map((key) => Redacted.make(key)),

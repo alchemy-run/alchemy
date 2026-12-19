@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import path from "pathe";
 import { HELLO_PNG_BASE64, SENTIMENT_TEXT, SPEECH_TEXT, TRANSLATE_TEXT } from "./constants.ts";
@@ -101,7 +102,7 @@ export default AICapabilitiesTestFunction.make(
 
         if (request.method === "GET" && pathname === "/detect-sentiment") {
           const result = yield* detectSentiment({
-            Text: SENTIMENT_TEXT,
+            Text: Redacted.make(SENTIMENT_TEXT),
             LanguageCode: "en",
           });
           return yield* HttpServerResponse.json({

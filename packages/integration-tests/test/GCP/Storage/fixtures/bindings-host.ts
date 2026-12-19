@@ -2,6 +2,7 @@ import * as GCP from "@alchemy.run/gcp";
 import { ObjectRequestFailed } from "@alchemy.run/gcp/Storage/ObjectMedia";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import { serveProbes } from "../../bindingHost.ts";
 
 /** Object key and content seeded into the read-side buckets. */
@@ -34,6 +35,19 @@ export const GetAssets = seeded("GetAssets");
 export const PutAssets = bucket("PutAssets");
 export const DeleteAssets = seeded("DeleteAssets");
 export const SignAssets = seeded("SignAssets");
+export const SignPutAssets = bucket("SignPutAssets");
+/** Object the test uploads through a signed PUT URL. */
+export const SIGNED_PUT_KEY = "signed/upload.txt";
+export const SIGNED_PUT_TEXT = "hello through a signed PUT URL";
+export const MountReadAssets = seeded("MountReadAssets");
+export const MountWriteAssets = bucket("MountWriteAssets");
+
+/** Where the host mounts the two `MountBucket` buckets. */
+export const MOUNT_READ_PATH = "/mnt/read-assets";
+export const MOUNT_WRITE_PATH = "/mnt/write-assets";
+/** Object the host writes through the writable mount. */
+export const MOUNT_WRITE_KEY = "mounted/written.txt";
+export const MOUNT_WRITE_TEXT = "hello through Cloud Storage FUSE";
 
 /**
  * A 403 from the media endpoints: the fresh bucket grant has not
@@ -68,6 +82,16 @@ export default class StorageBindingsHost extends GCP.Function<StorageBindingsHos
     const putObject = yield* GCP.Storage.PutObject(PutAssets);
     const deleteObject = yield* GCP.Storage.DeleteObject(DeleteAssets);
     const signGetObjectUrl = yield* GCP.Storage.SignGetObjectUrl(SignAssets);
+    const signPutObjectUrl = yield* GCP.Storage.SignPutObjectUrl(SignPutAssets);
+    const mountedRead = yield* GCP.Storage.MountBucket(yield* MountReadAssets, {
+      path: MOUNT_READ_PATH,
+      readOnly: true,
+    });
+    const mountedWrite = yield* GCP.Storage.MountBucket(yield* MountWriteAssets, {
+      path: MOUNT_WRITE_PATH,
+      mountOptions: ["implicit-dirs"],
+    });
+    const fs = yield* FileSystem.FileSystem;
 
     return {
       fetch: serveProbes({
@@ -142,11 +166,34 @@ export default class StorageBindingsHost extends GCP.Function<StorageBindingsHos
         ),
         deleteObject: deleteObject({ object: SEED_KEY }).pipe(Effect.as({ deleted: SEED_KEY })),
         deleteObjectMissing: deleteObject({ object: "missing.txt" }),
+        mountBucketRead: Effect.gen(function* () {
+          const text = yield* fs.readFileString(`${mountedRead.path}/${SEED_KEY}`);
+          // A read-only mount refuses writes.
+          const write = yield* fs
+            .writeFileString(`${mountedRead.path}/refused.txt`, "no")
+            .pipe(Effect.result);
+          return { text, writeRefused: write._tag === "Failure" };
+        }),
+        mountBucketWrite: Effect.gen(function* () {
+          const file = `${mountedWrite.path}/${MOUNT_WRITE_KEY}`;
+          yield* fs.makeDirectory(`${mountedWrite.path}/mounted`, { recursive: true });
+          yield* fs.writeFileString(file, MOUNT_WRITE_TEXT);
+          return { text: yield* fs.readFileString(file) };
+        }),
         signGetObjectUrl: signGetObjectUrl({
           object: SEED_KEY,
           expiresIn: 600,
           contentType: "text/plain",
-        }).pipe(Effect.map((url) => ({ url }))),
+          contentDisposition: 'attachment; filename="hello.txt"',
+        }),
+        signPutObjectUrl: signPutObjectUrl({
+          object: SIGNED_PUT_KEY,
+          expiresIn: 600,
+          contentType: "text/plain",
+          contentLength: SIGNED_PUT_TEXT.length,
+          ifGenerationMatch: "0",
+          metadata: { source: "signed-put" },
+        }),
       }),
     };
   }).pipe(
@@ -157,5 +204,7 @@ export default class StorageBindingsHost extends GCP.Function<StorageBindingsHos
     Effect.provide(GCP.Storage.PutObjectHttp),
     Effect.provide(GCP.Storage.DeleteObjectHttp),
     Effect.provide(GCP.Storage.SignGetObjectUrlHttp),
+    Effect.provide(GCP.Storage.SignPutObjectUrlHttp),
+    Effect.provide(GCP.Storage.MountBucketLive),
   ),
 ) {}

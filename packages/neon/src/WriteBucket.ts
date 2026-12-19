@@ -13,13 +13,8 @@ export interface WriteBucketClient extends RuntimeStorageMethods<
   | "abortMultipartUpload"
   | "listMultipartUploads"
   | "listParts"
-> {
-  /** Presign an upload; the uploader must send the signed content type. */
-  presignPut(
-    key: string,
-    options?: { expiresIn?: number; contentType?: string },
-  ): ReturnType<RuntimeStorageMethods<"presign">["presign"]>;
-}
+  | "presignPut"
+> {}
 
 /**
  * Mutate a bucket. Managed clients request storage:read and storage:write because
@@ -31,6 +26,22 @@ export interface WriteBucketClient extends RuntimeStorageMethods<
  * ```typescript
  * const files = yield* Neon.WriteBucket(uploads);
  * yield* files.put("message.txt", "hello", { ContentType: "text/plain" });
+ * ```
+ *
+ * ### Presign Uploads
+ * `presignPut` takes S3's `PutObject` fields besides the key, plus
+ * `expiresIn`, and signs each one. It returns the request the browser
+ * sends: `headers` holds the signed headers it must send as they are.
+ *
+ * **Example:** Pin the type and size, and refuse to overwrite
+ * ```typescript
+ * const upload = yield* files.presignPut("uploads/avatar.png", {
+ *   ContentType: "image/png",
+ *   ContentLength: size,
+ *   IfNoneMatch: "*",
+ *   expiresIn: 120,
+ * });
+ * // fetch(upload.url, { method: upload.method, headers: upload.headers, body })
  * ```
  *
  * @binding

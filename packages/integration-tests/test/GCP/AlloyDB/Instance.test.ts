@@ -6,8 +6,10 @@ import * as alloydb from "@distilled.cloud/gcp/alloydb_v1";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { interruptDestroy } from "../../interruptDestroy.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -56,7 +58,7 @@ test.provider(
 );
 
 test.provider.skipIf(!runLifecycle)(
-  "create, update, and delete an alloydb instance",
+  "create, update, and delete an alloydb instance through an interrupted destroy",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -68,7 +70,7 @@ test.provider.skipIf(!runLifecycle)(
             pscConfig: { pscEnabled: true },
             displayName: "alchemy-test-instance-cluster",
             labels: { env: "test" },
-            initialUser: { user: "postgres", password: "AlchemyTest1" },
+            initialUser: { user: "postgres", password: Redacted.make("AlchemyTest1") },
             automatedBackupPolicy: { enabled: false },
             continuousBackupConfig: { enabled: false },
           });
@@ -138,6 +140,14 @@ test.provider.skipIf(!runLifecycle)(
       expect(refetched.labels?.env).toEqual("prod");
       expect(refetched.labels?.role).toEqual("primary");
 
+      // The destroy is interrupted once the instance is DELETING, so the next
+      // one has to finish a delete already under way.
+      yield* interruptDestroy(stack, {
+        status: alloydb
+          .getProjectsLocationsClustersInstances({ name: created.instance.name })
+          .pipe(Effect.map((instance) => instance.state)),
+        deleting: "DELETING",
+      });
       yield* stack.destroy();
 
       const gone = yield* waitUntilGone(created.instance.name);
@@ -155,13 +165,11 @@ const MIGRATIONS_PASSWORD = "AlchemyTest1";
 const appliedMigrations = (instance: string) =>
   alloydb
     .executeSqlProjectsLocationsClustersInstances({
+      database: "postgres",
+      user: "postgres",
+      password: Redacted.make(MIGRATIONS_PASSWORD),
+      sqlStatement: "SELECT name FROM __alchemy_migrations ORDER BY id",
       instance,
-      body: {
-        database: "postgres",
-        user: "postgres",
-        password: MIGRATIONS_PASSWORD,
-        sqlStatement: "SELECT name FROM __alchemy_migrations ORDER BY id",
-      },
     })
     .pipe(
       Effect.map((response) => {
@@ -184,7 +192,7 @@ test.provider.skipIf(!!process.env.FAST)(
         const cluster = yield* GCP.AlloyDB.Cluster("MigrationsDb", {
           location: "us-central1",
           pscConfig: { pscEnabled: true },
-          initialUser: { user: "postgres", password: MIGRATIONS_PASSWORD },
+          initialUser: { user: "postgres", password: Redacted.make(MIGRATIONS_PASSWORD) },
           automatedBackupPolicy: { enabled: false },
           continuousBackupConfig: { enabled: false },
         });
@@ -195,7 +203,7 @@ test.provider.skipIf(!!process.env.FAST)(
           dataApiAccess: "ENABLED",
           migrations: dir,
           migrationsUser: "postgres",
-          migrationsPassword: MIGRATIONS_PASSWORD,
+          migrationsPassword: Redacted.make(MIGRATIONS_PASSWORD),
         });
       });
 

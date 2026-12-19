@@ -63,8 +63,8 @@ export interface CustomTrustStoreAttributes {
   status: CustomTrustStoreStatus;
   /** When the certificate was uploaded to Cloudflare. */
   uploadedOn: string;
-  /** When the certificate was last modified. */
-  updatedAt: string;
+  /** When the certificate was last modified, if Cloudflare reports it. */
+  updatedAt: string | undefined;
 }
 
 export type CustomTrustStore = Resource<
@@ -136,7 +136,7 @@ export const CustomTrustStoreProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          acm.listCustomTrustStores.pages({ zoneId: zone.id }).pipe(
+          acm.listCustomTrustStore.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -253,7 +253,7 @@ export const CustomTrustStoreProvider = () =>
 type ObservedTrustStore =
   | acm.GetCustomTrustStoreResponse
   | acm.CreateCustomTrustStoreResponse
-  | acm.ListCustomTrustStoresResponse["result"][number];
+  | acm.CustomTrustStore;
 
 /**
  * Deletion is asynchronous — a certificate lingers in `pending_deletion`
@@ -282,7 +282,7 @@ const getTrustStore = (zoneId: string, id: string) =>
  * differences (trailing newline, CRLF) don't defeat the match.
  */
 const findByCertificate = (zoneId: string, certificate: string) =>
-  acm.listCustomTrustStores.items({ zoneId }).pipe(
+  acm.listCustomTrustStore.items({ zoneId }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk).find(
@@ -304,5 +304,5 @@ const toAttributes = (zoneId: string, cert: ObservedTrustStore): CustomTrustStor
   signature: cert.signature,
   status: cert.status,
   uploadedOn: cert.uploadedOn,
-  updatedAt: cert.updatedAt,
+  updatedAt: cert.updatedAt ?? undefined,
 });

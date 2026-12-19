@@ -1,4 +1,5 @@
 import * as Fly from "@alchemy.run/fly";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -59,20 +60,18 @@ export default class BindingsApi extends Fly.Service<BindingsApi>()(
         if (path === "/health") {
           const resolvedApp = yield* appName;
           const resolvedSecret = yield* secretName;
-          const token = process.env.FLY_API_TOKEN ?? "";
+          // Read through Config, which unpacks Alchemy's bound Redacted form.
+          const token = Redacted.value(yield* Config.Redacted("FLY_API_TOKEN").pipe(Effect.orDie));
           return yield* HttpServerResponse.json({
             ok: true,
             appName: resolvedApp,
             secretName: resolvedSecret,
             hasFlySecretMarkerEnv: process.env.FLY_SECRET_Marker !== undefined,
-            hasToken: token.length > 0,
-            tokenKind: token.startsWith("{")
-              ? "marker"
-              : token.startsWith("FlyV1")
-                ? "flyv1"
-                : token.length > 0
-                  ? "other"
-                  : "missing",
+            tokenKind: token.startsWith("FlyV1 ")
+              ? "flyv1"
+              : token.startsWith("{")
+                ? "marker"
+                : "other",
           });
         }
 
@@ -104,7 +103,7 @@ export default class BindingsApi extends Fly.Service<BindingsApi>()(
           return yield* HttpServerResponse.json({
             ok: true,
             name: got.name,
-            hasValue: typeof got.value === "string" && got.value.length > 0,
+            hasValue: got.value !== undefined && Redacted.value(got.value).length > 0,
           });
         }
 
@@ -136,7 +135,7 @@ export default class BindingsApi extends Fly.Service<BindingsApi>()(
         if (path === "/encrypt" && request.method === "POST") {
           const body = (yield* request.json) as { text?: string };
           return yield* encrypt({
-            plaintext: new TextEncoder().encode(body.text ?? ""),
+            plaintext: Redacted.make(new TextEncoder().encode(body.text ?? "")),
           }).pipe(
             Effect.flatMap((enc) =>
               HttpServerResponse.json({
@@ -164,7 +163,7 @@ export default class BindingsApi extends Fly.Service<BindingsApi>()(
         if (path === "/sign" && request.method === "POST") {
           const body = (yield* request.json) as { text?: string };
           return yield* sign({
-            plaintext: new TextEncoder().encode(body.text ?? ""),
+            plaintext: Redacted.make(new TextEncoder().encode(body.text ?? "")),
           }).pipe(
             Effect.flatMap((signed) =>
               HttpServerResponse.json({
@@ -181,7 +180,7 @@ export default class BindingsApi extends Fly.Service<BindingsApi>()(
             signature?: string;
           };
           return yield* verify({
-            plaintext: new TextEncoder().encode(body.text ?? ""),
+            plaintext: Redacted.make(new TextEncoder().encode(body.text ?? "")),
             signature: b64ToBytes(body.signature ?? ""),
           }).pipe(
             Effect.flatMap((checked) => HttpServerResponse.json({ valid: checked.valid })),

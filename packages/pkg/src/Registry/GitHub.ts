@@ -5,6 +5,7 @@ import * as Apps from "@distilled.cloud/github/apps";
 import * as Checks from "@distilled.cloud/github/checks";
 import * as Issues from "@distilled.cloud/github/issues";
 import * as Pulls from "@distilled.cloud/github/pulls";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -118,10 +119,8 @@ export const renderComment = (
   ].join("\n");
 
 /** Render any GitHub operation failure for logs and error responses. */
-export const describe = (error: {
-  readonly _tag: string;
-  readonly message?: string | undefined;
-}) => (error.message ? `${error._tag}: ${error.message}` : error._tag);
+export const describe = (error: { readonly _tag: string; readonly message?: string | undefined }) =>
+  error.message ? `${error._tag}: ${error.message}` : error._tag;
 
 const USER_AGENT = "alchemy-pkg";
 
@@ -187,7 +186,7 @@ const make = Effect.gen(function* () {
         );
         const now = yield* Clock.currentTimeMillis;
         return {
-          value: access.token,
+          value: reveal(access.token),
           ttl: Duration.subtract(
             Duration.millis(Math.max(0, Date.parse(access.expires_at) - now)),
             TOKEN_MARGIN,

@@ -5,6 +5,8 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as spectrum from "@distilled.cloud/cloudflare/spectrum";
 import * as zones from "@distilled.cloud/cloudflare/zones";
+import * as NodeDatagramSocket from "@effect/platform-node/NodeDatagramSocket";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Cause from "effect/Cause";
@@ -12,6 +14,10 @@ import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { testName } from "../../names.ts";
+import { resolveAuthoritativeIpv4 } from "../Utils/Http.ts";
+import SpectrumTcpWorker from "./fixtures/tcp-worker.ts";
+import SpectrumUdpWorker from "./fixtures/udp-worker.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -100,7 +106,7 @@ test.provider(
       const error = yield* spectrum
         .createApp({
           zoneId,
-          dns: { type: "CNAME", name: `alchemy-spectrum-gate.${zoneName}` },
+          dns: { type: "CNAME", name: `${testName("alchemy-spectrum-gate")}.${zoneName}` },
           protocol: "tcp/22",
           originDirect: ["tcp://192.0.2.1:22"],
         })
@@ -132,7 +138,7 @@ test.provider.skipIf(!entitledZoneId)(
     Effect.gen(function* () {
       const zoneId = entitledZoneId!;
       const entitledZoneName = yield* resolveEntitledZoneName(zoneId);
-      const dnsName = `alchemy-spectrum-lifecycle.${entitledZoneName}`;
+      const dnsName = `${testName("alchemy-spectrum-lifecycle")}.${entitledZoneName}`;
 
       yield* stack.destroy();
       yield* purgeApps(zoneId, dnsName, "tcp/22");
@@ -206,7 +212,7 @@ test.provider.skipIf(!entitledZoneId)(
     Effect.gen(function* () {
       const zoneId = entitledZoneId!;
       const entitledZoneName = yield* resolveEntitledZoneName(zoneId);
-      const dnsName = `alchemy-spectrum-adopt.${entitledZoneName}`;
+      const dnsName = `${testName("alchemy-spectrum-adopt")}.${entitledZoneName}`;
 
       yield* stack.destroy();
       yield* purgeApps(zoneId, dnsName, "tcp/22");
@@ -321,7 +327,7 @@ test.provider.skipIf(!entitledZoneId)(
     Effect.gen(function* () {
       const zoneId = entitledZoneId!;
       const entitledZoneName = yield* resolveEntitledZoneName(zoneId);
-      const dnsName = `alchemy-spectrum-list.${entitledZoneName}`;
+      const dnsName = `${testName("alchemy-spectrum-list")}.${entitledZoneName}`;
 
       yield* stack.destroy();
       yield* purgeApps(zoneId, dnsName, "tcp/22");
@@ -352,6 +358,194 @@ test.provider.skipIf(!entitledZoneId)(
       "live",
     ],
     timeout: 120_000,
+  },
+);
+
+const decoder = new TextDecoder();
+
+/**
+ * Open a TCP connection to the application's edge hostname, send one line
+ * and read until it comes back upper-cased. Retried while the edge record
+ * and the Worker origin propagate.
+ */
+const tcpRoundTrip = (host: string, port: number, message: string) =>
+  Effect.gen(function* () {
+    const socket = yield* NodeSocket.makeNet({ host, port, openTimeout: "5 seconds" });
+    const { pull } = yield* socket.reader;
+    const writer = yield* socket.writer;
+    yield* writer.write(`${message}\n`);
+    const expected = `${message.toUpperCase()}\n`;
+    let received = "";
+    while (!received.includes(expected)) {
+      for (const chunk of yield* pull) {
+        received += typeof chunk === "string" ? chunk : decoder.decode(chunk);
+      }
+    }
+    return received;
+  }).pipe(
+    Effect.scoped,
+    Effect.timeout("15 seconds"),
+    Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 12 }),
+  );
+
+// Unlike every other origin, a Worker origin is accepted on the Free
+// testing zone, so the whole lifecycle runs without an entitled zone. A zone
+// gets one Worker-origin application on one port.
+test.provider(
+  "Worker origin — TCP through Spectrum reaches the Worker's connect handler",
+  (stack) =>
+    Effect.gen(function* () {
+      const zoneId = yield* resolveZoneId;
+      const dnsName = `${testName("alchemy-spectrum-tcp")}.${zoneName}`;
+
+      yield* stack.destroy();
+      yield* purgeApps(zoneId, dnsName, "tcp/9000");
+
+      const { worker, app } = yield* stack.deploy(
+        Effect.gen(function* () {
+          const worker = yield* SpectrumTcpWorker;
+          const app = yield* Cloudflare.Spectrum.Application("Tcp", {
+            zoneId,
+            dns: { type: "CNAME", name: dnsName },
+            protocol: "tcp/9000",
+            trafficType: "worker",
+            originWorkerId: worker.workerId,
+          });
+          return { worker, app };
+        }),
+      );
+
+      expect(app.trafficType).toEqual("worker");
+      expect(app.originWorkerId).toEqual(worker.workerId);
+      expect(app.originDirect).toBeUndefined();
+
+      const live = yield* getApp(zoneId, app.appId);
+      expect("trafficType" in live && live.trafficType).toEqual("worker");
+      expect("originWorkerId" in live && live.originWorkerId).toEqual(worker.workerId);
+
+      // The edge record is a CNAME to the application's anycast name.
+      // Resolve it through authoritative nameservers and connect by
+      // address: an early system lookup would cache NXDOMAIN for the zone's
+      // SOA minimum.
+      const address = yield* resolveAuthoritativeIpv4(dnsName);
+      const received = yield* tcpRoundTrip(address, 9000, "ping");
+      expect(received).toEqual("hello\nPING\n");
+
+      // An unchanged redeploy is a no-op.
+      const plan = yield* stack.plan(
+        Effect.gen(function* () {
+          const worker = yield* SpectrumTcpWorker;
+          return yield* Cloudflare.Spectrum.Application("Tcp", {
+            zoneId,
+            dns: { type: "CNAME", name: dnsName },
+            protocol: "tcp/9000",
+            trafficType: "worker",
+            originWorkerId: worker.workerId,
+          });
+        }),
+      );
+      expect(plan.resources.Tcp?.action).toEqual("noop");
+
+      yield* stack.destroy();
+
+      const gone = yield* findApp(zoneId, dnsName, "tcp/9000");
+      expect(gone).toBeUndefined();
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:cloudflare",
+      "provider:cloudflare:spectrum",
+      "provider:cloudflare:worker",
+      "provider:cloudflare:zone",
+      "live",
+    ],
+    timeout: 240_000,
+  },
+);
+
+/**
+ * Send each message as its own datagram on one UDP flow and collect one
+ * reply per message. Retried (on a fresh flow) while the edge record and the
+ * Worker origin propagate: a datagram sent too early is simply lost.
+ */
+const udpRoundTrip = Effect.fn(
+  function* (host: string, port: number, messages: ReadonlyArray<string>) {
+    const socket = yield* NodeDatagramSocket.make({ connect: { address: host, port } });
+    const reader = yield* socket.reader;
+    const writer = yield* socket.writer;
+    const replies: Array<string> = [];
+    for (const [index, message] of messages.entries()) {
+      yield* writer.write({ payload: message });
+      while (replies.length <= index) {
+        for (const datagram of yield* reader.pull) {
+          replies.push(decoder.decode(datagram.payload));
+        }
+      }
+    }
+    return replies;
+  },
+  Effect.scoped,
+  Effect.timeout("5 seconds"),
+  Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 18 }),
+);
+
+// Like TCP, a UDP Worker origin is accepted on the Free testing zone. A zone
+// gets one UDP Worker-origin application next to its TCP one.
+test.provider(
+  "Worker origin — UDP through Spectrum reaches the Worker's connect handler",
+  Effect.fn(function* (stack) {
+    const zoneId = yield* resolveZoneId;
+    const dnsName = `${testName("alchemy-spectrum-udp")}.${zoneName}`;
+
+    yield* stack.destroy();
+    yield* purgeApps(zoneId, dnsName, "udp/9000");
+
+    const program = Effect.gen(function* () {
+      const worker = yield* SpectrumUdpWorker;
+      const app = yield* Cloudflare.Spectrum.Application("Udp", {
+        zoneId,
+        dns: { type: "CNAME", name: dnsName },
+        protocol: "udp/9000",
+        trafficType: "worker",
+        originWorkerId: worker.workerId,
+      });
+      return { worker, app };
+    });
+    const { worker, app } = yield* stack.deploy(program);
+
+    expect(app.protocol).toEqual("udp/9000");
+    expect(app.trafficType).toEqual("worker");
+    expect(app.originWorkerId).toEqual(worker.workerId);
+
+    const live = yield* getApp(zoneId, app.appId);
+    expect(live.protocol).toEqual("udp/9000");
+    expect("originWorkerId" in live && live.originWorkerId).toEqual(worker.workerId);
+
+    // Two datagrams on one flow come back as two replies: the handler
+    // reads one packet per chunk and writes one packet per write, and
+    // sees the socket as UDP.
+    const address = yield* resolveAuthoritativeIpv4(dnsName);
+    const replies = yield* udpRoundTrip(address, 9000, ["ping", "pong"]);
+    expect(replies).toEqual(["udp:PING", "udp:PONG"]);
+
+    // An unchanged redeploy is a no-op.
+    const plan = yield* stack.plan(program);
+    expect(plan.resources.Udp?.action).toEqual("noop");
+
+    yield* stack.destroy();
+
+    const gone = yield* findApp(zoneId, dnsName, "udp/9000");
+    expect(gone).toBeUndefined();
+  }, logLevel),
+  {
+    tags: [
+      "provider:cloudflare",
+      "provider:cloudflare:spectrum",
+      "provider:cloudflare:worker",
+      "provider:cloudflare:zone",
+      "live",
+    ],
+    timeout: 240_000,
   },
 );
 

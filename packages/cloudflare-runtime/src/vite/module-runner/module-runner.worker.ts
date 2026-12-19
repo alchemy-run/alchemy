@@ -1,4 +1,4 @@
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, waitUntil } from "cloudflare:workers";
 import { ModuleRunner, ssrDynamicImportKey, ssrModuleExportsKey } from "vite/module-runner";
 import {
   ENVIRONMENT_NAME_HEADER,
@@ -65,12 +65,22 @@ export class CallbackRegistry {
 
 const callbacks = new CallbackRegistry();
 
-/** Runs `callback` inside the module runner Durable Object's `IoContext`. */
-const runInModuleRunner = <T>(env: Env, callback: () => Promise<T>): Promise<T> =>
-  callbacks.run(
+/**
+ * Runs `callback` inside the module runner Durable Object's `IoContext`.
+ *
+ * The operation is kept alive with `waitUntil`: an import is cached, so a
+ * request that returns early (or whose client disconnects) would otherwise
+ * cancel the RPC and leave every later request awaiting that cached import
+ * hanging (cloudflare/workers-sdk#16385).
+ */
+const runInModuleRunner = <T>(env: Env, callback: () => Promise<T>): Promise<T> => {
+  const operation = callbacks.run(
     (id) => env.__DISTILLED_MODULE_RUNNER__.get("singleton").executeCallback(id),
     callback,
   );
+  waitUntil(operation);
+  return operation;
+};
 
 /**
  * Retrieves a specific export from a Worker entry module using the module runner.
@@ -132,7 +142,7 @@ export class ModuleRunnerDO extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  send(environmentName: string, data: string): void {
+  async send(environmentName: string, data: string): Promise<void> {
     const webSocket = this.webSockets.get(environmentName);
     if (!webSocket) {
       throw new NotInitializedError(environmentName);
@@ -163,7 +173,10 @@ export class ModuleRunnerDO extends DurableObject<Env> {
       console.error("Failed to determine the Worker entry's export types:", error);
       data = null;
     }
-    this.send(environmentName, JSON.stringify({ type: "custom", event: EXPORT_TYPES_EVENT, data }));
+    await this.send(
+      environmentName,
+      JSON.stringify({ type: "custom", event: EXPORT_TYPES_EVENT, data }),
+    );
   }
 
   private async import(environmentName: string, id: string): Promise<unknown> {
@@ -199,7 +212,10 @@ export class ModuleRunnerDO extends DurableObject<Env> {
             // This is because `import.meta.send` may be called within a Worker's request context.
             // Directly using a WebSocket created in another context would be forbidden.
             const stub = env.__DISTILLED_MODULE_RUNNER__.get("singleton");
-            stub.send(environmentName, JSON.stringify(data));
+            // Keep the caller's request alive until the message is sent: a
+            // request whose response has an empty body otherwise ends first
+            // and the RPC is cancelled.
+            waitUntil(stub.send(environmentName, JSON.stringify(data)));
           },
           invoke: async (data) => {
             const response = await env.__DISTILLED_INVOKE_MODULE__.fetch(

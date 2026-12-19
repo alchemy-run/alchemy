@@ -1,4 +1,4 @@
-import * as originCa from "@distilled.cloud/cloudflare/origin-ca-certificates";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -177,7 +177,7 @@ export const OriginCaCertificateProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          originCa.listOriginCaCertificates.pages({ zoneId: zone.id }).pipe(
+          ssl.listOriginCaCertificates.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -211,7 +211,7 @@ export const OriginCaCertificateProvider = () =>
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ output, olds }) {
+    read: Effect.fn(function* ({ output, olds, previous }) {
       // Owned path: refresh by our persisted certificate id. A revoked
       // certificate is still returned by GET (with `revokedAt` set) but is
       // gone for all practical purposes.
@@ -233,6 +233,9 @@ export const OriginCaCertificateProvider = () =>
       if (typeof olds?.hostnames?.[0] !== "string") return undefined;
       const matches = yield* findByHostnames(olds.hostnames);
       if (matches.length !== 1) return undefined;
+      // A replacement issues a new certificate for the same hostnames: the
+      // one it is replacing is not the replacement.
+      if (matches[0].id === previous?.certificateId) return undefined;
       const observed = yield* getCertificate(matches[0].id!);
       return observed ? Unowned(toAttributes(observed, olds)) : undefined;
     }),
@@ -249,7 +252,7 @@ export const OriginCaCertificateProvider = () =>
       // PEM comes back in the create response. Ids are server-assigned, so
       // there is no AlreadyExists race to tolerate.
       if (!observed) {
-        const created = yield* originCa.createOriginCaCertificate({
+        const created = yield* ssl.createOriginCaCertificate({
           csr: news.csr,
           hostnames: news.hostnames,
           requestType: news.requestType,
@@ -279,7 +282,7 @@ export const OriginCaCertificateProvider = () =>
       // transient failure, then read back: a revoked/absent certificate
       // counts as deleted; a still-live one re-raises so the leak is never
       // silent.
-      yield* originCa.deleteOriginCaCertificate({ certificateId: output.certificateId }).pipe(
+      yield* ssl.deleteOriginCaCertificate({ certificateId: output.certificateId }).pipe(
         Effect.retry({
           while: (e) => e._tag === "CertificateRevocationFailed",
           schedule: Schedule.exponential("500 millis"),
@@ -305,7 +308,7 @@ const DEFAULT_VALIDITY = 5475;
  * an already-revoked certificate (`revokedAt` set).
  */
 const getCertificate = (certificateId: string) =>
-  originCa.getOriginCaCertificate({ certificateId }).pipe(
+  ssl.getOriginCaCertificate({ certificateId }).pipe(
     Effect.map((cert) => (cert.revokedAt ? undefined : cert)),
     Effect.catchTag("CertificateNotFound", () => Effect.undefined),
   );
@@ -323,8 +326,8 @@ const findByHostnames = (hostnames: string[]) =>
     const hostname = hostnames[0].replace(/^\*\./, "");
     const zoneId = yield* resolveZoneIdForHostname(accountId, hostname);
     if (!zoneId) return [];
-    const certs = yield* originCa.listOriginCaCertificates.items({ zoneId }).pipe(
-      Stream.filter((cert) => sameHostnames([...cert.hostnames], hostnames)),
+    const certs = yield* ssl.listOriginCaCertificates.items({ zoneId }).pipe(
+      Stream.filter((cert) => sameHostnames([...(cert.hostnames ?? [])], hostnames)),
       Stream.runCollect,
     );
     return [...certs].sort((a, b) => (a.id ?? "").localeCompare(b.id ?? ""));
@@ -355,7 +358,7 @@ type CertificateShape = {
   id?: string | null;
   certificate?: string | null;
   csr?: string | null;
-  hostnames: readonly string[];
+  hostnames?: readonly string[] | null;
   requestType?: string | null;
   requestedValidity?: number | null;
   expiresOn?: string | null;
@@ -376,7 +379,7 @@ const toAttributes = (
   certificateId: cert.id!,
   certificate: cert.certificate ?? "",
   csr: cert.csr ?? fallback?.csr ?? "",
-  hostnames: [...cert.hostnames],
+  hostnames: [...(cert.hostnames ?? [])],
   requestType: (cert.requestType ?? fallback?.requestType ?? "origin-rsa") as RequestType,
   requestedValidity: cert.requestedValidity ?? fallback?.requestedValidity ?? DEFAULT_VALIDITY,
   expiresOn: cert.expiresOn ?? undefined,

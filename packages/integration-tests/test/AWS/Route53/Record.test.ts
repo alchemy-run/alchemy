@@ -8,6 +8,7 @@ import { isResourceState, State, type ResourceState } from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { expectDeployFails } from "../../lookup.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -458,14 +459,14 @@ test.provider(
           Effect.gen(function* () {
             const zone = yield* HostedZone("WildcardZone", { name: zoneName });
             const record = yield* Record("WildcardRecord", {
-              hostedZoneId: zone.id,
+              hostedZoneId: zone.hostedZoneId,
               name: `*.${zoneName}`,
               type: "TXT",
               ttl: "60 seconds",
               records: [value],
             });
             const records = yield* Records("WildcardRecords", {
-              hostedZoneId: zone.id,
+              hostedZoneId: zone.hostedZoneId,
               type: "TXT",
               names: [`*.set.${zoneName}`],
               ttl: "60 seconds",
@@ -482,7 +483,7 @@ test.provider(
       expect(updated.records.records).toEqual(['"v2"']);
 
       const live = yield* route53.listResourceRecordSets({
-        HostedZoneId: normalizeId(updated.zone.id),
+        HostedZoneId: normalizeId(updated.zone.hostedZoneId),
       });
       const txt = (live.ResourceRecordSets ?? [])
         .filter((set) => set.Type === "TXT")
@@ -497,7 +498,7 @@ test.provider(
 
       yield* stack.destroy();
       const zoneGone = yield* route53
-        .getHostedZone({ Id: normalizeId(updated.zone.id) })
+        .getHostedZone({ Id: normalizeId(updated.zone.hostedZoneId) })
         .pipe(Effect.flip);
       expect(zoneGone._tag).toBe("NoSuchHostedZone");
     }),
@@ -524,14 +525,14 @@ test.provider(
           Effect.gen(function* () {
             const zone = yield* HostedZone("SwapZone", { name: zoneName });
             yield* Record("SwapRecord1", {
-              hostedZoneId: zone.id,
+              hostedZoneId: zone.hostedZoneId,
               name: first,
               type: "TXT",
               ttl: "60 seconds",
               records: ['"site"'],
             });
             yield* Record("SwapRecord2", {
-              hostedZoneId: zone.id,
+              hostedZoneId: zone.hostedZoneId,
               name: second,
               type: "TXT",
               ttl: "60 seconds",
@@ -545,7 +546,7 @@ test.provider(
       const zone = yield* deployRecords(apex, www);
 
       const live = yield* route53.listResourceRecordSets({
-        HostedZoneId: normalizeId(zone.id),
+        HostedZoneId: normalizeId(zone.hostedZoneId),
       });
       const names = (live.ResourceRecordSets ?? [])
         .filter((set) => set.Type === "TXT")
@@ -556,8 +557,158 @@ test.provider(
       // The zone has no `forceDestroy`, so destroy only succeeds when both
       // records were deleted.
       yield* stack.destroy();
-      const zoneGone = yield* route53.getHostedZone({ Id: normalizeId(zone.id) }).pipe(Effect.flip);
+      const zoneGone = yield* route53
+        .getHostedZone({ Id: normalizeId(zone.hostedZoneId) })
+        .pipe(Effect.flip);
       expect(zoneGone._tag).toBe("NoSuchHostedZone");
+    }),
+  { tags: ["provider:aws", "provider:aws:route53", "live"], timeout: 240_000 },
+);
+
+// A record without `hostedZoneId` infers its zone from its name (#2852).
+
+const zoneNameFor = (prefix: string, stage: string) =>
+  `${prefix}-${stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}.alchemy-route53-test.com`;
+
+const expectZoneGone = (hostedZoneId: string) =>
+  Effect.gen(function* () {
+    const gone = yield* route53.getHostedZone({ Id: normalizeId(hostedZoneId) }).pipe(Effect.flip);
+    expect(gone._tag).toBe("NoSuchHostedZone");
+  });
+
+// Route 53 lists zone names in lowercase, whatever case they were created
+// or asked for in.
+test.provider(
+  "infers the hosted zone of a mixed-case record name",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const zoneName = zoneNameFor("case", stack.stage);
+      const zone = () => HostedZone("CaseZone", { name: zoneName });
+
+      const created = yield* stack.deploy(zone());
+      const record = yield* stack.deploy(
+        Effect.gen(function* () {
+          yield* zone();
+          return yield* Record("CaseRecord", {
+            name: `WWW.${zoneName.toUpperCase()}`,
+            type: "TXT",
+            ttl: "60 seconds",
+            records: ['"case"'],
+          });
+        }),
+      );
+      expect(normalizeId(record.hostedZoneId)).toBe(normalizeId(created.hostedZoneId));
+
+      const live = yield* route53.listResourceRecordSets({
+        HostedZoneId: normalizeId(created.hostedZoneId),
+      });
+      expect(
+        (live.ResourceRecordSets ?? []).filter((set) => set.Type === "TXT").map((set) => set.Name),
+      ).toEqual([`www.${zoneName}.`]);
+
+      yield* stack.destroy();
+      yield* expectZoneGone(created.hostedZoneId);
+    }),
+  { tags: ["provider:aws", "provider:aws:route53", "live"], timeout: 240_000 },
+);
+
+// A private zone shares the public zone's name (split-horizon DNS). It is
+// neither the zone to write to nor a second candidate that makes the public
+// one ambiguous. (Route 53's order between same-name zones isn't creation
+// order, so whether the private zone is listed first can't be arranged.)
+test.provider(
+  "infers the public hosted zone when a private zone has the same name",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const zoneName = zoneNameFor("split", stack.stage);
+      const privateZone = Effect.gen(function* () {
+        const vpc = yield* AWS.EC2.Vpc("SplitVpc", {
+          cidrBlock: "10.63.0.0/24",
+          enableDnsSupport: true,
+          enableDnsHostnames: true,
+        });
+        return yield* HostedZone("SplitPrivateZone", {
+          name: zoneName,
+          privateZone: true,
+          vpc: { vpcId: vpc.vpcId, vpcRegion: "us-west-2" },
+        });
+      });
+      const publicZone = HostedZone("SplitPublicZone", { name: zoneName });
+
+      const priv = yield* stack.deploy(privateZone);
+      const pub = yield* stack.deploy(
+        Effect.gen(function* () {
+          yield* privateZone;
+          return yield* publicZone;
+        }),
+      );
+      const record = yield* stack.deploy(
+        Effect.gen(function* () {
+          yield* privateZone;
+          yield* publicZone;
+          return yield* Record("SplitRecord", {
+            name: `www.${zoneName}`,
+            type: "TXT",
+            ttl: "60 seconds",
+            records: ['"public"'],
+          });
+        }),
+      );
+      expect(normalizeId(record.hostedZoneId)).toBe(normalizeId(pub.hostedZoneId));
+
+      yield* stack.destroy();
+      yield* expectZoneGone(pub.hostedZoneId);
+      yield* expectZoneGone(priv.hostedZoneId);
+    }),
+  { tags: ["provider:aws", "provider:aws:route53", "live"], timeout: 300_000 },
+);
+
+// Two public zones with one name: only one of them is delegated, and the
+// account can't say which. Inference refuses; an explicit id still works.
+test.provider(
+  "refuses to infer between two public hosted zones with the same name",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const zoneName = zoneNameFor("twin", stack.stage);
+      const zones = Effect.gen(function* () {
+        const first = yield* HostedZone("TwinZoneA", { name: zoneName });
+        const second = yield* HostedZone("TwinZoneB", { name: zoneName });
+        return { first, second };
+      });
+      const record = (hostedZoneId?: string) =>
+        Record("TwinRecord", {
+          hostedZoneId,
+          name: `www.${zoneName}`,
+          type: "TXT",
+          ttl: "60 seconds",
+          records: ['"twin"'],
+        });
+
+      const { first, second } = yield* stack.deploy(zones);
+      yield* expectDeployFails(
+        stack.deploy(
+          Effect.gen(function* () {
+            yield* zones;
+            yield* record();
+          }),
+        ),
+        ["AmbiguousHostedZone", normalizeId(first.hostedZoneId), normalizeId(second.hostedZoneId)],
+      );
+
+      const explicit = yield* stack.deploy(
+        Effect.gen(function* () {
+          const { second } = yield* zones;
+          return yield* record(second.hostedZoneId);
+        }),
+      );
+      expect(normalizeId(explicit.hostedZoneId)).toBe(normalizeId(second.hostedZoneId));
+
+      yield* stack.destroy();
+      yield* expectZoneGone(first.hostedZoneId);
+      yield* expectZoneGone(second.hostedZoneId);
     }),
   { tags: ["provider:aws", "provider:aws:route53", "live"], timeout: 240_000 },
 );
