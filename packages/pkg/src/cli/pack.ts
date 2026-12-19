@@ -2,6 +2,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { exec } from "alchemy/Util/exec";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Config from "effect/Config";
+import * as Console from "effect/Console";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -576,6 +577,11 @@ export interface PackOptions {
   readonly since?: string;
   readonly all?: boolean;
   readonly rebuildAllPaths?: ReadonlyArray<string>;
+  /**
+   * Print the name of each package that would be packed, one a line, and
+   * pack nothing: a job that runs before the pack can ask what it will hold.
+   */
+  readonly list?: boolean;
 }
 
 /**
@@ -585,17 +591,11 @@ export interface PackOptions {
  */
 export const tarballFile = (name: string) => `${name.replace(/^@/, "").replace("/", "+")}.tgz`;
 
-/** What {@link select} needs of {@link PackOptions}. */
-export type SelectOptions = Pick<
-  PackOptions,
-  "cwd" | "groups" | "since" | "all" | "rebuildAllPaths"
->;
-
 /**
- * The packages {@link pack} packs with these options, and what each depends
- * on among them, in the order the groups list them. Nothing is built or written.
+ * Pack every discovered package into `out` with a manifest describing each
+ * tarball. Nothing here talks to the registry.
  */
-export const select = Effect.fn("select")(function* (options: SelectOptions) {
+export const pack = Effect.fn("pack")(function* (options: PackOptions) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
@@ -669,18 +669,10 @@ export const select = Effect.fn("select")(function* (options: SelectOptions) {
       `Selected ${packages.length} package(s) changed since ${since}, including dependents and dependencies.`,
     );
   }
-  return { head, packages, byName, dependencies };
-});
-
-/**
- * Pack every discovered package into `out` with a manifest describing each
- * tarball. Nothing here talks to the registry.
- */
-export const pack = Effect.fn("pack")(function* (options: PackOptions) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-
-  const { head, packages, byName, dependencies } = yield* select(options);
+  if (options.list) {
+    yield* Console.log(packages.map((pkg) => pkg.name).join("\n"));
+    return undefined;
+  }
   const levels = yield* dependencyLevels(dependencies);
 
   // The output directory is replaced wholesale, so it has to be a proper

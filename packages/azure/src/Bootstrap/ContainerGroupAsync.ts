@@ -12,30 +12,12 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
+import { revealEnvValue } from "alchemy/Util/EnvValue";
 
 /** The shape an async handler file default-exports. */
 export interface AsyncHandler {
   fetch?: (request: Request, env: any) => Response | Promise<Response>;
 }
-
-// Must stay in step with `packEnvValue` in `alchemy/RuntimeContext`.
-const decode = (raw: string | undefined): unknown => {
-  if (raw === undefined || !/^[\x20\t\r\n]*["{[0-9tfn-]/.test(raw)) return raw;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      (parsed as { _tag?: unknown })._tag === "Redacted" &&
-      typeof (parsed as { value?: unknown }).value === "string"
-    ) {
-      return (parsed as { value: string }).value;
-    }
-    return parsed;
-  } catch {
-    return raw;
-  }
-};
 
 const toRequest = (req: IncomingMessage): Request => {
   const headers = new Headers();
@@ -67,7 +49,7 @@ const writeResponse = async (response: Response, res: ServerResponse) => {
 export const serve = (handler: AsyncHandler, envKeys: readonly string[]) => {
   const env: Record<string, unknown> = {};
   // oxlint-disable-next-line node/no-process-env -- bootstrap: the async entry gives the user's handler its env, with no Effect runtime
-  for (const key of envKeys) env[key] = decode(process.env[key]);
+  for (const key of envKeys) env[key] = revealEnvValue(process.env[key]);
   const fetch = handler.fetch;
   const server = createServer((req, res) => {
     const respond = async () => {

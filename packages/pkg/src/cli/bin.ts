@@ -2,13 +2,12 @@
 import { PlatformServices, runMain } from "alchemy/Util/PlatformServices";
 import { CliConfig, CliError, Command, Flag, GlobalFlag } from "effect/cli";
 import * as Config from "effect/Config";
-import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import pkg from "../../package.json" with { type: "json" };
-import { Group, pack, select } from "./pack.ts";
+import { Group, pack } from "./pack.ts";
 import { publish } from "./publish.ts";
 
 const groupFlag = Flag.String("group").pipe(
@@ -32,32 +31,32 @@ const outFlag = Flag.String("out").pipe(
   Flag.withDefault(".pkg"),
 );
 
-const sinceFlag = Flag.String("since").pipe(
-  Flag.withDescription("Compare HEAD with this Git ref; defaults to the PR base in Actions"),
-  Flag.optional,
-);
-
-const allFlag = Flag.Boolean("all").pipe(
-  Flag.withDefault(false),
-  Flag.withDescription("Pack every configured package regardless of changes"),
-);
-
-const rebuildAllPathsFlag = Flag.String("rebuild-all-path").pipe(
-  Flag.withDescription("Additional exact path or directory/** forcing all packages (repeatable)"),
-  Flag.atLeast(0),
-);
-
 export const packCommand = Command.make(
   "pack",
   {
     group: groupFlag,
     registry: registryFlag,
     out: outFlag,
-    since: sinceFlag,
-    all: allFlag,
-    rebuildAllPaths: rebuildAllPathsFlag,
+    since: Flag.String("since").pipe(
+      Flag.withDescription("Compare HEAD with this Git ref; defaults to the PR base in Actions"),
+      Flag.optional,
+    ),
+    all: Flag.Boolean("all").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Pack every configured package regardless of changes"),
+    ),
+    rebuildAllPaths: Flag.String("rebuild-all-path").pipe(
+      Flag.withDescription(
+        "Additional exact path or directory/** forcing all packages (repeatable)",
+      ),
+      Flag.atLeast(0),
+    ),
+    list: Flag.Boolean("list").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Print the name of each package that would be packed, and pack nothing"),
+    ),
   },
-  ({ group, registry, out, since, all, rebuildAllPaths }) =>
+  ({ group, registry, out, since, all, rebuildAllPaths, list }) =>
     Effect.gen(function* () {
       const cwd = yield* Effect.sync(() => process.cwd());
       yield* pack({
@@ -68,6 +67,7 @@ export const packCommand = Command.make(
         since: Option.getOrUndefined(since),
         all,
         rebuildAllPaths,
+        list,
       });
     }),
 ).pipe(
@@ -79,30 +79,6 @@ export const packCommand = Command.make(
       command:
         "pkg pack --group 'alchemy=./packages/alchemy' --group '@alchemy.run[Collapsed]=./packages/{better-auth,pkg}' --group '@distilled.cloud[Collapsed]=./submodules/distilled/packages/*'",
     },
-  ]),
-);
-
-export const selectCommand = Command.make(
-  "select",
-  { group: groupFlag, since: sinceFlag, all: allFlag, rebuildAllPaths: rebuildAllPathsFlag },
-  ({ group, since, all, rebuildAllPaths }) =>
-    Effect.gen(function* () {
-      const cwd = yield* Effect.sync(() => process.cwd());
-      const { packages } = yield* select({
-        cwd,
-        groups: group,
-        since: Option.getOrUndefined(since),
-        all,
-        rebuildAllPaths,
-      });
-      for (const selected of packages) yield* Console.log(selected.name);
-    }),
-).pipe(
-  Command.withDescription(
-    "Print the name of each package pkg pack packs with the same flags, one per line, without building or packing anything",
-  ),
-  Command.withExamples([
-    { command: "pkg select --group '@alchemy.run[Collapsed]=./packages/{domain,symbolic}'" },
   ]),
 );
 
@@ -130,7 +106,7 @@ export const root = Command.make("pkg", {}, () =>
   Effect.fail(CliError.ShowHelp.make({ commandPath: ["pkg"], errors: [] })),
 ).pipe(
   Command.withDescription("Pack and publish preview packages for pull requests."),
-  Command.withSubcommands([packCommand, selectCommand, publishCommand]),
+  Command.withSubcommands([packCommand, publishCommand]),
 );
 
 Command.run(root, { version: pkg.version }).pipe(

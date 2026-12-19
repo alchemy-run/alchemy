@@ -41,14 +41,10 @@ permissions:
 
 env:
   PKG_REGISTRY: https://pkg.alchemy.run
-  # What `pkg select` and `pkg pack` are given. Workspace dependencies of the
-  # listed packages, such as the @distilled.cloud SDKs, are packed
-  # automatically under a collapsed "Transitive Dependencies" group. Keep the
-  # @alchemy.run list in sync with `build:pkg`.
-  PKG_ALL: ${{ contains(github.event.pull_request.labels.*.name, 'force-ci') && '--all' || '' }}
-  PKG_REBUILD_ALL_PATH: scripts/package-build.ts
-  PKG_ALCHEMY_GROUP: alchemy=./packages/alchemy
-  PKG_PACKAGES_GROUP: "@alchemy.run[Collapsed]=./packages/{better-auth,git,drizzle,sqlite,acme,archil,boat,axiom,doppler,infisical,1password,proton-pass,turso,convex,e2b,daytona,modal,planetscale,neon,prisma,hetzner,digitalocean,railway,fly,github,discord,stripe,polar,cloudflare,gcp,azure,aws,domain,symbolic,symbolic-linux-x64,symbolic-linux-arm64,symbolic-darwin-arm64,symbolic-darwin-x64,symbolic-win32-x64,ontology,kubernetes,docker,redis,sql,cloudflare-runtime,frontend-frameworks,node-utils,pkg,ai,pi,opencode,alchemy-test}"
+  # What `pkg pack` packs, in the job that asks whether the engine is packed and
+  # the one that packs. Keep the @alchemy.run list in sync with `build:pkg`.
+  PKG_GROUP_ALCHEMY: "alchemy=./packages/alchemy"
+  PKG_GROUP_PACKAGES: "@alchemy.run[Collapsed]=./packages/{better-auth,git,drizzle,sqlite,acme,archil,boat,axiom,doppler,infisical,1password,proton-pass,turso,convex,e2b,daytona,modal,planetscale,neon,prisma,hetzner,digitalocean,railway,fly,github,discord,stripe,polar,cloudflare,gcp,azure,aws,domain,symbolic,symbolic-linux-x64,symbolic-linux-arm64,symbolic-darwin-arm64,symbolic-darwin-x64,symbolic-win32-x64,ontology,kubernetes,docker,redis,sql,cloudflare-runtime,frontend-frameworks,node-utils,pkg,ai,pi,opencode,alchemy-test}"
 
 concurrency:
   # Label events get a group per label so adding an unrelated label (such as
@@ -84,18 +80,20 @@ jobs:
           install: true
           require-lockfile: true
 
-      # The packer says what it packs: the packages changed, everything that depends
-      # on one, and everything those depend on, which takes in symbolic from far off.
+      # Asked of `pkg pack` itself, with the arguments the publish job packs with: it
+      # also packs what depends on a change and what that depends on, so whether
+      # symbolic is packed is not a question of which paths changed.
       - id: engine
+        env:
+          ALL: ${{ contains(github.event.pull_request.labels.*.name, 'force-ci') && '--all' || '' }}
         run: |
           set -euo pipefail
-          # shellcheck disable=SC2086
-          selected=$(pnpm exec pkg select $PKG_ALL \
-            --rebuild-all-path "$PKG_REBUILD_ALL_PATH" \
-            --group "$PKG_ALCHEMY_GROUP" \
-            --group "$PKG_PACKAGES_GROUP")
+          listed=$(pnpm exec pkg pack --list $ALL \
+            --rebuild-all-path 'scripts/package-build.ts' \
+            --group "$PKG_GROUP_ALCHEMY" \
+            --group "$PKG_GROUP_PACKAGES")
           packed=false
-          if grep -qx '@alchemy.run/symbolic' <<< "$selected"; then packed=true; fi
+          if grep -qx '@alchemy.run/symbolic' <<<"$listed"; then packed=true; fi
           echo "packed=$packed" >> "$GITHUB_OUTPUT"
 
   engine:
@@ -191,15 +189,18 @@ jobs:
             (echo '{}' | packages/symbolic-linux-x64/bin/symbolic || true) | grep -q '"failed"'
           fi
 
+      # Workspace dependencies of the listed packages, such as the
+      # @distilled.cloud SDKs, are packed automatically under a collapsed
+      # "Transitive Dependencies" group. Keep the @alchemy.run
+      # list in sync with `build:pkg`.
       - name: Pack packages
         id: pack
-        run: |
-          set -euo pipefail
-          # shellcheck disable=SC2086
-          pnpm exec pkg pack $PKG_ALL \
-            --rebuild-all-path "$PKG_REBUILD_ALL_PATH" \
-            --group "$PKG_ALCHEMY_GROUP" \
-            --group "$PKG_PACKAGES_GROUP"
+        run: >-
+          pnpm exec pkg pack
+          ${{ contains(github.event.pull_request.labels.*.name, 'force-ci') && '--all' || '' }}
+          --rebuild-all-path 'scripts/package-build.ts'
+          --group "$PKG_GROUP_ALCHEMY"
+          --group "$PKG_GROUP_PACKAGES"
 
       # A symbolic packed without its engine verifies nothing where it is installed.
       - name: The engine is in what was packed
