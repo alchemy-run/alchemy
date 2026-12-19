@@ -334,6 +334,15 @@ const exerciseEdgeCases = (base: string) =>
       expect((yield* getObject(base, key)).value).toBe("streamed body");
     }
 
+    // Over one 5 MiB part, so the stream goes up as a multipart upload.
+    const large = `${prefix}large-stream`;
+    const largeBytes = new Uint8Array(6 * 1024 * 1024).map((_, i) => i % 251);
+    const uploaded = yield* putResult(base, large, largeBytes, { as: "stream" });
+    expect(uploaded).toMatchObject({ ok: true });
+    expect((yield* headObject(base, large)).size).toBe(largeBytes.length);
+    const largeDownload = yield* HttpClient.get(yield* presign(base, "presign-get", large));
+    expect(new Uint8Array(yield* largeDownload.arrayBuffer)).toEqual(largeBytes);
+
     const headed = `${prefix}headed`;
     yield* put(base, headed, "h", {
       cacheControl: "max-age=60",
