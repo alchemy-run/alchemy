@@ -1,3 +1,4 @@
+import type { RequestListener } from "node:http";
 import { createServer } from "node:https";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as Data from "effect/Data";
@@ -38,6 +39,27 @@ XJqf+88mSUmFPiz1ScjnWL8stddnEg==
 class SlowApiServerError extends Data.TaggedError("SlowApiServerError")<{
   message: string;
 }> {}
+
+/**
+ * A scoped loopback API endpoint whose raw response can simulate a wire loss
+ * after accepting a request, using the same TLS fixture as the slow API.
+ */
+export const hookWireServer = Effect.fn(function* (respond: RequestListener) {
+  const raw = yield* Effect.sync(() => createServer({ key: KEY, cert: CERT }, respond));
+  const server = yield* NodeHttpServer.make(() => raw, {
+    host: "127.0.0.1",
+    port: 0,
+    gracefulShutdownTimeout: "1 second",
+  });
+  if (server.address._tag !== "InetAddressV4") {
+    return yield* new SlowApiServerError({ message: "must bind IPv4 loopback" });
+  }
+  return {
+    endpoint: `https://127.0.0.1:${server.address.port}`,
+    certificateAuthorityData: Buffer.from(CERT).toString("base64"),
+    headers: Effect.succeed({}),
+  };
+});
 
 /**
  * A local HTTPS server that answers server-side apply like an API server

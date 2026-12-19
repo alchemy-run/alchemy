@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+
 /**
  * Internal Kubernetes object model + ordering/path helpers powering
  * `Kubernetes.Manifest` and the workload platforms (`Deployment`, `Job`).
@@ -19,6 +21,8 @@ export type KubernetesObjectDefinition = {
 } & Record<string, unknown>;
 
 export interface KubernetesObjectRef {
+  /** Installed UID when lifecycle operations must not target a replacement by name. */
+  uid?: string;
   apiVersion: string;
   kind: string;
   name: string;
@@ -40,7 +44,40 @@ export interface KubernetesObjectBinding {
   object: KubernetesObjectDefinition;
 }
 
-export type KubernetesObjectScope = "Cluster" | "Namespaced";
+export const KubernetesObjectScope = Schema.Literals(["Cluster", "Namespaced"]);
+export type KubernetesObjectScope = typeof KubernetesObjectScope.Type;
+
+/** The part of an API response that authorizes observation/deletion by UID. */
+export const KubernetesObservedObject = Schema.Struct({
+  apiVersion: Schema.NonEmptyString,
+  kind: Schema.NonEmptyString,
+  metadata: Schema.Struct({
+    name: Schema.NonEmptyString,
+    namespace: Schema.optionalKey(Schema.NonEmptyString),
+    uid: Schema.NonEmptyString,
+    annotations: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    deletionTimestamp: Schema.NullOr(Schema.String).pipe(Schema.optionalKey),
+  }),
+});
+
+export const isNamespace = (object: Pick<KubernetesObjectRef, "apiVersion" | "kind">) =>
+  object.apiVersion === "v1" && object.kind === "Namespace";
+
+export const isCustomResourceDefinition = (
+  object: Pick<KubernetesObjectRef, "apiVersion" | "kind">,
+) => object.apiVersion === "apiextensions.k8s.io/v1" && object.kind === "CustomResourceDefinition";
+
+export const kubernetesApiVersion = (apiVersion: string) => {
+  const slash = apiVersion.indexOf("/");
+  return slash < 0
+    ? { group: "", version: apiVersion }
+    : { group: apiVersion.slice(0, slash), version: apiVersion.slice(slash + 1) };
+};
+
+export const kubernetesDiscoveryPath = (apiVersion: string) => {
+  const { group, version } = kubernetesApiVersion(apiVersion);
+  return group ? `/apis/${group}/${version}` : `/api/${version}`;
+};
 
 export interface KubernetesObjectKindSpec {
   plural: string;
@@ -146,6 +183,18 @@ export const kubernetesObjectKey = (
   input: Pick<KubernetesObjectRef, "apiVersion" | "kind" | "name" | "namespace">,
 ) => [input.apiVersion, input.kind, input.namespace ?? "_cluster", input.name].join("/");
 
+/**
+ * Kubernetes versions of the same group/kind address the same physical object.
+ * Input must already be normalized for Kubernetes resource scope. An object's
+ * UID, unlike this key, changes if the named object is deleted and recreated.
+ */
+export const kubernetesPhysicalObjectKey = (
+  input: Pick<KubernetesObjectRef, "apiVersion" | "kind" | "name" | "namespace">,
+) => {
+  const { group } = kubernetesApiVersion(input.apiVersion);
+  return [group, input.kind, input.namespace ?? "_cluster", input.name].join("/");
+};
+
 const compareRefs = (a: KubernetesObjectRef, b: KubernetesObjectRef) =>
   kubernetesObjectKey(a).localeCompare(kubernetesObjectKey(b));
 
@@ -156,7 +205,7 @@ export const sortObjectsForApply = (objects: ReadonlyArray<KubernetesObjectDefin
       compareRefs(toKubernetesObjectRef(a), toKubernetesObjectRef(b)),
   );
 
-export const sortRefsForDelete = (objects: ReadonlyArray<KubernetesObjectRef>) =>
+export const sortRefsForDelete = <Ref extends KubernetesObjectRef>(objects: readonly Ref[]) =>
   [...objects].sort((a, b) => applyRankOf(b) - applyRankOf(a) || compareRefs(a, b));
 
 export const chunkByApplyRank = (objects: ReadonlyArray<KubernetesObjectDefinition>) => {
@@ -189,11 +238,7 @@ export const buildKubernetesObjectPathWithSpec = (
   input: Pick<KubernetesObjectRef, "apiVersion" | "kind" | "name" | "namespace">,
   spec: KubernetesObjectKindSpec,
 ) => {
-  const [group, version] = input.apiVersion.includes("/")
-    ? input.apiVersion.split("/", 2)
-    : [undefined, input.apiVersion];
-
-  const base = group ? `/apis/${group}/${version}` : `/api/${version}`;
+  const base = kubernetesDiscoveryPath(input.apiVersion);
 
   if (spec.scope === "Namespaced") {
     if (!input.namespace) {
@@ -202,10 +247,10 @@ export const buildKubernetesObjectPathWithSpec = (
       );
     }
 
-    return `${base}/namespaces/${input.namespace}/${spec.plural}/${input.name}`;
+    return `${base}/namespaces/${encodeURIComponent(input.namespace)}/${spec.plural}/${encodeURIComponent(input.name)}`;
   }
 
-  return `${base}/${spec.plural}/${input.name}`;
+  return `${base}/${spec.plural}/${encodeURIComponent(input.name)}`;
 };
 
 export const buildKubernetesObjectPath = (
