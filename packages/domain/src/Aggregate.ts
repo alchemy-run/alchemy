@@ -663,10 +663,11 @@ interface PredictBase {
 /**
  * What the aggregate would do with a command, decided locally: the events it
  * would record and the state after them, the rejection it would return, or
- * `Unpredictable` when only the server can tell. `cause` says why: `decide`
- * waited on something asynchronous (the server awaits it; `predict` is
- * synchronous), died, or broke its command's declaration through a cast (a
- * `DefinitionError`, which the server dies on).
+ * `Unpredictable` when only the server can tell. `cause` says why: `keyOf` or
+ * `decide` waited on something asynchronous (the server awaits it; `predict`
+ * is synchronous) or read a context it was not given, `decide` died, or it
+ * broke its command's declaration through a cast (a `DefinitionError`, which
+ * the server dies on).
  */
 export type Prediction<State, Ev, Rej, Id = string> =
   | {
