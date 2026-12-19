@@ -383,6 +383,29 @@ const findByMarkers = Effect.fn(function* (id: string) {
   return undefined;
 });
 
+/**
+ * An application this stack didn't create, found by the name the props set
+ * explicitly (a new tenant's "Default App"), for `--adopt` to take over.
+ * Names aren't unique in Auth0: several matches adopt none.
+ */
+const findForeignByName = Effect.fn(function* (name: string) {
+  const tenant = yield* currentTenant;
+  const matches = (yield* listClients).filter(
+    (client) =>
+      client.client_id !== undefined &&
+      client.name === name &&
+      client.global !== true &&
+      client.client_id !== tenant.clientId &&
+      client.external_metadata_type !== "cimd",
+  );
+  if (matches.length > 1) {
+    return yield* new ProtectedAuth0Object({
+      message: `Refusing to adopt an Auth0 client named ${JSON.stringify(name)}: ${matches.length} applications have that name (${matches.map((client) => client.client_id).join(", ")}). Rename or delete all but one, then deploy again.`,
+    });
+  }
+  return matches[0];
+});
+
 const observe = Effect.fn(function* (id: string, clientId: string | undefined) {
   if (clientId !== undefined) {
     const byId = yield* getById(clientId);
@@ -431,8 +454,14 @@ export const ClientProvider = () =>
       return toAttrs(client, (yield* currentTenant).domain);
     }),
 
-    read: Effect.fn(function* ({ id, output }) {
-      const client = yield* observe(id, output?.clientId);
+    read: Effect.fn(function* ({ id, olds, output }) {
+      const client =
+        (yield* observe(id, output?.clientId)) ??
+        // Only before this stack holds one: once it does, a missing
+        // application is recreated, never swapped for another by name.
+        (output === undefined && typeof olds?.name === "string"
+          ? yield* findForeignByName(olds.name)
+          : undefined);
       if (client === undefined) return undefined;
       const attrs = toAttrs(client, (yield* currentTenant).domain);
       return (yield* hasOwnMarkers(id, client.client_metadata)) ? attrs : Unowned(attrs);

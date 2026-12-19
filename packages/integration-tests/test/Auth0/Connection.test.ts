@@ -2,6 +2,7 @@ import * as Auth0 from "@alchemy.run/auth0";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as auth0 from "@distilled.cloud/auth0";
+import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -238,4 +239,39 @@ test.provider(
       expect(yield* waitUntilGone(google.connectionId)).toEqual("gone");
     }),
   { tags, timeout: 120_000 },
+);
+
+test.provider(
+  "adopt and update the tenant's google-oauth2 connection",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // Google sign-in on your own OAuth client keeps the default's name.
+      // Adopted when the tenant still has its default, created otherwise.
+      const deployWith = (clientId: string) =>
+        stack.deploy(
+          Auth0.Connection("Google", {
+            name: "google-oauth2",
+            strategy: "google-oauth2",
+            options: {
+              client_id: clientId,
+              client_secret: Redacted.make("alchemy-test-not-a-real-secret"),
+            } as Auth0.ConnectionOptions,
+          }).pipe(adopt(true)),
+        );
+
+      const first = yield* deployWith("first.apps.googleusercontent.com");
+      expect(first.name).toEqual("google-oauth2");
+      const second = yield* deployWith("second.apps.googleusercontent.com");
+      expect(second.connectionId).toEqual(first.connectionId);
+      const fetched = yield* auth0.getConnection({ id: second.connectionId });
+      expect(fetched.options?.client_id).toEqual("second.apps.googleusercontent.com");
+      expect(fetched.metadata?.[Auth0.alchemyMetadataKeys.id]).toEqual("Google");
+
+      // This stack's own connection now: destroy deletes it.
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(second.connectionId)).toEqual("gone");
+    }),
+  { tags, exclusive: "auth0:google-oauth2", timeout: 120_000 },
 );

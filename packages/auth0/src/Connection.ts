@@ -321,7 +321,32 @@ const observe = Effect.fn(function* (connectionId: string | undefined, name: str
   return (yield* findByName(name)) as ObservedConnection | undefined;
 });
 
-const refuseProtected = Effect.fn(function* (connection: ObservedConnection) {
+/**
+ * A connection found by its name only is another one when it lacks this
+ * resource's markers and isn't the one in state (an adopted one): repairing
+ * it would take it over, and a destroy delete it with its users.
+ */
+const isAnother = Effect.fn(function* (
+  id: string,
+  connection: ObservedConnection,
+  output: { readonly connectionId: string } | undefined,
+) {
+  return connection.id !== output?.connectionId && !(yield* hasOwnMarkers(id, connection.metadata));
+});
+
+/**
+ * Refuses to change a tenant's default connection, unless this stack holds
+ * it: it carries this resource's markers (Google sign-in on your own OAuth
+ * client keeps the name `google-oauth2`), or `--adopt` just took it over
+ * (`adoptedId`).
+ */
+const refuseProtected = Effect.fn(function* (
+  connection: ObservedConnection,
+  ownId?: string,
+  adoptedId?: string,
+) {
+  if (ownId !== undefined && (yield* hasOwnMarkers(ownId, connection.metadata))) return;
+  if (adoptedId !== undefined && connection.id === adoptedId) return;
   if (connection.name !== undefined && PROTECTED_CONNECTION_NAMES.has(connection.name)) {
     return yield* new ProtectedAuth0Object({
       message: `Refusing to change or delete Auth0 connection ${connection.id} (${connection.name}): it is one of the tenant's default connections.`,
@@ -484,6 +509,8 @@ export const ConnectionProvider = () =>
       const name = yield* identityOf(id, olds);
       const connection = yield* observe(output?.connectionId, output?.name ?? name);
       if (connection === undefined) return undefined;
+      // Ours is gone, and another connection has its name.
+      if (output !== undefined && (yield* isAnother(id, connection, output))) return undefined;
       const attrs = toAttrs(connection, yield* observeEnabledClients(connection.id!));
       return (yield* hasOwnMarkers(id, connection.metadata)) ? attrs : Unowned(attrs);
     }),
@@ -551,9 +578,21 @@ export const ConnectionProvider = () =>
         // A connection this call created is enabled for no application yet.
         if (created.fresh) observedClients = [];
       } else {
-        yield* refuseProtected(connection);
+        // `olds` is absent only when `--adopt` took the connection over.
+        yield* refuseProtected(
+          connection,
+          id,
+          olds === undefined ? output?.connectionId : undefined,
+        );
       }
       const connectionId = connection.id!;
+      // Never pass another connection off as this one (a create that lost a
+      // race to a connection of the same name).
+      if (observedClients === undefined && (yield* isAnother(id, connection, output))) {
+        return yield* new ProtectedAuth0Object({
+          message: `Refusing to take over Auth0 connection ${connectionId} (${name}): this stack did not create it. Delete or rename it, then deploy again.`,
+        });
+      }
       // Auth0 cannot change a connection's strategy: never pass the one
       // being replaced off as its replacement.
       if (connection.strategy !== undefined && connection.strategy !== news.strategy) {
@@ -627,10 +666,17 @@ export const ConnectionProvider = () =>
       return toAttrs(connection, enabledClients);
     }),
 
-    delete: Effect.fn(function* ({ output }) {
+    delete: Effect.fn(function* ({ id, output }) {
       const connection = yield* getById(output.connectionId);
       if (connection === undefined) return;
-      yield* refuseProtected(connection);
+      // A default connection this stack never stamped (an adoption that
+      // failed before its first change) is left to the tenant.
+      if (
+        PROTECTED_CONNECTION_NAMES.has(connection.name ?? "") &&
+        !(yield* hasOwnMarkers(id, connection.metadata))
+      ) {
+        return;
+      }
       // Auth0 answers 204 for a connection that is already gone, and 202
       // while it deletes the connection's users in the background.
       yield* auth0.deleteConnection({ id: output.connectionId });

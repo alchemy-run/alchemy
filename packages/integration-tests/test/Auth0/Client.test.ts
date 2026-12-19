@@ -2,12 +2,15 @@ import * as Auth0 from "@alchemy.run/auth0";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as auth0 from "@distilled.cloud/auth0";
+import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { auth0Api, auth0Applications } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
 
@@ -206,6 +209,46 @@ test.provider(
 
       yield* stack.destroy();
       expect(yield* waitUntilGone(after.client.clientId)).toEqual("gone");
+    }),
+  { tags, exclusive: auth0Applications, timeout: 120_000 },
+);
+
+test.provider(
+  "adopt an application the stack didn't create by its name",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // A new tenant's "Default App": created out of band, with no markers.
+      const name = `alchemy-adopt-${stack.stage}`;
+      // A leftover from an interrupted run is the same foreign application.
+      const existing = yield* auth0.getClients
+        .items({ per_page: 100, fields: "client_id,name" })
+        .pipe(Stream.runCollect);
+      for (const client of existing) {
+        if (client.name === name) yield* auth0.deleteClient({ id: client.client_id! });
+      }
+      const foreign = yield* auth0.createClient({ name, app_type: "spa" });
+
+      const program = (allowAdoption: boolean) =>
+        Auth0.Client("Default", {
+          name,
+          appType: "spa",
+          callbacks: ["https://adopted.example.com/callback"],
+        }).pipe(adopt(allowAdoption));
+
+      const denied = yield* Effect.result(stack.deploy(program(false)));
+      expect(Result.isFailure(denied)).toBe(true);
+      if (Result.isFailure(denied)) expect(denied.failure).toBeInstanceOf(OwnedBySomeoneElse);
+
+      const adopted = yield* stack.deploy(program(true));
+      expect(adopted.clientId).toEqual(foreign.client_id);
+      const fetched = yield* auth0.getClient({ id: foreign.client_id! });
+      expect(fetched.callbacks).toEqual(["https://adopted.example.com/callback"]);
+      expect(fetched.client_metadata?.[Auth0.alchemyMetadataKeys.id]).toEqual("Default");
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(foreign.client_id!)).toEqual("gone");
     }),
   { tags, exclusive: auth0Applications, timeout: 120_000 },
 );
