@@ -153,6 +153,12 @@ export async function outbound(
   let body = request.body ?? undefined;
   if (body !== undefined && wire === "claude")
     body = await withoutConversationSystem(headers, body, request.model);
+  if (body !== undefined && backend.type === "bedrock" && request.url.pathname === "/v1/messages") {
+    // Bedrock checks metadata against its own pattern and refuses the SDK's session metadata.
+    const { metadata: _, ...payload } = await new Response(body).json();
+    body = new TextEncoder().encode(JSON.stringify(payload));
+    headers.delete("content-length");
+  }
   if (body !== undefined && backend.type === "azure") {
     body = await deployed(body, backend.deployment);
     headers.delete("content-length");

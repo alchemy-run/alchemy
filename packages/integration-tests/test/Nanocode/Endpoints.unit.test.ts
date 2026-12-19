@@ -36,6 +36,14 @@ describe("a model request as its backend takes it", { tags: ["unit", "provider:n
       );
       expect(out?.headers.get("x-api-key")).toBe("key");
       expect(out?.headers.has("authorization")).toBe(false);
+      // Bedrock refuses the SDK's session metadata.
+      const sent = yield* Effect.promise(() =>
+        outbound("claude", { type: "bedrock", region: "us-east-1" }, "key", {
+          ...messages("claude-sonnet-5-5"),
+          body: JSON.stringify({ model: "m", metadata: { user_id: "{}" }, messages: [] }),
+        }),
+      );
+      expect(yield* json(sent?.body)).toEqual({ model: "m", messages: [] });
     }),
   );
 
