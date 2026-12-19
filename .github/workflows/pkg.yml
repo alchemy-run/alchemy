@@ -13,6 +13,7 @@ on:
     branches: [main]
     paths:
       - "submodules/distilled"
+      - "crates/**"
       - "packages/**"
       - "scripts/**"
       - "package.json"
@@ -20,10 +21,12 @@ on:
       - "pnpm-workspace.yaml"
       - "tsconfig.json"
       - ".github/workflows/pkg.yml"
+      - ".github/workflows/engine.yml"
   pull_request:
     types: [opened, synchronize, reopened, labeled]
     paths:
       - "submodules/distilled"
+      - "crates/**"
       - "packages/**"
       - "scripts/**"
       - "package.json"
@@ -31,6 +34,7 @@ on:
       - "pnpm-workspace.yaml"
       - "tsconfig.json"
       - ".github/workflows/pkg.yml"
+      - ".github/workflows/engine.yml"
 
 permissions:
   contents: read
@@ -47,10 +51,51 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Whether @alchemy.run/symbolic is packed this time: it ships the native engine
+  # `Verify.model` runs, which is built for each platform only when it is.
+  scope:
+    name: Whether the engine is packed
+    if: github.event.action != 'labeled' || github.event.label.name == 'force-ci'
+    runs-on: ubuntu-24.04
+    outputs:
+      engine: ${{ steps.engine.outputs.packed }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - id: engine
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          ALL: ${{ contains(github.event.pull_request.labels.*.name, 'force-ci') }}
+        run: |
+          set -euo pipefail
+          packed=false
+          # A base that is not there, as on a branch's first push, is one nothing is known of.
+          if [ "$ALL" = true ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            packed=true
+          elif ! git diff --quiet "$BASE"...HEAD -- crates packages/symbolic scripts/package-build.ts package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json .github/workflows/engine.yml .github/workflows/pkg.yml; then
+            packed=true
+          fi
+          echo "packed=$packed" >> "$GITHUB_OUTPUT"
+
+  engine:
+    name: Native engine
+    needs: scope
+    if: needs.scope.outputs.engine == 'true'
+    uses: ./.github/workflows/engine.yml
+
   publish:
     name: Publish preview packages
-    # `labeled` is only for `force-ci`, which repacks every package.
-    if: github.event.action != 'labeled' || github.event.label.name == 'force-ci'
+    needs: [scope, engine]
+    # `labeled` is only for `force-ci`, which repacks every package. The engine is
+    # skipped where symbolic is not packed, and that is no reason not to pack the rest.
+    if: >-
+      !cancelled()
+      && needs.scope.result == 'success'
+      && (needs.engine.result == 'success' || needs.engine.result == 'skipped')
     runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
       - name: Checkout repository
@@ -81,6 +126,54 @@ jobs:
       - name: Bundle distilled packages
         run: pnpm ensure:built
 
+      # The engine goes into @alchemy.run/symbolic, one program for each platform.
+      - name: Download the native engine
+        if: needs.engine.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: symbolic-*
+          path: packages/symbolic/bin
+          merge-multiple: true
+
+      # An artifact keeps no file modes, and every platform that ships has to be there.
+      - name: Check the native engine
+        if: needs.engine.result == 'success'
+        run: |
+          set -euo pipefail
+          for platform in linux-x64 linux-arm64 darwin-arm64 darwin-x64; do
+            chmod +x "packages/symbolic/bin/$platform/symbolic"
+          done
+          (echo '{}' | packages/symbolic/bin/linux-x64/symbolic || true) | grep -q '"failed"'
+
+      # The engine with the solver in it goes into the package of its platform. One that
+      # was not built is left out, and where it is missing the other engine is used.
+      - name: Download the engines with the solver in them
+        if: needs.engine.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: bundled-symbolic-*
+          path: bundled-engine
+          merge-multiple: true
+
+      - name: Put each in its package
+        if: needs.engine.result == 'success'
+        run: |
+          set -euo pipefail
+          for platform in linux-x64 linux-arm64 darwin-arm64 darwin-x64 win32-x64; do
+            program=symbolic
+            if [ "$platform" = win32-x64 ]; then program=symbolic.exe; fi
+            if [ -f "bundled-engine/$platform/$program" ]; then
+              mkdir -p "packages/symbolic-$platform/bin"
+              cp "bundled-engine/$platform/$program" "packages/symbolic-$platform/bin/$program"
+              chmod +x "packages/symbolic-$platform/bin/$program"
+            else
+              echo "::warning::no engine with the solver in it was built for $platform"
+            fi
+          done
+          if [ -f packages/symbolic-linux-x64/bin/symbolic ]; then
+            (echo '{}' | packages/symbolic-linux-x64/bin/symbolic || true) | grep -q '"failed"'
+          fi
+
       # Workspace dependencies of the listed packages, such as the
       # @distilled.cloud SDKs, are packed automatically under a collapsed
       # "Transitive Dependencies" group. Keep the @alchemy.run
@@ -92,7 +185,17 @@ jobs:
           ${{ contains(github.event.pull_request.labels.*.name, 'force-ci') && '--all' || '' }}
           --rebuild-all-path 'scripts/package-build.ts'
           --group 'alchemy=./packages/alchemy'
-          --group '@alchemy.run[Collapsed]=./packages/{better-auth,git,drizzle,sqlite,acme,archil,boat,auth0,axiom,doppler,infisical,1password,turso,convex,e2b,daytona,modal,planetscale,neon,prisma,hetzner,digitalocean,railway,fly,github,stripe,polar,cloudflare,gcp,azure,aws,domain,kubernetes,docker,redis,sql,cloudflare-runtime,frontend-frameworks,node-utils,pkg,ai,pi,opencode,alchemy-test}'
+          --group '@alchemy.run[Collapsed]=./packages/{better-auth,git,drizzle,sqlite,acme,archil,boat,auth0,axiom,doppler,infisical,1password,proton-pass,turso,convex,e2b,daytona,modal,planetscale,neon,prisma,hetzner,digitalocean,railway,fly,github,discord,stripe,polar,cloudflare,gcp,azure,aws,domain,symbolic,symbolic-linux-x64,symbolic-linux-arm64,symbolic-darwin-arm64,symbolic-darwin-x64,symbolic-win32-x64,ontology,kubernetes,docker,redis,sql,cloudflare-runtime,frontend-frameworks,node-utils,pkg,ai,pi,opencode,alchemy-test}'
+
+      # A symbolic packed without its engine verifies nothing where it is installed.
+      - name: The engine is in what was packed
+        if: steps.pack.outputs.package-count != '0'
+        run: |
+          set -euo pipefail
+          if grep -q '"@alchemy.run/symbolic"' .pkg/pkg-manifest.json; then
+            test -x packages/symbolic/bin/linux-x64/symbolic \
+              || { echo "::error::@alchemy.run/symbolic was packed without the native engine"; exit 1; }
+          fi
 
       - name: Vouch for the manifest
         if: steps.pack.outputs.package-count != '0'
@@ -115,3 +218,12 @@ jobs:
       - name: Verify a model as a consumer of @alchemy.run/domain
         if: steps.pack.outputs.package-count != '0'
         run: node scripts/test-domain-consumer.ts
+
+      # Installs the published alchemy tarball in a new project outside the
+      # workspace and type-checks every public entry point with
+      # skipLibCheck: false, so a declaration that names an optional peer or
+      # dev dependency fails here instead of in a user's project. It does
+      # nothing when alchemy was not packed.
+      - name: Type-check alchemy's declarations as a consumer
+        if: steps.pack.outputs.package-count != '0'
+        run: node scripts/test-types-consumer.ts

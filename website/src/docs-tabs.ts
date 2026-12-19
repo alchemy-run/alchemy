@@ -73,6 +73,7 @@ export const DOCS_TABS: DocsTab[] = [
     prefixes: ["/domain", "/providers/domain"],
     slot: "start",
   },
+  { label: "Ontology", href: "/ontology", prefixes: ["/ontology"], slot: "start" },
   { label: "AI", href: "/ai", prefixes: ["/ai"], slot: "start" },
 
   hub("Cloudflare", "cloudflare", "Clouds", "workers · durable objects · R2 · D1", [
@@ -136,6 +137,15 @@ export const DOCS_TABS: DocsTab[] = [
     slot: "hub",
     category: "Sandboxes",
     hint: "sandboxes · ECS · EKS · EC2",
+  },
+  // AgentCore Runtime's page in the AWS hub: a microVM for each session.
+  {
+    label: "AWS AgentCore",
+    href: "/aws/bedrock/agentcore-runtime",
+    prefixes: [],
+    slot: "hub",
+    category: "Sandboxes",
+    hint: "microVM sessions · session storage · Bedrock",
   },
 
   hub("Rivet", "rivet", "Actors", "durable objects · control planes · pools", ["/providers/rivet"]),

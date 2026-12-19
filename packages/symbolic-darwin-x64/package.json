@@ -1,0 +1,39 @@
+{
+  "name": "@alchemy.run/symbolic-darwin-x64",
+  "version": "2.0.0-beta.88",
+  "description": "The native engine of @alchemy.run/symbolic for macOS on x64, with the z3 solver built into it. Installed by @alchemy.run/symbolic where it fits the machine.",
+  "keywords": [
+    "effect",
+    "formal-verification",
+    "smt",
+    "symbolic-execution",
+    "z3"
+  ],
+  "homepage": "https://alchemy.run",
+  "bugs": {
+    "url": "https://github.com/alchemy-run/alchemy/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "Sam Goodwin <sam@alchemy.run>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alchemy-run/alchemy.git",
+    "directory": "packages/symbolic-darwin-x64"
+  },
+  "files": [
+    "bin"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

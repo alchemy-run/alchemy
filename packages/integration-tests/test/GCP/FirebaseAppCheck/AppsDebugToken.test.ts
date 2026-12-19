@@ -2,7 +2,9 @@ import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as firebaseappcheck from "@distilled.cloud/gcp/firebaseappcheck_v1";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import {
   lifecycleAppId,
   logLevel,
@@ -56,8 +58,7 @@ test.provider.skipIf(!runLifecycle)(
       expect(created.debugTokenId).toEqual(expect.any(String));
       expect(created.appId).toEqual(expect.any(String));
       expect(created.displayName).toEqual("alchemy-test");
-      expect(created.token).toEqual(expect.any(String));
-      expect((created.token ?? "").length).toBeGreaterThan(8);
+      expect(Redacted.value(created.token ?? Redacted.make("")).length).toBeGreaterThan(8);
 
       const fetched = yield* firebaseappcheck.getProjectsAppsDebugTokens({
         name: created.name,
@@ -79,7 +80,7 @@ test.provider.skipIf(!runLifecycle)(
 
       expect(updated.name).toEqual(created.name);
       expect(updated.displayName).toEqual("alchemy-prod");
-      expect(updated.token).toEqual(created.token);
+      expect(reveal(updated.token)).toEqual(created.token);
 
       yield* stack.destroy();
 

@@ -4,7 +4,6 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
-import { unwrapRedacted } from "alchemy/Util/data";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -75,7 +74,7 @@ export type BackendServiceIapProps = {
    * Custom OAuth2 client secret. Never persisted in attributes; changes are
    * detected by comparing its SHA-256 with the hash Compute Engine reports.
    */
-  oauth2ClientSecret?: string | Redacted.Redacted<string>;
+  oauth2ClientSecret?: Redacted.Redacted<string>;
 };
 
 export type BackendServiceIapAttributes = {
@@ -441,7 +440,7 @@ const sameIap = Effect.fn(function* (
     return false;
   }
   if (desired.oauth2ClientSecret !== undefined) {
-    const hash = yield* sha256(unwrapRedacted(desired.oauth2ClientSecret));
+    const hash = yield* desired.oauth2ClientSecret.pipe(Redacted.value, sha256);
     if (hash !== (observed?.oauth2ClientSecretSha256 ?? "")) return false;
   }
   return true;

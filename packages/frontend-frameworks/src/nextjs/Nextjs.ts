@@ -10,6 +10,7 @@ import * as RuntimeServices from "@alchemy.run/cloudflare-runtime/core/RuntimeSe
 import * as Credentials from "@distilled.cloud/cloudflare/Credentials";
 import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { optionalEnv } from "alchemy/Util/Env";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -198,14 +199,18 @@ export const hasDoQueueClass = (entry: FrameworkCore.OutputFile | undefined): bo
 
 /** The services the runtime layer for dev is built from. */
 const makeRuntimeLayer = () =>
-  RuntimeServices.layerRuntime({
-    api: {
-      // Local-only serving: the account id is only consulted when remote
-      // bindings are used, which a preview-parity dev server does not
-      // require. Fall back to a placeholder so credentials stay optional.
-      accountId: process.env.CLOUDFLARE_ACCOUNT_ID ?? "distilled-nextjs-local",
-    },
-  }).pipe(
+  Layer.unwrap(
+    Effect.map(optionalEnv("CLOUDFLARE_ACCOUNT_ID"), (accountId) =>
+      RuntimeServices.layerRuntime({
+        api: {
+          // Local-only serving: the account id is only consulted when remote
+          // bindings are used, which a preview-parity dev server does not
+          // require. Fall back to a placeholder so credentials stay optional.
+          accountId: accountId ?? "distilled-nextjs-local",
+        },
+      }),
+    ),
+  ).pipe(
     Layer.provideMerge(NodeServices.layer),
     Layer.provide(Layer.merge(lazyCredentials, FetchHttpClient.layer)),
   );
@@ -456,6 +461,11 @@ export const make = (
               ...(worker?.bindings ?? []),
             ],
             assets: {
+              // The deployed OpenNext worker's asset routing (and what
+              // OpenNext's `ensureAssetsConfig` requires with
+              // run-worker-first): public files only at their exact path.
+              htmlHandling: "none",
+              notFoundHandling: "none",
               ...worker?.assets,
               directory: output.clientDirectory,
               runWorkerFirst: worker?.assets?.runWorkerFirst ?? true,

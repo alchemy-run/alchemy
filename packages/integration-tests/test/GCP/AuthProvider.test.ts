@@ -1,6 +1,7 @@
 import {
   GCP_AUTH_PROVIDER_NAME,
   GcpAuth,
+  gcloudCommand,
   parseGcloudLoginOutput,
   type GcpAuthConfig,
   type GcpResolvedCredentials,
@@ -74,6 +75,23 @@ const withGcloudConfig = <A, E, R>(
     Effect.provide(SecureRandom.layerWebCrypto),
   );
 
+describe("gcloudCommand", { tags: ["unit", "provider:gcp", "local"] }, () => {
+  it("invokes gcloud directly on POSIX platforms", () => {
+    expect(gcloudCommand(["config", "config-helper", "--format=json"], "linux")).toEqual([
+      "gcloud",
+      ["config", "config-helper", "--format=json"],
+    ]);
+    expect(gcloudCommand(["auth", "login"], "darwin")).toEqual(["gcloud", ["auth", "login"]]);
+  });
+
+  it("wraps gcloud with cmd.exe on Windows", () => {
+    expect(gcloudCommand(["config", "config-helper", "--format=json"], "win32")).toEqual([
+      "cmd.exe",
+      ["/d", "/s", "/c", "gcloud", "config", "config-helper", "--format=json"],
+    ]);
+  });
+});
+
 describe("parseGcloudLoginOutput", { tags: ["unit", "provider:gcp", "local"] }, () => {
   it("reads the authorization URL from gcloud's prompt", () => {
     expect(
@@ -116,6 +134,154 @@ describe("environment credentials", { tags: ["unit", "provider:gcp", "local"] },
       expect(yield* environmentOverride({ GOOGLE_APPLICATION_CREDENTIALS: "/key.json" })).toEqual([
         "GOOGLE_APPLICATION_CREDENTIALS",
       ]);
+    }),
+  );
+});
+
+describe("Workspace delegation settings", { tags: ["unit", "provider:gcp", "local"] }, () => {
+  const gcpAuth = getAuthProvider<GcpAuthConfig, GcpResolvedCredentials>(GCP_AUTH_PROVIDER_NAME);
+
+  it.effect("are stored on a profile from its fields", () =>
+    Effect.gen(function* () {
+      const auth = yield* gcpAuth;
+      const config = yield* auth.configureWith!("default", {
+        method: "serviceAccount",
+        values: {
+          workspaceAdmin: " admin@example.com ",
+          workspaceServiceAccount: "directory@p.iam.gserviceaccount.com",
+        },
+      });
+      expect(config).toEqual({
+        method: "serviceAccount",
+        workspaceAdmin: "admin@example.com",
+        workspaceServiceAccount: "directory@p.iam.gserviceaccount.com",
+      });
+    }).pipe(Effect.provide(testLayer({}))),
+  );
+
+  it.effect("are read from the environment next to the credentials", () =>
+    Effect.gen(function* () {
+      const auth = yield* gcpAuth;
+      const credentials = yield* auth.readEnvironment!;
+      expect(credentials.workspace).toEqual({
+        admin: "admin@example.com",
+        serviceAccount: "directory@p.iam.gserviceaccount.com",
+      });
+    }).pipe(
+      Effect.provide(
+        testLayer({
+          GOOGLE_ACCESS_TOKEN: "t",
+          GOOGLE_PROJECT_ID: "p",
+          GOOGLE_WORKSPACE_ADMIN: "admin@example.com",
+          GOOGLE_WORKSPACE_SERVICE_ACCOUNT: "directory@p.iam.gserviceaccount.com",
+        }),
+      ),
+    ),
+  );
+
+  /**
+   * An Interaction that picks the service-account method and answers each
+   * prompt by its message, recording the prompts it was shown.
+   */
+  const scripted = (answers: {
+    readonly manage: boolean;
+    readonly text: Record<string, string>;
+  }) => {
+    const shown: Array<{ readonly message: string; readonly initialValue?: unknown }> = [];
+    const sink = { write: () => true } as never;
+    const quiet = Interaction.makeNonInteractive({ stdout: sink, stderr: sink });
+    const service: Interaction.Interaction["Service"] = {
+      ...quiet,
+      prompt: {
+        ...quiet.prompt,
+        select: () => Effect.succeed("serviceAccount" as never),
+        confirm: (options) =>
+          Effect.sync(() => {
+            shown.push(options);
+            return answers.manage;
+          }),
+        text: (options) =>
+          Effect.sync(() => {
+            shown.push(options);
+            return answers.text[options.message] ?? "";
+          }),
+      },
+    };
+    return { service, shown };
+  };
+
+  it.effect("are asked for, after the region, when Workspace is managed", () =>
+    Effect.gen(function* () {
+      const auth = yield* gcpAuth;
+      const { service, shown } = scripted({
+        manage: true,
+        text: {
+          "Default GCP region": "europe-west1",
+          "Workspace admin to act as": "admin@example.com",
+          "Service account with domain-wide delegation": "directory@p.iam.gserviceaccount.com",
+        },
+      });
+      const config = yield* auth
+        .configure("default")
+        .pipe(Effect.provideService(Interaction.Interaction, service));
+      expect(config).toEqual({
+        method: "serviceAccount",
+        region: "europe-west1",
+        workspaceAdmin: "admin@example.com",
+        workspaceServiceAccount: "directory@p.iam.gserviceaccount.com",
+      });
+      expect(shown.map(({ message }) => message)).toEqual([
+        "Path to service-account JSON (Enter for $GOOGLE_APPLICATION_CREDENTIALS)",
+        "Default GCP region",
+        "Manage Google Workspace users and groups (GCP.Directory)?",
+        "Workspace admin to act as",
+        "Service account with domain-wide delegation",
+      ]);
+    }).pipe(Effect.provide(testLayer({}))),
+  );
+
+  it.effect("are skipped by default and pre-filled on a reconfigure", () =>
+    Effect.gen(function* () {
+      const auth = yield* gcpAuth;
+      const fresh = scripted({ manage: false, text: {} });
+      const config = yield* auth
+        .configure("default")
+        .pipe(Effect.provideService(Interaction.Interaction, fresh.service));
+      expect(config).toEqual({ method: "serviceAccount", region: "us-central1" });
+      expect(fresh.shown.find(({ message }) => message.startsWith("Manage"))?.initialValue).toBe(
+        false,
+      );
+
+      const again = scripted({
+        manage: true,
+        text: {
+          "Workspace admin to act as": "admin@example.com",
+          "Service account with domain-wide delegation": "directory@p.iam.gserviceaccount.com",
+        },
+      });
+      yield* auth
+        .configure("default", {
+          method: "serviceAccount",
+          workspaceAdmin: "admin@example.com",
+          workspaceServiceAccount: "directory@p.iam.gserviceaccount.com",
+        })
+        .pipe(Effect.provideService(Interaction.Interaction, again.service));
+      expect(
+        again.shown
+          .filter(({ message }) => message !== "Default GCP region" && !message.startsWith("Path"))
+          .map(({ initialValue }) => initialValue),
+      ).toEqual([true, "admin@example.com", "directory@p.iam.gserviceaccount.com"]);
+    }).pipe(Effect.provide(testLayer({}))),
+  );
+
+  it.effect("alone do not override the profile", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* environmentOverride({
+          GOOGLE_WORKSPACE_ADMIN: "admin@example.com",
+          GOOGLE_WORKSPACE_SERVICE_ACCOUNT: "directory@p.iam.gserviceaccount.com",
+        }),
+      ).toBeUndefined();
     }),
   );
 });

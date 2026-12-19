@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import { ensureRegistered, orUndefinedIfNotFound } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -19,7 +20,6 @@ import {
   sameSecret,
   secretFingerprint,
   syncSetting,
-  unwrapSecret,
 } from "./common.ts";
 
 /** The policy is a singleton named `default`. */
@@ -146,7 +146,7 @@ const settingSync = (
   resourceGroup: string,
   workspace: string,
   desired: synapse.ServerBlobAuditingPolicyProperties,
-  storageAccountAccessKey: string | undefined,
+  storageAccountAccessKey: Redacted.Redacted<string> | undefined,
 ) => ({
   label: `synapse workspace auditing on ${workspace}`,
   get: getPolicy(subscriptionId, resourceGroup, workspace),
@@ -170,7 +170,8 @@ export const WorkspaceAuditingSettingProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
         lower(news.workspace) !== lower(output.workspaceName)
@@ -216,7 +217,7 @@ export const WorkspaceAuditingSettingProvider = () =>
           ...auditingProperties(news),
           isDevopsAuditEnabled: news.isDevopsAuditEnabled,
         },
-        unwrapSecret(news.storageAccountAccessKey),
+        news.storageAccountAccessKey,
       );
       const observed = yield* sync.get;
       if (keyChanged && observed !== undefined && sync.matches(observed)) {

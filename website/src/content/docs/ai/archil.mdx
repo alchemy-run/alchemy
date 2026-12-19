@@ -18,14 +18,16 @@ Run a harness's [sandboxes](/ai/sandboxes) on [Archil](/archil). Each sandbox st
 `AIArchil.Sandboxes` takes the image every sandbox starts from:
 
 ```typescript title="src/Sandbox.ts"
+import * as AI from "@alchemy.run/ai";
 import * as AIArchil from "@alchemy.run/ai/Archil";
 import * as Archil from "@alchemy.run/archil";
+import * as Layer from "effect/Layer";
 
 const Base = Archil.Image("Base", {
   image: "node:22-bookworm",
 });
 
-export const Sandbox = AIArchil.Sandboxes(Base);
+export const Sandbox = AIArchil.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
 The deploy builds the image. See [Images](/archil/compute/images).

@@ -1,3 +1,4 @@
+import * as http from "node:http";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -8,6 +9,28 @@ import * as Layer from "effect/Layer";
 import { Docker, DockerLive } from "../Docker.ts";
 import { DOCKER_BIN, docker } from "./helpers/docker.ts";
 
+const createContainer = (address: string, name: string, image: string) =>
+  Effect.promise(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const request = http.request(
+          {
+            socketPath: address.replace(/^unix:/, ""),
+            path: `/containers/create?name=${name}`,
+            method: "POST",
+            headers: { "content-type": "application/json" },
+          },
+          (response) => {
+            response.on("error", reject);
+            response.on("end", () => resolve(response.statusCode!));
+            response.resume();
+          },
+        );
+        request.on("error", reject);
+        request.end(JSON.stringify({ Image: image, Env: [] }));
+      }),
+  );
+
 it.live(
   "pulls an unprepared image again after a failed container create",
   () => {
@@ -16,23 +39,14 @@ it.live(
     const name = `alchemy-pull-retry-${crypto.randomUUID()}`;
     return Effect.gen(function* () {
       const config = yield* (yield* Docker).getWorkerdDockerConfiguration;
-      const create = Effect.promise(() =>
-        fetch(`http://${config.localDocker!.socketPath}/containers/create?name=${name}`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ Image: image, Env: [] }),
-        }).then(async (response) => ({ status: response.status, body: await response.text() })),
-      );
-
-      const failed = yield* create;
-      expect(failed.status).toBe(500);
+      const create = createContainer(config.localDocker!.socketPath, name, image);
+      expect(yield* create).toBe(500);
 
       // Once the image exists, the same create must succeed: the failed pull
       // was not cached. Containers are pinned to linux/amd64 by default.
       yield* docker("pull", "--platform", "linux/amd64", "alpine:3.21");
       yield* docker("tag", "alpine:3.21", image);
-      const created = yield* create;
-      expect(created.status).toBe(201);
+      expect(yield* create).toBe(201);
     }).pipe(
       Effect.ensuring(
         Effect.ignore(docker("rm", "--force", name)).pipe(
@@ -194,13 +208,7 @@ it.live(
         undefined,
         Effect.gen(function* () {
           const config = yield* (yield* Docker).getWorkerdDockerConfiguration;
-          const create = Effect.promise(() =>
-            fetch(`http://${config.localDocker!.socketPath}/containers/create?name=${name}`, {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ Image: image, Env: [] }),
-            }).then((response) => response.status),
-          );
+          const create = createContainer(config.localDocker!.socketPath, name, image);
           // Docker refuses the arm64 image for a linux/amd64 create.
           expect(yield* create).not.toBe(201);
           expect(yield* create).not.toBe(201);

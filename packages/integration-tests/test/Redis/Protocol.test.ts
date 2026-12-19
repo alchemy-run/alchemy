@@ -9,6 +9,7 @@ import {
 } from "@alchemy.run/redis/Resp";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 
 type Session = { parser: Parser; authed: boolean };
@@ -219,7 +220,7 @@ const startFakeRedis = (options?: { readonly password?: string; readonly splitWr
         url: Redis.connectionUrl({
           host: "127.0.0.1",
           port: server.port,
-          password,
+          password: Redacted.make(password),
         }),
         server,
       };
@@ -258,8 +259,8 @@ describe("Redis protocol client", { tags: ["unit", "local"] }, () => {
       const denied = yield* Redis.run(
         Redis.connectionUrl({
           host: "127.0.0.1",
-          port: Number(new URL(url).port),
-          password: "nope",
+          port: Number(new URL(Redacted.value(url)).port),
+          password: Redacted.make("nope"),
         }),
         "PING",
       ).pipe(Effect.result);
@@ -332,9 +333,9 @@ describe("Redis protocol client", { tags: ["unit", "local"] }, () => {
   it.effect("SELECT from the URL path", () =>
     Effect.gen(function* () {
       const { url } = yield* startFakeRedis();
-      const parsed = new URL(url);
+      const parsed = new URL(Redacted.value(url));
       const withDb = `${parsed.protocol}//${parsed.username}:${parsed.password}@${parsed.hostname}:${parsed.port}/2`;
-      expect(yield* Redis.run(withDb, "PING")).toBe("PONG");
+      expect(yield* Redis.run(Redacted.make(withDb), "PING")).toBe("PONG");
     }),
   );
 });

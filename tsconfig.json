@@ -87,6 +87,9 @@
       "path": "./submodules/distilled/packages/github/tsconfig.json"
     },
     {
+      "path": "./submodules/distilled/packages/discord/tsconfig.json"
+    },
+    {
       "path": "./submodules/distilled/packages/acme/tsconfig.json"
     },
     {
@@ -149,6 +152,9 @@
     },
     {
       "path": "./packages/1password/tsconfig.json"
+    },
+    {
+      "path": "./packages/proton-pass/tsconfig.json"
     },
     {
       "path": "./packages/turso/tsconfig.json"
@@ -214,6 +220,9 @@
       "path": "./packages/github/tsconfig.json"
     },
     {
+      "path": "./packages/discord/tsconfig.json"
+    },
+    {
       "path": "./packages/stripe/tsconfig.json"
     },
     {
@@ -229,7 +238,19 @@
       "path": "./packages/aws/tsconfig.json"
     },
     {
+      "path": "./packages/aws/test/types/tsconfig.json"
+    },
+    {
       "path": "./packages/domain/tsconfig.json"
+    },
+    {
+      "path": "./packages/symbolic/tsconfig.json"
+    },
+    {
+      "path": "./packages/symbolic/test/tsconfig.json"
+    },
+    {
+      "path": "./packages/ontology/tsconfig.json"
     },
     {
       "path": "./packages/domain/test/types/tsconfig.json"
@@ -351,6 +372,9 @@
     },
     {
       "path": "./examples/aws-bedrock-ai/tsconfig.json"
+    },
+    {
+      "path": "./examples/aws-claude-agents/tsconfig.json"
     },
     {
       "path": "./examples/aws-lambda-httpapi/tsconfig.json"
@@ -705,6 +729,9 @@
     },
     {
       "path": "./examples/stripe-billing/tsconfig.json"
+    },
+    {
+      "path": "./examples/discord-bot/tsconfig.json"
     },
     {
       "path": "./examples/polar-usage-billing/tsconfig.json"
