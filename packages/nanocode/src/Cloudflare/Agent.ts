@@ -15,6 +15,7 @@ import * as Redacted from "effect/Redacted";
 import { Contracts } from "nanocode-ts";
 import type { App, Split as Runner } from "nanocode-ts/cloudflare";
 import type { create } from "nanocode-ts/cloudflare/sandbox";
+import { ConfigurationError } from "../ConfigurationError.ts";
 import type { Egress } from "../Egress.ts";
 import type { ProcessSettings } from "../internal/declaredProcess.ts";
 import { checkBackend, credentialName } from "../internal/endpoints.ts";
@@ -186,7 +187,9 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
           (typeof entry !== "string" && entry.provider !== provider) ||
           Contracts.wireProvider(provider, name) !== Contracts.wireProvider(provider, model)
         )
-          throw new Error("Nanocode models must share a backend and wire provider");
+          throw new ConfigurationError({
+            message: "Nanocode models must share a backend and wire provider",
+          });
         return name;
       }),
     ]),
@@ -221,7 +224,10 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
     const gateway = Effect.isEffect(declaredGateway) ? yield* declaredGateway : declaredGateway;
     const egress: AgentEgress =
       supplied ?? (gateway ? { type: "gateway", id: gateway.gatewayId } : { type: "direct" });
-    if (gateway && supplied) throw new Error("Choose either gateway or egress");
+    if (gateway && supplied)
+      return yield* Effect.die(
+        new ConfigurationError({ message: "Choose either gateway or egress" }),
+      );
     const { bucket, externalThresholdBytes, python, ...shell } =
       typeof workspace === "object" ? workspace : {};
     for (const [key, value] of Object.entries({
@@ -234,20 +240,24 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       ...shell.limits,
     })) {
       if (value !== undefined && (!Number.isSafeInteger(value) || value < 1))
-        throw new Error("Invalid " + key);
+        return yield* Effect.die(new ConfigurationError({ message: "Invalid " + key }));
     }
     if ((!auth && !Redacted.value(token).trim()) || !model.trim())
-      throw new Error("Nanocode requires a nonempty token and model");
+      return yield* Effect.die(
+        new ConfigurationError({ message: "Nanocode requires a nonempty token and model" }),
+      );
     if (maxTokens !== undefined && (!Number.isSafeInteger(maxTokens) || maxTokens < 1))
-      throw new Error("Invalid maxTokens");
+      return yield* Effect.die(new ConfigurationError({ message: "Invalid maxTokens" }));
     if (subagents && (provider === "pi" || provider === "antigravity"))
-      throw new Error("Native subagents require Claude or Codex");
+      return yield* Effect.die(
+        new ConfigurationError({ message: "Native subagents require Claude or Codex" }),
+      );
     if (
       typeof subagents === "object" &&
       subagents.concurrency !== undefined &&
       (!Number.isSafeInteger(subagents.concurrency) || subagents.concurrency < 1)
     )
-      throw new Error("Invalid subagent concurrency");
+      return yield* Effect.die(new ConfigurationError({ message: "Invalid subagent concurrency" }));
     const tools = Effect.isEffect(declaredTools)
       ? {
           worker: yield* declaredTools,
@@ -292,7 +302,9 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
     const region = egress.type === "bedrock" ? egress.region : undefined;
     if (egress.type === "bedrock" || egress.type === "azure") checkBackend(provider, model, egress);
     if (egress.type === "azure" && models.length > 1)
-      throw new Error("An Azure OpenAI deployment serves one model");
+      return yield* Effect.die(
+        new ConfigurationError({ message: "An Azure OpenAI deployment serves one model" }),
+      );
     const settings: AgentSettings = {
       provider,
       model,
@@ -319,9 +331,11 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       !declaration?.effectModels &&
       models.some((name) => name.startsWith("@cf/") || name === "glm-5.3");
     if (workersAI && (provider !== "codex" || egress.type !== "gateway"))
-      throw new Error("Workers AI requires the codex provider and a gateway");
+      return yield* Effect.die(
+        new ConfigurationError({ message: "Workers AI requires the codex provider and a gateway" }),
+      );
     if (egress.type === "gateway" && typeof egress.id === "string" && !egress.id.trim())
-      throw new Error("Missing AI Gateway id");
+      return yield* Effect.die(new ConfigurationError({ message: "Missing AI Gateway id" }));
     const inference: WorkerBindingProps = declaration?.effectModels
       ? {}
       : egress.type === "service"
@@ -359,7 +373,11 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       externalThresholdBytes !== undefined &&
       (!bucket || !Number.isSafeInteger(externalThresholdBytes) || externalThresholdBytes < 1)
     )
-      throw new Error("externalThresholdBytes requires a bucket and a positive integer");
+      return yield* Effect.die(
+        new ConfigurationError({
+          message: "externalThresholdBytes requires a bucket and a positive integer",
+        }),
+      );
     const storage = {
       ...(bucket ? { BLOBS: bucket } : {}),
       ...(externalThresholdBytes !== undefined
@@ -419,7 +437,9 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       options: Pick<SplitSessionsOptions<never>, "turn" | "timeout" | "token" | "credential"> = {},
     ) {
       if (props.authority && !options.token && !options.credential)
-        throw new Error("Provide a caller token for the Nanocode authority");
+        throw new ConfigurationError({
+          message: "Provide a caller token for the Nanocode authority",
+        });
       return SplitSessions<Service, Name, never, As>(process, {
         ...options,
         declaration,

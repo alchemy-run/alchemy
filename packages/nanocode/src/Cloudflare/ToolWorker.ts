@@ -27,10 +27,12 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as Response from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Contracts } from "nanocode-ts";
 import type { App } from "nanocode-ts/cloudflare";
-import { RecoveryError, storageError } from "../Errors.ts";
+import { ConfigurationError } from "../ConfigurationError.ts";
+import { AuthorizationError, RecoveryError, storageError } from "../Errors.ts";
 import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
 import { effectModel } from "../internal/effectModel.ts";
 import { geminiModel, httpsOnly } from "../internal/endpoints.ts";
@@ -112,11 +114,14 @@ export function ToolWorker<const T extends readonly (AnyTool | ToolGroup)[]>(
 ): ToolWorker {
   const flatten = (tool: unknown): AnyTool[] => {
     if (isToolGroup(tool)) return tool.tools.flatMap(flatten);
-    if (!isTool(tool)) throw new Error("Expected an AI.Tool in Nanocode ToolWorker");
+    if (!isTool(tool))
+      throw new ConfigurationError({ message: "Expected an AI.Tool in Nanocode ToolWorker" });
     return [tool];
   };
   return declareToolWorker(id, options.tools.flatMap(flatten), options, live);
 }
+
+const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 type Host = Worker | WorkerEnvironment | PlatformServices;
 
@@ -135,7 +140,7 @@ export function declareToolWorker(
 ): ToolWorker {
   const definitions = tools.map((tool) => describe(tool.toolName, tool.spec));
   if (new Set(definitions.map((d) => d.name)).size !== definitions.length)
-    throw new Error("Duplicate Nanocode tool name");
+    throw new ConfigurationError({ message: "Duplicate Nanocode tool name" });
   const implementation = makeToolService(tools, options, live);
   return Object.assign(Worker(id, { main: options.main, workersDev: false }, implementation), {
     definitions,
@@ -158,25 +163,39 @@ export function makeToolService<R>(
       const prepared = declaration ? yield* declaration.prepare(context) : undefined;
       const sandboxes: Sandboxes["Service"] = yield* Sandboxes;
       if (prepared?.grants.length && !options.sandboxes)
-        throw new Error("Provide external sandboxes for Nanocode process grants");
+        return yield* Effect.die(
+          new ConfigurationError({
+            message: "Provide external sandboxes for Nanocode process grants",
+          }),
+        );
       const { listed, mixed } = hostTools(prepared?.tools ?? tools);
-      if (mixed) throw new Error(mixedTools);
+      if (mixed) return yield* Effect.die(new ConfigurationError({ message: mixedTools }));
       for (const tool of listed) {
         if (isMcpServer(tool) && declaration?.mcp.includes(tool.serverName)) continue;
-        if (!isTool(tool) && !isToolTag(tool)) throw new Error("Unsupported Nanocode process tool");
+        if (!isTool(tool) && !isToolTag(tool))
+          return yield* Effect.die(
+            new ConfigurationError({ message: "Unsupported Nanocode process tool" }),
+          );
         if (
           isToolTag(tool) &&
           declaration?.nativeWorkspace &&
           CodingTools.tools.some((tag) => tag === tool)
         )
           continue;
-        if (handlers.has(tool.toolName)) throw new Error("Duplicate Nanocode tool name");
+        if (handlers.has(tool.toolName))
+          return yield* Effect.die(
+            new ConfigurationError({ message: "Duplicate Nanocode tool name" }),
+          );
         if (
           isTool(tool) &&
           !declaration?.actorKeys.length &&
           needsAs(tool.spec.middleware, context)
         )
-          throw new Error("Provide middleware for Nanocode tool " + tool.toolName);
+          return yield* Effect.die(
+            new ConfigurationError({
+              message: "Provide middleware for Nanocode tool " + tool.toolName,
+            }),
+          );
         // Declared processes already guard their tools. Plain Workers have no process compiler.
         const handler =
           !prepared && isTool(tool)
@@ -201,13 +220,18 @@ export function makeToolService<R>(
           if (!declaration) return;
           const { account_id, session_name } = authority;
           if (!session_name?.startsWith(declaration.name + "/"))
-            throw new Error("Missing Nanocode process");
+            return yield* Effect.die(
+              new AuthorizationError({ message: "Missing Nanocode process", status: 403 }),
+            );
           if (!declaration.actorKeys.length) return;
           const namespace = env[declaration.binding] as App.Env["SESSIONS"];
           const actor = yield* Effect.promise(() =>
             sessionObject(namespace, account_id, session_name).alchemyActor(),
           );
-          if (!actor) throw new Error("Missing Nanocode identity");
+          if (!actor)
+            return yield* Effect.die(
+              new AuthorizationError({ message: "Missing Nanocode identity", status: 403 }),
+            );
           return actor;
         });
       const sandboxKey = (namespace: App.Env["SESSIONS"], authority: App.SessionAuthority) =>
@@ -223,7 +247,9 @@ export function makeToolService<R>(
           if (new URL(raw.url).pathname === "/warm") return Response.empty({ status: 204 });
           const header = raw.headers.get("x-nanocode-model");
           if (!header) return Response.empty({ status: 403 });
-          const descriptor: App.ModelDispatch = JSON.parse(header);
+          const decoded = decodeJson(header);
+          if (Option.isNone(decoded)) return Response.empty({ status: 400 });
+          const descriptor = decoded.value as App.ModelDispatch;
           const as = yield* actorFor(descriptor.authority);
           const gemini = descriptor.endpoint && geminiModel(new URL(descriptor.endpoint));
           const name =
@@ -285,11 +311,14 @@ export function makeToolService<R>(
           const as = yield* actorFor(call.authority);
           const service = { conversationId: session_id, callId: call.context.call_id };
           const store = stateStore((action) =>
-            Effect.promise(async () => {
-              if (!call.stateBinding || !session_name)
-                throw new Error("Missing Nanocode session binding");
-              return sessionObject(env[call.stateBinding], account_id, session_name).alchemyState(
-                action,
+            Effect.suspend(() => {
+              const { stateBinding } = call;
+              if (!stateBinding || !session_name)
+                return Effect.die(
+                  new ConfigurationError({ message: "Missing Nanocode session binding" }),
+                );
+              return Effect.promise((): Promise<string | boolean | undefined> =>
+                sessionObject(env[stateBinding], account_id, session_name).alchemyState(action),
               );
             }),
           );

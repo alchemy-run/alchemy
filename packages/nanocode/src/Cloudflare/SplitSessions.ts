@@ -30,6 +30,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { Contracts } from "nanocode-ts";
+import { ConfigurationError } from "../ConfigurationError.ts";
 import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "../Errors.ts";
 import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
 import * as Retry from "../internal/retry.ts";
@@ -168,7 +169,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         (declaration && declaration.name !== process.processName) ||
         !!keys.length !== ("~actsAs" in process && !!process["~actsAs"])
       )
-        throw new Error("Use AgentSessions with the declared process and its request context");
+        return yield* Effect.die(
+          new ConfigurationError({
+            message: "Use AgentSessions with the declared process and its request context",
+          }),
+        );
       const binding = sanitizeKey(`${process.processName}NanocodeRunner`);
       const secret = binding + "Token";
       if (!globalThis.__ALCHEMY_RUNTIME__) {
@@ -198,7 +203,9 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           ? yield* options.token ?? Config.Redacted(secret)
           : undefined;
       if (options.credential && (options.token || options.bindToken))
-        throw new Error("Choose one Nanocode credential source");
+        return yield* Effect.die(
+          new ConfigurationError({ message: "Choose one Nanocode credential source" }),
+        );
       const credential = options.credential
         ? Effect.mapError(options.credential, harnessError)
         : Effect.succeed(token);

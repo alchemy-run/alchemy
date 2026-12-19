@@ -1,4 +1,5 @@
 import { Contracts } from "nanocode-ts";
+import { ConfigurationError } from "../ConfigurationError.ts";
 
 /** Where model requests go once they leave the host, with every name resolved. */
 export type Backend =
@@ -25,14 +26,17 @@ export function credentialName(
 }
 
 export function bedrockEndpoint(region: string) {
-  if (!/^[a-z]{2}-[a-z]+-\d+$/.test(region)) throw new Error("Invalid Bedrock region");
+  if (!/^[a-z]{2}-[a-z]+-\d+$/.test(region))
+    throw new ConfigurationError({ message: "Invalid Bedrock region" });
   return `https://bedrock-runtime.${region}.amazonaws.com/anthropic/v1/messages`;
 }
 
 /** The Azure OpenAI host of an account's custom subdomain. */
 export function azureHost(subdomain: string | undefined) {
   if (!subdomain || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(subdomain))
-    throw new Error("Azure OpenAI requires an account with a custom subdomain");
+    throw new ConfigurationError({
+      message: "Azure OpenAI requires an account with a custom subdomain",
+    });
   return `${subdomain.toLowerCase()}.openai.azure.com`;
 }
 
@@ -47,11 +51,11 @@ export function checkBackend(
   const wire = Contracts.wireProvider(provider, model);
   if (backend.type === "bedrock") {
     if (provider !== "claude" || wire !== "claude")
-      throw new Error("Bedrock Messages requires a Claude model");
+      throw new ConfigurationError({ message: "Bedrock Messages requires a Claude model" });
     bedrockEndpoint(backend.region);
   }
   if (backend.type === "azure" && wire !== "codex")
-    throw new Error("Azure OpenAI requires a model on the Responses API");
+    throw new ConfigurationError({ message: "Azure OpenAI requires a model on the Responses API" });
 }
 
 /**

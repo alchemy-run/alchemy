@@ -23,6 +23,7 @@ import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { Contracts } from "nanocode-ts";
+import { ConfigurationError } from "../ConfigurationError.ts";
 import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProcess.ts";
 import { hostTools, mixedTools } from "../internal/hostTools.ts";
 import { Agent, type AgentProps } from "./Agent.ts";
@@ -82,11 +83,11 @@ export function AgentSessions<
   const { main, model, provider, sandboxes, recover, ...props } = options;
   const effectModels = provider === "effect";
   if (effectModels && (props.egress || props.gateway))
-    throw new Error("Effect models supply their own egress");
+    throw new ConfigurationError({ message: "Effect models supply their own egress" });
   const models = new Map<string, AnyModel>([[model.modelName, model]]);
   const refs = Array.from(processReferences(layer.definition), ({ ref }) => ref);
   const { listed, codeMode, mixed } = hostTools(refs);
-  if (mixed) throw new Error(mixedTools);
+  if (mixed) throw new ConfigurationError({ message: mixedTools });
   const coding = CodingTools.tools.filter((tag) => listed.has(tag));
   const self = layer.definition.refs.includes(Self);
   const mcp = Object.keys(props.mcp ?? {});
@@ -94,19 +95,28 @@ export function AgentSessions<
   for (const ref of listed) {
     if (isMcpServer(ref)) {
       if (!mcp.includes(ref.serverName))
-        throw new Error("Bind a private MCP Worker for " + ref.serverName);
+        throw new ConfigurationError({
+          message: "Bind a private MCP Worker for " + ref.serverName,
+        });
       unused.delete(ref.serverName);
     }
     if (!isModel(ref)) continue;
     if (models.has(ref.modelName) && models.get(ref.modelName) !== ref)
-      throw new Error("Conflicting Nanocode model declarations for " + ref.modelName);
+      throw new ConfigurationError({
+        message: "Conflicting Nanocode model declarations for " + ref.modelName,
+      });
     models.set(ref.modelName, ref);
   }
-  if (unused.size) throw new Error("Undeclared MCP server: " + [...unused].join(", "));
-  if (self && props.authority) throw new Error("Self needs a token-backed Split process");
-  if (sandboxes && props.workspace) throw new Error("Choose one sandbox for the process");
+  if (unused.size)
+    throw new ConfigurationError({ message: "Undeclared MCP server: " + [...unused].join(", ") });
+  if (self && props.authority)
+    throw new ConfigurationError({ message: "Self needs a token-backed Split process" });
+  if (sandboxes && props.workspace)
+    throw new ConfigurationError({ message: "Choose one sandbox for the process" });
   if (coding.length && !sandboxes && props.workspace === false)
-    throw new Error("AI.CodingTools requires an enabled workspace or external sandboxes");
+    throw new ConfigurationError({
+      message: "AI.CodingTools requires an enabled workspace or external sandboxes",
+    });
   const nativeWorkspace =
     !sandboxes &&
     (coding.length === CodingTools.tools.length || (!coding.length && !!props.workspace));
@@ -119,7 +129,7 @@ export function AgentSessions<
       {
         toolName: (tool) => {
           if (isTool(tool) || isToolTag(tool)) return tool.toolName;
-          throw new Error("Unsupported Nanocode process tool");
+          throw new ConfigurationError({ message: "Unsupported Nanocode process tool" });
         },
       },
       client,

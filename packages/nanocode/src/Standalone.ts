@@ -26,10 +26,12 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { Transport } from "nanocode-ts/client";
-import { AuthorizationError, ModelUnavailable, harnessError } from "./Errors.ts";
+import { ConfigurationError } from "./ConfigurationError.ts";
+import { AuthorizationError, ModelUnavailable, harnessError, storageError } from "./Errors.ts";
 import type { ManagedSession, ImageAttachment } from "./Harness.ts";
 import { SubagentsTypeId, type ManagesSubagents, type Subagents } from "./Subagents.ts";
 
@@ -80,7 +82,7 @@ function signature(tool: unknown): string {
   if (isMcpServer(tool)) return "mcp:" + tool.serverName;
   if (isCodeMode(tool) || isToolGroup(tool))
     return JSON.stringify([isCodeMode(tool) ? "code" : "group", tool.tools.map(signature)]);
-  throw new Error("Unsupported Nanocode tool");
+  throw new ConfigurationError({ message: "Unsupported Nanocode tool" });
 }
 
 type Defaults<M, T> = {
@@ -120,6 +122,7 @@ export interface Harness<M, T> {
   session(name: string, defaults?: Defaults<M, T>): StandaloneSession;
 }
 
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const registered = new WeakMap<Registry["Service"], Set<string>>();
 
 interface Selection {
@@ -203,7 +206,7 @@ export const Harness = <
             message: "Tool is not listed on this harness",
           });
         const selected: Selection = stored
-          ? JSON.parse(stored)
+          ? ((yield* decodeJson(stored).pipe(Effect.mapError(storageError))) as Selection)
           : {
               model: (requested?.model ?? options.models[0]).modelName,
               tools: (requested?.tools ?? tools).map(signature),

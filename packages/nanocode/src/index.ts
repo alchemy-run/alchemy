@@ -39,3 +39,4 @@ export {
   type Subagents,
 } from "./Subagents.ts";
 export { AuthorizationError, ModelUnavailable, RecoveryError, StorageError } from "./Errors.ts";
+export { ConfigurationError } from "./ConfigurationError.ts";
