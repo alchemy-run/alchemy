@@ -153,9 +153,8 @@ const getById = (mcpServerId: string) =>
     Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
   );
 
-// The list filters by name across the organization, not by project.
 const findByName = (projectId: string, name: string) =>
-  braintrust.listMcpServers.items({ mcp_server_name: name }).pipe(
+  braintrust.listMcpServers.items({ project_id: projectId, mcp_server_name: name }).pipe(
     Stream.filter(
       (server) => server.project_id === projectId && server.name === name && !server.deleted_at,
     ),

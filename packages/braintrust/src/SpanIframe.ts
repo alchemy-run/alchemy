@@ -132,9 +132,8 @@ const getById = (spanIframeId: string) =>
     Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
   );
 
-// The list takes no project filter; filter by project client-side.
 const findByName = (projectId: string, name: string) =>
-  braintrust.listSpanIframes.items({ span_iframe_name: name }).pipe(
+  braintrust.listSpanIframes.items({ project_id: projectId, span_iframe_name: name }).pipe(
     Stream.filter(
       (iframe) => iframe.project_id === projectId && iframe.name === name && !iframe.deleted_at,
     ),
