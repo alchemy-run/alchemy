@@ -153,6 +153,7 @@ function createRunner({ instructions, tools, limits }: Catalog): Runner {
     active,
     activeCacheMs: 0,
     mcp: settings.mcp?.length ? mcpServers(settings.mcp) : undefined,
+    ...settings.runtime,
     onTurnComplete: (env as Env).TURN_EVENTS ? onTurnComplete : undefined,
     workspace: settings.workspace
       ? {

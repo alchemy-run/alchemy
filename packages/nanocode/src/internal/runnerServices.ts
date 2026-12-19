@@ -1,5 +1,6 @@
 import { Contracts, Remote } from "nanocode-ts";
 import type { App } from "nanocode-ts/cloudflare";
+import type { AgentSession } from "../Cloudflare/SessionObjects.ts";
 import { RecoveryError } from "../Errors.ts";
 import { active, post } from "./authority.ts";
 import { turnMetric } from "./telemetry.ts";
@@ -89,7 +90,23 @@ export async function onTurnComplete(event: App.TurnComplete, env: Services) {
 export function mcpServers(names: string[]) {
   const servers = names.map((name, i) => ({ name, url: `https://mcp-${i}.internal/mcp` }));
   return {
-    servers,
+    // The SDK keys cached tool listings by server URL and headers, so this
+    // header gives every account its own listing in memory and in the store.
+    servers: (authority: App.SessionAuthority) =>
+      servers.map((server) => ({
+        ...server,
+        headers: { "x-nanocode-account": encodeURIComponent(authority.account_id) },
+      })),
+    // One Durable Object per listing key. Session objects are named by a JSON
+    // array, so these names never address a session.
+    store: (env: App.Env): Contracts.McpStore => {
+      const object = (key: string) =>
+        (env.SESSIONS as DurableObjectNamespace<AgentSession>).getByName(key);
+      return {
+        get: (key) => object(key).alchemyMcpGet(),
+        put: (key, value, ttlMs) => object(key).alchemyMcpPut(value, ttlMs),
+      };
+    },
     fetch(authority: App.SessionAuthority, env: Record<`MCP_${number}`, App.PrivateBinding>) {
       const send = async (input: RequestInfo | URL, init?: RequestInit) => {
         const request = new Request(input, { ...init, redirect: "manual" });

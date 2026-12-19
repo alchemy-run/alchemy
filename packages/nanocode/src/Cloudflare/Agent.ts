@@ -12,6 +12,7 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { Contracts } from "nanocode-ts";
+import type { App, Split as Runner } from "nanocode-ts/cloudflare";
 import type { create } from "nanocode-ts/cloudflare/sandbox";
 import type { ProcessSettings } from "../internal/declaredProcess.ts";
 import { bedrockEndpoint, credentialName } from "../internal/endpoints.ts";
@@ -38,6 +39,37 @@ type Shell = Pick<
   create.Options<import("nanocode-ts/cloudflare/sandbox").Env>,
   "limits" | "cwd" | "maxFileBytes" | "pythonCpuMs"
 >;
+type RunnerOptions = Runner.create.Options<App.Env>;
+
+/** Settings the runner passes unchanged to the SDK's `Split.create`. */
+export interface AgentRuntime {
+  /**
+   * Race a second model request against one that is slow to answer, as the
+   * SDK's `AgentConfiguration.hedge`. The runtime tunes when it hedges from
+   * `window` recent requests, waits at least `floor_ms`, and hedges at most
+   * `cap_percent` of requests.
+   * @default no hedging
+   */
+  hedge?: RunnerOptions["hedge"];
+  /**
+   * Memory the runner isolate may commit to session runtimes. Past it the
+   * runner evicts idle sessions and refuses new turns until one fits.
+   * @default 83886080 (80 MiB)
+   */
+  isolateMemoryBudgetBytes?: RunnerOptions["isolateMemoryBudgetBytes"];
+  /**
+   * Completed turns each session keeps in its event log.
+   * @default the Nanocode runtime's retention
+   */
+  retainedTurns?: RunnerOptions["retainedTurns"];
+  /**
+   * Milliseconds a Code Mode cell runs before it yields so the session can
+   * record progress and continue in a later slice.
+   * @default 45000
+   */
+  cellYieldMs?: RunnerOptions["cellYieldMs"];
+}
+
 export type AgentProps = Selection &
   Omit<SplitProps, "main" | "env" | "authority"> &
   (
@@ -70,7 +102,11 @@ export type AgentProps = Selection &
     /** Run JavaScript cells in isolated dynamic Workers. */
     workerLoader?: boolean;
     subagents?: boolean | { durable?: boolean; concurrency?: number; budgets?: boolean };
-    /** Private MCP Workers keyed by server name. Each serves /mcp. */
+    /**
+     * Private MCP Workers keyed by server name. Each serves /mcp. The runner
+     * keeps each server's tool listing per account in its Durable Objects, so
+     * a server must list the same tools for every session of an account.
+     */
     mcp?: Record<string, Worker | Effect.Effect<Worker>>;
     /** Private Worker receiving completion metadata at POST /turn. */
     turnEvents?: Worker;
@@ -78,11 +114,18 @@ export type AgentProps = Selection &
     tools?: { worker: Worker; definitions: Contracts.HostTool[]; recover?: boolean } | ToolWorker;
     /** Accept authenticated DELETE requests for individual sessions. */
     deleteSessions?: boolean;
+    /** Runner settings passed unchanged to the Nanocode SDK. */
+    runtime?: AgentRuntime;
   };
 
 export type AgentSettings = Pick<
   AgentProps,
-  "instructions" | "maxTokens" | "subagents" | "deleteSessions" | "autoCompactWindowTokens"
+  | "instructions"
+  | "maxTokens"
+  | "subagents"
+  | "deleteSessions"
+  | "autoCompactWindowTokens"
+  | "runtime"
 > & {
   provider: Contracts.ModelProvider;
   model: string;
@@ -108,6 +151,17 @@ export type AgentSettings = Pick<
  *   provider: "claude",
  *   model: "claude-haiku-5-5",
  *   workspace: true,
+ * });
+ * ```
+ *
+ * @example
+ * ```ts
+ * // Tune the SDK runner and share MCP tool listings per account.
+ * const { runner } = yield* Agent("Assistant", {
+ *   token: yield* Config.Redacted("ASSISTANT_TOKEN"),
+ *   model: Models.claude["claude-haiku-5-5"],
+ *   mcp: { catalog: yield* CatalogMcp },
+ *   runtime: { isolateMemoryBudgetBytes: 64 * 1024 * 1024, retainedTurns: 50 },
  * });
  * ```
  */
@@ -154,6 +208,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       deleteSessions,
       tools: declaredTools,
       egress: supplied,
+      runtime,
       ...worker
     } = props;
     const authority = Effect.isEffect(auth) ? yield* auth : auth;
@@ -167,6 +222,9 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       autoCompactWindowTokens,
       maxFileBytes: shell.maxFileBytes,
       pythonCpuMs: shell.pythonCpuMs,
+      isolateMemoryBudgetBytes: runtime?.isolateMemoryBudgetBytes,
+      retainedTurns: runtime?.retainedTurns,
+      cellYieldMs: runtime?.cellYieldMs,
       ...shell.limits,
     })) {
       if (value !== undefined && (!Number.isSafeInteger(value) || value < 1))
@@ -247,6 +305,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       autoCompactWindowTokens,
       subagents,
       deleteSessions,
+      runtime,
       region,
       tools: tools?.definitions,
       recover: tools?.recover,
