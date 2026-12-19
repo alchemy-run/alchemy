@@ -23,8 +23,8 @@ export interface SandboxesOptions {
 /**
  * Run a harness's sandboxes on E2B, each started from `base`. A sandbox is
  * found again by its `key` metadata, and `suspend` pauses it, keeping its
- * memory and files until E2B deletes the paused sandbox. Provide
- * `AIE2B.VolumeWorkspaces` to keep a sandbox's files past that.
+ * memory and files. A sandbox E2B kills after `timeout` loses them: provide
+ * `AIE2B.VolumeWorkspaces` to keep its files past that.
  *
  * **Example:** Sandboxes from a template
  * ```typescript
