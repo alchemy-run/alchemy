@@ -2,6 +2,7 @@ import * as Auth0 from "@alchemy.run/auth0";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as auth0 from "@distilled.cloud/auth0";
+import * as Drift from "alchemy/Drift";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { auth0Api } from "./limit.ts";
@@ -79,6 +80,50 @@ test.provider(
 
       yield* stack.destroy();
       expect(yield* settingsOf).toEqual(before);
+    }),
+  { tags, timeout: 120_000, exclusive: "auth0:tenant" },
+);
+
+test.provider(
+  "a flag the props don't set is not drift",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const flagsOf = auth0
+        .tenantSettingsRoute({})
+        .pipe(Effect.map((settings) => (settings.flags ?? {}) as Record<string, unknown>));
+      const before = yield* flagsOf;
+
+      yield* stack.deploy(
+        Auth0.Tenant("Tenant", { flags: { disable_clickjack_protection_headers: true } }),
+      );
+      expect((yield* flagsOf).disable_clickjack_protection_headers).toBe(true);
+
+      // Someone changes a flag this stack doesn't manage.
+      yield* auth0.patchSettings({
+        flags: { enable_public_signup_user_exists_error: true },
+      } as auth0.PatchSettingsRequest);
+      const drift = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+        Effect.ensuring(
+          Effect.ignore(
+            auth0.patchSettings({
+              flags: {
+                enable_public_signup_user_exists_error:
+                  before.enable_public_signup_user_exists_error === true,
+              },
+            } as auth0.PatchSettingsRequest),
+          ),
+        ),
+      );
+      expect(Object.values(drift.resources).map((resource) => resource.action)).toEqual([
+        "unchanged",
+      ]);
+
+      yield* stack.destroy();
+      expect((yield* flagsOf).disable_clickjack_protection_headers).toEqual(
+        before.disable_clickjack_protection_headers,
+      );
     }),
   { tags, timeout: 120_000, exclusive: "auth0:tenant" },
 );

@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import {
   type Captured,
   captureFields,
@@ -288,10 +289,21 @@ const unset = (path: string): unknown => {
       return 72;
     case "idle_ephemeral_session_lifetime":
       return 24;
+    // A new tenant has the flag on, and Auth0 does not return it (observed
+    // 2026-12-15): leaving it off would stop new applications from being
+    // enabled on every connection.
+    case "flags.enable_client_connections":
+      return true;
     default:
       return undefined;
   }
 };
+
+/** Of an object setting (`flags`), only the keys the props set, so that drift ignores the others. */
+const managedPart = (managed: unknown, observed: unknown): unknown =>
+  Predicate.isObject(managed) && Predicate.isObject(observed)
+    ? Object.fromEntries(Object.entries(observed).filter(([key]) => key in managed))
+    : observed;
 
 const toAttrs = (
   managed: Record<string, unknown>,
@@ -301,14 +313,18 @@ const toAttrs = (
   const attrs: Record<string, unknown> = { captured };
   for (const field of FIELDS) {
     const wire = wireName(field);
-    if (wire in managed && observed[wire] !== undefined) attrs[field] = observed[wire];
+    if (wire in managed && observed[wire] !== undefined) {
+      attrs[field] = managedPart(managed[wire], observed[wire]);
+    }
   }
   return attrs as unknown as TenantAttributes;
 };
 
 const observe = auth0
   .tenantSettingsRoute({})
-  .pipe(Effect.map((settings) => settings as Record<string, unknown>));
+  // Auth0 leaves out `flags` it never set: without them, a flag would be
+  // captured as "no flags" and not written back on destroy.
+  .pipe(Effect.map((settings) => ({ flags: {}, ...settings }) as Record<string, unknown>));
 
 /**
  * PATCH the settings and return them. The tenant's `picture_url` is the
