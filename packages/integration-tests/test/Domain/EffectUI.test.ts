@@ -173,6 +173,29 @@ describe("Domain Effect UI", { tags: ["unit", "local"] }, () => {
     }).pipe(Effect.provide(Client)),
   );
 
+  it("a command's failure has constructors, guards and match", () => {
+    const { error } = Counter.Increment;
+    const rejected = error.cases.Rejected.make({
+      commandId: "page:2",
+      rejection: new Limit({ amount: 11 }),
+    });
+    expect(rejected).toEqual({
+      _tag: "Rejected",
+      commandId: "page:2",
+      rejection: new Limit({ amount: 11 }),
+    });
+    expect(error.guards.Rejected(rejected)).toBe(true);
+    expect(error.guards.Unknown(rejected)).toBe(false);
+    const label = error.match({
+      Rejected: (failure) => `rejected:${failure.rejection.amount}`,
+      Denied: () => "denied",
+      Reused: () => "reused",
+      Unknown: (failure) => `unknown:${failure.commandId}`,
+    });
+    expect(label(rejected)).toBe("rejected:11");
+    expect(label(error.cases.Unknown.make({ commandId: "page:3" }))).toBe("unknown:page:3");
+  });
+
   it.live("reports an id sent again with another input as Reused, a final failure", () =>
     Effect.gen(function* () {
       yield* run(
