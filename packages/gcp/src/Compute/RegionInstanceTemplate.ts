@@ -46,7 +46,7 @@ export type RegionInstanceTemplateProps = {
   /**
    * Region the template lives in. Immutable — changing it replaces the
    * template. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -499,13 +499,11 @@ export const RegionInstanceTemplateProvider = () =>
           env.project,
           region,
           compute.insertRegionInstanceTemplates({
+            name: templateName,
+            description: news.description,
+            properties: toProperties(news, desiredLabels),
             project: env.project,
             region,
-            body: {
-              name: templateName,
-              description: news.description,
-              properties: toProperties(news, desiredLabels),
-            },
           }),
           { ignoreAlreadyExists: true },
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));

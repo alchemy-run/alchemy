@@ -4,6 +4,7 @@ import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -20,7 +21,6 @@ import { HttpServer, type HttpEffect } from "./Http.ts";
 import { rpcMethodOf, serveRpc } from "./Rpc.ts";
 import type * as Sandbox from "./Sandbox.ts";
 import {
-  fromBase64,
   SANDBOX_AGENT_PORT,
   SANDBOX_IDLE_TIMEOUT_ENV,
   SANDBOX_PORT_ENV,
@@ -30,12 +30,14 @@ import {
   SandboxProcessNotFound,
   SandboxPtyUnavailable,
   SandboxSpawnError,
-  toBase64,
   type SandboxAgentRpc,
   type WireExecOptions,
   type WireProcessOutput,
   type WireSignal,
 } from "./SandboxAgentClient.ts";
+import { Terminals } from "./Terminal.ts";
+import { base64ToBytes } from "./Util/base64.ts";
+import { optionalEnv } from "./Util/Env.ts";
 
 /**
  * The server half of the sandbox agent. A program that serves it answers the
@@ -147,6 +149,7 @@ const makeSandboxAgent = Effect.fn(function* (activity: { streams: number }) {
     yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner),
   );
   const fs = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
+  const terminalHost = Option.getOrUndefined(yield* Effect.serviceOption(Terminals));
   const scope = Scope.makeUnsafe();
 
   const processes = new Map<string, RunningProcess>();
@@ -205,7 +208,7 @@ const makeSandboxAgent = Effect.fn(function* (activity: { streams: number }) {
   const exec = Effect.fn(function* (command: Sandbox.Command, options?: WireExecOptions) {
     if (spawner === undefined) return yield* noSpawner;
     const stdin: ChildProcess.CommandInput =
-      options?.stdin === undefined ? "ignore" : Stream.make(fromBase64(options.stdin));
+      options?.stdin === undefined ? "ignore" : Stream.make(base64ToBytes(options.stdin));
     const run = Effect.gen(function* () {
       const handle = yield* spawner.spawn(toCommand(command, options, stdin));
       const [stdout, stderr, exitCode] = yield* Effect.all(
@@ -241,7 +244,7 @@ const makeSandboxAgent = Effect.fn(function* (activity: { streams: number }) {
     const stdin = yield* Queue.unbounded<Uint8Array, Cause.Done>();
     if (options?.stdin !== undefined) {
       // Given stdin is written and closed, as `exec` does.
-      yield* Queue.offer(stdin, fromBase64(options.stdin));
+      yield* Queue.offer(stdin, base64ToBytes(options.stdin));
       yield* Queue.end(stdin);
     }
     const processScope = yield* Scope.fork(scope);
@@ -259,7 +262,7 @@ const makeSandboxAgent = Effect.fn(function* (activity: { streams: number }) {
     processes.set(id, running);
 
     const emit = (fd: "stdout" | "stderr") => (data: Uint8Array) =>
-      Effect.sync(() => publish(running.output, { fd, b64: toBase64(data) }, data.byteLength));
+      Effect.sync(() => publish(running.output, { fd, b64: Base64.encode(data) }, data.byteLength));
 
     yield* Effect.all(
       [
@@ -312,46 +315,34 @@ const makeSandboxAgent = Effect.fn(function* (activity: { streams: number }) {
   });
 
   const openTerminal = Effect.fn(function* (options: Sandbox.PtyOptions) {
-    if (typeof Bun === "undefined") {
+    if (terminalHost === undefined) {
       return yield* new SandboxPtyUnavailable({
-        message: "Terminals need a sandbox whose program runs on Bun.",
+        message: "This sandbox's runtime can't open terminals.",
       });
     }
     const hasBash =
       fs !== undefined && (yield* fs.exists("/bin/bash").pipe(Effect.orElseSucceed(() => false)));
-    const argv =
+    const argv: [string, ...string[]] =
       options.command !== undefined
         ? ["/bin/sh", "-c", options.command]
         : [hasBash ? "/bin/bash" : "/bin/sh"];
     const id = `t${++nextId}`;
     const output = makeReplay<Uint8Array>();
-    const subprocess = yield* Effect.try({
-      try: () =>
-        Bun.spawn(argv, {
-          cwd: options.cwd,
-          env: { ...process.env, TERM: "xterm-256color", ...options.env },
-          terminal: {
-            cols: options.cols,
-            rows: options.rows,
-            // Bun reuses the buffer it hands over, so keep a copy.
-            data: (_terminal, data) => publish(output, data.slice(), data.byteLength),
-          },
-        }),
-      catch: (cause) =>
-        new SandboxPtyUnavailable({
-          message: `The terminal could not be opened: ${String(cause)}`,
-        }),
+    const terminal = yield* terminalHost.spawn({
+      argv,
+      cwd: options.cwd,
+      // oxlint-disable-next-line node/no-process-env -- a terminal gets this process's whole environment, which Config can't list
+      env: { ...process.env, TERM: "xterm-256color", ...options.env },
+      cols: options.cols,
+      rows: options.rows,
+      onData: (data) => publish(output, data, data.byteLength),
     });
     terminals.set(id, {
       output,
-      write: (data) => {
-        subprocess.terminal?.write(data);
-      },
-      resize: (cols, rows) => {
-        subprocess.terminal?.resize(cols, rows);
-      },
+      write: (data) => terminal.write(data),
+      resize: (cols, rows) => terminal.resize(cols, rows),
     });
-    yield* Effect.promise(() => subprocess.exited).pipe(
+    yield* terminal.exited.pipe(
       Effect.andThen(
         Effect.sync(() => {
           finish(output);
@@ -373,7 +364,7 @@ const makeSandboxAgent = Effect.fn(function* (activity: { streams: number }) {
       Effect.map(findProcess(id), (running) => subscribe(running.output)),
     "sandbox.write": (id: string, b64: string) =>
       Effect.flatMap(findProcess(id), (running) =>
-        Effect.asVoid(Queue.offer(running.stdin, fromBase64(b64))),
+        Effect.asVoid(Queue.offer(running.stdin, base64ToBytes(b64))),
       ),
     "sandbox.kill": (id: string, signal: WireSignal) =>
       Effect.flatMap(findProcess(id), (running) =>
@@ -384,12 +375,12 @@ const makeSandboxAgent = Effect.fn(function* (activity: { streams: number }) {
     "sandbox.wait": (id: string) =>
       Effect.flatMap(findProcess(id), (running) => Deferred.await(running.exit)),
     "sandbox.files.read": (path: string) =>
-      withFiles(path, (fs) => Effect.map(fs.readFile(path), toBase64)),
+      withFiles(path, (fs) => Effect.map(fs.readFile(path), Base64.encode)),
     "sandbox.files.readText": (path: string) => withFiles(path, (fs) => fs.readFileString(path)),
     "sandbox.files.write": (path: string, b64: string) =>
       withFiles(path, (fs) => {
         const parent = path.slice(0, path.lastIndexOf("/"));
-        const write = fs.writeFile(path, fromBase64(b64));
+        const write = fs.writeFile(path, base64ToBytes(b64));
         return parent.length > 0
           ? Effect.andThen(fs.makeDirectory(parent, { recursive: true }), write)
           : write;
@@ -422,7 +413,7 @@ const makeSandboxAgent = Effect.fn(function* (activity: { streams: number }) {
       Effect.map(findTerminal(id), (terminal) => subscribe(terminal.output)),
     "sandbox.pty.write": (id: string, b64: string) =>
       Effect.flatMap(findTerminal(id), (terminal) =>
-        Effect.sync(() => terminal.write(fromBase64(b64))),
+        Effect.sync(() => terminal.write(base64ToBytes(b64))),
       ),
     "sandbox.pty.resize": (id: string, cols: number, rows: number) =>
       Effect.flatMap(findTerminal(id), (terminal) =>
@@ -510,12 +501,12 @@ export const serveSandboxAgent = Effect.fn(function* <Req = never>(
   }) satisfies HttpEffect<Req>;
 });
 
-// The token arrives as a plain per-task environment override, so it is read
-// from the process, not through Config.
-const sandboxAgentEnv = () => ({
-  token: process.env[SANDBOX_TOKEN_ENV],
-  idleTimeoutMs: Number(process.env[SANDBOX_IDLE_TIMEOUT_ENV]),
-  port: Number(process.env[SANDBOX_PORT_ENV]),
+const sandboxAgentEnv = Effect.gen(function* () {
+  return {
+    token: yield* optionalEnv(SANDBOX_TOKEN_ENV),
+    idleTimeoutMs: Number(yield* optionalEnv(SANDBOX_IDLE_TIMEOUT_ENV)),
+    port: Number(yield* optionalEnv(SANDBOX_PORT_ENV)),
+  };
 });
 
 /** The agent was started with no sandbox token and no command to run in its place. */
@@ -533,7 +524,7 @@ export class SandboxAgentNotStarted extends Data.TaggedError("SandboxAgentNotSta
  * `command` and exits with its code, as the image would without the agent.
  */
 export const runSandboxAgent = Effect.fn(function* (command: ReadonlyArray<string>) {
-  const env = yield* Effect.sync(sandboxAgentEnv);
+  const env = yield* sandboxAgentEnv;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = Effect.gen(function* () {
     const handle = yield* spawner.spawn(

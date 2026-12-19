@@ -34,7 +34,7 @@ export type TargetVpnGatewayProps = {
    * Region the Classic VPN gateway lives in. Immutable — changing it
    * replaces the gateway. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -401,13 +401,11 @@ export const TargetVpnGatewayProvider = () =>
       if (current === undefined) {
         const created = yield* compute
           .insertTargetVpnGateways({
+            name: targetVpnGatewayName,
+            network: networkUrl(env.project, news.network),
+            description: news.description,
             project: env.project,
             region,
-            body: {
-              name: targetVpnGatewayName,
-              network: networkUrl(env.project, news.network),
-              description: news.description,
-            },
           })
           .pipe(
             Effect.flatMap((operation) =>
@@ -437,13 +435,11 @@ export const TargetVpnGatewayProvider = () =>
           const latest = (yield* getByName(env.project, region, targetVpnGatewayName)) ?? resolved;
           yield* compute
             .setLabelsTargetVpnGateways({
+              labels: desiredLabels,
+              labelFingerprint: latest.labelFingerprint,
               project: env.project,
               region,
               resource: targetVpnGatewayName,
-              body: {
-                labels: desiredLabels,
-                labelFingerprint: latest.labelFingerprint,
-              },
             })
             .pipe(
               Effect.flatMap((operation) => waitRegionOperation(env.project, region, operation)),

@@ -1,6 +1,7 @@
 import * as acm from "@distilled.cloud/aws/acm";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
@@ -30,7 +31,7 @@ export const ensureImportedCert = Effect.fn(function* (
   const encode = (pem: string) => Effect.sync(() => new TextEncoder().encode(pem));
   const imported = yield* acm.importCertificate({
     Certificate: yield* encode(certPem),
-    PrivateKey: yield* encode(keyPem),
+    PrivateKey: Redacted.make(yield* encode(keyPem)),
   });
   if (!imported.CertificateArn) {
     return yield* Effect.fail(new CertificateImportFailed({ domainName }));

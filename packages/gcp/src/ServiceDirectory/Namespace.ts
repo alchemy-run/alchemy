@@ -35,7 +35,7 @@ export type NamespaceProps = {
    * Location of the namespace (e.g. `us-central1`). Immutable — changing
    * it replaces the namespace. `US-CENTRAL1` is accepted and normalized
    * to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -316,11 +316,9 @@ export const NamespaceProvider = () =>
       if (current === undefined) {
         const created = yield* servicedirectory
           .createProjectsLocationsNamespaces({
+            labels: desiredLabels,
             parent: locationParent(env.project, location),
             namespaceId,
-            body: {
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -334,12 +332,9 @@ export const NamespaceProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       if (upsert.length > 0 || removed.length > 0) {
         current = yield* servicedirectory.patchProjectsLocationsNamespaces({
+          labels: desiredLabels,
           name,
           updateMask: "labels",
-          body: {
-            name,
-            labels: desiredLabels,
-          },
         });
       }
 

@@ -1,3 +1,4 @@
+import { isContextOf } from "alchemy/RequestContext";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -10,6 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Aggregate from "../../Aggregate.ts";
 import type * as Decision from "../../Decision.ts";
 import * as ExternalSystem from "../../ExternalSystem.ts";
+import * as Implemented from "../../Implemented.ts";
 import * as Key from "../../Key.ts";
 import * as Check from "../../Prove/internal/Check.ts";
 import * as Decide from "../../Prove/internal/Decide.ts";
@@ -19,6 +21,7 @@ import * as Paths from "../../Prove/internal/Paths.ts";
 import * as Relations from "../../Prove/internal/Relations.ts";
 import * as Smt from "../../Prove/internal/Smt.ts";
 import type * as Source from "../../Prove/internal/Source.ts";
+import * as Suggest from "../../Prove/internal/Suggest.ts";
 import * as Symbolic from "../../Prove/internal/Symbolic.ts";
 import type { Eval, Module, Node, Site, V } from "../../Prove/internal/Value.ts";
 import * as Value from "../../Prove/internal/Value.ts";
@@ -132,6 +135,13 @@ export interface Found {
     readonly proved: boolean;
     /** The states reached in which it was looked at. */
     readonly states: number;
+    /** For a rule that is not proved: the command the proof fails on, and why. */
+    readonly unproved: { readonly by: string; readonly verdict: Check.Verdict } | undefined;
+    /**
+     * Where the proof fails from a state the rules allow: an invariant every
+     * command keeps, that makes this one proved once it is written down.
+     */
+    readonly suggested: Suggest.Suggestion | undefined;
   }>;
   /**
    * The model's own invariants, looked at whenever a sequence has nothing left
@@ -158,6 +168,16 @@ export interface Found {
   readonly eventually: ReadonlyArray<{
     readonly name: string;
     readonly broken: Story | undefined;
+    readonly states: number;
+  }>;
+  /**
+   * What the model says can happen, looked at whenever a sequence has nothing
+   * left to react: `reached` is the shortest sequence found that gets there,
+   * run on the real code, and `states` is how many times one was looked at.
+   */
+  readonly sometimes: ReadonlyArray<{
+    readonly name: string;
+    readonly reached: Story | undefined;
     readonly states: number;
   }>;
   /**
@@ -237,6 +257,12 @@ export interface Found {
   readonly unsettled: number;
   readonly unread: ReadonlyArray<Value.NotTranslated>;
   readonly disagreements: ReadonlyArray<string>;
+  /**
+   * How far the proofs' reading of each command was held against the real
+   * code: the paths inputs were picked and run for, and the ones that could not be run.
+   * A path where the real code did something else is in `disagreements`.
+   */
+  readonly agreement: { readonly compared: number; readonly uncompared: number };
   readonly undecided: ReadonlyArray<{ readonly reason: string; readonly times: number }>;
 }
 
@@ -273,6 +299,7 @@ export interface ModelLike {
   readonly queries?: ReadonlyArray<unknown>;
   readonly invariants?: { readonly [name: string]: (model: never) => boolean };
   readonly eventually?: { readonly [name: string]: (model: never) => boolean };
+  readonly sometimes?: { readonly [name: string]: (model: never) => boolean };
   readonly relations?: {
     readonly [name: string]: {
       readonly over: Readonly<Record<string, Aggregate.Any>>;
@@ -575,6 +602,8 @@ interface Sequence {
   rules: ReadonlyArray<Paths.Check>;
   /** What the model says holds in the end, on what the sequence left with nothing scheduled. */
   later: ReadonlyArray<Paths.Check>;
+  /** What the model says can happen, on what the sequence left once nothing more reacts. */
+  possible: ReadonlyArray<Paths.Check>;
 }
 
 /**
@@ -642,6 +671,18 @@ const textOf = (value: V | undefined): string | undefined =>
       ? value.term.text
       : undefined;
 
+/**
+ * The key an `AI.Process` declared by name carries. Nothing of
+ * `@alchemy.run/ai` is imported: a policy that holds a process is only
+ * recognised, so that telling a session something is known to change
+ * nothing by itself.
+ */
+const HostedTypeId = "~alchemy/AI/Hosted";
+
+/** Whether a yielded service is an AI process. */
+const isProcess = (host: unknown): host is { readonly processName: string } =>
+  typeof host === "function" && HostedTypeId in host;
+
 const walk = (node: unknown, visit: (node: Node) => void): void => {
   if (Array.isArray(node)) {
     for (const item of node) walk(item, visit);
@@ -663,10 +704,22 @@ export const locate = Effect.fn(function* (
   interpreter: Interpreter,
   model: ModelLike,
   file: string,
+  /**
+   * Where the implementations of the Layer under test were written. Given,
+   * each policy's and saga's code is read from there and nowhere else.
+   * Without it, the files the model's file imports are searched for them.
+   */
+  implemented?: Implemented.Sites,
 ) {
   const modules: Array<Module> = [];
   const seen = new Set([file]);
   const pending = [file];
+  // The files the Layer's implementations are in are read too, wherever they are.
+  for (const site of implemented?.values() ?? [])
+    if (!seen.has(site.file)) {
+      seen.add(site.file);
+      pending.push(site.file);
+    }
   while (pending.length > 0) {
     const next = pending.shift()!;
     const module = yield* loader.load(next).pipe(
@@ -751,6 +804,8 @@ export const locate = Effect.fn(function* (
 
   const classes = new Set([...model.definitions.policies, ...(model.sagas ?? [])]);
   const handlers = new Map<unknown, { readonly module: Module; readonly node: Node }>();
+  /** Every `toLayer` call found for a class, to tell one implementation from another. */
+  const candidates = new Map<unknown, Array<{ readonly module: Module; readonly call: Node }>>();
   for (const module of modules) {
     const calls: Array<Node> = [];
     walk(module.program, (node) => {
@@ -771,9 +826,55 @@ export const locate = Effect.fn(function* (
         Result.isSuccess(owner) &&
         owner.success._tag === "Host" &&
         classes.has(owner.success.value)
-      )
-        handlers.set(owner.success.value, { module, node: call.arguments[0] as Node });
+      ) {
+        const found = candidates.get(owner.success.value) ?? [];
+        found.push({ module, call });
+        candidates.set(owner.success.value, found);
+      }
     }
+  }
+  /** Why a class has no handler to follow, where it has none. */
+  const unfollowed = new Map<unknown, string>();
+  for (const cls of classes) {
+    const found = candidates.get(cls) ?? [];
+    const name =
+      "policyName" in (cls as object)
+        ? Implemented.idOf("Policy", (cls as PolicyClass).policyName)
+        : Implemented.idOf("Saga", (cls as SagaClass).sagaName);
+    if (implemented !== undefined) {
+      // The Layer under test says which implementation it holds.
+      const site = implemented.get(name);
+      if (site === undefined) {
+        unfollowed.set(cls, "the Layer given has no implementation of it");
+        continue;
+      }
+      const inFile = found.filter(({ module }) => module.path === site.file);
+      // Several in one file: the one the call site is inside.
+      const at = inFile.find(({ module, call }) => {
+        const offset = (module.lineStarts[site.line - 1] ?? 0) + site.column - 1;
+        return (call.start ?? 0) <= offset && offset <= (call.end ?? 0);
+      });
+      const chosen = at ?? (inFile.length === 1 ? inFile[0] : undefined);
+      if (chosen === undefined)
+        unfollowed.set(
+          cls,
+          inFile.length === 0
+            ? `its toLayer at ${site.file}:${site.line} could not be read`
+            : `${site.file} has ${inFile.length} toLayer calls for it, and none is at line ${site.line}`,
+        );
+      else handlers.set(cls, { module: chosen.module, node: chosen.call.arguments![0] as Node });
+      continue;
+    }
+    // No Layer to ask: one implementation in the files the model imports is it.
+    if (found.length === 1)
+      handlers.set(cls, { module: found[0]!.module, node: found[0]!.call.arguments![0] as Node });
+    else if (found.length > 1)
+      unfollowed.set(
+        cls,
+        `${found.length} files the model's file imports implement it (${found
+          .map(({ module }) => module.path)
+          .join(", ")}): give Verify a story made with the Layer to follow`,
+      );
   }
 
   // The model's own invariants, where its file declares them.
@@ -794,7 +895,9 @@ export const locate = Effect.fn(function* (
     for (const property of declared.node.properties as ReadonlyArray<Node>)
       if (
         property.type === "Property" &&
-        ["invariants", "eventually"].includes(String(property.key.name ?? property.key.value))
+        ["invariants", "eventually", "sometimes"].includes(
+          String(property.key.name ?? property.key.value),
+        )
       )
         walk(property.value, (node) => {
           if (node.type === "Identifier" && typeof node.name === "string") named.add(node.name);
@@ -905,7 +1008,11 @@ export const locate = Effect.fn(function* (
     )
       leave("reacts to something the model does not list");
     else if (!Array.isArray(cls.definition.on)) leave("its events are not a list");
-    else if (!handler) leave("its toLayer is not in a file the model's file imports");
+    else if (!handler)
+      leave(
+        unfollowed.get(cls) ??
+          "its toLayer is not in a file the model's file imports: give Verify a story made with its Layer",
+      );
     else
       policies.push({
         name: cls.policyName,
@@ -922,7 +1029,9 @@ export const locate = Effect.fn(function* (
     if (!handler)
       skipped.push({
         policy: cls.sagaName,
-        reason: "its toLayer is not in a file the model's file imports",
+        reason:
+          unfollowed.get(cls) ??
+          "its toLayer is not in a file the model's file imports: give Verify a story made with its Layer",
         file: undefined,
         line: undefined,
       });
@@ -993,10 +1102,15 @@ export const locate = Effect.fn(function* (
     },
     later: declared ? Paths.namesOf(declared, "eventually") : [],
     realLater: (model.eventually ?? {}) as unknown as Record<string, (model: unknown) => boolean>,
+    possible: declared ? Paths.namesOf(declared, "sometimes") : [],
+    realPossible: (model.sometimes ?? {}) as unknown as Record<string, (model: unknown) => boolean>,
   };
   unread.push(
     ...Object.keys(model.eventually ?? {})
       .filter((name) => !rules.later.includes(name))
+      .map((name) => `${model.modelName}.${name}`),
+    ...Object.keys(model.sometimes ?? {})
+      .filter((name) => !rules.possible.includes(name))
       .map((name) => `${model.modelName}.${name}`),
   );
   // Only what something depends on is followed: a policy reacts to it, an invariant reads
@@ -1111,6 +1225,31 @@ export const search = Effect.fn(function* (
     )
       closed.add(agg);
   }
+  // A proof that fails on a real step, from a state the rules allow: an invariant
+  // that rules the state out is looked for, where only the aggregate's own commands write it.
+  const suggested = new Map<string, Suggest.Suggestion | undefined>();
+  for (const agg of aggs) {
+    if (readers(agg).length > 0) continue;
+    const rows = ownRows.get(agg)!;
+    for (const name of agg.invariants)
+      if (
+        rows.some((row) => row.verdicts.get(name)?._tag === "Violated") &&
+        rows.every((row) => row.verdicts.get(name)?._tag !== "Misread")
+      )
+        suggested.set(
+          `${agg.name}.${name}`,
+          yield* Suggest.suggest(solver, interpreter, agg.cls, agg.definition, name),
+        );
+  }
+  /** The command a rule's proof fails on, and what it fails with. */
+  const failing = (aggregate: string, name: string) => {
+    const agg = aggs.find((agg) => agg.name === aggregate);
+    for (const row of (agg && ownRows.get(agg)) ?? []) {
+      const verdict = row.verdicts.get(name);
+      if (verdict && verdict._tag !== "Proved") return { by: row.command, verdict };
+    }
+    return undefined;
+  };
   for (const agg of aggs) {
     if (!closed.has(agg)) continue;
     for (const row of ownRows.get(agg)!)
@@ -1254,6 +1393,10 @@ export const search = Effect.fn(function* (
     const ended = new Map<string, Story | undefined>(
       located.rules.later.map((name) => [name, undefined]),
     );
+    /** The shortest sequence found that reaches each thing the model says can happen. */
+    const got = new Map<string, Story | undefined>(
+      located.rules.possible.map((name) => [name, undefined]),
+    );
     const failures = new Map<string, { policy: string; tag: string; story: Story }>();
     const endings = new Map<string, { saga: string; ending: string; story: Story | undefined }>();
     for (const saga of sagas)
@@ -1264,7 +1407,9 @@ export const search = Effect.fn(function* (
     const repeated = new Set<string>();
     const started = new Set<string>();
     const unread = new Map<string, Value.NotTranslated>();
-    const disagreements = new Set<string>();
+    const disagreements = new Set<string>(
+      [...ownRows.values()].flatMap((rows) => rows.flatMap((row) => row.differs)),
+    );
     const undecided = new Map<string, number>();
     const gaveUp = (reason: string) => undecided.set(reason, (undecided.get(reason) ?? 0) + 1);
     let states = 0;
@@ -1324,6 +1469,7 @@ export const search = Effect.fn(function* (
       ran: { policies: new Set(), sagas: new Set(), systems: new Set(), repeated: new Set() },
       rules: [],
       later: [],
+      possible: [],
     });
     const nothing: Open = {
       run: new Value.Run([]),
@@ -1645,6 +1791,32 @@ export const search = Effect.fn(function* (
         ? Effect.succeed(value)
         : Effect.fail(new Value.Rejected({ rejection: value }));
     };
+    /**
+     * A process's client. What a session does with a message is the model's
+     * to say, not the caller's: the commands it may send are sent through the
+     * Apis like anyone's, so a call to a session changes nothing by itself.
+     */
+    const processes = new Map<unknown, V>();
+    const processOf = (cls: { readonly processName: string }): V => {
+      const told = (method: string) =>
+        native(`${cls.processName}.${method}`, () =>
+          Effect.succeed<V>({ _tag: "Effect", run: Effect.succeed<V>({ _tag: "Undef" }) }),
+        );
+      const session = Value.obj({
+        send: told("send"),
+        steer: told("steer"),
+        withdraw: told("withdraw"),
+        interrupt: { _tag: "Effect", run: Effect.succeed<V>({ _tag: "Undef" }) },
+      });
+      const made =
+        processes.get(cls) ??
+        Value.obj({
+          start: told("start"),
+          get: native(`${cls.processName}.get`, () => Effect.succeed(session)),
+        });
+      processes.set(cls, made);
+      return made;
+    };
     const systems = new Map<unknown, V>();
     const systemOf = (cls: SystemClass): V => {
       const made =
@@ -1802,7 +1974,7 @@ export const search = Effect.fn(function* (
       }
       const made = sequence.instances.filter((instance) => instance.agg === agg).length + 1;
       const ast = Symbolic.typeOf(agg.cls.definition.id);
-      if (ast) Symbolic.assumeFits(address, ast, run);
+      if (ast) run.assume(Symbolic.fitAll([[address, ast]], run));
       sequence.instances.push({
         agg,
         id: pin(address, `${agg.name}#${made}.id`),
@@ -2336,6 +2508,7 @@ export const search = Effect.fn(function* (
         });
       const saga = sagaClients.get(host);
       if (saga) return saga;
+      if (isProcess(host)) return processOf(host);
       const kind =
         typeof host === "function" ? (host as { readonly kind?: unknown }).kind : undefined;
       return kind === "Saga"
@@ -2444,7 +2617,8 @@ export const search = Effect.fn(function* (
           const value = frame.signals.get(name);
           if (value) return Effect.succeed(value);
           frame.waiting = name;
-          return Effect.fail(new Value.Rejected({ rejection: SUSPENDED }));
+          // Nothing that handles a failure handles a saga that is waiting.
+          return Effect.fail(new Value.Rejected({ rejection: SUSPENDED, defect: true }));
         }),
       );
     });
@@ -2463,6 +2637,9 @@ export const search = Effect.fn(function* (
     );
     // `Saga.withCompensation(undo)`: when the step it wraps has run and the saga then fails, `undo` runs.
     interpreter.hooks.host = (value, [compensate], site) => {
+      // `Maintainer.context(name)`: what a policy starts a session as. A session
+      // told something changes nothing by itself, so the context is not followed.
+      if (isContextOf(value)) return Effect.succeed(Value.undef);
       // `Account.ref(id)`: the address of an instance, as a view's `keyOf` gives it.
       const addressed = aggs.find(
         (agg) => (agg.cls as unknown as { readonly ref?: unknown }).ref === value,
@@ -2714,6 +2891,8 @@ export const search = Effect.fn(function* (
         readonly at: number;
         readonly rule?: "invariant" | "eventually";
       }> = [];
+      /** What the model says can happen that the real code reached at the end. */
+      const reaches: Array<string> = [];
       /** Each view's real state, by view and key. */
       const seen = new Map<number, Map<string, unknown>>();
       /** What each projection was really given, by projection. */
@@ -3063,7 +3242,7 @@ export const search = Effect.fn(function* (
             });
         }
       }
-      if (played.rules.length > 0 || played.later.length > 0) {
+      if (played.rules.length > 0 || played.later.length > 0 || played.possible.length > 0) {
         // The same sequence on the real code, and the model's real invariants on what it left.
         const model = {
           ...Object.fromEntries(
@@ -3103,8 +3282,18 @@ export const search = Effect.fn(function* (
             });
             if (holds === false) breaks.push({ name, at: played.trail.length - 1, rule });
           }
+        for (const check of played.possible) {
+          const holds = yield* Effect.try({
+            try: () => located.rules.realPossible[check.name]?.(model),
+            catch: (cause) =>
+              new Disagreement({
+                reason: `the model's rule ${check.name} fails on the real code: ${String(cause)}`,
+              }),
+          });
+          if (holds === true) reaches.push(check.name);
+        }
       }
-      return { story, breaks };
+      return { story, breaks, reaches };
     });
 
     /**
@@ -3335,6 +3524,28 @@ export const search = Effect.fn(function* (
           }
         }
       }
+      // What can happen: one sequence that gets there is enough, and the shortest is kept.
+      for (const check of played.possible) {
+        if (Result.isFailure(check.condition)) {
+          const error = check.condition.failure;
+          unread.set(`${error.file}:${error.line}`, error);
+          continue;
+        }
+        look(`+${check.name}`);
+        const condition = check.condition.success;
+        if (condition === "false" || !shorter(got.get(check.name), played.trail.length)) continue;
+        const answer = yield* values(played, run, Smt.not(condition));
+        if (answer._tag === "Unknown") gaveUp(answer.reason);
+        if (answer._tag !== "Sat") continue;
+        const replayed = yield* attempt(played, run, answer.model);
+        if (!replayed) continue;
+        if (replayed.reaches.includes(check.name))
+          got.set(check.name, cut(replayed.story, played.trail.length));
+        else
+          disagreements.add(
+            `the solver found a sequence that reaches ${check.name}, but the real code does not reach it on that sequence`,
+          );
+      }
       return true;
     });
 
@@ -3437,6 +3648,12 @@ export const search = Effect.fn(function* (
           prefix = Value.nextPrefix(run.taken);
           const error = ran.failure;
           if (error._tag === "NotTranslated") {
+            // A path no input takes says nothing of the code: what stopped the prover on it is never met.
+            const reached = yield* Check.solve(solver, run, "false");
+            if (reached._tag === "Unsat") {
+              sequences++;
+              continue;
+            }
             // Code of a policy's or saga's own, not of a command it sent: leave it out.
             if (reacting !== undefined && stopped !== error)
               return yield* new PolicyUnread({ policy: reacting, error });
@@ -3513,13 +3730,29 @@ export const search = Effect.fn(function* (
                 "eventually",
               ).pipe(Effect.result)
             : Result.succeed([]);
+        // What can happen is looked at wherever the invariants are.
+        const possible =
+          changed &&
+          !played.unsettled &&
+          located.rules.definition &&
+          located.rules.possible.length > 0
+            ? yield* Paths.checks(
+                interpreter,
+                located.rules.definition,
+                world(played),
+                undefined,
+                undefined,
+                "sometimes",
+              ).pipe(Effect.result)
+            : Result.succeed([]);
         prefix = Value.nextPrefix(run.taken);
-        if (Result.isFailure(rules) || Result.isFailure(later)) {
+        if (Result.isFailure(rules) || Result.isFailure(later) || Result.isFailure(possible)) {
           sequences++;
           continue;
         }
         played.rules = rules.success;
         played.later = later.success;
+        played.possible = possible.success;
         // A walk takes one way through its move, then goes on from wherever that left it.
         if (pick) prefix = undefined;
         const canGoOn = ending
@@ -3613,7 +3846,7 @@ export const search = Effect.fn(function* (
             const id = run.constant(`${agg.name}#${existing.length + 1}.id`, "String");
             const ast = Symbolic.typeOf(agg.cls.definition.id);
             const value: V = { _tag: "Term", term: id };
-            if (ast) Symbolic.assumeFits(value, ast, run);
+            if (ast) run.assume(Symbolic.fitAll([[value, ast]], run));
             for (const at of existing)
               run.assume(`(not (= ${id.text} ${textOf(from.instances[at]!.id)}))`);
             sequence.instances.push({ agg, id: value, state: agg.initial, version: 0 });
@@ -3692,6 +3925,20 @@ export const search = Effect.fn(function* (
       walks.longest = Math.max(walks.longest, sent);
     }
 
+    /** What the model says can happen that is already so of a model with nothing in it. */
+    const empty = Object.fromEntries([
+      ...located.views.map((view) => [view.name, []] as const),
+      ...aggs.map((agg) => [agg.name, []] as const),
+    ]);
+    const atStart = new Set<string>();
+    for (const name of got.keys())
+      if (
+        yield* Effect.try(() => located.rules.realPossible[name]?.(empty) === true).pipe(
+          Effect.orElseSucceed(() => false),
+        )
+      )
+        atStart.add(name);
+
     const found: Found = {
       sequences,
       states,
@@ -3707,6 +3954,11 @@ export const search = Effect.fn(function* (
         broken: entry.story,
         proved: !entry.story && byClass.size > 0 && provedBy(entry.aggregate, entry.name),
         states: looked.get(`${entry.aggregate}.${entry.name}`) ?? 0,
+        unproved:
+          entry.story || (byClass.size > 0 && provedBy(entry.aggregate, entry.name))
+            ? undefined
+            : failing(entry.aggregate, entry.name),
+        suggested: entry.story ? undefined : suggested.get(`${entry.aggregate}.${entry.name}`),
       })),
       dead,
       decisions: decisions.map((decision) => decision.name),
@@ -3739,6 +3991,11 @@ export const search = Effect.fn(function* (
         broken: story,
         states: looked.get(`~${name}`) ?? 0,
       })),
+      sometimes: [...got].map(([name, story]) => ({
+        name,
+        reached: story ?? (atStart.has(name) ? [] : undefined),
+        states: looked.get(`+${name}`) ?? 0,
+      })),
       outcomes: [...outcomes.values()],
       reached: [...reached.values()],
       followed: [...followed],
@@ -3759,6 +4016,16 @@ export const search = Effect.fn(function* (
       unsettled,
       unread: [...unread.values()],
       disagreements: [...disagreements],
+      agreement: {
+        compared: [...ownRows.values()].reduce(
+          (sum, rows) => sum + rows.reduce((sum, row) => sum + row.compared, 0),
+          0,
+        ),
+        uncompared: [...ownRows.values()].reduce(
+          (sum, rows) => sum + rows.reduce((sum, row) => sum + row.uncompared, 0),
+          0,
+        ),
+      },
       undecided: [...undecided].map(([reason, times]) => ({ reason, times })),
     };
     return found;

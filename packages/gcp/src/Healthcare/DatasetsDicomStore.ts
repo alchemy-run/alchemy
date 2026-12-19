@@ -48,7 +48,7 @@ export type DatasetsDicomStoreProps = {
   dataset: string;
   /**
    * Region used when `dataset` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -281,13 +281,11 @@ export const DatasetsDicomStoreProvider = () =>
       if (current === undefined) {
         const created = yield* retryTransient(
           healthcare.createProjectsLocationsDatasetsDicomStores({
+            labels: desiredLabels,
+            notificationConfigs: news.notificationConfigs,
+            notificationConfig: news.notificationConfig,
             parent: dataset,
             dicomStoreId,
-            body: {
-              labels: desiredLabels,
-              notificationConfigs: news.notificationConfigs,
-              notificationConfig: news.notificationConfig,
-            },
           }),
         ).pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -307,17 +305,15 @@ export const DatasetsDicomStoreProvider = () =>
       if (labelsChanged || notificationsChanged || legacyChanged) {
         current = yield* retryTransient(
           healthcare.patchProjectsLocationsDatasetsDicomStores({
+            labels: desiredLabels,
+            notificationConfigs: news.notificationConfigs,
+            notificationConfig: news.notificationConfig,
             name: currentName,
             updateMask: updateMaskOf(
               labelsChanged ? "labels" : undefined,
               notificationsChanged ? "notificationConfigs" : undefined,
               legacyChanged ? "notificationConfig" : undefined,
             ),
-            body: {
-              labels: desiredLabels,
-              notificationConfigs: news.notificationConfigs,
-              notificationConfig: news.notificationConfig,
-            },
           }),
         );
       }

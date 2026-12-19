@@ -31,7 +31,7 @@ export type RegionTargetTcpProxyProps = {
    * Region the proxy lives in (e.g. `us-central1`). Immutable — changing
    * it replaces the resource. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -412,20 +412,14 @@ export const RegionTargetTcpProxyProvider = () =>
         if (news.loadBalancingScheme !== undefined) {
           body.loadBalancingScheme = news.loadBalancingScheme;
         }
-        return compute
-          .insertRegionTargetTcpProxies({
-            project: env.project,
-            region,
-            body,
-          })
-          .pipe(
-            Effect.flatMap((operation) =>
-              waitRegionOperation(env.project, region, operation, {
-                ignore: ["RESOURCE_ALREADY_EXISTS"],
-              }),
-            ),
-            Effect.catchTag("Conflict", () => Effect.undefined),
-          );
+        return compute.insertRegionTargetTcpProxies({ ...body, project: env.project, region }).pipe(
+          Effect.flatMap((operation) =>
+            waitRegionOperation(env.project, region, operation, {
+              ignore: ["RESOURCE_ALREADY_EXISTS"],
+            }),
+          ),
+          Effect.catchTag("Conflict", () => Effect.undefined),
+        );
       };
 
       const deleteProxy = () =>

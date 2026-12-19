@@ -1,6 +1,7 @@
 import type * as Presign from "@distilled.cloud/aws/Presign";
 import type * as S3 from "@distilled.cloud/aws/s3";
 import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { Bucket } from "./Bucket.ts";
 
@@ -68,7 +69,7 @@ export interface PresignGetObject extends Binding.Service<
   ) => Effect.Effect<
     (
       request: PresignGetObjectRequest,
-    ) => Effect.Effect<Presign.PresignedRequest, Presign.PresignRequestError>
+    ) => Effect.Effect<Presign.PresignedRequest, Presign.PresignRequestError, RuntimeContext>
   >
 > {}
 

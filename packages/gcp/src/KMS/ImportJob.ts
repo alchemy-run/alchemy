@@ -26,7 +26,7 @@ export type ImportJobProps = {
    * Cloud KMS location (`us-central1`, `global`, `us`, …). Used when
    * `keyRing` is a bare id. Immutable — changing it replaces the import
    * job. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -520,13 +520,11 @@ export const ImportJobProvider = () =>
       if (current === undefined) {
         const created = yield* kms
           .createProjectsLocationsKeyRingsImportJobs({
+            importMethod,
+            protectionLevel,
+            cryptoKeyBackend: news.cryptoKeyBackend,
             parent: parent.parent,
             importJobId,
-            body: {
-              importMethod,
-              protectionLevel,
-              cryptoKeyBackend: news.cryptoKeyBackend,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;

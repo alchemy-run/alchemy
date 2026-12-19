@@ -81,7 +81,7 @@ export type BatchDedicatedResources = {
 export type BatchPredictionJobProps = {
   /**
    * Region. Immutable — changing it replaces the job.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -363,20 +363,18 @@ export const BatchPredictionJobProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsBatchPredictionJobs({
+            displayName,
+            model: news.model,
+            inputConfig: news.inputConfig,
+            outputConfig: news.outputConfig,
+            dedicatedResources: news.dedicatedResources,
+            modelParameters: news.modelParameters,
+            generateExplanation: news.generateExplanation,
+            disableContainerLogging: news.disableContainerLogging,
+            serviceAccount: news.serviceAccount,
+            labels: desiredLabels,
+            encryptionSpec: news.encryptionSpec,
             parent: parentOf(env.project, location),
-            body: {
-              displayName,
-              model: news.model,
-              inputConfig: news.inputConfig,
-              outputConfig: news.outputConfig,
-              dedicatedResources: news.dedicatedResources,
-              modelParameters: news.modelParameters,
-              generateExplanation: news.generateExplanation,
-              disableContainerLogging: news.disableContainerLogging,
-              serviceAccount: news.serviceAccount,
-              labels: desiredLabels,
-              encryptionSpec: news.encryptionSpec,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(id, env.project, env.region)));
         current = created ?? undefined;

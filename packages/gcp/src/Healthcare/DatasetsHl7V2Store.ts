@@ -52,7 +52,7 @@ export type DatasetsHl7V2StoreProps = {
   dataset: string;
   /**
    * Region used when `dataset` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -312,14 +312,12 @@ export const DatasetsHl7V2StoreProvider = () =>
       if (current === undefined) {
         const created = yield* retryTransient(
           healthcare.createProjectsLocationsDatasetsHl7V2Stores({
+            labels: desiredLabels,
+            rejectDuplicateMessage: news.rejectDuplicateMessage,
+            parserConfig: news.parserConfig,
+            notificationConfigs: news.notificationConfigs,
             parent: dataset,
             hl7V2StoreId,
-            body: {
-              labels: desiredLabels,
-              rejectDuplicateMessage: news.rejectDuplicateMessage,
-              parserConfig: news.parserConfig,
-              notificationConfigs: news.notificationConfigs,
-            },
           }),
         ).pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -344,6 +342,10 @@ export const DatasetsHl7V2StoreProvider = () =>
       if (labelsChanged || rejectChanged || parserChanged || notificationsChanged) {
         current = yield* retryTransient(
           healthcare.patchProjectsLocationsDatasetsHl7V2Stores({
+            labels: desiredLabels,
+            rejectDuplicateMessage: news.rejectDuplicateMessage,
+            parserConfig: news.parserConfig,
+            notificationConfigs: news.notificationConfigs,
             name: currentName,
             updateMask: updateMaskOf(
               labelsChanged ? "labels" : undefined,
@@ -351,12 +353,6 @@ export const DatasetsHl7V2StoreProvider = () =>
               parserChanged ? "parserConfig.allowNullHeader" : undefined,
               notificationsChanged ? "notificationConfigs" : undefined,
             ),
-            body: {
-              labels: desiredLabels,
-              rejectDuplicateMessage: news.rejectDuplicateMessage,
-              parserConfig: news.parserConfig,
-              notificationConfigs: news.notificationConfigs,
-            },
           }),
         );
       }

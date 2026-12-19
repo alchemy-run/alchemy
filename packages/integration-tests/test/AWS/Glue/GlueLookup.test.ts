@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as glue from "@distilled.cloud/aws/glue";
 import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
@@ -31,7 +32,15 @@ const TargetStack = Alchemy.Stack(
         PASSWORD: Redacted.make("lookup"),
       },
     });
+    const glossary = yield* AWS.Glue.Glossary("lookup-target-glossary");
+    const term = yield* AWS.Glue.GlossaryTerm("lookup-target-term", {
+      glossary: glossary.glossaryId,
+    });
     return {
+      glossaryName: glossary.name.as<string>(),
+      glossaryId: glossary.glossaryId.as<string>(),
+      termName: term.name.as<string>(),
+      termId: term.termId.as<string>(),
       databaseName: database.databaseName.as<string>(),
       databaseArn: database.databaseArn.as<string>(),
       tableName: table.tableName.as<string>(),
@@ -50,8 +59,18 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const { databaseName, databaseArn, tableName, tableArn, connectionName, connectionArn } =
-        yield* target;
+      const {
+        databaseName,
+        databaseArn,
+        tableName,
+        tableArn,
+        connectionName,
+        connectionArn,
+        glossaryName,
+        glossaryId,
+        termName,
+        termId,
+      } = yield* target;
       yield* expectLookupConsumers(
         stack,
         () => {
@@ -59,12 +78,16 @@ test.provider(
             database: AWS.Glue.Database.lookup({ databaseName }).databaseArn,
             table: AWS.Glue.Table.lookup({ databaseName, tableName }).tableArn,
             connection: AWS.Glue.Connection.lookup({ connectionName }).connectionArn,
+            glossary: AWS.Glue.Glossary.lookup({ name: glossaryName }).glossaryId,
+            term: AWS.Glue.GlossaryTerm.lookup({ glossary: glossaryId, name: termName }).termId,
           };
         },
         {
           database: databaseArn,
           table: tableArn,
           connection: connectionArn,
+          glossary: glossaryId,
+          term: termId,
         },
       );
       const survivor = yield* glue.getDatabase({ Name: databaseName });
@@ -82,11 +105,17 @@ test.provider(
       const lookups = {
         "missing-database": AWS.Glue.Database.lookup({ databaseName: name }).databaseArn,
         "missing-connection": AWS.Glue.Connection.lookup({ connectionName: name }).connectionArn,
+        "missing-glossary": AWS.Glue.Glossary.lookup({ name }).glossaryId,
       };
       for (const [id, value] of Object.entries(lookups)) {
-        yield* expectDeployFails(stack.deploy(AWS.SSM.Parameter(id, { value })), [
-          "LookupNotFoundError",
-        ]);
+        yield* expectDeployFails(
+          stack.deploy(
+            AWS.SSM.Parameter(id, {
+              value: Output.interpolate`${value}`.pipe(Output.map(Redacted.make)),
+            }),
+          ),
+          ["LookupNotFoundError"],
+        );
       }
       yield* stack.destroy();
     }),
@@ -105,7 +134,9 @@ test.provider(
           Effect.gen(function* () {
             yield* managed();
             yield* AWS.SSM.Parameter("managed-database-consumer", {
-              value: AWS.Glue.Database.lookup({ databaseName: attrs.databaseName }).databaseArn,
+              value: Redacted.make(
+                AWS.Glue.Database.lookup({ databaseName: attrs.databaseName }).databaseArn,
+              ),
             });
           }),
         ),

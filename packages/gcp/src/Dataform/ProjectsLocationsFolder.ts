@@ -30,7 +30,7 @@ export type ProjectsLocationsFolderProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * folder. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -208,11 +208,9 @@ export const ProjectsLocationsFolderProvider = () =>
       if (current === undefined) {
         const created = yield* retryTransient(
           dataform.createProjectsLocationsFolders({
+            displayName,
+            containingFolder,
             parent: locationParent(env.project, location),
-            body: {
-              displayName,
-              containingFolder,
-            },
           }),
         ).pipe(
           Effect.catchTag("Conflict", () => findOwned(env.project, location, id, news.displayName)),
@@ -234,9 +232,9 @@ export const ProjectsLocationsFolderProvider = () =>
       if (displayChanged) {
         current = yield* retryTransient(
           dataform.patchProjectsLocationsFolders({
+            displayName,
             name: currentName,
             updateMask: updateMaskOf("displayName"),
-            body: { displayName },
           }),
         );
       }
@@ -246,8 +244,8 @@ export const ProjectsLocationsFolderProvider = () =>
       if (desiredFolder !== observedFolder) {
         yield* retryTransient(
           dataform.moveProjectsLocationsFolders({
+            destinationContainingFolder: desiredFolder,
             name: currentName,
-            body: { destinationContainingFolder: desiredFolder },
           }),
         );
         current = (yield* getByName(currentName)) ?? current;

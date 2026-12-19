@@ -46,7 +46,7 @@ export type GlossariesCategoryProps = {
   /**
    * Region used when `glossary` is a bare id. Immutable — changing it
    * replaces the category.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -331,14 +331,12 @@ export const GlossariesCategoryProvider = () =>
       if (current === undefined) {
         const created = yield* dataplex
           .createProjectsLocationsGlossariesCategories({
-            parent: resolved.parent,
+            description: news.description,
+            displayName: news.displayName,
+            labels: desiredLabels,
+            glossary: resolved.parent,
+            parent: hierarchyParent,
             categoryId,
-            body: {
-              parent: hierarchyParent,
-              description: news.description,
-              displayName: news.displayName,
-              labels: desiredLabels,
-            },
           })
           .pipe(
             retryQuota,
@@ -364,6 +362,10 @@ export const GlossariesCategoryProvider = () =>
       if (labelsChanged || descriptionChanged || displayNameChanged || parentChanged) {
         current = yield* retryQuota(
           dataplex.patchProjectsLocationsGlossariesCategories({
+            parent: hierarchyParent,
+            labels: desiredLabels,
+            description: news.description,
+            displayName: news.displayName,
             name: current.name ?? name,
             updateMask: [
               labelsChanged ? "labels" : undefined,
@@ -373,13 +375,6 @@ export const GlossariesCategoryProvider = () =>
             ]
               .filter((field): field is string => field !== undefined)
               .join(","),
-            body: {
-              name: current.name ?? name,
-              parent: hierarchyParent,
-              labels: desiredLabels,
-              description: news.description,
-              displayName: news.displayName,
-            },
           }),
         );
       }

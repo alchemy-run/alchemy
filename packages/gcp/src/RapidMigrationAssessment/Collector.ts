@@ -45,7 +45,7 @@ export type CollectorProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * collector. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -364,17 +364,15 @@ export const CollectorProvider = () =>
       if (observed === undefined) {
         const created = yield* rma
           .createProjectsLocationsCollectors({
+            displayName,
+            description: news.description,
+            collectionDays: news.collectionDays,
+            serviceAccount: news.serviceAccount,
+            expectedAssetCount,
+            eulaUri: news.eulaUri,
+            labels: desiredLabels,
             parent: locationParent(env.project, location),
             collectorId,
-            body: {
-              displayName,
-              description: news.description,
-              collectionDays: news.collectionDays,
-              serviceAccount: news.serviceAccount,
-              expectedAssetCount,
-              eulaUri: news.eulaUri,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -416,18 +414,15 @@ export const CollectorProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* rma.patchProjectsLocationsCollectors({
+          displayName,
+          description: news.description,
+          collectionDays: news.collectionDays,
+          serviceAccount: news.serviceAccount,
+          expectedAssetCount,
+          eulaUri: news.eulaUri,
+          labels: desiredLabels,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            displayName,
-            description: news.description,
-            collectionDays: news.collectionDays,
-            serviceAccount: news.serviceAccount,
-            expectedAssetCount,
-            eulaUri: news.eulaUri,
-            labels: desiredLabels,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

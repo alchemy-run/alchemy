@@ -3,7 +3,7 @@ import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
 import { cloudflare as officialCloudflare } from "@cloudflare/vite-plugin";
 import * as vite from "vite";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import cloudflareVitePlugin from "../../plugin.ts";
 import { AHEAD_OF_RELEASE_BUILT_IN_MODULES } from "./ahead-of-release.ts";
 
@@ -54,6 +54,11 @@ const official = (flags: Array<string>) =>
         entrypoint: "./src/index.ts",
         compatibilityDate: COMPATIBILITY_DATE,
         compatibilityFlags: flags,
+        // v2 emits Worker source maps by default only when observability is
+        // on. Alchemy's plugin can't see the Worker's observability (it is set
+        // on the Worker resource), so it always emits them; compare against
+        // the official plugin's observability-on default. See PARITY.md.
+        observability: { enabled: true },
       },
     }),
   });
@@ -85,7 +90,11 @@ const workerEnvironment = (config: vite.ResolvedConfig) => {
   const optimizeDeps = environment.optimizeDeps;
   const optimizeRolldown = (optimizeDeps.rolldownOptions ?? {}) as {
     platform?: string;
-    resolve?: { conditionNames?: Array<string>; extensions?: Array<string> };
+    resolve?: {
+      conditionNames?: Array<string>;
+      extensions?: Array<string>;
+      mainFields?: Array<string>;
+    };
     transform?: { target?: unknown; define?: Record<string, string> };
   };
   return {
@@ -117,6 +126,7 @@ const workerEnvironment = (config: vite.ResolvedConfig) => {
       platform: optimizeRolldown.platform,
       conditionNames: optimizeRolldown.resolve?.conditionNames,
       extensions: optimizeRolldown.resolve?.extensions,
+      mainFields: optimizeRolldown.resolve?.mainFields,
       target: optimizeRolldown.transform?.target,
       define: optimizeRolldown.transform?.define,
     },
@@ -150,6 +160,31 @@ describe.each([
     expect(actual.appType).toBe(expected.appType);
     // Alchemy also denies its own state and stack files.
     expect(actual.server.fs.deny).toEqual(expect.arrayContaining(expected.server.fs.deny));
+  });
+});
+
+describe("ALCHEMY_DIR", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("denies the moved runtime directory", async () => {
+    vi.stubEnv("ALCHEMY_DIR", NodePath.join(root, ".alchemy-ci"));
+    const actual = await resolve(alchemy([]), "serve");
+    // Vite matches posix paths, Windows included.
+    const posixRoot = root.replaceAll("\\", "/");
+    expect(actual.server.fs.deny).toContain(`${posixRoot}/.alchemy-ci/**`);
+    // Vite's own matcher, as the dev server checks each request.
+    const denied = (actual as unknown as { fsDenyGlob: (file: string) => boolean }).fsDenyGlob;
+    expect(denied(`${posixRoot}/.alchemy-ci/state/test/stage/Api.json`)).toBe(true);
+    expect(denied(`${posixRoot}/.alchemy-ci-sibling/file.txt`)).toBe(false);
+  });
+
+  it("adds nothing when unset", async () => {
+    vi.stubEnv("ALCHEMY_DIR", "");
+    const actual = await resolve(alchemy([]), "serve");
+    const posixRoot = root.replaceAll("\\", "/");
+    expect(actual.server.fs.deny.filter((pattern) => pattern.startsWith(posixRoot))).toEqual([]);
   });
 });
 

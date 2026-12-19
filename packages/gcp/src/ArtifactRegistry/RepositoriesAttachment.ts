@@ -43,7 +43,7 @@ export type RepositoriesAttachmentProps = {
   repository: string;
   /**
    * Region used when `repository` is a bare id.
-   * @default the repository's location, else the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the repository's location, else the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -352,15 +352,13 @@ export const RepositoriesAttachmentProvider = () =>
       if (current === undefined) {
         const created = yield* artifactregistry
           .createProjectsLocationsRepositoriesAttachments({
+            target,
+            files,
+            type,
+            attachmentNamespace,
+            annotations,
             parent: repository,
             attachmentId,
-            body: {
-              target,
-              files,
-              type,
-              attachmentNamespace,
-              annotations,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

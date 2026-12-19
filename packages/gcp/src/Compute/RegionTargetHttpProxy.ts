@@ -24,7 +24,7 @@ export type RegionTargetHttpProxyProps = {
    * Region the proxy lives in (e.g. `us-central1`). Immutable — changing
    * it replaces the resource. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -387,11 +387,7 @@ export const RegionTargetHttpProxyProvider = () =>
           body.httpKeepAliveTimeoutSec = news.httpKeepAliveTimeoutSec;
         }
         yield* compute
-          .insertRegionTargetHttpProxies({
-            project: env.project,
-            region,
-            body,
-          })
+          .insertRegionTargetHttpProxies({ ...body, project: env.project, region })
           .pipe(
             Effect.flatMap((operation) =>
               waitRegionOperation(env.project, region, operation, {
@@ -413,10 +409,10 @@ export const RegionTargetHttpProxyProvider = () =>
       if (resourceTail(current.urlMap) !== resourceTail(desiredUrlMap)) {
         yield* compute
           .setUrlMapRegionTargetHttpProxies({
+            urlMap: desiredUrlMap,
             project: env.project,
             region,
             targetHttpProxy: targetHttpProxyName,
-            body: { urlMap: desiredUrlMap },
           })
           .pipe(Effect.flatMap((operation) => waitRegionOperation(env.project, region, operation)));
         current = yield* getByName(env.project, region, targetHttpProxyName);

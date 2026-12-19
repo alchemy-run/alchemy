@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/daytona",
-  "version": "2.0.0-beta.87",
+  "version": "2.0.0-beta.88",
   "description": "Daytona sandboxes, snapshots, volumes, secrets and the in-sandbox toolbox for Alchemy.",
   "keywords": [
     "ai-agents",
@@ -58,6 +58,7 @@
   "dependencies": {
     "@alchemy.run/docker": "workspace:*",
     "@distilled.cloud/aws": "workspace:*",
+    "@distilled.cloud/aws4signer": "workspace:*",
     "@distilled.cloud/core": "workspace:*",
     "@distilled.cloud/daytona": "workspace:*",
     "rolldown": "catalog:"

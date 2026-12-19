@@ -41,7 +41,7 @@ export type EndpointProps = {
    * Location of the endpoint (e.g. `us-central1`). Used when `service`
    * is a bare id. Immutable — changing it replaces the endpoint.
    * `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -608,14 +608,12 @@ export const EndpointProvider = () =>
       if (current === undefined) {
         const created = yield* servicedirectory
           .createProjectsLocationsNamespacesServicesEndpoints({
+            address: desiredAddress,
+            port: desiredPort,
+            annotations: desiredAnnotations,
+            network: desiredNetwork,
             parent: parent.parent,
             endpointId,
-            body: {
-              address: desiredAddress,
-              port: desiredPort,
-              annotations: desiredAnnotations,
-              network: desiredNetwork,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -640,14 +638,11 @@ export const EndpointProvider = () =>
           .filter((field): field is string => field !== undefined)
           .join(",");
         current = yield* servicedirectory.patchProjectsLocationsNamespacesServicesEndpoints({
+          annotations: desiredAnnotations,
+          address: desiredAddress,
+          port: desiredPort,
           name,
           updateMask,
-          body: {
-            name,
-            annotations: desiredAnnotations,
-            address: desiredAddress,
-            port: desiredPort,
-          },
         });
       }
 

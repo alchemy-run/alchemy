@@ -27,6 +27,7 @@ import * as Binding from "alchemy/Binding";
 import type { InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import type { ResourceLike } from "alchemy/Resource";
+import { readEnvString } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -37,6 +38,7 @@ import { Role, type RoleProps } from "../IAM/Role.ts";
 import type { Key } from "../KMS/Key.ts";
 import type { Function as LambdaFunction } from "../Lambda/Function.ts";
 import { qualifiedArnOf } from "../Lambda/QualifiedArn.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Queue } from "../SQS/Queue.ts";
 import type { ScheduleGroup } from "./ScheduleGroup.ts";
 import type {
@@ -60,8 +62,8 @@ export const scheduleArnPattern = Effect.fn(function* (group: ScheduleGroup | un
     region: string;
   }>;
   return group
-    ? Output.interpolate`arn:aws:scheduler:${region}:${accountId}:schedule/${group.scheduleGroupName}/*`
-    : (`arn:aws:scheduler:${region}:${accountId}:schedule/default/*` as const);
+    ? Output.interpolate`arn:${partitionOf(region)}:scheduler:${region}:${accountId}:schedule/${group.scheduleGroupName}/*`
+    : (`arn:${partitionOf(region)}:scheduler:${region}:${accountId}:schedule/default/*` as const);
 });
 
 /**
@@ -74,7 +76,7 @@ const allSchedulesArnPattern = Effect.gen(function* () {
     accountId: string;
     region: string;
   }>;
-  return `arn:aws:scheduler:${region}:${accountId}:schedule/*/*` as const;
+  return `arn:${partitionOf(region)}:scheduler:${region}:${accountId}:schedule/*/*` as const;
 });
 
 /**
@@ -271,12 +273,15 @@ export const hostRoleName = Effect.fn(function* (host: ResourceLike, kind: strin
  */
 export const selfFunctionArn = Effect.fn(function* (fn: ResourceLike) {
   const prefix = yield* bindAccountArn(
-    accountArn((accountId, region) => `arn:aws:lambda:${region}:${accountId}:function:`),
+    accountArn(
+      (accountId, region) => `arn:${partitionOf(region)}:lambda:${region}:${accountId}:function:`,
+    ),
     `${fn.LogicalId}.functionArnPrefix`,
   );
   return Effect.gen(function* () {
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- reads the executing Lambda's identity
-    const name = yield* Effect.sync(() => process.env.AWS_LAMBDA_FUNCTION_NAME);
+    // The executing Lambda's identity, read outside Config: a Config read here
+    // would be bound into the function's env at plan time (a reserved key).
+    const name = yield* readEnvString("AWS_LAMBDA_FUNCTION_NAME");
     return `${yield* prefix}${name}`;
   });
 });

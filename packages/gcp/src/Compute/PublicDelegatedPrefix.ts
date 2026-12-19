@@ -33,7 +33,7 @@ export type PublicDelegatedPrefixProps = {
   /**
    * Region the prefix lives in. Immutable — changing it replaces the
    * prefix. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -349,17 +349,15 @@ export const PublicDelegatedPrefixProvider = () =>
           env.project,
           region,
           compute.insertPublicDelegatedPrefixes({
+            name: prefixName,
+            description: desiredDescription,
+            parentPrefix: news.parentPrefix,
+            ipCidrRange: news.ipCidrRange,
+            mode: news.mode,
+            allocatablePrefixLength: news.allocatablePrefixLength,
+            isLiveMigration: news.isLiveMigration,
             project: env.project,
             region,
-            body: {
-              name: prefixName,
-              description: desiredDescription,
-              parentPrefix: news.parentPrefix,
-              ipCidrRange: news.ipCidrRange,
-              mode: news.mode,
-              allocatablePrefixLength: news.allocatablePrefixLength,
-              isLiveMigration: news.isLiveMigration,
-            },
           }),
           { ignoreAlreadyExists: true },
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
@@ -378,13 +376,11 @@ export const PublicDelegatedPrefixProvider = () =>
           env.project,
           region,
           compute.patchPublicDelegatedPrefixes({
+            description: desiredDescription,
+            fingerprint: current.fingerprint,
             project: env.project,
             region,
             publicDelegatedPrefix: prefixName,
-            body: {
-              description: desiredDescription,
-              fingerprint: current.fingerprint,
-            },
           }),
         );
         current = (yield* getByName(env.project, region, prefixName)) ?? current;

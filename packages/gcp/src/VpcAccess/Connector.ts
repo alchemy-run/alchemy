@@ -42,7 +42,7 @@ export type ConnectorProps = {
    * Region of the connector (`us-central1`, …). Immutable — changing it
    * replaces the connector. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -541,9 +541,9 @@ export const ConnectorProvider = () =>
       if (current === undefined) {
         const created = yield* vpcaccess
           .createProjectsLocationsConnectors({
+            ...createBody(news),
             parent: parentOf(env.project, location),
             connectorId,
-            body: createBody(news),
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -587,16 +587,13 @@ export const ConnectorProvider = () =>
         ].filter((field): field is string => field !== undefined);
 
         const operation = yield* vpcaccess.patchProjectsLocationsConnectors({
+          machineType: news.machineType ?? current.machineType,
+          minInstances: news.minInstances ?? current.minInstances,
+          maxInstances: news.maxInstances ?? current.maxInstances,
+          minThroughput: news.minThroughput ?? current.minThroughput,
+          maxThroughput: news.maxThroughput ?? current.maxThroughput,
           name,
           updateMask: updateMask.join(","),
-          body: {
-            name,
-            machineType: news.machineType ?? current.machineType,
-            minInstances: news.minInstances ?? current.minInstances,
-            maxInstances: news.maxInstances ?? current.maxInstances,
-            minThroughput: news.minThroughput ?? current.minThroughput,
-            maxThroughput: news.maxThroughput ?? current.maxThroughput,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(name);

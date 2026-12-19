@@ -40,7 +40,7 @@ export type FeatureGroupsFeatureProps = {
   featureId?: string;
   /**
    * Region used when `featureGroup` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -363,14 +363,12 @@ export const FeatureGroupsFeatureProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsFeatureGroupsFeatures({
+            description: news.description,
+            labels: desiredLabels,
+            versionColumnName: news.versionColumnName,
+            pointOfContact: news.pointOfContact,
             parent,
             featureId,
-            body: {
-              description: news.description,
-              labels: desiredLabels,
-              versionColumnName: news.versionColumnName,
-              pointOfContact: news.pointOfContact,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -403,15 +401,12 @@ export const FeatureGroupsFeatureProvider = () =>
 
         const patched = yield* aiplatform
           .patchProjectsLocationsFeatureGroupsFeatures({
+            labels: desiredLabels,
+            description: news.description,
+            versionColumnName: news.versionColumnName,
+            pointOfContact: news.pointOfContact,
             name,
             updateMask: updateMask.join(","),
-            body: {
-              name,
-              labels: desiredLabels,
-              description: news.description,
-              versionColumnName: news.versionColumnName,
-              pointOfContact: news.pointOfContact,
-            },
           })
           .pipe(
             Effect.retry({

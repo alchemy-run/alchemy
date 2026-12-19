@@ -192,6 +192,52 @@ describe.concurrent.each([
     );
 
     test(
+      "a wake runs at once though jobs scheduled after it are due later",
+      Effect.gen(function* () {
+        const { url } = yield* stack;
+        const base = `${url}/wake`;
+        yield* json<BatchResult>(`${base}/wake-before-later-jobs`, "POST");
+        // Within the poll's 20 seconds, not when the minute-out job is due.
+        const woken = yield* poll<Snapshot>(`${base}/snapshot`, (snapshot) =>
+          deliveries(snapshot).includes("wake:woken"),
+        );
+        expect(deliveries(woken)).toEqual(["wake:woken"]);
+      }),
+      { tags: [...(dev ? ["local"] : ["live"])], timeout: 90_000 },
+    );
+
+    test(
+      "a wake an earlier instance left isn't put off by a job its successor schedules",
+      Effect.gen(function* () {
+        const { url } = yield* stack;
+        const base = `${url}/wake-earlier`;
+        yield* json<BatchResult>(`${base}/wake-left-by-earlier-instance`, "POST");
+        // Within the poll's 20 seconds, not when the minute-out job is due.
+        const woken = yield* poll<Snapshot>(`${base}/snapshot`, (snapshot) =>
+          deliveries(snapshot).includes("wake:earlier"),
+        );
+        expect(deliveries(woken)).toEqual(["wake:earlier"]);
+      }),
+      { tags: [...(dev ? ["local"] : ["live"])], timeout: 90_000 },
+    );
+
+    test(
+      "a job scheduled after the object empties its storage is stored and delivered",
+      Effect.gen(function* () {
+        const { url } = yield* stack;
+        const base = `${url}/delete-all`;
+        const result = yield* json<BatchResult>(`${base}/schedule-after-delete-all`, "POST");
+        // Only the job scheduled after the reset: the first went with the storage.
+        expect(result.snapshot.pendingJobs.map(({ callback, id }) => `${callback}:${id}`)).toEqual([
+          "archive:after-reset",
+        ]);
+        const delivered = yield* poll<Snapshot>(`${base}/snapshot`, drained(1));
+        expect(deliveries(delivered)).toEqual(["archive:after-reset"]);
+      }),
+      { tags: [...(dev ? ["local"] : ["live"])], timeout: 90_000 },
+    );
+
+    test(
       "repeated cancellation clears the native alarm",
       Effect.gen(function* () {
         const { url } = yield* stack;
@@ -201,6 +247,39 @@ describe.concurrent.each([
         );
         expect(result.snapshot.pendingJobs).toEqual([]);
         expect(result.snapshot.alarm).toBeNull();
+      }),
+      { tags: [...(dev ? ["local"] : ["live"])], timeout: 90_000 },
+    );
+
+    test(
+      "delivers recurring interval and cron jobs until they are cancelled",
+      Effect.gen(function* () {
+        const { url } = yield* stack;
+        const base = `${url}/recurring`;
+        const scheduled = yield* json<Snapshot>(`${base}/recurring`, "POST");
+        expect(scheduled.pendingJobs.map(({ callback, id }) => `${callback}:${id}`)).toEqual([
+          "tick:cron",
+          "tick:every",
+        ]);
+        const count = (snapshot: Snapshot, value: string) =>
+          snapshot.deliveries.filter((delivery) => delivery.value === value).length;
+        // Each job stays pending after it runs, so both keep delivering.
+        yield* poll<Snapshot>(
+          `${base}/snapshot`,
+          (snapshot) => count(snapshot, "every") >= 3 && count(snapshot, "cron") >= 3,
+        );
+        const cancelled = yield* json<Snapshot>(`${base}/cancel-recurring`, "POST");
+        expect(cancelled.pendingJobs).toEqual([]);
+        expect(cancelled.alarm).toBeNull();
+        // Cancelling doesn't interrupt a run already under way, which may
+        // still finish; after that, nothing more is delivered.
+        yield* Effect.sleep("2500 millis");
+        const settled = yield* json<Snapshot>(`${base}/snapshot`, "GET");
+        expect(settled.deliveries.length - cancelled.deliveries.length).toBeLessThanOrEqual(1);
+        yield* Effect.sleep("2500 millis");
+        const after = yield* json<Snapshot>(`${base}/snapshot`, "GET");
+        expect(after.deliveries).toEqual(settled.deliveries);
+        expect(after.pendingJobs).toEqual([]);
       }),
       { tags: [...(dev ? ["local"] : ["live"])], timeout: 90_000 },
     );

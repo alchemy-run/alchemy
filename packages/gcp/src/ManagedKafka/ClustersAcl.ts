@@ -53,7 +53,7 @@ export type ClustersAclProps = {
   cluster: string;
   /**
    * Region used when `cluster` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -331,11 +331,7 @@ export const ClustersAclProvider = () =>
       if (current === undefined) {
         const created = yield* retryTransient(
           kafka
-            .createProjectsLocationsClustersAcls({
-              parent: cluster,
-              aclId,
-              body: { aclEntries },
-            })
+            .createProjectsLocationsClustersAcls({ aclEntries, parent: cluster, aclId })
             .pipe(Effect.catchTag("Conflict", () => getAcl(name))),
         );
         current = created ?? undefined;
@@ -347,12 +343,10 @@ export const ClustersAclProvider = () =>
 
       if (entriesKey(current.aclEntries) !== entriesKey(aclEntries)) {
         current = yield* kafka.patchProjectsLocationsClustersAcls({
+          aclEntries,
+          etag: current.etag,
           name,
           updateMask: "acl_entries",
-          body: {
-            aclEntries,
-            etag: current.etag,
-          },
         });
       }
 

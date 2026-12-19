@@ -6,13 +6,13 @@ import cloudflare, { type CloudflareVitePluginOptions } from "@alchemy.run/cloud
 import { viteBuildOutputPlugin, type ViteBuildOutput } from "alchemy/Bundle/Vite";
 import { hashDirectory, type MemoOptions } from "alchemy/Command/Memo";
 import { findAvailablePort, initialCwd } from "alchemy/Util/Node";
+import { reveal } from "alchemy/Util/Redaction";
 import { makeResourceLogger } from "alchemy/Util/ResourceOutput";
 import { sha256Object } from "alchemy/Util/sha256";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
 import type * as vite from "vite";
 import { readAssets } from "../Assets.ts";
 import { resolveBuildEnv } from "../BuildEnv.ts";
@@ -102,10 +102,11 @@ export const viteDev = (
   env: Record<string, unknown>,
   pluginOptions: CloudflareVitePluginOptions,
   serverOptions: vite.ServerOptions,
+  mode?: string,
 ) =>
   Effect.gen(function* () {
     yield* Effect.sync(() => {
-      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- writes a process-wide flag the Vite plugin reads; Config is read-only
+      // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- sets a flag the Vite plugin reads inside Vite, which runs no Effect
       process.env[ALCHEMY_CLOUDFLARE_VITE_INJECTED] = "1";
     });
     const vite = yield* Effect.promise(() => loadVite(rootDir));
@@ -129,6 +130,7 @@ export const viteDev = (
         Effect.promise(async () => {
           const devServer = await vite.createServer({
             root: rootDir,
+            mode,
             define: getDefine(env),
             plugins: [cloudflare(pluginOptions)],
             server,
@@ -161,6 +163,7 @@ export const viteBuild = (
   env: Record<string, unknown>,
   pluginOptions: CloudflareVitePluginOptions,
   fqn: string,
+  mode?: string,
 ) =>
   Effect.gen(function* () {
     const logResourceOutput = makeResourceLogger(fqn);
@@ -176,6 +179,7 @@ export const viteBuild = (
         compatibilityDate: pluginOptions.compatibilityDate,
         compatibilityFlags: pluginOptions.compatibilityFlags,
         viteEnvironments: pluginOptions.viteEnvironments,
+        mode,
       },
       logResourceOutput,
     );
@@ -197,6 +201,7 @@ export const viteBuildInProcess = (
   rootDir: string,
   env: Record<string, unknown>,
   pluginOptions: CloudflareVitePluginOptions,
+  mode?: string,
 ) =>
   Effect.gen(function* () {
     const outputPlugin = yield* viteBuildOutputPlugin({
@@ -204,12 +209,13 @@ export const viteBuildInProcess = (
     });
     const context = yield* Effect.context<never>();
     yield* Effect.promise(async () => {
-      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- writes a process-wide flag the Vite plugin reads; Config is read-only
+      // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- sets a flag the Vite plugin reads inside Vite, which runs no Effect
       process.env[ALCHEMY_CLOUDFLARE_VITE_INJECTED] = "1";
       const vite = await loadVite(rootDir);
       const builder = await vite.createBuilder(
         {
           root: rootDir,
+          mode,
           define: getDefine(env),
           plugins: [cloudflare(pluginOptions), outputPlugin.plugin],
           customLogger: makeViteLogger(context),
@@ -240,7 +246,7 @@ const getDefine = (env: Record<string, unknown>) =>
   Object.fromEntries(
     Object.entries(env).flatMap(([key, raw]) => {
       if (!key.startsWith("VITE_")) return [];
-      const value = Redacted.isRedacted(raw) ? Redacted.value(raw) : raw;
+      const value = reveal(raw);
       return [[`import.meta.env.${key}`, JSON.stringify(value)] as const];
     }),
   );
@@ -316,6 +322,21 @@ export const hashViteInput = Effect.fn(function* <E, R>(
 });
 
 /**
+ * The source's `input` hash: the project tree plus the build `mode`, so
+ * switching modes rebuilds even when no file changed. Without a `mode`
+ * the hash is the tree's alone, as it was before `mode` existed.
+ */
+const hashViteSourceInput = Effect.fn(function* <E, R>(
+  vite: ViteOptions,
+  additionalWorkspaces: Effect.Effect<Iterable<string>, E, R>,
+) {
+  const input = yield* hashViteInput(vite.rootDir, vite.memo, additionalWorkspaces);
+  return vite.mode === undefined
+    ? input
+    : { ...input, hash: yield* sha256Object([input.hash, { mode: vite.mode }]) };
+});
+
+/**
  * Source provider for vite-based workers (`props.vite`, set by
  * `Website.Vite`): the vite builder produces the client assets and the
  * server bundle in one pass; diff never builds — the `input` hash over
@@ -350,6 +371,7 @@ export const makeViteSource = (vite: ViteOptions): SourceProvider => ({
         viteEnvironments: vite.viteEnvironments,
       },
       ctx.fqn,
+      vite.mode,
     );
     const declaredAssets = ctx.assets && typeof ctx.assets !== "string" ? ctx.assets : undefined;
     const [assets, bundle, input] = yield* Effect.all(
@@ -367,7 +389,7 @@ export const makeViteSource = (vite: ViteOptions): SourceProvider => ({
             })
           : Effect.undefined,
         serverBundle,
-        hashViteInput(vite.rootDir, vite.memo, externalWorkspaces),
+        hashViteSourceInput(vite, externalWorkspaces),
       ],
       { concurrency: "unbounded" },
     );
@@ -399,9 +421,8 @@ export const makeViteSource = (vite: ViteOptions): SourceProvider => ({
       (cwd) => fs.exists(path.resolve(root, cwd)),
       { concurrency: "unbounded" },
     );
-    const { hash, workspaces } = yield* hashViteInput(
-      vite.rootDir,
-      vite.memo,
+    const { hash, workspaces } = yield* hashViteSourceInput(
+      vite,
       Effect.succeed(previousWorkspaces),
     );
     return { input: hash, additionalWorkspaces: workspaces };
@@ -426,6 +447,7 @@ export const makeViteSource = (vite: ViteOptions): SourceProvider => ({
         context: ctx.runtimeContext,
       },
       { port: 0 },
+      vite.mode,
     );
     return {
       mode: "server",

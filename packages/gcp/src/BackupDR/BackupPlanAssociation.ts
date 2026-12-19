@@ -48,7 +48,7 @@ export type BackupPlanAssociationProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the association. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -305,13 +305,11 @@ export const BackupPlanAssociationProvider = () =>
       if (current === undefined) {
         const created = yield* backupdr
           .createProjectsLocationsBackupPlanAssociations({
+            resource: news.resource,
+            resourceType: news.resourceType,
+            backupPlan,
             parent: parentOf(env.project, location),
             backupPlanAssociationId,
-            body: {
-              resource: news.resource,
-              resourceType: news.resourceType,
-              backupPlan,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -337,9 +335,9 @@ export const BackupPlanAssociationProvider = () =>
 
       if (!sameText(current.backupPlan, backupPlan)) {
         const operation = yield* backupdr.patchProjectsLocationsBackupPlanAssociations({
+          backupPlan,
           name: current.name ?? name,
           updateMask: "backupPlan",
-          body: { backupPlan },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

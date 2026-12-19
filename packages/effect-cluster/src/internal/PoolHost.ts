@@ -13,8 +13,10 @@ import * as Bundle from "alchemy/Bundle/Bundle";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
+import { packEnvValue, unpackEnvValue } from "alchemy/RuntimeContext";
 import { Self } from "alchemy/Self";
 import { Stack } from "alchemy/Stack";
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -22,7 +24,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
-import { Database, type DatabaseShape } from "../Database.ts";
+import { DATABASE_MAX_CONNECTIONS, Database, type DatabaseShape } from "../Database.ts";
 import { shardGroupKey, type Entity } from "../Entity.ts";
 import { Pool, type PoolEntity } from "../Pool.ts";
 import type { Providers } from "../Providers.ts";
@@ -30,6 +32,7 @@ import { GATEWAY_PORT, RUNNER_PORT } from "./Gateway.ts";
 import type { HostedClass } from "./HostedRuntime.ts";
 import { HOSTED_TYPES, shortLabel, stackDnsLabel } from "./Naming.ts";
 import { PoolHost } from "./PoolHostService.ts";
+import { SECRET_ENV } from "./SecretEnv.ts";
 
 const VIRTUAL = "virtual:cluster-entities";
 
@@ -74,7 +77,22 @@ export interface PoolSettings {
    * @default ["default"]
    */
   shardGroups?: string[];
+  /**
+   * At most how many connections each runner holds to the cluster's
+   * database, for the cluster's own work and the storage of the objects it
+   * hosts. Every runner, old and new, holds them during a rollout, so keep
+   * `2 × replicas × databaseConnections` (for every pool on the database)
+   * under the database's `max_connections`.
+   * @default 10 (the Postgres client's default)
+   */
+  databaseConnections?: number;
 }
+
+/** The variables a pool's settings give every runner it starts. */
+export const settingsEnvironment = (settings: PoolSettings): Record<string, string> =>
+  settings.databaseConnections === undefined
+    ? {}
+    : { [DATABASE_MAX_CONNECTIONS]: String(settings.databaseConnections) };
 
 /** What a host needs to declare the service that runs the pool. */
 export interface PoolNodes<Network, Gateway extends PoolGateway = PoolGateway> {
@@ -94,9 +112,36 @@ export interface PoolNodes<Network, Gateway extends PoolGateway = PoolGateway> {
     readonly dir: string;
     readonly hash: string;
   }>;
-  /** Environment every runner needs, as plain strings. */
+  /**
+   * Environment every runner needs, as plain strings. For a host that sets
+   * `secretsSeparately`, it holds neither of {@link secrets}.
+   */
   readonly environment: Output.Output<Record<string, string>>;
+  /**
+   * The runners' secrets, still Redacted, for a host to deploy through its
+   * platform's secret store.
+   */
+  readonly secrets: Output.Output<RunnerSecrets>;
 }
+
+/** The secrets every runner reads from its environment. */
+export interface RunnerSecrets {
+  readonly CLUSTER_DATABASE_URL: Redacted.Redacted<string>;
+  readonly CLUSTER_GATEWAY_TOKEN: Redacted.Redacted<string>;
+  /**
+   * Every other secret bound into the runners' environment (the gateway
+   * token of an entity they call, a `Config.redacted` a class reads), as
+   * one JSON object the runner loads at start.
+   */
+  readonly [SECRET_ENV]: Redacted.Redacted<string>;
+}
+
+/** Whether a runner env value is a secret: a `Redacted`, or one packed as a string. */
+const isSecretEnv = (value: unknown) =>
+  Redacted.isRedacted(value) ||
+  (typeof value === "string" &&
+    value.startsWith("{") &&
+    Redacted.isRedacted(unpackEnvValue<unknown>(value)));
 
 /** What a host binds onto each entity so callers can reach the gateway. */
 export interface PoolGateway {
@@ -122,7 +167,12 @@ ENTRYPOINT ["node", "/app/runner.mjs"]
  * `gateway` names where callers reach the pool; `nodes` declares the
  * service that runs them.
  */
-export const makePoolLayer = <Network, Req, Gateway extends PoolGateway = PoolGateway>(options: {
+export const makePoolLayer = <
+  Network,
+  Req,
+  Gateway extends PoolGateway = PoolGateway,
+  OwnReq = never,
+>(options: {
   readonly label: string;
   readonly id: string;
   readonly settings: PoolSettings;
@@ -131,16 +181,32 @@ export const makePoolLayer = <Network, Req, Gateway extends PoolGateway = PoolGa
    * The network runners join when the database is on none: one the user
    * passed, or one the pool declares. Without it, such a database is refused.
    */
-  readonly ownNetwork?: Effect.Effect<Network | undefined, never, Req | Stack>;
+  readonly ownNetwork?: Effect.Effect<Network | undefined, never, OwnReq | Stack>;
   readonly expected: string;
   /** The longest runner name the host accepts. @default 63 */
   readonly nameLength?: number;
   /** The runner image's Dockerfile, when the host needs more than {@link RUNNER_DOCKERFILE}. */
   readonly dockerfile?: string;
+  /**
+   * Leave the runners' {@link RunnerSecrets} out of `environment`: the host
+   * deploys them from `secrets` instead.
+   * @default false
+   */
+  readonly secretsSeparately?: boolean;
   /** Where callers reach the gateway, declaring what it needs; before the pool's service. */
   readonly gateway: (name: string, network: Network) => Effect.Effect<Gateway, never, Req>;
   readonly nodes: (nodes: PoolNodes<Network, Gateway>) => Effect.Effect<void, never, Req>;
-}): Layer.Layer<PoolHost, never, Database | Stack | Providers | Req> =>
+  /**
+   * What the platform gives the Layers built for the classes the pool
+   * hosts. `deploy` is read after `nodes` has run: what the runners run as,
+   * so a binding grants that. `runner` is built on a runner: the
+   * platform's own credentials.
+   */
+  readonly hostServices?: {
+    readonly deploy?: Effect.Effect<Context.Context<never>>;
+    readonly runner?: Layer.Layer<any, any>;
+  };
+}): Layer.Layer<PoolHost, never, Database | Stack | Providers | Req | OwnReq> =>
   Layer.effect(
     PoolHost,
     Effect.gen(function* () {
@@ -152,9 +218,17 @@ export const makePoolLayer = <Network, Req, Gateway extends PoolGateway = PoolGa
       const hostsSelf = self !== undefined && HOSTED_TYPES.has(self.Type);
       if (globalThis.__ALCHEMY_RUNTIME__) {
         if (hostsSelf) yield* (self as unknown as HostedClass).provideServices(services);
+        const scope = yield* Effect.scope;
+        const runner = options.hostServices?.runner;
         return {
           host: (hosted) => hosted.provideServices(services),
           deployExternal: () => Effect.void,
+          services:
+            runner === undefined
+              ? Effect.succeed(Context.empty() as Context.Context<never>)
+              : (Layer.buildWithScope(runner, scope).pipe(Effect.orDie) as Effect.Effect<
+                  Context.Context<never>
+                >),
         } satisfies PoolHost["Service"];
       }
       const network =
@@ -191,11 +265,11 @@ export const makePoolLayer = <Network, Req, Gateway extends PoolGateway = PoolGa
             bytes: 32,
           }) as unknown as Effect.Effect<Random, never, Providers>;
           // The hosting runners route the entity to its own shard group.
-          yield* pool.bind`${hosted.name}`({
-            entities: [hosted],
-            env:
-              hosted.program === undefined ? { ...env, [shardGroupKey(hosted.name)]: group } : env,
-          });
+          // The same record the class's runtime context keeps: what is set
+          // on it after this, by a Layer built for the class, still reaches
+          // the runners.
+          if (hosted.program === undefined) env[shardGroupKey(hosted.name)] = group;
+          yield* pool.bind`${hosted.name}`({ entities: [hosted], env });
           // Alchemy entities live in the pool's own shard group; an
           // external program keeps the groups its entities use.
           const groups =
@@ -208,6 +282,31 @@ export const makePoolLayer = <Network, Req, Gateway extends PoolGateway = PoolGa
             token: token.text,
           });
           const stack = yield* Stack;
+          const secretsSeparately = options.secretsSeparately === true;
+          // Runner env strings, a packed `Redacted` kept packed, so the
+          // runtime `get` reads it back as it always has.
+          const values = pool.env.pipe(
+            Output.map((env) =>
+              Object.entries(env).map(([key, value]) => ({
+                key,
+                text: Redacted.isRedacted(value) ? packEnvValue(value) : String(value),
+                secret: secretsSeparately && isSecretEnv(value),
+              })),
+            ),
+          );
+          const secrets = Output.all(output(database.url), token.text, values).pipe(
+            Output.map(([url, tokenText, entries]): RunnerSecrets => ({
+              CLUSTER_DATABASE_URL: url,
+              CLUSTER_GATEWAY_TOKEN: tokenText,
+              [SECRET_ENV]: Redacted.make(
+                JSON.stringify(
+                  Object.fromEntries(
+                    entries.filter((entry) => entry.secret).map(({ key, text }) => [key, text]),
+                  ),
+                ),
+              ),
+            })),
+          );
           yield* options.nodes({
             gateway,
             database,
@@ -219,26 +318,27 @@ export const makePoolLayer = <Network, Req, Gateway extends PoolGateway = PoolGa
               pool,
               options.dockerfile ?? RUNNER_DOCKERFILE,
             ),
-            environment: Output.all(
-              pool.env,
-              output(database.url),
-              token.text,
-              database.shardGroups.groups,
-            ).pipe(
-              Output.map(([values, url, tokenText, allGroups]) => ({
+            environment: Output.all(values, secrets, database.shardGroups.groups).pipe(
+              Output.map(([entries, runnerSecrets, allGroups]) => ({
                 ...Object.fromEntries(
-                  Object.entries(values).map(([key, value]) => [key, String(value)]),
+                  entries.filter((entry) => !entry.secret).map(({ key, text }) => [key, text]),
                 ),
+                ...settingsEnvironment(options.settings),
                 ALCHEMY_STACK_NAME: stack.name,
                 ALCHEMY_STAGE: stack.stage,
                 ALCHEMY_PHASE: "runtime",
-                CLUSTER_DATABASE_URL: Redacted.value(url),
-                CLUSTER_GATEWAY_TOKEN: Redacted.value(tokenText),
+                ...(secretsSeparately
+                  ? {}
+                  : {
+                      CLUSTER_DATABASE_URL: Redacted.value(runnerSecrets.CLUSTER_DATABASE_URL),
+                      CLUSTER_GATEWAY_TOKEN: Redacted.value(runnerSecrets.CLUSTER_GATEWAY_TOKEN),
+                    }),
                 CLUSTER_POOL: name,
                 CLUSTER_SHARD_GROUPS: groups.join(","),
                 CLUSTER_AVAILABLE_SHARD_GROUPS: allGroups.join(","),
               })),
             ),
+            secrets,
           });
         }).pipe(Effect.provide(context));
 
@@ -265,6 +365,8 @@ export const makePoolLayer = <Network, Req, Gateway extends PoolGateway = PoolGa
 
       return {
         host,
+        services:
+          options.hostServices?.deploy ?? Effect.succeed(Context.empty() as Context.Context<never>),
         deployExternal: ({ type, main, handler, program, resource }) =>
           // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- `bind` is typed `any`; what it needs is the providers in `context`
           deploy(

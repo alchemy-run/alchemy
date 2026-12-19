@@ -1,0 +1,82 @@
+---
+title: Polar
+description: Declare Polar products, prices, meters and benefits next to the code that sells them, and bill for usage from your Worker or Lambda.
+---
+
+import HubMap from "../../../components/HubMap.astro";
+
+Polar is a billing platform and merchant of record for software: it sells your products and subscriptions, charges the card, and files the sales tax and VAT on each sale, so you don't register for tax in every country you sell in.
+
+Polar is built around usage-based billing. Your app sends events, meters turn them into quantities, and prices charge for them. Benefits, from feature flags to license keys and downloads, are granted to customers when they buy and revoked when they stop paying.
+
+**New to Polar?** Start with [What is Polar?](/polar/what-is-polar).
+
+## A quick example
+
+Declare a meter, a feature-flag benefit, and a plan that charges a base fee plus each API call:
+
+```typescript title="alchemy.run.ts"
+const apiCalls = yield* Polar.Meter("ApiCalls", {
+  filter: {
+    conjunction: "and",
+    clauses: [{ property: "name", operator: "eq", value: "api_call" }],
+  },
+  aggregation: { func: "count" },
+});
+
+const sso = yield* Polar.Benefit("Sso", {
+  type: "feature_flag",
+  description: "Single sign-on",
+});
+
+const pro = yield* Polar.Product("Pro", {
+  name: "Pro",
+  recurringInterval: "month",
+  prices: [
+    { amountType: "fixed", priceAmount: 2000 },
+    { amountType: "metered_unit", meterId: apiCalls.id, unitAmount: "0.5" },
+  ],
+  benefits: [sso.id],
+});
+```
+
+A Worker declares the plan it sells, then starts checkouts and reports usage with bindings:
+
+```typescript title="src/api.ts"
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const pro = yield* Polar.Product("Pro", {
+      recurringInterval: "month",
+      prices: [{ amountType: "fixed", priceAmount: 2000 }],
+    });
+    const productId = yield* pro.id;
+
+    const createCheckout = yield* Polar.CreateCheckout();
+    const ingest = yield* Polar.IngestEvents();
+
+    return {
+      fetch: Effect.gen(function* () {
+        yield* ingest({ events: [{ name: "api_call", external_customer_id: "user-42" }] });
+        const checkout = yield* createCheckout({
+          body: { products: [yield* productId], external_customer_id: "user-42" },
+        });
+        return HttpServerResponse.redirect(checkout.url);
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide([Polar.CreateCheckoutHttp, Polar.IngestEventsHttp])),
+) {}
+```
+
+Changing a price in `alchemy.run.ts` and deploying archives the old price and adds the new one, so existing subscribers keep what they signed up for.
+
+## Where to start
+
+**Want to build?** Connect your organization in [Setup](/polar/setup), then the [tutorial](/polar/tutorial/part-1) builds a usage-billed AI API in five parts: metering, the catalog, checkout, syncing customer state, and going live.
+
+**Looking for something specific?** Every section of these docs is listed below, and every resource is in the generated [API reference](/providers).
+
+## The docs
+
+<HubMap />

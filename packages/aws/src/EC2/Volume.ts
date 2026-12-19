@@ -16,6 +16,7 @@ import * as Stream from "effect/Stream";
 import type { AccountID } from "../Environment.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import { nameTagFilter, single } from "../internal/Lookup.ts";
+import { type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 
@@ -23,7 +24,7 @@ export type VolumeId<ID extends string = string> = `vol-${ID}`;
 export const VolumeId = <ID extends string>(id: ID): ID & VolumeId<ID> =>
   `vol-${id}` as ID & VolumeId<ID>;
 
-export type VolumeArn = `arn:aws:ec2:${RegionID}:${AccountID}:volume/${VolumeId}`;
+export type VolumeArn = `arn:${Partition}:ec2:${RegionID}:${AccountID}:volume/${VolumeId}`;
 
 export interface VolumeProps {
   /**
@@ -152,9 +153,9 @@ export interface Volume extends Resource<
     multiAttachEnabled: boolean;
 
     /**
-     * The current state of the volume.
+     * The tags on the volume, including alchemy's ownership tags.
      */
-    state: ec2.VolumeState;
+    tags: Record<string, string>;
   },
   never,
   Providers,
@@ -515,7 +516,8 @@ const toVolumeAttributes = (
   const volumeId = volume.VolumeId! as VolumeId;
   return {
     volumeId,
-    volumeArn: `arn:aws:ec2:${region}:${accountId}:volume/${volumeId}` as VolumeArn,
+    volumeArn:
+      `arn:${partitionOf(region)}:ec2:${region}:${accountId}:volume/${volumeId}` as VolumeArn,
     availabilityZone: volume.AvailabilityZone!,
     size: volume.Size ?? 0,
     volumeType: volume.VolumeType ?? "gp3",
@@ -525,7 +527,7 @@ const toVolumeAttributes = (
     kmsKeyId: volume.KmsKeyId,
     snapshotId: volume.SnapshotId && volume.SnapshotId.length > 0 ? volume.SnapshotId : undefined,
     multiAttachEnabled: volume.MultiAttachEnabled ?? false,
-    state: volume.State ?? "creating",
+    tags: Object.fromEntries((volume.Tags ?? []).map((tag) => [tag.Key!, tag.Value!])),
   };
 };
 

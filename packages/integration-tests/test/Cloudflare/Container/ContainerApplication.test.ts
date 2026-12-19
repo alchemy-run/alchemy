@@ -2,6 +2,7 @@ import * as NodeZlib from "node:zlib";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { ContainerPlatform } from "@alchemy.run/cloudflare/Containers/ContainerPlatform";
+import { isLiveId } from "@alchemy.run/cloudflare/LocalRuntime";
 import { Docker } from "@alchemy.run/docker/Docker";
 import { assert, describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -14,6 +15,7 @@ import { Stack } from "alchemy/Stack";
 import { State, type ResourceState } from "alchemy/State";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -22,6 +24,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -31,7 +34,7 @@ import {
   withBuilder,
   withDockerEnv,
 } from "./fixtures/buildx.ts";
-import MyContainerLive, { MyContainer } from "./fixtures/effectful/container.ts";
+import { MyContainer, MyFleetContainerLive } from "./fixtures/effectful/container.ts";
 import EffectfulContainerWorker from "./fixtures/effectful/worker.ts";
 import { ExternalContainer } from "./fixtures/external/object.ts";
 import ExternalContainerWorker from "./fixtures/external/worker.ts";
@@ -46,12 +49,14 @@ import {
   recoveryApplications,
   historyApplications,
 } from "./fixtures/publication/applications.ts";
+import GrowingRemoteWorkerAfter from "./fixtures/remote/growing-after.ts";
+import GrowingRemoteWorkerBefore from "./fixtures/remote/growing-before.ts";
 import { EnvBucket, RemoteContainer } from "./fixtures/remote/object.ts";
 import RemoteContainerWorker from "./fixtures/remote/worker.ts";
 
 /** Narrows a Containers application to the scheduler-placed shape. */
-const scheduledApplication = (app: Containers.ContainerApplicationItem) => {
-  assert("version" in app, `${app.name} is a Durable Object application`);
+const scheduledApplication = (app: Containers.ContainersApplicationResponse) => {
+  assert("instances" in app, `${app.name} is a Durable Object application`);
   return app;
 };
 const { test } = Test.make({ providers: Cloudflare.providers() });
@@ -78,7 +83,7 @@ const planImage = (scratch: Scratch, image: string) => scratch.plan(imageProgram
 
 /** The live (active) image reference + version of an application. */
 const live = (accountId: string, applicationId: string) =>
-  Containers.getContainerApplication({ accountId, applicationId }).pipe(
+  Containers.getApplication({ accountId, applicationId }).pipe(
     Effect.map(scheduledApplication),
     Effect.map((app) => ({
       version: app.version,
@@ -102,7 +107,10 @@ const waitForImage = (accountId: string, applicationId: string, image: string) =
   );
 
 /** `<repo>:<sourceHash>` — the mutable tag the provider pushed `app` as. */
-const taggedRefOf = (app: { configuration: { image?: string }; hash?: { image: string } }) => {
+const taggedRefOf = (app: {
+  configuration: { image?: string | null };
+  hash?: { image: string };
+}) => {
   const digestRef = app.configuration.image!;
   return `${digestRef.slice(0, digestRef.indexOf("@"))}:${app.hash!.image}`;
 };
@@ -144,8 +152,69 @@ const plantForeignApplication = Effect.fn(function* (stack: Scratch) {
   return { original, restore };
 });
 
+/** One `POST …/containers/applications` the provider sent to Cloudflare. */
+interface ApplicationCreate {
+  readonly name: string | undefined;
+  readonly namespaceId: string | undefined;
+}
+
+class ApplicationCreates extends Context.Service<
+  ApplicationCreates,
+  { creates: Ref.Ref<ReadonlyArray<ApplicationCreate>> }
+>()("test/Container/ApplicationCreates") {}
+
+// Forward every request to Cloudflare unchanged, recording each application
+// create: an account that lets a default application exist without its
+// Durable Object binding accepts a create that a stricter account rejects
+// (#3264), so only the request itself shows whether one was sent.
+const RecordApplicationCreates = Layer.effect(
+  HttpClient.HttpClient,
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const { creates } = yield* ApplicationCreates;
+    return HttpClient.transform(client, (response, request) =>
+      Effect.gen(function* () {
+        if (
+          request.method === "POST" &&
+          request.url.endsWith("/containers/applications") &&
+          request.body._tag === "Uint8Array"
+        ) {
+          const text = new TextDecoder().decode(request.body.body);
+          const body = yield* Schema.decodeUnknownEffect(
+            Schema.fromJsonString(
+              Schema.Struct({
+                name: Schema.optional(Schema.String),
+                durable_objects: Schema.optional(
+                  Schema.Struct({ namespace_id: Schema.optional(Schema.String) }),
+                ),
+              }),
+            ),
+          )(text).pipe(Effect.orDie);
+          yield* Ref.update(creates, (sent) => [
+            ...sent,
+            { name: body.name, namespaceId: body.durable_objects?.namespace_id },
+          ]);
+        }
+        return yield* response;
+      }),
+    );
+  }),
+);
+
+const { test: cycleTest } = Test.make({
+  providers: Cloudflare.providers().pipe(
+    Layer.provide(RecordApplicationCreates),
+    Layer.provideMerge(
+      Layer.effect(
+        ApplicationCreates,
+        Effect.map(Ref.make<ReadonlyArray<ApplicationCreate>>([]), (creates) => ({ creates })),
+      ),
+    ),
+  ),
+});
+
 const waitForApplicationDeleted = (accountId: string, applicationId: string) =>
-  Containers.getContainerApplication({ accountId, applicationId }).pipe(
+  Containers.getApplication({ accountId, applicationId }).pipe(
     Effect.catchTag("ContainerApplicationNotFound", () => Effect.succeed(undefined)),
     Effect.repeat({
       schedule: Schedule.spaced("1 second"),
@@ -170,12 +239,12 @@ describe.concurrent(
           const key = { stack: stack.name, stage: stack.stage, fqn: "CachedIdentity" };
           const row = yield* state.get(key);
           assert(row?.status === "created" || row?.status === "updated");
-          yield* Containers.updateContainerApplication({
+          yield* Containers.editApplication({
             accountId: first.owned.accountId,
             applicationId: first.owned.applicationId,
             maxInstances: 4,
           });
-          const observed = yield* Containers.getContainerApplication({
+          const observed = yield* Containers.getApplication({
             accountId: first.owned.accountId,
             applicationId: first.owned.applicationId,
           }).pipe(Effect.map(scheduledApplication));
@@ -205,7 +274,7 @@ describe.concurrent(
             expect(renamed.resources.CachedIdentity.action).toBe("replace");
             expect(yield* state.get(key)).toEqual(interrupted);
             expect(
-              yield* Containers.getContainerApplication({
+              yield* Containers.getApplication({
                 accountId: first.owned.accountId,
                 applicationId: first.owned.applicationId,
               }),
@@ -238,7 +307,7 @@ describe.concurrent(
               instanceId: row.instanceId,
               attr: { applicationId: first.owned.applicationId, maxInstances: 5 },
             });
-            const live = yield* Containers.getContainerApplication({
+            const live = yield* Containers.getApplication({
               accountId: first.owned.accountId,
               applicationId: first.owned.applicationId,
             }).pipe(Effect.map(scheduledApplication));
@@ -257,7 +326,7 @@ describe.concurrent(
             ),
           );
           for (const app of [first.owned, first.other]) {
-            const deleted = yield* Containers.getContainerApplication({
+            const deleted = yield* Containers.getApplication({
               accountId: app.accountId,
               applicationId: app.applicationId,
             }).pipe(
@@ -287,7 +356,7 @@ describe.concurrent(
               accountId: original.accountId,
               applicationId: original.applicationId,
             };
-            const before = yield* Containers.getContainerApplication(request);
+            const before = yield* Containers.getApplication(request);
             const program = cyclicApplication(original.applicationName, scoped);
             expect((yield* stack.plan(program)).resources.CyclicDifferent?.action).toBe("create");
             const error = yield* stack.deploy(program).pipe(Effect.flip);
@@ -295,7 +364,7 @@ describe.concurrent(
               _tag: "OwnedBySomeoneElse",
               logicalId: "CyclicDifferent",
             });
-            expect(yield* Containers.getContainerApplication(request)).toEqual(before);
+            expect(yield* Containers.getApplication(request)).toEqual(before);
             yield* stack.destroy();
             yield* restore;
             yield* stack.destroy();
@@ -336,7 +405,7 @@ describe.concurrent(
           const key = { stack: stack.name, stage: stack.stage, fqn: "CachedIdentity" };
           const row = yield* state.get(key);
           assert(row?.status === "created" || row?.status === "updated");
-          const observed = yield* Containers.getContainerApplication({
+          const observed = yield* Containers.getApplication({
             accountId: first.owned.accountId,
             applicationId: first.owned.applicationId,
           });
@@ -360,7 +429,7 @@ describe.concurrent(
             expect(discovery).toBe("unowned");
             expect(yield* state.get(key)).toBeUndefined();
             expect(
-              yield* Containers.getContainerApplication({
+              yield* Containers.getApplication({
                 accountId: first.owned.accountId,
                 applicationId: first.owned.applicationId,
               }),
@@ -379,7 +448,7 @@ describe.concurrent(
             ),
           );
           for (const app of [first.owned, first.other]) {
-            const deleted = yield* Containers.getContainerApplication({
+            const deleted = yield* Containers.getApplication({
               accountId: app.accountId,
               applicationId: app.applicationId,
             }).pipe(
@@ -410,7 +479,7 @@ describe.concurrent(
             yield* state.set({ ...key, value: { ...row, status: "creating", attr: undefined } });
             yield* stack.destroy();
             for (const app of [first.owned, first.other]) {
-              const deleted = yield* Containers.getContainerApplication({
+              const deleted = yield* Containers.getApplication({
                 accountId: app.accountId,
                 applicationId: app.applicationId,
               }).pipe(
@@ -498,7 +567,7 @@ describe.concurrent(
           yield* stack.destroy();
           for (const app of [updated.first, updated.second, updated.target]) {
             assert(app);
-            const deleted = yield* Containers.getContainerApplication({
+            const deleted = yield* Containers.getApplication({
               accountId: app.accountId,
               applicationId: app.applicationId,
             }).pipe(
@@ -522,11 +591,17 @@ describe.concurrent(
           Effect.gen(function* () {
             yield* stack.destroy();
             const provider = yield* Provider.findProvider(ContainerPlatform);
+            // A fresh image for each run: the repository outlives the stack.
+            const run = yield* FileSystem.FileSystem.pipe(
+              Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "alchemy-recovery-" })),
+            );
             const program = (includeSecond = false) =>
               Effect.gen(function* () {
                 expect(yield* Provider.findProvider(ContainerPlatform)).toBe(provider);
                 return yield* recoveryApplications(
                   failure === "interrupted" ? 10 : 0,
+                  `alchemy-publication-${failure}-${stack.stage.toLowerCase()}`,
+                  run,
                   includeSecond,
                 );
               });
@@ -588,7 +663,7 @@ describe.concurrent(
             expect(shared.second.configuration.image).toBe(shared.first.configuration.image);
             expect(yield* buildHistory).toEqual(recoveredBuilds);
             for (const app of [shared.first, shared.second]) {
-              const observed = yield* Containers.getContainerApplication({
+              const observed = yield* Containers.getApplication({
                 accountId: app.accountId,
                 applicationId: app.applicationId,
               }).pipe(Effect.map(scheduledApplication));
@@ -596,7 +671,7 @@ describe.concurrent(
             }
             yield* stack.destroy();
             for (const app of [shared.first, shared.second]) {
-              const deleted = yield* Containers.getContainerApplication({
+              const deleted = yield* Containers.getApplication({
                 accountId: app.accountId,
                 applicationId: app.applicationId,
               }).pipe(
@@ -630,7 +705,8 @@ describe.concurrent(
           for (const [kind, context] of Object.entries(contexts)) {
             yield* fs.makeDirectory(context);
             yield* fs.writeFileString(path.join(context, ".gitignore"), "payload.txt\n");
-            yield* fs.writeFileString(path.join(context, "payload.txt"), kind);
+            // The temp root makes each run's images new: the repository outlives the stack.
+            yield* fs.writeFileString(path.join(context, "payload.txt"), `${kind}-${root}`);
             yield* fs.writeFileString(path.join(context, "input.txt"), "first");
             yield* fs.writeFileString(
               path.join(context, "Dockerfile"),
@@ -642,7 +718,10 @@ describe.concurrent(
               ].join("\n"),
             );
           }
-          const program = publicationApplications(contexts);
+          const program = publicationApplications(
+            contexts,
+            `alchemy-publication-${stack.stage.toLowerCase()}`,
+          );
           const first = yield* stack.deploy(program);
           const history = yield* buildHistory;
           expect(history.filter((build) => build.status === "Completed")).toHaveLength(3);
@@ -657,7 +736,7 @@ describe.concurrent(
             ["first", first.first],
             ["second", first.second],
           ] as const) {
-            const observed = yield* Containers.getContainerApplication({
+            const observed = yield* Containers.getApplication({
               accountId: app.accountId,
               applicationId: app.applicationId,
             }).pipe(Effect.map(scheduledApplication));
@@ -687,7 +766,7 @@ describe.concurrent(
           expect(updated.changed.configuration.image).toBe(first.changed.configuration.image);
           yield* stack.destroy();
           for (const app of Object.values(updated)) {
-            const deleted = yield* Containers.getContainerApplication({
+            const deleted = yield* Containers.getApplication({
               accountId: app.accountId,
               applicationId: app.applicationId,
             }).pipe(
@@ -723,7 +802,7 @@ describe.concurrent(
           const firstHistory = yield* buildHistory;
           expect(firstHistory.filter((build) => build.status === "Completed")).toHaveLength(1);
 
-          const credentials = yield* Containers.createContainerRegistryCredentials({
+          const credentials = yield* Containers.generateRegistryCredentials({
             accountId: first.app.accountId,
             domain: "registry.cloudflare.com",
             permissions: ["pull"],
@@ -805,7 +884,7 @@ describe.concurrent(
             )).image,
           ).toBe(first.app.configuration.image);
           yield* stack.destroy();
-          const gone = yield* Containers.getContainerApplication({
+          const gone = yield* Containers.getApplication({
             accountId: first.app.accountId,
             applicationId: first.app.applicationId,
           }).pipe(
@@ -848,7 +927,7 @@ describe.concurrent(
           const program = maxRegistryCacheApplication(context);
           const first = yield* stack.deploy(program);
 
-          const credentials = yield* Containers.createContainerRegistryCredentials({
+          const credentials = yield* Containers.generateRegistryCredentials({
             accountId: first.app.accountId,
             domain: "registry.cloudflare.com",
             permissions: ["pull"],
@@ -961,7 +1040,7 @@ describe.concurrent(
           expect(changed.app.hash?.digest).not.toBe(first.app.hash?.digest);
 
           yield* stack.destroy();
-          const gone = yield* Containers.getContainerApplication({
+          const gone = yield* Containers.getApplication({
             accountId: first.app.accountId,
             applicationId: first.app.applicationId,
           }).pipe(
@@ -1037,7 +1116,7 @@ describe.concurrent(
             (yield* buildHistory).filter((build) => build.status === "Completed"),
           ).toHaveLength(3);
           yield* stack.destroy();
-          const deleted = yield* Containers.getContainerApplication({
+          const deleted = yield* Containers.getApplication({
             accountId: moved.app.accountId,
             applicationId: moved.app.applicationId,
           }).pipe(
@@ -1120,7 +1199,7 @@ describe.concurrent(
           }).pipe(Effect.ensuring(Destroy.destroy(secondStage).pipe(Effect.orDie)));
           yield* stack.destroy();
           for (const app of [shared.app, reused.app]) {
-            const deleted = yield* Containers.getContainerApplication({
+            const deleted = yield* Containers.getApplication({
               accountId: app.accountId,
               applicationId: app.applicationId,
             }).pipe(
@@ -1141,6 +1220,68 @@ describe.concurrent(
       { timeout: 120_000 },
     );
 
+    // https://github.com/alchemy-run/alchemy/issues/3653
+    test.provider(
+      "publishes one context to each application's own repository",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const context = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-one-context-" });
+          yield* fs.writeFileString(path.join(context, "payload.txt"), context);
+          yield* fs.writeFileString(
+            path.join(context, "Dockerfile"),
+            'FROM alpine:3.19\nCOPY payload.txt /payload.txt\nCMD ["sleep", "3600"]\n',
+          );
+          const program = (maxInstances: number) =>
+            Effect.gen(function* () {
+              return {
+                first: yield* Cloudflare.Container("OneContextFirst", { context, maxInstances })
+                  .Application,
+                second: yield* Cloudflare.Container("OneContextSecond", { context, maxInstances })
+                  .Application,
+              };
+            });
+
+          const initial = yield* stack.deploy(program(1));
+          expect(initial.first.hash?.digest).toBe(initial.second.hash?.digest);
+          for (const app of [initial.first, initial.second]) {
+            expect(app.configuration.image).toBe(
+              `registry.cloudflare.com/${app.accountId}/${app.applicationName.toLowerCase()}@${app.hash?.digest}`,
+            );
+          }
+
+          // An unchanged image with a configuration update takes the
+          // unchanged-image path, which rolls out each application's own
+          // repository at the recorded digest.
+          const updated = yield* stack.deploy(program(2));
+          for (const app of [updated.first, updated.second]) {
+            expect(app.maxInstances).toBe(2);
+            expect(app.configuration.image).toBe(
+              `registry.cloudflare.com/${app.accountId}/${app.applicationName.toLowerCase()}@${app.hash?.digest}`,
+            );
+          }
+
+          yield* stack.destroy();
+          for (const app of [initial.first, initial.second]) {
+            const deleted = yield* Containers.getApplication({
+              accountId: app.accountId,
+              applicationId: app.applicationId,
+            }).pipe(
+              Effect.catchTag("ContainerApplicationNotFound", () => Effect.succeed(undefined)),
+              Effect.repeat({
+                schedule: Schedule.spaced("1 second"),
+                until: (app) => app === undefined,
+                times: 8,
+              }),
+            );
+            expect(deleted).toBeUndefined();
+          }
+        }).pipe(withBuilder("alchemy-one-context", { attestations: false }), logLevel),
+      { timeout: 180_000 },
+    );
+
     for (const fixture of [
       {
         name: "Dockerfile",
@@ -1158,7 +1299,7 @@ describe.concurrent(
           const worker = yield* EffectfulContainerWorker;
           const app: Cloudflare.ContainerApplication = yield* MyContainer.Application;
           return { app, url: worker.url.as<string>() };
-        }).pipe(Effect.provide(MyContainerLive)),
+        }).pipe(Effect.provide(MyFleetContainerLive)),
         route: "/ping",
         response: "pong",
       },
@@ -1207,7 +1348,7 @@ describe.concurrent(
             expect(deployed.app.hash?.digest).toMatch(/^sha256:[a-f0-9]{64}$/);
 
             const { accountId, applicationId } = deployed.app;
-            const credentials = yield* Containers.createContainerRegistryCredentials({
+            const credentials = yield* Containers.generateRegistryCredentials({
               accountId,
               domain: "registry.cloudflare.com",
               permissions: ["pull"],
@@ -1268,7 +1409,7 @@ describe.concurrent(
                 "application/vnd.docker.distribution.manifest.v2+json",
               ]).toContain(single.mediaType);
             }
-            const observed = yield* Containers.getContainerApplication({
+            const observed = yield* Containers.getApplication({
               accountId,
               applicationId,
             }).pipe(Effect.map(scheduledApplication));
@@ -1294,7 +1435,7 @@ describe.concurrent(
             expect(unchanged.app.hash).toEqual(deployed.app.hash);
 
             yield* stack.destroy();
-            const deleted = yield* Containers.getContainerApplication({
+            const deleted = yield* Containers.getApplication({
               accountId,
               applicationId,
             }).pipe(
@@ -1325,7 +1466,7 @@ describe.concurrent(
               const first = yield* stack.deploy(applications());
               const { accountId } = first.owned;
               const observed = yield* Effect.forEach([first.owned, first.other], (app) =>
-                Containers.getContainerApplication({
+                Containers.getApplication({
                   accountId,
                   applicationId: app.applicationId,
                 }).pipe(Effect.map(scheduledApplication)),
@@ -1355,7 +1496,7 @@ describe.concurrent(
                 expect(yield* state.get(key)).toEqual(inconsistent);
 
                 for (const before of observed) {
-                  const after = yield* Containers.getContainerApplication({
+                  const after = yield* Containers.getApplication({
                     accountId,
                     applicationId: before.id,
                   });
@@ -1384,7 +1525,7 @@ describe.concurrent(
 
               yield* stack.destroy();
               for (const app of [first.owned, first.other]) {
-                const deleted = yield* Containers.getContainerApplication({
+                const deleted = yield* Containers.getApplication({
                   accountId,
                   applicationId: app.applicationId,
                 }).pipe(
@@ -1417,7 +1558,7 @@ describe.concurrent(
           const plan = yield* stack.plan(renamed);
           expect(plan.resources.CachedIdentity.action).toBe("replace");
           expect(plan.resources.OtherIdentity.action).toBe("noop");
-          const before = yield* Containers.getContainerApplication({
+          const before = yield* Containers.getApplication({
             accountId: first.owned.accountId,
             applicationId: first.owned.applicationId,
           }).pipe(Effect.map(scheduledApplication));
@@ -1428,7 +1569,7 @@ describe.concurrent(
           expect(second.owned.applicationName).toBe(name);
           expect(second.owned.applicationId).not.toBe(first.owned.applicationId);
           expect(second.other.applicationId).toBe(first.other.applicationId);
-          const observed = yield* Containers.getContainerApplication({
+          const observed = yield* Containers.getApplication({
             accountId: second.owned.accountId,
             applicationId: second.owned.applicationId,
           });
@@ -1436,7 +1577,7 @@ describe.concurrent(
 
           yield* stack.destroy();
           for (const app of [first.owned, second.owned, second.other]) {
-            const deleted = yield* Containers.getContainerApplication({
+            const deleted = yield* Containers.getApplication({
               accountId: app.accountId,
               applicationId: app.applicationId,
             }).pipe(
@@ -1461,7 +1602,7 @@ describe.concurrent(
 
           const app = yield* stack.deploy(RemoteContainer.Application);
           expect(app.configuration.memoryMib).toBe(4096);
-          const live = yield* Containers.getContainerApplication({
+          const live = yield* Containers.getApplication({
             accountId: app.accountId,
             applicationId: app.applicationId,
           }).pipe(Effect.map(scheduledApplication));
@@ -1469,7 +1610,7 @@ describe.concurrent(
           expect(live.configuration.instanceType).not.toBe("lite");
 
           yield* stack.destroy();
-          const deleted = yield* Containers.getContainerApplication({
+          const deleted = yield* Containers.getApplication({
             accountId: app.accountId,
             applicationId: app.applicationId,
           }).pipe(
@@ -1512,6 +1653,221 @@ describe.concurrent(
       }).pipe(logLevel),
     );
 
+    // Cloudflare rejects a default application created without its Durable
+    // Object binding ("This account requires a Durable Object binding when
+    // creating a default application."), and a cycle precreates before the
+    // Worker has a namespace. Precreate publishes the image and creates no
+    // application; reconcile creates it once, attached (#3264).
+    cycleTest.provider(
+      "a fresh Worker and Container cycle creates one attached application",
+      (scratch) =>
+        Effect.gen(function* () {
+          yield* scratch.destroy();
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const { creates } = yield* ApplicationCreates;
+          const program = Effect.gen(function* () {
+            yield* EnvBucket;
+            const worker = yield* RemoteContainerWorker;
+            const app = yield* RemoteContainer.Application;
+            return { url: worker.url.as<string>(), app };
+          });
+
+          // A retried attempt deploys the same name again.
+          const before = (yield* Ref.get(creates)).length;
+          const { app } = yield* scratch.deploy(program);
+          expect(isLiveId(app.applicationId)).toBe(true);
+          const namespaceId = app.durableObjects?.namespaceId;
+          expect(namespaceId).toBeDefined();
+          // The only create Cloudflare received carried the namespace.
+          expect(
+            (yield* Ref.get(creates))
+              .slice(before)
+              .filter((create) => create.name === app.applicationName),
+          ).toEqual([{ name: app.applicationName, namespaceId }]);
+          // `list` is eventually consistent: wait for it to show only this id.
+          const named = yield* Containers.listApplications({ accountId }).pipe(
+            Effect.map((apps) =>
+              apps.filter((item) => item.name === app.applicationName).map((item) => item.id),
+            ),
+            Effect.repeat({
+              schedule: Schedule.spaced("1 second"),
+              until: (ids) => ids.length === 1 && ids[0] === app.applicationId,
+              times: 8,
+            }),
+          );
+          expect(named).toEqual([app.applicationId]);
+          expect(
+            yield* live(accountId, app.applicationId).pipe(
+              Effect.retry({
+                while: (error) => error._tag === "ContainerApplicationNotFound",
+                schedule: Schedule.spaced("1 second"),
+                times: 8,
+              }),
+            ),
+          ).toMatchObject({ durableObjects: { namespaceId } });
+          expect((yield* scratch.plan(program)).resources.RemoteContainer?.action).toBe("noop");
+
+          yield* scratch.destroy();
+          expect(yield* waitForApplicationDeleted(accountId, app.applicationId)).toBeUndefined();
+        }).pipe(logLevel),
+      { tags: ["provider:cloudflare:r2", "provider:cloudflare:worker"], timeout: 900_000 },
+    );
+
+    // A deployed Worker that gains a fleet Container updates inside the
+    // cycle, so it first publishes its old attributes, which have no namespace
+    // for the new class. The Container keeps precreate's placeholder until
+    // the convergence pass hands it the namespace, then creates the
+    // application once, attached.
+    cycleTest.provider(
+      "a deployed Worker gains a fleet Container in one deploy",
+      (scratch) =>
+        Effect.gen(function* () {
+          yield* scratch.destroy();
+          const { accountId } = yield* yield* CloudflareEnvironment;
+
+          yield* scratch.deploy(
+            Effect.gen(function* () {
+              yield* GrowingRemoteWorkerBefore;
+            }),
+          );
+          const program = Effect.gen(function* () {
+            yield* EnvBucket;
+            const worker = yield* GrowingRemoteWorkerAfter;
+            const app = yield* RemoteContainer.Application;
+            return { worker, app };
+          });
+          const { creates } = yield* ApplicationCreates;
+          // A retried attempt deploys the same name again.
+          const before = (yield* Ref.get(creates)).length;
+          const { worker, app } = yield* scratch.deploy(program);
+
+          expect(isLiveId(app.applicationId)).toBe(true);
+          const namespaceId = worker.durableObjectNamespaces.RemoteContainerObject;
+          expect(namespaceId).toBeDefined();
+          expect(app.durableObjects).toEqual({ namespaceId });
+          // The only create Cloudflare received carried the namespace.
+          expect(
+            (yield* Ref.get(creates))
+              .slice(before)
+              .filter((create) => create.name === app.applicationName),
+          ).toEqual([{ name: app.applicationName, namespaceId }]);
+          const named = yield* Containers.listApplications({ accountId }).pipe(
+            Effect.map((apps) =>
+              apps.filter((item) => item.name === app.applicationName).map((item) => item.id),
+            ),
+            Effect.repeat({
+              schedule: Schedule.spaced("1 second"),
+              until: (ids) => ids.length === 1 && ids[0] === app.applicationId,
+              times: 8,
+            }),
+          );
+          expect(named).toEqual([app.applicationId]);
+          expect(
+            yield* live(accountId, app.applicationId).pipe(
+              Effect.retry({
+                while: (error) => error._tag === "ContainerApplicationNotFound",
+                schedule: Schedule.spaced("1 second"),
+                times: 8,
+              }),
+            ),
+          ).toMatchObject({ durableObjects: { namespaceId } });
+          expect((yield* scratch.plan(program)).resources.RemoteContainer?.action).toBe("noop");
+
+          yield* scratch.destroy();
+          expect(yield* waitForApplicationDeleted(accountId, app.applicationId)).toBeUndefined();
+        }).pipe(logLevel),
+      { tags: ["provider:cloudflare:r2", "provider:cloudflare:worker"], timeout: 900_000 },
+    );
+
+    // A crash after precreate leaves a `creating` row holding precreate's
+    // placeholder: a `dev:` id with the application's real name. A crash after
+    // reconcile created the application leaves the same row. Redeploying from
+    // either converges on one attached application, and destroy from the
+    // second still deletes it.
+    test.provider(
+      "redeploys and destroys a Worker and Container cycle interrupted after precreate",
+      (scratch) =>
+        Effect.gen(function* () {
+          yield* scratch.destroy();
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const program = Effect.gen(function* () {
+            yield* EnvBucket;
+            const worker = yield* RemoteContainerWorker;
+            const app = yield* RemoteContainer.Application;
+            return { url: worker.url.as<string>(), app };
+          });
+          const key = { stack: scratch.name, stage: scratch.stage, fqn: "RemoteContainer" };
+          const interruptAfterPrecreate = Effect.gen(function* () {
+            const state = yield* yield* State;
+            const row = yield* state.get(key);
+            assert(row?.status === "created" || row?.status === "updated");
+            yield* state.set({
+              ...key,
+              value: {
+                ...row,
+                status: "creating",
+                attr: {
+                  ...row.attr,
+                  applicationId: "dev:interrupted-precreate",
+                  instances: undefined,
+                  maxInstances: undefined,
+                  configuration: {},
+                  durableObjects: undefined,
+                  createdAt: "",
+                  version: undefined,
+                },
+              },
+            });
+          }).pipe(Effect.provide(scratch.state));
+          const applicationsNamed = (name: string) =>
+            Containers.listApplications({ accountId }).pipe(
+              Effect.map((apps) =>
+                apps.filter((item) => item.name === name).map((item) => item.id),
+              ),
+            );
+
+          const first = yield* scratch.deploy(program);
+          const namespaceId = first.app.durableObjects?.namespaceId;
+          expect(namespaceId).toBeDefined();
+
+          // Crashed between precreate and reconcile: no application exists.
+          yield* Containers.deleteApplication({
+            accountId,
+            applicationId: first.app.applicationId,
+          });
+          expect(
+            yield* waitForApplicationDeleted(accountId, first.app.applicationId),
+          ).toBeUndefined();
+          yield* interruptAfterPrecreate;
+          const recreated = yield* scratch.deploy(program);
+          expect(isLiveId(recreated.app.applicationId)).toBe(true);
+          expect(recreated.app.applicationId).not.toBe(first.app.applicationId);
+          expect(recreated.app.durableObjects).toEqual({ namespaceId });
+          expect(yield* applicationsNamed(recreated.app.applicationName)).toEqual([
+            recreated.app.applicationId,
+          ]);
+
+          // Crashed after reconcile created the application, before state
+          // recorded it: the redeploy takes it over instead of creating another.
+          yield* interruptAfterPrecreate;
+          const resumed = yield* scratch.deploy(program);
+          expect(resumed.app.applicationId).toBe(recreated.app.applicationId);
+          expect(resumed.app.durableObjects).toEqual({ namespaceId });
+          expect(yield* applicationsNamed(resumed.app.applicationName)).toEqual([
+            recreated.app.applicationId,
+          ]);
+          expect((yield* scratch.plan(program)).resources.RemoteContainer?.action).toBe("noop");
+
+          // The same interruption, then destroy: the application is deleted.
+          yield* interruptAfterPrecreate;
+          yield* scratch.destroy();
+          expect(
+            yield* waitForApplicationDeleted(accountId, recreated.app.applicationId),
+          ).toBeUndefined();
+        }).pipe(logLevel),
+      { tags: ["provider:cloudflare:r2", "provider:cloudflare:worker"], timeout: 900_000 },
+    );
+
     test.provider(
       "preserves runtime-owned capacity across redeploys and configuration updates",
       (stack) =>
@@ -1531,13 +1887,13 @@ describe.concurrent(
             const first = yield* stack.deploy(program());
             const identity = { accountId: first.accountId, applicationId: first.applicationId };
             expect(first.instances).toBe(0);
-            yield* Containers.updateContainerApplication({ ...identity, instances: 1 });
-            const running = yield* Containers.getContainerApplication(identity).pipe(
+            yield* Containers.editApplication({ ...identity, instances: 1 });
+            const running = yield* Containers.getApplication(identity).pipe(
               Effect.map(scheduledApplication),
             );
             for (let i = 0; i < 2; i++) {
               yield* stack.deploy(program());
-              const observed = yield* Containers.getContainerApplication(identity).pipe(
+              const observed = yield* Containers.getApplication(identity).pipe(
                 Effect.map(scheduledApplication),
               );
               expect(observed.instances).toBe(1);
@@ -1551,7 +1907,7 @@ describe.concurrent(
               name: "SCALING_REVISION",
               value: "changed",
             });
-            const observed = yield* Containers.getContainerApplication(identity).pipe(
+            const observed = yield* Containers.getApplication(identity).pipe(
               Effect.map(scheduledApplication),
             );
             expect(observed.instances).toBe(1);
@@ -1593,13 +1949,13 @@ describe.concurrent(
                 applicationId: declared.applicationId,
               };
               expect(declared.instances).toBe(instances);
-              yield* Containers.updateContainerApplication({ ...identity, instances: 1 });
-              const drifted = yield* Containers.getContainerApplication(identity).pipe(
+              yield* Containers.editApplication({ ...identity, instances: 1 });
+              const drifted = yield* Containers.getApplication(identity).pipe(
                 Effect.map(scheduledApplication),
               );
               expect(drifted.instances).toBe(1);
               yield* stack.deploy(program(instances));
-              const restored = yield* Containers.getContainerApplication(identity).pipe(
+              const restored = yield* Containers.getApplication(identity).pipe(
                 Effect.map(scheduledApplication),
               );
               expect(restored.instances).toBe(instances);
@@ -1641,7 +1997,7 @@ describe.concurrent(
           const app = yield* stack.deploy(program);
           expect(app.constraints).toEqual({ jurisdiction: "eu", regions: ["WEUR", "EEUR"] });
 
-          const observed = yield* Containers.getContainerApplication({
+          const observed = yield* Containers.getApplication({
             accountId: app.accountId,
             applicationId: app.applicationId,
           });
@@ -1664,7 +2020,7 @@ describe.concurrent(
       (stack) =>
         Effect.gen(function* () {
           const { accountId } = yield* yield* CloudflareEnvironment;
-          const error = yield* Containers.createDurableObjectContainerApplication({
+          const error = yield* Containers.createApplication({
             accountId,
             name: `alchemy-missing-namespace-${stack.stage}`,
             schedulingPolicy: "durable_object",
@@ -1836,12 +2192,12 @@ describe.concurrent(
             ...third.app.configuration,
             image: first.app.configuration.image!,
           };
-          yield* Containers.updateContainerApplication({
+          yield* Containers.editApplication({
             accountId,
             applicationId: third.app.applicationId,
             configuration: driftedConfiguration,
           });
-          yield* Containers.createContainerApplicationRollout({
+          yield* Containers.createApplicationRollout({
             accountId,
             applicationId: third.app.applicationId,
             description: "out-of-band image drift",
@@ -1947,12 +2303,12 @@ describe.concurrent(
           // Put the cloud where a pre-digest engine left it: the mutable tag
           // is the ACTIVE image (update + rollout, then wait for it to land).
           const legacyConfiguration = { ...first.app.configuration, image: taggedRef };
-          yield* Containers.updateContainerApplication({
+          yield* Containers.editApplication({
             accountId,
             applicationId,
             configuration: legacyConfiguration,
           });
-          yield* Containers.createContainerApplicationRollout({
+          yield* Containers.createApplicationRollout({
             accountId,
             applicationId,
             description: "legacy tag reference",
@@ -2008,8 +2364,8 @@ describe.concurrent(
     );
 
     // The Durable Object attachment is immutable, so a reconcile that finds an
-    // application without it (precreate's stub, or a deploy that died between
-    // precreate and reconcile) deletes and re-creates the application. When
+    // application without it (a deploy that died between creating and
+    // attaching it, or one created out of band) deletes and re-creates the application. When
     // the source hash has drifted in between, that path rebuilds the image and
     // must apply the same digest comparison as a plain update.
     test.provider(
@@ -2033,18 +2389,18 @@ describe.concurrent(
 
           // Out-of-band, leave the cloud the way precreate does: same name and
           // configuration, no Durable Object attachment.
-          yield* Containers.deleteContainerApplication({
+          yield* Containers.deleteApplication({
             accountId,
             applicationId: first.app.applicationId,
           });
           const deleted = yield* Effect.gen(function* () {
-            const app = yield* Containers.getContainerApplication({
+            const app = yield* Containers.getApplication({
               accountId,
               applicationId: first.app.applicationId,
             }).pipe(
               Effect.catchTag("ContainerApplicationNotFound", () => Effect.succeed(undefined)),
             );
-            const apps = yield* Containers.listContainerApplications({ accountId });
+            const apps = yield* Containers.listApplications({ accountId });
             const absentFromList = apps.every((app) => app.id !== first.app.applicationId);
             if (app !== undefined && absentFromList) {
               yield* Effect.logInfo(
@@ -2063,7 +2419,7 @@ describe.concurrent(
           expect(deleted).toBe(true);
           assert(first.app.maxInstances !== undefined);
           assert(first.app.configuration.image !== undefined);
-          const detached = yield* Containers.createContainerApplication({
+          const detached = yield* Containers.createApplication({
             accountId,
             name: first.app.applicationName,
             maxInstances: first.app.maxInstances,
@@ -2078,7 +2434,7 @@ describe.concurrent(
           });
           expect(detached.id).not.toBe(first.app.applicationId);
           expect(detached.durableObjects ?? undefined).toBeUndefined();
-          const observed = yield* Containers.getContainerApplication({
+          const observed = yield* Containers.getApplication({
             accountId,
             applicationId: detached.id,
           }).pipe(
@@ -2141,7 +2497,7 @@ describe.concurrent(
 
           const first = yield* stack.deploy(program(1));
           expect(first.configuration.network).toMatchObject(network);
-          const observed = yield* Containers.getContainerApplication({
+          const observed = yield* Containers.getApplication({
             accountId: first.accountId,
             applicationId: first.applicationId,
           }).pipe(Effect.map(scheduledApplication));

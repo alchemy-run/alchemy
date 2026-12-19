@@ -10,9 +10,6 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { tar } from "./Tar.ts";
 
-const redact = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 /**
  * Upload a plan's context files to Daytona's build-context storage and
  * return the hash `buildInfo.contextHashes` takes.
@@ -36,8 +33,8 @@ export const uploadBuildContext = Effect.fn(function* (plan: BuildPlan.BuildPlan
     fromCredentials(
       {
         accessKeyId: Redacted.make(access.accessKey),
-        secretAccessKey: redact(access.secret),
-        sessionToken: redact(access.sessionToken),
+        secretAccessKey: access.secret,
+        sessionToken: access.sessionToken,
       },
       access.region as RegionName,
     ),

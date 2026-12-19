@@ -44,7 +44,7 @@ export type ImageImportProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * import. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -352,14 +352,12 @@ export const ImageImportProvider = () =>
       if (current === undefined) {
         const created = yield* vm
           .createProjectsLocationsImageImports({
+            cloudStorageUri: news.cloudStorageUri,
+            diskImageTargetDefaults,
+            machineImageTargetDefaults,
+            encryption: news.encryption,
             parent: locationParent(env.project, location),
             imageImportId,
-            body: {
-              cloudStorageUri: news.cloudStorageUri,
-              diskImageTargetDefaults,
-              machineImageTargetDefaults,
-              encryption: news.encryption,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

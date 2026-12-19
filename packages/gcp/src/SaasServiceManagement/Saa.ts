@@ -54,7 +54,7 @@ export type SaaProps = {
    * Region of the SaaS resource (`us-central1`, …). Immutable —
    * changing it replaces the SaaS. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -304,13 +304,11 @@ export const SaaProvider = () =>
       if (current === undefined) {
         const created = yield* saasservicemgmt
           .createProjectsLocationsSaas({
+            locations,
+            labels: desiredLabels,
+            annotations,
             parent: parentOf(env.project, location),
             saasId,
-            body: {
-              locations,
-              labels: desiredLabels,
-              annotations,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         // The create response omits server fields such as createTime.
@@ -337,15 +335,12 @@ export const SaaProvider = () =>
 
       if (mask.length > 0) {
         current = yield* saasservicemgmt.patchProjectsLocationsSaas({
+          etag: current.etag,
+          locations,
+          labels: desiredLabels,
+          annotations,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            etag: current.etag,
-            locations,
-            labels: desiredLabels,
-            annotations,
-          },
         });
       }
 
