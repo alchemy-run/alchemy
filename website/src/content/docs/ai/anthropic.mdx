@@ -1,0 +1,134 @@
+---
+title: Anthropic
+description: Run AI processes on Claude Managed Agents with AIAnthropic.ManagedAgentsHarness. Anthropic runs Claude's loop and each session's container, and your tools run in your own program.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+A process runs on Anthropic the way it runs anywhere: its prose, tools and models stay as they are, and Layers say where each part runs. `@alchemy.run/ai/Anthropic` runs a process on [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview), where Anthropic runs Claude's agent loop and a container for each session.
+
+<PackageManagers add="@alchemy.run/ai @alchemy.run/anthropic" />
+
+## One program
+
+Take an `Engineer` process on a Cloudflare Worker, each session in a Durable Object of its own:
+
+```typescript title="src/Sessions.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
+import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+import * as Layer from "effect/Layer";
+import { EngineerLive } from "./Engineer.process.ts";
+import { Smart } from "./Models.ts";
+
+// the host: a Durable Object for each session
+export const Sessions = AICloudflare.DurableObjectSessions(
+  EngineerLive.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        // the harness: Claude's loop at Anthropic, with Claude's own coding tools
+        AIAnthropic.ManagedAgentsHarness(),
+        AIAnthropic.ManagedAgentsCodingTools,
+        // what the harness remembers, in the session's object
+        AICloudflare.DurableObjectStorage,
+        // the model: one of Claude's, named by its id
+        AI.DefaultModel(Smart).pipe(
+          Layer.provideMerge(AIAnthropic.ManagedAgentsModel(Smart, { model: "claude-opus-5-5" })),
+        ),
+      ),
+    ),
+  ),
+);
+```
+
+Your Worker provides `Sessions` and reaches a session by its key: `engineer.get("pr-142").prompt(...)`. The stack that deploys it needs `Anthropic.providers()` beside the host's own.
+
+## The Model
+
+Anthropic calls the model itself, so the harness only needs the model's id. `AIAnthropic.ManagedAgentsModel` gives a model class that id, with no key:
+
+```typescript
+export const SmartLive = AIAnthropic.ManagedAgentsModel(Smart, { model: "claude-opus-5-5" });
+```
+
+A model that another harness runs too, such as Pi, takes `AIAnthropic.Model`, which reads `ANTHROPIC_API_KEY` and works on both. A session keeps the model it started on. See [Models](/ai/models).
+
+## The Harness
+
+`AIAnthropic.ManagedAgentsHarness` runs every session of a process as a Managed Agents session. Anthropic keeps the transcript and runs each turn, so a host that restarts finds a turn where it stands.
+
+A session references an agent and an environment. The harness declares one of each unless you pass your own, and every session runs its process's prose, tools and model in place of the agent's:
+
+```typescript
+import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
+import * as Anthropic from "@alchemy.run/anthropic";
+
+const MyEnv = Anthropic.Environment("MyEnv", {
+  networking: { type: "limited", allowPackageManagers: true },
+});
+
+export const Harness = AIAnthropic.ManagedAgentsHarness({ environment: MyEnv });
+```
+
+`AIAnthropic.ManagedAgentsCodingTools` maps `AI.Bash`, `AI.Read`, `AI.Edit`, `AI.Write`, `AI.Grep` and `AI.Glob` onto Claude's own tools, which Anthropic runs in the session's container. A session keeps the prose and tools it started with.
+
+See [Agents](/anthropic/agents) for the agent, the environment and sessions themselves.
+
+## The Host
+
+Your program runs where you provide the Layer: a Durable Object for each session with `AICloudflare.DurableObjectSessions`, or any other host. It calls Anthropic with the stack's API key, which the session binding gives the host as a secret. See [Keys and access](/anthropic/keys-and-access#what-a-binding-gives-its-host).
+
+The harness remembers which Managed Agents session each of yours is, and which messages it sent. Without storage it remembers for the life of the host only. Provide an `AI.HarnessStorage` Layer wherever the host can restart, so a session is found again and a message's `requestId` stays exactly-once:
+
+```typescript
+AICloudflare.DurableObjectStorage; // the storage of the session's Durable Object
+```
+
+See [Where sessions run](/ai/hosting).
+
+## The Sandboxes
+
+Each session's container is Anthropic's. Claude's own tools work in it, and your program can't run a command there, so this harness provides no `AI.Sandboxes`.
+
+A tool of yours that uses `AI.Sandbox` needs a `Sandboxes` Layer provided beside the harness. That sandbox is a machine of your own, opened for the session: it doesn't see the files Claude's tools wrote.
+
+```typescript title="src/Sandboxes.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIE2B from "@alchemy.run/ai/E2B";
+import * as E2B from "@alchemy.run/e2b";
+import * as Layer from "effect/Layer";
+
+const MyBase = E2B.Template("MyBase", { image: "node:22-bookworm" });
+
+// where your own tools run commands; Claude's tools stay in Anthropic's container
+export const Sandboxes = AIE2B.Sandboxes(MyBase).pipe(Layer.provide(AI.EphemeralWorkspaces));
+```
+
+Without one, a tool that asks for `AI.Sandbox` fails with a message that says so. See [Sandboxes](/ai/sandboxes).
+
+## The Workspaces
+
+Anthropic's container has no workspaces Layer: its disk lasts as long as the session. What a session should find there is given to the harness in Anthropic's own terms. A memory store is mounted into every session's container and outlives it, and a vault holds the credentials sessions may use:
+
+```typescript
+import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
+import * as Anthropic from "@alchemy.run/anthropic";
+
+const MyNotes = Anthropic.MemoryStore("MyNotes", {
+  description: "Decisions the engineer should keep to.",
+});
+const MyVault = Anthropic.Vault("MyVault", {});
+
+export const Harness = AIAnthropic.ManagedAgentsHarness({
+  memoryStores: [MyNotes],
+  vaults: [MyVault],
+});
+```
+
+See [Agents](/anthropic/agents#give-a-session-credentials) for vaults, and [Workspaces](/ai/workspaces) for sandboxes you run yourself.
+
+## What the Tools reach
+
+A tool of yours runs in your program, with its bindings, when Claude calls it: the session waits, your handler runs, and its result is sent back. The tools of an MCP server a process mentions are connected from your program too, through your own client Layer, so a server on a private network or behind a service binding works.
+
+See [Tools](/ai/tools) and [MCP servers](/ai/mcp-servers).

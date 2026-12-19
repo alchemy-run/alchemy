@@ -3003,6 +3003,7 @@ export default defineConfig({
               items: [
                 { label: "Cloudflare", link: "/ai/cloudflare" },
                 { label: "AWS", link: "/ai/aws" },
+                { label: "Anthropic", link: "/ai/anthropic" },
                 { label: "Rivet", link: "/ai/rivet" },
                 { label: "Effect Cluster", link: "/ai/effect-cluster" },
                 { label: "In memory", link: "/ai/in-memory" },
