@@ -56,7 +56,7 @@ const HarnessLive = Layer.mergeAll(ClaudeCode.Harness(), ClaudeCode.CodingTools,
   Layer.provideMerge(
     Layer.mergeAll(
       // every Sandboxes Layer takes an AI.Workspaces; this one mounts session storage on Base
-      AIAWS.Sandboxes(Base).pipe(Layer.provide(AIAWS.AgentCoreWorkspaces())),
+      AIAWS.AgentCoreSandboxes(Base).pipe(Layer.provide(AIAWS.AgentCoreWorkspaces())),
       AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
     ),
   ),

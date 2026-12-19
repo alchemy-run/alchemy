@@ -30,8 +30,9 @@ import { Base64 } from "effect/encoding";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import { mountWorkspaces, openWorkspace, removeWorkspace } from "../internal/workspaces.ts";
 import { Sandboxes as SandboxesService, type SandboxHandle } from "../Sandbox.ts";
-import { mountWorkspaces, openWorkspace, removeWorkspace, type Workspaces } from "../Workspaces.ts";
+import { type Workspaces } from "../Workspaces.ts";
 
 const USE = { platform: "AICloudflare.Sandboxes" };
 

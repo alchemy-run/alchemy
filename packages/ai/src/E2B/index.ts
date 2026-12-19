@@ -6,8 +6,8 @@
 import * as E2B from "@alchemy.run/e2b";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { mountWorkspaces, openWorkspace, removeWorkspace } from "../internal/workspaces.ts";
 import { Sandboxes as SandboxesService } from "../Sandbox.ts";
-import { mountWorkspaces, openWorkspace, removeWorkspace } from "../Workspaces.ts";
 
 const USE = { platform: "AIE2B.Sandboxes" };
 

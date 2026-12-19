@@ -70,7 +70,7 @@ const Root = Effect.gen(function* () {
 +const Base = AWS.Bedrock.ToolRunner("MyBase", { packages: ["git", "nodejs", "npm"] });
 +
 -export const Sandboxes = AI.LocalSandboxes().pipe(Layer.provide(AIAWS.EfsWorkspaces(Root)));
-+export const Sandboxes = AIAWS.Sandboxes(Base).pipe(Layer.provide(AIAWS.EfsWorkspaces(Root)));
++export const Sandboxes = AIAWS.AgentCoreSandboxes(Base).pipe(Layer.provide(AIAWS.EfsWorkspaces(Root)));
 ```
 
 Storage a platform can't mount is refused when you deploy, with the hosts it does mount on. An S3 Bucket folder mounts on an AgentCore Runtime only, for example.
@@ -133,25 +133,5 @@ Claude Code keeps a session's transcript in its workspace, so on a workspace tha
 ## Workspaces and harness storage
 
 A workspace holds the files a sandbox works on. A harness that runs as a service, like Claude Managed Agents or an AgentCore Harness, keeps a session's transcript itself and remembers its sessions in a [harness storage](/aws/bedrock/managed-agents#keep-sessions-across-restarts) Layer instead, such as `AIAWS.TableStorage`.
-
-## Write a workspaces Layer
-
-A workspaces Layer is a mount binding and the path it mounts at. `AI.MountedWorkspaces` runs the binding as the host of the sandboxes and gives each sandbox a directory under the path. This is all of `AIAWS.EfsWorkspaces`:
-
-```typescript title="src/EfsWorkspaces.ts"
-import * as AI from "@alchemy.run/ai";
-import * as AWS from "@alchemy.run/aws";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-
-export const EfsWorkspaces = <E, R>(accessPoint: Effect.Effect<AWS.EFS.AccessPoint, E, R>) =>
-  AI.MountedWorkspaces(
-    Effect.flatMap(accessPoint, (target) =>
-      AWS.EFS.Mount(target, { path: "/mnt/workspaces" }),
-    ),
-  ).pipe(Layer.provide(AWS.EFS.MountLive));
-```
-
-The binding decides which hosts it can mount on, as it does anywhere else you use it, so a workspaces Layer works with every sandbox its storage can be mounted in.
 
 The storage Layers that exist today are for AWS. See [Alchemy AI on AWS](/ai/aws) to host sessions on AgentCore, and [Sandboxes](/ai/sandboxes) for the platforms a sandbox can run on.
