@@ -6,12 +6,14 @@ import { makeToolService } from "@alchemy.run/nanocode/Cloudflare/ToolWorker";
 import { describe, expect, test } from "@alchemy.run/test";
 import * as RequestContext from "alchemy/RequestContext";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import type { Prompt } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Request from "effect/http/HttpServerRequest";
 import * as Response from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import { reportBase64 } from "./fixtures/Pdf.ts";
 import { Vision, vision, draw } from "./fixtures/Vision.ts";
 
 class Owner extends RequestContext.make<Owner>()("Notes/Owner", Schema.String) {}
@@ -40,7 +42,104 @@ const dispatch = (
     }),
   );
 
+const forwarding = (live: Layer.Layer<Gpt>) =>
+  Effect.gen(function* () {
+    const { declaration } = AgentSessions(
+      "NotesAgent",
+      Notes.toLayer({ description: "Notes" })`Take notes.`,
+      { ...options, provider: "effect", model: Gpt },
+      live,
+    );
+    const service = yield* makeToolService([], { declaration }, live).pipe(
+      Effect.provideService(WorkerEnvironment, { [declaration!.binding]: namespace }),
+    );
+    const send = (path: string, body?: string) =>
+      service.fetch.pipe(
+        Effect.provideService(Request.HttpServerRequest, dispatch(path, body)),
+        Effect.map((response) => Response.toWeb(response)),
+      );
+    const catalog = yield* send("declaration");
+    const { limits } = (yield* Effect.promise(() => catalog.json())) as {
+      limits: Record<string, unknown>;
+    };
+    return { send, model: Object.keys(limits)[0]! };
+  });
+
+const document = {
+  type: "document",
+  source: { type: "base64", media_type: "application/pdf", data: reportBase64 },
+  title: "q3.pdf",
+};
+
 describe("Split model forwarding", { tags: ["unit", "provider:nanocode"] }, () => {
+  for (const pdfs of [true, false])
+    test.effect(
+      pdfs
+        ? "forwards a PDF document in a message and a tool result as Effect file parts"
+        : "forwards a PDF document to a model without pdfs as a notice",
+      () =>
+        Effect.gen(function* () {
+          const prompts: Prompt.Prompt[] = [];
+          const model = yield* Effect.gen(function* () {
+            return yield* Vision;
+          }).pipe(
+            Effect.provide(
+              vision(
+                (request) => {
+                  prompts.push(request.prompt);
+                  return draw(request);
+                },
+                { pdfs },
+              ),
+            ),
+          );
+          const { send, model: wired } = yield* forwarding(Layer.succeed(Gpt, model));
+          const response = yield* send(
+            "model",
+            JSON.stringify({
+              model: wired,
+              messages: [
+                { role: "user", content: [{ type: "text", text: "Read it." }, document] },
+                {
+                  role: "assistant",
+                  content: [{ type: "tool_use", id: "toolu_read", name: "read", input: {} }],
+                },
+                {
+                  role: "user",
+                  content: [
+                    { type: "tool_result", tool_use_id: "toolu_read", content: [document] },
+                  ],
+                },
+              ],
+            }),
+          );
+          expect(response.status).toBe(200);
+          yield* Effect.promise(() => response.text());
+          const parts = prompts[0]!.content.flatMap((message) =>
+            message.role === "user" ? message.content : [],
+          );
+          if (pdfs) {
+            const files = parts.filter((part) => part.type === "file");
+            expect(files).toHaveLength(2);
+            for (const file of files)
+              expect(file).toMatchObject({
+                mediaType: "application/pdf",
+                data: reportBase64,
+                fileName: "q3.pdf",
+              });
+          } else {
+            expect(parts.some((part) => part.type === "file")).toBe(false);
+            expect(
+              parts.filter(
+                (part) =>
+                  part.type === "text" &&
+                  part.text === "[PDF omitted. This model does not accept PDFs.]",
+              ),
+            ).toHaveLength(2);
+          }
+        }).pipe(Effect.provide(RuntimeContext.phantom)),
+    );
+
   test.effect(
     "streams an OpenAI-named Effect model through its round middleware as the session owner",
     () =>

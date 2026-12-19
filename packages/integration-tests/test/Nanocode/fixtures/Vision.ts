@@ -1,4 +1,5 @@
 import * as AI from "@alchemy.run/ai";
+import type { ModelOptions } from "@alchemy.run/ai/Model";
 import { currentSession, mcpHttp } from "@alchemy.run/nanocode";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { base64ToBytes } from "alchemy/Util/base64";
@@ -9,6 +10,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { report } from "./Pdf.ts";
 
 export class Vision extends AI.Model<Vision>()("vision") {}
 export class Art extends AI.McpServer<Art>()("art") {}
@@ -37,6 +39,11 @@ const drawings = Toolkit.make(
     ],
     dependencies: [HttpServerRequest],
   }),
+  Tool.make("report", {
+    description: "Return the quarterly report as a PDF.",
+    parameters: Tool.EmptyParams,
+    success: Schema.Struct({ pages: Schema.Number }),
+  }),
 );
 
 export const artServer = McpServer.layerHttpRequestScoped({
@@ -44,9 +51,19 @@ export const artServer = McpServer.layerHttpRequestScoped({
   version: "1.0.0",
   path: "/mcp",
   protocols: [McpProtocol.v2026_07_28],
-  registrations: McpServer.toolkit(drawings).pipe(
+  registrations: McpServer.toolkit(drawings, {
+    content: {
+      report: () => [
+        {
+          type: "resource",
+          resource: { uri: "file:///reports/q3.pdf", mimeType: "application/pdf", blob: report },
+        },
+      ],
+    },
+  }).pipe(
     Layer.provide(
       drawings.toLayer({
+        report: () => Effect.succeed({ pages: 2 }),
         draw: () =>
           Effect.map(HttpServerRequest, (request) => {
             const owner = request.headers["x-session"];
@@ -128,7 +145,7 @@ export const draw = ({ prompt, tools }: LanguageModel.ProviderOptions) => {
   );
 };
 
-export const vision = (streamText: typeof draw) =>
+export const vision = (streamText: typeof draw, options: ModelOptions = { images: true }) =>
   Vision.layer(
     Layer.effect(
       LanguageModel.LanguageModel,
@@ -137,5 +154,5 @@ export const vision = (streamText: typeof draw) =>
         streamText,
       }),
     ),
-    { images: true },
+    options,
   );

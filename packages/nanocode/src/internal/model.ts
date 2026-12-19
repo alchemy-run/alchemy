@@ -11,6 +11,11 @@ type Block =
   | { type: "text"; text: string }
   | { type: "thinking"; thinking: string }
   | { type: "image"; source: { type: "base64"; media_type: string; data: string } }
+  | {
+      type: "document";
+      source: { type: "base64"; media_type: string; data: string };
+      title?: string | null;
+    }
   | { type: "tool_use"; id: string; name: string; input: unknown }
   | { type: "tool_result"; tool_use_id: string; content: string | Block[]; is_error?: boolean };
 interface RequestBody {
@@ -25,7 +30,17 @@ const text = (content: string | Block[]) =>
     ? content
     : content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
 
-function promptOf(request: RequestBody, images: boolean) {
+interface Accepts {
+  readonly images: boolean;
+  readonly pdfs: boolean;
+}
+
+const omitted = {
+  image: "[Image omitted. This model does not accept images.]",
+  document: "[PDF omitted. This model does not accept PDFs.]",
+};
+
+function promptOf(request: RequestBody, accepts: Accepts) {
   const messages: Prompt.MessageEncoded[] = [];
   const names = new Map<string, string>();
   if (request.system) messages.push({ role: "system", content: text(request.system) });
@@ -53,17 +68,18 @@ function promptOf(request: RequestBody, images: boolean) {
     }
     const parts: Prompt.UserMessagePartEncoded[] = [];
     const attach = (block: Block) => {
-      if (block.type !== "image") return;
+      if (block.type !== "image" && block.type !== "document") return;
       const { media_type, data } = block.source;
+      const fileName = (block.type === "document" && block.title) || undefined;
       parts.push(
-        images
-          ? { type: "file", mediaType: media_type, data }
-          : { type: "text", text: "[Image omitted. This model does not accept images.]" },
+        (block.type === "image" ? accepts.images : accepts.pdfs)
+          ? { type: "file", mediaType: media_type, data, fileName }
+          : { type: "text", text: omitted[block.type] },
       );
     };
     for (const block of content) {
       if (block.type === "text") parts.push(block);
-      if (block.type === "image") attach(block);
+      attach(block);
       if (block.type === "tool_result") {
         if (Array.isArray(block.content)) block.content.forEach(attach);
         messages.push({
@@ -105,7 +121,11 @@ export const messagesStream = (
                 "event: " + type + "\ndata: " + JSON.stringify({ type, ...data }) + "\n\n",
               ),
             );
-          const finish = yield* writeMessages(emit, request, model.options.images === true).pipe(
+          const accepts = {
+            images: model.options.images === true,
+            pdfs: model.options.pdfs === true,
+          };
+          const finish = yield* writeMessages(emit, request, accepts).pipe(
             Effect.provide(model.languageModel),
             model.round(acting),
           );
@@ -123,7 +143,7 @@ export const messagesStream = (
 const writeMessages = (
   emit: (type: string, data: object) => Effect.Effect<boolean>,
   request: RequestBody,
-  images: boolean,
+  accepts: Accepts,
 ) =>
   Effect.gen(function* () {
     const lm = yield* LanguageModel.LanguageModel;
@@ -159,7 +179,7 @@ const writeMessages = (
     });
     yield* lm
       .streamText({
-        prompt: promptOf(request, images),
+        prompt: promptOf(request, accepts),
         toolkit,
         disableToolCallResolution: true,
         toolCallValidation: "deferred",

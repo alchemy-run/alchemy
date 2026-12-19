@@ -10,6 +10,11 @@ const object = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const content = (v: unknown): boolean =>
   typeof v === "string" || (Array.isArray(v) && v.every(block));
+const base64 = (v: unknown): boolean =>
+  object(v) &&
+  v.type === "base64" &&
+  typeof v.media_type === "string" &&
+  typeof v.data === "string";
 const block = (v: unknown): boolean => {
   if (!object(v)) return false;
   switch (v.type) {
@@ -18,11 +23,11 @@ const block = (v: unknown): boolean => {
     case "thinking":
       return typeof v.thinking === "string";
     case "image":
+      return base64(v.source);
+    case "document":
       return (
-        object(v.source) &&
-        v.source.type === "base64" &&
-        typeof v.source.media_type === "string" &&
-        typeof v.source.data === "string"
+        base64(v.source) &&
+        (v.title === undefined || v.title === null || typeof v.title === "string")
       );
     case "tool_use":
       return typeof v.id === "string" && typeof v.name === "string" && "input" in v;
