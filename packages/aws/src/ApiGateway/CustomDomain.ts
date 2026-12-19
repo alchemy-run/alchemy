@@ -1,10 +1,11 @@
 import type { DnsConfig } from "alchemy/DNS/Adapter";
 import type { Input } from "alchemy/Input";
+import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { domainCertificate, resolveDomainDns } from "../CustomDomain.ts";
-import { AWSEnvironment } from "../Environment.ts";
+import { CurrentRegion } from "../Region.ts";
 import { BasePathMapping } from "./BasePathMapping.ts";
 import { DomainName } from "./DomainName.ts";
 import type { ApiGatewayStage } from "./Stage.ts";
@@ -141,56 +142,59 @@ export const CustomDomain = Effect.fn("AWS.ApiGateway.CustomDomain")(function* (
   }
 
   const basePath = props.basePath?.replace(/^\/+|\/+$/g, "") || undefined;
-  // A regional API Gateway domain needs its certificate in the API's region.
-  const { region } = yield* AWSEnvironment.current;
-  const certificateArn =
-    props.cert ??
-    (yield* domainCertificate(
-      `${id}Certificate`,
-      {
-        domainName: props.name,
-        ...(props.hostedZoneId === undefined ? {} : { hostedZoneId: props.hostedZoneId }),
-        region,
-        tags: props.tags,
-      },
-      props.dns,
-    )).certificateArn;
 
-  const domain = yield* DomainName(`${id}Domain`, {
-    domainName: props.name,
-    regionalCertificateArn: certificateArn,
-    endpointConfiguration: { types: ["REGIONAL"] },
-    securityPolicy: "TLS_1_2",
-    tags: props.tags,
-  });
-
-  const mapping = yield* BasePathMapping(`${id}Mapping`, {
-    domainName: domain.domainName,
-    restApiId: props.stage.restApiId,
-    stage: props.stage.stageName,
-    basePath,
-  });
-
-  // A regional domain always has a regional target.
-  const target = Output.map(domain.regionalDomainName, (hostname) => hostname!);
-  if (props.dns !== false) {
-    const dns = yield* resolveDomainDns(props.dns, props.hostedZoneId);
-    yield* dns.alias(`${id}Record`, {
-      name: props.name,
-      target: {
-        hostname: target,
-        route53Alias: {
-          hostedZoneId: Output.map(domain.regionalHostedZoneId, (zoneId) => zoneId!),
+  return yield* Effect.gen(function* () {
+    const certificateArn =
+      props.cert ??
+      (yield* domainCertificate(
+        "Certificate",
+        {
+          domainName: props.name,
+          ...(props.hostedZoneId === undefined ? {} : { hostedZoneId: props.hostedZoneId }),
+          // A regional API Gateway domain needs its certificate in the API's
+          // region: the one the stack deploys to, resolved at deploy.
+          region: Output.fromEffect(CurrentRegion.pipe(Effect.orDie)),
+          tags: props.tags,
         },
-      },
-    });
-  }
+        props.dns,
+      )).certificateArn;
 
-  return {
-    domain,
-    mapping,
-    url: `https://${props.name}${basePath === undefined ? "" : `/${basePath}`}`,
-    target,
-    certificateArn: Output.asOutput(certificateArn as string | Output.Output<string>),
-  } satisfies CustomDomain;
+    const domain = yield* DomainName("Domain", {
+      domainName: props.name,
+      regionalCertificateArn: certificateArn,
+      endpointConfiguration: { types: ["REGIONAL"] },
+      securityPolicy: "TLS_1_2",
+      tags: props.tags,
+    });
+
+    const mapping = yield* BasePathMapping("Mapping", {
+      domainName: domain.domainName,
+      restApiId: props.stage.restApiId,
+      stage: props.stage.stageName,
+      basePath,
+    });
+
+    // A regional domain always has a regional target.
+    const target = Output.map(domain.regionalDomainName, (hostname) => hostname!);
+    if (props.dns !== false) {
+      const dns = yield* resolveDomainDns(props.dns, props.hostedZoneId);
+      yield* dns.alias("Record", {
+        name: props.name,
+        target: {
+          hostname: target,
+          route53Alias: {
+            hostedZoneId: Output.map(domain.regionalHostedZoneId, (zoneId) => zoneId!),
+          },
+        },
+      });
+    }
+
+    return {
+      domain,
+      mapping,
+      url: `https://${props.name}${basePath === undefined ? "" : `/${basePath}`}`,
+      target,
+      certificateArn: Output.asOutput(certificateArn as string | Output.Output<string>),
+    } satisfies CustomDomain;
+  }).pipe(Namespace.push(id));
 });
