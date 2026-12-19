@@ -189,6 +189,12 @@ const servedVersion = (projectId: string, promptId: string, environment: string)
     Effect.map((prompts) => prompts.find((prompt) => prompt.id === promptId)?._xact_id),
   );
 
+/** The environments the prompt is assigned to, at any version. */
+const assignedEnvironments = (promptId: string) =>
+  braintrust
+    .listEnvironmentObjects({ object_type: "prompt", object_id: promptId })
+    .pipe(Effect.map(({ objects }) => objects.map((assigned) => assigned.environment_slug).sort()));
+
 /** Two environments, a project, and a prompt assigned to some of them. */
 const withEnvironments = (
   pick: ((envs: { a: Input<string>; b: Input<string> }) => Input<string>[]) | undefined,
@@ -207,7 +213,7 @@ const withEnvironments = (
   });
 
 test.provider(
-  "assign a prompt to environments, narrow and remove them, and leave them alone unset",
+  "assign a prompt to environments, unassign the removed ones, and leave them alone unset",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -231,22 +237,23 @@ test.provider(
       expect(yield* servedVersion(prompt.projectId, prompt.promptId, a)).toBe(reworded.version);
       expect(yield* servedVersion(prompt.projectId, prompt.promptId, b)).toBe(reworded.version);
 
-      // Narrowing to one writes a version only that one follows; the API
-      // can't unassign, so the other stays on the previous version.
+      // Narrowing to one unassigns the other without writing a version.
       const { prompt: narrowed } = yield* stack.deploy(
         withEnvironments(({ a }) => [a], "reworded"),
       );
       expect(narrowed.promptId).toBe(prompt.promptId);
       expect(narrowed.environments).toEqual([a]);
-      expect(narrowed.version).not.toBe(reworded.version);
+      expect(narrowed.version).toBe(reworded.version);
+      expect(yield* assignedEnvironments(prompt.promptId)).toEqual([a]);
       expect(yield* servedVersion(prompt.projectId, prompt.promptId, a)).toBe(narrowed.version);
-      expect(yield* servedVersion(prompt.projectId, prompt.promptId, b)).toBe(reworded.version);
+      expect(yield* servedVersion(prompt.projectId, prompt.promptId, b)).toBeUndefined();
 
-      // Removing `environments` leaves every environment behind.
+      // Removing `environments` unassigns the ones Alchemy assigned.
       const { prompt: removed } = yield* stack.deploy(withEnvironments(undefined, "reworded"));
       expect(removed.environments).toBeUndefined();
-      expect(removed.version).not.toBe(narrowed.version);
-      expect(yield* servedVersion(prompt.projectId, prompt.promptId, a)).toBe(narrowed.version);
+      expect(removed.version).toBe(narrowed.version);
+      expect(yield* assignedEnvironments(prompt.promptId)).toEqual([]);
+      expect(yield* servedVersion(prompt.projectId, prompt.promptId, a)).toBeUndefined();
 
       // Unset, an assignment made elsewhere is left as it is.
       const assigned = yield* braintrust.replacePrompt({
@@ -263,8 +270,19 @@ test.provider(
       });
       expect(yield* servedVersion(prompt.projectId, prompt.promptId, b)).toBe(assigned._xact_id);
 
-      yield* stack.destroy();
+      // Deleting the prompt takes it out of every environment, including
+      // the one assigned elsewhere.
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          yield* Braintrust.Environment("EnvA", {});
+          yield* Braintrust.Environment("EnvB", {});
+          yield* Braintrust.Project("Project", {});
+        }),
+      );
       yield* expectPromptGone(prompt.promptId);
+      expect(yield* assignedEnvironments(prompt.promptId)).toEqual([]);
+
+      yield* stack.destroy();
     }),
   { tags },
 );
