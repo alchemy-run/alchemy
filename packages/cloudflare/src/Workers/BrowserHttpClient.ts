@@ -170,6 +170,14 @@ export const makeHttpBrowserClient = (auth: BrowserAuth): BrowserClient => {
     }
   }) as BrowserClient["quickAction"];
 
+  const sessionUnsupported = (action: string) =>
+    Effect.fail(
+      new BrowserError({
+        message: `Browser over HTTP: '${action}' requires the native BrowserBinding inside a Worker.`,
+        cause: undefined,
+      }),
+    );
+
   return {
     raw: Effect.die(
       new Error(
@@ -182,6 +190,8 @@ export const makeHttpBrowserClient = (auth: BrowserAuth): BrowserClient => {
           "Browser over HTTP: `fetch` proxies the raw Browser Run transport used by @cloudflare/puppeteer and is only available inside a Worker via BrowserBinding.",
         ),
       ),
+    script: () => sessionUnsupported("script"),
+    closeSession: () => sessionUnsupported("closeSession"),
     quickAction,
     screenshot: () => binaryUnsupported("screenshot"),
     pdf: () => binaryUnsupported("pdf"),

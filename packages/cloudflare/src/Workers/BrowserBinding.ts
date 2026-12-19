@@ -69,6 +69,10 @@ export const BrowserBinding = makeBindingLayer<Browser, cf.BrowserRun, BrowserCl
       raw,
       fetch: (...args) =>
         raw.pipe(Effect.flatMap((binding) => tryPromise(() => binding.fetch(...args)))),
+      script: (code, options?: cf.BrowserRunScriptOptions | cf.BrowserRunScriptSessionOptions) =>
+        raw.pipe(Effect.flatMap((binding) => tryPromise(() => binding.script(code, options)))),
+      closeSession: (sessionId) =>
+        raw.pipe(Effect.flatMap((binding) => tryPromise(() => binding.closeSession(sessionId)))),
       quickAction,
       screenshot: (options) => streamAction("screenshot", options),
       pdf: (options) => streamAction("pdf", options),
