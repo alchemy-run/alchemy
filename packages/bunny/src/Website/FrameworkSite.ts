@@ -2,7 +2,6 @@ import { AlchemyContext } from "alchemy/AlchemyContext";
 import type { MemoOptions } from "alchemy/Command/Memo";
 import * as DNS from "alchemy/DNS/Adapter";
 import type { Input } from "alchemy/Input";
-import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
@@ -222,7 +221,7 @@ export const deploySite = Effect.fn(function* (props: {
     rewrite404To200: props.spa,
   });
 
-  const server =
+  const server: EdgeScript | undefined =
     props.serverEntry !== undefined
       ? yield* EdgeScript("Server", {
           scriptType: "middleware",
@@ -370,7 +369,3 @@ export const makeFrameworkSite = Effect.fn("Bunny.Website.FrameworkSite")(functi
     immutableDirectory: undefined,
   });
 });
-
-/** Push {@link id} then run {@link makeFrameworkSite}. */
-export const frameworkSite = (id: string, props: FrameworkSiteProps, config: FrameworkSiteConfig) =>
-  makeFrameworkSite(id, props, config).pipe(Namespace.push(id));

@@ -1,4 +1,4 @@
-import { createRequire } from "node:module";
+import { builtinModules, createRequire } from "node:module";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -98,6 +98,81 @@ export default {
 `;
 };
 
+/**
+ * Node built-ins the Edge Scripting runtime (Deno 2.7 with Node 24
+ * compatibility) refuses to load, probed 2026-12-19. A static import of
+ * one fails the whole script ("disallowed module reference") and every
+ * request answers 503, even when nothing calls it: Astro's server bundle
+ * imports `node:child_process` that way.
+ */
+const REFUSED_MODULES = [
+  "child_process",
+  "cluster",
+  "constants",
+  "dgram",
+  "inspector",
+  "repl",
+  "sqlite",
+  "sys",
+  "test",
+  "trace_events",
+  "tty",
+  "v8",
+  "vm",
+  "wasi",
+  "worker_threads",
+];
+
+/** What a refused module's stub answers without throwing, for code that asks while it loads. */
+const STUB_VALUES: Record<string, string> = {
+  tty: "{ isatty: () => false }",
+  worker_threads: "{ isMainThread: true, parentPort: null, workerData: null, threadId: 0 }",
+};
+
+/**
+ * A refused module as CommonJS, so any named import binds: each member is a
+ * function that throws when called, naming the module.
+ */
+const stubSource = (module: string) => `const known = ${STUB_VALUES[module] ?? "{}"};
+module.exports = new Proxy(known, {
+  get(target, key) {
+    if (typeof key !== "string" || key === "then" || key === "__esModule") return undefined;
+    if (key in target) return target[key];
+    return function unavailable() {
+      throw new Error("node:${module}." + key + " is not available on bunny.net Edge Scripting");
+    };
+  },
+});
+`;
+
+/**
+ * esbuild plugin for the Edge Scripting runtime: refused built-ins become
+ * stubs, the other built-ins get the `node:` prefix the runtime resolves,
+ * and `srvx/node` resolves from this package rather than the project.
+ */
+const edgeScriptingModules: import("esbuild").Plugin = {
+  name: "bunny-edge-scripting-modules",
+  setup(build) {
+    const refused = new RegExp(`^(?:node:)?(${REFUSED_MODULES.join("|")})$`);
+    build.onResolve({ filter: refused }, (args) => ({
+      path: args.path.replace(/^node:/, ""),
+      namespace: "bunny-refused-module",
+    }));
+    build.onLoad({ filter: /.*/, namespace: "bunny-refused-module" }, (args) => ({
+      contents: stubSource(args.path),
+      loader: "js",
+    }));
+    build.onResolve({ filter: /^[a-z_]+(?:\/[a-z_]+)?$/ }, (args) =>
+      builtinModules.includes(args.path)
+        ? { path: `node:${args.path}`, external: true }
+        : undefined,
+    );
+    build.onResolve({ filter: /^srvx\/node$/ }, () => ({
+      path: createRequire(import.meta.url).resolve("srvx/node"),
+    }));
+  },
+};
+
 /** List the top level of the client directory (see {@link BunnyAssetManifest}). */
 const manifestOf = Effect.fn(function* (clientDirectory: string | undefined) {
   const fs = yield* FileSystem.FileSystem;
@@ -134,29 +209,29 @@ export const finishBunnyOutput = (output: BuildOutput) =>
     }
     const name = path.join(path.dirname(entry.name), BUNNY_SERVE_ENTRY_FILE_NAME);
     const manifest = yield* manifestOf(output.clientDirectory);
-    let source = makeBunnyServeEntrySource(output.nodeServe, manifest);
-    if (output.nodeServe.handler?.kind === "node") {
-      const adapter = yield* Effect.try(() => createRequire(import.meta.url).resolve("srvx/node"));
-      const bundle = yield* Effect.tryPromise(() =>
-        import("esbuild").then((esbuild) =>
-          esbuild.build({
-            entryPoints: [adapter],
-            bundle: true,
-            platform: "node",
-            target: "node22",
-            format: "esm",
-            write: false,
-          }),
-        ),
-      );
-      const adapterPath = path.join(
-        output.distDirectory,
-        path.dirname(name),
-        "bunny-node-adapter.mjs",
-      );
-      yield* fs.writeFile(adapterPath, bundle.outputFiles[0]!.contents);
-      source = source.replace('from "srvx/node"', 'from "./bunny-node-adapter.mjs"');
-    }
+    const entrySource = makeBunnyServeEntrySource(output.nodeServe, manifest);
+    // One self-contained file: an Edge Script is a single module, and its
+    // runtime refuses some of Node's built-ins outright.
+    const bundle = yield* Effect.tryPromise(() =>
+      import("esbuild").then((esbuild) =>
+        esbuild.build({
+          stdin: {
+            contents: entrySource,
+            resolveDir: path.join(output.distDirectory!, path.dirname(name)),
+            sourcefile: BUNNY_SERVE_ENTRY_FILE_NAME,
+            loader: "js",
+          },
+          bundle: true,
+          platform: "node",
+          target: "esnext",
+          format: "esm",
+          write: false,
+          logLevel: "silent",
+          plugins: [edgeScriptingModules],
+        }),
+      ),
+    );
+    const source = bundle.outputFiles[0]!.text;
     yield* fs.writeFileString(path.join(output.distDirectory, name), source);
     const module = yield* toOutputFile(name, source);
     const result = pinNodeServeModule(

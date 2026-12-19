@@ -121,3 +121,10 @@ export const assertSiteGone = (site: {
       expect(script).toBe("gone");
     }
   });
+
+/** The Edge Script's own log, newest first: why a rendered page failed. */
+export const scriptLog = (scriptId: number) =>
+  scripting.listEdgeScriptLogs({ scriptId, logsToReturn: 20 }).pipe(
+    Effect.map((entries) => JSON.stringify(entries).slice(0, 4000)),
+    Effect.catch((error) => Effect.succeed(`(no script log: ${String(error)})`)),
+  );

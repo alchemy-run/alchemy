@@ -136,4 +136,66 @@ describe("Bunny.Website.StaticSite", { tags }, () => {
       }),
     { timeout: 120_000 },
   );
+
+  // A DNS zone for a made-up domain (the test account owns none), a storage
+  // zone and a pull zone: no measurable cost; ~15 s. Without a real domain
+  // bunny.net can't issue the certificate, so `certificate` is off here.
+  test.provider(
+    "custom domain: a hostname on the pull zone and its CNAME through the DNS adapter",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const label = stack.stage.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        const domain = `${label}-website-alchemy-bunny.dev`;
+        const name = `www.${domain}`;
+        const cwd = yield* cloneFixture(fixtureDir, {
+          prefix: "alchemy-static-site-bunny-domain-",
+          tempRoot,
+          entries: ["build.mjs", "src"],
+        });
+        const deployed = yield* stack.deploy(
+          Effect.gen(function* () {
+            const zone = yield* Bunny.DNS.Zone("Zone", { domain });
+            const site = yield* Bunny.Website.StaticSite("Site", {
+              cwd,
+              command: "node build.mjs",
+              outdir: "public",
+              domain: { name, dns: Bunny.DNS.Adapter({ zone }), certificate: false },
+            });
+            return { zoneId: zone.zoneId, site };
+          }),
+        );
+        const { site, zoneId } = deployed;
+        const pullZoneId = site.pullZone!.pullZoneId;
+        // No certificate: the site's URL stays the pull zone's.
+        expect(site.url as string).toMatch(pullZoneUrl);
+        expect(site.domain!.hostname).toBe(name);
+        expect(site.domain!.hasCertificate).toBe(false);
+        expect(site.domain!.cnameTarget).toBe(site.pullZone!.hostname);
+
+        // Out of band: the pull zone lists the hostname, and the DNS zone
+        // points it at the pull zone.
+        const zone = yield* core.getPullZone({ id: pullZoneId });
+        expect(
+          (zone.Hostnames ?? []).filter((host) => !host.IsSystemHostname).map((host) => host.Value),
+        ).toEqual([name]);
+        const records = (yield* core.getDnsZone({ id: zoneId })).Records ?? [];
+        // Type 2 is CNAME.
+        expect(
+          records
+            .filter((record) => record.Type === 2)
+            .map((record) => `${record.Name} ${record.Value}`),
+        ).toEqual([`www ${site.pullZone!.hostname}`]);
+
+        yield* stack.destroy();
+        yield* assertSiteGone({ pullZoneId, storageZoneId: site.storageZone!.storageZoneId });
+        const dnsZone = yield* core.getDnsZone({ id: zoneId, view: 1 }).pipe(
+          Effect.map(() => "found" as const),
+          Effect.catchTag("DnsZoneNotFound", () => Effect.succeed("gone" as const)),
+        );
+        expect(dnsZone).toBe("gone");
+      }),
+    { timeout: 120_000 },
+  );
 });
