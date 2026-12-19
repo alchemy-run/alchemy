@@ -1073,6 +1073,36 @@ export interface ReconcileReplicasInput {
 export const reconcileReplicas = (input: ReconcileReplicasInput) =>
   usingMachineLeases(input.appName, undefined, (leases) => reconcileLeasedReplicas(input, leases));
 
+/**
+ * Assigns existing replicas to the slots `0..count` of the desired layout.
+ * A replica already in its target `(index, region)` slot keeps it; the
+ * rest are reused by region, so removing an earlier region shifts kept
+ * replicas to new slots without detaching their volumes.
+ */
+const assignReplicaSlots = (
+  byIndex: ReadonlyMap<number, FlyMachine>,
+  count: number,
+  regions: readonly string[],
+): ReadonlyMap<number, FlyMachine> => {
+  const indices = Array.from({ length: count }, (_, index) => index);
+  const inPlace = new Map(
+    indices.flatMap((index) => {
+      const machine = byIndex.get(index);
+      return machine !== undefined && machine.region === regionOfReplica(regions, index)
+        ? [[index, machine] as const]
+        : [];
+    }),
+  );
+  return indices.reduce<ReadonlyMap<number, FlyMachine>>((slots, index) => {
+    if (slots.has(index)) return slots;
+    const taken = new Set(slots.values());
+    const match = [...byIndex.values()].find(
+      (machine) => !taken.has(machine) && machine.region === regionOfReplica(regions, index),
+    );
+    return match === undefined ? slots : new Map([...slots, [index, match]]);
+  }, inPlace);
+};
+
 const reconcileLeasedReplicas = Effect.fn(function* (
   input: ReconcileReplicasInput,
   leases: MachineLeases,
@@ -1132,27 +1162,7 @@ const reconcileLeasedReplicas = Effect.fn(function* (
     if (!byIndex.has(index)) byIndex.set(index, machine);
   }
 
-  const slotByIndex = new Map<number, FlyMachine>();
-  const claimed = new Set<FlyMachine>();
-  // Keep replicas already in their target (index, region) slot first, then
-  // reuse remaining replicas in the same region so removing an earlier region
-  // shifts slots in place without detaching volumes.
-  for (const [index, machine] of byIndex) {
-    if (index < input.count && machine.region === regionOfReplica(input.regions, index)) {
-      slotByIndex.set(index, machine);
-      claimed.add(machine);
-    }
-  }
-  for (let index = 0; index < input.count; index++) {
-    if (slotByIndex.has(index)) continue;
-    const region = regionOfReplica(input.regions, index);
-    const match = [...byIndex.values()].find(
-      (machine) => !claimed.has(machine) && machine.region === region,
-    );
-    if (match === undefined) continue;
-    slotByIndex.set(index, match);
-    claimed.add(match);
-  }
+  const slotByIndex = assignReplicaSlots(byIndex, input.count, input.regions);
   const occupiedNames = new Set(
     owned.flatMap((machine) =>
       machine.name !== undefined && machine.name.length > 0 ? [machine.name] : [],
