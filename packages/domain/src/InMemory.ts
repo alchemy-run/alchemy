@@ -8,7 +8,7 @@ import * as Scheduler from "effect/Scheduler";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { WorkflowEngine } from "effect/workflow";
+import * as WorkflowEngine from "effect/workflow/WorkflowEngine";
 import type * as Aggregate from "./Aggregate.ts";
 import { AlreadyCancelled, AlreadyExecuted, NotScheduled } from "./Aggregate.ts";
 import * as Backfill from "./Backfill.ts";
