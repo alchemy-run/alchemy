@@ -189,6 +189,25 @@ Use `Nanocode.Api.askSideQuestion({ session, question })` to ask about an existi
 
 To enable Python in a private shell, import `Python` from `@alchemy.run/nanocode/Cloudflare`, create a Worker with `const python = yield* Python("Python")`, and pass `workspace: { python }` to `Agent`. The Worker serves the SDK's matching data file through its private assets binding.
 
+### Build a browser client
+
+`create` returns the SDK transport for a deployed runner URL. `@alchemy.run/nanocode/Client` also re-exports the SDK's browser utilities unchanged. `Config` keeps a chat's transcript, conversations and status. `TabLeader` elects one tab to hold a session's connection. `Capabilities.browser()` offers location, notifications and clipboard tools when the tab joins as a hand. `Subagents` builds the subagent tree from logged events. `Retry`, `Markdown`, `Syntax`, `Diff` and `Pickers` cover retries and rendering. A turn whose reconnects run out fails with `ReconnectExhaustedError`.
+
+```ts
+import { Config, create } from "@alchemy.run/nanocode/Client";
+
+const chat = Config.create({
+  transport: create({
+    url: runnerUrl,
+    headers: () => ({ authorization: `Bearer ${token}` }),
+    model: () => ({ provider: "claude", model: "claude-sonnet-5-5" }),
+  }),
+  history: { key: "nanocode" },
+});
+chat.subscribe(() => render(chat.getState()));
+await chat.send("Summarize the open issues");
+```
+
 ## Use the native runtime
 
 For native Pi, Codex, Claude or Antigravity sessions, `Nanocode.open` takes the SDK's configuration, runtime options and optional host options. Save the generated session ID and reuse it with the same scope and database to resume. Supply your own authenticated model dispatch function. Effect closes the runtime when the scope ends.

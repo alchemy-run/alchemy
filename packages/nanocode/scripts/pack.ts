@@ -55,21 +55,17 @@ for (const file of [...files, join(source, "LICENSE-APACHE"), join(source, "LICE
   await cp(file, join(target, relative(source, file)));
 }
 
-const entries = [
-  ".",
-  "./models",
-  "./client",
-  "./node",
-  "./cloudflare",
-  "./cloudflare/objects",
-  "./cloudflare/python",
-  "./cloudflare/sandbox",
-  "./cloudflare/transport",
-  "./postgres",
-  ...assets.map((asset) => "./" + asset),
-];
+// The bundled SDK is reachable only from this package's own modules, so it
+// exports exactly what `src` imports, plus the assets the SDK imports by name.
+const entries = new Set(assets.map((asset) => "./" + asset));
+for (const file of await readdir(join(root, "src"), { recursive: true })) {
+  if (!file.endsWith(".ts")) continue;
+  const text = await readFile(join(root, "src", file), "utf8");
+  for (const [, path = ""] of text.matchAll(/["']nanocode-ts(\/[^"']+)?["']/g))
+    entries.add("." + path);
+}
 const exports = Object.fromEntries(
-  entries.map((name) => {
+  [...entries].map((name) => {
     const entry = sdk.exports[name];
     if (
       !entry ||
