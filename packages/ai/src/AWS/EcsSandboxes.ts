@@ -85,7 +85,7 @@ export const EcsSandboxes = <E, R, E2, R2>(
     Effect.gen(function* () {
       const base = yield* task;
       // The sandboxes are runs of the task: their workspaces mount on it.
-      const workspaces = yield* mountWorkspaces(base);
+      const workspaces = yield* mountWorkspaces(USE, base);
       const sandboxes = yield* ECS.CreateSandbox(yield* capacity, base);
       const find = (key: string) => sandboxes.list({ tags: { key } });
       const running = Effect.fn(function* (key: string) {

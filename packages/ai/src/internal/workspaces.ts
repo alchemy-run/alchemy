@@ -44,14 +44,45 @@ export const workspacesFromMount = <E, R>(
  * For a `Sandboxes` Layer: mount the workspaces it was given where its
  * sandboxes run. `host` is the resource they start from (a Runtime, a Task,
  * a template); leave it out when the sandbox is the machine the program
- * runs on. Call it once, as the Layer is built.
+ * runs on. Call it once, as the Layer is built: it refuses workspaces
+ * another platform keeps.
  */
 export const mountWorkspaces = (
+  use: WorkspaceUse,
   host?: ResourceLike,
 ): Effect.Effect<WorkspaceMount, never, Workspaces> =>
-  Effect.flatMap(Workspaces, (workspaces) =>
-    host === undefined ? workspaces.mount : workspaces.mount.pipe(Binding.withHost(host)),
-  );
+  Effect.gen(function* () {
+    const workspaces = yield* Workspaces;
+    const mounted = yield* host === undefined
+      ? workspaces.mount
+      : workspaces.mount.pipe(Binding.withHost(host));
+    const native = mounted.native?.platform;
+    if (native !== undefined && native !== use.platform) {
+      return yield* Effect.die(
+        new WorkspaceUnsupported({
+          message: `${use.platform} cannot use workspaces that only ${native} keeps: provide a workspaces Layer of this platform, or AI.EphemeralWorkspaces.`,
+        }),
+      );
+    }
+    return mounted;
+  });
+
+/**
+ * For a platform's own workspaces Layers: workspaces only `platform`'s
+ * sandboxes keep, with the `options` its `Sandboxes` Layer reads.
+ */
+export const nativeWorkspaces = (
+  platform: string,
+  options: unknown,
+  directory?: string,
+): Layer.Layer<Workspaces> =>
+  Layer.succeed(Workspaces, {
+    mount: Effect.succeed({
+      lasting: true,
+      open: () => Effect.succeed({ directory }),
+      native: { platform, options },
+    }),
+  });
 
 /** What a `Sandboxes` Layer's platform does with a workspace's `mounts`. */
 export interface WorkspaceUse {
@@ -92,10 +123,16 @@ export const openWorkspace = (
     if (directory === undefined) return sandbox;
     const at = (path: string) => (path.startsWith("/") ? path : `${directory}/${path}`);
     const files = sandbox.files;
-    yield* sandbox.exec(`mkdir -p ${shellQuote(directory)}`, { cwd: "/" });
+    const made = sandbox.exec(`mkdir -p ${shellQuote(directory)}`, { cwd: "/" });
+    // A platform that keeps the directory itself may read and write its
+    // files without a running sandbox, so nothing runs until a command does.
+    const lazily = workspaces.native !== undefined;
+    const ready = lazily ? yield* Effect.cached(made) : yield* Effect.as(made, Effect.void);
     return {
-      exec: (command, options) => sandbox.exec(command, { cwd: directory, ...options }),
-      start: (command, options) => sandbox.start(command, { cwd: directory, ...options }),
+      exec: (command, options) =>
+        Effect.andThen(ready, sandbox.exec(command, { cwd: directory, ...options })),
+      start: (command, options) =>
+        Effect.andThen(ready, sandbox.start(command, { cwd: directory, ...options })),
       ...(files === undefined
         ? {}
         : {
@@ -118,7 +155,8 @@ export const removeWorkspace = (
   sandbox: Effect.Effect<SandboxHandle, unknown, RuntimeContext>,
 ): Effect.Effect<void, unknown, RuntimeContext> =>
   Effect.gen(function* () {
-    if (!workspaces.lasting) return;
+    // What a platform keeps itself goes with the sandbox.
+    if (!workspaces.lasting || workspaces.native !== undefined) return;
     const { directory } = yield* workspaces.open(key);
     if (directory === undefined) return;
     yield* (yield* sandbox).exec(`rm -rf ${shellQuote(directory)}`, { cwd: "/" });

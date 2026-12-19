@@ -92,7 +92,7 @@ export const LocalSandboxes = () =>
     Effect.gen(function* () {
       const spawner = Option.getOrUndefined(yield* Effect.serviceOption(ChildProcessSpawner));
       // The sandbox is this machine: the workspaces mount on the program's own host.
-      const workspaces = yield* mountWorkspaces();
+      const workspaces = yield* mountWorkspaces({ platform: "AI.LocalSandboxes" });
       // With no directory of its own, a sandbox works beside the program.
       const root = yield* Effect.sync(() => process.cwd());
       const directoryOf = Effect.fn(function* (key: string) {

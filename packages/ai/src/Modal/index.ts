@@ -52,7 +52,7 @@ export const Sandboxes = <E, R>(
     Effect.gen(function* () {
       const image = yield* base;
       // What a sandbox starts from is what its workspaces mount on.
-      const workspaces = yield* mountWorkspaces(image);
+      const workspaces = yield* mountWorkspaces(USE, image);
       const sandboxes = yield* Modal.CreateSandbox(image);
 
       return {

@@ -53,7 +53,7 @@ export const Sandboxes = <E, R>(
     Effect.gen(function* () {
       const snapshot = yield* base;
       // What a sandbox starts from is what its workspaces mount on.
-      const workspaces = yield* mountWorkspaces(snapshot);
+      const workspaces = yield* mountWorkspaces(USE, snapshot);
       const sandboxes = yield* Daytona.CreateSandbox(snapshot);
 
       return {

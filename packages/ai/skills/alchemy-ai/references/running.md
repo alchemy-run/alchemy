@@ -202,7 +202,7 @@ export const SandboxLive = AIBoat.Sandboxes(
 ).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
-E2B, Daytona, Modal, Archil and AWS (AgentCore Runtime sessions) have the same Layer under `@alchemy.run/ai/<Platform>`. On Cloudflare Containers it is `AICloudflare.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces))`, given a `Cloudflare.Container` a Durable Object schedules, and it needs no key. Only tools that use `AI.Sandbox`, and the coding tools, need one.
+E2B, Daytona, Modal, Archil and AWS (AgentCore Runtime sessions) have the same Layer under `@alchemy.run/ai/<Platform>`. On Cloudflare Containers it is `AICloudflare.Sandboxes(Base).pipe(Layer.provide(AICloudflare.SnapshotWorkspaces()))`, given a `Cloudflare.Container` a Durable Object schedules, and it needs no key. Only tools that use `AI.Sandbox`, and the coding tools, need one.
 
 More: [Say where sandboxes run](https://alchemy.run/ai/sandboxes#say-where-sandboxes-run).
 

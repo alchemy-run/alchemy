@@ -51,7 +51,7 @@ export const Sandboxes = <E, R>(
     Effect.gen(function* () {
       const template = yield* base;
       // What a sandbox starts from is what its workspaces mount on.
-      const workspaces = yield* mountWorkspaces(template);
+      const workspaces = yield* mountWorkspaces(USE, template);
       const sandboxes = yield* E2B.CreateSandbox(template);
       const find = (key: string) =>
         sandboxes.list({ metadata: { key }, state: ["running", "paused"] });
