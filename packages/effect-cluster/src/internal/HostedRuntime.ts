@@ -8,7 +8,6 @@
  */
 import * as Output from "alchemy/Output";
 import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
-import { packEnvValueKeepRedacted, sanitizeKey } from "alchemy/RuntimeContext";
 import { Self } from "alchemy/Self";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -17,7 +16,10 @@ import * as Option from "effect/Option";
 import type { PoolEnvironment } from "../Pool.ts";
 import { PoolHost } from "./PoolHostService.ts";
 
-export type HostedEnvironment = Record<string, Output.Output<PoolEnvironment[string]>>;
+export type HostedEnvironment = Record<
+  string,
+  PoolEnvironment[string] | Output.Output<PoolEnvironment[string]>
+>;
 
 /** Declares the pool resources for one hosted class, given its collected env. */
 export type DeployToPool = (env: HostedEnvironment) => Effect.Effect<void, never, any>;
@@ -76,12 +78,6 @@ export const makeHostedRuntimeContext =
     const ctx: HostedRuntimeContext<Hosted> = {
       ...base,
       Type: typeId,
-      set: (bindingId, output) =>
-        Effect.sync(() => {
-          const key = sanitizeKey(bindingId);
-          env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
-          return key;
-        }),
       // The Construction phase returns what the runner runs rather than a
       // handler shape: always hand it to `serve`.
       alwaysServe: true,

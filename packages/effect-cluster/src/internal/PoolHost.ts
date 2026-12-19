@@ -13,7 +13,7 @@ import * as Bundle from "alchemy/Bundle/Bundle";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
-import { unpackEnvValue } from "alchemy/RuntimeContext";
+import { splitEnvStrings } from "alchemy/RuntimeContext";
 import { Self } from "alchemy/Self";
 import { Stack } from "alchemy/Stack";
 import * as Context from "effect/Context";
@@ -135,28 +135,6 @@ export interface RunnerSecrets {
    */
   readonly [SECRET_ENV]: Redacted.Redacted<string>;
 }
-
-// Some hosts deliver secrets separately. Keep packed strings intact so the
-// runner can decode them once, even when the host takes secrets inline.
-const splitEnvironment = (env: PoolEnvironment) => {
-  const plain: Record<string, string> = {};
-  const secrets: Record<string, Redacted.Redacted<string>> = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (Redacted.isRedacted(value)) {
-      secrets[key] = value;
-    } else if (
-      typeof value === "string" &&
-      value.startsWith("{") &&
-      Redacted.isRedacted(unpackEnvValue(value))
-    ) {
-      // Older pools stored packed secrets without the outer wrapper.
-      secrets[key] = Redacted.make(value);
-    } else {
-      plain[key] = String(value);
-    }
-  }
-  return { plain, secrets };
-};
 
 /** What a host binds onto each entity so callers can reach the gateway. */
 export interface PoolGateway {
@@ -297,7 +275,7 @@ export const makePoolLayer = <
             token: token.text,
           });
           const stack = yield* Stack;
-          const values = pool.env.pipe(Output.map(splitEnvironment));
+          const values = pool.env.pipe(Output.map(splitEnvStrings));
           const credentials = Output.all(output(database.url), token.text).pipe(
             Output.map(([url, tokenText]) => ({
               CLUSTER_DATABASE_URL: url,
