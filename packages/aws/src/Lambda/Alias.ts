@@ -28,7 +28,17 @@ export interface AliasProps {
    * Name of the alias. If omitted, a unique name is generated.
    */
   aliasName?: string;
-  /** Number of execution environments to keep initialized for this alias. */
+  /**
+   * Number of execution environments Lambda keeps initialized for this
+   * alias, so invocations through it skip cold starts. Provisioned
+   * concurrency is billed while it is configured. Each deploy that sets or
+   * changes it, or moves `version`, waits until AWS reports the capacity
+   * `READY`.
+   *
+   * Omit it to leave the alias without provisioned concurrency: a value this
+   * resource configured earlier is removed, while capacity configured
+   * outside Alchemy on an adopted alias is left in place.
+   */
   provisionedConcurrentExecutions?: number;
   /**
    * Description of the alias.
@@ -90,7 +100,10 @@ export interface Alias extends Resource<
      * detect out-of-band changes.
      */
     eventInvokeConfig?: ObservedEventInvokeConfig;
-    /** Requested provisioned concurrency for this alias, when configured. */
+    /**
+     * Provisioned concurrency requested for this alias, as observed, or
+     * `undefined` when none is configured.
+     */
     provisionedConcurrentExecutions?: number;
   },
   never,
@@ -109,10 +122,7 @@ export interface AliasLookup {
   aliasName: string;
 }
 
-export class InvalidAliasProps extends Data.TaggedError("InvalidAliasProps")<{
-  readonly message: string;
-}> {}
-
+/** AWS reported the alias's provisioned concurrency allocation as `FAILED`. */
 export class AliasProvisionedConcurrencyFailed extends Data.TaggedError(
   "AliasProvisionedConcurrencyFailed",
 )<{
@@ -121,6 +131,10 @@ export class AliasProvisionedConcurrencyFailed extends Data.TaggedError(
   readonly reason?: string;
 }> {}
 
+/**
+ * The alias's provisioned concurrency did not reach the expected state
+ * (`READY`, or removed) within the wait.
+ */
 export class AliasProvisionedConcurrencyNotReady extends Data.TaggedError(
   "AliasProvisionedConcurrencyNotReady",
 )<{
@@ -218,13 +232,6 @@ const normalizeRoutingConfig = (
   return Object.keys(weights).length > 0 ? { AdditionalVersionWeights: weights } : undefined;
 };
 
-const validateProvisionedConcurrentExecutions = (value: number | undefined) =>
-  value === undefined || (Number.isFinite(value) && Number.isInteger(value) && value >= 1)
-    ? undefined
-    : new InvalidAliasProps({
-        message: "provisionedConcurrentExecutions must be a positive integer",
-      });
-
 export const AliasProvider = () =>
   Provider.effect(
     Alias,
@@ -265,7 +272,7 @@ export const AliasProvider = () =>
       ) {
         const config = yield* getProvisionedConcurrency(functionName, qualifier).pipe(
           Effect.repeat({
-            schedule: Schedule.spaced("1 second"),
+            schedule: Schedule.spaced("2 seconds"),
             until: (current) => current?.Status === "READY" || current?.Status === "FAILED",
             times: 45,
           }),
@@ -294,7 +301,7 @@ export const AliasProvider = () =>
       ) {
         const config = yield* getProvisionedConcurrency(functionName, qualifier).pipe(
           Effect.repeat({
-            schedule: Schedule.spaced("1 second"),
+            schedule: Schedule.spaced("2 seconds"),
             until: (current) => current === undefined,
             times: 45,
           }),
@@ -382,16 +389,22 @@ export const AliasProvider = () =>
         };
       };
 
+      const snapshotAliasWithConcurrency = Effect.fn(function* (
+        functionName: string,
+        alias: Lambda.AliasConfiguration,
+        region: string,
+      ) {
+        if (alias.Name === undefined) return undefined;
+        const provisionedConcurrency = yield* getProvisionedConcurrency(functionName, alias.Name);
+        return snapshotAlias(functionName, alias, region, provisionedConcurrency);
+      });
+
       return {
         stables: ["aliasArn", "aliasName", "functionName"],
         diff: Effect.fn(function* ({ id, olds, news }) {
           if (!isResolved(news)) return;
           const resolvedOlds = resolvedProps(olds);
           const resolvedNews = resolvedProps(news);
-          const invalidConcurrency = validateProvisionedConcurrentExecutions(
-            resolvedNews.provisionedConcurrentExecutions,
-          );
-          if (invalidConcurrency) return yield* invalidConcurrency;
           // An interrupted create persists the Version reference as missing
           // (see stripUnresolved); there is no old function to compare.
           if (resolvedOlds.version === undefined) return;
@@ -469,21 +482,7 @@ export const AliasProvider = () =>
                   Stream.runCollect,
                   Effect.flatMap((chunk) =>
                     Effect.forEach(Array.from(chunk), (alias) =>
-                      Effect.gen(function* () {
-                        const aliasName = alias.Name;
-                        if (aliasName === undefined) return undefined;
-                        const provisionedConcurrency = yield* getProvisionedConcurrency(
-                          functionName,
-                          aliasName,
-                        );
-                        const attrs = snapshotAlias(
-                          functionName,
-                          alias,
-                          region,
-                          provisionedConcurrency,
-                        );
-                        return attrs;
-                      }),
+                      snapshotAliasWithConcurrency(functionName, alias, region),
                     ).pipe(Effect.map((items) => items.filter((item) => item !== undefined))),
                   ),
                   Effect.catchTag("ResourceNotFoundException", () =>
@@ -496,10 +495,6 @@ export const AliasProvider = () =>
           }),
         reconcile: Effect.fn(function* ({ id, news, olds, output, session }) {
           const resolvedNews = resolvedProps(news);
-          const invalidConcurrency = validateProvisionedConcurrentExecutions(
-            resolvedNews.provisionedConcurrentExecutions,
-          );
-          if (invalidConcurrency) return yield* invalidConcurrency;
           const functionName = resolvedNews.version.functionName;
           const functionVersion = resolvedNews.version.version;
           const { region } = yield* AWSEnvironment.current;
