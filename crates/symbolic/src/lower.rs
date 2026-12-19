@@ -99,6 +99,9 @@ pub struct Module {
     /// A module of the library under a name of the file's own, with the name the library
     /// gives it: `import * as Arr from "effect/Array"`.
     pub aliases: Vec<(Sym, Sym)>,
+    /// One thing of a module of the library under a name of the file's own: the name, the
+    /// module and what it is there. `import { pipe } from "effect/Function"`.
+    pub members: Vec<(Sym, Sym, Sym)>,
 }
 
 impl Module {
@@ -118,6 +121,11 @@ impl Module {
         for alias in other.aliases {
             if !self.aliases.iter().any(|(known, _)| *known == alias.0) {
                 self.aliases.push(alias);
+            }
+        }
+        for member in other.members {
+            if !self.members.iter().any(|(known, ..)| *known == member.0) {
+                self.members.push(member);
             }
         }
         self.unread.extend(other.unread);
@@ -147,6 +155,13 @@ struct Lowering<'a> {
     /// one namespace, so a name imported under another (`{ a as b }`) is the name it is
     /// declared as, and a file imported as a namespace (`* as Rules`) is that namespace.
     imported: FxHashMap<String, Imported>,
+    /// The file is one of the prelude: a module of the library is what its name stands for
+    /// there, whatever the model declares under that name.
+    prelude: Option<Sym>,
+    /// What a file of the prelude declares: each is a function of its module.
+    own: FxHashMap<String, String>,
+    /// What a file of the prelude imports from another: a module, or one thing of one.
+    ambient: FxHashMap<String, (Sym, Option<Sym>)>,
 }
 
 /// What a name a file imports from another of the model's files stands for.
@@ -347,6 +362,22 @@ fn kind_of(name: &str) -> Kind {
 }
 
 pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<Module, String> {
+    lowered(source, path, file, names, None)
+}
+
+/// A file of the prelude: a module of the library, written in what the engine runs.
+pub fn prelude(source: &str, module: &str, file: u32, names: &mut Names) -> Result<Module, String> {
+    let of = names.of(module);
+    lowered(source, &format!("{module}.ts"), file, names, Some(of))
+}
+
+fn lowered(
+    source: &str,
+    path: &str,
+    file: u32,
+    names: &mut Names,
+    prelude: Option<Sym>,
+) -> Result<Module, String> {
     let allocator = Allocator::default();
     let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
     let parsed = Parser::new(&allocator, source, source_type).parse();
@@ -371,8 +402,71 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
         chain: 0,
         versioned: false,
         scopes: Vec::new(),
-        imported: imports_of(&tree),
+        imported: if prelude.is_some() {
+            FxHashMap::default()
+        } else {
+            imports_of(&tree)
+        },
+        prelude,
+        own: Default::default(),
+        ambient: Default::default(),
     };
+    if prelude.is_some() {
+        for name in ["Internal", "Math", "Object"]
+            .into_iter()
+            .chain(crate::prelude::MODULES.iter().map(|(name, _)| *name))
+        {
+            let of = lowering.names.of(name);
+            lowering.ambient.insert(name.to_string(), (of, None));
+        }
+        for statement in tree["body"].as_array().into_iter().flatten() {
+            // `import * as Option from "./Option.ts"` and `import { dual } from "./Function.ts"`.
+            if statement["type"] == "ImportDeclaration" {
+                let from = statement["source"]["value"].as_str().unwrap_or("");
+                let from = from.trim_start_matches("./").trim_end_matches(".ts");
+                let of = lowering.names.of(from);
+                for specifier in statement["specifiers"].as_array().into_iter().flatten() {
+                    let Some(local) = specifier["local"]["name"].as_str() else {
+                        continue;
+                    };
+                    let member = match specifier["type"].as_str() {
+                        Some("ImportNamespaceSpecifier") => None,
+                        _ => Some(
+                            lowering
+                                .names
+                                .of(specifier["imported"]["name"].as_str().unwrap_or(local)),
+                        ),
+                    };
+                    lowering.ambient.insert(local.to_string(), (of, member));
+                }
+                continue;
+            }
+            let exported = statement["type"] == "ExportNamedDeclaration";
+            let declaration = if exported {
+                &statement["declaration"]
+            } else {
+                statement
+            };
+            // What a file keeps to itself is under a name no code can write.
+            let held = |name: &str| {
+                if exported {
+                    crate::prelude::exported(name).to_string()
+                } else {
+                    format!("#{name}")
+                }
+            };
+            for declarator in declaration["declarations"].as_array().into_iter().flatten() {
+                if let Some(name) = declarator["id"]["name"].as_str() {
+                    lowering.own.insert(name.to_string(), held(name));
+                }
+            }
+            if declaration["type"] == "FunctionDeclaration"
+                && let Some(name) = declaration["id"]["name"].as_str()
+            {
+                lowering.own.insert(name.to_string(), held(name));
+            }
+        }
+    }
     let mut module = Module {
         classes: FxHashMap::default(),
         consts: Vec::new(),
@@ -382,8 +476,12 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
         files: Vec::new(),
         imports: Vec::new(),
         aliases: Vec::new(),
+        members: Vec::new(),
     };
     for statement in tree["body"].as_array().into_iter().flatten() {
+        if statement["type"] == "ImportDeclaration" && prelude.is_some() {
+            continue;
+        }
         if statement["type"] == "ImportDeclaration" && statement["importKind"] != "type" {
             // `import * as Arr from "effect/Array"` and `import { Array as Arr } from "effect"`.
             let from = statement["source"]["value"].as_str().unwrap_or("");
@@ -398,6 +496,28 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
                 {
                     let alias = (lowering.names.of(local), lowering.names.of(named));
                     module.aliases.push(alias);
+                }
+                // `import { pipe } from "effect/Function"`, and what `effect` itself gives of
+                // that module: `import { pipe } from "effect"`.
+                let of = match from.strip_prefix("effect/") {
+                    Some(of) => Some(of),
+                    None if from == "effect" => Some("Function"),
+                    None => None,
+                };
+                if let (Some("ImportSpecifier"), Some(of), Some(member), Some(local)) = (
+                    specifier["type"].as_str(),
+                    of,
+                    specifier["imported"]["name"].as_str(),
+                    specifier["local"]["name"].as_str(),
+                ) && specifier["importKind"] != "type"
+                    && member.starts_with(|first: char| first.is_ascii_lowercase())
+                {
+                    let member = (
+                        lowering.names.of(local),
+                        lowering.names.of(of),
+                        lowering.names.of(member),
+                    );
+                    module.members.push(member);
                 }
             }
             if let Some(from) = statement["source"]["value"]
@@ -520,6 +640,14 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
                     },
                 );
             }
+            Some("FunctionDeclaration") if prelude.is_some() => {
+                if let Some(name) = declaration["id"]["name"].as_str() {
+                    let held = lowering.own.get(name).cloned().unwrap_or_default();
+                    let sym = lowering.names.of(&held);
+                    let lowered = Expr::Function(lowering.function(declaration));
+                    module.consts.push((sym, lowered));
+                }
+            }
             Some("VariableDeclaration") => {
                 for declarator in declaration["declarations"].as_array().into_iter().flatten() {
                     let Some(name) = declarator["id"]["name"].as_str() else {
@@ -540,7 +668,12 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
                     }
                     // A function of the module, or a plain value: what handlers call by name.
                     if !init.is_null() {
-                        let sym = lowering.names.of(name);
+                        let held = lowering
+                            .own
+                            .get(name)
+                            .cloned()
+                            .unwrap_or_else(|| name.to_string());
+                        let sym = lowering.names.of(&held);
                         let lowered = lowering.expr(init);
                         module.consts.push((sym, lowered));
                     }
@@ -566,7 +699,92 @@ impl Lowering<'_> {
     }
 
     fn no(&mut self, node: &Json, what: &str) -> Expr {
+        // The prelude is written to be run whole: what of it is not read is a mistake in it.
+        if self.prelude.is_some() {
+            let line = self.line(node);
+            self.unread.push(Unread {
+                line,
+                what: what.to_string(),
+            });
+        }
         Expr::Unread(self.line(node), Arc::from(what))
+    }
+
+    /// A function of `Internal`, called: what the prelude asks of the engine.
+    fn native(&mut self, name: &'static str, args: Vec<Expr>, node: &Json) -> Expr {
+        Expr::Call(
+            Box::new(Expr::Lit(Value::Lib(Arc::new(Lib::Native(name))))),
+            args,
+            self.line(node),
+        )
+    }
+
+    /// In the prelude, a list or an object a function made is given another item or field
+    /// in place: `out.push(item)`, `out[key] = value`. The name then stands for the list
+    /// or object with that put in, which is the same to code that holds it under one name
+    /// only, as the prelude is written to.
+    fn put(&mut self, node: &Json) -> Option<Stmt> {
+        self.prelude?;
+        let expression = &node["expression"];
+        let local = |lowering: &Self, target: &Json| -> Option<Sym> {
+            let name = target["name"]
+                .as_str()
+                .filter(|_| target["type"] == "Identifier")?;
+            let scope = lowering.scopes.last()?;
+            (scope.declared.contains(name) && !scope.shared.contains(name))
+                .then(|| lowering.names.find(name))?
+        };
+        match expression["type"].as_str() {
+            Some("CallExpression")
+                if expression["callee"]["type"] == "MemberExpression"
+                    && expression["callee"]["computed"] != true
+                    && matches!(
+                        expression["callee"]["property"]["name"].as_str(),
+                        Some("push" | "unshift")
+                    ) =>
+            {
+                let sym = local(self, &expression["callee"]["object"])?;
+                let held = Item::Spread(Expr::Var(sym, 0));
+                let mut added: Vec<Item> = expression["arguments"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|argument| {
+                        if argument["type"] == "SpreadElement" {
+                            Item::Spread(self.expr(&argument["argument"]))
+                        } else {
+                            Item::One(self.expr(argument))
+                        }
+                    })
+                    .collect();
+                let items = if expression["callee"]["property"]["name"] == "push" {
+                    let mut items = vec![held];
+                    items.append(&mut added);
+                    items
+                } else {
+                    added.push(held);
+                    added
+                };
+                Some(Stmt::Assign(sym, Expr::Array(items)))
+            }
+            Some("AssignmentExpression")
+                if expression["operator"] == "=" && expression["left"]["type"] == "MemberExpression" =>
+            {
+                let left = &expression["left"];
+                let sym = local(self, &left["object"])?;
+                let key = if left["computed"] == true {
+                    self.expr(&left["property"])
+                } else {
+                    Expr::Lit(Value::str(left["property"]["name"].as_str().unwrap_or("")))
+                };
+                let value = self.expr(&expression["right"]);
+                Some(Stmt::Assign(
+                    sym,
+                    self.native("set", vec![Expr::Var(sym, 0), key, value], node),
+                ))
+            }
+            _ => None,
+        }
     }
 
     fn key(&mut self, node: &Json) -> Sym {
@@ -689,7 +907,8 @@ impl Lowering<'_> {
 
     fn stmt(&mut self, node: &Json) -> Vec<Stmt> {
         let form = node["type"].as_str().unwrap_or("?");
-        if !crate::support::runs_form("syntax", form) {
+        let written = self.prelude.is_some() && matches!(form, "ThrowStatement" | "TryStatement");
+        if !written && !crate::support::runs_form("syntax", form) {
             let what = format!("a statement the engine does not run: {form}");
             return vec![Stmt::Expr(self.no(node, &what))];
         }
@@ -716,6 +935,24 @@ impl Lowering<'_> {
                     )
                 })
                 .collect(),
+            Some("ExpressionStatement") if self.put(node).is_some() => self.put(node).into_iter().collect(),
+            // In the prelude, a throw is a call that stops what runs it: it is said that the
+            // code throws, and with what where that is written out.
+            Some("ThrowStatement") if self.prelude.is_some() => {
+                let thrown = &node["argument"];
+                let what = thrown["arguments"][0]["value"]
+                    .as_str()
+                    .or(thrown["value"].as_str())
+                    .unwrap_or("a call of the library")
+                    .to_string();
+                vec![Stmt::Expr(self.native(
+                    "throw",
+                    vec![Expr::Lit(Value::str(&what))],
+                    node,
+                ))]
+            }
+            // And what is tried is run: where it throws, that is said, and nothing is caught.
+            Some("TryStatement") if self.prelude.is_some() => self.block(&node["block"]),
             // A name given another value, as a statement of its own.
             Some("ExpressionStatement")
                 if matches!(
@@ -966,6 +1203,39 @@ impl Lowering<'_> {
                 if name == "undefined" {
                     return Expr::Lit(Value::Undef);
                 }
+                if let Some(of) = self.prelude
+                    && !self.scopes.iter().any(|scope| scope.declared.contains(name))
+                {
+                    // Another function of the same module, or a module of the library.
+                    if let Some(held) = self.own.get(name).cloned() {
+                        let member = self.names.of(&held);
+                        return Expr::Member(
+                            Box::new(Expr::Lit(Value::Lib(Arc::new(Lib::Module(of))))),
+                            member,
+                        );
+                    }
+                    match self.ambient.get(name) {
+                        Some((module, None)) => {
+                            return Expr::Lit(Value::Lib(Arc::new(Lib::Module(*module))));
+                        }
+                        Some((module, Some(member))) => {
+                            return Expr::Member(
+                                Box::new(Expr::Lit(Value::Lib(Arc::new(Lib::Module(*module))))),
+                                *member,
+                            );
+                        }
+                        None if !matches!(name, "NaN" | "Infinity") => {
+                            let what = format!("{name}, which the prelude does not declare");
+                            return self.no(node, &what);
+                        }
+                        None => {}
+                    }
+                }
+                if matches!(name, "NaN" | "Infinity")
+                    && !self.scopes.iter().any(|scope| scope.declared.contains(name))
+                {
+                    return Expr::Lit(Value::Num(if name == "NaN" { f64::NAN } else { f64::INFINITY }));
+                }
                 let name = match self.import_of(name) {
                     Some(Imported::Renamed(declared)) => declared.clone(),
                     _ => name.to_string(),
@@ -1082,6 +1352,11 @@ impl Lowering<'_> {
                 // `+x` is the number `x` is: what negating it twice gives.
                 Some("+") => Expr::Neg(Box::new(Expr::Neg(Box::new(self.expr(&node["argument"]))))),
                 Some("void") => Expr::Lit(Value::Undef),
+                Some("typeof") => Expr::Call(
+                    Box::new(Expr::Lit(Value::Lib(Arc::new(Lib::Native("typeof"))))),
+                    vec![self.expr(&node["argument"])],
+                    self.line(node),
+                ),
                 other => {
                     let what = format!("the operator {}", other.unwrap_or("?"));
                     self.no(node, &what)

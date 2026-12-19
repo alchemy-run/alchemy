@@ -36,7 +36,7 @@ import { binary } from "../src/Native.ts";
  * yields second, and what runs beside a handler last.
  */
 const TIERS: ReadonlyArray<ReadonlyArray<string>> = [
-  "Match Option Result Array Record Struct Predicate Boolean Number String Order Ordering Equal Equivalence Tuple Function Optic UndefinedOr Data Brand",
+  "Match Option Result Array Record Struct Predicate Boolean Number String Order Ordering Equal Equivalence Tuple Function Optic UndefinedOr Reducer Combiner Data Brand",
   "Effect Exit Cause Duration DateTime BigDecimal BigInt Rational HashMap HashSet Chunk Iterable Redacted Filter Schema Context",
   "Stream Sink Channel Ref SynchronizedRef SubscriptionRef Queue PubSub Deferred Fiber Schedule Scope Layer Cache Random Clock MutableHashMap MutableHashSet MutableRef MutableList Trie Graph",
 ].map((tier) => tier.split(" "));
@@ -129,8 +129,8 @@ const report = async (): Promise<ReadonlyArray<Module>> => {
       });
       const count = (standing: Standing) =>
         entries.filter((entry) => entry.standing === standing).length;
-      const ran = count("runs") + count("refused");
-      const missing = count("missing") + count("opaque");
+      const ran = count("runs");
+      const missing = count("missing") + count("opaque") + count("refused");
       out.push({
         module,
         tier: tier + 1,

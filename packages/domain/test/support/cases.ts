@@ -106,6 +106,77 @@ const Pin = Schema.TaggedStruct("Pin", { at: Schema.Number, note: Schema.optiona
 `;
 
 export const cases: ReadonlyArray<Case> = [
+  // What a list and a text are asked.
+  {
+    rows: ["method:findIndex"],
+    js: "s.list.findIndex((item) => item < 3) === 1 && s.list.findIndex((item, at) => item > 9 || at > 9) === -1",
+  },
+  {
+    rows: ["method:findLast"],
+    js: "s.list.findLast((item) => item < 3) === 2 && s.list.findLast((item) => item > 9) === undefined",
+  },
+  {
+    rows: ["method:findLastIndex"],
+    js: "s.list.findLastIndex((item) => item < 3) === 2 && s.none.findLastIndex(() => true) === -1",
+  },
+  {
+    rows: ["method:at"],
+    js: "s.list.at(0) === 3 && s.list.at(-1) === 2 && s.list.at(9) === undefined && s.text.at(-1) === 'c' && s.text.at(5) === undefined",
+  },
+  {
+    rows: ["method:indexOf"],
+    js: "s.list.indexOf(1) === 1 && s.list.indexOf(9) === -1 && s.text.indexOf('c') === 2 && s.text.indexOf('z') === -1 && s.text.indexOf('a', 1) === -1",
+  },
+  {
+    rows: ["method:join"],
+    js: "s.list.join('-') === '3-1-2' && s.list.join() === '3,1,2' && [1, null, undefined, 'a'].join('') === '1a' && s.none.join('-') === ''",
+  },
+  {
+    rows: ["method:split"],
+    js: "s.text.split('b').length === 2 && s.text.split('')[2] === 'c' && s.text.split('z')[0] === 'abc' && 'a,b,c'.split(',', 2).length === 2 && s.empty.split('').length === 0 && s.empty.split(',').length === 1 && s.text.split()[0] === 'abc'",
+  },
+  {
+    rows: ["method:text.slice"],
+    js: "s.text.slice(1) === 'bc' && s.text.slice(-2, -1) === 'b' && s.text.slice(2, 1) === '' && s.text.slice() === 'abc'",
+  },
+  {
+    rows: ["method:substring"],
+    js: "s.text.substring(1) === 'bc' && s.text.substring(2, 0) === 'ab' && s.text.substring(-1, 1) === 'a'",
+  },
+  {
+    rows: ["method:lastIndexOf"],
+    js: "'abcabc'.lastIndexOf('b') === 4 && 'abcabc'.lastIndexOf('b', 3) === 1 && s.text.lastIndexOf('z') === -1",
+  },
+  {
+    rows: ["method:charAt"],
+    js: "s.text.charAt(1) === 'b' && s.text.charAt(9) === '' && s.text.charAt() === 'a'",
+  },
+  {
+    rows: ["method:charCodeAt"],
+    js: "s.text.charCodeAt(0) === 97 && s.text.charCodeAt(9) !== s.text.charCodeAt(9)",
+  },
+  {
+    rows: ["method:codePointAt"],
+    js: "s.text.codePointAt(1) === 98 && s.text.codePointAt(9) === undefined",
+  },
+  {
+    rows: ["method:padStart"],
+    js: "s.text.padStart(5) === '  abc' && s.text.padStart(6, 'xy') === 'xyxabc' && s.text.padStart(2) === 'abc'",
+  },
+  {
+    rows: ["method:padEnd"],
+    js: "s.text.padEnd(5, '-') === 'abc--' && s.text.padEnd(1) === 'abc'",
+  },
+  { rows: ["method:repeat"], js: "s.text.repeat(2) === 'abcabc' && s.text.repeat(0) === ''" },
+  {
+    rows: ["method:replace"],
+    js: "'aXbXc'.replace('X', '-') === 'a-bXc' && s.text.replace('z', '-') === 'abc'",
+  },
+  {
+    rows: ["method:replaceAll"],
+    js: "'aXbXc'.replaceAll('X', '-') === 'a-b-c' && s.text.replaceAll('', '-') === '-a-b-c-'",
+  },
+  { rows: ["method:text.concat"], js: "s.text.concat('d', 1) === 'abcd1'" },
   // Expressions.
   {
     rows: ["syntax:ArrayExpression", "syntax:SpreadElement"],
@@ -350,7 +421,10 @@ export const cases: ReadonlyArray<Case> = [
     js: "+s.one === 1 && +s.flag === 1 && +s.nothing === 0 && same(+s.list[9], 0 / 0)",
   },
   { rows: ["unary:void", "syntax:UnaryExpression"], js: "void s.one === undefined" },
-  { rows: ["unary:typeof"], js: "typeof s.one === 'number'", refused: true },
+  {
+    rows: ["unary:typeof"],
+    js: "typeof s.one === 'number' && typeof s.text === 'string' && typeof s.flag === 'boolean' && typeof s.nothing === 'object' && typeof s.list === 'object' && typeof s.pair === 'object' && typeof undefined === 'undefined' && typeof inc === 'function' && typeof Math.abs === 'function'",
+  },
   {
     rows: ["unary:delete"],
     js: "(() => { const o = { a: 1 }; delete o.a; return o.a === undefined; })()",

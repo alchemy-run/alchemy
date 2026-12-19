@@ -1,0 +1,756 @@
+//! What the library written in the prelude asks of the engine, and what a text is asked.
+//!
+//! The prelude is written in the TypeScript a model is written in, and that cannot say
+//! everything: what kind of value something is, that a call throws, a list put in order.
+//! Each of those is a function of `Internal` here.
+
+use crate::eval::{Host, Program, Res, equal, lib, unread};
+use crate::ir::*;
+use std::sync::Arc;
+
+/// The functions of `Internal`.
+pub const NAMES: &[&str] = &[
+    "dual",
+    "typeof",
+    "kind",
+    "throw",
+    "equal",
+    "sort",
+    "fromEntries",
+    "has",
+    "number",
+    "string",
+    "pipe",
+    "fixed",
+    "set",
+    "omit",
+    "isInteger",
+    "tagged",
+    "list",
+    "unread",
+    "strict",
+    "read",
+    "in",
+    "iterable",
+    "instanceOf",
+    "isError",
+    "identical",
+];
+
+/// What a text is asked that the engine answers.
+pub const TEXT: &[&str] = &[
+    "startsWith",
+    "endsWith",
+    "includes",
+    "trim",
+    "trimStart",
+    "trimEnd",
+    "toLowerCase",
+    "toUpperCase",
+    "split",
+    "slice",
+    "substring",
+    "indexOf",
+    "lastIndexOf",
+    "charAt",
+    "charCodeAt",
+    "codePointAt",
+    "at",
+    "padStart",
+    "padEnd",
+    "repeat",
+    "replace",
+    "replaceAll",
+    "concat",
+];
+
+/// What JavaScript trims from the ends of a text: its white space and its line ends.
+pub fn blank(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
+    )
+}
+
+/// The number a text is, as `Number(text)` reads it: white space at its ends is left out,
+/// an empty text is nought, and anything that is not a number written out is no number.
+pub fn number_of(text: &str) -> f64 {
+    let text = text.trim_matches(blank);
+    if text.is_empty() {
+        return 0.0;
+    }
+    let radix = |digits: &str, radix: u32| {
+        if digits.is_empty() || !digits.chars().all(|digit| digit.is_digit(radix)) {
+            return f64::NAN;
+        }
+        digits.chars().fold(0.0, |sum, digit| {
+            sum * f64::from(radix) + f64::from(digit.to_digit(radix).unwrap_or(0))
+        })
+    };
+    match text.get(..2) {
+        Some("0x" | "0X") => return radix(&text[2..], 16),
+        Some("0o" | "0O") => return radix(&text[2..], 8),
+        Some("0b" | "0B") => return radix(&text[2..], 2),
+        _ => {}
+    }
+    match text {
+        "Infinity" | "+Infinity" => return f64::INFINITY,
+        "-Infinity" => return f64::NEG_INFINITY,
+        _ => {}
+    }
+    // Digits, one point, and an exponent: nothing else Rust reads as a number is one here.
+    let plain = text
+        .chars()
+        .all(|letter| letter.is_ascii_digit() || matches!(letter, '.' | 'e' | 'E' | '+' | '-'))
+        && text.chars().any(|letter| letter.is_ascii_digit());
+    if !plain {
+        return f64::NAN;
+    }
+    text.parse::<f64>().unwrap_or(f64::NAN)
+}
+
+impl Program {
+    /// What kind of value something is, finer than `typeof`: a list and nothing are their own.
+    pub(crate) fn kind_of_value(&self, value: &Value) -> &'static str {
+        match value {
+            Value::Undef => "undefined",
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Num(_) => "number",
+            Value::Str(_) => "string",
+            Value::Arr(_) => "array",
+            Value::Obj(_) => "object",
+            Value::Fn(_) => "function",
+            Value::Lib(inner) => match &**inner {
+                Lib::Member(..)
+                | Lib::Send(_)
+                | Lib::Start(_)
+                | Lib::Method(..)
+                | Lib::Modify(..)
+                | Lib::Partial(..)
+                | Lib::Slot(_)
+                | Lib::Is(_)
+                | Lib::Tagged(..)
+                | Lib::Match(..)
+                | Lib::Native(_)
+                | Lib::Dual(..)
+                | Lib::Curried(..)
+                | Lib::Op(_)
+                | Lib::StreamOp(..)
+                | Lib::Class(_) => "function",
+                _ => "object",
+            },
+        }
+    }
+
+    /// A function of `Internal`, called.
+    pub(crate) fn native(
+        &self,
+        name: &str,
+        mut args: Vec<Value>,
+        line: u32,
+        host: &mut Option<&mut dyn Host>,
+    ) -> Res<Value> {
+        let mut next = || {
+            if args.is_empty() {
+                Value::Undef
+            } else {
+                args.remove(0)
+            }
+        };
+        match name {
+            "dual" => {
+                let by = next();
+                Ok(lib(Lib::Dual(by, next())))
+            }
+            "typeof" => Ok(Value::str(match self.kind_of_value(&next()) {
+                "null" | "array" => "object",
+                kind => kind,
+            })),
+            "kind" => Ok(Value::str(self.kind_of_value(&next()))),
+            "throw" => match next() {
+                Value::Str(what) => unread(line, format!("{what}, which throws")),
+                _ => unread(line, "a call of the library that throws"),
+            },
+            "equal" => {
+                let left = next();
+                Ok(Value::Bool(equal(&left, &next())))
+            }
+            // A list in the order a function gives: two it calls the same stay as they were.
+            "sort" => {
+                let Value::Arr(items) = next() else {
+                    return unread(line, "something put in order that is no list");
+                };
+                let compare = next();
+                let mut sorted: Vec<Value> = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    // The place after the last one it is not before.
+                    let (mut low, mut high) = (0, sorted.len());
+                    while low < high {
+                        let middle = (low + high) / 2;
+                        let order =
+                            self.call(&compare, vec![item.clone(), sorted[middle].clone()], line, host)?;
+                        match order {
+                            Value::Num(order) if order < 0.0 => high = middle,
+                            Value::Num(_) => low = middle + 1,
+                            _ => return unread(line, "an order that gives something that is no number"),
+                        }
+                    }
+                    sorted.insert(low, item.clone());
+                }
+                Ok(Value::Arr(Arc::new(sorted)))
+            }
+            // An object of pairs: a key written twice holds what was written last, where it
+            // was first written.
+            "fromEntries" => {
+                let Value::Arr(pairs) = next() else {
+                    return unread(line, "an object made of something that is no list of pairs");
+                };
+                let mut fields: Vec<(Sym, Value)> = Vec::with_capacity(pairs.len());
+                for pair in pairs.iter() {
+                    let Value::Arr(pair) = pair else {
+                        return unread(line, "an object made of something that is no list of pairs");
+                    };
+                    let key = match pair.first() {
+                        Some(Value::Str(key)) => self.names.met(key),
+                        Some(Value::Num(key)) => self.names.met(&written(*key)),
+                        _ => return unread(line, "a key that is no text and no number"),
+                    };
+                    let value = pair.get(1).cloned().unwrap_or(Value::Undef);
+                    match fields.iter_mut().find(|(name, _)| *name == key) {
+                        Some(slot) => slot.1 = value,
+                        None => fields.push((key, value)),
+                    }
+                }
+                Ok(Value::Obj(Arc::new(Obj { class: None, fields })))
+            }
+            "has" => {
+                let of = next();
+                let key = match next() {
+                    Value::Str(key) => self.names.find(&key),
+                    Value::Num(key) => self.names.find(&written(key)),
+                    _ => None,
+                };
+                Ok(Value::Bool(match (&of, key) {
+                    (Value::Obj(obj), _) if obj.class == Some(self.given) => {
+                        return unread(
+                            line,
+                            "the fields of what a handler is given, which the engine does not give all of",
+                        );
+                    }
+                    (Value::Obj(obj), Some(key)) => obj.get(key).is_some(),
+                    _ => false,
+                }))
+            }
+            // `Number(value)`: a text is the number written in it.
+            "number" => match next() {
+                Value::Str(text) => Ok(Value::Num(number_of(&text))),
+                Value::Arr(_) | Value::Obj(_) | Value::Fn(_) | Value::Lib(_) => {
+                    unread(line, "something made, turned into a number")
+                }
+                other => Ok(Value::Num(other.number().unwrap_or(f64::NAN))),
+            },
+            // `String(value)`.
+            "string" => match next().text() {
+                Some(text) => Ok(Value::Str(Arc::from(text))),
+                None => unread(line, "something made, turned into a text"),
+            },
+            // `pipe(value, f, g)`: each is called with what the one before gave.
+            "pipe" => {
+                let mut value = next();
+                for step in args {
+                    value = self.call(&step, vec![value], line, host)?;
+                }
+                Ok(value)
+            }
+            // `number.toFixed(digits)`, of a whole number of digits from none to twenty.
+            "fixed" => match (next(), next()) {
+                (Value::Num(number), Value::Num(digits))
+                    if digits.fract() == 0.0 && (0.0..=20.0).contains(&digits) && number.abs() < 1e21 =>
+                {
+                    if !number.is_finite() {
+                        return Ok(Value::Str(Arc::from(written(number))));
+                    }
+                    // Rust rounds a half to even on the digits written, where JavaScript
+                    // rounds the exact number a half up: the same, but for a tie, and the
+                    // exact number is seldom one. A tie is not followed.
+                    let scaled = number.abs() * 10f64.powi(digits as i32);
+                    if (scaled - scaled.floor() - 0.5).abs() < 1e-9 {
+                        return unread(line, "a number written to so many digits that falls on a half");
+                    }
+                    let text = format!("{:.*}", digits as usize, number);
+                    // Nought is written with no sign.
+                    let nought = text.chars().all(|digit| matches!(digit, '-' | '0' | '.'));
+                    Ok(Value::Str(Arc::from(if nought {
+                        text.trim_start_matches('-')
+                    } else {
+                        &text
+                    })))
+                }
+                _ => unread(
+                    line,
+                    "a number written to a count of digits the engine does not follow",
+                ),
+            },
+            // A list or an object with something put in it: `out[key] = value`.
+            "set" => match (next(), next()) {
+                (Value::Arr(items), Value::Num(at))
+                    if at >= 0.0 && at.fract() == 0.0 && at <= items.len() as f64 =>
+                {
+                    let mut items = items.as_ref().clone();
+                    let value = next();
+                    if at as usize == items.len() {
+                        items.push(value);
+                    } else {
+                        items[at as usize] = value;
+                    }
+                    Ok(Value::Arr(Arc::new(items)))
+                }
+                (Value::Arr(_), _) => unread(line, "a place past the end of a list given a value"),
+                (Value::Obj(obj), key) => {
+                    let key = match key {
+                        Value::Str(key) => self.names.met(&key),
+                        Value::Num(key) => self.names.met(&written(key)),
+                        _ => return unread(line, "a key that is no text and no number"),
+                    };
+                    let value = next();
+                    let mut fields = obj.fields.clone();
+                    match fields.iter_mut().find(|(name, _)| *name == key) {
+                        Some(slot) => slot.1 = value,
+                        None => fields.push((key, value)),
+                    }
+                    Ok(Value::Obj(Arc::new(Obj {
+                        class: obj.class,
+                        fields,
+                    })))
+                }
+                _ => unread(line, "a field given a value, of something that is no object"),
+            },
+            // An object without one of its fields.
+            "omit" => match (next(), next()) {
+                (Value::Obj(obj), key) => {
+                    let key = match key {
+                        Value::Str(key) => self.names.find(&key),
+                        Value::Num(key) => self.names.find(&written(key)),
+                        _ => None,
+                    };
+                    Ok(Value::Obj(Arc::new(Obj {
+                        class: obj.class,
+                        fields: obj
+                            .fields
+                            .iter()
+                            .filter(|(name, _)| Some(*name) != key)
+                            .cloned()
+                            .collect(),
+                    })))
+                }
+                _ => unread(line, "a field taken out of something that is no object"),
+            },
+            // Whether something made carries a tag.
+            "tagged" => {
+                let value = next();
+                Ok(Value::Bool(match (self.tag_of(&value), next()) {
+                    (Some(held), Value::Str(tag)) => held == tag,
+                    _ => false,
+                }))
+            }
+            // Something a loop reads, as a list: a text is its letters.
+            "list" => match next() {
+                Value::Arr(items) => Ok(Value::Arr(items)),
+                Value::Str(text) => Ok(Value::Arr(Arc::new(
+                    text.chars()
+                        .map(|letter| Value::str(&letter.to_string()))
+                        .collect(),
+                ))),
+                _ => unread(line, "a list made of something that is no list and no text"),
+            },
+            "unread" => match next() {
+                Value::Str(what) => unread(line, what.to_string()),
+                _ => unread(line, "a call of the library the engine does not follow"),
+            },
+            // `left === right`.
+            "strict" => {
+                let left = next();
+                match left.same(&next()) {
+                    Some(same) => Ok(Value::Bool(same)),
+                    None => unread(
+                        line,
+                        "whether two things made are one and the same, which is not followed",
+                    ),
+                }
+            }
+            // `of[key]`, where `of` may be anything: what is no object holds nothing.
+            "read" => {
+                let of = next();
+                let key = next();
+                match (&of, &key) {
+                    (Value::Obj(obj), _) if obj.class == Some(self.given) => unread(
+                        line,
+                        "a field of what a handler is given, which the engine does not give all of",
+                    ),
+                    (Value::Obj(obj), Value::Str(key)) => Ok(self
+                        .names
+                        .find(key)
+                        .and_then(|key| obj.get(key).cloned())
+                        .unwrap_or(Value::Undef)),
+                    (Value::Obj(obj), Value::Num(key)) => Ok(self
+                        .names
+                        .find(&written(*key))
+                        .and_then(|key| obj.get(key).cloned())
+                        .unwrap_or(Value::Undef)),
+                    (Value::Arr(items), Value::Num(at)) if *at >= 0.0 && at.fract() == 0.0 => {
+                        Ok(items.get(*at as usize).cloned().unwrap_or(Value::Undef))
+                    }
+                    (Value::Arr(items), Value::Str(key)) if &**key == "length" => {
+                        Ok(Value::Num(items.len() as f64))
+                    }
+                    (Value::Lib(_), _) => {
+                        unread(line, "a field of something of the library, read by its name")
+                    }
+                    _ => Ok(Value::Undef),
+                }
+            }
+            // `key in of`, of what something made holds itself.
+            "in" => {
+                let of = next();
+                let key = next();
+                match (&of, &key) {
+                    (Value::Obj(obj), _) if obj.class == Some(self.given) => unread(
+                        line,
+                        "the fields of what a handler is given, which the engine does not give all of",
+                    ),
+                    (Value::Obj(obj), Value::Str(key)) => Ok(Value::Bool(
+                        self.names.find(key).is_some_and(|key| obj.get(key).is_some())
+                            || (&**key == "pipe" && self.piped(obj)),
+                    )),
+                    (Value::Obj(obj), Value::Num(key)) => Ok(Value::Bool(
+                        self.names
+                            .find(&written(*key))
+                            .is_some_and(|key| obj.get(key).is_some()),
+                    )),
+                    (Value::Arr(items), Value::Num(at)) => Ok(Value::Bool(
+                        *at >= 0.0 && at.fract() == 0.0 && (*at as usize) < items.len(),
+                    )),
+                    (Value::Arr(_), Value::Str(key)) => Ok(Value::Bool(&**key == "length")),
+                    (Value::Lib(_) | Value::Fn(_), _) => {
+                        unread(line, "whether a function or something of the library has a field")
+                    }
+                    _ => Ok(Value::Bool(false)),
+                }
+            }
+            // Whether a loop can read it: a list, a text, and what the library makes.
+            "iterable" => match next() {
+                Value::Arr(_) | Value::Str(_) => Ok(Value::Bool(true)),
+                Value::Obj(obj) => Ok(Value::Bool(self.piped(&obj))),
+                Value::Lib(_) => unread(line, "whether something of the library can be looped over"),
+                _ => Ok(Value::Bool(false)),
+            },
+            // `value instanceof Class`, of a class the model declares.
+            "instanceOf" => {
+                let value = next();
+                let Value::Lib(class) = next() else {
+                    return unread(line, "instanceof something that is no class of the model");
+                };
+                let Lib::Class(class) = &*class else {
+                    return unread(line, "instanceof something that is no class of the model");
+                };
+                match &value {
+                    Value::Obj(obj) => Ok(Value::Bool(obj.class == Some(*class))),
+                    Value::Lib(_) => unread(line, "whether something of the library is of a class"),
+                    _ => Ok(Value::Bool(false)),
+                }
+            }
+            // `left === right`, where the two may be things made: `true`, `false`, or
+            // nothing where it is not followed. One thing read twice is itself, and two
+            // that hold other things are not one: of two made apart that hold the same,
+            // whether the code made one of them from the other is not followed.
+            "identical" => {
+                let left = next();
+                let right = next();
+                let one = match (&left, &right) {
+                    (Value::Arr(a), Value::Arr(b)) => Arc::ptr_eq(a, b),
+                    (Value::Obj(a), Value::Obj(b)) => Arc::ptr_eq(a, b),
+                    (Value::Fn(a), Value::Fn(b)) => Arc::ptr_eq(a, b),
+                    (Value::Lib(a), Value::Lib(b)) => Arc::ptr_eq(a, b),
+                    _ => false,
+                };
+                Ok(match left.same(&right) {
+                    _ if one => Value::Bool(true),
+                    Some(same) if !matches!(left, Value::Lib(_) | Value::Fn(_)) => Value::Bool(same),
+                    None if !equal(&left, &right) => Value::Bool(false),
+                    _ => Value::Undef,
+                })
+            }
+            // Whether something is an `Error`: nothing plain is, and what a class of the
+            // model makes is not asked.
+            "isError" => match next() {
+                Value::Obj(obj) if obj.class.is_some() => {
+                    unread(line, "whether an instance of a class is an Error")
+                }
+                Value::Lib(_) => unread(line, "whether something of the library is an Error"),
+                _ => Ok(Value::Bool(false)),
+            },
+            "isInteger" => Ok(Value::Bool(
+                matches!(next(), Value::Num(number) if number.is_finite() && number.fract() == 0.0),
+            )),
+            _ => unread(
+                line,
+                format!("Internal.{name}, which the engine has no model for"),
+            ),
+        }
+    }
+
+    /// What a text is asked. A text is read by its halves of sixteen bits, as JavaScript
+    /// reads it: one cut through the middle of a letter is no text the engine holds.
+    pub(crate) fn text_method(&self, text: &str, name: &str, args: &[Value], line: u32) -> Res<Value> {
+        // What it is asked about is a text: JavaScript makes one of anything else.
+        let asked = |at: usize| match args.get(at) {
+            Some(Value::Str(other)) => Ok(other.clone()),
+            _ => unread(
+                line,
+                format!(".{name} of a text, given something that is not a text"),
+            ),
+        };
+        let most = |count: usize| match args.len() <= count {
+            true => Ok(()),
+            false => unread(line, format!(".{name} of a text, given more than it takes")),
+        };
+        // A place: a whole number, where what is not there is `otherwise`.
+        let place = |at: usize, otherwise: f64| match args.get(at) {
+            None | Some(Value::Undef) => Ok(otherwise),
+            Some(Value::Num(at)) if at.is_nan() => Ok(0.0),
+            Some(Value::Num(at)) => Ok(at.trunc()),
+            Some(_) => unread(line, format!(".{name} of a text, at something that is no number")),
+        };
+        let halves: Vec<u16> = text.encode_utf16().collect();
+        let length = halves.len() as f64;
+        let cut = |from: f64, to: f64| -> Res<Value> {
+            let (from, to) = (from.clamp(0.0, length) as usize, to.clamp(0.0, length) as usize);
+            if from >= to {
+                return Ok(Value::str(""));
+            }
+            match String::from_utf16(&halves[from..to]) {
+                Ok(part) => Ok(Value::str(&part)),
+                Err(_) => unread(line, "half a letter cut out of a text"),
+            }
+        };
+        // Where one run of halves is found in another, looking from a place on or back.
+        let find = |needle: &[u16], from: usize, back: bool| -> Option<usize> {
+            if needle.len() > halves.len() {
+                return None;
+            }
+            let last = halves.len() - needle.len();
+            if back {
+                (0..=from.min(last))
+                    .rev()
+                    .find(|at| halves[*at..].starts_with(needle))
+            } else {
+                (from..=last).find(|at| halves[*at..].starts_with(needle))
+            }
+        };
+        let count = |at: usize| match args.get(at) {
+            Some(Value::Num(count)) if count.is_nan() => Ok(0.0),
+            Some(Value::Num(count)) => Ok(count.trunc()),
+            None | Some(Value::Undef) => Ok(0.0),
+            Some(_) => unread(line, format!(".{name} of a text, by something that is no number")),
+        };
+        Ok(match name {
+            // Each may be given where to look from, or for `endsWith` where the text ends.
+            "startsWith" | "endsWith" | "includes" => {
+                most(2)?;
+                let other: Vec<u16> = asked(0)?.encode_utf16().collect();
+                let at = place(1, if name == "endsWith" { length } else { 0.0 })?.clamp(0.0, length) as usize;
+                Value::Bool(match name {
+                    "startsWith" => halves[at..].starts_with(&other),
+                    "endsWith" => halves[..at].ends_with(&other),
+                    _ => find(&other, at, false).is_some(),
+                })
+            }
+            "trim" | "trimStart" | "trimEnd" | "toLowerCase" | "toUpperCase" => {
+                most(0)?;
+                match name {
+                    "trim" => Value::str(text.trim_matches(blank)),
+                    "trimStart" => Value::str(text.trim_start_matches(blank)),
+                    "trimEnd" => Value::str(text.trim_end_matches(blank)),
+                    "toLowerCase" => Value::str(&text.to_lowercase()),
+                    _ => Value::str(&text.to_uppercase()),
+                }
+            }
+            // `text.slice(from, to)`: a place below nothing counts from the end.
+            "slice" => {
+                most(2)?;
+                let end = |at: f64| if at < 0.0 { (length + at).max(0.0) } else { at };
+                return cut(end(place(0, 0.0)?), end(place(1, length)?));
+            }
+            // `text.substring(from, to)`: a place below nothing is the start, and the two
+            // are taken in order.
+            "substring" => {
+                most(2)?;
+                let (from, to) = (place(0, 0.0)?.max(0.0), place(1, length)?.max(0.0));
+                return cut(from.min(to), from.max(to));
+            }
+            "indexOf" | "lastIndexOf" => {
+                most(2)?;
+                let needle: Vec<u16> = asked(0)?.encode_utf16().collect();
+                let back = name == "lastIndexOf";
+                let from = place(1, if back { length } else { 0.0 })?.clamp(0.0, length) as usize;
+                Value::Num(find(&needle, from, back).map_or(-1.0, |at| at as f64))
+            }
+            "charAt" | "at" => {
+                most(1)?;
+                let at = place(0, 0.0)?;
+                let at = if name == "at" && at < 0.0 { length + at } else { at };
+                if at < 0.0 || at >= length {
+                    return Ok(if name == "at" {
+                        Value::Undef
+                    } else {
+                        Value::str("")
+                    });
+                }
+                return cut(at, at + 1.0);
+            }
+            "charCodeAt" => {
+                most(1)?;
+                let at = place(0, 0.0)?;
+                Value::Num(if at < 0.0 || at >= length {
+                    f64::NAN
+                } else {
+                    f64::from(halves[at as usize])
+                })
+            }
+            "codePointAt" => {
+                most(1)?;
+                let at = place(0, 0.0)?;
+                if at < 0.0 || at >= length {
+                    return Ok(Value::Undef);
+                }
+                let at = at as usize;
+                let first = halves[at];
+                match (first, halves.get(at + 1)) {
+                    (0xd800..=0xdbff, Some(second @ 0xdc00..=0xdfff)) => Value::Num(f64::from(
+                        0x10000 + ((u32::from(first) - 0xd800) << 10) + (u32::from(*second) - 0xdc00),
+                    )),
+                    _ => Value::Num(f64::from(first)),
+                }
+            }
+            "padStart" | "padEnd" => {
+                most(2)?;
+                let to = count(0)?;
+                let with: Vec<u16> = match args.get(1) {
+                    None | Some(Value::Undef) => vec![32],
+                    Some(Value::Str(with)) => with.encode_utf16().collect(),
+                    Some(_) => {
+                        return unread(line, format!(".{name} of a text, with something that is no text"));
+                    }
+                };
+                if to <= length || with.is_empty() {
+                    return Ok(Value::str(text));
+                }
+                if to > 10_000.0 {
+                    return unread(line, format!(".{name} of a text, to more than ten thousand"));
+                }
+                let pad: Vec<u16> = with
+                    .iter()
+                    .copied()
+                    .cycle()
+                    .take((to - length) as usize)
+                    .collect();
+                let Ok(pad) = String::from_utf16(&pad) else {
+                    return unread(line, "half a letter cut out of a text");
+                };
+                Value::str(&if name == "padStart" {
+                    format!("{pad}{text}")
+                } else {
+                    format!("{text}{pad}")
+                })
+            }
+            "repeat" => {
+                most(1)?;
+                let times = count(0)?;
+                if times < 0.0 || !times.is_finite() {
+                    return unread(
+                        line,
+                        ".repeat of a text, a count of times below none, which throws",
+                    );
+                }
+                if times * length > 100_000.0 {
+                    return unread(line, ".repeat of a text, to more than a hundred thousand");
+                }
+                Value::str(&text.repeat(times as usize))
+            }
+            // What is looked for is a text: the first of it, or each of it, is put in the
+            // other's place. `$` in what is put there is a pattern of its own, and is not followed.
+            "replace" | "replaceAll" => {
+                most(2)?;
+                let (from, to) = (asked(0)?, asked(1)?);
+                if to.contains('$') {
+                    return unread(line, format!(".{name} of a text, with a `$` in what is put in"));
+                }
+                Value::str(&if name == "replaceAll" {
+                    if from.is_empty() {
+                        // Between every two halves, and at both ends.
+                        let mut out = String::new();
+                        for letter in text.chars() {
+                            if letter.len_utf16() > 1 {
+                                return unread(line, "half a letter cut out of a text");
+                            }
+                            out.push_str(&to);
+                            out.push(letter);
+                        }
+                        out.push_str(&to);
+                        out
+                    } else {
+                        text.replace(&*from, &to)
+                    }
+                } else {
+                    text.replacen(&*from, &to, 1)
+                })
+            }
+            "concat" => {
+                let mut out = text.to_string();
+                for arg in args {
+                    match arg.text() {
+                        Some(part) => out.push_str(&part),
+                        None => return unread(line, ".concat of a text, with something made"),
+                    }
+                }
+                Value::str(&out)
+            }
+            // `text.split(by)`: with nothing to split by it is the text, and by an empty
+            // text it is each half.
+            "split" => {
+                most(2)?;
+                let limit = match args.get(1) {
+                    None | Some(Value::Undef) => usize::MAX,
+                    Some(Value::Num(limit)) if *limit >= 0.0 && limit.fract() == 0.0 => *limit as usize,
+                    Some(_) => {
+                        return unread(line, ".split of a text, to a count the engine does not follow");
+                    }
+                };
+                let parts: Vec<Value> = match args.first() {
+                    None | Some(Value::Undef) => vec![Value::str(text)],
+                    Some(Value::Str(by)) if by.is_empty() => {
+                        let mut parts = Vec::with_capacity(halves.len());
+                        for letter in text.chars() {
+                            if letter.len_utf16() > 1 {
+                                return unread(line, "half a letter cut out of a text");
+                            }
+                            parts.push(Value::str(&letter.to_string()));
+                        }
+                        parts
+                    }
+                    Some(Value::Str(by)) => text.split(&**by).map(Value::str).collect(),
+                    Some(_) => return unread(line, ".split of a text, by something that is no text"),
+                };
+                Value::Arr(Arc::new(parts.into_iter().take(limit).collect()))
+            }
+            _ => {
+                return unread(
+                    line,
+                    format!(".{name} of a text, which the engine has no model for"),
+                );
+            }
+        })
+    }
+}

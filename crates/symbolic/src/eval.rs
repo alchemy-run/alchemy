@@ -114,6 +114,9 @@ pub struct Program {
     /// The values of the module the engine could not make, each with why: code that reads
     /// one is stopped there, and says this.
     unmade: FxHashMap<Sym, Unread>,
+    /// The library as the prelude writes it: each function by its module and its name, as
+    /// it was lowered, and what it is once something has read it.
+    prelude: FxHashMap<(Sym, Sym), (Expr, std::sync::OnceLock<Value>)>,
 }
 
 /// The class of what the engine itself hands a handler, for code that has no program at hand.
@@ -134,30 +137,27 @@ pub(crate) fn lib(lib: Lib) -> Value {
     Value::Lib(Arc::new(lib))
 }
 
-/// What a text is asked that the engine answers.
-const TEXT: [&str; 8] = [
-    "startsWith",
-    "endsWith",
-    "includes",
-    "trim",
-    "trimStart",
-    "trimEnd",
-    "toLowerCase",
-    "toUpperCase",
-];
-
-/// What JavaScript trims from the ends of a text: its white space and its line ends.
-fn blank(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
-    )
-}
+use crate::native::TEXT;
 
 impl Program {
-    pub fn new(mut names: Names, module: Module) -> Program {
+    pub fn new(mut names: Names, mut module: Module) -> Program {
         let mut globals = FxHashMap::default();
+        // The library the prelude writes: each file is lowered as a file of the model is.
+        let mut prelude = FxHashMap::default();
+        for (name, source) in crate::prelude::MODULES {
+            let file = module.files.len().max(1) as u32;
+            module.files.push(format!("effect/{name}"));
+            let of = names.of(name);
+            globals.insert(of, lib(Lib::Module(of)));
+            match crate::lower::prelude(source, name, file, &mut names) {
+                Ok(lowered) => {
+                    for (member, expr) in lowered.consts {
+                        prelude.insert((of, member), (expr, std::sync::OnceLock::new()));
+                    }
+                }
+                Err(why) => module.unread.push(Unread { line: 0, what: why }),
+            }
+        }
         for name in [
             "Effect",
             "Schema",
@@ -199,7 +199,7 @@ impl Program {
         let given = names.of("#given");
         let mut library = rustc_hash::FxHashSet::default();
         let mut modules = rustc_hash::FxHashSet::default();
-        for row in crate::support::ROWS {
+        for row in crate::support::rows() {
             if row.kind != "library" || !row.runs {
                 continue;
             }
@@ -226,7 +226,15 @@ impl Program {
             library,
             modules,
             unmade: FxHashMap::default(),
+            prelude,
         };
+        // One thing of a module under a name of the file's own: `import { pipe } from "effect"`.
+        for (local, of, member) in program.module.members.clone() {
+            let read = Expr::Member(Box::new(Expr::Lit(lib(Lib::Module(of)))), member);
+            if let Ok(value) = program.eval(&read, &Env::default(), &mut None) {
+                program.globals.insert(local, value);
+            }
+        }
         // The module's own functions see each other, whatever order they are written in.
         let consts: Vec<(Sym, Value)> = program
             .module
@@ -287,6 +295,17 @@ impl Program {
             }
             _ => unread.what.clone(),
         }
+    }
+
+    /// What the prelude writes under a name of a module of the library, where it writes one.
+    pub(crate) fn library_of(&self, module: Sym, member: Sym) -> Option<Res<Value>> {
+        let (expr, made) = self.prelude.get(&(module, member))?;
+        if let Some(value) = made.get() {
+            return Some(Ok(value.clone()));
+        }
+        Some(self.eval(expr, &Env::default(), &mut None).inspect(|value| {
+            let _ = made.set(value.clone());
+        }))
     }
 
     /// What a name the library or the model gives stands for.
@@ -510,8 +529,15 @@ impl Program {
                     }
                 }
                 Stmt::Each(pattern, list, body) => {
-                    let Value::Arr(items) = self.eval(list, env, host)? else {
-                        return unread(0, "a loop over something that is no list");
+                    let items = match self.eval(list, env, host)? {
+                        Value::Arr(items) => items,
+                        // A text is looped over a letter at a time.
+                        Value::Str(text) => Arc::new(
+                            text.chars()
+                                .map(|letter| Value::str(&letter.to_string()))
+                                .collect(),
+                        ),
+                        _ => return unread(0, "a loop over something that is no list"),
                     };
                     let depth = env.depth();
                     for item in items.iter() {
@@ -665,6 +691,13 @@ impl Program {
                         format!("{module}.{member}, which the engine has no model for"),
                     );
                 }
+                // `Option.getOrElse(orElse)`: what waits for the option.
+                if (module, member, args.len()) == ("Option", "getOrElse", 1) {
+                    let Lib::Member(module, member) = &**callee else {
+                        return unread(line, "Option.getOrElse of something that is no option");
+                    };
+                    return Ok(lib(Lib::Partial(*module, *member, args)));
+                }
                 match (module, member) {
                     ("Effect", "all") => Ok(lib(Lib::Effect(Effect::All(first(&mut args))))),
                     ("Effect", "forEach") => match first(&mut args) {
@@ -724,88 +757,6 @@ impl Program {
                             (_, "getOrElse") => self.call(&first(&mut args), Vec::new(), line, host),
                             _ => Ok(Value::Undef),
                         }
-                    }
-                    ("Array", "fromOption") => Ok(Value::Arr(Arc::new(match first(&mut args) {
-                        Value::Obj(option) => self
-                            .names
-                            .find("value")
-                            .and_then(|key| option.get(key).cloned())
-                            .filter(|value| !matches!(value, Value::Undef))
-                            .into_iter()
-                            .collect(),
-                        _ => Vec::new(),
-                    }))),
-                    ("Array", "isArray") => Ok(Value::Bool(matches!(first(&mut args), Value::Arr(_)))),
-                    ("Array", "of" | "make") => Ok(Value::Arr(Arc::new(args))),
-                    ("Array", "empty") => Ok(Value::Arr(Arc::new(Vec::new()))),
-                    ("Array", "head" | "last") => Ok(match first(&mut args) {
-                        Value::Arr(items) => {
-                            match if member == "head" {
-                                items.first()
-                            } else {
-                                items.last()
-                            } {
-                                Some(value) => self.tagged("Some", "value", value.clone()),
-                                None => self.tagged("None", "value", Value::Undef),
-                            }
-                        }
-                        _ => self.tagged("None", "value", Value::Undef),
-                    }),
-                    // `Array.contains(list, value)`: by what the values are, as `Equal.equals` has it.
-                    ("Array", "contains") if args.len() == 2 => match first(&mut args) {
-                        Value::Arr(items) => {
-                            let value = first(&mut args);
-                            Ok(Value::Bool(items.iter().any(|item| equal(item, &value))))
-                        }
-                        _ => unread(line, "Array.contains of something that is no list"),
-                    },
-                    ("Array", "append") if args.len() == 2 => match first(&mut args) {
-                        Value::Arr(items) => {
-                            let mut items = items.as_ref().clone();
-                            items.push(first(&mut args));
-                            Ok(Value::Arr(Arc::new(items)))
-                        }
-                        _ => unread(line, "Array.append to something that is no list"),
-                    },
-                    // The last so many: none for a count below one or that is no number.
-                    ("Array", "takeRight") if args.len() == 2 => match (first(&mut args), first(&mut args)) {
-                        (Value::Arr(items), Value::Num(count)) => {
-                            let count = if count.is_nan() { 0.0 } else { count.floor() };
-                            let kept = count.clamp(0.0, items.len() as f64) as usize;
-                            Ok(Value::Arr(Arc::new(items[items.len() - kept..].to_vec())))
-                        }
-                        _ => unread(
-                            line,
-                            "Array.takeRight of something that is no list, or by no number",
-                        ),
-                    },
-                    // Each value once, the first of each kept where it was.
-                    ("Array", "dedupe") => match first(&mut args) {
-                        Value::Arr(items) => {
-                            let mut kept: Vec<Value> = Vec::with_capacity(items.len());
-                            for item in items.iter() {
-                                if !kept.iter().any(|held| equal(held, item)) {
-                                    kept.push(item.clone());
-                                }
-                            }
-                            Ok(Value::Arr(Arc::new(kept)))
-                        }
-                        _ => unread(line, "Array.dedupe of something that is no list"),
-                    },
-                    // A function of a list, called with the list first, is the list's own.
-                    // What a list is asked, with the list first: the ones the library
-                    // takes the same way a list does.
-                    ("Array", "map" | "filter" | "flatMap" | "some" | "every")
-                        if matches!(args.first(), Some(Value::Arr(_))) =>
-                    {
-                        let list = args.remove(0);
-                        self.method(&list, self.names.met(member), args, line, host)
-                    }
-                    // `Array.reduce(list, from, f)`: what it starts from comes before the function.
-                    ("Array", "reduce") if matches!(args.first(), Some(Value::Arr(_))) && args.len() == 3 => {
-                        let list = args.remove(0);
-                        args.swap(0, 1);
-                        self.method(&list, self.names.met(member), args, line, host)
                     }
                     ("Stream", "make") => Ok(lib(Lib::Stream(Arc::new(args)))),
                     ("Stream", "fromIterable") => match first(&mut args) {
@@ -930,44 +881,6 @@ impl Program {
                         Some(made) => made,
                         None => unread(line, format!("Optic.{member}, which the engine has no model for")),
                     },
-                    // `Result.match(result, { onFailure, onSuccess })`.
-                    ("Result", "match") if args.len() == 2 => {
-                        let result = first(&mut args);
-                        let (key, held) = match self.tag_of(&result).as_deref() {
-                            Some("Success") => ("onSuccess", "success"),
-                            Some("Failure") => ("onFailure", "failure"),
-                            _ => return unread(line, "Result.match of something that is no Result"),
-                        };
-                        let field = |of: &Value, key: &str| match of {
-                            Value::Obj(obj) => self
-                                .names
-                                .find(key)
-                                .and_then(|key| obj.get(key).cloned())
-                                .unwrap_or(Value::Undef),
-                            _ => Value::Undef,
-                        };
-                        let case = field(&first(&mut args), key);
-                        self.call(&case, vec![field(&result, held)], line, host)
-                    }
-                    // `Result.getOrElse(result, orElse)`: the other is given the failure.
-                    ("Result", "getOrElse") if args.len() == 2 => {
-                        let result = first(&mut args);
-                        let field = |key: &str| match &result {
-                            Value::Obj(obj) => self
-                                .names
-                                .find(key)
-                                .and_then(|key| obj.get(key).cloned())
-                                .unwrap_or(Value::Undef),
-                            _ => Value::Undef,
-                        };
-                        match self.tag_of(&result).as_deref() {
-                            Some("Success") => Ok(field("success")),
-                            Some("Failure") => {
-                                self.call(&first(&mut args), vec![field("failure")], line, host)
-                            }
-                            _ => unread(line, "Result.getOrElse of something that is no Result"),
-                        }
-                    }
                     // A `Result` as an effect: what it holds, or a failure with what it failed with.
                     ("Effect", "fromResult") => {
                         let result = first(&mut args);
@@ -1117,6 +1030,32 @@ impl Program {
                 )),
             },
             Lib::Match(cases, other) => self.matched(&first(&mut args), cases, other.as_ref(), line, host),
+            Lib::Native(name) => self.native(name, args, line, host),
+            // Written both ways: with all it takes it is called, and without the value it
+            // works on it waits for it.
+            Lib::Dual(by, body) => {
+                let all = match by {
+                    Value::Num(arity) => args.len() as f64 >= *arity,
+                    by => self
+                        .call(by, vec![Value::Arr(Arc::new(args.clone()))], line, host)?
+                        .truthy(),
+                };
+                if all {
+                    self.call(body, args, line, host)
+                } else {
+                    Ok(lib(Lib::Curried(body.clone(), args)))
+                }
+            }
+            Lib::Curried(body, rest) => {
+                let mut all = vec![first(&mut args)];
+                all.extend(rest.iter().cloned());
+                self.call(body, all, line, host)
+            }
+            // A step of a pipe, called with the effect it is a step of.
+            Lib::Op(_) => Ok(lib(Lib::Effect(Effect::Piped {
+                base: first(&mut args),
+                ops: vec![callee.clone()],
+            }))),
             _ => unread(
                 line,
                 "a call of something of the library the engine has no model for",
@@ -1349,6 +1288,14 @@ impl Program {
             }
             return Ok(lib(Lib::Stream(Arc::new(items))));
         }
+        // A value the library made, piped: each step is called with what the one before gave.
+        if name == "pipe" && matches!(receiver, Value::Obj(_)) {
+            let mut value = receiver.clone();
+            for step in args {
+                value = self.call(&step, vec![value], line, host)?;
+            }
+            return Ok(value);
+        }
         if name == "pipe" {
             let mut ops = Vec::with_capacity(args.len());
             for arg in &args {
@@ -1360,49 +1307,7 @@ impl Program {
             })));
         }
         if let Value::Str(text) = receiver {
-            // What it is asked about is a text: JavaScript makes one of anything else.
-            let asked = |args: &[Value]| match args {
-                [Value::Str(other)] => Ok(other.clone()),
-                _ => unread(
-                    line,
-                    format!(".{name} of a text, given something that is not one text"),
-                ),
-            };
-            let nothing = |args: &[Value]| match args {
-                [] => Ok(()),
-                _ => unread(line, format!(".{name} of a text, given something")),
-            };
-            return Ok(match name {
-                "startsWith" => Value::Bool(text.starts_with(&*asked(&args)?)),
-                "endsWith" => Value::Bool(text.ends_with(&*asked(&args)?)),
-                "includes" => Value::Bool(text.contains(&*asked(&args)?)),
-                "trim" => {
-                    nothing(&args)?;
-                    Value::str(text.trim_matches(blank))
-                }
-                "trimStart" => {
-                    nothing(&args)?;
-                    Value::str(text.trim_start_matches(blank))
-                }
-                "trimEnd" => {
-                    nothing(&args)?;
-                    Value::str(text.trim_end_matches(blank))
-                }
-                "toLowerCase" => {
-                    nothing(&args)?;
-                    Value::str(&text.to_lowercase())
-                }
-                "toUpperCase" => {
-                    nothing(&args)?;
-                    Value::str(&text.to_uppercase())
-                }
-                _ => {
-                    return unread(
-                        line,
-                        format!(".{name} of a text, which the engine has no model for"),
-                    );
-                }
-            });
+            return self.text_method(text, name, &args, line);
         }
         let Value::Arr(items) = receiver else {
             return unread(line, format!(".{name} of something that is no list"));
@@ -1467,6 +1372,80 @@ impl Program {
                     }
                 }
                 Ok(Value::Undef)
+            }
+            "findIndex" => {
+                for (at, item) in items.iter().enumerate() {
+                    if apply(at, item, host)?.truthy() {
+                        return Ok(Value::Num(at as f64));
+                    }
+                }
+                Ok(Value::Num(-1.0))
+            }
+            "findLast" | "findLastIndex" => {
+                for (at, item) in items.iter().enumerate().rev() {
+                    if apply(at, item, host)?.truthy() {
+                        return Ok(if name == "findLast" {
+                            item.clone()
+                        } else {
+                            Value::Num(at as f64)
+                        });
+                    }
+                }
+                Ok(if name == "findLast" {
+                    Value::Undef
+                } else {
+                    Value::Num(-1.0)
+                })
+            }
+            // `list.at(place)`: a place below nothing counts from the end.
+            "at" => match &function {
+                Value::Num(at) => {
+                    let at = if at.is_nan() { 0.0 } else { at.trunc() };
+                    let at = if at < 0.0 { items.len() as f64 + at } else { at };
+                    Ok(if at >= 0.0 && at < items.len() as f64 {
+                        items[at as usize].clone()
+                    } else {
+                        Value::Undef
+                    })
+                }
+                Value::Undef => Ok(items.first().cloned().unwrap_or(Value::Undef)),
+                _ => unread(line, ".at of a list, at something that is no number"),
+            },
+            // The place of the first item that is the same: what is no number is never found.
+            "indexOf" => {
+                for (at, item) in items.iter().enumerate() {
+                    match item.same(&function) {
+                        Some(true) => return Ok(Value::Num(at as f64)),
+                        Some(false) => {}
+                        None => {
+                            return unread(
+                                line,
+                                ".indexOf of something made: whether it is one of the items is not followed",
+                            );
+                        }
+                    }
+                }
+                Ok(Value::Num(-1.0))
+            }
+            // The items as text with something between them: nothing is written for one
+            // that is not there.
+            "join" => {
+                let between = match &function {
+                    Value::Undef => ",".to_string(),
+                    Value::Str(between) => between.to_string(),
+                    _ => return unread(line, ".join of a list, with something that is no text"),
+                };
+                let mut parts = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    parts.push(match item {
+                        Value::Null | Value::Undef => String::new(),
+                        other => match other.text() {
+                            Some(text) => text,
+                            None => return unread(line, ".join of a list that holds something made"),
+                        },
+                    });
+                }
+                Ok(Value::Str(Arc::from(parts.join(&between))))
             }
             "reduce" => {
                 // With nothing to start from, the first item is where it starts.
@@ -1559,6 +1538,17 @@ impl Program {
                 ".{} of what a handler is given, which the engine does not give one",
                 self.names.text(key)
             ),
+        )
+    }
+
+    /// Whether an object is one the library made, which can be piped: an option or a result.
+    pub(crate) fn piped(&self, obj: &Obj) -> bool {
+        matches!(
+            obj.get(self.tag),
+            Some(Value::Str(tag)) if matches!(
+                &**tag,
+                "Some" | "None" | "Success" | "Failure" | "TypeMatcher" | "ValueMatcher"
+            )
         )
     }
 
@@ -2190,11 +2180,14 @@ impl Program {
                 for item in items {
                     match item {
                         Item::One(expr) => out.push(self.eval(expr, env, host)?),
-                        Item::Spread(expr) => {
-                            if let Value::Arr(inner) = self.eval(expr, env, host)? {
-                                out.extend(inner.iter().cloned());
+                        Item::Spread(expr) => match self.eval(expr, env, host)? {
+                            Value::Arr(inner) => out.extend(inner.iter().cloned()),
+                            // A text spread is its letters.
+                            Value::Str(text) => {
+                                out.extend(text.chars().map(|letter| Value::str(&letter.to_string())));
                             }
-                        }
+                            _ => return unread(0, "... of something that is no list, which throws"),
+                        },
                     }
                 }
                 Ok(Value::Arr(Arc::new(out)))
@@ -2241,6 +2234,10 @@ impl Program {
                     Value::Obj(obj) => match obj.get(*key) {
                         Some(held) => held.clone(),
                         None if obj.class == Some(self.given) => return self.ungiven(*key),
+                        // What the library makes can be piped: an option, a result.
+                        None if *key == self.pipe && self.piped(obj) => {
+                            lib(Lib::Method(object.clone(), *key))
+                        }
                         None => Value::Undef,
                     },
                     Value::Arr(items) if *key == self.length => Value::Num(items.len() as f64),
@@ -2251,7 +2248,27 @@ impl Program {
                         lib(Lib::Method(object.clone(), *key))
                     }
                     Value::Lib(inner) => match &**inner {
-                        Lib::Module(module) => lib(Lib::Member(*module, *key)),
+                        Lib::Module(module) => match self.library_of(*module, *key) {
+                            Some(written) => written?,
+                            None if self.names.text(*module) == "Internal" => {
+                                match crate::native::NAMES
+                                    .iter()
+                                    .find(|name| **name == self.names.text(*key))
+                                {
+                                    Some(name) => lib(Lib::Native(name)),
+                                    None => {
+                                        return unread(
+                                            0,
+                                            format!(
+                                                "Internal.{}, which the engine has no model for",
+                                                self.names.text(*key)
+                                            ),
+                                        );
+                                    }
+                                }
+                            }
+                            None => lib(Lib::Member(*module, *key)),
+                        },
                         Lib::Client(aggregate) if self.names.text(*key) == "send" => {
                             lib(Lib::Send(*aggregate))
                         }

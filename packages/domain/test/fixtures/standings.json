@@ -349,7 +349,7 @@
     "Page.AnArgumentThatIsNotThereTakesItToo": "proved",
     "Page.TheRestOfTheArguments": "proved",
     "Page.AFunctionKeepsWhatItWasMadeWith": "proved",
-    "Page.ATextIsText": "skipped",
+    "Page.ANumberHasBits": "skipped",
     "Page.AFunctionReturnsEarly": "proved",
     "Blot.AnEmptyListIsFalse": "broken",
     "Blot.OrGivesATruth": "broken",
@@ -365,7 +365,7 @@
     "Blot.APlaceBetweenTwoIsTheFirst": "broken",
     "models reached": 11,
     "not run": [
-      "Page.ATextIsText is a rule the engine does not run: Language.model.ts:217: the operator typeof"
+      "Page.ANumberHasBits is a rule the engine does not run: Language.model.ts:217: the operator |"
     ]
   },
   "Language.Drafts": {

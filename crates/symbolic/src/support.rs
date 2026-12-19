@@ -176,11 +176,7 @@ pub const ROWS: &[Row] = &[
     runs("unary", "-", "the number, negated"),
     runs("unary", "+", "the number"),
     runs("unary", "void", "undefined"),
-    refused(
-        "unary",
-        "typeof",
-        "typeof a: compare its _tag, or compare it with undefined",
-    ),
+    runs("unary", "typeof", "typeof a: what kind of value it is"),
     refused("unary", "delete", "delete a.b: make an object without it"),
     refused("unary", "~", "bits"),
     // What a list is asked.
@@ -195,6 +191,16 @@ pub const ROWS: &[Row] = &[
     runs("method", "concat", "list.concat(other)"),
     runs("method", "slice", "list.slice(from, to)"),
     runs("method", "length", "list.length, text.length"),
+    runs("method", "findIndex", "list.findIndex((item, at) => ...)"),
+    runs("method", "findLast", "list.findLast((item, at) => ...)"),
+    runs("method", "findLastIndex", "list.findLastIndex((item, at) => ...)"),
+    runs("method", "at", "list.at(place), text.at(place)"),
+    runs(
+        "method",
+        "indexOf",
+        "list.indexOf(item), text.indexOf(other, from)",
+    ),
+    runs("method", "join", "list.join(between)"),
     // What a text is asked.
     runs("method", "startsWith", "text.startsWith(other)"),
     runs("method", "endsWith", "text.endsWith(other)"),
@@ -202,6 +208,19 @@ pub const ROWS: &[Row] = &[
     runs("method", "trim", "text.trim(), text.trimStart(), text.trimEnd()"),
     runs("method", "toLowerCase", "text.toLowerCase()"),
     runs("method", "toUpperCase", "text.toUpperCase()"),
+    runs("method", "split", "text.split(by), by a text"),
+    runs("method", "text.slice", "text.slice(from, to)"),
+    runs("method", "substring", "text.substring(from, to)"),
+    runs("method", "lastIndexOf", "text.lastIndexOf(other, from)"),
+    runs("method", "charAt", "text.charAt(place)"),
+    runs("method", "charCodeAt", "text.charCodeAt(place)"),
+    runs("method", "codePointAt", "text.codePointAt(place)"),
+    runs("method", "padStart", "text.padStart(length, with)"),
+    runs("method", "padEnd", "text.padEnd(length, with)"),
+    runs("method", "repeat", "text.repeat(times)"),
+    runs("method", "replace", "text.replace(other, with), of a text"),
+    runs("method", "replaceAll", "text.replaceAll(other, with), of a text"),
+    runs("method", "text.concat", "text.concat(other)"),
     // The library.
     runs("library", "Math.abs", ""),
     runs("library", "Math.floor", ""),
@@ -213,35 +232,6 @@ pub const ROWS: &[Row] = &[
     runs("library", "Object.keys", ""),
     runs("library", "Object.values", ""),
     runs("library", "Object.entries", ""),
-    runs("library", "Array.isArray", ""),
-    runs("library", "Array.of", ""),
-    runs("library", "Array.make", ""),
-    runs("library", "Array.empty", ""),
-    runs("library", "Array.head", ""),
-    runs("library", "Array.last", ""),
-    runs("library", "Array.fromOption", ""),
-    runs(
-        "library",
-        "Array.contains",
-        "Array.contains(list, value), by what the values are",
-    ),
-    runs("library", "Array.append", "Array.append(list, value)"),
-    runs("library", "Array.takeRight", "Array.takeRight(list, count)"),
-    runs(
-        "library",
-        "Array.dedupe",
-        "each value once, by what the values are",
-    ),
-    runs(
-        "library",
-        "Array.map",
-        "Array.map(list, f): what a list is asked, with the list first",
-    ),
-    runs("library", "Array.filter", ""),
-    runs("library", "Array.flatMap", ""),
-    runs("library", "Array.some", ""),
-    runs("library", "Array.every", ""),
-    runs("library", "Array.reduce", "Array.reduce(list, from, f)"),
     runs("library", "Option.some", ""),
     runs("library", "Option.none", ""),
     runs("library", "Option.fromNullishOr", ""),
@@ -256,12 +246,6 @@ pub const ROWS: &[Row] = &[
     runs("library", "Result.fail", ""),
     runs("library", "Result.isSuccess", ""),
     runs("library", "Result.isFailure", ""),
-    runs(
-        "library",
-        "Result.match",
-        "Result.match(result, { onFailure, onSuccess })",
-    ),
-    runs("library", "Result.getOrElse", "Result.getOrElse(result, orElse)"),
     runs("library", "Exit.isSuccess", ""),
     runs("library", "Exit.isFailure", ""),
     runs("library", "Effect.gen", ""),
@@ -354,6 +338,32 @@ pub const ROWS: &[Row] = &[
     ),
 ];
 
+/// Every row: the ones written here, and one for each function the prelude writes.
+pub fn rows() -> &'static [Row] {
+    static ALL: std::sync::OnceLock<Vec<Row>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut all: Vec<Row> = ROWS
+            .iter()
+            .map(|row| Row {
+                kind: row.kind,
+                name: row.name,
+                runs: row.runs,
+                what: row.what,
+            })
+            .collect();
+        for (module, source) in crate::prelude::MODULES {
+            if !crate::prelude::public(module) {
+                continue;
+            }
+            for name in crate::prelude::exports(source) {
+                let name: &'static str = Box::leak(format!("{module}.{name}").into_boxed_str());
+                all.push(runs("library", name, ""));
+            }
+        }
+        all
+    })
+}
+
 /// Whether a form of this kind and name is run.
 pub fn row(kind: &str, name: &str) -> Option<&'static Row> {
     ROWS.iter().find(|row| row.kind == kind && row.name == name)
@@ -367,7 +377,8 @@ pub fn runs_form(kind: &str, name: &str) -> bool {
 /// The table, as the tests and the docs read it.
 pub fn json() -> serde_json::Value {
     serde_json::Value::Array(
-        ROWS.iter()
+        rows()
+            .iter()
             .map(|row| {
                 serde_json::json!({
                     "kind": row.kind,

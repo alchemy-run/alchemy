@@ -225,6 +225,15 @@ pub enum Lib {
     /// `union.match(cases)` and `union.matchOrElse(cases, orElse)`: called with a value,
     /// the case its tag names, or the other.
     Match(Value, Option<Value>),
+    /// Something only the engine can do, that the library written in `prelude.ts` is built
+    /// of: what kind of value something is, a list put in order.
+    Native(&'static str),
+    /// `dual(arity, body)`: a function of the library written both ways. Called with all it
+    /// takes it is `body`: called without the value it works on, it waits for that. The
+    /// first is how many arguments are all of them, or a function that says so of them.
+    Dual(Value, Value),
+    /// A function of the library given all but the value it works on.
+    Curried(Value, Vec<Value>),
 }
 
 /// What the code says a schema is. A part that is not read is `Type::Any`: whether a value

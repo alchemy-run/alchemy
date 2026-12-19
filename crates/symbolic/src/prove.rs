@@ -1537,6 +1537,17 @@ impl<'m> Run<'m> {
                             let value = args.into_iter().next().ok_or_else(gave_up)?;
                             self.tagged(&value, tags)
                         }
+                        // A function of the library written both ways, called with all it takes.
+                        Lib::Dual(Value::Num(arity), body) if args.len() as f64 >= *arity => {
+                            let body = S::Val(body.clone());
+                            self.call(&body, args, line)
+                        }
+                        Lib::Curried(body, rest) => {
+                            let mut all = vec![args.into_iter().next().unwrap_or(S::Val(Value::Undef))];
+                            all.extend(rest.iter().cloned().map(S::Val));
+                            let body = S::Val(body.clone());
+                            self.call(&body, all, line)
+                        }
                         // `Predicate.isTagged(value, tag)`.
                         Lib::Member(module, member)
                             if self.program.names.text(*module) == "Predicate"

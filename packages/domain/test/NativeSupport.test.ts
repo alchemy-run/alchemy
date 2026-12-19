@@ -5,8 +5,11 @@ import * as Native from "@alchemy.run/domain/Native";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, beforeAll, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import { cases, helpers, state } from "./support/cases.ts";
 import { effectCases, effectHelpers } from "./support/effects.ts";
+import { library, libraryHelpers, modules } from "./support/library.ts";
 import { states } from "./support/real.ts";
 
 // What the engine runs is one table (`symbolic --support`). These tests hold every row
@@ -29,18 +32,31 @@ const idOf = (row: Row) => `${row.kind}:${row.name}`;
 
 const dir = new URL("./.generated/", import.meta.url);
 
-/** A model with one rule for each expression, and one for its opposite. */
-const modelOf = (name: string, rules: ReadonlyArray<string>, opposite: boolean) => `// @ts-nocheck
-import * as Domain from "@alchemy.run/domain";
-import * as Array from "effect/Array";
+/** What a generated model imports where it is not told otherwise. */
+const imports = `import * as Array from "effect/Array";
 import * as Arr from "effect/Array";
 import * as Optic from "effect/Optic";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as SchemaIssue from "effect/SchemaIssue";
-${helpers}
+import * as SchemaIssue from "effect/SchemaIssue";`;
+
+/** Every module of the library the engine runs any of, each under its own name. */
+const libraryImports = `${modules.map((module) => `import * as ${module} from "effect/${module}";`).join("\n")}
+import * as Schema from "effect/Schema";
+import * as Arr from "effect/Array";
+import { pipe, flow, identity } from "effect/Function";`;
+
+/** A model with one rule for each expression, and one for its opposite. */
+const modelOf = (
+  name: string,
+  rules: ReadonlyArray<string>,
+  opposite: boolean,
+  header = `${imports}\n${helpers}`,
+) => `// @ts-nocheck
+import * as Domain from "@alchemy.run/domain";
+${header}
 export class Lit extends Domain.Event("Lit", {}) {}
 export class Light extends Domain.Command("Light", {
   input: { truthId: Schema.String },
@@ -105,10 +121,11 @@ const make = async (
   name: string,
   rules: ReadonlyArray<string>,
   opposite: boolean,
+  header?: string,
 ): Promise<Made> => {
   const source = new URL(`${name}.model.ts`, dir);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(source, modelOf(name, rules, opposite));
+  fs.writeFileSync(source, modelOf(name, rules, opposite, header));
   const module = (await import(fileURLToPath(source))) as Record<string, unknown>;
   const asked = (aggregate: unknown) => {
     const { initial, invariants } = (
@@ -223,12 +240,17 @@ it("every form of code has a row, and every row has a case of what it says", () 
   expect([...syntax].sort()).toEqual([...forms].sort());
   expect(new Set(table.map(idOf)).size).toBe(table.length);
   const known = new Set(table.map(idOf));
+  // What the cases of the library call, by name: `Array.take`.
+  const named = new Set(
+    library.flatMap((one) => one.match(/\b[A-Z][A-Za-z]*\.[A-Za-z_$][\w$]*/g) ?? []),
+  );
   // A case names only rows there are.
   expect(cases.flatMap((one) => one.rows).filter((row) => !known.has(row))).toEqual([]);
   // A row that is run has a case that is run, and a row that is refused a case that is refused.
   const covered = (row: Row) =>
     cases.some((one) => one.rows.includes(idOf(row)) && (one.refused === true) === !row.runs) ||
-    (row.runs && effectCases.some((one) => one.rows.includes(idOf(row))));
+    (row.runs && effectCases.some((one) => one.rows.includes(idOf(row)))) ||
+    (row.runs && row.kind === "library" && named.has(row.name));
   expect(effectCases.flatMap((one) => one.rows).filter((row) => !known.has(row))).toEqual([]);
   expect(
     table.filter((row) => !elsewhere(row) && !covered(row)).map(idOf),
@@ -297,6 +319,120 @@ it.effect(
       }
     }).pipe(Effect.provide(NodeServices.layer)),
   300_000,
+);
+
+/**
+ * A value JavaScript came to, as a model writes it: what the engine has to come to as well.
+ * Nothing for a value a model cannot write: a function, a class of the library.
+ */
+const literal = (value: unknown): string | undefined => {
+  const plain = written(value);
+  if (plain !== undefined) return plain;
+  if (typeof value !== "object" || value === null) return undefined;
+  const all = (parts: ReadonlyArray<string | undefined>) =>
+    parts.every((part) => part !== undefined) ? (parts as ReadonlyArray<string>) : undefined;
+  if (Array.isArray(value)) {
+    // A place nothing was put in is not `undefined` to everything that reads it.
+    if (Object.keys(value).length !== value.length) return undefined;
+    const items = all(value.map(literal));
+    return items && `[${items.join(", ")}]`;
+  }
+  if (Option.isOption(value)) {
+    if (Option.isNone(value)) return "Option.none()";
+    const held = literal(value.value);
+    return held && `Option.some(${held})`;
+  }
+  if (Result.isResult(value)) {
+    const held = literal(Result.isSuccess(value) ? value.success : value.failure);
+    return held && `Result.${Result.isSuccess(value) ? "succeed" : "fail"}(${held})`;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return undefined;
+  const fields = all(
+    Object.entries(value).map(([key, held]) => {
+      const made = literal(held);
+      return made && `${JSON.stringify(key)}: ${made}`;
+    }),
+  );
+  return fields && `({ ${fields.join(", ")} })`;
+};
+
+it.effect(
+  "every function of the library comes to what the real library makes of it",
+  () =>
+    Effect.gen(function* () {
+      const header = `${libraryImports}\n${libraryHelpers}`;
+      fs.mkdirSync(dir, { recursive: true });
+      // The real library first: each expression is run, and what it came to is written down.
+      const asked = new URL("Library.asked.ts", dir);
+      fs.writeFileSync(
+        asked,
+        `// @ts-nocheck\n${header}\nconst s = (${state});\nexport const asked = [\n${library
+          .map((one) => `  () => (${one}),`)
+          .join("\n")}\n];\n`,
+      );
+      const real = (yield* Effect.promise(() => import(fileURLToPath(asked)))) as {
+        readonly asked: ReadonlyArray<() => unknown>;
+      };
+      const rules = library.map((one, at) => {
+        let value: unknown;
+        try {
+          value = real.asked[at]!();
+        } catch (error) {
+          return { one, rule: undefined, why: `threw ${String(error)}` };
+        }
+        const made = literal(value);
+        if (made === undefined)
+          return { one, rule: undefined, why: "came to what no model writes" };
+        return {
+          one,
+          rule:
+            written(value) === undefined
+              ? `Equal.equals(${one}, ${made})`
+              : `same(${one}, ${made})`,
+          why: "",
+        };
+      });
+      expect(
+        rules.filter((rule) => rule.rule === undefined).map((rule) => `${rule.one}: ${rule.why}`),
+        "a case the real library gives no value a model can write",
+      ).toEqual([]);
+      const made = yield* Effect.promise(() =>
+        make(
+          "Library",
+          rules.map((rule) => rule.rule!),
+          true,
+          header,
+        ),
+      );
+      expect(
+        rules
+          .filter((_, at) => made.truths[at] !== true)
+          .map((rule, at) => [rule.rule, made.truths[at]]),
+        "not true in JavaScript",
+      ).toEqual([]);
+      for (const proofs of [false, true]) {
+        const report = yield* Native.check(made.model, {
+          source: made.source,
+          apis: [made.api],
+          proofs,
+        });
+        const found = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+        const unread = report.unread ?? [];
+        const wrong = rules.flatMap((rule, at) => {
+          const truth = found[`Truth.r${at}`];
+          const lie = found[`Lie.r${at}`];
+          if ((truth === "checked" || truth === "proved") && lie === "broken") return [];
+          const why = unread.find((note) => note.startsWith(`Truth.r${at} `));
+          return [
+            `${rule.rule}  →  the rule ${truth}, its opposite ${lie}${why ? `: ${why}` : ""}`,
+          ];
+        });
+        expect(wrong, `proofs: ${proofs}`).toEqual([]);
+        expect(unread, "what it did not run").toEqual([]);
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  600_000,
 );
 
 /** One value of each kind an operator can be given, as it is written. */
@@ -633,9 +769,25 @@ const listed = (): string => {
     ["library", "The library"],
   ];
   const code = (row: Row) => `\`${row.name}\``;
+  // The library is long: each module is written once, with what is run of it after.
+  const byModule = (rows: ReadonlyArray<Row>): string => {
+    const modules = new Map<string, Array<string>>();
+    for (const row of rows) {
+      const [module, ...member] = row.name.split(".");
+      modules.set(module!, [...(modules.get(module!) ?? []), member.join(".")]);
+    }
+    return [...modules]
+      .map(
+        ([module, members]) =>
+          `\`${module}\` (${members.map((member) => `\`${member}\``).join(", ")})`,
+      )
+      .join("; ");
+  };
   return kinds
     .map(([kind, title]) => {
       const rows = table.filter((row) => row.kind === kind);
+      if (kind === "library")
+        return `**${title}.** Run: ${byModule(rows.filter((row) => row.runs))}.`;
       const refused = rows.filter((row) => !row.runs);
       return [
         `**${title}.** Run: ${rows
