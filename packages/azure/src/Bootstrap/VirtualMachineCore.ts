@@ -19,22 +19,3 @@ export const loadEnv = (): void => {
     if (typeof value === "string") process.env[key] = value;
   }
 };
-
-// Must stay in step with `packEnvValue` in `alchemy/RuntimeContext`.
-export const decodeEnvValue = (raw: string | undefined): unknown => {
-  if (raw === undefined || !/^[\x20\t\r\n]*["{[0-9tfn-]/.test(raw)) return raw;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      (parsed as { _tag?: unknown })._tag === "Redacted" &&
-      typeof (parsed as { value?: unknown }).value === "string"
-    ) {
-      return (parsed as { value: string }).value;
-    }
-    return parsed;
-  } catch {
-    return raw;
-  }
-};
