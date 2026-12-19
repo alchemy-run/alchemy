@@ -1,3 +1,7 @@
+import * as Category from "@distilled.cloud/core/category";
+import { HTTP_STATUS_MAP } from "@distilled.cloud/core/errors";
+import { GRPC_HTTP_STATUS } from "@distilled.cloud/core/protocol-grpc";
+import { isTransient } from "alchemy/DeployRetry";
 import type { ProviderService } from "alchemy/Provider";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -26,7 +30,17 @@ export interface LongRunningOperation {
   };
 }
 
-/** The operation finished with an error. */
+/**
+ * The operation finished with an error.
+ *
+ * It carries distilled's retry marks for the HTTP status its `google.rpc.Code`
+ * maps to (distilled core's `GRPC_HTTP_STATUS`): `INTERNAL` (13) is a
+ * retryable server error like a 500, `UNAVAILABLE` (14) like a 503,
+ * `RESOURCE_EXHAUSTED` (8) a throttling error like a 429, and
+ * `INVALID_ARGUMENT` (3) a bad request that never retries. `ABORTED` (10) is
+ * also retryable: gRPC defines it as "retry at a higher level", which is what
+ * re-running `reconcile` does.
+ */
 export class OperationFailed extends Data.TaggedError("GCP.OperationFailed")<{
   operation: string;
   /** Numeric RPC code (google.rpc.Code), when reported. */
@@ -34,7 +48,38 @@ export class OperationFailed extends Data.TaggedError("GCP.OperationFailed")<{
   /** Compute error code (e.g. `RESOURCE_NOT_FOUND`), when reported. */
   reason: string | undefined;
   message: string;
-}> {}
+}> {
+  constructor(props: {
+    operation: string;
+    code: number | undefined;
+    reason: string | undefined;
+    message: string;
+  }) {
+    super(props);
+    const marks = marksOf(props.code);
+    for (const key of [Category.categoriesKey, Category.retryableKey] as const) {
+      if (marks[key] !== undefined) {
+        Object.defineProperty(this, key, { value: marks[key], enumerable: false });
+      }
+    }
+  }
+}
+
+const ABORTED = 10;
+
+/** The category and retry marks of the error class for `code`'s HTTP status. */
+const marksOf = (code: number | undefined): Record<string, unknown> => {
+  if (code === undefined) return {};
+  if (code === ABORTED) {
+    return { [Category.categoriesKey]: { AbortedError: true }, [Category.retryableKey]: {} };
+  }
+  const status = GRPC_HTTP_STATUS[code];
+  const statusClass =
+    status === undefined
+      ? undefined
+      : (HTTP_STATUS_MAP as Readonly<Record<number, { prototype: object } | undefined>>)[status];
+  return statusClass === undefined ? {} : (statusClass.prototype as Record<string, unknown>);
+};
 
 /** The operation did not finish within the service's time budget. */
 export class OperationTimedOut extends Data.TaggedError("GCP.OperationTimedOut")<{
@@ -119,22 +164,13 @@ export const waitForOperation = <E extends { readonly _tag: string }, R>(
 };
 
 /**
- * `google.rpc.Code`s an operation can end with when Google failed on its own
- * side, so the same request may succeed when sent again: `DEADLINE_EXCEEDED`
- * (4), `RESOURCE_EXHAUSTED` (8), `ABORTED` (10), `INTERNAL` (13) and
- * `UNAVAILABLE` (14). Client errors (`INVALID_ARGUMENT`, `PERMISSION_DENIED`,
- * `FAILED_PRECONDITION`, …) are never in this list.
+ * Whether `error` is an {@link OperationFailed} marked transient. Other
+ * transient errors were already retried by distilled on the call that raised
+ * them, so only a failed operation re-runs the whole lifecycle.
  */
-export const TRANSIENT_OPERATION_CODES: ReadonlySet<number> = new Set([4, 8, 10, 13, 14]);
-
-/** Whether `error` is an {@link OperationFailed} with a transient code. */
 export const isTransientOperationFailure = (error: {
   readonly _tag: string;
-}): error is OperationFailed =>
-  error._tag === "GCP.OperationFailed" &&
-  "code" in error &&
-  typeof error.code === "number" &&
-  TRANSIENT_OPERATION_CODES.has(error.code);
+}): error is OperationFailed => error._tag === "GCP.OperationFailed" && isTransient(error);
 
 /** Retries after the first attempt when an operation fails transiently. */
 const TRANSIENT_RETRIES = 3;
@@ -142,7 +178,7 @@ const TRANSIENT_SPACING = "20 seconds";
 
 /**
  * Re-run `effect` (a whole `reconcile` or `delete`) when a long-running
- * operation inside it fails with a transient code. Bounded to
+ * operation inside it fails transiently. Bounded to
  * {@link TRANSIENT_RETRIES} retries, 20s apart, each one logged. Re-running is
  * safe because reconcile and delete observe the resource before writing.
  */

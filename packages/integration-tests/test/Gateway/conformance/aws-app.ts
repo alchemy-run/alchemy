@@ -58,7 +58,7 @@ export const awsApp = Effect.gen(function* () {
         ),
       );
       // The gateway signs the URL; the sandbox downloads straight from S3.
-      const signed = yield* presign({ key: "note.txt" });
+      const { url: signed } = yield* presign({ Key: "note.txt" });
       const client = yield* HttpClient.HttpClient;
       const downloaded = yield* client.get(signed).pipe(
         Effect.flatMap((response) => response.text),

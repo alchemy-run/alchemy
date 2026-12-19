@@ -663,10 +663,11 @@ interface PredictBase {
 /**
  * What the aggregate would do with a command, decided locally: the events it
  * would record and the state after them, the rejection it would return, or
- * `Unpredictable` when only the server can tell. `cause` says why: `decide`
- * waited on something asynchronous (the server awaits it; `predict` is
- * synchronous), died, or broke its command's declaration through a cast (a
- * `DefinitionError`, which the server dies on).
+ * `Unpredictable` when only the server can tell. `cause` says why: `keyOf` or
+ * `decide` waited on something asynchronous (the server awaits it; `predict`
+ * is synchronous) or read a context it was not given, `decide` died, or it
+ * broke its command's declaration through a cast (a `DefinitionError`, which
+ * the server dies on).
  */
 export type Prediction<State, Ev, Rej, Id = string> =
   | {
@@ -722,18 +723,24 @@ export const predict = (
   const version = options.version ?? 0;
   const commandId = options.commandId ?? "";
   // The instance the command is for, as the server routes it.
-  const id = targetOf(aggregate, command, options.context) ?? "";
+  let id = routeOf(aggregate, command);
+  if (Effect.isEffect(id)) {
+    const exit = routeNow(id, options.context);
+    if (Exit.isFailure(exit)) return { _tag: "Unpredictable", cause: exit.cause };
+    id = exit.value;
+  }
   const stream = `${aggregate.aggregateName}/${id}`;
-  let decision = cls
-    ? decisionOf(aggregate, state, command, {
-        id,
-        now: options.now,
-        commandId,
-        stream,
-        version,
-      })
-    : undefined;
-  if (!cls || decision === undefined) {
+  let decision =
+    id !== undefined
+      ? decisionOf(aggregate, state, command, {
+          id,
+          now: options.now,
+          commandId,
+          stream,
+          version,
+        })
+      : undefined;
+  if (!cls || id === undefined || decision === undefined) {
     return {
       _tag: "Unpredictable",
       cause: Cause.die(
@@ -1136,6 +1143,13 @@ export const routeOf = (
       )?.(command)
     : undefined;
 
+const routeNow = (
+  route: Effect.Effect<string>,
+  context: Context.Context<never> = Context.empty(),
+) =>
+  runInstantly(Effect.provideContext(route, context as Context.Context<unknown>)) ??
+  Exit.die(new NeverSettles());
+
 /**
  * {@link routeOf}, settled at once with the command's `context`: `undefined`
  * too when `keyOf` reads a context that was not given, or waits.
@@ -1149,10 +1163,8 @@ export const targetOf = (
 ): string | undefined => {
   const route = routeOf(aggregate, command);
   if (!Effect.isEffect(route)) return route;
-  const exit = runInstantly(
-    Effect.provideContext(route, (context ?? Context.empty()) as Context.Context<unknown>),
-  );
-  return exit !== undefined && Exit.isSuccess(exit) ? exit.value : undefined;
+  const exit = routeNow(route, context);
+  return Exit.isSuccess(exit) ? exit.value : undefined;
 };
 
 /** A definition with its events collected from its commands. */
