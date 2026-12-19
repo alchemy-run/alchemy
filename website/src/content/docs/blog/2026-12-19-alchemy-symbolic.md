@@ -268,24 +268,41 @@ checked, and a checked rule says which command the proof stopped at.
 Code the engine has no model for fails the run. A pass that hides what
 it skipped is worth less than a failure.
 
-## Why trust it
+## What you are trusting
 
-A verifier that is wrong is worse than none. Ours is larger than a
-proof kernel, so it is held to the real thing three ways.
+A proof is only as good as what checks it. A proof assistant such as
+Lean rests on a kernel of a few thousand lines. This rests on more,
+and it is worth saying exactly what.
 
-- **To JavaScript.** 2,400 programs written at random, and 690 sums of
-  numbers picked at random, are run by the real runtime first and the
-  engine second.
-- **To real runs.** Every sequence the engine reports is sent to the
-  real model in memory, and the model is run at random beside it. A
-  rule a real run breaks that the engine did not fails the build.
-- **To Lean.** That the solver's answers add up to a claim about every
-  state reached is proved in Lean 4: rules kept together hold
-  everywhere, and a proof from more states than are reached is never
-  wrong. It covers the method, not the engine's code.
+```text
+your TypeScript ──▶ the engine's reading of it ──▶ formulas ──▶ Z3 ──▶ "proved"
+                    trusted                        trusted      trusted
+```
 
-It also writes a model out as TLA+, so a TLA+ checker such as
-everystate can check it too, and the two agree on what both cover.
+- **The method is proved.** That the solver's answers add up to a
+  claim about every state a model reaches is proved in Lean 4: rules
+  kept together hold everywhere, and a proof from more states than are
+  reached is never wrong. If every formula is right, the conclusion is.
+- **The reading is tested, not proved.** The engine has its own model
+  of JavaScript and of Effect. Nothing proves that model right. It is
+  held to the real runtime instead: 2,400 programs written at random
+  are run by JavaScript first and the engine second, and every
+  sequence the engine reports is sent to the real model in memory. A
+  rule a real run breaks that the engine called proved fails the
+  build. Each fixture is also rewritten a little wrong, many times
+  over, and no proof may stand that a search breaks.
+- **Z3 is trusted as it is.**
+
+So a wrong proof is possible where the engine misreads JavaScript in a
+way no test has met. That is the same position a compiler is in, and
+weaker than a proof assistant's.
+
+The way to close it is known. The engine would give, with each proof,
+a certificate a small checker can check on its own, and the reading of
+JavaScript would be proved against a written semantics of the subset
+it runs. Neither is built. Until one is, a proved rule means: proved,
+by a method that is itself proved, on a reading of your code that
+thousands of real runs have not contradicted.
 
 ## Install nothing
 
