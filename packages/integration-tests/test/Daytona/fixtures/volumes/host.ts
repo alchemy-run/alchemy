@@ -45,7 +45,14 @@ export default class VolumesHost extends Daytona.Sandbox<VolumesHost>()(
                 times: 15,
               }),
             );
-            const searched = yield* volumes.search({ name });
+            // Search by name lags a create too, apart from `list`.
+            const searched = yield* volumes.search({ name }).pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("2 seconds"),
+                until: (page) => page.volumes.some((v) => v.id === created.volumeId),
+                times: 15,
+              }),
+            );
             const outsidePrefix = yield* volumes
               .getOrCreate({ name: "outside-prefix", type: "bucket" })
               .pipe(
