@@ -44,7 +44,7 @@ The noun graph and its semantics: Stacks of Resources and Actions, data flow via
 - [Providers](https://alchemy.run/infrastructure-as-code/provider) — Providers implement the lifecycle operations for a resource type — reconcile, delete, diff, read, and more.
 - [Custom Provider](https://alchemy.run/infrastructure-as-code/custom-provider) — Add support for a new cloud or third-party API by declaring a Resource type and implementing its lifecycle as an Effect Layer.
 - [Local Provider](https://alchemy.run/infrastructure-as-code/local-provider) — Build the local implementation of a resource — dual registration with ProviderLayer.dual and the LocalProvider runner for long-running processes.
-- [DNS Adapters](https://alchemy.run/infrastructure-as-code/dns-adapters) — Publish a custom domain's DNS records in Route 53, Cloudflare, or Hetzner DNS from any platform, and build an adapter for another DNS host.
+- [DNS Adapters](https://alchemy.run/infrastructure-as-code/dns-adapters) — Publish a custom domain's DNS records in Route 53, Cloudflare, Hetzner DNS, Google Cloud DNS, or Azure DNS from any platform, and build an adapter for another DNS host.
 - [Provider Contributions](https://alchemy.run/infrastructure-as-code/contributions) — Ship a provider's auth, state stores and CLI commands in a package, so the alchemy CLI finds them without a stack.
 
 ## Infrastructure as Effects
@@ -509,6 +509,13 @@ Google Cloud as Stack resources — Cloud Run services and jobs, Firestore, Pub/
 - [Private services](https://alchemy.run/gcp/networking/private-services) — Keep a Cloud Run service private and call it from another service with GCP.Run.InvokeService and Google-signed identity tokens.
 - [VPC & private networking](https://alchemy.run/gcp/networking/vpc) — Give Cloud Run services Direct VPC egress to reach private IPs like Memorystore, and create your own VPC networks and subnets.
 
+## GCP — Google Workspace
+
+- [Domains](https://alchemy.run/gcp/workspace/domains) — The domains of a Workspace account — the primary domain it was created with, and secondary domains users and groups can have addresses on.
+- [Groups & members](https://alchemy.run/gcp/workspace/groups) — Workspace groups — a shared address that delivers to its members, and that Drive, Calendar and Google Cloud IAM can grant access to — and the users and groups in them.
+- [Users & organizational units](https://alchemy.run/gcp/workspace/users) — Workspace users and the organizational units they sit in — create users, place them in a tree of units, rename them in place, and adopt existing ones.
+- [Workspace & delegation](https://alchemy.run/gcp/workspace/delegation) — How GCP.Directory resources reach Google Workspace — a service account with domain-wide delegation acting as one of your Workspace administrators, signed by your GCP profile without a key.
+
 ## Azure
 
 Azure as Stack resources — Azure Functions, Container Apps, AKS, Storage, Cosmos DB, Service Bus, Key Vault, Front Door websites. Bindings assign least-privilege RBAC roles to the host's managed identity.
@@ -629,7 +636,7 @@ The Fly hub: overview, What is Fly? (organizations, Apps, Machines, regions, the
 - [What is Fly?](https://alchemy.run/fly/what-is-fly) — The concepts behind Fly.io — organizations, Apps, Machines, regions, the Fly proxy, private networking, Volumes, managed data, secrets and certificates — and how @alchemy.run/fly models each of them.
 - [Organizations and tokens](https://alchemy.run/fly/organizations-and-tokens) — How a Fly organization holds your Apps and billing, how an organization token decides where Alchemy deploys, and how to keep production in its own organization.
 - [Federated identity](https://alchemy.run/fly/federated-identity) — How a Fly Service reaches AWS and GCP with the OIDC tokens its Machines sign, instead of a stored access key or service account key.
-- [Setup](https://alchemy.run/fly/setup) — Create a Fly org, generate an API token, and store it in a profile.
+- [Setup](https://alchemy.run/fly/setup) — Install alchemy and sign in to Fly.io, which stores the tokens a profile needs.
 - [IPs & certificates](https://alchemy.run/fly/networking) — Public and private Fly Services, App addresses, and certificates for your own hostname.
 
 ## Fly — Tutorial
@@ -1642,4 +1649,4 @@ Say what the words of a business mean: classes and properties defined over a Dom
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~367 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~369 KB) — only fetch it when you need to locate a specific resource's reference page.

@@ -1185,6 +1185,23 @@ import {
 import { AgentsWebhook, AgentsWebhookProvider } from "./Dialogflow/AgentsWebhook.ts";
 import { SecuritySetting, SecuritySettingProvider } from "./Dialogflow/SecuritySetting.ts";
 import {
+  Domain as DirectoryDomain,
+  DomainProvider as DirectoryDomainProvider,
+} from "./Directory/Domain.ts";
+import {
+  Group as DirectoryGroup,
+  GroupProvider as DirectoryGroupProvider,
+} from "./Directory/Group.ts";
+import {
+  GroupMember as DirectoryGroupMember,
+  GroupMemberProvider as DirectoryGroupMemberProvider,
+} from "./Directory/GroupMember.ts";
+import {
+  OrgUnit as DirectoryOrgUnit,
+  OrgUnitProvider as DirectoryOrgUnitProvider,
+} from "./Directory/OrgUnit.ts";
+import { User as DirectoryUser, UserProvider as DirectoryUserProvider } from "./Directory/User.ts";
+import {
   CollectionsDataStore,
   CollectionsDataStoreProvider,
 } from "./DiscoveryEngine/CollectionsDataStore.ts";
@@ -1577,7 +1594,7 @@ import {
   TemplateProvider as IntegrationsTemplateProvider,
 } from "./Integrations/Template.ts";
 import {
-  providedCredentialsOr,
+  providedCredentialsWithDelegationOr,
   providedEnvironmentOrFromCredentials,
 } from "./internal/ProvidedCredentials.ts";
 import { Tenant as JobsTenant, TenantProvider as JobsTenantProvider } from "./Jobs/Tenant.ts";
@@ -2604,7 +2621,7 @@ export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;
 const gcpLive = providedEnvironmentOrFromCredentials().pipe(
   Layer.provideMerge(Layer.succeed(GcpRetry, DeployRetry.policy)),
   Layer.provideMerge(
-    providedCredentialsOr(
+    providedCredentialsWithDelegationOr(
       Credentials.fromAuthProvider().pipe(Layer.provideMerge(ProfileStoreLive)),
     ),
   ),
@@ -3236,6 +3253,11 @@ const makeProviders = () =>
           InboundOidcSsoProfile,
           InboundSamlSsoProfile,
           InboundSsoAssignment,
+          DirectoryDomain,
+          DirectoryGroup,
+          DirectoryGroupMember,
+          DirectoryOrgUnit,
+          DirectoryUser,
           CloudchannelCustomer,
           ChannelPartnerLinksCustomer,
           CustomersCustomerRepricingConfig,
@@ -4291,6 +4313,13 @@ const makeProviders = () =>
             InboundOidcSsoProfileProvider(),
             InboundSamlSsoProfileProvider(),
             InboundSsoAssignmentProvider(),
+          ),
+          Layer.mergeAll(
+            DirectoryDomainProvider(),
+            DirectoryGroupProvider(),
+            DirectoryGroupMemberProvider(),
+            DirectoryOrgUnitProvider(),
+            DirectoryUserProvider(),
           ),
           Layer.mergeAll(
             CloudchannelCustomerProvider(),

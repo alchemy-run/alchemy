@@ -20,6 +20,7 @@ import {
   type FrameworkSiteBaseProps,
   type FunctionServerProps,
   type WebFunctionServerProps,
+  type WebsiteServerVpc,
 } from "./FrameworkSite.ts";
 import { frameworkSiteMode } from "./internal.ts";
 import {
@@ -110,6 +111,15 @@ export interface NextjsBaseProps {
    * User-defined tags applied to created resources.
    */
   tags?: Record<string, string>;
+  /**
+   * Send the SSR server's outbound traffic through your VPC, e.g. to reach
+   * a database that only accepts private connections. Works with both
+   * servers; on `server: "function"` it applies to the server function.
+   * Use at least two subnets in different Availability Zones; private
+   * subnets need a NAT gateway to reach the internet. Can't be combined
+   * with `regions`.
+   */
+  vpc?: WebsiteServerVpc;
 }
 
 /**
@@ -305,6 +315,7 @@ export const Nextjs = Effect.fn("AWS.Website.Nextjs")(
         timeout: props.timeout ?? Duration.seconds(30),
         maxConcurrencyPerEnvironment: props.maxConcurrencyPerEnvironment,
         maxEnvironments: props.maxEnvironments,
+        vpc: props.vpc,
         env: {
           CACHE_BUCKET_NAME: cacheBucket.bucketName,
           CACHE_BUCKET_KEY_PREFIX: NEXTJS_CACHE_PREFIX,
@@ -387,6 +398,7 @@ export const Nextjs = Effect.fn("AWS.Website.Nextjs")(
       runtime: fnProps?.runtime ?? "nodejs24.x",
       architecture: fnProps?.architecture,
       memorySize: fnProps?.memorySize ?? 1024,
+      vpc: props.vpc,
       timeout: props.timeout ?? Duration.seconds(30),
       env: {
         // The env names OpenNext's s3/sqs/dynamodb overrides read. Regions

@@ -394,6 +394,10 @@ const SECTIONS: Section[] = [
     pages: { directory: "gcp/networking" },
   },
   {
+    heading: "GCP — Google Workspace",
+    pages: { directory: "gcp/workspace" },
+  },
+  {
     heading: "Azure",
     intro:
       "Azure as Stack resources — Azure Functions, Container Apps, AKS, Storage, Cosmos DB, Service Bus, Key Vault, Front Door websites. Bindings assign least-privilege RBAC roles to the host's managed identity.",
