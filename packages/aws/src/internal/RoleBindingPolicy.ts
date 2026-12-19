@@ -1,6 +1,6 @@
 import * as accessanalyzer from "@distilled.cloud/aws/accessanalyzer";
 import * as iam from "@distilled.cloud/aws/iam";
-import { stableStringify } from "alchemy/Util/stable";
+import { stableJsonDocument } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -44,10 +44,8 @@ export class RolePolicyTooLarge extends Data.TaggedError("RolePolicyTooLarge")<{
 
 const sizeOf = (text: string) => new TextEncoder().encode(text).byteLength;
 
-const sameDocument = (a: string, b: string) =>
-  Effect.try(() => stableStringify(JSON.parse(a)) === stableStringify(JSON.parse(b))).pipe(
-    Effect.orElseSucceed(() => false),
-  );
+/** The same policy, however its JSON is spaced or its keys are ordered. */
+const sameDocument = (a: string, b: string) => stableJsonDocument(a) === stableJsonDocument(b);
 
 interface RoleBindingPolicy {
   roleName: string;
@@ -182,7 +180,7 @@ export const syncRoleBindingPolicy = Effect.fn(function* (
   );
   for (;;) {
     const document = fitted.document!;
-    if (observed !== undefined && (yield* sameDocument(observed, document))) return;
+    if (observed !== undefined && sameDocument(observed, document)) return;
     const written = yield* iam
       .putRolePolicy({ RoleName: roleName, PolicyName: policyName, PolicyDocument: document })
       .pipe(

@@ -1,4 +1,4 @@
-import { stableValue } from "alchemy/Util/stable";
+import { stableJson, stableValue } from "alchemy/Util/stable";
 import type { PolicyStatement } from "./Policy.ts";
 
 /**
@@ -56,7 +56,7 @@ const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
  * with object keys sorted. Nothing is dropped or joined on a separator, so no
  * two different values can share a key, whatever characters they hold.
  */
-const exactKey = (value: unknown) => JSON.stringify(stableValue(value));
+const exactKey = (value: unknown) => stableJson(value);
 
 /**
  * A statement in the form compaction works on: the grants are
