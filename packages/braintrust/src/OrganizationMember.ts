@@ -1,4 +1,5 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as organizationsApi from "@distilled.cloud/braintrust/organizations";
+import * as usersApi from "@distilled.cloud/braintrust/users";
 import { AdoptPolicy, OwnedBySomeoneElse, unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import { isResolved } from "alchemy/Diff";
@@ -105,22 +106,22 @@ export class OrganizationMemberNotInvited extends Data.TaggedError("Organization
   }
 }
 
-const toAttributes = (user: braintrust.User, email: string): OrganizationMemberAttributes => ({
+const toAttributes = (user: usersApi.User, email: string): OrganizationMemberAttributes => ({
   userId: user.id,
   email: user.email ?? email,
   givenName: user.given_name ?? undefined,
   familyName: user.family_name ?? undefined,
 });
 
-// Users are global accounts, so `getUser` and `listUsers` answer only for
+// Users are global accounts, so `getUserByUserId` and `getUser` answer only for
 // members of the credentials' organization: a removed member reads as missing.
 const getById = (userId: string) =>
-  braintrust
-    .getUser({ user_id: userId })
-    .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined));
+  usersApi
+    .getUserByUserId({ user_id: userId })
+    .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const findByEmail = (email: string) =>
-  braintrust.listUsers.items({ email }).pipe(
+  usersApi.getUser.items({ email }).pipe(
     Stream.filter((user) => user.email?.toLowerCase() === email.toLowerCase()),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -194,7 +195,7 @@ export const OrganizationMemberProvider = () =>
           // already left succeeds.
           if (output && output.userId !== user?.id) {
             yield* session.note(`Removing ${output.email}...`);
-            yield* braintrust.updateOrganizationMembers({
+            yield* organizationsApi.updateOrganizationMembers({
               remove_users: { ids: [output.userId] },
             });
           }
@@ -202,7 +203,7 @@ export const OrganizationMemberProvider = () =>
           // Ensure — inviting someone already in the organization adds no one.
           if (!user) {
             yield* session.note(`Inviting ${news.email}...`);
-            yield* braintrust.updateOrganizationMembers({
+            yield* organizationsApi.updateOrganizationMembers({
               invite_users: {
                 emails: [news.email],
                 send_invite_emails: news.sendInviteEmail ?? false,
@@ -225,7 +226,7 @@ export const OrganizationMemberProvider = () =>
         }),
         delete: Effect.fn(function* ({ output }) {
           // Removing someone who already left succeeds.
-          yield* braintrust.updateOrganizationMembers({
+          yield* organizationsApi.updateOrganizationMembers({
             remove_users: { ids: [output.userId] },
           });
         }),

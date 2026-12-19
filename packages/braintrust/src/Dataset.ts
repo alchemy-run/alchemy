@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as datasetsApi from "@distilled.cloud/braintrust/datasets";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -141,7 +141,7 @@ export interface DatasetLookup {
  */
 export const Dataset = Resource<Dataset>("Braintrust.Dataset");
 
-const toAttributes = (dataset: braintrust.Dataset): DatasetAttributes => ({
+const toAttributes = (dataset: datasetsApi.Dataset): DatasetAttributes => ({
   datasetId: dataset.id,
   projectId: dataset.project_id,
   name: dataset.name,
@@ -153,13 +153,13 @@ const toAttributes = (dataset: braintrust.Dataset): DatasetAttributes => ({
 });
 
 const getById = (datasetId: string) =>
-  braintrust.getDataset({ dataset_id: datasetId }).pipe(
+  datasetsApi.getDatasetByDatasetId({ dataset_id: datasetId }).pipe(
     Effect.map(unlessDeleted),
-    Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
+    Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 const findByName = (projectId: string, name: string) =>
-  braintrust.listDatasets.items({ project_id: projectId, dataset_name: name }).pipe(
+  datasetsApi.getDataset.items({ project_id: projectId, dataset_name: name }).pipe(
     Stream.filter(
       (dataset) => dataset.project_id === projectId && dataset.name === name && !dataset.deleted_at,
     ),
@@ -218,7 +218,7 @@ export const DatasetProvider = () =>
           // unchanged, so a concurrent create converges on one dataset.
           if (!dataset) {
             yield* session.note(`Creating dataset ${name}...`);
-            dataset = yield* braintrust.createDataset({
+            dataset = yield* datasetsApi.createDataset({
               project_id: news.projectId,
               name,
               description: news.description,
@@ -230,7 +230,7 @@ export const DatasetProvider = () =>
           // Sync — PATCH only the fields that differ from what is deployed.
           // `null` clears a field, `[]` clears the tags, and metadata is
           // replaced as a whole.
-          const update: Omit<braintrust.UpdateDatasetRequest, "dataset_id"> = {};
+          const update: Omit<datasetsApi.UpdateDatasetRequest, "dataset_id"> = {};
           if (dataset.name !== name) update.name = name;
           if ((dataset.description ?? undefined) !== news.description) {
             update.description = news.description ?? null;
@@ -241,22 +241,22 @@ export const DatasetProvider = () =>
           }
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating dataset ${name}...`);
-            dataset = yield* braintrust.updateDataset({ dataset_id: dataset.id, ...update });
+            dataset = yield* datasetsApi.updateDataset({ dataset_id: dataset.id, ...update });
           }
 
           return toAttributes(dataset);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
+          yield* datasetsApi
             .deleteDataset({ dataset_id: output.datasetId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("dataset", output.datasetId, getById(output.datasetId)),
               ),
             );
         }),
         list: Effect.fn(function* () {
-          const datasets = yield* Stream.runCollect(braintrust.listDatasets.items({}));
+          const datasets = yield* Stream.runCollect(datasetsApi.getDataset.items({}));
           return datasets
             .filter((dataset) => !dataset.deleted_at && isGeneratedName(dataset.name))
             .map(toAttributes);

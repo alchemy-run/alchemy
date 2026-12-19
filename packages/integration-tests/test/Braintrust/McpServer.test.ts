@@ -1,7 +1,7 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as mcpServersApi from "@distilled.cloud/braintrust/mcp_servers";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import type { InputProps } from "alchemy/Input";
 import * as Effect from "effect/Effect";
@@ -17,13 +17,13 @@ const tags = ["provider:braintrust", "provider:braintrust:mcp-server", "live"];
 
 // Registration never contacts the server, so example.com URLs are enough.
 const getMcpServer = (mcpServerId: string) =>
-  braintrust.getMcpServer({ mcp_server_id: mcpServerId });
+  mcpServersApi.getMcpServerByMcpServerId({ mcp_server_id: mcpServerId });
 
 const expectMcpServerGone = (mcpServerId: string) =>
   Effect.gen(function* () {
     const exists = yield* getMcpServer(mcpServerId).pipe(
       Effect.map(() => true),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(false)),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed(false)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
@@ -197,7 +197,7 @@ test.provider(
       const name = testName("alchemy-test-bt-foreign-mcp");
 
       const project = yield* stack.deploy(Braintrust.Project("Project", {}));
-      const foreign = yield* braintrust.createMcpServer({
+      const foreign = yield* mcpServersApi.createMcpServer({
         project_id: project.projectId,
         name,
         url: "https://mcp.example.com/mcp",

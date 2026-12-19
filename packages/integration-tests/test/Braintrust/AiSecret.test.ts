@@ -1,7 +1,7 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as aiSecretsApi from "@distilled.cloud/braintrust/ai_secrets";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
 import * as Provider from "alchemy/Provider";
@@ -21,7 +21,8 @@ const tags = ["provider:braintrust", "provider:braintrust:ai-secret", "live"];
 const first = "sk-test-alchemy-first-11111";
 const second = "sk-test-alchemy-second-22222";
 
-const getAiSecret = (aiSecretId: string) => braintrust.getAiSecret({ ai_secret_id: aiSecretId });
+const getAiSecret = (aiSecretId: string) =>
+  aiSecretsApi.getAiSecretByAiSecretId({ ai_secret_id: aiSecretId });
 
 /** JSON with every `Redacted` value unwrapped, to check a key never comes back. */
 const revealed = (value: unknown) => JSON.stringify(revealDeep(value));
@@ -30,7 +31,7 @@ const expectAiSecretGone = (aiSecretId: string) =>
   Effect.gen(function* () {
     const exists = yield* getAiSecret(aiSecretId).pipe(
       Effect.map(() => true),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(false)),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed(false)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
@@ -136,7 +137,7 @@ test.provider(
       const clean = yield* Drift.detect(target).pipe(Effect.provide(stack.state));
       expect(clean.resources.AiSecret?.action).toBe("unchanged");
 
-      const outside = yield* braintrust.updateAiSecret({
+      const outside = yield* aiSecretsApi.updateAiSecret({
         ai_secret_id: secret.aiSecretId,
         secret: Redacted.make("sk-test-outside-99999"),
       });
@@ -184,7 +185,7 @@ test.provider(
       yield* stack.destroy();
       const name = testName("alchemy-test-bt-foreign-ai");
 
-      const foreign = yield* braintrust.createAiSecret({
+      const foreign = yield* aiSecretsApi.createAiSecret({
         name,
         type: "openai",
         secret: Redacted.make("sk-test-foreign-00000"),

@@ -1,7 +1,9 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as groupsApi from "@distilled.cloud/braintrust/groups";
+import * as organizationsApi from "@distilled.cloud/braintrust/organizations";
+import * as serviceTokensApi from "@distilled.cloud/braintrust/service_tokens";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -19,23 +21,23 @@ const tags = ["provider:braintrust", "provider:braintrust:service-account", "liv
  */
 const withProbeGroup = <A, E, R>(use: (groupId: string) => Effect.Effect<A, E, R>) =>
   Effect.acquireUseRelease(
-    braintrust.createGroup({ name: testName("alchemy-test-bt-sa-probe") }),
+    groupsApi.createGroup({ name: testName("alchemy-test-bt-sa-probe") }),
     (group) => use(group.id),
     (group) =>
-      braintrust.deleteGroup({ group_id: group.id }).pipe(
-        Effect.catchTag("NotFoundOrForbidden", () => Effect.void),
+      groupsApi.deleteGroup({ group_id: group.id }).pipe(
+        Effect.catchTag("ResourceInaccessible", () => Effect.void),
         Effect.ignore,
       ),
   );
 
 const watch = (groupId: string, serviceAccountId: string) =>
-  braintrust
+  groupsApi
     .updateGroup({ group_id: groupId, add_member_users: [serviceAccountId] })
     .pipe(Effect.map((group) => group.member_users ?? []));
 
 /** Ids of the accounts named `name` that carry Alchemy's marker token. */
 const markedAccounts = (name: string) =>
-  Stream.runCollect(braintrust.listServiceTokens.items({})).pipe(
+  Stream.runCollect(serviceTokensApi.getServiceToken.items({})).pipe(
     Effect.map((tokens) =>
       tokens
         .filter((t) => t.name === "created-by-alchemy" && t.service_account_name === name)
@@ -45,7 +47,7 @@ const markedAccounts = (name: string) =>
 
 const expectRemoved = (groupId: string, serviceAccountId: string) =>
   Effect.gen(function* () {
-    const listed = yield* braintrust.getGroup({ group_id: groupId }).pipe(
+    const listed = yield* groupsApi.getGroupByGroupId({ group_id: groupId }).pipe(
       Effect.map((group) => (group.member_users ?? []).includes(serviceAccountId)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
@@ -112,7 +114,7 @@ test.provider(
 
         const lost = yield* stack.deploy(Braintrust.ServiceAccount("Account", {}));
         // A retried create leaves a second account under the same name.
-        const retried = yield* braintrust.updateOrganizationMembers({
+        const retried = yield* organizationsApi.updateOrganizationMembers({
           invite_users: {
             service_accounts: [
               { name: lost.name, token_name: "created-by-alchemy", token_expires_in_seconds: 1 },

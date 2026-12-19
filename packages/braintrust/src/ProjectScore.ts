@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as projectScoresApi from "@distilled.cloud/braintrust/project_scores";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -26,7 +26,7 @@ export interface ProjectScoreProps {
    * (one of `categories`), `free-form`, `weighted`, `minimum` or `maximum`
    * (combine other scores), or `online` (scorers run on incoming logs).
    */
-  scoreType: braintrust.ProjectScoreType;
+  scoreType: projectScoresApi.ProjectScoreType;
   /** Textual description of the score. Removing it clears the description. */
   description?: string;
   /**
@@ -35,13 +35,13 @@ export interface ProjectScoreProps {
    * `maximum` scores, the names of the scores to combine. Removing it
    * clears the categories.
    */
-  categories?: braintrust.ProjectScoreCategories;
+  categories?: projectScoresApi.ProjectScoreCategories;
   /**
    * Score configuration: `multi_select`, `destination`, `visibility`,
    * `online` scoring, `condition` and `object_types`. Replaced as a whole on
    * every change; removing it clears the configuration.
    */
-  config?: braintrust.ProjectScoreConfig;
+  config?: projectScoresApi.ProjectScoreConfig;
 }
 
 export interface ProjectScoreAttributes {
@@ -52,13 +52,13 @@ export interface ProjectScoreAttributes {
   /** Score name. */
   name: string;
   /** How the score is entered or computed. */
-  scoreType: braintrust.ProjectScoreType;
+  scoreType: projectScoresApi.ProjectScoreType;
   /** Textual description of the score. */
   description: string | undefined;
   /** Categories, weights or combined scores, by score type. */
-  categories: braintrust.ProjectScoreCategories | undefined;
+  categories: projectScoresApi.ProjectScoreCategories | undefined;
   /** Score configuration. */
-  config: braintrust.ProjectScoreConfig | undefined;
+  config: projectScoresApi.ProjectScoreConfig | undefined;
   /** When the score was created (ISO 8601). */
   created: string | undefined;
 }
@@ -141,7 +141,7 @@ export const ProjectScore = Resource<ProjectScore>("Braintrust.ProjectScore");
 const isEmpty = (value: object | null | undefined) =>
   value == null || Object.keys(value).length === 0;
 
-const toAttributes = (score: braintrust.ProjectScore): ProjectScoreAttributes => ({
+const toAttributes = (score: projectScoresApi.ProjectScore): ProjectScoreAttributes => ({
   projectScoreId: score.id,
   projectId: score.project_id,
   name: score.name,
@@ -154,12 +154,12 @@ const toAttributes = (score: braintrust.ProjectScore): ProjectScoreAttributes =>
 });
 
 const getById = (projectScoreId: string) =>
-  braintrust
-    .getProjectScore({ project_score_id: projectScoreId })
-    .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined));
+  projectScoresApi
+    .getProjectScoreByProjectScoreId({ project_score_id: projectScoreId })
+    .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const findByName = (projectId: string, name: string) =>
-  braintrust.listProjectScores.items({ project_id: projectId, project_score_name: name }).pipe(
+  projectScoresApi.getProjectScore.items({ project_id: projectId, project_score_name: name }).pipe(
     Stream.filter((score) => score.project_id === projectId && score.name === name),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -216,7 +216,7 @@ export const ProjectScoreProvider = () =>
           // unchanged, so a concurrent create converges on one score.
           if (!score) {
             yield* session.note(`Creating project score ${name}...`);
-            score = yield* braintrust.createProjectScore({
+            score = yield* projectScoresApi.createProjectScore({
               project_id: news.projectId,
               name,
               score_type: news.scoreType,
@@ -231,7 +231,7 @@ export const ProjectScoreProvider = () =>
           // empty string clears the description, an empty list or map the
           // categories, and `{}` the config, which is replaced as a whole.
           const observed = toAttributes(score);
-          const update: Omit<braintrust.UpdateProjectScoreRequest, "project_score_id"> = {};
+          const update: Omit<projectScoresApi.UpdateProjectScoreRequest, "project_score_id"> = {};
           if (observed.name !== name) update.name = name;
           if (observed.scoreType !== news.scoreType) update.score_type = news.scoreType;
           if (observed.description !== (news.description || undefined)) {
@@ -247,16 +247,19 @@ export const ProjectScoreProvider = () =>
           }
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating project score ${name}...`);
-            score = yield* braintrust.updateProjectScore({ project_score_id: score.id, ...update });
+            score = yield* projectScoresApi.updateProjectScore({
+              project_score_id: score.id,
+              ...update,
+            });
           }
 
           return toAttributes(score);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
+          yield* projectScoresApi
             .deleteProjectScore({ project_score_id: output.projectScoreId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted(
                   "project score",
                   output.projectScoreId,
@@ -266,7 +269,7 @@ export const ProjectScoreProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const scores = yield* Stream.runCollect(braintrust.listProjectScores.items({}));
+          const scores = yield* Stream.runCollect(projectScoresApi.getProjectScore.items({}));
           return scores.filter((score) => isGeneratedName(score.name)).map(toAttributes);
         }),
       };

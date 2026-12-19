@@ -1,4 +1,4 @@
-import type * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import type * as proxyApi from "@distilled.cloud/braintrust/proxy";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
@@ -15,7 +15,7 @@ export interface ProxyChatCompletionsRequest {
 /** Call a chat model through Braintrust's AI proxy, in OpenAI's chat completions format. Returns the provider's response body. */
 export type ProxyChatCompletionsClient = (
   request: ProxyChatCompletionsRequest,
-) => Effect.Effect<unknown, braintrust.CreateProxyChatCompletionError, RuntimeContext>;
+) => Effect.Effect<unknown, proxyApi.ProxyChatCompletionsError, RuntimeContext>;
 
 /**
  * Call a chat model through Braintrust's AI proxy, in OpenAI's chat

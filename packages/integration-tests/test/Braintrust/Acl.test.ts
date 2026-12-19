@@ -1,7 +1,7 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as aclsApi from "@distilled.cloud/braintrust/acls";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -12,13 +12,13 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:acl", "live"];
 
-const getAcl = (aclId: string) => braintrust.getAcl({ acl_id: aclId });
+const getAcl = (aclId: string) => aclsApi.getAclByAclId({ acl_id: aclId });
 
 const expectAclGone = (aclId: string) =>
   Effect.gen(function* () {
     const exists = yield* getAcl(aclId).pipe(
       Effect.map(() => true),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(false)),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed(false)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
@@ -115,7 +115,7 @@ test.provider(
 
       // The project and group are the test's own; only the grant is foreign.
       const parents = yield* stack.deploy(program({}));
-      const foreign = yield* braintrust.createAcl({
+      const foreign = yield* aclsApi.createAcl({
         object_type: "project",
         object_id: parents.projectId,
         group_id: parents.groupId,

@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as rolesApi from "@distilled.cloud/braintrust/roles";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -19,13 +19,13 @@ export interface RolePermission {
    * The operation the permission allows: `create`, `read`, `update`,
    * `delete`, `create_acls`, `read_acls`, `update_acls` or `delete_acls`.
    */
-  permission: braintrust.Permission;
+  permission: rolesApi.Permission;
   /**
    * Restrict the permission to objects of this type under the object the
    * role is granted on, e.g. `dataset` to allow reading datasets only.
    * Omit to apply it to every object type.
    */
-  restrictObjectType?: braintrust.AclObjectType;
+  restrictObjectType?: rolesApi.AclObjectType;
 }
 
 export interface RoleProps {
@@ -148,12 +148,12 @@ export const Role = Resource<Role>("Braintrust.Role");
 
 const permissionKey = (p: RolePermission) => `${p.permission}:${p.restrictObjectType ?? ""}`;
 
-const toPermission = (p: braintrust.RoleMemberPermissionsItem): RolePermission =>
+const toPermission = (p: rolesApi.RoleMemberPermissionsItem): RolePermission =>
   p.restrict_object_type
     ? { permission: p.permission, restrictObjectType: p.restrict_object_type }
     : { permission: p.permission };
 
-const toAttributes = (role: braintrust.Role): RoleAttributes => ({
+const toAttributes = (role: rolesApi.Role): RoleAttributes => ({
   roleId: role.id,
   name: role.name,
   orgId: role.org_id ?? undefined,
@@ -164,9 +164,9 @@ const toAttributes = (role: braintrust.Role): RoleAttributes => ({
 });
 
 const getById = (roleId: string) =>
-  braintrust.getRole({ role_id: roleId }).pipe(
+  rolesApi.getRoleByRoleId({ role_id: roleId }).pipe(
     Effect.map(unlessDeleted),
-    Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
+    Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 // System roles have no org and are shared by every organization. An org
@@ -174,7 +174,7 @@ const getById = (roleId: string) =>
 // only `lookup` may return a system role, never read or reconcile, which
 // would edit or delete it.
 const findByName = (name: string, system = false) =>
-  braintrust.listRoles.items({ role_name: name }).pipe(
+  rolesApi.getRole.items({ role_name: name }).pipe(
     Stream.filter(
       (role) => role.name === name && !role.deleted_at && (role.org_id == null) === system,
     ),
@@ -222,7 +222,7 @@ export const RoleProvider = () =>
           // unchanged, so a concurrent create converges on one role.
           if (!role) {
             yield* session.note(`Creating role ${name}...`);
-            role = yield* braintrust.createRole({
+            role = yield* rolesApi.createRole({
               name,
               description: news.description,
               member_permissions: news.memberPermissions?.map(wire),
@@ -233,7 +233,7 @@ export const RoleProvider = () =>
           // Sync — PATCH the name and description that differ, and add or
           // remove the permissions and inherited roles that differ from the
           // observed sets. `null` leaves a description as it is; `""` clears it.
-          const update: Omit<braintrust.UpdateRoleRequest, "role_id"> = {};
+          const update: Omit<rolesApi.UpdateRoleRequest, "role_id"> = {};
           if (role.name !== name) update.name = name;
           if ((role.description || undefined) !== (news.description || undefined)) {
             update.description = news.description ?? "";
@@ -256,22 +256,22 @@ export const RoleProvider = () =>
           if (removeRoles.length > 0) update.remove_member_roles = removeRoles;
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating role ${name}...`);
-            role = yield* braintrust.updateRole({ role_id: role.id, ...update });
+            role = yield* rolesApi.updateRole({ role_id: role.id, ...update });
           }
 
           return toAttributes(role);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
+          yield* rolesApi
             .deleteRole({ role_id: output.roleId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("role", output.roleId, getById(output.roleId)),
               ),
             );
         }),
         list: Effect.fn(function* () {
-          const roles = yield* Stream.runCollect(braintrust.listRoles.items({}));
+          const roles = yield* Stream.runCollect(rolesApi.getRole.items({}));
           // System roles have no org and are never Alchemy's.
           return roles
             .filter((role) => !role.deleted_at && role.org_id && isGeneratedName(role.name))

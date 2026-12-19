@@ -1,5 +1,6 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
 import { Credentials } from "@distilled.cloud/braintrust/Credentials";
+import * as organizationsApi from "@distilled.cloud/braintrust/organizations";
+import * as serviceTokensApi from "@distilled.cloud/braintrust/service_tokens";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -112,7 +113,7 @@ interface MarkedAccount {
   created: string | undefined;
 }
 
-const markedAccounts = Stream.runCollect(braintrust.listServiceTokens.items({})).pipe(
+const markedAccounts = Stream.runCollect(serviceTokensApi.getServiceToken.items({})).pipe(
   Effect.map((tokens) =>
     tokens.flatMap((token): MarkedAccount[] =>
       token.name === MARKER_TOKEN && token.service_account_id && token.service_account_name
@@ -186,7 +187,7 @@ export const ServiceAccountProvider = () =>
           if (!account) {
             // Ensure — every create makes a new account, even for a name in use.
             yield* session.note(`Creating service account ${name}...`);
-            const result = yield* braintrust.updateOrganizationMembers({
+            const result = yield* organizationsApi.updateOrganizationMembers({
               invite_users: {
                 service_accounts: [
                   marks
@@ -205,7 +206,7 @@ export const ServiceAccountProvider = () =>
           if (marks) {
             const extra = strays(found[0] ? found : yield* named, account.id, { generated, since });
             if (extra.length > 0) {
-              yield* braintrust.updateOrganizationMembers({
+              yield* organizationsApi.updateOrganizationMembers({
                 remove_users: { ids: extra.map((stray) => stray.id) },
               });
             }
@@ -214,7 +215,7 @@ export const ServiceAccountProvider = () =>
         }),
         delete: Effect.fn(function* ({ output }) {
           // Removing an account that is already gone succeeds.
-          yield* braintrust.updateOrganizationMembers({
+          yield* organizationsApi.updateOrganizationMembers({
             remove_users: { ids: [output.serviceAccountId] },
           });
         }),

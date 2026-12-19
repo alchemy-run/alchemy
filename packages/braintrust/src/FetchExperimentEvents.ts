@@ -1,12 +1,12 @@
-import type * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import type * as experimentsApi from "@distilled.cloud/braintrust/experiments";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { Experiment } from "./Experiment.ts";
 
-/** Braintrust's `fetchExperimentEvents` request, without `experiment_id`. */
+/** Braintrust's `createExperimentFetch` request, without `experiment_id`. */
 export interface FetchExperimentEventsRequest extends Omit<
-  braintrust.FetchExperimentEventsRequest,
+  experimentsApi.CreateExperimentFetchRequest,
   "experiment_id"
 > {}
 
@@ -14,8 +14,8 @@ export interface FetchExperimentEventsRequest extends Omit<
 export type FetchExperimentEventsClient = (
   request?: FetchExperimentEventsRequest,
 ) => Effect.Effect<
-  braintrust.FetchExperimentEventsResponse,
-  braintrust.FetchExperimentEventsError,
+  experimentsApi.FetchExperimentEventsResponse,
+  experimentsApi.CreateExperimentFetchError,
   RuntimeContext
 >;
 

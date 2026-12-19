@@ -2,7 +2,8 @@ import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as environmentsApi from "@distilled.cloud/braintrust/environments";
+import * as promptsApi from "@distilled.cloud/braintrust/prompts";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import type { Input } from "alchemy/Input";
 import * as Effect from "effect/Effect";
@@ -17,13 +18,13 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:prompt", "live"];
 
-const getPrompt = (promptId: string) => braintrust.getPrompt({ prompt_id: promptId });
+const getPrompt = (promptId: string) => promptsApi.getPromptByPromptId({ prompt_id: promptId });
 
 const expectPromptGone = (promptId: string) =>
   Effect.gen(function* () {
     const exists = yield* getPrompt(promptId).pipe(
       Effect.map(() => true),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(false)),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed(false)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
@@ -31,8 +32,8 @@ const expectPromptGone = (promptId: string) =>
 
 const chat = (
   content: string,
-  options: braintrust.PromptOptionsNullish = { model: "gpt-4o-mini", params: { temperature: 0 } },
-): braintrust.PromptDataNullish => ({
+  options: promptsApi.PromptOptionsNullish = { model: "gpt-4o-mini", params: { temperature: 0 } },
+): promptsApi.PromptDataNullish => ({
   prompt: { type: "chat", messages: [{ role: "system", content }] },
   options,
 });
@@ -163,7 +164,7 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const promptData: braintrust.PromptDataNullish = {
+      const promptData: promptsApi.PromptDataNullish = {
         ...chat("Is the answer polite? {{output}} Answer Yes or No."),
         parser: { type: "llm_classifier", use_cot: true, choice_scores: { Yes: 1, No: 0 } },
       };
@@ -185,13 +186,13 @@ test.provider(
 
 /** The version of the prompt an environment serves, if any. */
 const servedVersion = (projectId: string, promptId: string, environment: string) =>
-  Stream.runCollect(braintrust.listPrompts.items({ project_id: projectId, environment })).pipe(
+  Stream.runCollect(promptsApi.getPrompt.items({ project_id: projectId, environment })).pipe(
     Effect.map((prompts) => prompts.find((prompt) => prompt.id === promptId)?._xact_id),
   );
 
 /** The environments the prompt is assigned to, at any version. */
 const assignedEnvironments = (promptId: string) =>
-  braintrust
+  environmentsApi
     .listEnvironmentObjects({ object_type: "prompt", object_id: promptId })
     .pipe(Effect.map(({ objects }) => objects.map((assigned) => assigned.environment_slug).sort()));
 
@@ -256,7 +257,7 @@ test.provider(
       expect(yield* servedVersion(prompt.projectId, prompt.promptId, a)).toBeUndefined();
 
       // Unset, an assignment made elsewhere is left as it is.
-      const assigned = yield* braintrust.replacePrompt({
+      const assigned = yield* promptsApi.putPrompt({
         project_id: prompt.projectId,
         slug: prompt.slug,
         name: prompt.slug,
@@ -311,7 +312,7 @@ test.provider(
         });
 
       const { projectId, a, b } = yield* stack.deploy(program(false));
-      const foreign = yield* braintrust.createPrompt({
+      const foreign = yield* promptsApi.createPrompt({
         project_id: projectId,
         name: slug,
         slug,
@@ -390,7 +391,7 @@ test.provider(
         expect(observed.slug).toBe(after);
       });
       const underOldSlug = yield* Stream.runCollect(
-        braintrust.listPrompts.items({ project_id: prompt.projectId, slug: before }),
+        promptsApi.getPrompt.items({ project_id: prompt.projectId, slug: before }),
       );
       expect(underOldSlug.length).toBe(0);
 
@@ -408,7 +409,7 @@ test.provider(
       const slug = testName("alchemy-test-bt-foreign-prompt");
 
       const project = yield* stack.deploy(Braintrust.Project("Project", {}));
-      const foreign = yield* braintrust.createPrompt({
+      const foreign = yield* promptsApi.createPrompt({
         project_id: project.projectId,
         name: slug,
         slug,
@@ -444,9 +445,9 @@ test.provider(
 
       // The tag the provider's read and delete treat as gone.
       const read = yield* getPrompt(missing).pipe(Effect.flip);
-      expect(read._tag).toBe("NotFoundOrForbidden");
-      const deleted = yield* braintrust.deletePrompt({ prompt_id: missing }).pipe(Effect.flip);
-      expect(deleted._tag).toBe("NotFoundOrForbidden");
+      expect(read._tag).toBe("ResourceInaccessible");
+      const deleted = yield* promptsApi.deletePrompt({ prompt_id: missing }).pipe(Effect.flip);
+      expect(deleted._tag).toBe("ResourceInaccessible");
 
       const lookup = Braintrust.Prompt.lookup({
         projectId: project.projectId,

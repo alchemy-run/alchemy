@@ -1,4 +1,4 @@
-import type * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import type * as proxyApi from "@distilled.cloud/braintrust/proxy";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
@@ -15,7 +15,7 @@ export interface ProxyRequestRequest {
 /** Send an OpenAI API request through Braintrust's AI proxy. Returns the provider's response body. */
 export type ProxyRequestClient = (
   request: ProxyRequestRequest,
-) => Effect.Effect<unknown, braintrust.CreateProxyError, RuntimeContext>;
+) => Effect.Effect<unknown, proxyApi.ProxyPathError, RuntimeContext>;
 
 /**
  * Send any other OpenAI API request through Braintrust's AI proxy: `path` is

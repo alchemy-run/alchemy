@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as serviceTokensApi from "@distilled.cloud/braintrust/service_tokens";
 import { cached } from "alchemy/Artifacts";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -104,7 +104,7 @@ export type ServiceToken = Resource<
 export const ServiceToken = Resource<ServiceToken>("Braintrust.ServiceToken");
 
 const toAttributes = (
-  token: braintrust.ServiceToken,
+  token: serviceTokensApi.ServiceToken,
   key: Redacted.Redacted<string>,
 ): ServiceTokenAttributes => ({
   serviceTokenId: token.id,
@@ -122,21 +122,21 @@ const toAttributes = (
  * in the refusal's text ("Set expires_in_seconds to at most N."), and a
  * distilled error carries no value parsed out of its message.
  */
-const callerExpiryLimit = (error: braintrust.ServiceTokenOutlivesCaller) => {
+const callerExpiryLimit = (error: serviceTokensApi.ServiceTokenOutlivesCaller) => {
   const seconds = /expires_in_seconds to at most (\d+)/.exec(error.message)?.[1];
   return seconds === undefined ? undefined : Math.max(1, Number(seconds) - 60);
 };
 
 const getById = (serviceTokenId: string) =>
-  braintrust
-    .getServiceToken({ service_token_id: serviceTokenId })
-    .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined));
+  serviceTokensApi
+    .getServiceTokenByServiceTokenId({ service_token_id: serviceTokenId })
+    .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const revoke = (serviceTokenId: string) =>
-  braintrust
-    .deleteServiceToken({ service_token_id: serviceTokenId })
+  serviceTokensApi
+    .deleteServiceTokenByServiceTokenId({ service_token_id: serviceTokenId })
     .pipe(
-      Effect.catchTag("NotFoundOrForbidden", () =>
+      Effect.catchTag("ResourceInaccessible", () =>
         confirmDeleted("service token", serviceTokenId, getById(serviceTokenId)),
       ),
     );
@@ -183,7 +183,7 @@ export const ServiceTokenProvider = () =>
           yield* session.note(`Creating service token ${name}...`);
           const since = yield* Clock.currentTimeMillis;
           const create = (expiresInSeconds: number | undefined) =>
-            braintrust.createServiceToken({
+            serviceTokensApi.createServiceToken({
               name,
               service_account_id: news.serviceAccountId,
               expires_in_seconds: expiresInSeconds,
@@ -199,7 +199,7 @@ export const ServiceTokenProvider = () =>
 
           // Every create mints a token, so a retried one whose reply was lost,
           // or an earlier deploy's, leaves a live key no state holds. Revoke it.
-          const tokens = yield* Stream.runCollect(braintrust.listServiceTokens.items({}));
+          const tokens = yield* Stream.runCollect(serviceTokensApi.getServiceToken.items({}));
           const extra = strays(
             tokens.filter(
               (token) => token.name === name && token.service_account_id === news.serviceAccountId,
@@ -216,7 +216,7 @@ export const ServiceTokenProvider = () =>
         list: Effect.fn(function* () {
           // Only generated names: the token the deployer signs in with is
           // never in the list.
-          const tokens = yield* Stream.runCollect(braintrust.listServiceTokens.items({}));
+          const tokens = yield* Stream.runCollect(serviceTokensApi.getServiceToken.items({}));
           return tokens
             .filter((token) => isGeneratedName(token.name))
             .map((token) => toAttributes(token, Redacted.make("")));

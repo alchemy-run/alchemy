@@ -71,7 +71,7 @@ Without `expiresInSeconds`, the token expires a minute before the token you depl
 
 Braintrust has no workload identity, so a Worker or Function can't prove who it is. Each [binding](/braintrust/observability/logs#log-from-a-worker) gives its host its own service account and token instead, with one ACL per permission on the object it binds, and passes the token in as `BRAINTRUST_API_KEY`. Destroying the host cancels the token and removes the account.
 
-The host's token has no `expiresInSeconds`, so it follows the rule above. Braintrust applies new ACLs a few seconds after they're created, so a freshly deployed host's first calls can fail with `NotFoundOrForbidden`. Retry them for up to about 20 seconds.
+The host's token has no `expiresInSeconds`, so it follows the rule above. Braintrust applies new ACLs a few seconds after they're created, so a freshly deployed host's first calls can fail with `ResourceInaccessible`. Retry them for up to about 20 seconds.
 
 ## Invite people
 
@@ -88,7 +88,7 @@ The organization's own settings are a resource too, `Braintrust.OrganizationSett
 
 ## In CI
 
-With `CI=true` there are no profiles, so Alchemy reads `BRAINTRUST_API_KEY` from the environment, plus `BRAINTRUST_API_URL` (an origin, with no path) for a self-hosted data plane. See [CI](/environments/ci).
+With `CI=true` there are no profiles, so Alchemy reads `BRAINTRUST_API_KEY` from the environment, plus `BRAINTRUST_API_URL` (an `https://` origin, with no path) for EU Cloud or a self-hosted data plane. See [CI](/environments/ci).
 
 ## Next
 

@@ -1,4 +1,4 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as spanIframesApi from "@distilled.cloud/braintrust/span_iframes";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -115,7 +115,7 @@ export interface SpanIframeLookup {
  */
 export const SpanIframe = Resource<SpanIframe>("Braintrust.SpanIframe");
 
-const toAttributes = (iframe: braintrust.SpanIFrame): SpanIframeAttributes => ({
+const toAttributes = (iframe: spanIframesApi.SpanIFrame): SpanIframeAttributes => ({
   spanIframeId: iframe.id,
   projectId: iframe.project_id,
   name: iframe.name,
@@ -127,13 +127,13 @@ const toAttributes = (iframe: braintrust.SpanIFrame): SpanIframeAttributes => ({
 });
 
 const getById = (spanIframeId: string) =>
-  braintrust.getSpanIframe({ span_iframe_id: spanIframeId }).pipe(
+  spanIframesApi.getSpanIframeBySpanIframeId({ span_iframe_id: spanIframeId }).pipe(
     Effect.map(unlessDeleted),
-    Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined),
+    Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 const findByName = (projectId: string, name: string) =>
-  braintrust.listSpanIframes.items({ project_id: projectId, span_iframe_name: name }).pipe(
+  spanIframesApi.getSpanIframe.items({ project_id: projectId, span_iframe_name: name }).pipe(
     Stream.filter(
       (iframe) => iframe.project_id === projectId && iframe.name === name && !iframe.deleted_at,
     ),
@@ -192,7 +192,7 @@ export const SpanIframeProvider = () =>
           // unchanged, so a concurrent create converges on one.
           if (!iframe) {
             yield* session.note(`Creating span iframe ${name}...`);
-            iframe = yield* braintrust.createSpanIframe({
+            iframe = yield* spanIframesApi.createSpanIframe({
               project_id: news.projectId,
               name,
               url: news.url,
@@ -203,7 +203,7 @@ export const SpanIframeProvider = () =>
 
           // Sync — PATCH only the fields that differ from what is deployed.
           // The API ignores `null`; an empty string clears the description.
-          const update: Omit<braintrust.UpdateSpanIframeRequest, "span_iframe_id"> = {};
+          const update: Omit<spanIframesApi.UpdateSpanIframeRequest, "span_iframe_id"> = {};
           if (iframe.name !== name) update.name = name;
           if (iframe.url !== news.url) update.url = news.url;
           if ((iframe.description || undefined) !== (news.description || undefined)) {
@@ -214,22 +214,25 @@ export const SpanIframeProvider = () =>
           }
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating span iframe ${name}...`);
-            iframe = yield* braintrust.updateSpanIframe({ span_iframe_id: iframe.id, ...update });
+            iframe = yield* spanIframesApi.updateSpanIframe({
+              span_iframe_id: iframe.id,
+              ...update,
+            });
           }
 
           return toAttributes(iframe);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
+          yield* spanIframesApi
             .deleteSpanIframe({ span_iframe_id: output.spanIframeId })
             .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
+              Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("span iframe", output.spanIframeId, getById(output.spanIframeId)),
               ),
             );
         }),
         list: Effect.fn(function* () {
-          const iframes = yield* Stream.runCollect(braintrust.listSpanIframes.items({}));
+          const iframes = yield* Stream.runCollect(spanIframesApi.getSpanIframe.items({}));
           return iframes
             .filter((iframe) => !iframe.deleted_at && isGeneratedName(iframe.name))
             .map(toAttributes);

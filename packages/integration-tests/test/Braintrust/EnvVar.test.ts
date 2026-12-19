@@ -2,7 +2,8 @@ import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as envVarsApi from "@distilled.cloud/braintrust/env_vars";
+import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
 import type { InputProps } from "alchemy/Input";
@@ -21,13 +22,13 @@ const tags = ["provider:braintrust", "provider:braintrust:env-var", "live"];
 const first = "sk-test-alchemy-first-11111";
 const second = "sk-test-alchemy-second-22222";
 
-const getEnvVar = (envVarId: string) => braintrust.getEnvVar({ env_var_id: envVarId });
+const getEnvVar = (envVarId: string) => envVarsApi.getEnvVarByEnvVarId({ env_var_id: envVarId });
 
 const expectEnvVarGone = (envVarId: string) =>
   Effect.gen(function* () {
     const exists = yield* getEnvVar(envVarId).pipe(
       Effect.map(() => true),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(false)),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed(false)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
@@ -135,7 +136,7 @@ test.provider(
       const clean = yield* Drift.detect(target).pipe(Effect.provide(stack.state));
       expect(clean.resources.EnvVar?.action).toBe("unchanged");
 
-      yield* braintrust.updateEnvVar({
+      yield* envVarsApi.updateEnvVar({
         env_var_id: envVar.envVarId,
         name: "ALCHEMY_TEST_DRIFT",
         value: Redacted.make("sk-test-outside-99999"),
@@ -196,7 +197,7 @@ test.provider(
       const envVar = yield* stack.deploy(
         inProject({ name: "ALCHEMY_TEST_ORPHAN", value: Redacted.make(first) }),
       );
-      yield* braintrust.deleteProject({ project_id: envVar.objectId });
+      yield* projectsApi.deleteProject({ project_id: envVar.objectId });
       // Once its project is gone, every call on the variable answers 403, the
       // delete included, so destroy can only confirm it is unreachable.
       yield* expectEnvVarGone(envVar.envVarId);
@@ -214,7 +215,7 @@ test.provider(
       yield* stack.destroy();
 
       const project = yield* stack.deploy(Braintrust.Project("Project", {}));
-      const foreign = yield* braintrust.createEnvVar({
+      const foreign = yield* envVarsApi.createEnvVar({
         object_type: "project",
         object_id: project.projectId,
         name: "ALCHEMY_TEST_FOREIGN",

@@ -1,7 +1,7 @@
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as proxyApi from "@distilled.cloud/braintrust/proxy";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { makeHttpBinding } from "./BraintrustBindings.ts";
-import { AI_SECRET_READ, aiSecretId } from "./internal/ProxyHttp.ts";
+import { makePinnedProxyBinding } from "./internal/ProxyHttp.ts";
 import { ProxyCompletions, type ProxyCompletionsClient } from "./ProxyCompletions.ts";
 
 /**
@@ -30,12 +30,11 @@ import { ProxyCompletions, type ProxyCompletionsClient } from "./ProxyCompletion
  */
 export const ProxyCompletionsHttp = Layer.succeed(
   ProxyCompletions,
-  makeHttpBinding({
-    id: aiSecretId,
-    grants: [AI_SECRET_READ],
-    client:
-      (auth): ProxyCompletionsClient =>
+  makePinnedProxyBinding(
+    (auth, endpointName): ProxyCompletionsClient =>
       (request) =>
-        auth.authorize(braintrust.createProxyCompletion(request)),
-  }),
+        Effect.flatMap(endpointName, (endpoint_name) =>
+          auth.authorize(proxyApi.proxyCompletions({ body: request, endpoint_name })),
+        ),
+  ),
 );

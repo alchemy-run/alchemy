@@ -1,7 +1,7 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as braintrust from "@distilled.cloud/braintrust/braintrust";
+import * as datasetsApi from "@distilled.cloud/braintrust/datasets";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -13,13 +13,14 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:dataset", "live"];
 
-const getDataset = (datasetId: string) => braintrust.getDataset({ dataset_id: datasetId });
+const getDataset = (datasetId: string) =>
+  datasetsApi.getDatasetByDatasetId({ dataset_id: datasetId });
 
 const expectDatasetGone = (datasetId: string) =>
   Effect.gen(function* () {
     const exists = yield* getDataset(datasetId).pipe(
       Effect.map(() => true),
-      Effect.catchTag("NotFoundOrForbidden", () => Effect.succeed(false)),
+      Effect.catchTag("ResourceInaccessible", () => Effect.succeed(false)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
@@ -139,7 +140,7 @@ test.provider(
       const name = testName("alchemy-test-bt-foreign-ds");
 
       const project = yield* stack.deploy(Braintrust.Project("Project", {}));
-      const foreign = yield* braintrust.createDataset({ project_id: project.projectId, name });
+      const foreign = yield* datasetsApi.createDataset({ project_id: project.projectId, name });
 
       const app = (allow: boolean) =>
         inProject({ name, description: "adopted" }).pipe(adopt(allow));
