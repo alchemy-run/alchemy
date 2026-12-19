@@ -121,26 +121,4 @@ describe("Auth0 user identity bindings", { tags }, () => {
       }),
     );
   });
-
-  describe("ListUserLogs", () => {
-    test(
-      "lists the user's log events",
-      Effect.gen(function* () {
-        const { run } = yield* fixture;
-        expect(run.error).toBeUndefined();
-        expect(run.result?.["logs"]).toEqual(true);
-      }),
-    );
-  });
-
-  describe("ListUserRoleSourceGroups", () => {
-    test(
-      "probe: a role that doesn't exist answers not-found",
-      Effect.gen(function* () {
-        const { run } = yield* fixture;
-        expect(run.error).toBeUndefined();
-        expect(run.result?.["sourceGroups"]).toEqual("NotFound");
-      }),
-    );
-  });
 });

@@ -101,28 +101,6 @@ describe("Auth0 user authentication method bindings", { tags }, () => {
     );
   });
 
-  describe("ListUserAuthenticationMethods", () => {
-    test(
-      "lists the user's methods",
-      Effect.gen(function* () {
-        const { run } = yield* fixture;
-        expect(run.error).toBeUndefined();
-        expect(run.result?.["ListUserAuthenticationMethods"]).toEqual("listed");
-      }),
-    );
-  });
-
-  describe("UpdateUserAuthenticationMethod", () => {
-    test(
-      "renames the method",
-      Effect.gen(function* () {
-        const { run } = yield* fixture;
-        expect(run.error).toBeUndefined();
-        expect(run.result?.["UpdateUserAuthenticationMethod"]).toEqual("ok");
-      }),
-    );
-  });
-
   describe("DeleteUserAuthenticationMethod", () => {
     test(
       "deletes the method",

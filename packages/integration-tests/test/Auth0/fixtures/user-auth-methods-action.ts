@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import { dispatch } from "./scenario.ts";
-import { failure, freshUser, listed, outcome, userEmail } from "./user-batch.ts";
+import { failure, freshUser, outcome, userEmail } from "./user-batch.ts";
 
 /** The database connection the scenario creates its user in. */
 export const AuthMethodsConnection = Auth0.Connection(
@@ -15,8 +15,10 @@ export const AuthMethodsConnection = Auth0.Connection(
 );
 
 /**
- * The authentication-method bindings on one Action: `methods` gives a user
- * an email authentication method, reads, lists, renames and deletes it.
+ * The authentication-method bindings on two Actions, to stay under Auth0's
+ * 100 KB: on this one, `methods` gives a user an email authentication
+ * method, reads and deletes it; `user-auth-method-updates-action.ts` lists and
+ * renames one.
  */
 export default class UserAuthMethodsAction extends Auth0.Action<UserAuthMethodsAction>()(
   "UserAuthMethodsBatchAction",
@@ -29,8 +31,6 @@ export default class UserAuthMethodsAction extends Auth0.Action<UserAuthMethodsA
     const deleteUser = yield* Auth0.DeleteUser();
     const createMethod = yield* Auth0.CreateUserAuthenticationMethod();
     const getMethod = yield* Auth0.GetUserAuthenticationMethod();
-    const listMethods = yield* Auth0.ListUserAuthenticationMethods();
-    const updateMethod = yield* Auth0.UpdateUserAuthenticationMethod();
     const deleteMethod = yield* Auth0.DeleteUserAuthenticationMethod();
     const users = { createUser, deleteUser };
 
@@ -47,10 +47,6 @@ export default class UserAuthMethodsAction extends Auth0.Action<UserAuthMethodsA
               ? (created.success.id ?? "")
               : "email|dev_0000000000000000";
             const read = yield* outcome(getMethod({ id, authentication_method_id: methodId }));
-            const list = yield* Effect.result(listMethods({ id }));
-            const updated = yield* outcome(
-              updateMethod({ id, authentication_method_id: methodId, name: "alchemy" }),
-            );
             const deleted = yield* outcome(
               deleteMethod({ id, authentication_method_id: methodId }),
             );
@@ -60,12 +56,6 @@ export default class UserAuthMethodsAction extends Auth0.Action<UserAuthMethodsA
                 ? "ok"
                 : failure(created.failure),
               GetUserAuthenticationMethod: read,
-              ListUserAuthenticationMethods: Result.isSuccess(list)
-                ? listed(list.success, "id").includes(methodId)
-                  ? "listed"
-                  : "ok"
-                : failure(list.failure),
-              UpdateUserAuthenticationMethod: updated,
               DeleteUserAuthenticationMethod: deleted,
             };
           }),
@@ -78,8 +68,6 @@ export default class UserAuthMethodsAction extends Auth0.Action<UserAuthMethodsA
         Auth0.DeleteUserHttp,
         Auth0.CreateUserAuthenticationMethodHttp,
         Auth0.GetUserAuthenticationMethodHttp,
-        Auth0.ListUserAuthenticationMethodsHttp,
-        Auth0.UpdateUserAuthenticationMethodHttp,
         Auth0.DeleteUserAuthenticationMethodHttp,
       ),
     ),

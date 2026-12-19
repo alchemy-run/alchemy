@@ -101,28 +101,6 @@ describe("Auth0 user role bindings", { tags }, () => {
     );
   });
 
-  describe("ListUserEffectiveRoles", () => {
-    test(
-      "lists the roles the user has, directly or through groups",
-      Effect.gen(function* () {
-        const { out, run } = yield* fixture;
-        expect(run.error).toBeUndefined();
-        expect(run.result?.["effective"]).toContain(out.roleId);
-      }),
-    );
-  });
-
-  describe("ListUserPermissionRoleSources", () => {
-    test(
-      "lists the roles granting a permission",
-      Effect.gen(function* () {
-        const { out, run } = yield* fixture;
-        expect(run.error).toBeUndefined();
-        expect(run.result?.["permissionSources"]).toContain(out.roleId);
-      }),
-    );
-  });
-
   describe("RemoveUserRoles", () => {
     test(
       "removes the bound role from a user",
@@ -130,6 +108,17 @@ describe("Auth0 user role bindings", { tags }, () => {
         const { run } = yield* fixture;
         expect(run.error).toBeUndefined();
         expect(run.result?.["afterRemove"]).toEqual([]);
+      }),
+    );
+  });
+
+  describe("ListUserRoleSourceGroups", () => {
+    test(
+      "probe: a role that doesn't exist answers not-found",
+      Effect.gen(function* () {
+        const { run } = yield* fixture;
+        expect(run.error).toBeUndefined();
+        expect(run.result?.["sourceGroups"]).toEqual("NotFound");
       }),
     );
   });

@@ -133,6 +133,16 @@ describe("Auth0 user bindings", { tags }, () => {
     );
   });
 
+  describe("ListUserLogs", () => {
+    test(
+      "lists the user's log events",
+      Effect.gen(function* () {
+        const { users } = yield* fixture;
+        expect(users.result?.logs).toEqual(true);
+      }),
+    );
+  });
+
   describe("DeleteUser", () => {
     test(
       "deletes a user",

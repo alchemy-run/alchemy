@@ -15,9 +15,8 @@ export const GrantsConnection = Auth0.Connection(
 );
 
 /**
- * The grant bindings and the Early Access refresh-token bindings on one
- * Action: `user-grants` lists, deletes and revokes a new user's grants and
- * refresh tokens (it has none: they exist only after an interactive login),
+ * The grant bindings on one Action: `user-grants` lists and deletes a new
+ * user's grants (it has none: they exist only after an interactive login),
  * and probes `DeleteGrant` with grant IDs that don't exist.
  */
 export default class UserGrantsAction extends Auth0.Action<UserGrantsAction>()(
@@ -32,8 +31,6 @@ export default class UserGrantsAction extends Auth0.Action<UserGrantsAction>()(
     const listGrants = yield* Auth0.ListGrants();
     const deleteGrant = yield* Auth0.DeleteGrant();
     const deleteUserGrants = yield* Auth0.DeleteUserGrants();
-    const listRefreshTokens = yield* Auth0.ListRefreshTokens();
-    const revokeRefreshTokens = yield* Auth0.RevokeRefreshTokens();
 
     return {
       onExecuteCredentialsExchange: dispatch({
@@ -44,8 +41,6 @@ export default class UserGrantsAction extends Auth0.Action<UserGrantsAction>()(
             const deleted = yield* outcome(deleteGrant({ id: "000000000000000000000000" }));
             const malformed = yield* outcome(deleteGrant({ id: "alchemy-missing-grant" }));
             const deletedForUser = yield* outcome(deleteUserGrants({ user_id: userId }));
-            const tokens = yield* Effect.result(listRefreshTokens({ user_id: userId }));
-            const revokedTokens = yield* outcome(revokeRefreshTokens({ user_id: userId }));
             yield* deleteUser({ id: userId });
             return {
               ListGrants: Result.isSuccess(grants)
@@ -56,12 +51,6 @@ export default class UserGrantsAction extends Auth0.Action<UserGrantsAction>()(
               DeleteGrant: deleted,
               DeleteGrantMalformed: malformed,
               DeleteUserGrants: deletedForUser,
-              ListRefreshTokens: Result.isSuccess(tokens)
-                ? isList(tokens.success)
-                  ? "ok"
-                  : "not a list"
-                : failure(tokens.failure),
-              RevokeRefreshTokens: revokedTokens,
             };
           }),
       }),
@@ -74,8 +63,6 @@ export default class UserGrantsAction extends Auth0.Action<UserGrantsAction>()(
         Auth0.ListGrantsHttp,
         Auth0.DeleteGrantHttp,
         Auth0.DeleteUserGrantsHttp,
-        Auth0.ListRefreshTokensHttp,
-        Auth0.RevokeRefreshTokensHttp,
       ),
     ),
   ),

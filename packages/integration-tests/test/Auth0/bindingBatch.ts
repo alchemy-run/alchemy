@@ -33,8 +33,12 @@ export const runBatch = <Out, A, E1, R1, E2, R2, E3, R3>(
   destroy: Effect.Effect<unknown, E3, R3>,
 ) =>
   Effect.gen(function* () {
-    const out = yield* deploy;
-    const result = yield* run(out);
+    // A failed deploy or run still destroys before the hook lets go of its
+    // applications permit, so the next batch has room for its own.
+    const { out, result } = yield* Effect.gen(function* () {
+      const out = yield* deploy;
+      return { out, result: yield* run(out) };
+    }).pipe(Effect.onError(() => Effect.ignore(destroy)));
     yield* destroy;
     return { out, ...result };
   });

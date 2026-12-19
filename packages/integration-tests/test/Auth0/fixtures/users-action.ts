@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { dispatch } from "./scenario.ts";
+import { isList } from "./user-batch.ts";
 
 /**
  * The database connection the users scenario creates its user in. Auth0
@@ -19,7 +20,7 @@ export const UsersConnection = Auth0.Connection(
 
 /**
  * The user bindings on one Action: `users` runs a user's whole life through
- * them (create, read, update, find by email, list, delete). The user is
+ * them (create, read, update, find by email, list, list its logs, delete). The user is
  * named after the scenario's application, so a retried token finds and
  * replaces the one an earlier attempt left.
  */
@@ -36,6 +37,7 @@ export default class UsersAction extends Auth0.Action<UsersAction>()(
     const getUsersByEmail = yield* Auth0.GetUsersByEmail();
     const listUsers = yield* Auth0.ListUsers();
     const deleteUser = yield* Auth0.DeleteUser();
+    const listUserLogs = yield* Auth0.ListUserLogs();
 
     return {
       onExecuteCredentialsExchange: dispatch({
@@ -60,6 +62,7 @@ export default class UsersAction extends Auth0.Action<UsersAction>()(
               fields: "user_id",
               include_fields: true,
             });
+            const logs = yield* listUserLogs({ id, per_page: 5 });
             yield* deleteUser({ id });
             const gone = yield* getUser({ id, fields: "user_id", include_fields: true }).pipe(
               Effect.as(false),
@@ -71,6 +74,7 @@ export default class UsersAction extends Auth0.Action<UsersAction>()(
               updated: updated.app_metadata?.["bindings"],
               byEmail: byEmail.map((user) => user.user_id).includes(id),
               listed: Array.isArray(listed),
+              logs: isList(logs),
               gone,
             };
           }),
@@ -85,6 +89,7 @@ export default class UsersAction extends Auth0.Action<UsersAction>()(
         Auth0.GetUsersByEmailHttp,
         Auth0.ListUsersHttp,
         Auth0.DeleteUserHttp,
+        Auth0.ListUserLogsHttp,
       ),
     ),
   ),

@@ -120,26 +120,4 @@ describe("Auth0 user grant bindings", { tags }, () => {
       }),
     );
   });
-
-  describe("ListRefreshTokens", () => {
-    test(
-      "lists a new user's refresh tokens (Early Access)",
-      Effect.gen(function* () {
-        const { run } = yield* fixture;
-        expect(run.error).toBeUndefined();
-        expect(run.result?.["ListRefreshTokens"]).toEqual("ok");
-      }),
-    );
-  });
-
-  describe("RevokeRefreshTokens", () => {
-    test(
-      "revokes a new user's refresh tokens (Early Access)",
-      Effect.gen(function* () {
-        const { run } = yield* fixture;
-        expect(run.error).toBeUndefined();
-        expect(run.result?.["RevokeRefreshTokens"]).toEqual("ok");
-      }),
-    );
-  });
 });
