@@ -136,7 +136,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 ) {}
 ```
 
-`ProxyCompletions`, `ProxyEmbeddings` and `ProxyAuto` bind the same way, for completions, embeddings, and either one picked by model. `ProxyRequest` sends any other OpenAI API request, by its path. None of them stream: responses come back whole.
+`ProxyCompletions`, `ProxyEmbeddings` and `ProxyAuto` bind the same way, for completions, embeddings, and either one picked by model. `ProxyRequest` sends any other OpenAI API request, by its path. None of them stream yet: the SDK reads each response whole, because the proxy's streamed replies haven't been checked live.
 
 To run the prompt itself from your app, rather than a model, bind it with `InvokeFunction`. See [Functions and scorers](/braintrust/functions/functions#run-a-function-from-your-app).
 

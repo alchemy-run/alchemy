@@ -1068,6 +1068,22 @@ describe("Braintrust bindings", { tags }, () => {
       }),
       { tags, timeout: 120_000, exclusive: true },
     );
+
+    test(
+      "streams the bound function's result as the host",
+      Effect.gen(function* () {
+        const events = yield* inHost(deployed.ops, opsInit(bound), ({ invoke }) =>
+          settled(Stream.runCollect(invoke.stream({ input: { echo: "streamed" } }))),
+        );
+        const text = events
+          .filter((event) => event.event === "json_delta")
+          .map((event) => String(event.data))
+          .join("");
+        expect(JSON.parse(text)).toEqual({ echo: "streamed" });
+        expect(events.map((event) => event.event)).not.toContain("error");
+      }),
+      { tags, timeout: 120_000, exclusive: true },
+    );
   });
 
   // The bound secret's key is not a real OpenAI key, so a call that reaches

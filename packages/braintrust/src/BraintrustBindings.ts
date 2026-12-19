@@ -44,6 +44,7 @@ import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 import { HostGrants } from "./internal/HostGrants.ts";
 import { ServiceAccount } from "./ServiceAccount.ts";
 import { ServiceToken } from "./ServiceToken.ts";
@@ -68,6 +69,10 @@ export interface BraintrustAuth {
   readonly authorize: <A, E>(
     effect: Effect.Effect<A, E, Credentials | HttpClient.HttpClient>,
   ) => Effect.Effect<A, E, RuntimeContext>;
+  /** Runs a streaming distilled call with the host's token and an HTTP client. */
+  readonly authorizeStream: <A, E>(
+    stream: Stream.Stream<A, E, Credentials | HttpClient.HttpClient>,
+  ) => Stream.Stream<A, E, RuntimeContext>;
 }
 
 /**
@@ -101,6 +106,7 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
       );
       return {
         authorize: (effect) => effect.pipe(Effect.provide(ambient)),
+        authorizeStream: (stream) => stream.pipe(Stream.provide(ambient)),
       } satisfies BraintrustAuth;
     }
     // Yielding the resource classes erases their `Providers` requirement;
@@ -160,6 +166,7 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
   );
   return {
     authorize: (effect) => effect.pipe(Effect.provide(services)),
+    authorizeStream: (stream) => stream.pipe(Stream.provide(services)),
   } satisfies BraintrustAuth;
 });
 
