@@ -17,7 +17,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
  * - `DELETE /del-many?keys=a,b,c` — `delete(keys)` (batch). Keys travel as a
  *   comma-separated query param rather than a request body because DELETE
  *   bodies are unreliable across `fetch`.
- * - `GET /presign-put?key=` — `presignPut(key)`.
+ * - `GET /presign-put?key=&contentType=&contentLength=` — `presignPut(key)`.
  *
  * Returns `undefined` when the path is not a write route so the caller can
  * fall through (used by the read-write fixtures).
@@ -72,13 +72,15 @@ export const writeRoutes = (
       const key = url.searchParams.get("key") ?? "";
       const expiresIn = url.searchParams.get("expiresIn");
       const contentType = url.searchParams.get("contentType");
+      const contentLength = url.searchParams.get("contentLength");
       const presigned = yield* store
         .presignPut(key, {
           expiresIn: expiresIn ? Number(expiresIn) : undefined,
-          contentType: contentType ?? undefined,
+          ContentType: contentType ?? undefined,
+          ContentLength: contentLength ? Number(contentLength) : undefined,
         })
         .pipe(Effect.orDie);
-      return yield* HttpServerResponse.json({ url: presigned });
+      return yield* HttpServerResponse.json(presigned);
     }
     return undefined;
   });

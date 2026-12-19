@@ -49,8 +49,8 @@ export interface RedisProps {
   name?: string;
   /**
    * Primary region (`iad`, `fra`, `sjc`, …). Fly cannot move a primary.
-   * Defaults to `"iad"` on create; omitting it on an existing database keeps
-   * its deployed primary region. Changing it replaces the database.
+   * Changing it, including removing it from a database outside `iad`,
+   * replaces the database.
    *
    * @default "iad"
    */
@@ -658,16 +658,20 @@ export const RedisProvider = () =>
       // resolved value plans a replacement.
       const nextName = isResolved(fields.name) ? fields.name : undefined;
       const nameChanged = nextName !== undefined && sanitizeFlyAppName(nextName) !== output.name;
-      const nextRegion = isResolved(fields.primaryRegion) ? fields.primaryRegion : undefined;
+      // An omitted region means the default, never the deployed one: the
+      // desired state comes from props alone.
+      const nextRegion =
+        fields.primaryRegion === undefined
+          ? DEFAULT_REDIS_REGION
+          : isResolved(fields.primaryRegion)
+            ? fields.primaryRegion
+            : undefined;
       const regionChanged = nextRegion !== undefined && nextRegion !== output.primaryRegion;
       const nextOrgSlug = isResolved(fields.orgSlug) ? fields.orgSlug : undefined;
       const org = yield* AddOns.diffOrganization(nextOrgSlug, output.orgSlug);
       const nextReadRegions = isResolved(fields.readRegions) ? fields.readRegions : undefined;
-      if (
-        nextReadRegions !== undefined &&
-        (fields.primaryRegion === undefined || nextRegion !== undefined)
-      ) {
-        yield* validateReadRegions(nextRegion ?? output.primaryRegion, nextReadRegions);
+      if (nextReadRegions !== undefined && nextRegion !== undefined) {
+        yield* validateReadRegions(nextRegion, nextReadRegions);
       }
       if (!nameChanged && !regionChanged && !org.changed) return undefined;
       // The name cannot exist twice: a replacement that keeps (or may keep) a
@@ -743,7 +747,7 @@ export const RedisProvider = () =>
     reconcile: Effect.fn(function* ({ id, news, output }) {
       const props = news ?? {};
       const name = yield* resolveName(id, props.name, output?.name);
-      const primaryRegion = props.primaryRegion ?? output?.primaryRegion ?? DEFAULT_REDIS_REGION;
+      const primaryRegion = props.primaryRegion ?? DEFAULT_REDIS_REGION;
       yield* validateReadRegions(primaryRegion, props.readRegions);
       const orgSlug = props.orgSlug ?? (yield* resolveOrgSlug());
       const org = yield* resolveOrganization(orgSlug);

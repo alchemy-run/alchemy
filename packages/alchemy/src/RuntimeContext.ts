@@ -218,6 +218,25 @@ export const envStrings = (env: Record<string, unknown> | undefined): Record<str
   );
 
 /**
+ * {@link envStrings}, split into the plain values and the secrets, for a
+ * host whose platform keeps secrets apart (a secret store, a secure env
+ * var). A secret is a value still wrapped in `Redacted`: the runtime
+ * context keeps a bound secret's wrapper on the outside, so no host needs to
+ * look inside a string to find one.
+ */
+export const splitEnvStrings = (env: Record<string, unknown> | undefined) => {
+  const plain: Record<string, string> = {};
+  const secrets: Record<string, Redacted.Redacted<string>> = {};
+  for (const [key, value] of Object.entries(env ?? {})) {
+    const text = envString(value);
+    if (text === undefined) continue;
+    if (Redacted.isRedacted(value)) secrets[key] = Redacted.make(text);
+    else plain[key] = text;
+  }
+  return { plain, secrets };
+};
+
+/**
  * Like {@link packEnvValue}, but a `Redacted` input keeps its `Redacted`
  * wrapper on the *outside* of the packed string, so deploy-time code can
  * route secrets through a dedicated channel (Cloudflare `secret_text`,

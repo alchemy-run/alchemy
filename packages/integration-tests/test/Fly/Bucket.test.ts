@@ -16,6 +16,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { testName } from "../names.ts";
+import { expectPresignedRoundTrip } from "../S3Presign.ts";
 import BucketApi, { BucketIp, BucketSite, Data, OBJECT_BODY } from "./fixtures/bucket-api.ts";
 import { flyApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
@@ -180,7 +181,7 @@ describe.concurrent("Bucket", () => {
   );
 
   test.provider(
-    "a Service puts and gets an object on Tigris",
+    "a Service puts, gets and presigns objects on Tigris",
     (stack) =>
       Effect.gen(function* () {
         yield* stack.destroy();
@@ -239,6 +240,8 @@ describe.concurrent("Bucket", () => {
         );
         expect(got.ok).toEqual(true);
         expect(got.text).toEqual(OBJECT_BODY);
+
+        yield* expectPresignedRoundTrip(out.api.url!);
 
         yield* stack.destroy();
 
