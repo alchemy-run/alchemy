@@ -10,6 +10,7 @@ mod ir;
 mod linked;
 mod lower;
 mod model;
+mod optic;
 mod prove;
 mod reads;
 mod scope;
