@@ -5,6 +5,7 @@
  * Compiled under `exactOptionalPropertyTypes` (see ./tsconfig.json), never run.
  */
 import * as Domain from "@alchemy.run/domain";
+import type * as Command from "@alchemy.run/domain/Command";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
@@ -61,6 +62,12 @@ type SnapshotRead = Effect.Success<
 assertType<Equals<SnapshotRead, Domain.Read.ViewSnapshot<{ readonly total: number } | null>>>(true);
 assertType<Equals<SnapshotRead["position"], Position | null>>(true);
 assertType<Equals<SnapshotRead["state"], { readonly total: number } | null>>(true);
+
+type CommandReceipt = Schema.Struct<Command.SuccessFields<undefined>>["Type"];
+declare const receipt: CommandReceipt;
+declare const view: Domain.Api.ViewClient<typeof CounterTotal>;
+void view.snapshot("one", { atLeast: receipt });
+void view.snapshot("one", { atLeast: receipt.commits });
 
 // So does every frame of a view's `watch`.
 type WatchFrame = Stream.Success<ReturnType<Domain.Api.ViewClient<typeof CounterTotal>["watch"]>>;
