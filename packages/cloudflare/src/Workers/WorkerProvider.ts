@@ -4419,13 +4419,15 @@ export const LiveWorkerProvider = () =>
             ? uploadedSecretNames
             : [...new Set([...uploadedSecretNames, ...removedSecretNames])].sort();
         const issuesEnabled = observability.issues?.enabled ?? false;
+        let observedObservability: Worker["Attributes"]["observability"] =
+          settings.observability ?? undefined;
         if (
           versionId === undefined &&
           (settings.observability?.issues?.enabled ?? false) !== issuesEnabled
         ) {
           // PATCH replaces observability; preserve the full observed configuration.
           const observed = settings.observability;
-          yield* workers
+          const patched = yield* workers
             .editLegacyScriptSettings({
               accountId,
               scriptName: name,
@@ -4468,6 +4470,7 @@ export const LiveWorkerProvider = () =>
                 times: 6,
               }),
             );
+          observedObservability = patched.observability ?? undefined;
         }
         // Reconcile the workers.dev settings against observed cloud state.
         // We can't diff `news.workersDev` against `olds.workersDev` here
@@ -4720,6 +4723,7 @@ export const LiveWorkerProvider = () =>
           deploymentId,
           affinityZoneIds,
           secretNames,
+          observability: observedObservability,
           hash,
         } satisfies Worker["Attributes"];
       });
@@ -5812,6 +5816,13 @@ export const LiveWorkerProvider = () =>
               // Which secrets Alchemy uploaded is provider-managed state: the
               // live list also holds secrets set outside Alchemy.
               secretNames: output?.secretNames,
+              // State written before this attribute existed has nothing to
+              // compare with, so leave it out until the next deploy records
+              // it: otherwise every such Worker would read as drifted.
+              observability:
+                output !== undefined && output.observability === undefined
+                  ? undefined
+                  : (settings.observability ?? undefined),
               versionId: uploadedVersionId,
               // The deployment that put the recorded version live, carried
               // forward while that version still exists — re-listing

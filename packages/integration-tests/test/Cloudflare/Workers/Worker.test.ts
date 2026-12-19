@@ -369,6 +369,59 @@ describe.concurrent(
       { tags: ["live"], timeout: 120_000 },
     );
 
+    test.provider(
+      "observability changed outside Alchemy is drift that repair restores",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+
+          yield* stack.destroy();
+
+          // Issues are applied by a PATCH after the upload, so this also
+          // covers recording what that PATCH returned.
+          const worker = yield* stack.deploy(
+            Cloudflare.Worker("ObservabilityWorker", {
+              script: `export default { fetch() { return new Response("ok"); } };`,
+              workersDev: false,
+              observability: {
+                enabled: true,
+                issues: { enabled: true },
+                traces: { enabled: true, headSamplingRate: 0.1 },
+              },
+            }),
+          );
+          const detectDrift = () => Drift.detect(stack).pipe(Effect.provide(stack.state));
+          const unchanged = yield* detectDrift();
+          expect(unchanged.resources.ObservabilityWorker?.action).toBe("unchanged");
+
+          yield* workers.editLegacyScriptSettings({
+            accountId,
+            scriptName: worker.workerName,
+            observability: {
+              enabled: true,
+              issues: { enabled: true },
+              traces: { enabled: true, headSamplingRate: 0.2 },
+            },
+          });
+          const changed = yield* detectDrift();
+          expect(changed.resources.ObservabilityWorker?.action).toBe("drifted");
+          expect(
+            changed.resources.ObservabilityWorker?.attr.observability?.traces?.headSamplingRate,
+          ).toBe(0.2);
+
+          yield* Drift.repair(stack).pipe(Effect.provide(stack.state));
+          const repaired = yield* workers.getLegacyScriptAndVersionSettings({
+            accountId,
+            scriptName: worker.workerName,
+          });
+          expect(repaired.observability?.traces?.headSamplingRate).toBe(0.1);
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 120_000 },
+    );
+
     // Cloudflare measures a Worker's startup CPU on every upload, and the
     // reading varies between uploads of the same bundle. Each of these
     // Workers spins forever at startup on half of its uploads, so without a
