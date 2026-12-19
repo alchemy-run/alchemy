@@ -12,23 +12,6 @@ permissions:
   contents: read
 
 jobs:
-  # The proofs of what the engine's answers rest on: `lean/Method.lean`, read by Lean.
-  method:
-    name: method
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # elan, at the commit of its v4.1.2, installs the Lean that `lean/lean-toolchain` names.
-      - name: Check the proofs
-        working-directory: crates/symbolic/lean
-        run: |
-          set -euo pipefail
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/58e8d545e33641f66dbcbd22c4283109e71757be/elan-init.sh \
-            | sh -s -- -y --default-toolchain none
-          "$HOME/.elan/bin/lean" Method.lean
-
   # The engine's source as rustfmt writes it, with nothing clippy would say of it.
   lint:
     name: lint
@@ -45,6 +28,10 @@ jobs:
       - name: Clippy
         working-directory: crates
         run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        working-directory: crates
+        run: cargo test --locked
 
   build:
     name: ${{ matrix.platform }}

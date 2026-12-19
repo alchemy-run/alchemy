@@ -222,8 +222,8 @@ written in Bend, a proof has to be written and kept, and a false law
 gives no counterexample.
 
 **Lean.** A proof assistant. A person or an agent writes the proof and
-Lean checks it. Nobody should have to do that to ship a feature. We
-use it once, on ourselves, below.
+Lean checks it, with a kernel small enough to trust. Nobody should have
+to write one to ship a feature.
 
 **Z3, and Spacer.** Z3 is a solver. It answers a formula, and it
 knows nothing of your model: the work is turning code into the right
@@ -279,10 +279,10 @@ your TypeScript ──▶ the engine's reading of it ──▶ formulas ──�
                     trusted                        trusted      trusted
 ```
 
-- **The method is proved.** That the solver's answers add up to a
-  claim about every state a model reaches is proved in Lean 4: rules
-  kept together hold everywhere, and a proof from more states than are
-  reached is never wrong. If every formula is right, the conclusion is.
+- **The method is the textbook one.** Rules that hold of a new
+  instance, and that every step keeps, hold of every state reached. A
+  proof starts from more states than are reached, which makes it
+  harder to have and never wrong.
 - **The reading is tested, not proved.** The engine has its own model
   of JavaScript and of Effect. Nothing proves that model right. It is
   held to the real runtime instead: 2,400 programs written at random
@@ -300,9 +300,9 @@ weaker than a proof assistant's.
 The way to close it is known. The engine would give, with each proof,
 a certificate a small checker can check on its own, and the reading of
 JavaScript would be proved against a written semantics of the subset
-it runs. Neither is built. Until one is, a proved rule means: proved,
-by a method that is itself proved, on a reading of your code that
-thousands of real runs have not contradicted.
+it runs. Neither is built, and both are on our list. Until then, a
+proved rule means: proved, on a reading of your code that thousands of
+real runs have not contradicted.
 
 ## Install nothing
 

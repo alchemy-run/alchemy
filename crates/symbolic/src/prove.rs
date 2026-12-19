@@ -9610,6 +9610,29 @@ const GROWN: usize = 1 << 20;
 /// stride times its events is within `SAFE`. The smallest a step keeps to is the one said.
 const STRIDES: [(&str, &str); 2] = [("1048576", "4,294,967,296"), ("4294967296", "1,048,576")];
 
+#[cfg(test)]
+mod strides {
+    use super::STRIDES;
+
+    /// The largest whole number JavaScript holds exactly.
+    const SAFE: u128 = (1 << 53) - 1;
+
+    /// An instance that starts within the smallest stride, and that no step takes more than
+    /// a stride past the largest it held, is within `SAFE` after the events the report says.
+    #[test]
+    fn a_stride_is_exact_for_the_events_it_says() {
+        let start: u128 = STRIDES[0].0.parse().unwrap();
+        for (stride, events) in STRIDES {
+            let stride: u128 = stride.parse().unwrap();
+            let events: u128 = events.replace(',', "").parse().unwrap();
+            assert!(
+                start + stride * events <= SAFE,
+                "{stride} a step for {events} events"
+            );
+        }
+    }
+}
+
 /// Every whole number a value holds that is a name for one.
 fn whole_numbers(value: &S, found: &mut Vec<String>) {
     match value {
