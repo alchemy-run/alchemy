@@ -7,7 +7,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { braintrustName, confirmDeleted, isGeneratedName } from "./internal/Ownership.ts";
+import { braintrustName, confirmDeleted, isGeneratedName, strays } from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface ServiceTokenProps {
@@ -132,6 +132,15 @@ const getById = (serviceTokenId: string) =>
     .getServiceToken({ service_token_id: serviceTokenId })
     .pipe(Effect.catchTag("NotFoundOrForbidden", () => Effect.undefined));
 
+const revoke = (serviceTokenId: string) =>
+  braintrust
+    .deleteServiceToken({ service_token_id: serviceTokenId })
+    .pipe(
+      Effect.catchTag("NotFoundOrForbidden", () =>
+        confirmDeleted("service token", serviceTokenId, getById(serviceTokenId)),
+      ),
+    );
+
 export const ServiceTokenProvider = () =>
   Provider.effect(
     ServiceToken,
@@ -172,6 +181,7 @@ export const ServiceTokenProvider = () =>
           // Ensure — a missing token (revoked outside Alchemy) gets a new key.
           const name = yield* braintrustName(id, news.name);
           yield* session.note(`Creating service token ${name}...`);
+          const since = yield* Clock.currentTimeMillis;
           const create = (expiresInSeconds: number | undefined) =>
             braintrust.createServiceToken({
               name,
@@ -186,20 +196,22 @@ export const ServiceTokenProvider = () =>
               return limit ? create(limit) : Effect.fail(error);
             }),
           );
+
+          // Every create mints a token, so a retried one whose reply was lost,
+          // or an earlier deploy's, leaves a live key no state holds. Revoke it.
+          const tokens = yield* Stream.runCollect(braintrust.listServiceTokens.items({}));
+          const extra = strays(
+            tokens.filter(
+              (token) => token.name === name && token.service_account_id === news.serviceAccountId,
+            ),
+            created.id,
+            { generated: news.name === undefined, since },
+          );
+          yield* Effect.forEach(extra, (token) => revoke(token.id), { discard: true });
           return toAttributes(created, created.key);
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* braintrust
-            .deleteServiceToken({ service_token_id: output.serviceTokenId })
-            .pipe(
-              Effect.catchTag("NotFoundOrForbidden", () =>
-                confirmDeleted(
-                  "service token",
-                  output.serviceTokenId,
-                  getById(output.serviceTokenId),
-                ),
-              ),
-            );
+          yield* revoke(output.serviceTokenId);
         }),
         list: Effect.fn(function* () {
           // Only generated names: the token the deployer signs in with is

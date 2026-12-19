@@ -46,6 +46,27 @@ export const isGeneratedName = (name: string | null | undefined): boolean =>
     /^[a-z0-9-]{104}[a-z2-7]{24}$/.test(name));
 
 /**
+ * The copies of one object a resource made besides the one it keeps.
+ * Braintrust makes a new service account, service token or ingest key on
+ * every create, even for a name in use, and the deploy retries a create whose
+ * reply was lost, so one create can leave two. Pass the objects already found
+ * under the resource's name and parent. A generated name carries the
+ * resource instance's suffix, so every other object under it is one this
+ * resource lost track of; under an explicit name, which anyone may also use,
+ * only the ones created since the attempt began (`since`, epoch ms).
+ */
+export const strays = <A extends { readonly id: string; readonly created?: string | null }>(
+  found: ReadonlyArray<A>,
+  keptId: string,
+  options: { readonly generated: boolean; readonly since: number },
+): A[] =>
+  found.filter(
+    (object) =>
+      object.id !== keptId &&
+      (options.generated || Date.parse(object.created ?? "") >= options.since),
+  );
+
+/**
  * `undefined` for an object Braintrust has soft-deleted. Reads by id of a
  * deleted object fail with `NotFoundOrForbidden`, which callers catch; this
  * covers a list or read that still returns it with `deleted_at` set.

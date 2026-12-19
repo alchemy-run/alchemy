@@ -8,7 +8,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { testName } from "../names.ts";
-import { eventually } from "./lookup.ts";
+import { eventually, loseCreateReply } from "./lookup.ts";
 
 const { test } = Test.make({ providers: Braintrust.providers() });
 
@@ -134,4 +134,36 @@ test.provider(
       yield* expectTokenGone(renewed.serviceTokenId);
     }),
   { tags, timeout: 120_000 },
+);
+
+test.provider(
+  "a create whose reply was lost leaves no live key behind",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const lost = yield* stack.deploy(program(3600));
+      // A retried create leaves a second token under the same name.
+      const retried = yield* braintrust.createServiceToken({
+        name: lost.name,
+        service_account_id: lost.serviceAccountId,
+        expires_in_seconds: 3600,
+      });
+      yield* loseCreateReply(stack, "Token");
+
+      const token = yield* stack.deploy(program(3600));
+      expect(token.name).toBe(lost.name);
+      expect([lost.serviceTokenId, retried.id]).not.toContain(token.serviceTokenId);
+      yield* expectTokenGone(lost.serviceTokenId);
+      yield* expectTokenGone(retried.id);
+      const named = yield* Stream.runCollect(braintrust.listServiceTokens.items({})).pipe(
+        Effect.map((tokens) => tokens.filter((t) => t.name === token.name).map((t) => t.id)),
+      );
+      expect(named).toEqual([token.serviceTokenId]);
+      yield* expectAccepted(token.key);
+
+      yield* stack.destroy();
+      yield* expectTokenGone(token.serviceTokenId);
+    }),
+  { tags },
 );

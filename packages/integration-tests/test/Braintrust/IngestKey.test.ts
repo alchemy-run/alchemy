@@ -10,7 +10,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { testName } from "../names.ts";
-import { eventually, expectFound } from "./lookup.ts";
+import { eventually, expectFound, loseCreateReply } from "./lookup.ts";
 
 const { test } = Test.make({ providers: Braintrust.providers() });
 
@@ -82,6 +82,38 @@ test.provider(
       yield* stack.destroy();
     }),
   { tags, timeout: 120_000 },
+);
+
+test.provider(
+  "a create whose reply was lost keeps one key under its name",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const lost = yield* stack.deploy(inProject({}));
+      // A retried create leaves a second key under the same name.
+      const retried = yield* braintrust.createIngestKey({
+        project_id: lost.projectId,
+        name: lost.name,
+      });
+      yield* loseCreateReply(stack, "IngestKey");
+
+      const key = yield* stack.deploy(inProject({}));
+      expect([lost.ingestKeyId, retried.id]).toContain(key.ingestKeyId);
+      const named = yield* eventually(
+        Stream.runCollect(braintrust.listIngestKeys.items({ project_id: key.projectId })).pipe(
+          Effect.map((keys) => keys.filter((k) => k.name === key.name).map((k) => k.id)),
+        ),
+        (ids) => expect(ids).toEqual([key.ingestKeyId]),
+      );
+      expect(named).toEqual([key.ingestKeyId]);
+
+      // Delete it while its project stays: a deleted project hides what was in it.
+      yield* stack.deploy(Braintrust.Project("Project", {}));
+      yield* expectKeyGone(key.projectId, key.ingestKeyId);
+      yield* stack.destroy();
+    }),
+  { tags },
 );
 
 test.provider(

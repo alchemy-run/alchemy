@@ -167,7 +167,8 @@ export const HostGrantsProvider = () =>
           const observed = yield* held(output.serviceAccountId);
           yield* revoke(output.serviceAccountId, [...observed.values()]);
         }),
-        // Service accounts can't be listed, so neither can their grants.
+        // Removing a service account removes its ACLs, so
+        // `alchemy unsafe nuke` removes the grants with the account.
         list: () => Effect.succeed([]),
       };
     }),
