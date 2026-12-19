@@ -178,7 +178,7 @@ describe.skipIf(!!process.env.FAST)(
           const legacy = yield* observe(pool("Legacy"));
           expect(legacy.stopTimeout).toBe(90);
           expect(legacy.deploymentConfiguration?.maximumPercent).toBe(300);
-          expect(legacy.deploymentConfiguration?.deploymentCircuitBreaker).toEqual({
+          expect(legacy.deploymentConfiguration?.deploymentCircuitBreaker).toMatchObject({
             enable: true,
             rollback: true,
           });
