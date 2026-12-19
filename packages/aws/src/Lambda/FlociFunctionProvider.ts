@@ -1,5 +1,3 @@
-/** @effect-diagnostics anyUnknownInErrorContext:off */
-
 /**
  * The `alchemy dev` provider for `AWS.Lambda.Function`: deploys the function
  * into the floci emulator and hot-swaps its code on file change.
@@ -32,6 +30,7 @@ import * as Lambda from "@distilled.cloud/aws/lambda";
 import * as s3 from "@distilled.cloud/aws/s3";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import * as TempRoot from "alchemy/Bundle/TempRoot";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schedule from "effect/Schedule";
@@ -49,6 +48,17 @@ import { makeFunctionBundler, type FunctionBundleResult } from "./FunctionBundle
 
 const isFunctionImageProps = (props: FunctionProps): props is FunctionImageProps =>
   props.image !== undefined;
+
+const canResume = (news: FunctionProps, output: Function["Attributes"]) => {
+  // Image functions have no initial watch build to detect offline edits.
+  if (isFunctionImageProps(news) || !output.codeSha256 || !output.code?.hash) {
+    return Effect.succeed(false);
+  }
+  return Lambda.getFunction({ FunctionName: output.functionName }).pipe(
+    Effect.map((fn) => fn.Configuration?.CodeSha256 === output.codeSha256),
+    Effect.catchTag("ResourceNotFoundException", () => Effect.succeed(false)),
+  );
+};
 
 export const FlociFunctionProvider = () =>
   makeDevWatchProvider<Function, FunctionProps, Function["Attributes"]>(
@@ -105,6 +115,16 @@ export const FlociFunctionProvider = () =>
               deleteFirst: news.functionName !== undefined,
             };
           }
+          if (olds.alias !== news.alias) {
+            // As in the live diff: consumers move to (or off) the alias, whose
+            // ARN is not known until reconcile publishes and creates it. A
+            // bare update would keep the static `qualifiedArn` stable, and
+            // event source mappings would stay on the old target.
+            return {
+              action: "update" as const,
+              stables: ["functionArn", "functionName", "roleName"],
+            };
+          }
           return undefined;
         }),
       normalizeProps: (props) =>
@@ -114,6 +134,7 @@ export const FlociFunctionProvider = () =>
               ...props,
               layers: (props.layers ?? []).map(layerVersionArnOf),
             },
+      canResume,
       // Floci validates the Handler FILE against the package at
       // CreateFunction (AWS defers that to first invoke). The precreate 503
       // stub ships a single `index.*` module, so a `bundle: false` /
@@ -134,8 +155,9 @@ export const FlociFunctionProvider = () =>
           const props = ctx.news;
           if (isFunctionImageProps(props)) {
             // Image functions are converged by the delegated live provider.
-            // There is no ZIP module graph to watch or hot-swap.
-            return;
+            // There is no ZIP module graph to watch or hot-swap. Park instead
+            // of returning: a watch loop that ends counts as dead.
+            return yield* Effect.never;
           }
           const functionName = ctx.attrs.functionName;
           const bundler = yield* makeFunctionBundler;
@@ -154,7 +176,7 @@ export const FlociFunctionProvider = () =>
           // back to its original content hashes the same) is the signal
           // that a re-point happened and the function must be re-enrolled.
           let enrolledAttrs: Function["Attributes"] | undefined;
-          let startedAt = Date.now();
+          let startedAt = yield* Clock.currentTimeMillis;
 
           const swap = Effect.fn(function* (result: FunctionBundleResult) {
             if (result.identityHash === lastHash) return;
@@ -187,7 +209,9 @@ export const FlociFunctionProvider = () =>
               enrolledAttrs = current;
             }
             lastHash = result.identityHash;
-            yield* Effect.logInfo(`code swapped in ${Date.now() - startedAt}ms`);
+            yield* Effect.logInfo(
+              `code swapped in ${(yield* Clock.currentTimeMillis) - startedAt}ms`,
+            );
           });
 
           if (props.bundle === false) {
@@ -196,11 +220,14 @@ export const FlociFunctionProvider = () =>
             const fs = yield* FileSystem.FileSystem;
             const realMain = yield* TempRoot.resolveMainPath(props.main);
             const dir = realMain.slice(0, realMain.lastIndexOf("/"));
-            yield* fs.watch(dir, { recursive: true }).pipe(
-              Stream.debounce("200 millis"),
+            // Unlike Bundle.watch, fs.watch emits no initial build. Check
+            // for edits made while the dev sidecar was stopped.
+            const changes = fs.watch(dir, { recursive: true }).pipe(Stream.debounce("200 millis"));
+            const builds = ctx.resumed ? Stream.merge(changes, Stream.succeed(undefined)) : changes;
+            yield* builds.pipe(
               Stream.runForEach(() =>
                 Effect.gen(function* () {
-                  startedAt = Date.now();
+                  startedAt = yield* Clock.currentTimeMillis;
                   const result = yield* bundler.prebuiltCode(realMain);
                   yield* swap(result);
                 }).pipe(Effect.catchCause((cause) => Effect.logWarning(`code swap failed`, cause))),
@@ -208,14 +235,21 @@ export const FlociFunctionProvider = () =>
             );
           } else {
             // The exact rolldown config the deploy used — incremental
-            // rebuilds produce the identical artifact shape.
+            // rebuilds produce the identical artifact shape. Source map paths
+            // are made stable as the deploy's are, so the first build of
+            // unchanged sources hashes as the deployed code and swaps nothing:
+            // a swap restarts the function under any request it is serving.
             const plan = yield* bundler.resolveBundlePlan(props);
-            yield* Bundle.watch(plan.inputOptions, plan.outputOptions, plan.extra).pipe(
+            yield* Bundle.watch(
+              plan.inputOptions,
+              Bundle.withStableSourcePaths(plan.inputOptions, plan.outputOptions),
+              plan.extra,
+            ).pipe(
               Stream.runForEach((event) =>
                 Effect.gen(function* () {
                   switch (event._tag) {
                     case "Start": {
-                      startedAt = Date.now();
+                      startedAt = yield* Clock.currentTimeMillis;
                       return;
                     }
                     case "Error": {

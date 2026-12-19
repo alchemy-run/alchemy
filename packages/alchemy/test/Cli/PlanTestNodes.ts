@@ -24,6 +24,7 @@ const resource = (id: string, props: object): ResourceLike => ({
   Attributes: {},
   Binding: undefined,
   Providers: undefined,
+  Lookup: undefined,
 });
 
 const state = (id: string, props: object): CreatedResourceState => ({
@@ -90,4 +91,5 @@ export const planWith = (resources: Apply[] = [], deletions: Delete[] = []): Pla
   actionDeletions: {},
   output: undefined,
   cycleMembers: new Set<string>(),
+  cycles: new Map(),
 });

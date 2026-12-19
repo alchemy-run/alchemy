@@ -5,8 +5,11 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
+import { reveal, toRedacted } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
@@ -34,9 +37,10 @@ export type IdentityType = qbusiness.IdentityType;
 export interface ApplicationEncryptionConfiguration {
   /**
    * The identifier of the customer-managed KMS key. Amazon Q Business does
-   * not support asymmetric keys.
+   * not support asymmetric keys. A `KMS.Key`'s `keyId` or `keyArn`; a
+   * `Redacted` value is accepted too.
    */
-  kmsKeyId?: string;
+  kmsKeyId?: string | Redacted.Redacted<string>;
 }
 
 export interface ApplicationProps {
@@ -148,8 +152,23 @@ export interface Application extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  ApplicationLookup
 > {}
+
+/**
+ * Props for {@link Application.lookup}: find an application this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export type ApplicationLookup =
+  | {
+      /** The id of the existing application. */
+      applicationId: string;
+    }
+  | {
+      /** The display name of the existing application. */
+      displayName: string;
+    };
 
 /**
  * An Amazon Q Business application — the top-level container that indices,
@@ -176,6 +195,16 @@ export interface Application extends Resource<
  * const app = yield* AWS.QBusiness.Application("PublicAssistant", {
  *   identityType: "ANONYMOUS",
  * });
+ * ```
+ *
+ * ### Looking up an existing application
+ * `Application.lookup` references an application Alchemy doesn't manage (created in the
+ * console or by another stack), found by `applicationId` or `displayName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing application
+ * ```typescript
+ * const assistant = AWS.QBusiness.Application.lookup({ displayName: "assistant" });
  * ```
  *
  * @resource
@@ -318,6 +347,13 @@ export const ApplicationProvider = () =>
             );
             return hydrated.flatMap((state) => (state === undefined ? [] : [state.attrs]));
           }),
+        lookup: Effect.fn(function* (props) {
+          const state =
+            "applicationId" in props
+              ? yield* readApplicationById(props.applicationId)
+              : yield* findApplicationByName(props.displayName);
+          return state?.attrs;
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const state = output?.applicationId
             ? yield* readApplicationById(output.applicationId)
@@ -334,7 +370,10 @@ export const ApplicationProvider = () =>
           if (
             (olds.identityType ?? "AWS_IAM_IDC") !== (news.identityType ?? "AWS_IAM_IDC") ||
             olds.iamIdentityProviderArn !== news.iamIdentityProviderArn ||
-            olds.encryptionConfiguration?.kmsKeyId !== news.encryptionConfiguration?.kmsKeyId ||
+            !sameValue(
+              reveal(olds.encryptionConfiguration?.kmsKeyId),
+              reveal(news.encryptionConfiguration?.kmsKeyId),
+            ) ||
             olds.quickSightConfiguration?.clientNamespace !==
               news.quickSightConfiguration?.clientNamespace ||
             JSON.stringify(olds.clientIdsForOIDC ?? []) !==
@@ -369,7 +408,12 @@ export const ApplicationProvider = () =>
               clientIdsForOIDC: news.clientIdsForOIDC,
               roleArn: news.roleArn,
               description: news.description,
-              encryptionConfiguration: news.encryptionConfiguration,
+              encryptionConfiguration: news.encryptionConfiguration && {
+                kmsKeyId:
+                  news.encryptionConfiguration.kmsKeyId === undefined
+                    ? undefined
+                    : toRedacted(news.encryptionConfiguration.kmsKeyId),
+              },
               attachmentsConfiguration: news.attachmentsConfiguration,
               qAppsConfiguration: news.qAppsConfiguration,
               personalizationConfiguration: news.personalizationConfiguration,

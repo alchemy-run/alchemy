@@ -5,11 +5,12 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { deleteGlueDatabase } from "../Glue/internal.ts";
-import { unredact } from "./internal.ts";
 
 /**
  * A name/value provisioning parameter passed to the environment's blueprint.
@@ -97,8 +98,22 @@ export interface Environment extends Resource<
     environmentProfileId: string | undefined;
     /** The identifier of the blueprint the environment came from. */
     environmentBlueprintId: string | undefined;
-  }
+  },
+  never,
+  undefined,
+  EnvironmentLookup
 > {}
+
+/**
+ * Props for {@link Environment.lookup}: find an environment this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface EnvironmentLookup {
+  /** The domain the environment belongs to. */
+  domainId: string;
+  /** The id of the existing environment. */
+  environmentId: string;
+}
 
 /**
  * An Amazon DataZone environment — the provisioned collection of AWS
@@ -133,6 +148,16 @@ export interface Environment extends Resource<
  *     { name: "glueDbName", value: "analytics_db" },
  *   ],
  * });
+ * ```
+ *
+ * ### Looking up an existing environment
+ * `Environment.lookup` references an environment Alchemy doesn't manage (created in the
+ * console or by another stack), found by `domainId` and `environmentId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing environment
+ * ```typescript
+ * const analytics = AWS.DataZone.Environment.lookup({ domainId, environmentId: "abcdefghijklmn" });
  * ```
  *
  * @resource
@@ -201,7 +226,7 @@ export const EnvironmentProvider = () =>
             }),
           );
         const summary = (found?.items ?? []).find(
-          (s) => unredact(s.name) === name && s.status !== "DELETING",
+          (s) => Redacted.value(s.name) === name && s.status !== "DELETING",
         );
         return summary?.id;
       });
@@ -276,7 +301,7 @@ export const EnvironmentProvider = () =>
         environmentId,
         domainId: env.domainId,
         projectId: env.projectId,
-        name: unredact(env.name),
+        name: Redacted.value(env.name),
         status: env.status,
         provider: env.provider,
         awsAccountId: env.awsAccountId,
@@ -292,6 +317,12 @@ export const EnvironmentProvider = () =>
         // no account-level enumeration without those identifiers.
         list: () => Effect.succeed([]),
 
+        lookup: Effect.fn(function* ({ domainId, environmentId }) {
+          const env = yield* getEnvironmentOrUndefined(domainId, environmentId);
+          if (env === undefined || env.status === "DELETING" || env.status === "DELETED")
+            return undefined;
+          return toAttributes(env, environmentId);
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const domainId = output?.domainId ?? olds?.domainId;
           const projectId = output?.projectId ?? olds?.projectId;
@@ -382,9 +413,8 @@ export const EnvironmentProvider = () =>
             //    mutable aspects by diffing OBSERVED state against desired.
             env = (yield* waitForSettled(domainId, environmentId!)) ?? env;
             const drifted =
-              unredact(env.name) !== name ||
-              (env.description === undefined ? undefined : unredact(env.description)) !==
-                (news.description ?? undefined);
+              Redacted.value(env.name) !== name ||
+              reveal(env.description) !== (news.description ?? undefined);
             if (drifted) {
               yield* datazone.updateEnvironment({
                 domainIdentifier: domainId,

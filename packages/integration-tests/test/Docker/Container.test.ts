@@ -3,13 +3,16 @@ import { healthcheckCommand, isHealthcheckDisabled } from "@alchemy.run/docker/H
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Action } from "alchemy/Action";
-import * as Provider from "alchemy/Provider";
+import { OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import { inMemoryState, isResourceState, State, type ResourceState } from "alchemy/State";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "./lookup.ts";
 import { findAvailablePort } from "./Runtime.ts";
 
 const { test } = Test.make({ providers: Docker.providers(), state: inMemoryState(), adopt: true });
@@ -45,6 +48,7 @@ test.provider(
         });
 
       const first = yield* stack.deploy(deploy("2"));
+      yield* expectFound(Docker.Container.lookup({ name }), first);
       yield* Effect.addFinalizer(() => docker.container.remove(name, true).pipe(Effect.ignore));
       const info = yield* docker.container.inspect(name);
       expect(info.HostConfig.SecurityOpt).toContain("seccomp=builtin");
@@ -180,6 +184,186 @@ test.provider(
 );
 
 test.provider(
+  "applies declared CPU and NUMA affinity independently of CPU quota",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      const deploy = (cpuSet?: string, memoryNodes?: string) =>
+        Docker.Container("runtime-affinity", {
+          image: "alpine:3.22",
+          command: ["sleep", "3600"],
+          stopTimeout: "1 second",
+          start: true,
+          cpus: 0.5,
+          ...(cpuSet === undefined ? {} : { cpuSet }),
+          ...(memoryNodes === undefined ? {} : { memoryNodes }),
+        });
+
+      const baseline = yield* stack.deploy(deploy());
+      const { stdout: status } = yield* docker.run([
+        "exec",
+        baseline.id,
+        "cat",
+        "/proc/self/status",
+      ]);
+      // Select resources allowed to a process on the daemon, including remote
+      // daemons and hosts whose allowed CPU set does not start at zero.
+      const cpuSet = /^Cpus_allowed_list:\s*(\d+)/m.exec(status)?.[1];
+      const memoryNodes = /^Mems_allowed_list:\s*(\d+)/m.exec(status)?.[1];
+      expect(cpuSet).toBeDefined();
+      expect(memoryNodes).toBeDefined();
+      const pinned = deploy(cpuSet!, memoryNodes!);
+      expect((yield* stack.plan(pinned)).resources["runtime-affinity"]?.action).toBe("replace");
+      const first = yield* stack.deploy(pinned);
+      expect(first.id).not.toBe(baseline.id);
+      const { HostConfig } = yield* docker.container.inspect(first.id);
+      expect(HostConfig.CpusetCpus).toBe(cpuSet);
+      expect(HostConfig.CpusetMems).toBe(memoryNodes);
+      expect(HostConfig.NanoCpus).toBe(500000000);
+      const { stdout: pinnedStatus } = yield* docker.run([
+        "exec",
+        first.id,
+        "cat",
+        "/proc/self/status",
+      ]);
+      expect(/^Cpus_allowed_list:[ \t]*([^\n]+)/m.exec(pinnedStatus)?.[1]).toBe(cpuSet);
+      expect(/^Mems_allowed_list:[ \t]*([^\n]+)/m.exec(pinnedStatus)?.[1]).toBe(memoryNodes);
+      expect((yield* stack.deploy(pinned)).id).toBe(first.id);
+
+      const cpuOnly = deploy(cpuSet!);
+      expect((yield* stack.plan(cpuOnly)).resources["runtime-affinity"]?.action).toBe("replace");
+      const second = yield* stack.deploy(cpuOnly);
+      expect(second.id).not.toBe(first.id);
+      const cpuOnlyConfig = (yield* docker.container.inspect(second.id)).HostConfig;
+      expect(cpuOnlyConfig.CpusetCpus).toBe(cpuSet);
+      expect(cpuOnlyConfig.CpusetMems).toBe("");
+
+      expect((yield* stack.plan(deploy())).resources["runtime-affinity"]?.action).toBe("replace");
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:docker", "provider:docker:container", "local"] },
+);
+
+test.provider(
+  "publishes fixed and automatic host ports only on their requested address",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      const hostPort = yield* findAvailablePort();
+      const rangeEnd = yield* findAvailablePort();
+      const rangeStart = rangeEnd - 1;
+      const deploy = (hostIp: string, legacy = false) =>
+        Docker.Container("host-bound-ports", {
+          image: "alpine:3.22",
+          command: ["sleep", "3600"],
+          stopTimeout: "1 second",
+          start: true,
+          ports: [
+            legacy
+              ? { external: `${hostIp}:${hostPort}`, internal: 8080 }
+              : { external: hostPort, internal: 8080, hostIp },
+            { external: "0", internal: 8081, hostIp, protocol: "udp" },
+            { external: `${rangeStart}-${rangeEnd}`, internal: 8082, hostIp },
+          ],
+        });
+      const loopback = deploy("127.0.0.1");
+      const legacy = yield* stack.deploy(deploy("127.0.0.1", true));
+      const first = yield* stack.deploy(loopback);
+      expect(first.id).toBe(legacy.id);
+      const live = yield* docker.container.inspect(first.id);
+      expect(live.NetworkSettings.Ports?.["8080/tcp"]).toEqual([
+        { HostIp: "127.0.0.1", HostPort: String(hostPort) },
+      ]);
+      const assigned = first.ports["8081/udp"];
+      expect(assigned).toBeGreaterThan(0);
+      expect(live.NetworkSettings.Ports?.["8081/udp"]).toEqual([
+        { HostIp: "127.0.0.1", HostPort: String(assigned) },
+      ]);
+      const ranged = first.ports["8082/tcp"];
+      expect(ranged).toBeGreaterThanOrEqual(rangeStart);
+      expect(ranged).toBeLessThanOrEqual(rangeEnd);
+      expect(live.NetworkSettings.Ports?.["8082/tcp"]).toEqual([
+        { HostIp: "127.0.0.1", HostPort: String(ranged) },
+      ]);
+      const unchanged = yield* stack.deploy(loopback);
+      expect(unchanged.id).toBe(first.id);
+      expect(unchanged.ports["8081/udp"]).toBe(assigned);
+
+      const other = deploy("0.0.0.0");
+      expect((yield* stack.plan(other)).resources["host-bound-ports"]?.action).toBe("replace");
+      const second = yield* stack.deploy(other);
+      expect(second.id).not.toBe(first.id);
+      expect(
+        (yield* docker.container.inspect(second.id)).NetworkSettings.Ports?.["8080/tcp"],
+      ).toEqual([{ HostIp: "0.0.0.0", HostPort: String(hostPort) }]);
+
+      const stopped = yield* stack.deploy(
+        Docker.Container("host-bound-ports", {
+          image: "alpine:3.22",
+          start: false,
+          ports: [
+            { external: 0, internal: 8080, hostIp: "::1" },
+            { external: `0.0.0.0:${hostPort}`, internal: 8081 },
+            { external: "9000-9002", internal: 8082, hostIp: "127.0.0.1" },
+            { external: "9003-9004", internal: "8083-8084", hostIp: "127.0.0.1" },
+            { external: 0, internal: "8085-8086", hostIp: "127.0.0.1" },
+          ],
+        }),
+      );
+      const configured = (yield* docker.container.inspect(stopped.id)).HostConfig.PortBindings;
+      expect(configured?.["8080/tcp"]?.[0]?.HostIp).toBe("::1");
+      expect(configured?.["8081/tcp"]).toEqual([{ HostIp: "0.0.0.0", HostPort: String(hostPort) }]);
+      expect(configured?.["8082/tcp"]).toEqual([{ HostIp: "127.0.0.1", HostPort: "9000-9002" }]);
+      expect(stopped.ports["8082/tcp"]).toBeUndefined();
+      expect(stopped.ports["8083/tcp"]).toBe(9003);
+      expect(configured?.["8083/tcp"]).toEqual([{ HostIp: "127.0.0.1", HostPort: "9003" }]);
+      expect(configured?.["8084/tcp"]).toEqual([{ HostIp: "127.0.0.1", HostPort: "9004" }]);
+      expect(configured?.["8085/tcp"]).toEqual([{ HostIp: "127.0.0.1", HostPort: "" }]);
+      expect(configured?.["8086/tcp"]).toEqual([{ HostIp: "127.0.0.1", HostPort: "" }]);
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:docker", "provider:docker:container", "local"] },
+);
+
+test.provider(
+  "converges a container stopped, paused or started outside Alchemy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const docker = yield* Docker.Docker;
+      const status = (name: string) =>
+        docker.container.inspect(name).pipe(Effect.map((info) => info.State.Status));
+      const running = Docker.Container("runtime-drift", { image: "nginx:alpine", start: true });
+      const first = yield* stack.deploy(running);
+
+      // `docker stop` outside Alchemy: the next deploy starts it again.
+      yield* docker.container.stop(first.name);
+      expect((yield* stack.plan(running)).resources["runtime-drift"]?.action).toBe("update");
+      expect((yield* stack.deploy(running)).id).toBe(first.id);
+      expect(yield* status(first.name)).toBe("running");
+
+      // `docker pause` outside Alchemy: the next deploy resumes it.
+      yield* docker.run(["container", "pause", first.name]);
+      expect((yield* stack.plan(running)).resources["runtime-drift"]?.action).toBe("update");
+      yield* stack.deploy(running);
+      expect(yield* status(first.name)).toBe("running");
+      expect((yield* stack.plan(running)).resources["runtime-drift"]?.action).toBe("noop");
+
+      // `docker start` on a `start: false` container: the next deploy stops it.
+      const stopped = Docker.Container("runtime-drift", { image: "nginx:alpine", start: false });
+      yield* stack.deploy(stopped);
+      expect(yield* status(first.name)).toBe("exited");
+      yield* docker.container.start(first.name);
+      expect((yield* stack.plan(stopped)).resources["runtime-drift"]?.action).toBe("update");
+      yield* stack.deploy(stopped);
+      expect(yield* status(first.name)).toBe("exited");
+
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:docker", "provider:docker:container", "local"], timeout: 120_000 },
+);
+
+test.provider(
   "enforces unprivileged read-only execution while keeping tmpfs writable",
   (stack) =>
     Effect.gen(function* () {
@@ -216,6 +400,248 @@ test.provider(
 );
 
 test.provider(
+  "applies container creation options and replaces the container when they change",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      const name = `alchemy-test-container-creation-options-${stack.stage}`;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+
+      const deploy = (sharedMemorySize: string) =>
+        Docker.Container("creation-options", {
+          name,
+          image: "alpine:3.22",
+          platform: "linux/amd64",
+          entrypoint: "/bin/sh",
+          command: ["-c", "echo ready"],
+          workingDirectory: "/workspace",
+          ipcNamespace: "private",
+          pidNamespace: "host",
+          sysctls: { "net.ipv4.ip_unprivileged_port_start": "1024" },
+          sharedMemorySize,
+          gpuDevices: "all",
+          privileged: true,
+          keepStdinOpen: true,
+          allocatePseudoTerminal: true,
+          start: false, // GPU requests are inspected, not executed on hosts without GPUs.
+        });
+
+      const first = yield* stack.deploy(deploy("128m"));
+      const inspect = yield* docker.container.inspect(name);
+      expect(inspect.Config.Entrypoint).toEqual(["/bin/sh"]);
+      expect(inspect.Config.Cmd).toEqual(["-c", "echo ready"]);
+      expect(inspect.Config.WorkingDir).toBe("/workspace");
+      expect(inspect.Config.Tty).toBe(true);
+      expect(inspect.Config.OpenStdin).toBe(true);
+      expect(inspect.HostConfig.IpcMode).toBe("private");
+      expect(inspect.HostConfig.PidMode).toBe("host");
+      expect(inspect.HostConfig.Sysctls).toMatchObject({
+        "net.ipv4.ip_unprivileged_port_start": "1024",
+      });
+      expect(inspect.HostConfig.ShmSize).toBe(134217728);
+      expect(inspect.HostConfig.Privileged).toBe(true);
+      expect(inspect.HostConfig.DeviceRequests).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            Count: -1,
+            Capabilities: [["gpu"]],
+          }),
+        ]),
+      );
+
+      expect((yield* stack.plan(deploy("128m"))).resources["creation-options"]?.action).toBe(
+        "noop",
+      );
+      expect((yield* stack.deploy(deploy("128m"))).id).toBe(first.id);
+      expect((yield* stack.plan(deploy("256m"))).resources["creation-options"]).toMatchObject({
+        action: "replace",
+        deleteFirst: true,
+      });
+      const second = yield* stack.deploy(deploy("256m"));
+      expect(second.id).not.toBe(first.id);
+      expect((yield* docker.container.inspect(name)).HostConfig.ShmSize).toBe(268435456);
+
+      yield* stack.destroy();
+      expect((yield* docker.container.inspect(name).pipe(Effect.flip))._tag).toBe("PlatformError");
+    }),
+  { tags: ["provider:docker", "provider:docker:container", "local"] },
+);
+
+test.provider(
+  "runs a container with its custom entrypoint, working directory, shared memory, and sysctls",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      const name = `alchemy-test-container-execution-options-${stack.stage}`;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+
+      const instance = yield* stack.deploy(
+        Docker.Container("execution-options", {
+          name,
+          image: "alpine:3.22",
+          entrypoint: "/bin/sh",
+          command: ["-c", "sleep 120"],
+          workingDirectory: "/workspace",
+          ipcNamespace: "private",
+          sharedMemorySize: "128m",
+          sysctls: { "net.ipv4.ip_unprivileged_port_start": "1024" },
+          start: true,
+        }),
+      );
+      expect(instance.status).toBe("running");
+      const { stdout } = yield* docker.run([
+        "container",
+        "exec",
+        name,
+        "sh",
+        "-c",
+        "pwd; cat /proc/sys/net/ipv4/ip_unprivileged_port_start",
+      ]);
+      expect(stdout.trim().split("\n")).toEqual(["/workspace", "1024"]);
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:docker", "provider:docker:container", "local"] },
+);
+
+const findTaggedError = <Tag extends string, A extends { readonly _tag: Tag }>(
+  cause: Cause.Cause<unknown>,
+  tag: Tag,
+): A | undefined =>
+  cause.reasons
+    .filter(Cause.isFailReason)
+    .map((reason) => reason.error)
+    .find(
+      (value): value is A =>
+        typeof value === "object" && value !== null && "_tag" in value && value._tag === tag,
+    );
+
+const findInvalidContainerOptions = (cause: Cause.Cause<unknown>) =>
+  findTaggedError<"InvalidContainerOptions", Docker.InvalidContainerOptions>(
+    cause,
+    "InvalidContainerOptions",
+  );
+
+const findContainerOwnershipConflict = (cause: Cause.Cause<unknown>) =>
+  findTaggedError<"OwnedBySomeoneElse", OwnedBySomeoneElse>(cause, "OwnedBySomeoneElse");
+
+test.provider(
+  "rejects invalid create-time runtime changes without deleting the existing container",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      const name = `alchemy-test-container-invalid-creation-update-${stack.stage}`;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+
+      const deploy = (options: Partial<Docker.ContainerProps> = {}) =>
+        Docker.Container("invalid-creation-update", {
+          image: "alpine:3.22",
+          name,
+          ...options,
+        });
+      const first = yield* stack.deploy(deploy({ sharedMemorySize: "128m" }));
+      for (const { options, reason } of [
+        { options: { sharedMemorySize: "garbage" }, reason: "sharedMemorySize" },
+        { options: { cpuSet: "4-2" }, reason: "cpuSet" },
+        {
+          options: { ports: [{ external: 0, internal: 80, hostIp: "localhost" }] },
+          reason: "ports[0].hostIp",
+        },
+        {
+          options: { ports: [{ external: 65536, internal: 80, hostIp: "127.0.0.1" }] },
+          reason: "ports[0].external",
+        },
+        {
+          options: { ports: [{ external: 8080, internal: "81-80", hostIp: "127.0.0.1" }] },
+          reason: "ports[0].internal",
+        },
+        {
+          options: { ports: [{ external: "8080-8082", internal: "80-81", hostIp: "127.0.0.1" }] },
+          reason: "ports[0].external",
+        },
+        {
+          options: { ports: [{ external: "0-0", internal: "80-81", hostIp: "127.0.0.1" }] },
+          reason: "ports[0].external",
+        },
+        {
+          options: { ports: [{ external: 0, internal: 0, hostIp: "127.0.0.1" }] },
+          reason: "ports[0].internal",
+        },
+        {
+          options: { ports: [{ external: "0-1", internal: 80, hostIp: "127.0.0.1" }] },
+          reason: "ports[0].external",
+        },
+        {
+          options: {
+            networkMode: "none" as const,
+            ports: [{ external: 0, internal: 80, hostIp: "127.0.0.1" }],
+          },
+          reason: "ports[0].hostIp",
+        },
+        { options: { sharedMemorySize: "0" }, reason: "sharedMemorySize" },
+        { options: { sharedMemorySize: "-1m" }, reason: "sharedMemorySize" },
+        { options: { sharedMemorySize: "1e999m" }, reason: "sharedMemorySize" },
+        {
+          options: {
+            context: "alchemy-test-missing-docker-context",
+            sharedMemorySize: "invalid",
+          },
+          reason: "sharedMemorySize",
+        },
+        { options: { workingDirectory: "relative" }, reason: "workingDirectory" },
+        { options: { pidNamespace: "private" }, reason: "pidNamespace" },
+        { options: { ipcNamespace: "invalid" }, reason: "ipcNamespace" },
+        { options: { sharedMemorySize: "128m", ipcNamespace: "host" }, reason: "sharedMemorySize" },
+        { options: { networkMode: "none", networks: [{ name: "bridge" }] }, reason: "networkMode" },
+        { options: { networkMode: "host", networks: [{ name: "bridge" }] }, reason: "networkMode" },
+        { options: { labels: { "alchemy::id": "another-owner" } }, reason: "labels" },
+        {
+          options: { networkMode: "container:donor", hostname: "sidecar" },
+          reason: "networkMode.container",
+        },
+        {
+          options: { networkMode: "container:donor", dns: ["1.1.1.1"] },
+          reason: "networkMode.container",
+        },
+        {
+          options: { networkMode: "container:donor", dnsSearch: ["internal.example"] },
+          reason: "networkMode.container",
+        },
+        {
+          options: { networkMode: "container:donor", dnsOptions: ["ndots:1"] },
+          reason: "networkMode.container",
+        },
+        {
+          options: { networkMode: "container:donor", extraHosts: ["api:192.0.2.1"] },
+          reason: "networkMode.container",
+        },
+      ]) {
+        const resource = deploy(options);
+        const planned = yield* stack.plan(resource).pipe(
+          Effect.as(undefined),
+          Effect.catchCause((cause) => Effect.succeed(findInvalidContainerOptions(cause))),
+        );
+        expect(planned?._tag).toBe("InvalidContainerOptions");
+        expect(planned?.message).toContain(reason);
+        const deployed = yield* stack.deploy(resource).pipe(
+          Effect.as(undefined),
+          Effect.catchCause((cause) => Effect.succeed(findInvalidContainerOptions(cause))),
+        );
+        expect(deployed?._tag).toBe("InvalidContainerOptions");
+        expect(deployed?.message).toContain(reason);
+        expect((yield* docker.container.inspect(name)).Id).toBe(first.id);
+      }
+      yield* stack.destroy();
+      expect((yield* docker.container.inspect(name).pipe(Effect.flip)).reason._tag).toBe(
+        "NotFound",
+      );
+    }),
+  { tags: ["provider:docker", "provider:docker:container", "local"] },
+);
+
+test.provider(
   "recreates an adopted container before claiming its hardening settings",
   (stack) =>
     Effect.gen(function* () {
@@ -246,6 +672,40 @@ test.provider(
       expect(
         inspected.HostConfig.SecurityOpt?.some((opt) => opt.startsWith("no-new-privileges")),
       ).toBe(true);
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:docker", "provider:docker:container", "local"] },
+);
+
+test.provider(
+  "replaces a legacy wildcard container before claiming a loopback binding on adoption",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      const name = `alchemy-test-loopback-adoption-${stack.stage}`;
+      const { stdout } = yield* docker.run([
+        "container",
+        "create",
+        "--name",
+        name,
+        "-p",
+        "0.0.0.0:8080:80",
+        "alpine:3.22",
+      ]);
+      const original = stdout.trim();
+      yield* Effect.addFinalizer(() => docker.container.remove(original, true).pipe(Effect.ignore));
+      const resource = Docker.Container("loopback-adoption", {
+        name,
+        image: "alpine:3.22",
+        ports: [{ external: 8080, internal: 80, hostIp: "127.0.0.1" }],
+      });
+      const replacement = yield* stack.deploy(resource);
+      expect(replacement.id).not.toBe(original);
+      const inspected = yield* docker.container.inspect(replacement.id);
+      expect(inspected.HostConfig.PortBindings?.["80/tcp"]).toEqual([
+        { HostIp: "127.0.0.1", HostPort: "8080" },
+      ]);
+      expect((yield* stack.deploy(resource)).id).toBe(replacement.id);
       yield* stack.destroy();
     }),
   { tags: ["provider:docker", "provider:docker:container", "local"] },
@@ -293,6 +753,35 @@ test.provider(
           reason: "cpus must be a finite, positive number",
         },
         {
+          id: "invalid-cpu-set",
+          props: { cpuSet: "4-2" },
+          reason: "cpuSet must be a comma-separated list of non-negative IDs or ascending ranges",
+        },
+        {
+          id: "invalid-memory-nodes",
+          props: { memoryNodes: "0,,1" },
+          reason:
+            "memoryNodes must be a comma-separated list of non-negative IDs or ascending ranges",
+        },
+        {
+          id: "invalid-host-ip",
+          props: { ports: [{ external: 0, internal: 80, hostIp: "localhost" }] },
+          reason: "ports[0].hostIp must be an IPv4 or IPv6 address, without brackets",
+        },
+        {
+          id: "conflicting-host-ip",
+          props: { ports: [{ external: "0.0.0.0:8080", internal: 80, hostIp: "127.0.0.1" }] },
+          reason: "ports[0].external must be a port number or range when hostIp is set",
+        },
+        {
+          id: "host-ip-without-publishing",
+          props: {
+            networkMode: "host" as const,
+            ports: [{ external: 0, internal: 80, hostIp: "127.0.0.1" }],
+          },
+          reason: "ports[0].hostIp requires a network mode that supports port publishing",
+        },
+        {
           id: "invalid-pids-limit",
           props: { pidsLimit: 0 },
           reason: "pidsLimit must be a positive integer",
@@ -301,6 +790,36 @@ test.provider(
           id: "empty-memory-limit",
           props: { memory: "" },
           reason: "memory cannot be empty",
+        },
+        {
+          id: "empty-shared-memory",
+          props: { sharedMemorySize: "" },
+          reason: "sharedMemorySize cannot be empty",
+        },
+        {
+          id: "empty-entrypoint",
+          props: { entrypoint: " " },
+          reason: "entrypoint cannot be empty",
+        },
+        {
+          id: "empty-image-platform",
+          props: { platform: "" },
+          reason: "platform cannot be empty",
+        },
+        {
+          id: "empty-gpu-request",
+          props: { gpuDevices: " " },
+          reason: "gpuDevices cannot be empty",
+        },
+        {
+          id: "empty-pid-mode",
+          props: { pidNamespace: " " },
+          reason: "pidNamespace cannot be empty",
+        },
+        {
+          id: "invalid-sysctl",
+          props: { sysctls: { "net.ipv4.ip_unprivileged_port_start": "" } },
+          reason: "sysctls contains an invalid setting",
         },
         {
           id: "empty-user",
@@ -392,92 +911,66 @@ test.provider(
 );
 
 test.provider(
-  "diff replaces a container when its image changes",
-  () =>
+  "replaces a container when its image, labels or stop timeout change",
+  (stack) =>
     Effect.gen(function* () {
-      const containerProvider = yield* Provider.findProvider(Docker.Container);
-      const containerDiff = yield* containerProvider.diff!({
-        id: "web",
-        fqn: "web",
-        instanceId: "instance",
-        olds: { name: "web", image: "nginx:alpine" },
-        news: { name: "web", image: "nginx:1.27-alpine" },
-        oldBindings: [],
-        newBindings: [],
-        output: {
-          id: "web",
-          name: "web",
-          status: "created",
-          createdAt: 0,
-          imageRef: "nginx:alpine",
-          ports: {},
-        },
-      });
-      expect(containerDiff).toEqual({ action: "replace", deleteFirst: true });
-    }),
-  { tags: ["provider:docker", "provider:docker:container", "local"] },
-);
-
-test.provider(
-  "diff replaces a container when its Docker context changes",
-  () =>
-    Effect.gen(function* () {
-      const containerProvider = yield* Provider.findProvider(Docker.Container);
-      const containerDiff = yield* containerProvider.diff!({
-        id: "web",
-        fqn: "web",
-        instanceId: "instance",
-        olds: { name: "web", image: "nginx:alpine", context: "default" },
-        news: { name: "web", image: "nginx:alpine", context: "remote-build" },
-        oldBindings: [],
-        newBindings: [],
-        output: {
-          id: "web",
-          name: "web",
-          status: "created",
-          createdAt: 0,
-          imageRef: "nginx:alpine",
-          ports: {},
-        },
-      });
-      expect(containerDiff).toEqual({ action: "replace", deleteFirst: true });
-    }),
-  { tags: ["provider:docker", "provider:docker:container", "local"] },
-);
-
-test.provider(
-  "diff replaces a container when its labels or stop timeout change",
-  () =>
-    Effect.gen(function* () {
-      const containerProvider = yield* Provider.findProvider(Docker.Container);
-      const containerDiff = yield* containerProvider.diff!({
-        id: "web",
-        fqn: "web",
-        instanceId: "instance",
-        olds: {
-          name: "web",
-          image: "nginx:alpine",
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const resource = (props: Partial<Docker.ContainerProps> = {}) =>
+        Docker.Container("replaced-on-change", { image: "nginx:alpine", ...props });
+      yield* stack.deploy(
+        resource({ labels: { "traefik.enable": "true" }, stopTimeout: "10 seconds" }),
+      );
+      for (const props of [
+        {
+          image: "nginx:1.27-alpine",
           labels: { "traefik.enable": "true" },
           stopTimeout: "10 seconds",
         },
-        news: {
-          name: "web",
-          image: "nginx:alpine",
-          labels: { "traefik.enable": "false" },
-          stopTimeout: "30 seconds",
-        },
-        oldBindings: [],
-        newBindings: [],
-        output: {
-          id: "web",
-          name: "web",
-          status: "created",
-          createdAt: 0,
-          imageRef: "nginx:alpine",
-          ports: {},
-        },
+        { labels: { "traefik.enable": "false" }, stopTimeout: "10 seconds" },
+        { labels: { "traefik.enable": "true" }, stopTimeout: "30 seconds" },
+      ] satisfies Partial<Docker.ContainerProps>[]) {
+        expect((yield* stack.plan(resource(props))).resources["replaced-on-change"]).toMatchObject({
+          action: "replace",
+          deleteFirst: true,
+        });
+      }
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:docker", "provider:docker:container", "local"] },
+);
+
+test.provider(
+  "replaces a container when its Docker context changes",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      const context = `alchemy-test-container-context-${stack.stage}`;
+      const { stdout: host } = yield* docker.run([
+        "context",
+        "inspect",
+        "--format",
+        "{{.Endpoints.docker.Host}}",
+      ]);
+      yield* docker.context.remove(context, true).pipe(Effect.ignore);
+      yield* docker.context.create({ name: context, docker: `host=${host.trim()}` });
+      yield* Effect.addFinalizer(() => docker.context.remove(context, true).pipe(Effect.ignore));
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+
+      const resource = (context?: string) =>
+        Docker.Container("context-switch", { image: "nginx:alpine", context });
+      const first = yield* stack.deploy(resource());
+      expect((yield* stack.plan(resource(context))).resources["context-switch"]).toMatchObject({
+        action: "replace",
+        deleteFirst: true,
       });
-      expect(containerDiff).toEqual({ action: "replace", deleteFirst: true });
+      const second = yield* stack.deploy(resource(context));
+      expect(second.id).not.toBe(first.id);
+      yield* stack.destroy();
+      expect((yield* docker.container.inspect(second.id).pipe(Effect.flip)).reason._tag).toBe(
+        "NotFound",
+      );
     }),
   { tags: ["provider:docker", "provider:docker:container", "local"] },
 );
@@ -603,6 +1096,542 @@ describe(
           const aliases = info?.NetworkSettings.Networks?.[second.network.name]?.Aliases ?? [];
           expect(aliases).toContain("new-alias");
           expect(aliases).not.toContain("old-alias");
+        }),
+      { tags: ["provider:docker:network"] },
+    );
+
+    test.provider("attaches exclusively to its declared internal network", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        yield* stack.destroy();
+        yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+        const resource = Effect.gen(function* () {
+          const network = yield* Docker.Network("isolated-network", { internal: true });
+          const container = yield* Docker.Container("isolated-container", {
+            image: "alpine:3.22",
+            command: ["sleep", "120"],
+            networks: [{ name: network.name, aliases: ["app"] }],
+            start: true,
+          });
+          return { network, container };
+        });
+        const first = yield* stack.deploy(resource);
+        const inspect = yield* docker.container.inspect(first.container.id);
+        expect(Object.keys(inspect.NetworkSettings.Networks ?? {})).toEqual([first.network.name]);
+        const routes = yield* docker.run([
+          "container",
+          "exec",
+          first.container.id,
+          "cat",
+          "/proc/net/route",
+        ]);
+        expect(routes.stdout).not.toMatch(/^\S+\s+00000000\s/m);
+        expect((yield* stack.plan(resource)).resources["isolated-container"]?.action).toBe("noop");
+        const second = yield* stack.deploy(resource);
+        expect(second.container.id).toBe(first.container.id);
+        yield* stack.destroy();
+        expect(
+          (yield* docker.container.inspect(first.container.id).pipe(Effect.flip)).reason._tag,
+        ).toBe("NotFound");
+      }),
+    );
+
+    test.provider(
+      "removes the implicit default bridge when adopting an internal-only container",
+      (stack) =>
+        Effect.gen(function* () {
+          const docker = yield* Docker.Docker;
+          const name = `alchemy-test-legacy-isolation-${stack.stage}`;
+          yield* stack.destroy();
+          yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+          const { stdout } = yield* docker.run([
+            "container",
+            "create",
+            "--name",
+            name,
+            "alpine:3.22",
+          ]);
+          const originalId = stdout.trim();
+          yield* Effect.addFinalizer(() =>
+            docker.container.remove(originalId, true).pipe(Effect.ignore),
+          );
+          const resource = Effect.gen(function* () {
+            const network = yield* Docker.Network("adopted-internal-network", { internal: true });
+            const container = yield* Docker.Container("adopted-internal-container", {
+              name,
+              image: "alpine:3.22",
+              networks: [{ name: network.name }],
+            });
+            return { container, network };
+          });
+          const first = yield* stack.deploy(resource);
+          expect(first.container.id).toBe(originalId);
+          const actual = yield* docker.container.inspect(originalId);
+          expect(Object.keys(actual.NetworkSettings.Networks ?? {})).toEqual([first.network.name]);
+          expect(
+            (yield* stack.plan(resource)).resources["adopted-internal-container"]?.action,
+          ).toBe("noop");
+          yield* stack.destroy();
+        }),
+    );
+
+    test.provider("attaches a container to a dual-stack Docker.Network with custom DNS", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        yield* stack.destroy();
+        yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+        const resource = Effect.gen(function* () {
+          const network = yield* Docker.Network("dual-stack-endpoint-network", {
+            enableIPv6: true,
+            ipam: {
+              config: [
+                { subnet: "10.57.48.0/24", gateway: "10.57.48.1" },
+                { subnet: "fd57:48::/64", gateway: "fd57:48::1" },
+              ],
+            },
+          });
+          const secondary = yield* Docker.Network("secondary-endpoint-network", {
+            ipam: { config: [{ subnet: "10.57.49.0/24" }] },
+          });
+          const container = yield* Docker.Container("dual-stack-endpoint-container", {
+            image: "nginx:alpine",
+            hostname: "api",
+            dns: ["1.1.1.1"],
+            dnsSearch: ["internal.example"],
+            dnsOptions: ["ndots:1"],
+            networks: [
+              {
+                name: network.name,
+                aliases: ["api"],
+                ipv4Address: "10.57.48.10",
+                ipv6Address: "fd57:48::10",
+                gatewayPriority: 1,
+              },
+              { name: secondary.name, gatewayPriority: -1 },
+            ],
+            start: true,
+          });
+          return { container, network, secondary };
+        });
+        const first = yield* stack.deploy(resource);
+        const info = yield* docker.container.inspect(first.container.name);
+        const endpoint = info.NetworkSettings.Networks?.[first.network.name];
+        expect(info.Config.Hostname).toBe("api");
+        expect(info.HostConfig.Dns).toEqual(["1.1.1.1"]);
+        expect(info.HostConfig.DnsSearch).toEqual(["internal.example"]);
+        expect(info.HostConfig.DnsOptions).toEqual(["ndots:1"]);
+        expect(Object.keys(info.NetworkSettings.Networks ?? {}).sort()).toEqual(
+          [first.network.name, first.secondary.name].sort(),
+        );
+        expect(endpoint?.IPAddress).toBe("10.57.48.10");
+        expect(endpoint?.GlobalIPv6Address).toBe("fd57:48::10");
+        expect(endpoint?.IPAMConfig).toMatchObject({
+          IPv4Address: "10.57.48.10",
+          IPv6Address: "fd57:48::10",
+        });
+        expect(endpoint?.GwPriority).toBe(1);
+        expect(endpoint?.Aliases).toContain("api");
+        expect(info.NetworkSettings.Networks?.[first.secondary.name]?.GwPriority).toBe(-1);
+        const route = yield* docker.run([
+          "exec",
+          first.container.name,
+          "ip",
+          "route",
+          "show",
+          "default",
+        ]);
+        expect(route.stdout).toContain("10.57.48.1");
+        expect(
+          (yield* stack.plan(resource)).resources["dual-stack-endpoint-container"]?.action,
+        ).toBe("noop");
+        const second = yield* stack.deploy(resource);
+        expect(second.container.id).toBe(first.container.id);
+        yield* stack.destroy();
+        const gone = yield* docker.container.inspect(first.container.id).pipe(Effect.flip);
+        expect(gone.reason._tag).toBe("NotFound");
+      }),
+    );
+
+    test.provider(
+      "reconciles endpoint IP, alias and gateway priority without container replacement",
+      (stack) =>
+        Effect.gen(function* () {
+          const docker = yield* Docker.Docker;
+          yield* stack.destroy();
+          yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+          const resource = (
+            ipv4Address: string | undefined,
+            alias: string,
+            gatewayPriority: number,
+          ) =>
+            Effect.gen(function* () {
+              const network = yield* Docker.Network("reconfigured-endpoint-network", {
+                ipam: { config: [{ subnet: "10.57.50.0/24" }] },
+              });
+              const container = yield* Docker.Container("reconfigured-endpoint-container", {
+                image: "nginx:alpine",
+                networks: [{ name: network.name, aliases: [alias], ipv4Address, gatewayPriority }],
+                start: true,
+              });
+              return { container, network };
+            });
+          const first = yield* stack.deploy(resource("10.57.50.10", "old-api", 0));
+          expect(
+            (yield* stack.plan(resource("10.57.50.11", "new-api", 1))).resources[
+              "reconfigured-endpoint-container"
+            ]?.action,
+          ).toBe("update");
+          const second = yield* stack.deploy(resource("10.57.50.11", "new-api", 1));
+          expect(second.container.id).toBe(first.container.id);
+          const updated = (yield* docker.container.inspect(second.container.name)).NetworkSettings
+            .Networks?.[second.network.name];
+          expect(updated?.IPAddress).toBe("10.57.50.11");
+          expect(updated?.Aliases).toContain("new-api");
+          expect(updated?.Aliases).not.toContain("old-api");
+          expect(updated?.GwPriority).toBe(1);
+          expect(
+            (yield* stack.plan(resource("10.57.50.11", "new-api", 1))).resources[
+              "reconfigured-endpoint-container"
+            ]?.action,
+          ).toBe("noop");
+          const third = yield* stack.deploy(resource(undefined, "new-api", 0));
+          expect(third.container.id).toBe(first.container.id);
+          const dynamic = (yield* docker.container.inspect(third.container.name)).NetworkSettings
+            .Networks?.[third.network.name];
+          expect(dynamic?.IPAMConfig?.IPv4Address).toBeFalsy();
+          expect(dynamic?.GwPriority).toBe(0);
+          // Lost managed endpoints should be reconciled even when inputs did not change.
+          yield* docker.network.disconnect({
+            network: third.network.name,
+            container: third.container.id,
+          });
+          expect(
+            (yield* stack.plan(resource(undefined, "new-api", 0))).resources[
+              "reconfigured-endpoint-container"
+            ]?.action,
+          ).toBe("update");
+          const recovered = yield* stack.deploy(resource(undefined, "new-api", 0));
+          expect(recovered.container.id).toBe(first.container.id);
+          expect(
+            (yield* docker.container.inspect(recovered.container.name)).NetworkSettings.Networks?.[
+              recovered.network.name
+            ],
+          ).toBeDefined();
+          yield* stack.destroy();
+          const gone = yield* docker.container.inspect(first.container.id).pipe(Effect.flip);
+          expect(gone.reason._tag).toBe("NotFound");
+        }),
+    );
+
+    test.provider(
+      "applies endpoint driver options without changing the network resource",
+      (stack) =>
+        Effect.gen(function* () {
+          const docker = yield* Docker.Docker;
+          yield* stack.destroy();
+          yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+          const options = {
+            "com.docker.network.endpoint.sysctls": "net.ipv4.conf.IFNAME.log_martians=1",
+          };
+          const resource = Effect.gen(function* () {
+            const network = yield* Docker.Network("endpoint-options-network");
+            const container = yield* Docker.Container("endpoint-options-container", {
+              image: "nginx:alpine",
+              networks: [{ name: network.name, driverOpts: options }],
+            });
+            return { container, network };
+          });
+          const first = yield* stack.deploy(resource);
+          const info = yield* docker.container.inspect(first.container.id);
+          expect(info.NetworkSettings.Networks?.[first.network.name]?.DriverOpts).toMatchObject(
+            options,
+          );
+          expect(
+            (yield* stack.plan(resource)).resources["endpoint-options-container"]?.action,
+          ).toBe("noop");
+          const second = yield* stack.deploy(resource);
+          expect(second.container.id).toBe(first.container.id);
+          yield* stack.destroy();
+          const gone = yield* docker.container.inspect(first.container.id).pipe(Effect.flip);
+          expect(gone.reason._tag).toBe("NotFound");
+        }),
+    );
+
+    test.provider("recreates a container when its DNS settings change", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        yield* stack.destroy();
+        yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+        const resource = (dnsOptions: string[]) =>
+          Docker.Container("dns-container", {
+            image: "nginx:alpine",
+            hostname: "dns-api",
+            dns: ["1.1.1.1"],
+            dnsSearch: ["internal.example"],
+            dnsOptions,
+          });
+        const first = yield* stack.deploy(resource(["ndots:1"]));
+        expect((yield* stack.plan(resource(["ndots:1"]))).resources["dns-container"]?.action).toBe(
+          "noop",
+        );
+        expect((yield* stack.plan(resource(["ndots:2"]))).resources["dns-container"]?.action).toBe(
+          "replace",
+        );
+        const second = yield* stack.deploy(resource(["ndots:2"]));
+        expect(second.id).not.toBe(first.id);
+        yield* stack.destroy();
+        const gone = yield* docker.container.inspect(second.id).pipe(Effect.flip);
+        expect(gone.reason._tag).toBe("NotFound");
+      }),
+    );
+
+    test.provider("recreates an adopted container that lacks requested DNS and hostname", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        yield* stack.destroy();
+        const name = `alchemy-test-legacy-dns-container-${stack.stage}`;
+        yield* docker.container.remove(name, true).pipe(Effect.ignore);
+        yield* Effect.addFinalizer(() => docker.container.remove(name, true).pipe(Effect.ignore));
+        yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+        const { stdout: foreignId } = yield* docker.run([
+          "container",
+          "create",
+          "--name",
+          name,
+          "nginx:alpine",
+        ]);
+        const adopted = yield* stack.deploy(
+          Docker.Container("legacy-dns-container", {
+            name,
+            image: "nginx:alpine",
+            hostname: "custom-hostname",
+            dns: ["1.1.1.1"],
+            dnsSearch: ["svc.internal"],
+            dnsOptions: ["ndots:1"],
+          }),
+        );
+        expect(adopted.id).not.toBe(foreignId.trim());
+        const current = yield* docker.container.inspect(adopted.name);
+        expect(current.Config.Hostname).toBe("custom-hostname");
+        expect(current.HostConfig.Dns).toEqual(["1.1.1.1"]);
+        expect(current.HostConfig.DnsSearch).toEqual(["svc.internal"]);
+        expect(current.HostConfig.DnsOptions).toEqual(["ndots:1"]);
+        yield* stack.destroy();
+        const gone = yield* docker.container.inspect(adopted.id).pipe(Effect.flip);
+        expect(gone.reason._tag).toBe("NotFound");
+      }),
+    );
+
+    test.provider("removes a newly created container if endpoint attachment fails", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        const name = `alchemy-test-bad-network-endpoint-${stack.stage}`;
+        yield* stack.destroy();
+        yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+        yield* Effect.addFinalizer(() => docker.container.remove(name, true).pipe(Effect.ignore));
+        const resource = Effect.gen(function* () {
+          const network = yield* Docker.Network("failed-initial-endpoint-network", {
+            ipam: { config: [{ subnet: "10.57.51.0/24" }] },
+          });
+          return yield* Docker.Container("failed-initial-endpoint-container", {
+            name,
+            image: "nginx:alpine",
+            networks: [{ name: network.name, ipv4Address: "10.57.52.10" }],
+          });
+        });
+        yield* stack.deploy(resource).pipe(Effect.flip);
+        const gone = yield* docker.container.inspect(name).pipe(Effect.flip);
+        expect(gone.reason._tag).toBe("NotFound");
+        yield* stack.destroy();
+      }),
+    );
+
+    test.provider("restores a previous endpoint after a rejected address change", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        yield* stack.destroy();
+        yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+        const resource = (ipv4Address: string, alias: string) =>
+          Effect.gen(function* () {
+            const network = yield* Docker.Network("failed-endpoint-update-network", {
+              ipam: { config: [{ subnet: "10.57.53.0/24" }] },
+            });
+            const container = yield* Docker.Container("failed-endpoint-update-container", {
+              image: "nginx:alpine",
+              networks: [{ name: network.name, ipv4Address, aliases: [alias] }],
+              start: true,
+            });
+            return { container, network };
+          });
+        const first = yield* stack.deploy(resource("10.57.53.10", "before"));
+        const initialInfo = yield* docker.container.inspect(first.container.id);
+        expect(initialInfo.NetworkSettings.Networks?.[first.network.name]?.IPAddress).toBe(
+          "10.57.53.10",
+        );
+        const rejected = yield* Effect.exit(stack.deploy(resource("10.57.54.10", "after")));
+        expect(Exit.isFailure(rejected)).toBe(true);
+        const info = yield* docker.container.inspect(first.container.id);
+        expect(Object.keys(info.NetworkSettings.Networks ?? {})).toContain(first.network.name);
+        const endpoint = info.NetworkSettings.Networks?.[first.network.name];
+        expect(endpoint?.IPAddress).toBe("10.57.53.10");
+        expect(endpoint?.IPAMConfig?.IPv4Address).toBe("10.57.53.10");
+        expect(endpoint?.Aliases).toContain("before");
+        expect(endpoint?.Aliases).not.toContain("after");
+        yield* stack.destroy();
+        const gone = yield* docker.container.inspect(first.container.id).pipe(Effect.flip);
+        expect(gone.reason._tag).toBe("NotFound");
+      }),
+    );
+
+    test.provider("reconciles attachments referenced by network ID", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        yield* stack.destroy();
+        yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+        const resource = (attached: boolean) =>
+          Effect.gen(function* () {
+            const network = yield* Docker.Network("network-id-attachment-network");
+            const container = yield* Docker.Container("network-id-attachment-container", {
+              image: "nginx:alpine",
+              networks: attached ? [{ name: network.id, aliases: ["by-id"] }] : [],
+              start: true,
+            });
+            return { container, network };
+          });
+        const first = yield* stack.deploy(resource(true));
+        const initial = yield* docker.container.inspect(first.container.id);
+        expect(initial.NetworkSettings.Networks?.[first.network.name]?.Aliases).toContain("by-id");
+
+        // Docker reports endpoints under their names, although callers can
+        // reference those same networks by ID.
+        yield* docker.network.disconnect({
+          network: first.network.id,
+          container: first.container.id,
+        });
+        expect(
+          (yield* stack.plan(resource(true))).resources["network-id-attachment-container"]?.action,
+        ).toBe("update");
+        const repaired = yield* stack.deploy(resource(true));
+        expect(repaired.container.id).toBe(first.container.id);
+        expect(
+          (yield* docker.container.inspect(repaired.container.id)).NetworkSettings.Networks?.[
+            first.network.name
+          ]?.Aliases,
+        ).toContain("by-id");
+
+        const detached = yield* stack.deploy(resource(false));
+        expect(detached.container.id).toBe(first.container.id);
+        expect(
+          (yield* docker.container.inspect(detached.container.id)).NetworkSettings.Networks?.[
+            first.network.name
+          ],
+        ).toBeUndefined();
+        yield* stack.destroy();
+        const gone = yield* docker.container.inspect(first.container.id).pipe(Effect.flip);
+        expect(gone.reason._tag).toBe("NotFound");
+      }),
+    );
+
+    test.provider("configures an endpoint already selected by explicit networkMode", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        yield* stack.destroy();
+        yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+        const resource = Effect.gen(function* () {
+          const network = yield* Docker.Network("explicit-mode-network");
+          const container = yield* Docker.Container("explicit-mode-container", {
+            image: "nginx:alpine",
+            networkMode: network.name,
+            networks: [{ name: network.name, aliases: ["app"] }],
+          });
+          return { container, network };
+        });
+        const first = yield* stack.deploy(resource);
+        const inspected = yield* docker.container.inspect(first.container.id);
+        expect(Object.keys(inspected.NetworkSettings.Networks ?? {})).toEqual([first.network.name]);
+        expect(inspected.NetworkSettings.Networks?.[first.network.name]?.Aliases).toContain("app");
+        expect((yield* stack.plan(resource)).resources["explicit-mode-container"]?.action).toBe(
+          "noop",
+        );
+        yield* stack.destroy();
+      }),
+    );
+
+    test.provider("keeps a managed endpoint when switching between network name and ID", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        yield* stack.destroy();
+        yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+        const resource = (byId: boolean, aliases: string[]) =>
+          Effect.gen(function* () {
+            const network = yield* Docker.Network("network-reference-switch");
+            const container = yield* Docker.Container("network-reference-container", {
+              image: "nginx:alpine",
+              networks: [{ name: byId ? network.id : network.name, aliases }],
+              start: true,
+            });
+            return { container, network };
+          });
+
+        const first = yield* stack.deploy(resource(false, ["before"]));
+        const second = yield* stack.deploy(resource(true, ["after"]));
+        expect(second.container.id).toBe(first.container.id);
+        const byId = (yield* docker.container.inspect(second.container.id)).NetworkSettings
+          .Networks?.[second.network.name];
+        expect(byId?.Aliases).toContain("after");
+        expect(byId?.Aliases).not.toContain("before");
+
+        const third = yield* stack.deploy(resource(false, []));
+        expect(third.container.id).toBe(first.container.id);
+        const byName = (yield* docker.container.inspect(third.container.id)).NetworkSettings
+          .Networks?.[third.network.name];
+        expect(byName).toBeDefined();
+        expect(byName?.Aliases).not.toContain("after");
+        expect(
+          (yield* stack.plan(resource(false, []))).resources["network-reference-container"]?.action,
+        ).toBe("noop");
+        yield* stack.destroy();
+      }),
+    );
+
+    test.provider(
+      "rejects duplicate network name and ID before replacing an existing container",
+      (stack) =>
+        Effect.gen(function* () {
+          const docker = yield* Docker.Docker;
+          yield* stack.destroy();
+          yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+          const resource = (duplicate: boolean) =>
+            Effect.gen(function* () {
+              const network = yield* Docker.Network("duplicate-endpoint-identity-network");
+              const container = yield* Docker.Container("duplicate-endpoint-identity-container", {
+                image: "nginx:alpine",
+                hostname: duplicate ? "changed-hostname" : "original-hostname",
+                networks: duplicate
+                  ? [{ name: network.name }, { name: network.id }]
+                  : [{ name: network.name }],
+              });
+              return { network, container };
+            });
+
+          const first = yield* stack.deploy(resource(false));
+          const planned = yield* stack.plan(resource(true)).pipe(
+            Effect.as(undefined),
+            Effect.catchCause((cause) => Effect.succeed(findInvalidContainerOptions(cause))),
+          );
+          expect(planned?._tag).toBe("InvalidContainerOptions");
+          expect(planned?.message).toContain("networks[1].name");
+          expect(planned?.path).toBe("networks[1].name");
+          const deployed = yield* stack.deploy(resource(true)).pipe(
+            Effect.as(undefined),
+            Effect.catchCause((cause) => Effect.succeed(findInvalidContainerOptions(cause))),
+          );
+          expect(deployed?._tag).toBe("InvalidContainerOptions");
+          expect(deployed?.path).toBe("networks[1].name");
+          expect((yield* docker.container.inspect(first.container.name)).Id).toBe(
+            first.container.id,
+          );
+          yield* stack.destroy();
         }),
       { tags: ["provider:docker:network"] },
     );
@@ -971,9 +2000,10 @@ describe(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const { base } = yield* writeEnvFiles;
+        // nginx keeps running, so the plans below compare only the env file:
+        // a `start: true` command that exits would plan an update to restart it.
         const container = Docker.Container("env-file-bytes-container", {
           image: "nginx:alpine",
-          command: printLayered,
           envFiles: [base],
           start: true,
         });
@@ -1178,6 +2208,26 @@ describe(
         "networks",
         { networkMode: "container:alchemy-missing-donor", networks: [{ name: "bridge" }] },
       ],
+      ["invalid network IPv4", { networks: [{ name: "bridge", ipv4Address: "not-an-ip" }] }],
+      ["network IPv6 supplied as IPv4", { networks: [{ name: "bridge", ipv4Address: "::1" }] }],
+      [
+        "network IPv4 supplied as IPv6",
+        { networks: [{ name: "bridge", ipv6Address: "127.0.0.1" }] },
+      ],
+      ["invalid gateway priority", { networks: [{ name: "bridge", gatewayPriority: 0.5 }] }],
+      [
+        "duplicate networks",
+        { networks: [{ name: "bridge" }, { name: "bridge", aliases: ["second"] }] },
+      ],
+      [
+        "invalid endpoint driver options",
+        { networks: [{ name: "bridge", driverOpts: { "": "value" } }] },
+      ],
+      ["empty network alias", { networks: [{ name: "bridge", aliases: [""] }] }],
+      ["invalid DNS server", { dns: ["not-an-ip"] }],
+      ["empty DNS search", { dnsSearch: [""] }],
+      ["empty DNS option", { dnsOptions: [""] }],
+      ["empty hostname", { hostname: " " }],
       [
         "conflicting device targets",
         {
@@ -1431,10 +2481,10 @@ describe(
           const attached = Object.keys(info?.NetworkSettings.Networks ?? {});
           // Ours goes…
           expect(attached).not.toContain(first.network.name);
-          // …the foreign one and Docker's own default stay. Before the fix the
-          // reconciler swept every live network and tore off both.
+          // …the foreign one stays. No implicit default bridge was added:
+          // the container was created directly on its declared network.
           expect(attached).toContain(foreign);
-          expect(attached).toContain("bridge");
+          expect(attached).not.toContain("bridge");
         }),
       { tags: ["provider:docker:network"], timeout: 240_000 },
     );
@@ -1542,6 +2592,100 @@ describe(
         // The same resolved image keeps the container.
         const third = yield* deploy("busybox:1.36");
         expect(third.id).toBe(second.id);
+      }),
+    );
+
+    test.provider("recreates a managed container deleted outside Alchemy", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        yield* stack.destroy();
+        yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+        const resource = Docker.Container("deleted-container", { image: "alpine:3.22" });
+        const first = yield* stack.deploy(resource);
+        yield* docker.container.remove(first.id, true);
+        expect((yield* stack.plan(resource)).resources["deleted-container"]?.action).toBe("update");
+        const second = yield* stack.deploy(resource);
+        expect(second.id).not.toBe(first.id);
+        expect((yield* docker.container.inspect(second.id)).Id).toBe(second.id);
+        yield* stack.destroy();
+      }),
+    );
+
+    test.provider("refuses a foreign replacement of a previously managed container", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        const name = `alchemy-test-container-replaced-${stack.stage}`;
+        yield* stack.destroy();
+        yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+        const resource = Docker.Container("replaced-container", {
+          name,
+          image: "alpine:3.22",
+        });
+        const original = yield* stack.deploy(resource);
+        yield* docker.container.remove(original.id, true);
+        const { stdout } = yield* docker.run([
+          "container",
+          "create",
+          "--name",
+          name,
+          "alpine:3.22",
+        ]);
+        const foreignId = stdout.trim();
+        yield* Effect.addFinalizer(() =>
+          docker.container.remove(foreignId, true).pipe(Effect.ignore),
+        );
+
+        const assertRefused = Effect.fn(function* <A, E>(operation: Effect.Effect<A, E>) {
+          const conflict = yield* operation.pipe(
+            Effect.as(undefined),
+            Effect.catchCause((cause) => Effect.succeed(findContainerOwnershipConflict(cause))),
+          );
+          expect(conflict?._tag).toBe("OwnedBySomeoneElse");
+          expect(conflict?.physicalName).toBe(name);
+          expect((yield* docker.container.inspect(name)).Id).toBe(foreignId);
+        });
+        yield* assertRefused(stack.plan(resource));
+        yield* assertRefused(stack.deploy(resource));
+
+        yield* docker.container.remove(foreignId, true);
+        yield* stack.destroy();
+      }),
+    );
+
+    test.provider("keeps managing a successor container that carries its own labels", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        const name = `alchemy-test-container-successor-${stack.stage}`;
+        yield* stack.destroy();
+        yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+        const resource = Docker.Container("successor-container", { name, image: "alpine:3.22" });
+        const original = yield* stack.deploy(resource);
+        // A recreate whose state write was lost leaves a container with a new
+        // ID but this resource's labels under the managed name.
+        const labels = (yield* docker.container.inspect(original.id)).Config.Labels ?? {};
+        yield* docker.container.remove(original.id, true);
+        const { stdout } = yield* docker.run([
+          "container",
+          "create",
+          "--name",
+          name,
+          ...Object.entries(labels).flatMap(([key, value]) => ["--label", `${key}=${value}`]),
+          "alpine:3.22",
+        ]);
+        const successorId = stdout.trim();
+        yield* Effect.addFinalizer(() =>
+          docker.container.remove(successorId, true).pipe(Effect.ignore),
+        );
+
+        // Neither plan nor deploy refuses it as a foreign replacement, and
+        // destroy removes it rather than leaking it under the managed name.
+        expect((yield* stack.plan(resource)).resources["successor-container"]?.action).toBe("noop");
+        yield* stack.deploy(resource);
+        expect((yield* docker.container.inspect(name)).Id).toBe(successorId);
+        yield* stack.destroy();
+        expect((yield* docker.container.inspect(name).pipe(Effect.flip)).reason._tag).toBe(
+          "NotFound",
+        );
       }),
     );
 
@@ -1665,4 +2809,762 @@ describe(
         }),
     );
   },
+);
+
+const mountTags = ["provider:docker", "provider:docker:container", "local"];
+
+interface InspectedMount {
+  Type: string;
+  Name?: string;
+  Source: string;
+  Destination: string;
+  RW: boolean;
+}
+
+/**
+ * Docker Desktop reports a bind source as the VM's view of the host path
+ * (`/host_mnt/private/var/...`); a Linux daemon reports it unchanged.
+ */
+const daemonPath = (source: string) =>
+  expect.stringMatching(new RegExp(`${source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+
+const inspectMounts = (docker: Docker.Docker["Service"], container: string) =>
+  docker
+    .run(["container", "inspect", "--format", "{{json .Mounts}}", container])
+    .pipe(Effect.map(({ stdout }) => JSON.parse(stdout) as InspectedMount[]));
+
+test.provider(
+  "mounts a managed named volume and preserves its data when only the container changes",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const program = (readOnly: boolean) =>
+        Effect.gen(function* () {
+          const volume = yield* Docker.Volume("mount-persistent-data");
+          const container = yield* Docker.Container("mount-persistent-container", {
+            image: "alpine:3.22",
+            mounts: [{ type: "volume", source: volume.name, target: "/data", readOnly }],
+            start: false,
+          });
+          return { volume, container };
+        });
+
+      const first = yield* stack.deploy(program(false));
+      const oldMounts = yield* inspectMounts(docker, first.container.name);
+      expect(oldMounts).toEqual([
+        expect.objectContaining({
+          Type: "volume",
+          Name: first.volume.name,
+          Destination: "/data",
+          RW: true,
+        }),
+      ]);
+      yield* docker.run([
+        "run",
+        "--rm",
+        "-v",
+        `${first.volume.name}:/data`,
+        "alpine:3.22",
+        "sh",
+        "-c",
+        "echo persisted > /data/marker",
+      ]);
+
+      expect(
+        (yield* stack.plan(program(false))).resources["mount-persistent-container"]?.action,
+      ).toBe("noop");
+      const second = yield* stack.deploy(program(true));
+      expect(second.container.id).not.toBe(first.container.id);
+      expect(second.volume.name).toBe(first.volume.name);
+      expect((yield* inspectMounts(docker, second.container.name))[0]?.RW).toBe(false);
+      yield* docker.run([
+        "run",
+        "--rm",
+        "-v",
+        `${first.volume.name}:/data:ro`,
+        "alpine:3.22",
+        "test",
+        "-f",
+        "/data/marker",
+      ]);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "replaces a container when its mount source changes without deleting either volume",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const program = (which: "first" | "second" | "none") =>
+        Effect.gen(function* () {
+          const first = yield* Docker.Volume("mount-source-first");
+          const second = yield* Docker.Volume("mount-source-second");
+          const container = yield* Docker.Container("mount-source-container", {
+            image: "alpine:3.22",
+            mounts:
+              which === "none"
+                ? []
+                : [
+                    {
+                      type: "volume" as const,
+                      source: which === "first" ? first.name : second.name,
+                      target: "/data",
+                    },
+                  ],
+          });
+          return { first, second, container };
+        });
+
+      const original = yield* stack.deploy(program("first"));
+      yield* docker.run([
+        "run",
+        "--rm",
+        "-v",
+        `${original.first.name}:/data`,
+        "alpine:3.22",
+        "sh",
+        "-c",
+        "echo preserved > /data/marker",
+      ]);
+      const changed = yield* stack.deploy(program("second"));
+      expect(changed.container.id).not.toBe(original.container.id);
+      expect((yield* inspectMounts(docker, changed.container.name))[0]?.Name).toBe(
+        changed.second.name,
+      );
+      const detached = yield* stack.deploy(program("none"));
+      expect(detached.container.id).not.toBe(changed.container.id);
+      expect(yield* inspectMounts(docker, detached.container.name)).toEqual([]);
+      expect((yield* stack.plan(program("none"))).resources["mount-source-container"]?.action).toBe(
+        "noop",
+      );
+      yield* docker.volume.inspect(original.first.name);
+      yield* docker.volume.inspect(original.second.name);
+      yield* docker.run([
+        "run",
+        "--rm",
+        "-v",
+        `${original.first.name}:/data:ro`,
+        "alpine:3.22",
+        "test",
+        "-f",
+        "/data/marker",
+      ]);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "supports typed mounts alongside legacy volumes and tmpfs in one container",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      const fs = yield* FileSystem.FileSystem;
+      const source = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-mount-mixed-" });
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const program = Effect.gen(function* () {
+        const data = yield* Docker.Volume("mixed-data");
+        const container = yield* Docker.Container("mixed-container", {
+          image: "alpine:3.22",
+          volumes: [{ hostPath: data.name, containerPath: "/legacy" }],
+          tmpfs: [{ path: "/legacy-tmp", size: "8m" }],
+          mounts: [
+            { type: "volume", source: data.name, target: "/data", readOnly: true },
+            { type: "bind", source, target: "/config", readOnly: true },
+            { type: "tmpfs", target: "/memory", size: "16m" },
+          ],
+        });
+        return { data, container };
+      });
+      const { data, container } = yield* stack.deploy(program);
+      expect(yield* inspectMounts(docker, container.name)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ Type: "volume", Name: data.name, Destination: "/legacy" }),
+          expect.objectContaining({
+            Type: "volume",
+            Name: data.name,
+            Destination: "/data",
+            RW: false,
+          }),
+          expect.objectContaining({
+            Type: "bind",
+            Source: daemonPath(source),
+            Destination: "/config",
+          }),
+          expect.objectContaining({ Type: "tmpfs", Destination: "/memory" }),
+        ]),
+      );
+      // Legacy --tmpfs is represented in HostConfig.Tmpfs on a stopped
+      // container; Docker need not include it in .Mounts until it starts.
+      const { stdout } = yield* docker.run([
+        "container",
+        "inspect",
+        "--format",
+        "{{json .HostConfig.Tmpfs}}",
+        container.name,
+      ]);
+      const tmpfs = JSON.parse(stdout) as Record<string, string>;
+      expect(tmpfs["/legacy-tmp"]).toContain("size=8m");
+      expect((yield* stack.plan(program)).resources["mixed-container"]?.action).toBe("noop");
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "preserves a stopped auto-named container when a mount replacement fails",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const original = yield* stack.deploy(
+        Docker.Container("mount-safe-replacement", {
+          image: "alpine:3.22",
+          mounts: [{ type: "tmpfs", target: "/cache" }],
+        }),
+      );
+      const invalid = Docker.Container("mount-safe-replacement", {
+        image: "alpine:3.22",
+        mounts: [
+          {
+            type: "bind",
+            source: `/var/empty/alchemy-mount-absent-${stack.stage}`,
+            target: "/cache",
+          },
+        ],
+      });
+      const plan = yield* stack.plan(invalid);
+      const replacement = plan.resources["mount-safe-replacement"];
+      expect(replacement?.action).toBe("replace");
+      if (replacement?.action === "replace") {
+        expect(replacement.deleteFirst).toBe(false);
+      }
+      const failed = yield* Effect.exit(stack.deploy(invalid));
+      expect(Exit.isFailure(failed)).toBe(true);
+      expect((yield* docker.container.inspect(original.name)).Id).toBe(original.id);
+
+      // A successful retry should converge and garbage-collect the previous
+      // generation without ever running two processes against shared data.
+      const fixed = yield* stack.deploy(
+        Docker.Container("mount-safe-replacement", {
+          image: "alpine:3.22",
+          mounts: [{ type: "tmpfs", target: "/cache", size: "16m" }],
+        }),
+      );
+      expect(fixed.id).not.toBe(original.id);
+      expect(fixed.name).not.toBe(original.name);
+      const old = yield* Effect.exit(docker.container.inspect(original.id));
+      expect(Exit.isFailure(old)).toBe(true);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "keeps delete-first replacements for fixed names and running containers",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const program = (size: string) =>
+        Effect.gen(function* () {
+          const fixed = yield* Docker.Container("mount-fixed-name", {
+            name: `alchemy-mount-fixed-${stack.name}-${stack.stage}`.replace(
+              /[^a-zA-Z0-9_.-]/g,
+              "-",
+            ),
+            image: "alpine:3.22",
+            mounts: [{ type: "tmpfs", target: "/cache", size }],
+          });
+          const running = yield* Docker.Container("mount-running", {
+            image: "alpine:3.22",
+            command: ["sh", "-c", "sleep 300"],
+            mounts: [{ type: "tmpfs", target: "/cache", size }],
+            start: true,
+          });
+          const restarting = yield* Docker.Container("mount-restarting", {
+            image: "alpine:3.22",
+            restart: "always",
+            mounts: [{ type: "tmpfs", target: "/cache", size }],
+          });
+          return { fixed, running, restarting };
+        });
+      const current = yield* stack.deploy(program("8m"));
+      expect((yield* docker.container.inspect(current.running.name)).State.Status).toBe("running");
+      const plan = yield* stack.plan(program("16m"));
+      for (const fqn of ["mount-fixed-name", "mount-running", "mount-restarting"]) {
+        const change = plan.resources[fqn];
+        expect(change?.action).toBe("replace");
+        if (change?.action === "replace") {
+          expect(change.deleteFirst).toBe(true);
+        }
+      }
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "quotes CSV mount fields and mounts an existing bind path read-only",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-mount-bind-" });
+      const source = path.join(dir, 'a,b "quoted" directory');
+      yield* fs.makeDirectory(source);
+      yield* fs.writeFileString(path.join(source, "marker"), "from-host");
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const container = yield* stack.deploy(
+        Docker.Container("mount-quoted-bind", {
+          image: "alpine:3.22",
+          mounts: [{ type: "bind", source, target: "/input", readOnly: true }],
+        }),
+      );
+      expect(yield* inspectMounts(docker, container.name)).toEqual([
+        expect.objectContaining({
+          Type: "bind",
+          Source: daemonPath(source),
+          Destination: "/input",
+          RW: false,
+        }),
+      ]);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "mounts an existing volume subdirectory and rejects a missing one",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const volume = yield* stack.deploy(Docker.Volume("mount-subpath-data"));
+      yield* docker.run([
+        "run",
+        "--rm",
+        "-v",
+        `${volume.name}:/data`,
+        "alpine:3.22",
+        "sh",
+        "-c",
+        "mkdir -p /data/ready && echo marker > /data/ready/marker",
+      ]);
+      const program = Effect.gen(function* () {
+        const data = yield* Docker.Volume("mount-subpath-data");
+        return yield* Docker.Container("mount-subpath", {
+          image: "alpine:3.22",
+          mounts: [{ type: "volume", source: data.name, target: "/content", subpath: "ready" }],
+        });
+      });
+      const container = yield* stack.deploy(program);
+      // Docker inspect reports the volume root in .Mounts.Source even for
+      // subpath mounts; the requested subpath lives in HostConfig.Mounts.
+      const { stdout } = yield* docker.run([
+        "container",
+        "inspect",
+        "--format",
+        "{{json .HostConfig.Mounts}}",
+        container.name,
+      ]);
+      const [configured] = JSON.parse(stdout) as Array<{ VolumeOptions?: { Subpath?: string } }>;
+      expect(configured?.VolumeOptions?.Subpath).toBe("ready");
+      yield* docker.run([
+        "run",
+        "--rm",
+        "--mount",
+        "type=volume,source=" + volume.name + ",target=/content,volume-subpath=ready",
+        "alpine:3.22",
+        "test",
+        "-f",
+        "/content/marker",
+      ]);
+      expect((yield* stack.plan(program)).resources["mount-subpath"]?.action).toBe("noop");
+      // Docker may defer checking a volume-subpath until container start.
+      // Keep the original container and volume declared during this deploy:
+      // omitting them would ask Alchemy to remove them as obsolete resources.
+      const withMissing = Effect.gen(function* () {
+        const data = yield* Docker.Volume("mount-subpath-data");
+        yield* Docker.Container("mount-subpath", {
+          image: "alpine:3.22",
+          mounts: [{ type: "volume", source: data.name, target: "/content", subpath: "ready" }],
+        });
+        return yield* Docker.Container("mount-missing-subpath", {
+          image: "alpine:3.22",
+          mounts: [{ type: "volume", source: data.name, target: "/data", subpath: "absent" }],
+          start: true,
+        });
+      });
+      const failure = yield* Effect.exit(stack.deploy(withMissing));
+      expect(Exit.isFailure(failure)).toBe(true);
+      expect((yield* docker.container.inspect(container.name)).Id).toBe(container.id);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "does not copy image files into an empty volume when noCopy is true",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const program = Effect.gen(function* () {
+        const data = yield* Docker.Volume("mount-no-copy-data");
+        const container = yield* Docker.Container("mount-no-copy", {
+          image: "alpine:3.22",
+          mounts: [{ type: "volume", source: data.name, target: "/etc", noCopy: true }],
+        });
+        return { data, container };
+      });
+      const { data } = yield* stack.deploy(program);
+      // Alpine's /etc contains passwd. Docker must not populate the volume
+      // when volume-nocopy is requested at container creation.
+      yield* docker.run([
+        "run",
+        "--rm",
+        "-v",
+        `${data.name}:/check:ro`,
+        "alpine:3.22",
+        "test",
+        "!",
+        "-e",
+        "/check/passwd",
+      ]);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "creates a missing bind directory only when explicitly requested",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      const dirname = `alchemy-mount-create-${stack.name}-${stack.stage}`.replace(
+        /[^a-zA-Z0-9_.-]/g,
+        "-",
+      );
+      const source = `/tmp/${dirname}`;
+      // The daemon and client can have different filesystems. Inspect through
+      // Docker and remove only the temporary daemon-host path from this test.
+      yield* Effect.addFinalizer(() =>
+        docker
+          .run(["run", "--rm", "-v", "/tmp:/host", "alpine:3.22", "rmdir", `/host/${dirname}`])
+          .pipe(Effect.ignore),
+      );
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const define = (createHostPath: boolean) =>
+        Docker.Container("mount-bind-create", {
+          image: "alpine:3.22",
+          mounts: [{ type: "bind", source, target: "/data", createHostPath }],
+        });
+
+      const refused = yield* Effect.exit(stack.deploy(define(false)));
+      expect(Exit.isFailure(refused)).toBe(true);
+      const container = yield* stack.deploy(define(true));
+      expect((yield* inspectMounts(docker, container.name))[0]?.Source).toBe(source);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "passes Linux bind propagation and recursive mount options to Docker",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      const fs = yield* FileSystem.FileSystem;
+      const source = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-mount-recursive-" });
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const container = yield* stack.deploy(
+        Docker.Container("mount-recursive-bind", {
+          image: "alpine:3.22",
+          mounts: [
+            {
+              type: "bind",
+              source,
+              target: "/source",
+              propagation: "rprivate",
+              recursive: "disabled",
+            },
+          ],
+        }),
+      );
+      const { stdout } = yield* docker.run([
+        "container",
+        "inspect",
+        "--format",
+        "{{json .HostConfig.Mounts}}",
+        container.name,
+      ]);
+      const [mount] = JSON.parse(stdout) as Array<{
+        BindOptions?: { Propagation: string; NonRecursive: boolean };
+      }>;
+      expect(mount?.BindOptions?.Propagation).toBe("rprivate");
+      expect(mount?.BindOptions?.NonRecursive).toBe(true);
+      expect((yield* inspectMounts(docker, container.name))[0]?.Source).toEqual(daemonPath(source));
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "mounts tmpfs with positive size and octal POSIX mode",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const props: Docker.ContainerProps = {
+        image: "alpine:3.22",
+        mounts: [{ type: "tmpfs", target: "/run/data", size: "64m", mode: 0o1777 }],
+      };
+      const container = yield* stack.deploy(Docker.Container("mount-memory", props));
+      expect(yield* inspectMounts(docker, container.name)).toEqual([
+        expect.objectContaining({ Type: "tmpfs", Destination: "/run/data" }),
+      ]);
+      const { stdout } = yield* docker.run([
+        "container",
+        "inspect",
+        "--format",
+        "{{json .HostConfig.Mounts}}",
+        container.name,
+      ]);
+      const [mount] = JSON.parse(stdout) as Array<{
+        TmpfsOptions?: { SizeBytes: number; Mode: number };
+      }>;
+      expect(mount?.TmpfsOptions?.SizeBytes).toBe(64 * 1024 * 1024);
+      expect(mount?.TmpfsOptions?.Mode).toBe(0o1777);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "keeps the legacy container intact when mounts are omitted or empty",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const original = yield* stack.deploy(
+        Docker.Container("mount-empty", { image: "alpine:3.22" }),
+      );
+      const unchanged = Docker.Container("mount-empty", { image: "alpine:3.22", mounts: [] });
+      expect((yield* stack.plan(unchanged)).resources["mount-empty"]?.action).toBe("noop");
+      expect((yield* stack.deploy(unchanged)).id).toBe(original.id);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "rejects conflicting mount destinations before replacing a live container",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const first = yield* stack.deploy(
+        Docker.Container("mount-conflict", { image: "alpine:3.22" }),
+      );
+      const props: Docker.ContainerProps = {
+        image: "alpine:3.22",
+        volumes: [{ hostPath: "named-data", containerPath: "/data" }],
+        mounts: [{ type: "tmpfs", target: "/data/" }],
+      };
+      const invalid = Docker.Container("mount-conflict", props);
+      const failure = yield* stack.plan(invalid).pipe(
+        Effect.as(undefined),
+        Effect.catchCause((cause) => Effect.succeed(findInvalidContainerOptions(cause))),
+      );
+      expect(failure?._tag).toBe("InvalidContainerOptions");
+      expect(failure?.path).toBe("mounts[0].target");
+      expect((yield* docker.container.inspect(first.name)).Id).toBe(first.id);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "decodes malformed mount declarations with field-specific typed errors before replacement",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const original = yield* stack.deploy(
+        Docker.Container("mount-structural-errors", { image: "alpine:3.22" }),
+      );
+      // Simulate JS/state input bypassing the TypeScript interface. Schema
+      // must reject it before Docker or delete-first reconciliation is called.
+      const cases: Array<{ mounts: unknown; path: string }> = [
+        { mounts: null, path: "mounts" },
+        { mounts: {}, path: "mounts" },
+        { mounts: [null], path: "mounts[0]" },
+        {
+          mounts: [{ type: "bind", source: "/tmp", target: "/data", readOnly: "yes" }],
+          path: "mounts[0].readOnly",
+        },
+        {
+          mounts: [{ type: "volume", source: "named", target: "/data", noCopy: 1 }],
+          path: "mounts[0].noCopy",
+        },
+        {
+          mounts: [{ type: "tmpfs", target: "/run", randomOption: true }],
+          path: "mounts[0].randomOption",
+        },
+        {
+          mounts: [{ type: "bind", source: "/tmp", target: "/data", propagation: "invalid" }],
+          path: "mounts[0].propagation",
+        },
+        { mounts: [{ type: "image", source: "alpine", target: "/data" }], path: "mounts[0]" },
+      ];
+      for (const { mounts, path } of cases) {
+        const props: Docker.ContainerProps = {
+          image: "alpine:3.22",
+          mounts: mounts as Docker.Container.Mount[],
+        };
+        const failure = yield* stack.plan(Docker.Container("mount-structural-errors", props)).pipe(
+          Effect.as(undefined),
+          Effect.catchCause((cause) => Effect.succeed(findInvalidContainerOptions(cause))),
+        );
+        expect(failure?._tag).toBe("InvalidContainerOptions");
+        expect(failure?.path).toBe(path);
+        expect((yield* docker.container.inspect(original.name)).Id).toBe(original.id);
+      }
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "refuses a mount replacement when its destination Docker context is unavailable",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const original = yield* stack.deploy(
+        Docker.Container("mount-offline-context", { image: "alpine:3.22" }),
+      );
+      const invalid = Docker.Container("mount-offline-context", {
+        image: "alpine:3.22",
+        context: `no-such-docker-context-${stack.stage}`,
+        mounts: [{ type: "tmpfs", target: "/run" }],
+      });
+      const failed = yield* Effect.exit(stack.plan(invalid));
+      expect(Exit.isFailure(failed)).toBe(true);
+      expect((yield* docker.container.inspect(original.name)).Id).toBe(original.id);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "refuses to remove a mount when the replacement Docker context is unavailable",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const original = yield* stack.deploy(
+        Docker.Container("mount-offline-removal", {
+          image: "alpine:3.22",
+          mounts: [{ type: "tmpfs", target: "/run" }],
+        }),
+      );
+      const invalid = Docker.Container("mount-offline-removal", {
+        image: "alpine:3.22",
+        context: `missing-replacement-${stack.stage}`,
+        mounts: [],
+      });
+      const failed = yield* Effect.exit(stack.plan(invalid));
+      expect(Exit.isFailure(failed)).toBe(true);
+      expect((yield* docker.container.inspect(original.name)).Id).toBe(original.id);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "rejects Windows mount targets for a Linux daemon before deleting the old container",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const { stdout: os } = yield* docker.run(["info", "--format", "{{.OSType}}"]);
+      if (os !== "linux") return;
+      const original = yield* stack.deploy(
+        Docker.Container("mount-wrong-daemon-path", { image: "alpine:3.22" }),
+      );
+      const invalid = Docker.Container("mount-wrong-daemon-path", {
+        image: "alpine:3.22",
+        mounts: [{ type: "tmpfs", target: "C:\\data" }],
+      });
+      const failure = yield* stack.plan(invalid).pipe(
+        Effect.as(undefined),
+        Effect.catchCause((cause) => Effect.succeed(findInvalidContainerOptions(cause))),
+      );
+      expect(failure?.path).toBe("mounts[0].target");
+      expect((yield* docker.container.inspect(original.name)).Id).toBe(original.id);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "rejects invalid mount options without replacing a live container",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const original = yield* stack.deploy(
+        Docker.Container("mount-invalid-options", { image: "alpine:3.22" }),
+      );
+      const errors: Array<{ mounts: Docker.Container.Mount[]; expected: string }> = [
+        {
+          mounts: [{ type: "bind", source: "relative/path", target: "/config" }],
+          expected: "mounts[0].source",
+        },
+        {
+          mounts: [{ type: "tmpfs", target: "/run", size: "-1m" }],
+          expected: "mounts[0].size",
+        },
+        {
+          mounts: [{ type: "tmpfs", target: "/" }],
+          expected: "mounts[0].target",
+        },
+        {
+          mounts: [{ type: "volume", source: "data", target: "/data", subpath: "../escape" }],
+          expected: "mounts[0].subpath",
+        },
+        {
+          mounts: [
+            { type: "tmpfs", target: "/cache" },
+            { type: "tmpfs", target: "/cache/" },
+          ],
+          expected: "mounts[1].target",
+        },
+        {
+          mounts: [
+            { type: "tmpfs", target: "/scratch/../data" },
+            { type: "tmpfs", target: "/data" },
+          ],
+          expected: "mounts[1].target",
+        },
+      ];
+      for (const { mounts, expected } of errors) {
+        const props: Docker.ContainerProps = { image: "alpine:3.22", mounts };
+        const failure = yield* stack.plan(Docker.Container("mount-invalid-options", props)).pipe(
+          Effect.as(undefined),
+          Effect.catchCause((cause) => Effect.succeed(findInvalidContainerOptions(cause))),
+        );
+        expect(failure?._tag).toBe("InvalidContainerOptions");
+        expect(failure?.path).toBe(expected);
+        expect((yield* docker.container.inspect(original.name)).Id).toBe(original.id);
+      }
+    }),
+  { tags: mountTags },
 );

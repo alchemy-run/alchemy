@@ -25,7 +25,7 @@ const resolveAccountId = Effect.gen(function* () {
 });
 
 const getEntrypointRules = (accountId: string) =>
-  rulesets.getPhasForAccount({ accountId, rulesetPhase: phase }).pipe(
+  rulesets.getEntrypointForAccount({ accountId, rulesetPhase: phase }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -50,7 +50,7 @@ test.provider(
       // Probing with an empty rules PUT is a harmless baseline on entitled
       // accounts (the entrypoint is a singleton; empty = "no rules").
       const probe = yield* rulesets
-        .putPhasForAccount({
+        .updateEntrypointForAccount({
           accountId,
           rulesetPhase: phase,
           rules: [],
@@ -163,7 +163,7 @@ test.provider(
       // entitled accounts, but fails with the typed `PhaseNotEntitled` tag
       // on the standard testing account.
       const probe = yield* rulesets
-        .putPhasForAccount({ accountId, rulesetPhase: phase, rules: [] })
+        .updateEntrypointForAccount({ accountId, rulesetPhase: phase, rules: [] })
         .pipe(
           Effect.retry({
             while: (e) => e._tag === "Forbidden",

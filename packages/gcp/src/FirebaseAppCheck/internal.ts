@@ -1,8 +1,10 @@
-import * as firebase from "@distilled.cloud/gcp/firebase_v1beta1";
 import * as firebaseappcheck from "@distilled.cloud/gcp/firebaseappcheck_v1";
+import * as firebase from "@distilled.cloud/gcp/unstable/firebase_v1beta1";
 import { createPhysicalName } from "alchemy/PhysicalName";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { isTransientGcpError } from "../Errors.ts";
@@ -140,13 +142,20 @@ export const toDisplayName = (id: string, explicit: string | undefined, existing
     });
   });
 
-export const randomUuid4 = () => Effect.sync(() => crypto.randomUUID());
-
-export const toToken = (explicit: string | undefined, existing?: string) =>
+export const randomUuid4 = () =>
   Effect.gen(function* () {
-    if (explicit !== undefined && explicit.length > 0) return explicit;
-    if (existing !== undefined && existing.length > 0) return existing;
-    return yield* randomUuid4();
+    const random = yield* SecureRandom.SecureRandom;
+    return yield* random.uuidV4();
+  });
+
+export const toToken = (
+  explicit: Redacted.Redacted<string> | undefined,
+  existing?: Redacted.Redacted<string>,
+) =>
+  Effect.gen(function* () {
+    if (explicit !== undefined && Redacted.value(explicit).length > 0) return explicit;
+    if (existing !== undefined && Redacted.value(existing).length > 0) return existing;
+    return Redacted.make(yield* randomUuid4());
   });
 
 export const sameText = (left: string | undefined, right: string | undefined) =>

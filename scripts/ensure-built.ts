@@ -17,15 +17,32 @@
 // turns from `tsc -b` output into the chunked layout npm ships, with the
 // `distilled-lazy` stubs in `lib/services.lazy/` (only bundle-lib writes
 // those). After the builds above, every distilled package that has a `lib/`
-// but no bundle stamp newer than its source and its `lib/` is bundled. Stamps live in `node_modules/.cache/distilled-bundle/<package>`
-// (bundle-lib prunes unknown files from `lib/`).
+// but no bundle stamp newer than its source and its `lib/` is bundled (again,
+// only SDKs the workspace uses). Stamps live in
+// `node_modules/.cache/distilled-bundle/<package>` (bundle-lib prunes unknown
+// files from `lib/`).
+//
+// When distilled is a clean checkout of a commit that distilled's CI published
+// to pkg.distilled.cloud, the bundle step copies the bundled JavaScript out of
+// those tarballs instead, and falls back to bundle-lib when any is missing.
+//
+// Before any of that, distilled packages without a `lib/` (a fresh checkout)
+// are emitted with their own `tsrs -b`. Only the SDKs the workspace depends on
+// (and their distilled dependencies) are emitted; the rest of distilled's
+// ~100 SDKs are never imported here. TypeScript 7.1's build mode caches a
+// failed module lookup across projects, so in one workspace-wide `tsrs -b` a
+// project that resolves `@distilled.cloud/*` before it is emitted, without a
+// reference to it, fails every later project that imports it too.
 //
 // Usage: pnpm -w ensure:built [package...]
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Argument, Command } from "effect/cli";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { FetchHttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { ChildProcess } from "effect/process";
@@ -117,6 +134,95 @@ const isStale = Effect.fn(function* (root: string, name: PackageName) {
   return Math.max(...newest) > stamp.value;
 });
 
+/**
+ * Names (directory names under distilled's `packages/`) of the distilled SDKs
+ * non-distilled workspace projects depend on, plus their distilled dependencies.
+ */
+const usedDistilled = Effect.fn(function* (root: string) {
+  const spawner = yield* ChildProcessSpawner;
+  const output = yield* spawner.string(
+    yield* platformCommand("pnpm", ["ls", "-r", "--depth", "0", "--json", "--loglevel", "error"], {
+      cwd: root,
+    }),
+  );
+  type Project = {
+    path: string;
+    dependencies?: Record<string, { path?: string }>;
+    devDependencies?: Record<string, { path?: string }>;
+    optionalDependencies?: Record<string, { path?: string }>;
+  };
+  const projects = JSON.parse(output) as Array<Project>;
+  const marker = "/submodules/distilled/packages/";
+  const isDistilled = (path: string) => path.replaceAll("\\", "/").includes(marker);
+  const nameOf = (path: string) => path.replaceAll("\\", "/").split(marker)[1]!.split("/")[0]!;
+  const distilledDeps = (project: Project) =>
+    [project.dependencies, project.devDependencies, project.optionalDependencies]
+      .flatMap((deps) => Object.values(deps ?? {}))
+      .flatMap((dep) => (dep.path && isDistilled(dep.path) ? [nameOf(dep.path)] : []));
+  const byName = new Map(
+    projects.filter((p) => isDistilled(p.path)).map((p) => [nameOf(p.path), p] as const),
+  );
+  const used = new Set<string>();
+  const queue = projects.filter((p) => !isDistilled(p.path)).flatMap(distilledDeps);
+  while (queue.length > 0) {
+    const name = queue.pop()!;
+    if (used.has(name)) continue;
+    used.add(name);
+    const project = byName.get(name);
+    if (project) queue.push(...distilledDeps(project));
+  }
+  return used;
+});
+
+/**
+ * Emit used distilled packages that have no `lib/` yet. Only packages whose exports
+ * point into `lib/` are emitted; `tsrs -b` builds their references (core) too.
+ */
+const emitDistilled = Effect.fn(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner;
+  const packagesDir = path.join(root, "submodules", "distilled", "packages");
+  if (!(yield* fs.exists(packagesDir))) return;
+  const used = yield* usedDistilled(root);
+  const names = yield* fs.readDirectory(packagesDir);
+  const missing = yield* Effect.filter(
+    names.filter((name) => used.has(name)),
+    Effect.fnUntraced(function* (name) {
+      const directory = path.join(packagesDir, name);
+      if (!(yield* fs.exists(path.join(directory, "tsconfig.json")))) return false;
+      if (yield* fs.exists(path.join(directory, "lib"))) return false;
+      const manifest = yield* fs
+        .readFileString(path.join(directory, "package.json"))
+        .pipe(Effect.orElseSucceed(() => ""));
+      return manifest.includes('"./lib/');
+    }),
+    { concurrency: 16 },
+  );
+  if (missing.length === 0) return;
+  yield* Effect.logInfo(`Emitting distilled packages: ${missing.join(", ")}`);
+  // Windows caps a command line at 8191 characters, so emit in batches of
+  // root-relative paths instead of one command naming every package.
+  const tsconfigs = missing.map((name) =>
+    path.join("submodules", "distilled", "packages", name, "tsconfig.json"),
+  );
+  for (let start = 0; start < tsconfigs.length; start += EMIT_BATCH_SIZE) {
+    const exitCode = yield* spawner.exitCode(
+      yield* platformCommand(
+        "pnpm",
+        ["exec", "tsrs", "-b", ...tsconfigs.slice(start, start + EMIT_BATCH_SIZE)],
+        { cwd: root, stdin: "inherit", stdout: "inherit", stderr: "inherit" },
+      ),
+    );
+    if (exitCode !== 0) {
+      return yield* Effect.fail(new Error(`Distilled emit failed with exit code ${exitCode}`));
+    }
+  }
+});
+
+/** Packages per `tsrs -b` call: ~60 chars each keeps a batch far under Windows' limit. */
+const EMIT_BATCH_SIZE = 40;
+
 /** Where the last successful bundle of a distilled package is recorded. */
 const distilledStamp = (root: string, path: Path.Path, name: string) =>
   path.join(root, "node_modules", ".cache", "distilled-bundle", name);
@@ -127,9 +233,10 @@ const staleDistilled = Effect.fn(function* (root: string) {
   const path = yield* Path.Path;
   const distilled = path.join(root, "submodules", "distilled");
   if (!(yield* fs.exists(path.join(distilled, "scripts", "bundle-lib.ts")))) return [];
+  const used = yield* usedDistilled(root);
   const names = yield* fs.readDirectory(path.join(distilled, "packages"));
   return yield* Effect.filter(
-    names.filter((name) => name !== "core"),
+    names.filter((name) => name !== "core" && used.has(name)),
     Effect.fnUntraced(function* (name) {
       const directory = path.join(distilled, "packages", name);
       if (!(yield* fs.exists(path.join(directory, "lib")))) return false;
@@ -150,14 +257,113 @@ const staleDistilled = Effect.fn(function* (root: string) {
   );
 });
 
-const bundleDistilled = Effect.fn(function* (root: string) {
+const writeDistilledStamps = Effect.fn(function* (root: string, names: ReadonlyArray<string>) {
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(path.dirname(distilledStamp(root, path, names[0]!)), {
+    recursive: true,
+  });
+  yield* Effect.forEach(names, (name) => fs.writeFileString(distilledStamp(root, path, name), ""));
+});
+
+const PREBUILT_REGISTRY = "https://pkg.distilled.cloud";
+
+/** Files bundle-lib writes in `lib/`; it leaves the `.d.ts` files as tsrs emitted them. */
+const isBundleOutput = (file: string) => /\.js(\.map)?$/.test(file) || file.endsWith(".json");
+
+/** Fails before it touches `lib/` when distilled has local changes or a tarball is missing. */
+const usePrebuiltDistilled = Effect.fn(
+  function* (distilled: string, names: ReadonlyArray<string>) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner;
+    const git = (...args: Array<string>) =>
+      spawner.string(ChildProcess.make("git", ["-C", distilled, ...args]));
+    if ((yield* git("status", "--porcelain")).trim() !== "") {
+      return yield* Effect.fail(new Error("distilled has local changes"));
+    }
+    const commit = (yield* git("rev-parse", "HEAD")).trim();
+    const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+    const temp = yield* fs.makeTempDirectoryScoped({ prefix: "distilled-prebuilt-" });
+    const packages = ["core", ...names];
+    yield* Effect.forEach(
+      packages,
+      Effect.fnUntraced(function* (name) {
+        const response = yield* client.get(
+          `${PREBUILT_REGISTRY}/@distilled.cloud/${name}/${commit}`,
+        );
+        yield* fs.writeFile(
+          path.join(temp, `${name}.tgz`),
+          new Uint8Array(yield* response.arrayBuffer),
+        );
+        yield* fs.makeDirectory(path.join(temp, name));
+        const exitCode = yield* spawner.exitCode(
+          ChildProcess.make("tar", ["-xzf", `${name}.tgz`, "-C", name], { cwd: temp }),
+        );
+        if (exitCode !== 0) {
+          return yield* Effect.fail(new Error(`tar exited with code ${exitCode} for ${name}`));
+        }
+      }),
+      { concurrency: 8 },
+    );
+    yield* Effect.forEach(
+      packages,
+      Effect.fnUntraced(function* (name) {
+        const lib = path.join(distilled, "packages", name, "lib");
+        const prebuilt = path.join(temp, name, "package", "lib");
+        const files = (yield* fs.readDirectory(prebuilt, { recursive: true })).filter(
+          isBundleOutput,
+        );
+        const keep = new Set(files);
+        const stale = (yield* fs.readDirectory(lib, { recursive: true })).filter(
+          (file) => isBundleOutput(file) && !keep.has(file),
+        );
+        yield* Effect.forEach(stale, (file) => fs.remove(path.join(lib, file)), {
+          concurrency: 64,
+          discard: true,
+        });
+        yield* Effect.forEach(
+          files,
+          (file) =>
+            fs
+              .makeDirectory(path.dirname(path.join(lib, file)), { recursive: true })
+              .pipe(Effect.andThen(fs.copyFile(path.join(prebuilt, file), path.join(lib, file)))),
+          { concurrency: 64, discard: true },
+        );
+      }),
+      { concurrency: 4, discard: true },
+    );
+    return commit;
+  },
+  Effect.scoped,
+  Effect.provide(FetchHttpClient.layer),
+);
+
+const bundleDistilled = Effect.fn(function* (root: string) {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner;
   const stale = yield* staleDistilled(root);
   if (stale.length === 0) return;
+  const prebuilt = yield* usePrebuiltDistilled(
+    path.join(root, "submodules", "distilled"),
+    stale,
+  ).pipe(
+    Effect.timeout("2 minutes"),
+    Effect.tap((commit) =>
+      Effect.logInfo(
+        `Using the published build of distilled ${commit.slice(0, 10)}: ${stale.join(", ")}`,
+      ),
+    ),
+    Effect.as(true),
+    Effect.catch((error) =>
+      Effect.logInfo(
+        `No published build of distilled to use (${error instanceof Error ? error.message : String(error)})`,
+      ).pipe(Effect.as(false)),
+    ),
+  );
+  if (prebuilt) return yield* writeDistilledStamps(root, stale);
   yield* Effect.logInfo(`Bundling stale distilled packages: ${stale.join(", ")}`);
-  const pathEnv = yield* Effect.sync(() => process.env.PATH ?? "");
+  const pathEnv = yield* Config.String("PATH").pipe(Config.withDefault(""));
   const exitCode = yield* spawner.exitCode(
     ChildProcess.make(
       "node",
@@ -180,10 +386,7 @@ const bundleDistilled = Effect.fn(function* (root: string) {
   if (exitCode !== 0) {
     return yield* Effect.fail(new Error(`Distilled bundle failed with exit code ${exitCode}`));
   }
-  yield* fs.makeDirectory(path.dirname(distilledStamp(root, path, stale[0]!)), {
-    recursive: true,
-  });
-  yield* Effect.forEach(stale, (name) => fs.writeFileString(distilledStamp(root, path, name), ""));
+  yield* writeDistilledStamps(root, stale);
 });
 
 const command = Command.make(
@@ -197,6 +400,7 @@ const command = Command.make(
   Effect.fn(function* ({ packages: selected }) {
     const root = yield* workspaceRoot;
     const spawner = yield* ChildProcessSpawner;
+    yield* emitDistilled(root);
 
     const candidates = selected.length > 0 ? selected : packageNames;
     const stale = yield* Effect.filter(candidates, (name) => isStale(root, name), {

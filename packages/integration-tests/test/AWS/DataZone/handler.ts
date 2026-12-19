@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import path from "pathe";
@@ -45,8 +46,8 @@ export default DataZoneTestFunction.make(
     // owning project; subscription listing requires a project filter).
     const project = yield* DataZone.Project("BindingsProject", {
       domainId: domain.domainId,
-      name: BINDINGS_PROJECT_NAME,
-      description: "alchemy datazone bindings fixture project",
+      name: Redacted.make(BINDINGS_PROJECT_NAME),
+      description: Redacted.make("alchemy datazone bindings fixture project"),
     });
     const ProjectId = yield* project.projectId;
 

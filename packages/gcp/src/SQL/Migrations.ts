@@ -75,18 +75,18 @@ const withStagedPassword = <A, E, R>(
   return Effect.acquireUseRelease(
     Effect.gen(function* () {
       const data = yield* Effect.sync(() =>
-        Buffer.from(options.password, "utf8").toString("base64"),
+        Redacted.make(Buffer.from(options.password, "utf8").toString("base64")),
       );
       yield* secretmanager
         .createProjectsLocationsSecrets({
+          labels: options.labels,
           parent,
           secretId: options.secretId,
-          body: { labels: options.labels },
         })
         .pipe(Effect.catchTag("Conflict", () => Effect.void));
       const version = yield* secretmanager.addVersionProjectsLocationsSecrets({
+        payload: { data },
         parent: name,
-        body: { payload: { data } },
       });
       return version.name ?? `${name}/versions/latest`;
     }).pipe(Effect.mapError(migrationError(`Staging the migrations password in ${name}`))),
@@ -118,14 +118,12 @@ const makeDataApiExecutor = Effect.fn(function* (options: {
     batch: "transaction",
     execute: (sqlStatement) =>
       executeSql({
+        database: options.database,
+        user: options.user,
+        passwordSecretVersion: options.passwordSecretVersion,
+        sqlStatement,
         project: options.project,
         instance: options.instance,
-        body: {
-          database: options.database,
-          user: options.user,
-          passwordSecretVersion: options.passwordSecretVersion,
-          sqlStatement,
-        },
       }).pipe(
         Effect.mapError(migrationError(`executeSql on '${options.instance}'`)),
         // SQL errors come back inside a 200 response.
@@ -175,9 +173,9 @@ const dialConnector = Effect.fn(function* (options: { project: string; instance:
   );
   const ephemeral = yield* sqladmin
     .generateEphemeralCertConnect({
+      public_key: keys.publicKey,
       project: options.project,
       instance: options.instance,
-      body: { public_key: keys.publicKey },
     })
     .pipe(
       Effect.mapError(migrationError(`Requesting a client certificate for '${options.instance}'`)),
@@ -286,7 +284,7 @@ export const runDatabaseMigrations = Effect.fn(function* (options: {
   stamped: StampedMigrationsState;
   transport: MigrationsTransport | undefined;
   user: string | undefined;
-  password: string | Redacted.Redacted<string> | undefined;
+  password: Redacted.Redacted<string> | undefined;
   labels: Record<string, string>;
 }) {
   const { project, instance, database } = options;
@@ -300,9 +298,7 @@ export const runDatabaseMigrations = Effect.fn(function* (options: {
     });
   }
   const user = options.user;
-  const password = Redacted.isRedacted(options.password)
-    ? Redacted.value(options.password)
-    : options.password;
+  const password = Redacted.value(options.password);
   const dataApi = live.settings?.dataApiAccess === "ALLOW_DATA_API";
   const transport = options.transport ?? (dataApi ? "data-api" : "connector");
 

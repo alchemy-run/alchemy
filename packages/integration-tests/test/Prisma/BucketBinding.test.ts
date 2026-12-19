@@ -151,7 +151,6 @@ const putResult = (base: string, key: string, value: string | Uint8Array, option
           contentType?: string;
           metadata?: Record<string, string>;
           error?: string;
-          cause?: string;
         },
     ),
   );
@@ -304,8 +303,8 @@ const exercise = (label: string, writeBase: string, readBase: string) =>
 
 /**
  * The request shapes the bucket client builds itself: encoded keys, `Range`,
- * binary and streamed bodies, the optional object headers, the presigned
- * response content type, and keys it must refuse to send.
+ * binary and streamed bodies, the optional object headers, and the presigned
+ * response content type.
  */
 const exerciseEdgeCases = (base: string) =>
   Effect.gen(function* () {
@@ -366,11 +365,6 @@ const exerciseEdgeCases = (base: string) =>
     const badJson = yield* getJson(base, `${prefix}not-json`);
     expect(badJson.ok).toBe(false);
     expect(badJson.error).toBe(`Object ${prefix}not-json is not valid JSON`);
-
-    const escaping = yield* putResult(base, `${prefix}../escape`, "x");
-    expect(escaping.ok).toBe(false);
-    expect(escaping.error).toContain('"." or ".." segments');
-    expect(escaping.cause).toBe("Prisma::BucketObjects::InvalidInput");
 
     expect((yield* getObject(base, `${prefix}missing`)).value).toBeNull();
   });

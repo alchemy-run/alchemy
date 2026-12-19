@@ -1,6 +1,9 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it, layer } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,6 +18,7 @@ import {
   mergeContainerCreateEnv,
   rewriteLoopbackHosts,
   toPullRef,
+  withCreatePlatform,
 } from "../Docker.ts";
 
 const PINNED =
@@ -174,6 +178,14 @@ describe("Docker", () => {
   });
 });
 
+const processExit = (exitCode: Effect.Effect<ChildProcessSpawner.ExitCode>) => ({
+  exitCode,
+  exitStatus: Effect.map(exitCode, (code): ChildProcessSpawner.ExitStatus => ({
+    _tag: "Exited",
+    code,
+  })),
+});
+
 /** Records every spawned argv and pretends each command exited 0 with no output. */
 const spawned: Array<ReadonlyArray<string>> = [];
 const SpawnerStub = Layer.succeed(
@@ -185,7 +197,7 @@ const SpawnerStub = Layer.succeed(
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        ...processExit(Effect.succeed(ChildProcessSpawner.ExitCode(0))),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: Sink.drain,
@@ -200,7 +212,12 @@ const SpawnerStub = Layer.succeed(
   }),
 );
 
-layer(Layer.provide(DockerLive, Layer.merge(NodeServices.layer, SpawnerStub)))((it) => {
+layer(
+  Layer.provide(
+    DockerLive,
+    Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto, SpawnerStub),
+  ),
+)((it) => {
   it.effect("pull strips the tag from digest-pinned refs", () =>
     Effect.gen(function* () {
       spawned.length = 0;
@@ -271,10 +288,11 @@ const makeInspectStub = (
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
-            exitCode:
+            ...processExit(
               isInspect && inspectExitCode
                 ? inspectExitCode
                 : Effect.succeed(ChildProcessSpawner.ExitCode(isInspect && stdout === "" ? 1 : 0)),
+            ),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             stdin: Sink.drain,
@@ -292,7 +310,8 @@ const makeInspectStub = (
   return { layer, spawned };
 };
 
-it.effect("interrupts Docker initialization when its owning scope closes", () =>
+const unixTest = it.effect.skipIf(process.platform === "win32");
+unixTest("interrupts Docker initialization when its owning scope closes", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
@@ -313,7 +332,10 @@ it.effect("interrupts Docker initialization when its owning scope closes", () =>
       yield* Effect.scoped(
         Effect.gen(function* () {
           const context = yield* Layer.build(
-            Layer.provide(DockerLive, Layer.merge(NodeServices.layer, initialization.layer)),
+            Layer.provide(
+              DockerLive,
+              Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto, initialization.layer),
+            ),
           );
           yield* Effect.forkChild(Context.get(context, Docker).getWorkerdDockerConfiguration);
           yield* Deferred.await(started);
@@ -328,15 +350,56 @@ it.effect("does not contact Docker when no Worker needs containers", () =>
   Effect.gen(function* () {
     const idle = makeInspectStub("sha256:deadbeef");
     yield* Effect.scoped(
-      Layer.build(Layer.provide(DockerLive, Layer.merge(NodeServices.layer, idle.layer))),
+      Layer.build(
+        Layer.provide(
+          DockerLive,
+          Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto, idle.layer),
+        ),
+      ),
     );
     expect(idle.spawned).toEqual([]);
   }),
 );
 
+it.live.skipIf(process.platform === "win32")(
+  "keeps both Docker sockets in a runtime-scoped directory",
+  () =>
+    Effect.gen(function* () {
+      const directory = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const context = yield* Layer.build(
+            Layer.provide(
+              DockerLive,
+              Layer.mergeAll(
+                NodeServices.layer,
+                SecureRandom.layerWebCrypto,
+                makeInspectStub("sha256:deadbeef").layer,
+              ),
+            ),
+          );
+          const config = yield* Context.get(context, Docker).getWorkerdDockerConfiguration;
+          const address = config.localDocker!.socketPath;
+          expect(address).toMatch(/^unix:\//);
+          const directory = path.dirname(address.slice(5));
+          expect(fs.statSync(directory).mode & 0o777).toBe(0o700);
+          expect(fs.statSync(address.slice(5)).isSocket()).toBe(true);
+          expect(fs.statSync(path.join(directory, "http.sock")).isSocket()).toBe(true);
+          return directory;
+        }),
+      );
+      expect(fs.existsSync(directory)).toBe(false);
+    }),
+);
+
 const present = makeInspectStub("sha256:deadbeef");
-layer(Layer.provide(DockerLive, Layer.merge(NodeServices.layer, present.layer)))((it) => {
-  it.effect("skips the pull when the interceptor image is already present locally", () =>
+layer(
+  Layer.provide(
+    DockerLive,
+    Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto, present.layer),
+  ),
+)((it) => {
+  const unixTest = it.effect.skipIf(process.platform === "win32");
+  unixTest("skips the pull when the interceptor image is already present locally", () =>
     Effect.gen(function* () {
       const docker = yield* Docker;
       yield* docker.getWorkerdDockerConfiguration;
@@ -354,8 +417,14 @@ layer(Layer.provide(DockerLive, Layer.merge(NodeServices.layer, present.layer)))
 });
 
 const absent = makeInspectStub("");
-layer(Layer.provide(DockerLive, Layer.merge(NodeServices.layer, absent.layer)))((it) => {
-  it.effect("pulls the interceptor image when it is not present locally", () =>
+layer(
+  Layer.provide(
+    DockerLive,
+    Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto, absent.layer),
+  ),
+)((it) => {
+  const unixTest = it.effect.skipIf(process.platform === "win32");
+  unixTest("pulls the interceptor image when it is not present locally", () =>
     Effect.gen(function* () {
       const docker = yield* Docker;
       yield* docker.getWorkerdDockerConfiguration;
@@ -393,7 +462,7 @@ const makeFailingStub = (verb: string, stderr: string, exitCode = 1) =>
       return Effect.succeed(
         ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
-          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(fails ? exitCode : 0)),
+          ...processExit(Effect.succeed(ChildProcessSpawner.ExitCode(fails ? exitCode : 0))),
           isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           stdin: Sink.drain,
@@ -407,6 +476,19 @@ const makeFailingStub = (verb: string, stderr: string, exitCode = 1) =>
       );
     }),
   );
+
+describe("withCreatePlatform", () => {
+  it("pins a create request to the platform", () => {
+    expect(withCreatePlatform("/v1.47/containers/create?name=app", "linux/amd64")).toBe(
+      "/v1.47/containers/create?name=app&platform=linux%2Famd64",
+    );
+  });
+  it("leaves the request alone without a platform", () => {
+    expect(withCreatePlatform("/containers/create?name=app", undefined)).toBe(
+      "/containers/create?name=app",
+    );
+  });
+});
 
 describe("buildFailureHint", () => {
   it("names the buildx plugin when docker only names the flag", () => {
@@ -428,7 +510,11 @@ describe("buildFailureHint", () => {
 layer(
   Layer.provide(
     DockerLive,
-    Layer.merge(NodeServices.layer, makeFailingStub("build", "unknown flag: --load")),
+    Layer.mergeAll(
+      NodeServices.layer,
+      SecureRandom.layerWebCrypto,
+      makeFailingStub("build", "unknown flag: --load"),
+    ),
   ),
 )((it) => {
   it.effect("build fails when docker build exits non-zero", () =>
@@ -443,6 +529,7 @@ layer(
       if (result._tag !== "Failure") return;
       const error = result.failure as {
         subtag: string;
+        message: string;
         hint?: string;
         detail?: { exitCode: number; stderr: string };
       };
@@ -450,6 +537,9 @@ layer(
       // The docker output the user needs is carried, not discarded.
       expect(error.detail?.exitCode).toBe(1);
       expect(error.detail?.stderr).toContain("unknown flag: --load");
+      // The message names the cause, so a log or test report shows it.
+      expect(error.message).toContain("(exit 1)");
+      expect(error.message).toContain("unknown flag: --load");
       expect(error.hint).toContain("buildx");
     }),
   );
@@ -458,8 +548,9 @@ layer(
 layer(
   Layer.provide(
     DockerLive,
-    Layer.merge(
+    Layer.mergeAll(
       NodeServices.layer,
+      SecureRandom.layerWebCrypto,
       makeFailingStub("tag", "Error response from daemon: no such image"),
     ),
   ),
@@ -499,7 +590,7 @@ const makePullStub = (pullExitCode: number, localId: string) => {
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
-            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+            ...processExit(Effect.succeed(ChildProcessSpawner.ExitCode(exitCode))),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             stdin: Sink.drain,
@@ -520,28 +611,36 @@ const makePullStub = (pullExitCode: number, localId: string) => {
 const LOCAL_ONLY = "local-only/app:dev";
 
 const presentAndPullable = makePullStub(0, "sha256:deadbeef");
-layer(Layer.provide(DockerLive, Layer.merge(NodeServices.layer, presentAndPullable.layer)))(
-  (it) => {
-    it.effect("pull refreshes an image that is already present locally", () =>
-      Effect.gen(function* () {
-        const docker = yield* Docker;
-        yield* docker.pull("alchemy-test:latest", { imageUri: "myorg/app:latest" });
-        // A mutable tag must pick up a newly pushed image, and the amd64
-        // variant must replace a native build under the same tag.
-        expect(presentAndPullable.spawned).toContainEqual([
-          "docker",
-          "pull",
-          "myorg/app:latest",
-          "--platform",
-          "linux/amd64",
-        ]);
-      }),
-    );
-  },
-);
+layer(
+  Layer.provide(
+    DockerLive,
+    Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto, presentAndPullable.layer),
+  ),
+)((it) => {
+  it.effect("pull refreshes an image that is already present locally", () =>
+    Effect.gen(function* () {
+      const docker = yield* Docker;
+      yield* docker.pull("alchemy-test:latest", { imageUri: "myorg/app:latest" });
+      // A mutable tag must pick up a newly pushed image, and the amd64
+      // variant must replace a native build under the same tag.
+      expect(presentAndPullable.spawned).toContainEqual([
+        "docker",
+        "pull",
+        "myorg/app:latest",
+        "--platform",
+        "linux/amd64",
+      ]);
+    }),
+  );
+});
 
 const localOnly = makePullStub(1, "sha256:deadbeef");
-layer(Layer.provide(DockerLive, Layer.merge(NodeServices.layer, localOnly.layer)))((it) => {
+layer(
+  Layer.provide(
+    DockerLive,
+    Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto, localOnly.layer),
+  ),
+)((it) => {
   it.effect("pull uses the local image when the registry has none", () =>
     Effect.gen(function* () {
       const docker = yield* Docker;
@@ -557,7 +656,12 @@ layer(Layer.provide(DockerLive, Layer.merge(NodeServices.layer, localOnly.layer)
 });
 
 const missing = makePullStub(1, "");
-layer(Layer.provide(DockerLive, Layer.merge(NodeServices.layer, missing.layer)))((it) => {
+layer(
+  Layer.provide(
+    DockerLive,
+    Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto, missing.layer),
+  ),
+)((it) => {
   it.effect("pull fails when the image is neither pullable nor local", () =>
     Effect.gen(function* () {
       const docker = yield* Docker;

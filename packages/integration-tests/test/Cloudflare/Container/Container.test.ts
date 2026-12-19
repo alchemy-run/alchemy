@@ -1,19 +1,23 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { DockerLive } from "@alchemy.run/docker";
 import { assert, describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Containers from "@distilled.cloud/cloudflare/containers";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { destroy as destroyStack } from "alchemy/Destroy";
 import * as Plan from "alchemy/Plan";
 import { Stage } from "alchemy/Stage";
 import { State, inMemoryState } from "alchemy/State";
-import * as Cause from "effect/Cause";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { privateEchoImage } from "../../Docker/Runtime.ts";
 import makeAsyncContainerStack from "./fixtures/async/stack.ts";
 import AttachmentStack, {
   attachmentStack,
@@ -22,12 +26,13 @@ import AttachmentStack, {
 import EffectfulStack from "./fixtures/effectful/stack.ts";
 import makeExternalStack from "./fixtures/external/stack.ts";
 import makeInferredClassStack from "./fixtures/inferred/stack.ts";
+import PrivateImageWorker from "./fixtures/private/worker.ts";
 import { DEMO_PLAIN, DEMO_SECRET } from "./fixtures/remote/object.ts";
 import makeRemoteStack from "./fixtures/remote/stack.ts";
 
 /** Narrows a Containers application to the scheduler-placed shape. */
-const scheduledApplication = (app: Containers.ContainerApplicationItem) => {
-  assert("version" in app, `${app.name} is a Durable Object application`);
+const scheduledApplication = (app: Containers.ContainersApplicationResponse) => {
+  assert("instances" in app, `${app.name} is a Durable Object application`);
   return app;
 };
 
@@ -144,6 +149,72 @@ describe.concurrent.each([
         }).pipe(logLevel),
         { timeout },
       );
+
+      // A streamed request body goes to the container once, as it is. The
+      // fetcher used to clone every request for its handler-not-ready
+      // retry; cloning a stream tees it, and the unread branch buffered the
+      // whole body inside the Durable Object until 512 MiB pushed it past
+      // its 128 MB memory limit and reset it.
+      test(
+        "fetch: streams a body larger than the object's memory to the container",
+        Effect.gen(function* () {
+          const { url } = yield* stack;
+          const mib = 512;
+
+          const body = yield* fetchReady(new URL(`/upload?mib=${mib}`, url), "bytes");
+          expect(JSON.parse(body)).toEqual({ bytes: mib * 1024 * 1024 });
+        }).pipe(logLevel),
+        { timeout },
+      );
+
+      // Guest code changes only the bundle, never a prop. The program in
+      // `exports` is an Effect, which `isResolved` never accepts, so the live
+      // diff used to return before its image hash check and plan a noop.
+      // A stale recorded hash stands in for a changed bundle.
+      test.skipIf(dev)(
+        "plans an update when the guest code's image hash changes",
+        Effect.gen(function* () {
+          yield* stack;
+          const effectful = yield* EffectfulStack;
+          const state = yield* yield* State;
+          const scope = { stack: effectful.name, stage };
+          const rows = yield* Effect.forEach(yield* state.list(scope), (fqn) =>
+            state.get({ ...scope, fqn }).pipe(Effect.map((row) => ({ fqn, row }))),
+          );
+          const container = rows.find(
+            ({ row }) =>
+              row !== undefined &&
+              "resourceType" in row &&
+              row.resourceType === "Cloudflare.Container",
+          );
+          assert(container?.row && "attr" in container.row);
+          const { fqn, row } = container;
+          const { attr } = row;
+          assert(attr);
+          const planned = Plan.make(effectful).pipe(
+            Effect.map((plan) => plan.resources[fqn]?.action),
+          );
+
+          expect(yield* planned).toBe("noop");
+          yield* state.set({
+            ...scope,
+            fqn,
+            value: { ...row, attr: { ...attr, hash: { ...attr.hash, image: "stale" } } },
+          });
+          const action = yield* planned.pipe(
+            Effect.ensuring(state.set({ ...scope, fqn, value: row }).pipe(Effect.orDie)),
+          );
+          expect(action).toBe("update");
+        }).pipe(
+          Effect.provide(
+            Layer.effectContext(EffectfulStack.pipe(Effect.map((stack) => stack.services))).pipe(
+              Layer.provideMerge(Layer.succeed(Stage, stage)),
+            ),
+          ),
+          logLevel,
+        ),
+        { timeout, retry: 0 },
+      );
     });
 
     /**
@@ -251,13 +322,14 @@ describe.concurrent.each([
               Effect.retry({ schedule: readinessSchedule, times: 6 }),
             );
 
-          // A fresh application also has no instance while it provisions, so
-          // retry until the first object holds the one instance.
+          // A fresh application also has no instance while it provisions,
+          // which has taken over 90 seconds, so retry until the first object
+          // holds the one instance.
           const first = yield* startCapped("first").pipe(
             Effect.repeat({
               schedule: Schedule.spaced("5 seconds"),
               until: (result) => result.tag === "running",
-              times: 18,
+              times: 48,
             }),
           );
           expect(first).toEqual({ phase: "monitor", tag: "running" });
@@ -267,7 +339,7 @@ describe.concurrent.each([
             tag: "NoContainerInstanceError",
           });
         }).pipe(logLevel),
-        { tags: ["live"], timeout },
+        { tags: ["live"], timeout: 360_000 },
       );
 
       // The proxy pattern from #1334 (`yield* fetch(yield* HttpServerRequest)`):
@@ -290,6 +362,55 @@ describe.concurrent.each([
         { tags: [...(dev ? ["local"] : ["live"])], timeout },
       );
     });
+    /**
+     * A private remote `image` pulls with the Container's `registry`
+     * credentials: on deploy before the push to Cloudflare's registry, and
+     * under `alchemy dev` before the local runtime runs it. The registry is
+     * an htpasswd-protected `registry:2` on a free port that no `docker login`
+     * on this machine knows, and the pushed tag is removed locally so neither
+     * path can fall back to a local copy.
+     */
+    describe("private container (image + registry)", () => {
+      const { test } = make();
+
+      test.provider(
+        "pulls the private image with the registry credentials",
+        (stack) =>
+          Effect.gen(function* () {
+            const { image, credentials } = yield* privateEchoImage();
+            const config = ConfigProvider.orElse(
+              ConfigProvider.fromUnknown({
+                PRIVATE_CONTAINER_IMAGE: image,
+                PRIVATE_CONTAINER_REGISTRY: credentials.server,
+                PRIVATE_CONTAINER_PASSWORD: Redacted.value(credentials.password),
+              }),
+              yield* ConfigProvider.ConfigProvider,
+            );
+
+            yield* Effect.gen(function* () {
+              yield* stack.destroy();
+              const { worker } = yield* stack.deploy(
+                Effect.gen(function* () {
+                  return { worker: yield* PrivateImageWorker };
+                }),
+              );
+              const hello = yield* fetchReady(new URL("/hello", worker.url!), "method");
+              expect(hello).toContain("method");
+              yield* stack.destroy();
+            }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, config));
+          }).pipe(
+            Effect.provide(
+              Layer.provideMerge(
+                DockerLive,
+                Layer.merge(NodeServices.layer, FetchHttpClient.layer),
+              ),
+            ),
+            logLevel,
+          ),
+        { tags: [...(dev ? ["local"] : ["live"])], timeout: HOOK_TIMEOUT },
+      );
+    });
+
     /**
      * Container bound directly on a plain async Worker's `env` (issue #953),
      * with the Container's logical id EQUAL to the env key
@@ -603,7 +724,7 @@ describe.sequential(
     );
 
     test(
-      "recovers a missing application only with its recorded exact attachment",
+      "recovers a missing application attached to the namespace its Worker publishes",
       Effect.gen(function* () {
         const first = yield* stack;
         const namespaceId = first.app.durableObjects?.namespaceId;
@@ -631,25 +752,27 @@ describe.sequential(
               },
             });
           });
-        yield* Effect.gen(function* () {
-          yield* Containers.deleteContainerApplication({
+        // Delete an application out of band and wait until neither the list
+        // nor a read by id still reports it.
+        const deleteOutOfBand = Effect.fn(function* (applicationId: string) {
+          yield* Containers.deleteApplication({
             accountId: first.app.accountId,
-            applicationId: first.app.applicationId,
+            applicationId,
           });
-          const remaining = yield* Containers.listContainerApplications({
+          const remaining = yield* Containers.listApplications({
             accountId: first.app.accountId,
           }).pipe(
             Effect.repeat({
               schedule: Schedule.spaced("1 second"),
-              until: (apps) => apps.every((app) => app.id !== first.app.applicationId),
+              until: (apps) => apps.every((app) => app.id !== applicationId),
               times: 8,
             }),
           );
-          expect(remaining.some((app) => app.id === first.app.applicationId)).toBe(false);
+          expect(remaining.some((app) => app.id === applicationId)).toBe(false);
           // Reconcile observes by id first; list deletion can propagate earlier.
-          const deleted = yield* Containers.getContainerApplication({
+          const deleted = yield* Containers.getApplication({
             accountId: first.app.accountId,
-            applicationId: first.app.applicationId,
+            applicationId,
           }).pipe(
             Effect.tap((app) =>
               Effect.logInfo(
@@ -664,35 +787,44 @@ describe.sequential(
             }),
           );
           expect(deleted).toBeUndefined();
-          for (const missing of [undefined, {}]) {
-            yield* corruptProjection(missing);
-            const failed = yield* deploy(AttachmentStack).pipe(Effect.exit);
-            assert(Exit.isFailure(failed));
-            expect(Cause.pretty(failed.cause)).toContain("unresolved Durable Object namespace");
-            const applications = yield* Containers.listContainerApplications({
+        });
+        yield* Effect.gen(function* () {
+          // The Worker's projection is stale, so it updates first and publishes
+          // its namespace; the Container waits for it and attaches the new
+          // application to that observed namespace, whatever its own record
+          // says. It never creates the application unattached.
+          let live = first.app.applicationId;
+          let url = first.url;
+          for (const recorded of [undefined, {}, { namespaceId }]) {
+            yield* deleteOutOfBand(live);
+            yield* corruptProjection(recorded);
+            const recovered = yield* deploy(AttachmentStack);
+            expect(recovered.worker.durableObjectNamespaces).toEqual(
+              first.worker.durableObjectNamespaces,
+            );
+            expect(recovered.app.applicationId).not.toBe(live);
+            expect(recovered.app.durableObjects).toEqual({ namespaceId });
+            const observed = yield* readAttachmentApplication(
+              first.app.accountId,
+              recovered.app.applicationId,
+            );
+            expect(observed.durableObjects).toEqual({ namespaceId });
+            expect(observed.maxInstances).toBe(2);
+            const applications = yield* Containers.listApplications({
               accountId: first.app.accountId,
             });
-            expect(applications.some((app) => app.name === first.app.applicationName)).toBe(false);
+            expect(
+              applications.filter((app) => app.name === first.app.applicationName),
+            ).toHaveLength(1);
+            live = recovered.app.applicationId;
+            url = recovered.url;
           }
-          yield* corruptProjection({ namespaceId });
-          const recovered = yield* deploy(AttachmentStack);
-          expect(recovered.worker.durableObjectNamespaces).toEqual(
-            first.worker.durableObjectNamespaces,
-          );
-          expect(recovered.app.applicationId).not.toBe(first.app.applicationId);
-          expect(recovered.app.durableObjects).toEqual({ namespaceId });
-          const observed = yield* readAttachmentApplication(
-            first.app.accountId,
-            recovered.app.applicationId,
-          );
-          expect(observed.durableObjects).toEqual({ namespaceId });
-          expect(observed.maxInstances).toBe(2);
           const other = yield* readAttachmentApplication(
             first.otherApp.accountId,
             first.otherApp.applicationId,
           );
           expect(other.durableObjects).toEqual(first.otherApp.durableObjects);
-          const response = yield* fetchReady(new URL("/hello", recovered.url), "method", 8);
+          const response = yield* fetchReady(new URL("/hello", url), "method", 8);
           expect(JSON.parse(response).method).toBe("GET");
         }).pipe(
           Effect.ensuring(
@@ -700,7 +832,7 @@ describe.sequential(
               // Delete the replacement while its current identity is still persisted.
               yield* destroyStack({ stack: AttachmentStack, stage, dev: false });
               yield* Effect.gen(function* () {
-                const remaining = yield* Containers.listContainerApplications({
+                const remaining = yield* Containers.listApplications({
                   accountId: first.app.accountId,
                 }).pipe(
                   Effect.repeat({
@@ -737,7 +869,7 @@ describe.sequential(
           ),
         );
       }).pipe(Effect.provide(services)),
-      { timeout: 120_000, retry: 0 },
+      { timeout: 180_000, retry: 0 },
     );
 
     // Runs last: detaching recreates the application under a new id.
@@ -845,7 +977,7 @@ describe.sequential(
 );
 
 const readAttachmentApplication = (accountId: string, applicationId: string) =>
-  Containers.getContainerApplication({ accountId, applicationId }).pipe(
+  Containers.getApplication({ accountId, applicationId }).pipe(
     Effect.map(scheduledApplication),
     Effect.retry({
       while: (error) => error._tag === "ContainerApplicationNotFound",

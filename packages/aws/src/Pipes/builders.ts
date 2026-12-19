@@ -2,6 +2,7 @@ import type * as pipes from "@distilled.cloud/aws/pipes";
 import { toWireSeconds } from "alchemy/Util/Duration";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { Table } from "../DynamoDB/Table.ts";
 import * as IAM from "../IAM/index.ts";
 import type { Stream } from "../Kinesis/Stream.ts";
@@ -44,7 +45,7 @@ export interface PipeTargetOptions {
   /**
    * A description of the pipe.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The state the pipe should be in.
    * @default "RUNNING"
@@ -53,7 +54,7 @@ export interface PipeTargetOptions {
   /**
    * Input template applied to each record before delivery to the target.
    */
-  inputTemplate?: string;
+  inputTemplate?: Redacted.Redacted<string>;
 }
 
 export interface LambdaTargetOptions extends PipeTargetOptions {
@@ -68,17 +69,17 @@ export interface QueueTargetOptions extends PipeTargetOptions {
   /**
    * Message group ID for FIFO target queues.
    */
-  messageGroupId?: string;
+  messageGroupId?: Redacted.Redacted<string>;
   /**
    * Message deduplication ID for FIFO target queues.
    */
-  messageDeduplicationId?: string;
+  messageDeduplicationId?: Redacted.Redacted<string>;
 }
 
 interface PipeBuilderState {
   source: PipeSource;
   options: PipeSourceOptions;
-  filters: string[];
+  filters: Redacted.Redacted<string>[];
   enrichment?: {
     fn: Function;
     parameters?: pipes.PipeEnrichmentParameters;
@@ -94,41 +95,60 @@ interface PipeBuilderState {
  *
  * ```typescript
  * const pipe = yield* AWS.Pipes.from(queue, { batchSize: 1 })
- *   .filter(JSON.stringify({ body: { type: ["order.created"] } }))
+ *   .filter({ body: { type: ["order.created"] } })
  *   .toLambda(fn);
  * ```
  */
-export const from = (source: PipeSource, options: PipeSourceOptions = {}) =>
+export const from = (source: PipeSource, options: PipeSourceOptions = {}): PipeBuilder =>
   makePipeBuilder({ source, options, filters: [] });
 
-const makePipeBuilder = (state: PipeBuilderState) => ({
+// TODO(typescript>7.1.0): TypeScript 7.1 rejects the inferred type of the
+// self-recursive `makePipeBuilder` (TS5088 "cyclic structure which cannot be
+// trivially serialized" on `from`), so the builder type is written out here.
+// To revert, drop this interface and the `PipeBuilder` annotations on `from`
+// and `makePipeBuilder`, and check that `pnpm exec tsrs -b` emits
+// declarations for `packages/aws` without TS5088.
+/**
+ * The fluent pipe builder returned by {@link from}. Narrow it with
+ * `.filter`/`.enrich`, then deliver with `.toLambda`/`.toQueue`.
+ */
+export interface PipeBuilder {
   /**
    * Add EventBridge event-pattern filters. Only source events matching at
-   * least one pattern reach the enrichment/target. Accepts pattern strings
-   * or plain objects (JSON-stringified).
+   * least one pattern reach the enrichment/target. Accepts patterns as
+   * `Redacted` JSON strings (the service marks them sensitive) or as plain
+   * objects, which are JSON-stringified.
    */
-  filter: (...patterns: (string | Record<string, unknown>)[]) =>
-    makePipeBuilder({
-      ...state,
-      filters: [
-        ...state.filters,
-        ...patterns.map((pattern) =>
-          typeof pattern === "string" ? pattern : JSON.stringify(pattern),
-        ),
-      ],
-    }),
-
+  filter(...patterns: (Redacted.Redacted<string> | Record<string, unknown>)[]): PipeBuilder;
   /**
    * Enrich each batch with a Lambda function before delivery to the
    * target. The synthesized role is granted `lambda:InvokeFunction` on the
    * enrichment function.
    */
+  enrich(fn: Function, parameters?: pipes.PipeEnrichmentParameters): PipeBuilder;
+  /** Deliver batches to a Lambda function target. */
+  toLambda(fn: Function, options?: LambdaTargetOptions): MaterializedPipe;
+  /** Deliver batches to an SQS queue target. */
+  toQueue(queue: Queue, options?: QueueTargetOptions): MaterializedPipe;
+}
+
+type MaterializedPipe = ReturnType<typeof materializePipe>;
+
+const makePipeBuilder = (state: PipeBuilderState): PipeBuilder => ({
+  filter: (...patterns: (Redacted.Redacted<string> | Record<string, unknown>)[]) =>
+    makePipeBuilder({
+      ...state,
+      filters: [
+        ...state.filters,
+        ...patterns.map((pattern) =>
+          Redacted.isRedacted(pattern) ? pattern : Redacted.make(JSON.stringify(pattern)),
+        ),
+      ],
+    }),
+
   enrich: (fn: Function, parameters?: pipes.PipeEnrichmentParameters) =>
     makePipeBuilder({ ...state, enrichment: { fn, parameters } }),
 
-  /**
-   * Deliver batches to a Lambda function target.
-   */
   toLambda: (fn: Function, options: LambdaTargetOptions = {}) =>
     materializePipe(
       state,
@@ -150,9 +170,6 @@ const makePipeBuilder = (state: PipeBuilderState) => ({
       options,
     ),
 
-  /**
-   * Deliver batches to an SQS queue target.
-   */
   toQueue: (queue: Queue, options: QueueTargetOptions = {}) =>
     materializePipe(
       state,
@@ -191,7 +208,11 @@ const sourceSpec = (state: PipeBuilderState): SourceSpec => {
   const maximumBatchingWindowInSeconds = toWireSeconds(options.maximumBatchingWindow);
   const filterCriteria: Pick<pipes.PipeSourceParameters, "FilterCriteria"> =
     filters.length > 0
-      ? { FilterCriteria: { Filters: filters.map((Pattern) => ({ Pattern })) } }
+      ? {
+          FilterCriteria: {
+            Filters: filters.map((pattern) => ({ Pattern: pattern })),
+          },
+        }
       : {};
   switch (source.Type) {
     case "AWS.SQS.Queue":

@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
@@ -220,7 +221,7 @@ export default LicenseManagerTestFunction.make(
           // (verified by probe; patched into distilled's GetAccessToken
           // union, which the Smithy model omits).
           const result = yield* getAccessToken({
-            Token: "not-a-valid-refresh-token",
+            Token: Redacted.make("not-a-valid-refresh-token"),
           }).pipe(
             Effect.map(() => "Ok"),
             Effect.catchTag(

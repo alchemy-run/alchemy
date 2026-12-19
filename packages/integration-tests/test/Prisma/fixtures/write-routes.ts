@@ -9,7 +9,7 @@ import * as Stream from "effect/Stream";
  * driven over `fetch`:
  *
  * - `PUT /put?key=` — `put(key, body)` (returns the `BucketObject`, or the
- *   `BucketError` message and its cause's tag). `as`
+ *   `BucketError` message). `as`
  *   picks the body kind (`bytes`, `stream`, `stream-sized`; text by default).
  *   `contentType`, `cacheControl`, `contentDisposition`, `metaKey` and
  *   `metaValue` travel as query params and are passed through as
@@ -56,7 +56,6 @@ export const writeRoutes = (
               ok: false,
               key: null,
               error: error.message,
-              cause: "_tag" in error.cause ? error.cause._tag : error.cause.name,
             }),
           ),
           Effect.orDie,

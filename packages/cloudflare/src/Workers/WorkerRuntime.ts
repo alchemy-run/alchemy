@@ -1,17 +1,17 @@
 import type * as cf from "@cloudflare/workers-types";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { runInBackground } from "alchemy/Workers/EventLifetime";
+import type { EventHandlerMethod } from "alchemy/Workers/Workerd/WorkerEvent";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import { fromCloudflareFetcher, type Fetcher } from "../Fetcher.ts";
+import type { Fetcher } from "../Fetcher.ts";
 import { resolveAccessContext, type WorkerExecutionContextAccess } from "./WorkerAccess.ts";
 
 export const WorkerTypeId = "Cloudflare.Worker";
 export type WorkerTypeId = typeof WorkerTypeId;
 
-export class WorkerEnvironment extends Context.Service<WorkerEnvironment, Record<string, any>>()(
-  "Cloudflare.Workers.WorkerEnvironment",
-) {}
+export { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
 
 export class CachePurgeError extends Data.TaggedError("CachePurgeError")<{
   message: string;
@@ -32,90 +32,19 @@ export interface WorkerExecutionContextCache {
   ): Effect.Effect<cf.CachePurgeResult, CachePurgeError, RuntimeContext>;
 }
 
-/**
- * Raised by `ctx.exports.Name(...)` when this Worker has no loopback for the named
- * entrypoint: the name is not an entrypoint exported by the Worker's main
- * module, or `ctx.exports` is unavailable (the `disable_ctx_exports`
- * compatibility flag).
- */
-export class EntrypointUnavailableError extends Data.TaggedError("EntrypointUnavailableError")<{
-  message: string;
-  entrypoint: string;
-}> {}
-
-/**
- * Options for minting a loopback stub to one of this Worker's own
- * entrypoints. See {@link WorkerExecutionContext} `exports`.
- */
-export interface EntrypointOptions {
-  /**
-   * Properties the target entrypoint reads from `ctx.props` — via
-   * `WorkerExecutionContext.props` in an Effect Worker. Must be
-   * structured-cloneable.
-   */
-  props?: Record<string, unknown>;
-}
-
-/**
- * Mint a {@link Fetcher} for an entrypoint of this Worker from workerd's
- * `exports` loopback (`ctx.exports[name]({ props })`), shared by
- * {@link WorkerExecutionContext} and `DurableObjectState`.
- * @internal
- */
-export const getLoopbackEntrypoint = (
-  exports: cf.ExecutionContext["exports"] | undefined,
-  name = "default",
-  options?: EntrypointOptions,
-): Effect.Effect<Fetcher, EntrypointUnavailableError> =>
-  Effect.suspend(() => {
-    const loopback = (exports as Record<string, unknown> | undefined)?.[name];
-    if (typeof loopback !== "function") {
-      return Effect.fail(
-        new EntrypointUnavailableError({
-          entrypoint: name,
-          message:
-            exports === undefined
-              ? `ctx.exports is not available, so entrypoint "${name}" cannot be ` +
-                "minted — remove the `disable_ctx_exports` compatibility flag."
-              : `"${name}" is not a WorkerEntrypoint exported by this Worker's main module.`,
-        }),
-      );
-    }
-    return Effect.succeed(
-      fromCloudflareFetcher(
-        (loopback as (opts: { props?: Record<string, unknown> }) => cf.Fetcher)({
-          props: options?.props ?? {},
-        }),
-      ),
-    );
-  });
-
-/**
- * This Worker's own entrypoints, by export name (`default` for the Worker's
- * own Effect handlers): the Effect view of workerd's `ctx.exports`. Calling
- * one mints a stub that delivers `props` as the target's `ctx.props`.
- */
-export type EntrypointExports = {
-  readonly [name: string]: (
-    options?: EntrypointOptions,
-  ) => Effect.Effect<Fetcher, EntrypointUnavailableError, RuntimeContext>;
-};
-
-/**
- * Build {@link EntrypointExports} over a lookup of workerd's `exports`
- * (resolved when an entry is called, not when it is read).
- * @internal
- */
-export const makeEntrypointExports = (
-  call: (
-    name: string,
-    options?: EntrypointOptions,
-  ) => Effect.Effect<Fetcher, EntrypointUnavailableError, RuntimeContext>,
-): EntrypointExports =>
-  new Proxy({} as EntrypointExports, {
-    get: (_, name) =>
-      typeof name === "string" ? (options?: EntrypointOptions) => call(name, options) : undefined,
-  });
+export {
+  EntrypointUnavailableError,
+  getLoopbackEntrypoint,
+  makeEntrypointExports,
+  type EntrypointExports,
+  type EntrypointOptions,
+} from "alchemy/Workers/Workerd/Entrypoints";
+import {
+  getLoopbackEntrypoint,
+  makeEntrypointExports,
+  type EntrypointExports,
+  type EntrypointUnavailableError,
+} from "alchemy/Workers/Workerd/Entrypoints";
 
 /**
  * The shape of {@link WorkerExecutionContext}.
@@ -172,6 +101,14 @@ export interface WorkerExecutionContextService {
    */
   readonly exports: EntrypointExports;
   /**
+   * The `env` this event was delivered with. `WorkerEnvironment` holds the
+   * `env` the Worker was built with, which is the same record except for
+   * values Cloudflare sets per invocation: the outbound values of a Workers
+   * for Platforms dispatch, read with
+   * `Cloudflare.WorkersForPlatforms.OutboundParameters`.
+   */
+  readonly env: Effect.Effect<Record<string, unknown>, never, RuntimeContext>;
+  /**
    * The raw workerd ExecutionContext, for interop with async APIs.
    */
   readonly raw: cf.ExecutionContext;
@@ -194,23 +131,20 @@ export const WorkerExecutionContext = Context.Reference<WorkerExecutionContextSe
 );
 export type WorkerExecutionContext = typeof WorkerExecutionContext;
 
+export { EventLifetime, makeEventLifetime, runInBackground } from "alchemy/Workers/EventLifetime";
+
 export const fromExecutionContext = (
   ctx: cf.ExecutionContext,
   env?: Record<string, unknown>,
 ): WorkerExecutionContextService => ({
   raw: ctx,
+  env: Effect.sync(() => env ?? {}),
   access: Effect.sync(() => resolveAccessContext(ctx, env)),
   props: Effect.sync(() => (ctx.props as Record<string, unknown> | undefined) ?? {}),
   exports: makeEntrypointExports((name, options) =>
     getLoopbackEntrypoint(ctx.exports, name, options),
   ),
-  waitUntil: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Effect.gen(function* () {
-      const context = yield* Effect.context<R>();
-      // Register the promise with workerd un-awaited — waitUntil extends the
-      // invocation's lifetime without blocking the response.
-      yield* Effect.sync(() => ctx.waitUntil(Effect.runPromiseWith(context)(effect)));
-    }),
+  waitUntil: (effect) => runInBackground(effect, (promise) => ctx.waitUntil(promise)),
   passThroughOnException: () => Effect.sync(() => ctx.passThroughOnException()),
   cache: {
     purge: (options) =>
@@ -268,6 +202,13 @@ export const deferredExecutionContext: WorkerExecutionContextService = {
         Effect.flatMap((live) => live.exports[name](options)),
       ) as Effect.Effect<Fetcher, EntrypointUnavailableError, RuntimeContext>,
   ),
+  get env() {
+    return liveExecutionContext.pipe(Effect.flatMap((live) => live.env)) as Effect.Effect<
+      Record<string, unknown>,
+      never,
+      RuntimeContext
+    >;
+  },
   get props() {
     return liveExecutionContext.pipe(Effect.flatMap((live) => live.props)) as Effect.Effect<
       Record<string, unknown>,
@@ -312,29 +253,31 @@ export const waitUntil = <A, E, R>(
 ): Effect.Effect<void, never, R | RuntimeContext> =>
   WorkerExecutionContext.pipe(Effect.flatMap((ctx) => ctx.waitUntil(effect)));
 
-export type WorkerEvent = Exclude<
-  {
-    [type in keyof cf.ExportedHandler]: {
-      kind: "Cloudflare.Workers.WorkerEvent";
-      type: type;
-      input: Parameters<Exclude<cf.ExportedHandler[type], undefined>>[0];
-      env: Parameters<Exclude<cf.ExportedHandler[type], undefined>>[1];
-      context: Parameters<Exclude<cf.ExportedHandler[type], undefined>>[2];
-    };
-  }[keyof cf.ExportedHandler],
-  undefined
->;
+export {
+  EventHandlerMethods,
+  ExportedHandlerMethods,
+  isEventHandlerMethod,
+  isExportedHandlerMethod,
+  isWorkerEvent,
+  type EventHandlerMethod,
+  type ExportedHandlerMethod,
+  type WorkerEvent,
+} from "alchemy/Workers/Workerd/WorkerEvent";
 
-export const isWorkerEvent = (value: any): value is WorkerEvent =>
-  value?.kind === "Cloudflare.Workers.WorkerEvent";
-
-export const ExportedHandlerMethods = [
-  "fetch",
-  "tail",
-  "trace",
-  "tailStream",
-  "scheduled",
-  "test",
-  "email",
-  "queue",
-] as const satisfies (keyof cf.ExportedHandler)[];
+/**
+ * A Worker's shape as its callers see it: without the event handlers
+ * (`scheduled`, `email`, `queue`, …), which handle events rather than RPC
+ * calls, and without the shape's string index signature, so only the
+ * members the Worker returns are callable.
+ */
+export type RpcMethods<Shape> = {
+  [
+    K in keyof Shape as string extends K
+      ? never
+      : number extends K
+        ? never
+        : K extends EventHandlerMethod
+          ? never
+          : K
+  ]: Shape[K];
+};

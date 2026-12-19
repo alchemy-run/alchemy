@@ -2,9 +2,9 @@ import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
+import * as iam from "@distilled.cloud/gcp/iam_v1";
 import * as pubsub from "@distilled.cloud/gcp/pubsub_v1";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
-import * as iam from "@distilled.cloud/gcp/unstable/iam_v1";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 
@@ -114,6 +114,16 @@ test.provider(
       expect(out.jobAccount).not.toEqual(out.serviceAccount);
       const service = `serviceAccount:${out.serviceAccount}`;
       const job = `serviceAccount:${out.jobAccount}`;
+
+      // Cloud Run's robot may act as a Run host's account; the Cloud
+      // Functions robot, absent in projects without that API, is not named.
+      for (const email of [out.serviceAccount, out.jobAccount]) {
+        const actors = (yield* iam.getIamPolicyProjectsServiceAccounts({
+          resource: `projects/${out.project}/serviceAccounts/${email}`,
+        })).bindings?.find((binding) => binding.role === "roles/iam.serviceAccountUser")?.members;
+        expect(actors?.some((member) => member.includes("@serverless-robot-prod."))).toEqual(true);
+        expect(actors?.some((member) => member.includes("@gcf-admin-robot."))).toEqual(false);
+      }
 
       expect(
         membersOf(

@@ -25,6 +25,7 @@ import { Blob } from "node:buffer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it, layer } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -37,6 +38,7 @@ import * as Internet from "../../globals/Internet.ts";
 import * as Storage from "../../globals/Storage.ts";
 import * as Paths from "../../internal/Paths.ts";
 import * as Plugin from "../../Plugin.ts";
+import * as SharedStorage from "../../registry/SharedStorage.ts";
 import * as Runtime from "../../Runtime.ts";
 import * as RuntimeServices from "../../RuntimeServices.ts";
 import * as Workerd from "../../workerd/Workerd.ts";
@@ -359,18 +361,15 @@ class KvTestWorker extends Context.Service<KvTestWorker, TestWorker>()("test/KvT
 // Raw binding to the `kv` service for the test namespace, used to send
 // control operations (fake timers, storage inspection) to its Durable Object.
 // The plugin doesn't export a hook for this; the designator is constructed
-// directly, relying on the `NAMESPACE` binding to make the services exist.
-const controlBinding = Effect.succeed({
-  name: "CONTROL",
-  service: {
-    name: KvNamespace.SERVICE_KV,
-    props: {
-      json: JSON.stringify({
-        namespaceId: "namespace",
-      } satisfies KvNamespace.KvServiceProps),
-    },
+// directly and routed to the storage owner like the `NAMESPACE` binding.
+const controlBinding = SharedStorage.route({
+  name: KvNamespace.SERVICE_KV,
+  props: {
+    json: JSON.stringify({
+      namespaceId: "namespace",
+    } satisfies KvNamespace.KvServiceProps),
   },
-});
+}).pipe(Effect.map((service) => ({ name: "CONTROL", service })));
 
 const KvTestWorkerLive = Layer.effect(
   KvTestWorker,
@@ -1030,7 +1029,9 @@ describe("KvNamespace binding persistence", () => {
           Layer.provide(Paths.PathsLive),
           Layer.provide(Docker.DockerLive),
           Layer.provide(Workerd.WorkerdLive),
-          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, FetchHttpClient.layer)),
+          Layer.provideMerge(
+            Layer.mergeAll(NodeServices.layer, FetchHttpClient.layer, SecureRandom.layerWebCrypto),
+          ),
         );
 
         const runAgainstStorage = Effect.fn(

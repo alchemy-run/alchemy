@@ -6,7 +6,6 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as basin from "@distilled.cloud/cloudflare/basin_catalog";
 import * as Iceberg from "@distilled.cloud/iceberg";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -85,10 +84,7 @@ const iceberg =
   <A, E, R>(eff: Effect.Effect<A, E, R>) =>
     eff.pipe(
       Effect.provide(
-        Layer.mergeAll(
-          Iceberg.IcebergProtocol,
-          Iceberg.fromCatalogConfig({ uri: catalog.catalogUri, warehouse: catalog.name, token }),
-        ),
+        Iceberg.fromCatalogConfig({ uri: catalog.catalogUri, warehouse: catalog.name, token }),
       ),
     );
 
@@ -261,7 +257,7 @@ test.provider(
         namespace: table.namespace,
         tableName: table.tableName,
       };
-      const live1 = yield* basin.getNamespacesTablesMaintenanceConfig(key);
+      const live1 = yield* basin.getNamespaceTableMaintenanceConfig(key);
       expect(live1.maintenanceConfig.compaction?.state).toEqual("enabled");
       expect(live1.maintenanceConfig.compaction?.targetSizeMb).toEqual("256");
       expect(live1.maintenanceConfig.snapshotExpiration?.state).toEqual("enabled");
@@ -282,7 +278,7 @@ test.provider(
           catalogMaintenance,
         ),
       );
-      const live2 = yield* basin.getNamespacesTablesMaintenanceConfig(key);
+      const live2 = yield* basin.getNamespaceTableMaintenanceConfig(key);
       expect(live2.maintenanceConfig.compaction?.state).toEqual("disabled");
       expect(live2.maintenanceConfig.snapshotExpiration?.maxSnapshotAge).toEqual("36h");
       expect(live2.maintenanceConfig.snapshotExpiration?.minSnapshotsToKeep).toEqual(7);
