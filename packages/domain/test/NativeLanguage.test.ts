@@ -24,6 +24,16 @@ import {
   WeighSheaf,
   WritePage,
 } from "./fixtures/Language.model.ts";
+import {
+  Renamed,
+  Renaming,
+  RenamingApi,
+  Spaced,
+  Spacing,
+  SpacingApi,
+  Wind,
+  WindAll,
+} from "./fixtures/Spool.model.ts";
 
 // The engine runs a model's code itself. Of each rule here the real code is asked first, and
 // the engine has to say the same, or say it did not run the rule: never pass one it did not
@@ -224,6 +234,36 @@ it.effect(
           ["Folio.HoldsOnlyWhatItsSchemaSays", "checked"],
         ]);
       }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "a rule imported under another name, or read through a namespace, is the one the model runs",
+  () =>
+    Effect.gen(function* () {
+      const spool = new URL("./fixtures/Spool.model.ts", import.meta.url);
+      // The real code: two turns break the rule of each spool.
+      for (const [aggregate, command, invariant] of [
+        [Renamed, new Wind({ id: "s" }), "FewTurns"],
+        [Spaced, new WindAll({ id: "s" }), "OneTurn"],
+      ] as const) {
+        const definition = definitionOf(aggregate);
+        const [handler] = Object.values(definition.decide);
+        const [evolve] = Object.values(definition.evolve);
+        let state = definition.initial;
+        for (let turn = 0; turn < 2; turn++) state = evolve!(state, handler!(state, command)[0]);
+        expect(definition.invariants[invariant]!(state)).toBe(false);
+      }
+      // `import { OneTurn as FewTurns }`: the rule is `OneTurn`, not the `FewTurns` the
+      // rules file declares beside it, which two turns keep.
+      const renamed = yield* Native.check(Renaming, { source: spool, apis: [RenamingApi] });
+      expect(renamed.unread ?? []).toEqual([]);
+      expect(renamed.rules.find((one) => one.name === "Renamed.FewTurns")!.standing).toBe("broken");
+      // `SpoolRules.OneTurn`: what the file read as a namespace declares.
+      const spaced = yield* Native.check(Spacing, { source: spool, apis: [SpacingApi] });
+      expect(spaced.unread ?? []).toEqual([]);
+      expect(spaced.rules.find((one) => one.name === "Spaced.OneTurn")!.standing).toBe("broken");
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

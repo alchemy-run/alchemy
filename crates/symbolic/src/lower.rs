@@ -131,6 +131,63 @@ struct Lowering<'a> {
     /// The function being lowered, and each one around it: what each may give another
     /// value to.
     scopes: Vec<Scope>,
+    /// What each name a file of the model imports stands for there. The model's files are
+    /// one namespace, so a name imported under another (`{ a as b }`) is the name it is
+    /// declared as, and a file imported as a namespace (`* as Rules`) is that namespace.
+    imported: FxHashMap<String, Imported>,
+}
+
+/// What a name a file imports from another of the model's files stands for.
+enum Imported {
+    /// `import { declared as local }`: the name the other file declares.
+    Renamed(String),
+    /// `import * as local`: the other file, whose members are the names it declares.
+    Namespace,
+}
+
+impl Lowering<'_> {
+    /// What an imported name stands for where it is read: nothing where a function around
+    /// declares a name of its own that hides it.
+    fn import_of(&self, name: &str) -> Option<&Imported> {
+        if self.scopes.iter().any(|scope| scope.declared.contains(name)) {
+            return None;
+        }
+        self.imported.get(name)
+    }
+}
+
+/// The names a file imports from the model's other files, by what they stand for.
+fn imports_of(tree: &Json) -> FxHashMap<String, Imported> {
+    let mut imported = FxHashMap::default();
+    for statement in tree["body"].as_array().into_iter().flatten() {
+        let relative = statement["source"]["value"]
+            .as_str()
+            .is_some_and(|from| from.starts_with('.'));
+        if statement["type"] != "ImportDeclaration" || statement["importKind"] == "type" || !relative {
+            continue;
+        }
+        for specifier in statement["specifiers"].as_array().into_iter().flatten() {
+            let Some(local) = specifier["local"]["name"].as_str() else {
+                continue;
+            };
+            match specifier["type"].as_str() {
+                Some("ImportNamespaceSpecifier") => {
+                    imported.insert(local.to_string(), Imported::Namespace);
+                }
+                Some("ImportSpecifier") if specifier["importKind"] != "type" => {
+                    let declared = specifier["imported"]["name"]
+                        .as_str()
+                        .or(specifier["imported"]["value"].as_str())
+                        .unwrap_or(local);
+                    if declared != local {
+                        imported.insert(local.to_string(), Imported::Renamed(declared.to_string()));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    imported
 }
 
 /// What a function may give another value to: a name it declares itself, that no function
@@ -302,6 +359,7 @@ pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<
         chain: 0,
         versioned: false,
         scopes: Vec::new(),
+        imported: imports_of(&tree),
     };
     let mut module = Module {
         classes: FxHashMap::default(),
@@ -864,7 +922,11 @@ impl Lowering<'_> {
                 if name == "undefined" {
                     return Expr::Lit(Value::Undef);
                 }
-                Expr::Var(self.names.of(name), self.line(node))
+                let name = match self.import_of(name) {
+                    Some(Imported::Renamed(declared)) => declared.clone(),
+                    _ => name.to_string(),
+                };
+                Expr::Var(self.names.of(&name), self.line(node))
             }
             Some("ArrayExpression") => Expr::Array(
                 node["elements"]
@@ -981,6 +1043,18 @@ impl Lowering<'_> {
                     self.no(node, &what)
                 }
             },
+            // `Rules.OneTurn`, of a file imported as a namespace: the name that file declares.
+            Some("MemberExpression")
+                if node["computed"] != true
+                    && node["object"]["type"] == "Identifier"
+                    && node["property"]["type"] == "Identifier"
+                    && node["object"]["name"]
+                        .as_str()
+                        .is_some_and(|name| matches!(self.import_of(name), Some(Imported::Namespace))) =>
+            {
+                let member = node["property"]["name"].as_str().unwrap_or("");
+                Expr::Var(self.names.of(member), self.line(node))
+            }
             Some("MemberExpression") => {
                 let object = self.expr(&node["object"]);
                 // Inside a `?.` chain, what is read of nothing is nothing: an object with no
