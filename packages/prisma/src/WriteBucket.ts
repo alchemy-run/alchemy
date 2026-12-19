@@ -110,19 +110,21 @@ export const writeBucketOperations = (access: BucketAccess): WriteBucketClient =
   put: (key: string, value: BucketBody, options?: PutOptions) =>
     Effect.all([access.bucketName, sizedBody(value)]).pipe(
       Effect.flatMap(([Bucket, Body]) =>
-        access.authorize(
-          S3.putObject({
-            Bucket,
-            Key: key,
-            Body,
-            ContentType: options?.contentType,
-            ContentLength: options?.contentLength,
-            CacheControl: options?.cacheControl,
-            ContentDisposition: options?.contentDisposition,
-            ContentEncoding: options?.contentEncoding,
-            Metadata: options?.metadata,
-          }),
-        ),
+        access
+          .authorize(
+            S3.putObject({
+              Bucket,
+              Key: key,
+              Body,
+              ContentType: options?.contentType,
+              ContentLength: options?.contentLength,
+              CacheControl: options?.cacheControl,
+              ContentDisposition: options?.contentDisposition,
+              ContentEncoding: options?.contentEncoding,
+              Metadata: options?.metadata,
+            }),
+          )
+          .pipe(Effect.mapError(toBucketError)),
       ),
       Effect.map((response) =>
         objectFrom(key, {
@@ -132,7 +134,6 @@ export const writeBucketOperations = (access: BucketAccess): WriteBucketClient =
           Metadata: options?.metadata,
         }),
       ),
-      Effect.mapError(toBucketError),
     ),
   // Deletes are issued one key at a time rather than through the batch
   // `DeleteObjects` operation, whose signed-payload digest requirement is not
