@@ -1,5 +1,4 @@
 import * as NodeCrypto from "node:crypto";
-import * as NodeOs from "node:os";
 import { Endpoint as DistilledEndpoint } from "@distilled.cloud/aws";
 import * as DistilledAuth from "@distilled.cloud/aws/Auth";
 import type { CredentialsError } from "@distilled.cloud/aws/Credentials";
@@ -11,7 +10,7 @@ import {
   InvalidSSOToken,
 } from "@distilled.cloud/aws/Credentials";
 import * as STS from "@distilled.cloud/aws/sts";
-import { loadSharedConfigFiles } from "@distilled.cloud/aws/util/shared-config";
+import { getHomeDir, loadSharedConfigFiles } from "@distilled.cloud/aws/util/shared-config";
 import {
   AuthError,
   AuthProviderLayer,
@@ -1323,12 +1322,8 @@ const clearDistilledSsoCache = (ssoProfile: string) =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const hash = NodeCrypto.createHash("sha1").update(ssoSession).digest("hex");
-    const cacheFile = path.join(
-      NodeOs.homedir(),
-      ".aws",
-      "sso",
-      "cache",
-      `${hash}.credentials.json`,
-    );
+    // The same home distilled read the cache from, so a sandboxed HOME
+    // never deletes the real ~/.aws cache.
+    const cacheFile = path.join(getHomeDir(), ".aws", "sso", "cache", `${hash}.credentials.json`);
     yield* fs.remove(cacheFile).pipe(Effect.ignore);
   }).pipe(Effect.ignore);
