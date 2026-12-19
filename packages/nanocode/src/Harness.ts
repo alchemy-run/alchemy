@@ -35,7 +35,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { type AgentRuntime, Contracts } from "nanocode-ts";
 import { ModelUnavailable, RecoveryError } from "./Errors.ts";
-import { Progress, publishedProgress, transcript } from "./internal/history.ts";
+import { itemOf, Progress, publishedProgress } from "./internal/history.ts";
 import { messagesStream } from "./internal/model.ts";
 import { recoverCalls } from "./internal/recovery.ts";
 import * as Retry from "./internal/retry.ts";
@@ -122,6 +122,33 @@ interface Pool {
   idle?: Session;
   closed: boolean;
 }
+
+const attempt = <A>(call: () => PromiseLike<A>) => Effect.tryPromise({ try: call, catch: failure });
+const refuse = (message: string) => Effect.fail(failure(new Error(message)));
+
+const transcript = Effect.fnUntraced(function* (
+  agent: Pick<AgentRuntime.AgentRuntime, "page">,
+  scope: string,
+  requestId?: string,
+  ordinal = 0,
+  observe?: (event: Contracts.LoggedEvent) => void,
+) {
+  const items: SessionEntry[] = [];
+  const steers = new Set<string>();
+  let cursor = 0;
+  while (true) {
+    const from = cursor;
+    const page = yield* attempt(() => agent.page(scope, from, 128, requestId));
+    for (const event of page.events) {
+      observe?.(event);
+      const item = itemOf(event, steers);
+      if (item) items.push({ seq: ++ordinal, item });
+    }
+    if (!page.has_more) return items;
+    if (page.next_cursor <= cursor) return yield* refuse("Nanocode log cursor did not advance");
+    cursor = page.next_cursor;
+  }
+});
 
 /** Configure session metrics and recovery of uncertain writes for an AI.Process harness. */
 export const harness = (options: HarnessOptions = {}) =>
@@ -359,11 +386,8 @@ function makeEngine(
               )
                 return;
               const { size } = session.entry;
-              const entries = await transcript(
-                session.runtime,
-                name,
-                size === undefined ? undefined : id,
-                size,
+              const entries = await run(
+                transcript(session.runtime, name, size === undefined ? undefined : id, size),
               );
               for (const item of entries) emit({ type: "item", ...item });
             }),
@@ -474,7 +498,8 @@ function makeEngine(
               () => entry.active,
               uncertain,
               dispatch,
-              () => transcript(runtime, name),
+              // recoverCalls rethrows into the SDK's dispatch, which reports the log's own error.
+              () => run(Effect.mapError(transcript(runtime, name), (error) => error.cause)),
             )
           : { tools: { ...tools, recover: lookupReceipt }, dispatch };
         const runtime: AgentRuntime.AgentRuntime = await run(
@@ -522,7 +547,7 @@ function makeEngine(
             Contracts.wireProvider(native.identity.provider, native.identity.model) === "codex"
           ) {
             // Responses API outputs have no error flag. GateLog records the result status.
-            for (const { item } of await transcript(runtime, name, entry.active))
+            for (const { item } of await run(transcript(runtime, name, entry.active)))
               if (item.type === "tool" && item.isError) uncertain.add(item.callId);
           }
         }
@@ -588,11 +613,13 @@ function makeEngine(
         report: Contracts.TurnReport,
       ) => {
         const calls: Extract<Metric, { type: "model" }>[] = [];
-        const entries = await transcript(runtime, name, report.request_id, entry.size, (event) => {
-          if (event.request_id !== report.request_id) return;
-          const call = modelCall(event, pricing?.[entry.model]);
-          if (call) calls.push(call);
-        });
+        const entries = await run(
+          transcript(runtime, name, report.request_id, entry.size, (event) => {
+            if (event.request_id !== report.request_id) return;
+            const call = modelCall(event, pricing?.[entry.model]);
+            if (call) calls.push(call);
+          }),
+        );
         const size = entry.size + entries.length;
         const { history } = tables(entry.id);
         const error =
@@ -804,7 +831,7 @@ function makeEngine(
             if (entry.active === id && !driving)
               await continueQueue(session, await finish(session, existing.report));
             return delivery === "prompt"
-              ? Effect.succeed(reply(existing.report, await transcript(runtime, name, id)))
+              ? Effect.succeed(reply(existing.report, await run(transcript(runtime, name, id))))
               : accepted;
           }
           if (!existing) {
@@ -858,7 +885,7 @@ function makeEngine(
         const page = (reader: AgentRuntime.AgentRuntime) =>
           transcript(reader, name, entry.active, entry.size);
         const tail = runtime
-          ? await page(runtime)
+          ? await run(page(runtime))
           : await run(
               openRuntime(
                 {
@@ -877,7 +904,7 @@ function makeEngine(
                 },
               ).pipe(
                 Effect.provideService(Storage, { ...storage, sql: tables(entry.id).host }),
-                Effect.flatMap((reader) => Effect.promise(() => page(reader))),
+                Effect.flatMap(page),
                 Effect.scoped,
               ),
             );

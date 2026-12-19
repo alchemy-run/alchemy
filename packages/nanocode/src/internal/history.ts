@@ -1,5 +1,5 @@
-import type { LiveTool, SessionLive, SessionEntry, SessionItem } from "@alchemy.run/ai/Session";
-import type { AgentRuntime, Contracts } from "nanocode-ts";
+import type { LiveTool, SessionLive, SessionItem } from "@alchemy.run/ai/Session";
+import type { Contracts } from "nanocode-ts";
 import { LiveEvent } from "nanocode-ts/client";
 
 export function agentEvent(event: Contracts.LoggedEvent) {
@@ -63,30 +63,6 @@ export function itemOf(event: Contracts.LoggedEvent, steers: Set<string>): Sessi
       };
     }
   }
-}
-
-export async function transcript(
-  agent: Pick<AgentRuntime.AgentRuntime, "page">,
-  scope: string,
-  requestId?: string,
-  ordinal = 0,
-  observe?: (event: Contracts.LoggedEvent) => void,
-) {
-  const items: SessionEntry[] = [];
-  const steers = new Set<string>();
-  let cursor = 0;
-  while (true) {
-    const page = await agent.page(scope, cursor, 128, requestId);
-    for (const event of page.events) {
-      observe?.(event);
-      const item = itemOf(event, steers);
-      if (item) items.push({ seq: ++ordinal, item });
-    }
-    if (!page.has_more) break;
-    if (page.next_cursor <= cursor) throw new Error("Nanocode log cursor did not advance");
-    cursor = page.next_cursor;
-  }
-  return items;
 }
 
 export const publishedProgress = [
