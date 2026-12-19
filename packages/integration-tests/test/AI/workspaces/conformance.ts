@@ -8,6 +8,7 @@
 import { expect } from "@alchemy.run/test";
 import type * as Test from "@alchemy.run/test/Alchemy";
 import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HttpClient from "effect/http/HttpClient";
@@ -41,32 +42,32 @@ const SECOND = "conformance-b";
 export const conformance = (pairing: Pairing) => {
   const { test, timeout } = pairing;
   const tags = [...pairing.tags];
-  const call = Effect.fn(function* (action: string, key: string) {
-    const base = (yield* pairing.url).replace(/\/+$/, "");
-    const response = yield* HttpClient.get(`${base}/workspace/${action}?key=${key}`);
-    const body = yield* response.text;
-    if (response.status !== 200) return yield* Effect.fail(new Error(`${response.status} ${body}`));
-    return JSON.parse(body) as Record<string, unknown>;
-  });
-
-  // A URL that was just deployed answers with its platform's own pages for
-  // a few seconds. The fixture is serving once it says there is no such action.
-  const serving = Effect.gen(function* () {
-    const base = (yield* pairing.url).replace(/\/+$/, "");
-    const response = yield* HttpClient.get(`${base}/workspace/none?key=${FIRST}`);
-    return response.status === 404 && (yield* response.text) === "not found";
-  }).pipe(
-    Effect.catch(() => Effect.succeed(false)),
-    Effect.repeat({ schedule: Schedule.spaced("2 seconds"), until: (up) => up, times: 30 }),
-    Effect.flatMap((up) =>
-      up ? Effect.void : Effect.fail(new Error("the fixture never answered its workspace routes")),
-    ),
-  );
+  // A URL that was just deployed answers with its platform's own pages from
+  // some of its locations for a while. Every action can be repeated, so such
+  // an answer is asked for again; the fixture's own failures are plain text.
+  class NotServing extends Data.TaggedError("NotServing")<{ readonly message: string }> {}
+  class Refused extends Data.TaggedError("Refused")<{ readonly message: string }> {}
+  const call = (action: string, key: string) =>
+    Effect.gen(function* () {
+      const base = (yield* pairing.url).replace(/\/+$/, "");
+      const response = yield* HttpClient.get(`${base}/workspace/${action}?key=${key}`);
+      const body = yield* response.text;
+      if (response.status === 200) return JSON.parse(body) as Record<string, unknown>;
+      const message = `${response.status} ${body}`;
+      return yield* body.trimStart().startsWith("<!DOCTYPE html")
+        ? new NotServing({ message })
+        : new Refused({ message });
+    }).pipe(
+      Effect.retry({
+        while: (error) => error._tag === "NotServing",
+        schedule: Schedule.spaced("2 seconds"),
+        times: 30,
+      }),
+    );
 
   test(
     "a workspace keeps what a sandbox wrote, from one call to the next",
     Effect.gen(function* () {
-      yield* serving;
       yield* call("remove", FIRST);
       yield* call("remove", SECOND);
       expect(yield* call("read", FIRST)).toEqual({ text: null });
