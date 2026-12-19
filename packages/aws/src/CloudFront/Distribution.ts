@@ -1900,7 +1900,14 @@ const toConfig = (
   CustomErrorResponses: props.customErrorResponses
     ? {
         Quantity: (props.customErrorResponses as cloudfront.CustomErrorResponse[]).length,
-        Items: props.customErrorResponses as cloudfront.CustomErrorResponse[],
+        // CloudFront stores an unset response code and page as "" and
+        // `UpdateDistribution` rejects items without them ("The specified
+        // list of custom error responses does not exist or is not valid").
+        Items: (props.customErrorResponses as cloudfront.CustomErrorResponse[]).map((response) => ({
+          ...response,
+          ResponseCode: response.ResponseCode ?? "",
+          ResponsePagePath: response.ResponsePagePath ?? "",
+        })),
       }
     : undefined,
   Comment: props.comment ?? Redacted.make(""),
