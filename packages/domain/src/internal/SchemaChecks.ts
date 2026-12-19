@@ -1,5 +1,3 @@
-import type * as SchemaAST from "effect/SchemaAST";
-
 /**
  * A check a schema holds a value to, as the engine is told of it. `assumes` is
  * what is known of a value the check let through, and `holds` what is enough
@@ -105,8 +103,15 @@ interface Said {
 const exactly = (truth: string): Said => ({ assumes: truth, holds: truth });
 
 /** A text the solver reads: every character written by its code point. */
-const literal = (text: string): string =>
-  `"${[...text].map((char) => `\\u{${char.codePointAt(0)!.toString(16)}}`).join("")}"`;
+const literal = (text: string): string => {
+  let written = "";
+  for (let at = 0; at < text.length;) {
+    const code = text.codePointAt(at)!;
+    written += `\\u{${code.toString(16)}}`;
+    at += code > 0xffff ? 2 : 1;
+  }
+  return `"${written}"`;
+};
 
 /** A lone half of a character: JavaScript reads a text by these, the solver never does. */
 const halved = (text: string) =>
@@ -223,7 +228,7 @@ const textual = (check: Check): Said | undefined => {
       const patterns = check.annotations?.arbitraryConstraint?.patterns;
       const pattern =
         id === "effect/schema/isPattern" && typeof held.source === "string"
-          ? { source: held.source, flags: String(held.flags ?? "") }
+          ? { source: held.source, flags: typeof held.flags === "string" ? held.flags : "" }
           : patterns?.length === 1
             ? patterns[0]
             : undefined;
@@ -504,10 +509,16 @@ export const regex = (source: string, flags: string): string | undefined => {
     const inner = atom();
     const char = peek();
     let re = inner;
-    if (char === "*") (at++, (re = `(re.* ${inner})`));
-    else if (char === "+") (at++, (re = `(re.+ ${inner})`));
-    else if (char === "?") (at++, (re = `(re.opt ${inner})`));
-    else if (char === "{") {
+    if (char === "*") {
+      at++;
+      re = `(re.* ${inner})`;
+    } else if (char === "+") {
+      at++;
+      re = `(re.+ ${inner})`;
+    } else if (char === "?") {
+      at++;
+      re = `(re.opt ${inner})`;
+    } else if (char === "{") {
       const match = /^\{(\d+)(,(\d*))?\}/.exec(source.slice(at));
       if (match === null) throw UNREAD;
       at += match[0].length;
