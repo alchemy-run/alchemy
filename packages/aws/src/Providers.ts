@@ -714,6 +714,7 @@ export const providers = () =>
         InternetMonitor.Monitor,
         IdentityCenter.PermissionSet,
         IdentityCenter.PermissionSetInlinePolicy,
+        IdentityCenter.User,
         IoT.Policy,
         IoT.Thing,
         IoT.ThingType,
@@ -1508,6 +1509,7 @@ export const providers = () =>
           flociDual(IdentityCenter.PermissionSetInlinePolicy, () =>
             IdentityCenter.PermissionSetInlinePolicyProvider(),
           ),
+          flociDual(IdentityCenter.User, () => IdentityCenter.UserProvider()),
           flociDual(Kafka.ServerlessCluster, () => Kafka.ServerlessClusterProvider()),
           flociDual(Kendra.DataSource, () => Kendra.DataSourceProvider()),
           flociDual(Kendra.Index, () => Kendra.IndexProvider()),

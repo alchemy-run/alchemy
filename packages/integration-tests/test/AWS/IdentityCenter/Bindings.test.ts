@@ -98,7 +98,7 @@ describe(
                       )
                     : group.groupId,
                 ...(member === "name"
-                  ? { userName }
+                  ? { userName: Redacted.make(userName) }
                   : {
                       userId:
                         member === "bob"
@@ -246,7 +246,7 @@ describe(
               return yield* AWS.IdentityCenter.GroupMembership("Member", {
                 identityStoreId,
                 groupId: group.groupId,
-                userName,
+                userName: Redacted.make(userName),
               }).pipe(adopt(enabled));
             });
           const refused = yield* Effect.flip(stack.deploy(resources(false)));

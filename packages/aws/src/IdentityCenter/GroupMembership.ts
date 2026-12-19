@@ -4,6 +4,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import {
   adoptionAllowed,
@@ -46,8 +47,12 @@ interface GroupMembershipTarget {
 export type GroupMembershipProps = GroupMembershipTarget &
   (
     | {
-        /** The member's user name, usually an email address. Resolved with `GetUserId`. */
-        userName: string;
+        /**
+         * The member's user name, usually an email address. Resolved with
+         * `GetUserId`. Redacted like `User.userName`, so `alice.userName` passes
+         * straight through.
+         */
+        userName: Redacted.Redacted<string>;
         userId?: never;
       }
     | {
@@ -95,7 +100,7 @@ export interface GroupMembership extends Resource<
  * yield* GroupMembership("AliceEngineering", {
  *   identityStoreId: idc.identityStoreId,
  *   groupId: engineering.groupId,
- *   userName: "alice@example.com",
+ *   userName: Redacted.make("alice@example.com"),
  * });
  * ```
  *
@@ -220,8 +225,8 @@ const deleteMembership = (membership: GroupMembership["Attributes"]) =>
 
 const resolveUserId = Effect.fn(function* (identityStoreId: string, member: GroupMembershipProps) {
   if (member.userId !== undefined) return bareIdentifier(member.userId);
-  const userName = member.userName;
-  const userId = yield* getUserIdByUserName(identityStoreId, userName);
+  const userId = yield* getUserIdByUserName(identityStoreId, member.userName);
+  const userName = Redacted.value(member.userName);
   if (userId === undefined) {
     return yield* new GroupMembershipUserNotFound({
       message: `Identity store '${identityStoreId}' has no user named '${userName}'`,

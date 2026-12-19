@@ -6,6 +6,7 @@ import { Stack } from "alchemy/Stack";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
@@ -136,13 +137,16 @@ export const bareIdentifier = (idOrArn: string): string =>
  * The user ID behind a `userName`, via `GetUserId`; `undefined` when the
  * identity store has no such user.
  */
-export const getUserIdByUserName = Effect.fn(function* (identityStoreId: string, userName: string) {
+export const getUserIdByUserName = Effect.fn(function* (
+  identityStoreId: string,
+  userName: Redacted.Redacted<string>,
+) {
   const response = yield* retryIdentityCenter(
     identitystore
       .getUserId({
         IdentityStoreId: identityStoreId,
         AlternateIdentifier: {
-          UniqueAttribute: { AttributePath: "userName", AttributeValue: userName },
+          UniqueAttribute: { AttributePath: "userName", AttributeValue: Redacted.value(userName) },
         },
       })
       .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined)),

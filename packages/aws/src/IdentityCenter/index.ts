@@ -44,3 +44,4 @@ export * from "./PermissionSet.ts";
 export * from "./PermissionSetInlinePolicy.ts";
 export * from "./UpdateUser.ts";
 export * from "./UpdateUserHttp.ts";
+export * from "./User.ts";
