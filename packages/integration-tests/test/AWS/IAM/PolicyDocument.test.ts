@@ -1,3 +1,4 @@
+import * as AWS from "@alchemy.run/aws";
 import type { IamAction } from "@alchemy.run/aws/IAM/actions.generated";
 import {
   compactPolicyStatements,
@@ -12,7 +13,12 @@ import {
 } from "@alchemy.run/aws/IAM/Policy";
 import { fitRoleBindingPolicy } from "@alchemy.run/aws/internal/RoleBindingPolicy";
 import { describe, expect, it } from "@alchemy.run/test";
+import * as Test from "@alchemy.run/test/Alchemy";
+import * as iam from "@distilled.cloud/aws/iam";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+
+const { test } = Test.make({ providers: AWS.providers() });
 
 const document: PolicyDocument = {
   Version: "2012-10-17",
@@ -892,5 +898,249 @@ describe("fitPolicyStatements", tags, () => {
       expect(failure.sizeBytes).toBe(fitPolicyStatements(statements, 0).sizeBytes + other.length);
       expect(failure.message).toContain(String(failure.sizeBytes));
     }),
+  );
+});
+
+/**
+ * IAM's own verdict, from its policy simulator: every request in a fixed set
+ * is decided the same by a policy and by each of its compacted forms. The
+ * simulator creates nothing; it only evaluates the documents it is given.
+ */
+describe("compaction against the IAM policy simulator", () => {
+  const actionNames = [
+    "s3:GetObject",
+    "s3:GetObjectVersion",
+    "s3:PutObject",
+    "s3:DeleteObject",
+    "s3:ListBucket",
+    "sqs:SendMessage",
+    "sqs:ReceiveMessage",
+    "dynamodb:GetItem",
+    "dynamodb:PutItem",
+  ];
+  const resourceArns = [
+    "arn:aws:s3:::bucket-a",
+    "arn:aws:s3:::bucket-a/x",
+    "arn:aws:s3:::bucket-a/logs/y",
+    "arn:aws:s3:::bucket-b/x",
+    "arn:aws:s3:::bucket-ab/x",
+    "arn:aws:s3:::Bucket-a/x",
+    "arn:aws:sqs:us-east-1:111122223333:orders",
+    "arn:aws:sqs:us-east-1:111122223333:orders-dlq",
+    "arn:aws:sqs:us-west-2:111122223333:orders",
+    "arn:aws:sqs:us-east-1:444455556666:orders",
+    "arn:aws:dynamodb:us-east-1:111122223333:table/users",
+    "arn:aws:dynamodb:us-east-1:111122223333:table/users/index/by-email",
+    "arn:aws:dynamodb:us-east-1:111122223333:table/orders",
+  ];
+  const actionPatterns = [
+    ...actionNames,
+    "*",
+    "s3:*",
+    "s3:Get*",
+    "s3:*Object",
+    "s3:?etObject",
+    "S3:getobject",
+    "s3:GETOBJECT*",
+    "sqs:*",
+    "sqs:*Message",
+    "dynamodb:*Item",
+    "dynamodb:*",
+  ];
+  const resourcePatterns = [
+    ...resourceArns,
+    "*",
+    "arn:aws:s3:::*",
+    "arn:aws:s3:::bucket-*",
+    "arn:aws:s3:::bucket-a/*",
+    "arn:aws:s3:::bucket-a/logs/*",
+    "arn:aws:s3:::bucket-?/x",
+    "arn:aws:s3:::bucket-a*",
+    "arn:aws:s3:::*/x",
+    "arn:aws:sqs:*:111122223333:orders",
+    "arn:aws:sqs:us-east-1:111122223333:*",
+    "arn:aws:sqs:us-east-1:111122223333:orders*",
+    "arn:aws:sqs:*:*:orders",
+    // A wildcard where further `:`-separated parts follow in the request.
+    "arn:aws:sqs:us-east-1:*",
+    "arn:aws:sqs:*",
+    "arn:aws:*:us-east-1:111122223333:*",
+    "arn:aws:dynamodb:us-east-1:111122223333:table/*",
+    "arn:aws:dynamodb:us-east-1:111122223333:table/users*",
+    "arn:aws:dynamodb:*:*:table/users/index/*",
+  ];
+  const conditions: NonNullable<PolicyStatement["Condition"]>[] = [
+    { Bool: { "aws:SecureTransport": "true" } },
+    { Bool: { "aws:SecureTransport": "false" } },
+    { StringEquals: { "aws:PrincipalTag/team": "payments" } },
+  ];
+
+  const policies = () => {
+    let seed = 3472;
+    const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const pick = <T>(values: readonly T[]) => values[Math.floor(random() * values.length)]!;
+    const some = <T>(values: readonly T[], max: number) =>
+      Array.from({ length: 1 + Math.floor(random() * max) }, () => pick(values));
+    const statement = (): PolicyStatement => ({
+      ...(random() < 0.3 ? { Sid: pick(["One", "Two", "Three"]) } : {}),
+      Effect: random() < 0.2 ? "Deny" : "Allow",
+      ...(random() < 0.08
+        ? { NotAction: some(actionPatterns, 2) }
+        : { Action: some(actionPatterns, 3) }),
+      Resource: some(resourcePatterns, 4),
+      ...(random() < 0.25 ? { Condition: pick(conditions) } : {}),
+    });
+    const handPicked: PolicyStatement[][] = [
+      // Does a wildcard cover what follows a later `:`?
+      [
+        grant(["sqs:SendMessage"], ["arn:aws:sqs:us-east-1:*"]),
+        grant(["sqs:SendMessage"], ["arn:aws:sqs:us-east-1:111122223333:orders"]),
+        grant(["sqs:ReceiveMessage"], ["arn:aws:sqs:*"]),
+        grant(["sqs:ReceiveMessage"], ["arn:aws:sqs:us-west-2:111122223333:orders"]),
+      ],
+      // Action case, resource case.
+      [
+        grant(["S3:getobject", "s3:GetObject", "s3:GETOBJECT*"], ["arn:aws:s3:::bucket-a/*"]),
+        grant(["s3:GetObject"], ["arn:aws:s3:::Bucket-a/x", "arn:aws:s3:::bucket-a/x"]),
+      ],
+      // A Deny beside the Allow it carves out of, and a covered Deny.
+      [
+        grant(["s3:*"], ["*"]),
+        grant(["s3:GetObject"], ["arn:aws:s3:::bucket-a/x"]),
+        grant(["s3:*"], ["arn:aws:s3:::bucket-a/logs/*"], { Effect: "Deny" }),
+        grant(["s3:GetObject"], ["arn:aws:s3:::bucket-a/logs/y"], { Effect: "Deny" }),
+      ],
+      // One-character and any-length wildcards beside each other.
+      [
+        grant(["s3:GetObject"], ["arn:aws:s3:::bucket-?/x", "arn:aws:s3:::bucket-*/x"]),
+        grant(["s3:PutObject"], ["arn:aws:s3:::bucket-a/*", "arn:aws:s3:::bucket-?/*"]),
+        grant(["s3:DeleteObject"], ["arn:aws:s3:::bucket-?/x", "arn:aws:s3:::bucket-a/x"]),
+      ],
+      // The same grant with and without a condition.
+      [
+        grant(["dynamodb:GetItem"], ["arn:aws:dynamodb:us-east-1:111122223333:table/*"]),
+        grant(["dynamodb:GetItem"], ["arn:aws:dynamodb:us-east-1:111122223333:table/users"], {
+          Condition: { Bool: { "aws:SecureTransport": "true" } },
+        }),
+        grant(["dynamodb:*"], ["arn:aws:dynamodb:us-east-1:111122223333:table/orders"], {
+          Condition: { Bool: { "aws:SecureTransport": "true" } },
+        }),
+        grant(["dynamodb:PutItem"], ["arn:aws:dynamodb:us-east-1:111122223333:table/orders"]),
+      ],
+    ];
+    return [
+      ...handPicked,
+      ...Array.from({ length: 116 }, () =>
+        Array.from({ length: 2 + Math.floor(random() * 7) }, statement),
+      ),
+    ];
+  };
+
+  const contexts: iam.ContextEntry[][] = [
+    [
+      {
+        ContextKeyName: "aws:SecureTransport",
+        ContextKeyType: "boolean",
+        ContextKeyValues: ["true"],
+      },
+      {
+        ContextKeyName: "aws:PrincipalTag/team",
+        ContextKeyType: "string",
+        ContextKeyValues: ["payments"],
+      },
+    ],
+    [
+      {
+        ContextKeyName: "aws:SecureTransport",
+        ContextKeyType: "boolean",
+        ContextKeyValues: ["false"],
+      },
+      {
+        ContextKeyName: "aws:PrincipalTag/team",
+        ContextKeyType: "string",
+        ContextKeyValues: ["search"],
+      },
+    ],
+  ];
+
+  /** IAM's decision for every action on every resource, under `context`. */
+  const decide = Effect.fn(function* (document: string | undefined, context: iam.ContextEntry[]) {
+    if (document === undefined) return {};
+    const results = yield* iam.simulateCustomPolicy
+      .items({
+        PolicyInputList: [document],
+        ActionNames: actionNames,
+        ResourceArns: resourceArns,
+        ContextEntries: context,
+      })
+      .pipe(Stream.runCollect);
+    const decisions: Record<string, string> = {};
+    for (const result of results) {
+      for (const resource of result.ResourceSpecificResults ?? []) {
+        decisions[`${result.EvalActionName} ${resource.EvalResourceName}`] =
+          resource.EvalResourceDecision;
+      }
+    }
+    return decisions;
+  });
+
+  test.provider(
+    "IAM decides every request the same for a policy and each of its compacted forms",
+    () =>
+      Effect.gen(function* () {
+        const tally = { allowed: 0, explicitDeny: 0, implicitDeny: 0, smaller: 0, pruned: 0 };
+        yield* Effect.forEach(
+          policies(),
+          Effect.fn(function* (statements) {
+            const render = (compacted: readonly PolicyStatement[]) =>
+              compacted.length === 0
+                ? undefined
+                : JSON.stringify({ Version: "2012-10-17", Statement: compacted });
+            const original = fitPolicyStatements(statements, Number.MAX_SAFE_INTEGER);
+            expect(original.level).toBe("as-written");
+            const forms = {
+              merged: render(compactPolicyStatements(statements, "merged")),
+              unlabeled: render(compactPolicyStatements(statements, "unlabeled")),
+              pruned: render(compactPolicyStatements(statements, "pruned")),
+              smallest: fitPolicyStatements(statements, 0).document,
+            };
+            if (forms.smallest!.length < original.document!.length) tally.smaller++;
+            if (forms.pruned!.length < forms.unlabeled!.length) tally.pruned++;
+            for (const context of contexts) {
+              const expected = yield* decide(original.document, context);
+              expect(Object.keys(expected)).toHaveLength(actionNames.length * resourceArns.length);
+              for (const decision of Object.values(expected)) {
+                tally[decision as "allowed" | "explicitDeny" | "implicitDeny"]++;
+              }
+              for (const [level, document] of Object.entries(forms)) {
+                expect(
+                  yield* decide(document, context),
+                  `${level}: ${original.document} → ${document}`,
+                ).toEqual(expected);
+              }
+            }
+          }),
+          { concurrency: 4, discard: true },
+        );
+        // In IAM a wildcard does match across the `:` of an ARN. Compaction
+        // doesn't rely on it either way: it compares segment by segment.
+        const crossing = yield* decide(
+          JSON.stringify({
+            Version: "2012-10-17",
+            Statement: [grant(["sqs:SendMessage"], ["arn:aws:sqs:us-east-1:*"])],
+          }),
+          contexts[0]!,
+        );
+        expect(crossing["sqs:SendMessage arn:aws:sqs:us-east-1:111122223333:orders"]).toBe(
+          "allowed",
+        );
+        // The policies must reach every kind of decision, and be compacted.
+        expect(tally.allowed).toBeGreaterThan(500);
+        expect(tally.explicitDeny).toBeGreaterThan(200);
+        expect(tally.implicitDeny).toBeGreaterThan(500);
+        expect(tally.smaller).toBeGreaterThan(30);
+        expect(tally.pruned).toBeGreaterThan(20);
+      }),
+    { tags: ["provider:aws", "provider:aws:iam", "live"], timeout: 300_000 },
   );
 });
