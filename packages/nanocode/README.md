@@ -88,6 +88,9 @@ that shares prompts, history and live events with the native API. It can steer o
 interrupt the current turn. Use `Agent` from `@alchemy.run/nanocode/Cloudflare`
 to deploy the runner with a model, bearer token and optional private sandbox.
 Use `@alchemy.run/nanocode/Client` for the native SDK transport and WebSocket commands.
+It also re-exports the SDK's browser utilities unchanged: `Config` for chat state,
+`TabLeader` for tab coordination, `Capabilities` for browser hand tools, `Subagents`
+for the subagent tree, `Retry`, and the rendering helpers.
 Use [`Nanocode.Api`](../../examples/nanocode/remote.ts) for the Distilled Effect
 client. It covers session and turn operations, cancellation, event streams,
 files, blobs, hands, side questions and subagent management. Provide a credentials layer per caller.
