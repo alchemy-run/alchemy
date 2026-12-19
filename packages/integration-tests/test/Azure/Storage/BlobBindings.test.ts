@@ -340,13 +340,13 @@ describe("Storage blob bindings on an Azure Function", LIVE, () => {
   // SAS: Storage Blob Data Reader + custom `blobs/write`, `blobs/add/action` on
   // the `signed` container, and the delegation-key action on its account.
 
-  describe("SignPutBlobUrl / SignGetBlobUrl", () => {
+  describe("PresignUploadBlockBlob / PresignDownloadBlob", () => {
     test(
       "a create-only upload URL and a download URL signed with a user delegation key",
       Effect.gen(function* () {
         const name = "signed/upload & more.txt";
         const content = "hello through a SAS";
-        const minted = yield* op("SignPutBlobUrl", {
+        const minted = yield* op("PresignUploadBlockBlob", {
           blob: name,
           overwrite: false,
           expiresIn: 600,
@@ -392,7 +392,7 @@ describe("Storage blob bindings on an Azure Function", LIVE, () => {
         tampered.searchParams.set("sig", "AAAA" + (tampered.searchParams.get("sig") ?? ""));
         expect((yield* put(tampered.href, upload.headers)).status).toBe(403);
 
-        const signedGet = yield* op("SignGetBlobUrl", {
+        const signedGet = yield* op("PresignDownloadBlob", {
           blob: name,
           contentDisposition: 'attachment; filename="upload.txt"',
         });

@@ -4,8 +4,9 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type { BlobContainer } from "./BlobContainer.ts";
+import type { DownloadBlob } from "./DownloadBlob.ts";
 
-export interface SignGetBlobUrlRequest {
+export interface PresignDownloadBlobRequest {
   /** Blob name (key) to mint a signed download URL for. */
   blob: string;
   /**
@@ -23,7 +24,7 @@ export interface SignGetBlobUrlRequest {
 }
 
 /** A request signed by a blob SAS binding. */
-export interface SignedBlobRequest {
+export interface PresignedBlobRequest {
   /** HTTP method the URL authorizes. */
   readonly method: "GET" | "PUT";
   /** The blob URL with its user delegation SAS. */
@@ -33,16 +34,18 @@ export interface SignedBlobRequest {
 }
 
 /** The SAS could not be signed with the user delegation key. */
-export class SignedBlobUrlFailed extends Data.TaggedError("Azure.Storage.SignedBlobUrlFailed")<{
+export class PresignBlobFailed extends Data.TaggedError("Azure.Storage.PresignBlobFailed")<{
   message: string;
   cause?: unknown;
 }> {}
 
-export type SignBlobUrlError = SignedBlobUrlFailed | blob.GetServiceUserDelegationKeyError;
+export type PresignBlobError = PresignBlobFailed | blob.GetServiceUserDelegationKeyError;
 
 /**
- * Mint signed download (GET) URLs for blobs in a {@link BlobContainer}, so a
- * browser can fetch a private blob without Azure credentials.
+ * Presign {@link DownloadBlob}: mint download (GET) URLs for blobs in a
+ * {@link BlobContainer}, so a browser can fetch a private blob without Azure
+ * credentials. A SAS signs the blob and the response overrides, not request
+ * headers, so the request takes those fields only.
  *
  * The URL carries a user delegation SAS: the host's own Entra identity
  * requests a delegation key from the Blob service and signs the SAS with it,
@@ -52,18 +55,18 @@ export type SignBlobUrlError = SignedBlobUrlFailed | blob.GetServiceUserDelegati
  * `blobServices/generateUserDelegationKey/action` on the account. See
  * [user delegation SAS](https://learn.microsoft.com/rest/api/storageservices/create-user-delegation-sas).
  *
- * ### Signing Download URLs
- * **Example:** Mint a signed GET URL
+ * ### Presigning Download URLs
+ * **Example:** Mint a presigned GET URL
  * ```typescript
- * const signGetBlobUrl = yield* Azure.Storage.SignGetBlobUrl(files);
- * const { url } = yield* signGetBlobUrl({ blob: "reports/2026.pdf" });
+ * const presignDownloadBlob = yield* Azure.Storage.PresignDownloadBlob(files);
+ * const { url } = yield* presignDownloadBlob({ blob: "reports/2026.pdf" });
  * // hand `url` to a browser — it downloads the blob without credentials
- * // …provided with Effect.provide(Azure.Storage.SignGetBlobUrlHttp)
+ * // …provided with Effect.provide(Azure.Storage.PresignDownloadBlobHttp)
  * ```
  *
  * **Example:** Custom expiry, served as an attachment
  * ```typescript
- * const { url } = yield* signGetBlobUrl({
+ * const { url } = yield* presignDownloadBlob({
  *   blob: "reports/2026.pdf",
  *   expiresIn: 3600,
  *   contentType: "application/pdf",
@@ -73,16 +76,18 @@ export type SignBlobUrlError = SignedBlobUrlFailed | blob.GetServiceUserDelegati
  *
  * @binding
  */
-export interface SignGetBlobUrl extends Binding.Service<
-  SignGetBlobUrl,
-  "Azure.Storage.SignGetBlobUrl",
+export interface PresignDownloadBlob extends Binding.Service<
+  PresignDownloadBlob,
+  "Azure.Storage.PresignDownloadBlob",
   (
     container: BlobContainer,
   ) => Effect.Effect<
     (
-      request: SignGetBlobUrlRequest,
-    ) => Effect.Effect<SignedBlobRequest, SignBlobUrlError, RuntimeContext>
+      request: PresignDownloadBlobRequest,
+    ) => Effect.Effect<PresignedBlobRequest, PresignBlobError, RuntimeContext>
   >
 > {}
 
-export const SignGetBlobUrl = Binding.Service<SignGetBlobUrl>("Azure.Storage.SignGetBlobUrl");
+export const PresignDownloadBlob = Binding.Service<PresignDownloadBlob>(
+  "Azure.Storage.PresignDownloadBlob",
+);

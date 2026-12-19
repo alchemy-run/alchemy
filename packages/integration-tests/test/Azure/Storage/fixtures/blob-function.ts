@@ -207,8 +207,8 @@ export default class BlobBindingsFunction extends Azure.Functions.Function<BlobB
 
       StartCopyBlob: yield* S.StartCopyBlob(copies),
 
-      SignGetBlobUrl: yield* S.SignGetBlobUrl(signed),
-      SignPutBlobUrl: yield* S.SignPutBlobUrl(signed),
+      PresignDownloadBlob: yield* S.PresignDownloadBlob(signed),
+      PresignUploadBlockBlob: yield* S.PresignUploadBlockBlob(signed),
 
       DeleteBlob: yield* S.DeleteBlob(deletes),
 
@@ -338,8 +338,8 @@ export default class BlobBindingsFunction extends Azure.Functions.Function<BlobB
         Azure.Storage.BlobContainerReadHttp,
         Azure.Storage.BlobContainerWriteHttp,
         Azure.Storage.BlobContainerReadWriteHttp,
-        Azure.Storage.SignGetBlobUrlHttp,
-        Azure.Storage.SignPutBlobUrlHttp,
+        Azure.Storage.PresignDownloadBlobHttp,
+        Azure.Storage.PresignUploadBlockBlobHttp,
       ),
     ),
   ),

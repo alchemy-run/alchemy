@@ -9,11 +9,11 @@ import * as Layer from "effect/Layer";
 import * as AzureBindings from "../../AzureBindings.ts";
 import type { BlobContainer } from "../BlobContainer.ts";
 import { BlobRoles, GrantOnScope, type BlobRole } from "../BlobContainerHttp.ts";
-import { SignedBlobUrlFailed, type SignedBlobRequest } from "../SignGetBlobUrl.ts";
+import { PresignBlobFailed, type PresignedBlobRequest } from "../PresignDownloadBlob.ts";
 
 /**
- * Shared scaffolding for the blob SAS bindings (`SignGetBlobUrl`,
- * `SignPutBlobUrl`): a user delegation SAS, signed with a key the host's own
+ * Shared scaffolding for the blob SAS bindings (`PresignDownloadBlob`,
+ * `PresignUploadBlockBlob`): a user delegation SAS, signed with a key the host's own
  * Entra identity requests from the Blob service. No account key is read or
  * stored.
  *
@@ -58,7 +58,7 @@ export interface BlobSasParts {
 }
 
 export const makeBlobSasBinding = <I>(options: {
-  /** Fully-qualified binding tag, e.g. `Azure.Storage.SignGetBlobUrl`. */
+  /** Fully-qualified binding tag, e.g. `Azure.Storage.PresignDownloadBlob`. */
   readonly tag: string;
   readonly method: "GET" | "PUT";
   /** Role on the container: a SAS grants at most what its signer may do. */
@@ -143,7 +143,7 @@ export const makeBlobSasBinding = <I>(options: {
         const secret = yield* Effect.fromResult(Base64.decode(key.Value)).pipe(
           Effect.mapError(
             (cause) =>
-              new SignedBlobUrlFailed({ message: "The user delegation key is not base64", cause }),
+              new PresignBlobFailed({ message: "The user delegation key is not base64", cause }),
           ),
         );
         const signature = yield* Effect.gen(function* () {
@@ -155,7 +155,7 @@ export const makeBlobSasBinding = <I>(options: {
         }).pipe(
           Effect.provide(MacLive),
           Effect.mapError(
-            (cause) => new SignedBlobUrlFailed({ message: "HMAC-SHA256 signing failed", cause }),
+            (cause) => new PresignBlobFailed({ message: "HMAC-SHA256 signing failed", cause }),
           ),
         );
         const query = new URLSearchParams({
@@ -179,7 +179,7 @@ export const makeBlobSasBinding = <I>(options: {
           method: options.method,
           url: `${accountUrl}/${name}/${encodePath(parts.blob)}?${query}`,
           headers: { ...options.headers },
-        } satisfies SignedBlobRequest;
+        } satisfies PresignedBlobRequest;
       });
     });
   });

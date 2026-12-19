@@ -1,23 +1,23 @@
 import * as Layer from "effect/Layer";
 import { BlobRoles } from "./BlobContainerHttp.ts";
 import { makeBlobSasBinding } from "./internal/BlobSas.ts";
-import { SignGetBlobUrl, type SignGetBlobUrlRequest } from "./SignGetBlobUrl.ts";
+import { PresignDownloadBlob, type PresignDownloadBlobRequest } from "./PresignDownloadBlob.ts";
 
 /**
- * Implementation of {@link SignGetBlobUrl}: a user delegation SAS signed with
+ * Implementation of {@link PresignDownloadBlob}: a user delegation SAS signed with
  * a key the host's Entra identity requests (`Get User Delegation Key`).
  *
  * @layer
- * @provides Azure.Storage.SignGetBlobUrl
+ * @provides Azure.Storage.PresignDownloadBlob
  */
-export const SignGetBlobUrlHttp = Layer.effect(
-  SignGetBlobUrl,
+export const PresignDownloadBlobHttp = Layer.effect(
+  PresignDownloadBlob,
   makeBlobSasBinding({
-    tag: "Azure.Storage.SignGetBlobUrl",
+    tag: "Azure.Storage.PresignDownloadBlob",
     method: "GET",
     role: BlobRoles.Reader,
     headers: {},
-    parts: (request: SignGetBlobUrlRequest) => ({
+    parts: (request: PresignDownloadBlobRequest) => ({
       blob: request.blob,
       expiresIn: request.expiresIn,
       permissions: "r",

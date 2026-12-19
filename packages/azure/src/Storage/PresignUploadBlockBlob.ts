@@ -2,9 +2,10 @@ import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { BlobContainer } from "./BlobContainer.ts";
-import type { SignBlobUrlError, SignedBlobRequest } from "./SignGetBlobUrl.ts";
+import type { PresignBlobError, PresignedBlobRequest } from "./PresignDownloadBlob.ts";
+import type { UploadBlockBlob } from "./UploadBlockBlob.ts";
 
-export interface SignPutBlobUrlRequest {
+export interface PresignUploadBlockBlobRequest {
   /** Blob name (key) to mint a signed upload URL for. */
   blob: string;
   /**
@@ -21,9 +22,9 @@ export interface SignPutBlobUrlRequest {
 }
 
 /**
- * Mint signed upload (PUT) URLs for block blobs in a {@link BlobContainer},
- * so a browser can upload straight to the container without Azure
- * credentials and without routing the body through the host.
+ * Presign {@link UploadBlockBlob}: mint upload (PUT) URLs for block blobs in
+ * a {@link BlobContainer}, so a browser can upload straight to the container
+ * without Azure credentials and without routing the body through the host.
  *
  * The URL carries a user delegation SAS signed with a key the host's own
  * Entra identity requests, so no account key is read or stored. A SAS signs
@@ -34,31 +35,33 @@ export interface SignPutBlobUrlRequest {
  * the bound container and one with
  * `blobServices/generateUserDelegationKey/action` on the account.
  *
- * ### Signing Upload URLs
+ * ### Presigning Upload URLs
  * **Example:** A create-only upload URL
  * ```typescript
- * const signPutBlobUrl = yield* Azure.Storage.SignPutBlobUrl(uploads);
- * const upload = yield* signPutBlobUrl({
+ * const presignUploadBlockBlob = yield* Azure.Storage.PresignUploadBlockBlob(uploads);
+ * const upload = yield* presignUploadBlockBlob({
  *   blob: "avatars/user-1.png",
  *   overwrite: false, // refused if the blob already exists
  *   expiresIn: 300,
  * });
  * // the browser sends: fetch(upload.url, { method: upload.method, headers: upload.headers, body })
- * // …provided with Effect.provide(Azure.Storage.SignPutBlobUrlHttp)
+ * // …provided with Effect.provide(Azure.Storage.PresignUploadBlockBlobHttp)
  * ```
  *
  * @binding
  */
-export interface SignPutBlobUrl extends Binding.Service<
-  SignPutBlobUrl,
-  "Azure.Storage.SignPutBlobUrl",
+export interface PresignUploadBlockBlob extends Binding.Service<
+  PresignUploadBlockBlob,
+  "Azure.Storage.PresignUploadBlockBlob",
   (
     container: BlobContainer,
   ) => Effect.Effect<
     (
-      request: SignPutBlobUrlRequest,
-    ) => Effect.Effect<SignedBlobRequest, SignBlobUrlError, RuntimeContext>
+      request: PresignUploadBlockBlobRequest,
+    ) => Effect.Effect<PresignedBlobRequest, PresignBlobError, RuntimeContext>
   >
 > {}
 
-export const SignPutBlobUrl = Binding.Service<SignPutBlobUrl>("Azure.Storage.SignPutBlobUrl");
+export const PresignUploadBlockBlob = Binding.Service<PresignUploadBlockBlob>(
+  "Azure.Storage.PresignUploadBlockBlob",
+);
