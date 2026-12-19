@@ -191,6 +191,14 @@ const fileSteps = (files: ReadonlyArray<TemplateFile>) =>
   });
 
 /**
+ * E2B evaluates an `ENV` value as `printf "%s" "<value>"` in the build
+ * sandbox. It escapes `\`, `"`, backticks and `$(` first, but not `$`, so
+ * `$VAR` would expand and `\$` keeps its backslash. A `$` written as an
+ * unset variable's default comes back as `$`, so values arrive unchanged.
+ */
+const literalEnv = (value: string) => value.replaceAll("$", "${__ALCHEMY_UNSET__:-$}");
+
+/**
  * Plans a build: the lowered source (if any), then `env`, `files` and `run`
  * as E2B steps, hashed.
  */
@@ -207,7 +215,12 @@ export const planTemplateBuild = (spec: TemplateBuildSpec, lowered?: LoweredSour
     const steps: PlannedStep[] = [
       ...(lowered?.steps ?? []),
       ...(spec.env && Object.keys(spec.env).length > 0
-        ? [{ type: "ENV" as const, args: Object.entries(spec.env).flat() }]
+        ? [
+            {
+              type: "ENV" as const,
+              args: Object.entries(spec.env).flatMap(([key, value]) => [key, literalEnv(value)]),
+            },
+          ]
         : []),
       ...files.map((file) => file.step),
       ...(spec.run ?? []).map((command) => ({ type: "RUN" as const, args: [command] })),
