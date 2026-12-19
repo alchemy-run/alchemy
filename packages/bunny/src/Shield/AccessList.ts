@@ -183,9 +183,9 @@ export const AccessListProvider = () =>
       const toAttrs = Effect.fn(function* (shieldZoneId: number, list: shield.AccessListDetails) {
         const type = nameOf(ACCESS_LIST_TYPES, list.type);
         const action = nameOf(ACCESS_LIST_ACTIONS, list.action);
-        if (!list.name || !type || !action || action === "none") {
+        if (!type || !action || action === "none") {
           return yield* new ShieldUnexpectedResponse({
-            message: `bunny.net answered access list ${list.listId} of Shield zone ${shieldZoneId} without its name, type or action`,
+            message: `bunny.net answered access list ${list.listId} of Shield zone ${shieldZoneId} without its type or action`,
           });
         }
         return {

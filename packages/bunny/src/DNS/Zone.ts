@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import type { Providers } from "../Providers.ts";
 import { DEFAULT_SOA_EMAIL, toZoneAttrs } from "./internal.ts";
 
-/** bunny.net answered a DNS zone without the members every zone has. */
+/** A DNS zone's domain is taken, but this account can't see the zone. */
 export class DnsZoneUnexpectedResponse extends Data.TaggedError("DnsZoneUnexpectedResponse")<{
   readonly message: string;
 }> {}
@@ -254,13 +254,7 @@ export const ZoneProvider = () =>
       const disableDnsSec = yield* core.disableDnsZoneDnsSec;
 
       const toAttrs = Effect.fn(function* (zone: core.DnsZoneModel, ds: ZoneDsRecord | undefined) {
-        const { Id, Domain, Nameserver1, Nameserver2 } = zone;
-        if (Id === undefined || !Domain || !Nameserver1 || !Nameserver2) {
-          return yield* new DnsZoneUnexpectedResponse({
-            message: `bunny.net DNS zone "${Domain ?? Id}" is missing its id, domain or nameservers`,
-          });
-        }
-        return toZoneAttrs({ ...zone, Id, Domain, Nameserver1, Nameserver2 }, ds);
+        return toZoneAttrs(zone, ds);
       });
 
       // Lite view: a zone's settings without its records.
@@ -320,7 +314,7 @@ export const ZoneProvider = () =>
             (yield* add({ Domain: domain }).pipe(
               Effect.catchTag("DnsZoneNameTaken", () => observe(undefined, domain)),
             ));
-          if (zone?.Id === undefined) {
+          if (!zone) {
             return yield* new DnsZoneUnexpectedResponse({
               message: `bunny.net DNS zone "${domain}" is taken, but this account can't see it`,
             });

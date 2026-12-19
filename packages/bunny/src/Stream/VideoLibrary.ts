@@ -11,7 +11,7 @@ import * as Stream from "effect/Stream";
 import { looksAlchemyNamed } from "../internal/Ownership.ts";
 import type { Providers } from "../Providers.ts";
 
-/** bunny.net answered a video library without the members every library has. */
+/** A video library's pull zone has no hostname, or its name is taken by a library this account can't see. */
 export class VideoLibraryUnexpectedResponse extends Data.TaggedError(
   "VideoLibraryUnexpectedResponse",
 )<{
@@ -510,7 +510,7 @@ const observedSettings = (
   library: core.VideoLibraryModel,
   pullZone: core.PullZoneModel,
 ): Settings => ({
-  Name: library.Name ?? "",
+  Name: library.Name,
   EnabledResolutions: library.EnabledResolutions ?? "",
   EncodingTier: library.EncodingTier ?? 0,
   OutputCodecs: library.OutputCodecs ?? "",
@@ -578,21 +578,8 @@ export const VideoLibraryProvider = () =>
       const addBlockedReferrer = yield* core.addVideoLibraryBlockedReferrer;
       const removeBlockedReferrer = yield* core.removeVideoLibraryBlockedReferrer;
 
-      /** A library that is there, with the members every library has. */
+      /** A library that is there, with the hostname of its pull zone. */
       const complete = Effect.fn(function* (library: core.VideoLibraryModel) {
-        if (
-          library.Id === undefined ||
-          !library.Name ||
-          library.PullZoneId === undefined ||
-          library.StorageZoneId === undefined ||
-          !library.ApiKey ||
-          !library.ReadOnlyApiKey ||
-          !library.WebhookSigningSecret
-        ) {
-          return yield* new VideoLibraryUnexpectedResponse({
-            message: `bunny.net video library "${library.Name ?? library.Id}" is missing its id, name, pull zone, storage zone or keys`,
-          });
-        }
         const pullZone = yield* getPullZone({ id: library.PullZoneId });
         const hostnames = pullZone.Hostnames ?? [];
         const hostname = (hostnames.find((host) => host.IsSystemHostname) ?? hostnames[0])?.Value;

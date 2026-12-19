@@ -2,15 +2,9 @@ import * as core from "@distilled.cloud/bunny/core";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type { Providers } from "../Providers.ts";
 import { withPullZoneLock } from "./internal.ts";
-
-/** bunny.net answered an edge rule without its GUID. */
-export class EdgeRuleUnexpectedResponse extends Data.TaggedError("EdgeRuleUnexpectedResponse")<{
-  readonly message: string;
-}> {}
 
 // The index of each name is bunny.net's numeric enum value.
 const ACTION_TYPES = [
@@ -322,11 +316,6 @@ export const EdgeRuleProvider = () =>
         );
 
       const toAttrs = Effect.fn(function* (pullZoneId: number, rule: core.EdgeRuleV2Model) {
-        if (!rule.Guid) {
-          return yield* new EdgeRuleUnexpectedResponse({
-            message: `bunny.net answered an edge rule of pull zone ${pullZoneId} without its GUID`,
-          });
-        }
         return {
           pullZoneId,
           edgeRuleId: rule.Guid,

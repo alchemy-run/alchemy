@@ -11,7 +11,7 @@ import * as Stream from "effect/Stream";
 import { looksAlchemyNamed } from "../internal/Ownership.ts";
 import type { Providers } from "../Providers.ts";
 
-/** bunny.net answered a storage zone without the members every zone has. */
+/** A storage zone's name is taken, but this account can't see the zone. */
 export class StorageZoneUnexpectedResponse extends Data.TaggedError(
   "StorageZoneUnexpectedResponse",
 )<{
@@ -355,18 +355,6 @@ export const StorageZoneProvider = () =>
       const list = yield* core.listStorageZones;
 
       const toAttrs = Effect.fn(function* (zone: core.StorageZoneModel) {
-        if (
-          zone.Id === undefined ||
-          !zone.Name ||
-          !zone.Region ||
-          !zone.StorageHostname ||
-          !zone.Password ||
-          !zone.ReadOnlyPassword
-        ) {
-          return yield* new StorageZoneUnexpectedResponse({
-            message: `bunny.net storage zone "${zone.Name ?? zone.Id}" is missing its id, name, region, hostname or passwords`,
-          });
-        }
         return {
           storageZoneId: zone.Id,
           name: zone.Name,
@@ -399,27 +387,23 @@ export const StorageZoneProvider = () =>
           if (zone && zone.Deleted !== true) return zone;
         }
         const found = yield* findByName(name);
-        // The list omits the passwords; read the zone itself.
-        return found?.Id === undefined
-          ? undefined
-          : yield* get({ id: found.Id }).pipe(
+        return found
+          ? yield* get({ id: found.Id }).pipe(
               Effect.catchTag("StorageZoneNotFound", () => Effect.undefined),
-            );
+            )
+          : undefined;
       });
 
       return {
         stables: ["storageZoneId", "name", "region", "tier", "storageHostname"],
 
-        // The list omits the passwords, so each owned zone is read itself.
         list: () =>
           list.items({ page: 1, perPage: 1000 }).pipe(
             Stream.filter((zone) => zone.Deleted !== true && looksAlchemyNamed(zone.Name)),
             Stream.mapEffect((zone) =>
-              zone.Id === undefined
-                ? Effect.undefined
-                : get({ id: zone.Id }).pipe(
-                    Effect.catchTag("StorageZoneNotFound", () => Effect.undefined),
-                  ),
+              get({ id: zone.Id }).pipe(
+                Effect.catchTag("StorageZoneNotFound", () => Effect.undefined),
+              ),
             ),
             Stream.filter((zone) => zone !== undefined),
             Stream.mapEffect(toAttrs),
@@ -468,7 +452,7 @@ export const StorageZoneProvider = () =>
               FtpEnabled: news.ftpEnabled ?? false,
               SftpEnabled: news.sftpEnabled ?? false,
             }).pipe(Effect.catchTag("StorageZoneNameTaken", () => observe(undefined, name))));
-          if (zone?.Id === undefined) {
+          if (!zone) {
             return yield* new StorageZoneUnexpectedResponse({
               message: `bunny.net storage zone "${name}" is taken, but this account can't see it`,
             });

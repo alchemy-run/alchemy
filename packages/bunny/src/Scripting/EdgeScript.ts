@@ -28,11 +28,6 @@ export type { EdgeScriptRuntimeContext } from "./EdgeScriptRuntimeContext.ts";
 export type { InferEnv } from "./InferEnv.ts";
 export { ScriptBundleNotSingleFile, ScriptTooLarge } from "./ScriptBundle.ts";
 
-/** bunny.net answered an Edge Script without the members every script has. */
-export class EdgeScriptUnexpectedResponse extends Data.TaggedError("EdgeScriptUnexpectedResponse")<{
-  readonly message: string;
-}> {}
-
 /** A published release did not become the script's live release in time. */
 export class EdgeScriptReleaseNotLive extends Data.TaggedError("EdgeScriptReleaseNotLive")<{
   readonly scriptId: number;
@@ -1000,11 +995,6 @@ export const EdgeScriptProvider = () =>
         script: scripting.EdgeScriptModel,
         known: { codeHash: string; secretHashes: Record<string, string> },
       ) {
-        if (script.Id === undefined || !script.Name || !script.DeploymentKey) {
-          return yield* new EdgeScriptUnexpectedResponse({
-            message: `bunny.net Edge Script "${script.Name ?? script.Id}" is missing its id, name or deployment key`,
-          });
-        }
         const pullZone = script.LinkedPullZones?.[0];
         const hostname = script.DefaultHostname ?? pullZone?.DefaultHostname ?? undefined;
         return {
@@ -1051,7 +1041,7 @@ export const EdgeScriptProvider = () =>
         }
         const found = yield* findByName(name);
         // The script itself is the authoritative read (variables, hostname).
-        return found?.Id === undefined ? undefined : yield* getById(found.Id);
+        return found ? yield* getById(found.Id) : undefined;
       });
 
       const secretsOf = (id: number) =>
@@ -1091,7 +1081,7 @@ export const EdgeScriptProvider = () =>
         read: Effect.fn(function* ({ id, olds, output }) {
           const name = output?.name ?? (yield* scriptName(id, olds?.name));
           const script = yield* observe(output?.scriptId, name);
-          if (script?.Id === undefined) return undefined;
+          if (!script) return undefined;
           const secrets = yield* secretsOf(script.Id);
           const codeHash = yield* observedCodeHash(script.Id);
           const attrs = yield* toAttrs(script, {
@@ -1130,11 +1120,6 @@ export const EdgeScriptProvider = () =>
               ScriptType: typeCode(scriptType),
               CreateLinkedPullZone: wantsPullZone(news),
             }));
-          if (script.Id === undefined) {
-            return yield* new EdgeScriptUnexpectedResponse({
-              message: `bunny.net created Edge Script "${name}" without an id`,
-            });
-          }
           const scriptId = script.Id;
 
           // Sync the name.
@@ -1159,7 +1144,7 @@ export const EdgeScriptProvider = () =>
             }
           }
           for (const variable of variables) {
-            if (variable.Id !== undefined && !(variable.Name && variable.Name in env.plain)) {
+            if (!(variable.Name && variable.Name in env.plain)) {
               yield* deleteVariable({ id: scriptId, variableId: variable.Id }).pipe(
                 Effect.catchTag("EdgeScriptVariableNotFound", () => Effect.void),
               );
@@ -1181,7 +1166,7 @@ export const EdgeScriptProvider = () =>
             secretHashes[key] = hash;
           }
           for (const secret of secrets) {
-            if (secret.Id !== undefined && !(secret.Name && secret.Name in env.secrets)) {
+            if (!(secret.Name && secret.Name in env.secrets)) {
               yield* deleteSecret({ id: scriptId, secretId: secret.Id }).pipe(
                 Effect.catchTag("EdgeScriptSecretNotFound", () => Effect.void),
               );
@@ -1266,7 +1251,7 @@ export const EdgeScriptProvider = () =>
             "scriptId" in props
               ? yield* getById(props.scriptId)
               : yield* observe(undefined, props.name);
-          if (script?.Id === undefined) return undefined;
+          if (!script) return undefined;
           const codeHash = yield* observedCodeHash(script.Id);
           return yield* toAttrs(script, { codeHash, secretHashes: {} });
         }),

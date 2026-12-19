@@ -10,7 +10,7 @@ import * as Stream from "effect/Stream";
 import { looksAlchemyNamed } from "../internal/Ownership.ts";
 import type { Providers } from "../Providers.ts";
 
-/** bunny.net answered a log forwarding configuration without the members every one has. */
+/** bunny.net reports an application's log forwarding configuration exists, but doesn't return it. */
 export class LogForwardingUnexpectedResponse extends Data.TaggedError(
   "LogForwardingUnexpectedResponse",
 )<{
@@ -179,11 +179,6 @@ export const LogForwardingProvider = () =>
       const listApplications = yield* containers.listApplications;
 
       const toAttrs = Effect.fn(function* (config: containers.LogForwardingConfiguration) {
-        if (!config.id || !config.app || !config.endpoint || config.port === undefined) {
-          return yield* new LogForwardingUnexpectedResponse({
-            message: `bunny.net log forwarding configuration "${config.id ?? config.app}" is missing its id, application, endpoint or port`,
-          });
-        }
         return {
           logForwardingId: config.id,
           application: config.app,

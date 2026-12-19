@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import { looksAlchemyNamed } from "../internal/Ownership.ts";
 import type { Providers } from "../Providers.ts";
 
-/** bunny.net answered a load balancer, origin group or origin without its id or name. */
+/** A load balancer, origin group or origin's name is taken, but this account can't read it. */
 export class LoadBalancerUnexpectedResponse extends Data.TaggedError(
   "LoadBalancerUnexpectedResponse",
 )<{
@@ -168,11 +168,6 @@ export const LoadBalancerProvider = () =>
       const list = yield* core.listLoadBalancers;
 
       const toAttrs = Effect.fn(function* (lb: core.LoadBalancerProfileModel) {
-        if (lb.LoadBalancerId === undefined || !lb.Name) {
-          return yield* new LoadBalancerUnexpectedResponse({
-            message: `bunny.net load balancer "${lb.Name ?? lb.LoadBalancerId}" is missing its id or name`,
-          });
-        }
         return {
           loadBalancerId: lb.LoadBalancerId,
           name: lb.Name,
@@ -249,7 +244,7 @@ export const LoadBalancerProvider = () =>
             (yield* create({ Name: name, ...settings }).pipe(
               Effect.catchTag("LoadBalancerNameTaken", () => observe(undefined, name)),
             ));
-          if (lb?.LoadBalancerId === undefined) {
+          if (!lb) {
             return yield* new LoadBalancerUnexpectedResponse({
               message: `bunny.net load balancer "${name}" is taken, but this account can't see it`,
             });

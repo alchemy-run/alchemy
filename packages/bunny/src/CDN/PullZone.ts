@@ -14,7 +14,7 @@ import { looksAlchemyNamed } from "../internal/Ownership.ts";
 import type { Providers } from "../Providers.ts";
 import { withPullZoneLock } from "./internal.ts";
 
-/** bunny.net answered a pull zone without the members every zone has. */
+/** A pull zone's name is taken, but this account can't see the zone. */
 export class PullZoneUnexpectedResponse extends Data.TaggedError("PullZoneUnexpectedResponse")<{
   readonly message: string;
 }> {}
@@ -806,11 +806,6 @@ export const PullZoneProvider = () =>
         );
 
       const toAttrs = Effect.fn(function* (zone: core.PullZoneModel, tags: Record<string, string>) {
-        if (zone.Id === undefined || !zone.Name || !zone.ZoneSecurityKey) {
-          return yield* new PullZoneUnexpectedResponse({
-            message: `bunny.net pull zone "${zone.Name ?? zone.Id}" is missing its id, name or security key`,
-          });
-        }
         const hostname =
           zone.Hostnames?.find((host) => host.IsSystemHostname)?.Value ??
           `${zone.Name}.${zone.CnameDomain ?? "b-cdn.net"}`;
@@ -829,12 +824,10 @@ export const PullZoneProvider = () =>
 
       /** The zone's attributes, or `undefined` when it was deleted before its tags were read. */
       const readAttrs = (zone: core.PullZoneModel) =>
-        zone.Id === undefined
-          ? toAttrs(zone, {})
-          : getTags({ id: zone.Id }).pipe(
-              Effect.flatMap((tags) => toAttrs(zone, tagsOf(tags))),
-              Effect.catchTag("PullZoneNotFound", () => Effect.undefined),
-            );
+        getTags({ id: zone.Id }).pipe(
+          Effect.flatMap((tags) => toAttrs(zone, tagsOf(tags))),
+          Effect.catchTag("PullZoneNotFound", () => Effect.undefined),
+        );
 
       // The list's `search` index lags a create by a second or two (a zone
       // made moments ago is missing from it), so scan the plain list, which
@@ -905,7 +898,7 @@ export const PullZoneProvider = () =>
             (yield* add({ Name: name, ...origin }).pipe(
               Effect.catchTag("PullZoneNameTaken", () => observe(undefined, name)),
             ));
-          if (zone?.Id === undefined) {
+          if (!zone) {
             return yield* new PullZoneUnexpectedResponse({
               message: `bunny.net pull zone "${name}" is taken, but this account can't see it`,
             });

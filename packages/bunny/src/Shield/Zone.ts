@@ -698,9 +698,9 @@ export const ZoneProvider = () =>
         responsePages: ReadonlyArray<ShieldResponsePage>,
       ) {
         const plan = nameOf(PLANS, zone.planType);
-        if (zone.shieldZoneId === undefined || zone.pullZoneId == null || !plan) {
+        if (!plan) {
           return yield* new ShieldUnexpectedResponse({
-            message: `bunny.net answered Shield zone ${zone.shieldZoneId} without its id, pull zone or plan`,
+            message: `bunny.net answered Shield zone ${zone.shieldZoneId} with an unknown plan ${zone.planType}`,
           });
         }
         return {
@@ -1105,7 +1105,7 @@ export const ZoneProvider = () =>
             );
           }
           const observed = existing ?? (yield* observe(undefined, pullZoneId));
-          if (observed?.shieldZoneId === undefined) {
+          if (!observed) {
             return yield* new ShieldUnexpectedResponse({
               message: `bunny.net created a Shield zone for pull zone ${pullZoneId} but does not return it`,
             });

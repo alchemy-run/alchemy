@@ -7,7 +7,7 @@ import type {
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
-import type { DnsRecordUnexpectedResponse, RecordProps } from "./Record.ts";
+import type { RecordProps } from "./Record.ts";
 import type { Zone } from "./Zone.ts";
 import type { ZoneRecord } from "./ZoneRead.ts";
 
@@ -126,9 +126,7 @@ export interface WriteZoneClient {
    * value: adding twice makes two. The `A` records of a name share one TTL,
    * as do its `AAAA` records: one added next to others takes theirs.
    */
-  addRecord(
-    record: ZoneRecordInput,
-  ): Effect.Effect<ZoneRecord, AddDnsRecordError | DnsRecordUnexpectedResponse, RuntimeContext>;
+  addRecord(record: ZoneRecordInput): Effect.Effect<ZoneRecord, AddDnsRecordError, RuntimeContext>;
   /**
    * Set a record's settings, as an update of a `Bunny.DNS.Record` does: a
    * setting left out returns to its default. The record's name and type

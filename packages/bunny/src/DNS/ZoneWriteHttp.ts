@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { desiredOf, toAttrs } from "./internal.ts";
-import { DnsRecordUnexpectedResponse } from "./Record.ts";
 import { makeHttpZoneBinding, type ZoneOperations } from "./ZoneHttp.ts";
 import { type WriteZoneClient, ZoneWrite } from "./ZoneWrite.ts";
 
@@ -37,12 +36,7 @@ export const makeWriteZoneClient = (
         Name: record.name ?? "",
         ...desiredOf(record),
       });
-      if (created.Id === undefined) {
-        return yield* new DnsRecordUnexpectedResponse({
-          message: `bunny.net added a ${record.type} record to DNS zone ${id} without an id`,
-        });
-      }
-      return toAttrs(id, record.type, { ...created, Id: created.Id });
+      return toAttrs(id, record.type, created);
     }),
   updateRecord: (recordId, record) =>
     Effect.gen(function* () {

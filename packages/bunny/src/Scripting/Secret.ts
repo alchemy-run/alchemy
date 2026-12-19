@@ -125,18 +125,12 @@ export const SecretProvider = () =>
         name: string,
         hash: string,
       ) =>
-        secret.Id === undefined
-          ? Effect.fail(
-              new SecretUnexpectedResponse({
-                message: `bunny.net edge script secret "${name}" on script ${scriptId} has no id`,
-              }),
-            )
-          : Effect.succeed({
-              scriptId,
-              secretId: secret.Id,
-              name,
-              valueHash: hash,
-            } satisfies SecretAttributes);
+        Effect.succeed({
+          scriptId,
+          secretId: secret.Id,
+          name,
+          valueHash: hash,
+        } satisfies SecretAttributes);
 
       return {
         stables: ["scriptId", "name"],

@@ -12,11 +12,6 @@ import * as Schedule from "effect/Schedule";
 import { looksAlchemyNamed } from "../internal/Ownership.ts";
 import type { Providers } from "../Providers.ts";
 
-/** bunny.net answered a registry call without saving or returning the registry. */
-export class RegistryUnexpectedResponse extends Data.TaggedError("RegistryUnexpectedResponse")<{
-  readonly message: string;
-}> {}
-
 /** The registry is still the image source of one or more applications. */
 export class RegistryInUse extends Data.TaggedError("RegistryInUse")<{
   readonly registryId: number;
@@ -201,11 +196,6 @@ export const RegistryProvider = () =>
       const list = yield* containers.listContainerRegistries;
 
       const toAttrs = Effect.fn(function* (registry: containers.ContainerRegistry) {
-        if (registry.id === undefined || !registry.displayName || !registry.hostName) {
-          return yield* new RegistryUnexpectedResponse({
-            message: `bunny.net container registry "${registry.displayName ?? registry.id}" is missing its id, name or host`,
-          });
-        }
         return {
           registryId: registry.id,
           name: registry.displayName,
@@ -270,13 +260,8 @@ export const RegistryProvider = () =>
           // Observe, then ensure. The old name finds a registry that is
           // being renamed when the id is gone from state.
           const observed = yield* observe(output?.registryId, output?.name ?? name);
-          if (observed?.id === undefined) {
+          if (!observed) {
             const saved = yield* add(body);
-            if (saved.id === undefined || saved.id === null) {
-              return yield* new RegistryUnexpectedResponse({
-                message: `bunny.net did not save container registry "${name}": ${saved.error ?? saved.status}`,
-              });
-            }
             const updated = yield* get({ registryId: saved.id });
             return yield* toAttrs(updated);
           }

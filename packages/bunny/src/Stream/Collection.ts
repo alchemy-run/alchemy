@@ -4,16 +4,10 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-
-/** bunny.net answered a collection without its id or name. */
-export class CollectionUnexpectedResponse extends Data.TaggedError("CollectionUnexpectedResponse")<{
-  readonly message: string;
-}> {}
 
 export interface CollectionProps {
   /**
@@ -126,11 +120,6 @@ export const CollectionProvider = () =>
       const list = yield* stream.listCollections;
 
       const toAttrs = Effect.fn(function* (libraryId: number, collection: stream.CollectionModel) {
-        if (!collection.guid || !collection.name) {
-          return yield* new CollectionUnexpectedResponse({
-            message: `bunny.net collection "${collection.name ?? collection.guid}" in video library ${libraryId} is missing its id or name`,
-          });
-        }
         return {
           libraryId,
           collectionId: collection.guid,

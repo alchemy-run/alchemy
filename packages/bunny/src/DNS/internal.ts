@@ -49,7 +49,7 @@ export const linkIdOf = (props: RecordSettings) =>
 export const toAttrs = <Type extends string>(
   zoneId: number,
   type: Type,
-  record: core.DnsRecordModel & { Id: number },
+  record: core.DnsRecordModel,
 ) =>
   ({
     recordId: record.Id,
@@ -119,15 +119,7 @@ export const typeNameOf = (type: number | undefined): RecordType | "Flatten" =>
 
 export const DEFAULT_SOA_EMAIL = "hostmaster@bunny.net";
 
-/** A zone as bunny.net returns it, once its id, domain and nameservers are known to be there. */
-export type CompleteZone = core.DnsZoneModel & {
-  Id: number;
-  Domain: string;
-  Nameserver1: string;
-  Nameserver2: string;
-};
-
-export const toZoneAttrs = (zone: CompleteZone, ds: ZoneDsRecord | undefined) => {
+export const toZoneAttrs = (zone: core.DnsZoneModel, ds: ZoneDsRecord | undefined) => {
   const dnssec = zone.DnsSecEnabled ?? false;
   return {
     zoneId: zone.Id,

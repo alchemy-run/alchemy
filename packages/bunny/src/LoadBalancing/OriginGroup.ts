@@ -189,11 +189,6 @@ export const OriginGroupProvider = () =>
         loadBalancerId: number,
         group: core.LoadBalancerOriginGroupModel,
       ) {
-        if (group.Id === undefined || !group.Name) {
-          return yield* new LoadBalancerUnexpectedResponse({
-            message: `bunny.net origin group "${group.Name ?? group.Id}" of load balancer ${loadBalancerId} is missing its id or name`,
-          });
-        }
         return {
           originGroupId: group.Id,
           loadBalancerId,
@@ -299,7 +294,7 @@ export const OriginGroupProvider = () =>
                 observe(loadBalancerId, undefined, name),
               ),
             ));
-          if (group?.Id === undefined) {
+          if (!group) {
             return yield* new LoadBalancerUnexpectedResponse({
               message: `bunny.net origin group "${name}" of load balancer ${loadBalancerId} is taken, but can't be read`,
             });

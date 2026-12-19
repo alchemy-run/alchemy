@@ -5,17 +5,11 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { reveal } from "alchemy/Util/Redaction";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { looksAlchemyNamed } from "../internal/Ownership.ts";
 import type { Providers } from "../Providers.ts";
-
-/** bunny.net created a scoped API key without returning its id or value. */
-export class ApiKeyUnexpectedResponse extends Data.TaggedError("ApiKeyUnexpectedResponse")<{
-  readonly message: string;
-}> {}
 
 /**
  * A permission a scoped API key can hold, as `GET /apikey/scoped/permissions`
@@ -429,11 +423,6 @@ export const ApiKeyProvider = () =>
             Expiry: desired.expiry,
             GlobalAllow: desired.globalAllow,
           });
-          if (!created.Id || !created.Key) {
-            return yield* new ApiKeyUnexpectedResponse({
-              message: `bunny.net created scoped API key "${name}" without an id or a value`,
-            });
-          }
           // Not read back: a failed read here would lose the only copy of the value.
           return { ...desired, apiKeyId: created.Id, key: created.Key };
         }),

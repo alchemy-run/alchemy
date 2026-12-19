@@ -122,19 +122,13 @@ export const VariableProvider = () =>
         variable: scripting.EdgeScriptVariableModel,
         name: string,
       ) =>
-        variable.Id === undefined
-          ? Effect.fail(
-              new VariableUnexpectedResponse({
-                message: `bunny.net edge script variable "${name}" on script ${scriptId} has no id`,
-              }),
-            )
-          : Effect.succeed({
-              scriptId,
-              variableId: variable.Id,
-              name,
-              value: variable.DefaultValue ?? "",
-              required: variable.Required ?? false,
-            } satisfies VariableAttributes);
+        Effect.succeed({
+          scriptId,
+          variableId: variable.Id,
+          name,
+          value: variable.DefaultValue ?? "",
+          required: variable.Required ?? false,
+        } satisfies VariableAttributes);
 
       return {
         stables: ["scriptId", "name"],

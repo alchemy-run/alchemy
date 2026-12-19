@@ -42,16 +42,7 @@ export const makeReadZoneClient = (
       const id = yield* zoneId;
       // Lite view: the settings without the records.
       const zone = yield* operations.getZone({ id, view: 1 });
-      const { ds: _ds, ...settings } = toZoneAttrs(
-        {
-          ...zone,
-          Id: id,
-          Domain: zone.Domain ?? "",
-          Nameserver1: zone.Nameserver1 ?? "",
-          Nameserver2: zone.Nameserver2 ?? "",
-        },
-        undefined,
-      );
+      const { ds: _ds, ...settings } = toZoneAttrs(zone, undefined);
       return settings;
     }),
   listRecords: (options) =>
@@ -66,11 +57,7 @@ export const makeReadZoneClient = (
           search: options?.search,
         }),
       );
-      return [...records].flatMap((record) =>
-        record.Id === undefined
-          ? []
-          : [toAttrs(id, typeNameOf(record.Type), { ...record, Id: record.Id })],
-      );
+      return [...records].map((record) => toAttrs(id, typeNameOf(record.Type), record));
     }),
   exportZone: () =>
     Effect.gen(function* () {

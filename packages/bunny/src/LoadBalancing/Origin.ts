@@ -268,11 +268,6 @@ export const OriginProvider = () =>
         originGroupId: number,
         origin: core.LoadBalancerOriginModel,
       ) {
-        if (origin.Id === undefined || !origin.Name) {
-          return yield* new LoadBalancerUnexpectedResponse({
-            message: `bunny.net origin "${origin.Name ?? origin.Id}" of load balancer ${loadBalancerId} is missing its id or name`,
-          });
-        }
         const type = TYPES[origin.OriginType ?? 0] ?? "standard";
         const magic = origin.MagicContainersOrigin;
         return {
@@ -390,7 +385,7 @@ export const OriginProvider = () =>
                 ),
               ),
             ));
-          if (origin?.Id === undefined) {
+          if (!origin) {
             return yield* new LoadBalancerUnexpectedResponse({
               message: `bunny.net origin "${name}" of load balancer ${loadBalancerId} is taken, but not in origin group ${originGroupId}`,
             });

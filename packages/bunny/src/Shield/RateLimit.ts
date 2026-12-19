@@ -223,7 +223,7 @@ export const RateLimitProvider = () =>
           const rule = yield* get({ id: rateLimitId }).pipe(
             Effect.catchTag("RateLimitNotFound", () => Effect.undefined),
           );
-          if (rule?.id !== undefined && rule.shieldZoneId === shieldZoneId) return rule;
+          if (rule?.shieldZoneId === shieldZoneId) return rule;
         }
         const found = yield* list.items({ shieldZoneId, page: 1, perPage: 100 }).pipe(
           Stream.filter((rule) => rule.ruleName === name),
@@ -234,9 +234,9 @@ export const RateLimitProvider = () =>
 
       const toAttrs = Effect.fn(function* (shieldZoneId: number, rule: shield.RateLimitRule) {
         const action = nameOf(ACTIONS, rule.ruleConfiguration?.actionType);
-        if (rule.id === undefined || !rule.ruleName || !action) {
+        if (!rule.ruleName || !action) {
           return yield* new ShieldUnexpectedResponse({
-            message: `bunny.net answered a rate limit of Shield zone ${shieldZoneId} without its id, name or action`,
+            message: `bunny.net answered rate limit ${rule.id} of Shield zone ${shieldZoneId} without its name or action`,
           });
         }
         return {
@@ -285,7 +285,7 @@ export const RateLimitProvider = () =>
             output?.shieldZoneId === shieldZoneId ? output.rateLimitId : undefined,
             output?.shieldZoneId === shieldZoneId ? output.name : name,
           );
-          if (observed?.id === undefined) {
+          if (!observed) {
             const created = yield* create({ shieldZoneId, ...body }).pipe(
               withShieldZoneCreateLock(shieldZoneId),
             );

@@ -347,11 +347,11 @@ test.provider(
             core.listPullZones.items({ page: 1, perPage: 1000 }).pipe(
               Stream.filter((zone) => zone.Name === name),
               Stream.runHead,
-              Effect.map((found) => (found._tag === "Some" ? found.value : {})),
+              Effect.map((found) => (found._tag === "Some" ? found.value : undefined)),
             ),
           ),
         );
-      const foreignId = foreign.Id ?? 0;
+      const foreignId = foreign?.Id ?? 0;
 
       const refused = yield* stack
         .deploy(

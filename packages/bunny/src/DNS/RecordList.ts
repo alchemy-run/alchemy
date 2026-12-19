@@ -7,7 +7,6 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type { Providers } from "../Providers.ts";
 import { DEFAULT_TTL, TYPES } from "./internal.ts";
-import { DnsRecordUnexpectedResponse } from "./Record.ts";
 
 /** No DNS zone on the account contains a hostname of a {@link RecordList}. */
 export class DnsRecordListZoneNotFound extends Data.TaggedError("DnsRecordListZoneNotFound")<{
@@ -231,7 +230,7 @@ export const RecordListProvider = () =>
         getZone({ id }).pipe(
           Effect.map((zone): LiveZone => ({
             id,
-            domain: normalizeName(zone.Domain ?? ""),
+            domain: normalizeName(zone.Domain),
             records: zone.Records ?? [],
           })),
           Effect.catchTag("DnsZoneNotFound", () => Effect.undefined),
@@ -359,7 +358,6 @@ export const RecordListProvider = () =>
             const entry = { ...wantedEntry, ttl: ttls.get(setOf(wantedEntry)) ?? wantedEntry.ttl };
             const candidates = (live.get(entry.zoneId) ?? []).filter(
               (record) =>
-                record.Id !== undefined &&
                 !claimed.has(record.Id) &&
                 record.Type === TYPES[entry.type] &&
                 normalizeName(record.Name ?? "") === entry.name &&
@@ -375,11 +373,6 @@ export const RecordListProvider = () =>
               candidates.find((record) => record.Id === previous.get(key)?.recordId) ??
               candidates[0] ??
               (yield* add({ ...request, Name: entry.name }));
-            if (observed.Id === undefined) {
-              return yield* new DnsRecordUnexpectedResponse({
-                message: `bunny.net added ${entry.type} "${entry.name}" to DNS zone ${entry.zoneId} without an id`,
-              });
-            }
             claimed.add(observed.Id);
             // One update sets the TTL of every address record of the name.
             if (observed.Ttl !== entry.ttl && !retimed.has(setOf(entry))) {

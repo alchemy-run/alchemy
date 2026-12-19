@@ -2,15 +2,9 @@ import * as core from "@distilled.cloud/bunny/core";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type { Providers } from "../Providers.ts";
 import { DEFAULT_TTL, desiredOf, linkIdOf, toAttrs, TYPES } from "./internal.ts";
-
-/** bunny.net answered a DNS record without an id. */
-export class DnsRecordUnexpectedResponse extends Data.TaggedError("DnsRecordUnexpectedResponse")<{
-  readonly message: string;
-}> {}
 
 /**
  * Type of a DNS record. `Redirect`, `PullZone` and `Script` are bunny.net's
@@ -390,7 +384,7 @@ export const RecordProvider = () =>
                 ? (record.Value ?? "") === (props.value ?? "")
                 : record.LinkName === String(linkId)),
           );
-        return found?.Id === undefined ? undefined : { ...found, Id: found.Id };
+        return found;
       });
 
       return {
@@ -427,12 +421,7 @@ export const RecordProvider = () =>
           const observed = yield* observe(output?.recordId, news);
           if (!observed) {
             const created = yield* add({ zoneId: news.zoneId, Name: news.name ?? "", ...desired });
-            if (created.Id === undefined) {
-              return yield* new DnsRecordUnexpectedResponse({
-                message: `bunny.net added a ${news.type} record to DNS zone ${news.zoneId} without an id`,
-              });
-            }
-            return toAttrs(news.zoneId, news.type, { ...created, Id: created.Id });
+            return toAttrs(news.zoneId, news.type, created);
           }
 
           // Sync the settings against what the record has now. The update
