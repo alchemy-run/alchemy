@@ -18,12 +18,18 @@ import { Truck } from "./fixtures/Skew.aggregate.ts";
 // against the real code, a missing rule is found, what must be possible is
 // reached, and a rule cannot be taken out or made to say less unseen.
 
-/** Node's services, with `CI` as given: a lock file is written only outside it. */
+/**
+ * Node's services, with `CI` as given: a lock file is written only outside it. The rest is
+ * read from the environment, as `SYMBOLIC_BINARY`, which names the engine to run.
+ */
 const services = (ci: boolean, update = false) =>
   Layer.mergeAll(
     NodeServices.layer,
     ConfigProvider.layer(
-      ConfigProvider.fromUnknown({ CI: String(ci), UPDATE_VERIFY_LOCK: update ? "1" : "" }),
+      ConfigProvider.orElse(
+        ConfigProvider.fromUnknown({ CI: String(ci), UPDATE_VERIFY_LOCK: update ? "1" : "" }),
+        ConfigProvider.fromEnv(),
+      ),
     ),
   );
 
