@@ -12,6 +12,35 @@ import { Sandboxes as SandboxesService } from "../Sandbox.ts";
 
 const USE = { platform: "AIDaytona.Sandboxes" };
 
+/** The states a sandbox rests in. Daytona refuses a start, stop or delete in any other. */
+const RESTING: ReadonlyArray<string | undefined> = [
+  "started",
+  "stopped",
+  "archived",
+  "paused",
+  "error",
+  "destroyed",
+];
+
+/** Wait for a start or stop that is under way to land, and return the state it lands in. */
+const settled = (sandbox: Daytona.DaytonaSandbox) =>
+  sandbox.getSandbox().pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced("1 second"),
+      until: ({ state }) => RESTING.includes(state),
+      times: 120,
+    }),
+    Effect.map(({ state }) => state),
+  );
+
+/** Start a sandbox that is not running, once whatever it was doing is done. */
+const started = Effect.fn(function* (sandbox: Daytona.DaytonaSandbox) {
+  if ((yield* settled(sandbox)) === "started") return sandbox;
+  yield* sandbox.startSandbox();
+  yield* settled(sandbox);
+  return sandbox;
+});
+
 /** Options of {@link Sandboxes}. */
 export interface SandboxesOptions {
   /**
@@ -69,42 +98,45 @@ export const Sandboxes = <E, R>(
           autoDeleteInterval: options.autoDeleteInterval ?? 24 * 60,
         });
 
+      /** The key's sandbox, running: the one there is, or a new one. */
+      const running = (key: string) =>
+        Effect.gen(function* () {
+          const existing = yield* sandboxes.get(key);
+          return existing === undefined ? yield* create(key) : yield* started(existing);
+        }).pipe(
+          // A removed sandbox keeps its name until Daytona has destroyed it,
+          // and another caller may have just created it: look again.
+          Effect.retry({
+            while: (error) => error._tag === "SandboxAlreadyExists",
+            schedule: Schedule.spaced("1 second"),
+            times: 60,
+          }),
+        );
+
       return {
         open: (key) =>
-          Effect.gen(function* () {
-            const existing = yield* sandboxes.get(key);
-            if (existing === undefined) return yield* create(key);
-            yield* existing.startSandbox();
-            return existing;
-          }).pipe(
-            // A removed sandbox keeps its name until Daytona has destroyed it,
-            // and another caller may have just created it: look again.
-            Effect.retry({
-              while: (error) => error._tag === "SandboxAlreadyExists",
-              schedule: Schedule.spaced("1 second"),
-              times: 60,
-            }),
-            Effect.flatMap((sandbox) => openWorkspace(workspaces, key, sandbox)),
-          ),
+          Effect.flatMap(running(key), (sandbox) => openWorkspace(workspaces, key, sandbox)),
         suspend: Effect.fn(function* (key) {
           const existing = yield* sandboxes.get(key);
           if (existing === undefined) return;
-          const { state } = yield* existing.getSandbox();
-          if (state === "started") yield* existing.stopSandbox();
+          if ((yield* settled(existing)) !== "started") return;
+          yield* existing.stopSandbox();
+          // The next `open` starts it, which Daytona refuses until it has stopped.
+          yield* settled(existing);
         }),
         remove: Effect.fn(function* (key) {
           if (workspaces.lasting) {
             // The workspace outlives the sandbox, so a sandbox Daytona has
             // already deleted is made again to empty it.
-            const existing = yield* sandboxes.get(key);
-            if (existing !== undefined) yield* existing.startSandbox();
-            yield* removeWorkspace(
-              workspaces,
-              key,
-              existing === undefined ? create(key) : Effect.succeed(existing),
-            );
+            const sandbox = yield* running(key);
+            yield* removeWorkspace(workspaces, key, Effect.succeed(sandbox));
+            // By id: the name may still belong to a sandbox Daytona is destroying.
+            return yield* sandboxes.delete(sandbox.sandboxId);
           }
-          yield* sandboxes.delete(key);
+          const existing = yield* sandboxes.get(key);
+          if (existing === undefined) return;
+          yield* settled(existing);
+          yield* sandboxes.delete(existing.sandboxId);
         }),
       };
     }),
