@@ -1,12 +1,16 @@
 import * as Fly from "@alchemy.run/fly";
-import { expect, describe } from "@alchemy.run/test";
+import { assert, expect, describe } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
 import { Fly as FlyGraphQL, GraphQLLive } from "@distilled.cloud/fly-io/GraphQL";
 import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Provider from "alchemy/Provider";
+import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
+import { isResourceState, State } from "alchemy/State/State";
+import { makeSealingCodec, StateEncryption } from "alchemy/State/StateEncryption";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -17,6 +21,63 @@ import { expectFound } from "./lookup.ts";
 const { test } = Test.make({ limit: flyApi, providers: Fly.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
+
+const addressOf = (stack: Test.ScratchStack, fqn: string) => ({
+  stack: stack.name,
+  stage: stack.stage,
+  fqn,
+});
+
+const readRow = Effect.fn(
+  function* (stack: Test.ScratchStack, fqn: string) {
+    const stateService = yield* State;
+    const state = yield* stateService;
+    const row = yield* state.get(addressOf(stack, fqn));
+    assert(isResourceState(row) && row.attr !== undefined);
+    return { state, row, attr: row.attr };
+  },
+  (effect, stack) => effect.pipe(Effect.provide(stack.state)),
+);
+
+const expectRedactedSsoLink = (value: Redacted.Redacted<string> | undefined): string => {
+  expect(Redacted.isRedacted(value)).toBe(true);
+  assert(Redacted.isRedacted(value));
+  const plain = Redacted.value(value);
+  expect(plain).toMatch(/^https:\/\//);
+  return plain;
+};
+
+const expectSealedSsoLink = Effect.fn(function* (
+  stack: Test.ScratchStack,
+  fqn: string,
+  plainSsoLink: string,
+) {
+  const { row, attr } = yield* readRow(stack, fqn);
+  expect(Redacted.isRedacted(attr.ssoLink)).toBe(true);
+  assert(Redacted.isRedacted(attr.ssoLink));
+  expect(Redacted.value(attr.ssoLink)).toEqual(plainSsoLink);
+  const sealed = yield* Effect.gen(function* () {
+    const encryption = yield* StateEncryption;
+    return yield* makeSealingCodec(encryption).encode(addressOf(stack, fqn), row);
+  }).pipe(Effect.provide(passphraseEncryption({ passphrase: Redacted.make("test") })));
+  expect(sealed.includes(plainSsoLink)).toBe(false);
+  expect(sealed).toContain(attr.addOnId);
+});
+
+const writeLegacySsoLink = Effect.fn(function* (
+  stack: Test.ScratchStack,
+  fqn: string,
+  plainSsoLink: string,
+) {
+  const { state, row, attr } = yield* readRow(stack, fqn);
+  yield* state.set({
+    ...addressOf(stack, fqn),
+    value: { ...row, attr: { ...attr, ssoLink: plainSsoLink } },
+  });
+  const { attr: written } = yield* readRow(stack, fqn);
+  expect(Redacted.isRedacted(written.ssoLink)).toBe(false);
+  expect(written.ssoLink === plainSsoLink).toBe(true);
+});
 
 const listTigris = () =>
   Query.items(
@@ -89,22 +150,39 @@ describe.concurrent("Bucket", () => {
         expect(created.name).toEqual(expect.any(String));
         expect(created.name.length).toBeGreaterThan(0);
         expect(created.public).toEqual(false);
+        expectRedactedSsoLink(created.ssoLink);
 
         const fetched = yield* findAddOn(created.addOnId, created.name);
         expect(fetched).toBeDefined();
         expect(fetched?.id).toEqual(created.addOnId);
         expect(fetched?.name).toEqual(created.name);
 
-        const updated = yield* stack.deploy(
-          Effect.gen(function* () {
-            return yield* Fly.Bucket("Data", {
-              public: true,
-            });
-          }),
-        );
+        const updatedProgram = Effect.gen(function* () {
+          return yield* Fly.Bucket("Data", {
+            public: true,
+          });
+        });
+        const updated = yield* stack.deploy(updatedProgram);
 
         expect(updated.addOnId).toEqual(created.addOnId);
         expect(updated.name).toEqual(created.name);
+        const plainSsoLink = expectRedactedSsoLink(updated.ssoLink);
+
+        // State written before `ssoLink` was Redacted holds a plain string.
+        // The next deploy re-observes the bucket and seals it without replacing.
+        const noopPlan = yield* stack.plan(updatedProgram);
+        expect(noopPlan.resources["Data"]?.action).toEqual("noop");
+
+        yield* writeLegacySsoLink(stack, "Data", plainSsoLink);
+        const upgradePlan = yield* stack.plan(updatedProgram);
+        expect(upgradePlan.resources["Data"]?.action).toEqual("update");
+        const resealed = yield* stack.deploy(updatedProgram);
+        expect(resealed.addOnId).toEqual(created.addOnId);
+        expect(resealed.name).toEqual(created.name);
+        expectRedactedSsoLink(resealed.ssoLink);
+        yield* expectSealedSsoLink(stack, "Data", plainSsoLink);
+        const postResealPlan = yield* stack.plan(updatedProgram);
+        expect(postResealPlan.resources["Data"]?.action).toEqual("noop");
 
         const refetched = yield* findAddOn(updated.addOnId, updated.name);
         expect(refetched).toBeDefined();
@@ -115,6 +193,7 @@ describe.concurrent("Bucket", () => {
         const listed = all.find((row) => row.addOnId === created.addOnId);
         expect(listed).toBeDefined();
         expect(listed?.name).toEqual(created.name);
+        expectRedactedSsoLink(listed?.ssoLink);
 
         yield* stack.destroy();
 

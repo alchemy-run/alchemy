@@ -113,8 +113,8 @@ export type Bucket = Resource<
     domainName: string | undefined;
     /** Tigris accelerate. */
     accelerate: boolean;
-    /** Tigris SSO dashboard URL, if the API returned one. */
-    ssoLink: string | undefined;
+    /** Redacted Tigris SSO dashboard URL, if the API returned one. */
+    ssoLink: Redacted.Redacted<string> | undefined;
     /** RFC3339 creation timestamp. */
     createdAt: string | undefined;
     /**
@@ -753,6 +753,11 @@ export const BucketProvider = () =>
       const orgChanged = news.orgSlug !== undefined && news.orgSlug !== output.orgSlug;
       if (nameChanged || orgChanged) {
         return { action: "replace" as const };
+      }
+      // State written before `ssoLink` became `Redacted` holds it as a plain
+      // string. Re-observe so it is stored redacted without mutating the bucket.
+      if (output.ssoLink !== undefined && !Redacted.isRedacted(output.ssoLink)) {
+        return { action: "update" as const };
       }
       return undefined;
     }),
