@@ -1,10 +1,13 @@
 import * as machines from "@distilled.cloud/fly-io/machines";
 import { Unowned } from "alchemy/AdoptPolicy";
-import { deepEqual } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags } from "alchemy/Tags";
 import { reveal } from "alchemy/Util/Redaction";
+import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -648,69 +651,46 @@ export const RedisProvider = () =>
   Provider.succeed(Redis, {
     stables: ["redisId", "name", "primaryRegion", "orgSlug"],
 
-    diff: Effect.fn(function* ({ news, olds, output }) {
-      if (news === undefined || output === undefined) return undefined;
-      const hasName = AddOns.hasField(news, "name");
-      const nextName = AddOns.resolvedStringField(news, "name");
-      const nameResolved = !hasName || nextName !== undefined;
-      const desiredName = nextName !== undefined ? sanitizeFlyAppName(nextName) : output.name;
-      const nameChanged = !nameResolved || desiredName !== output.name;
-      const hasRegion = AddOns.hasField(news, "primaryRegion");
-      const nextRegion = AddOns.resolvedStringField(news, "primaryRegion");
-      const regionResolved = !hasRegion || nextRegion !== undefined;
-      const desiredRegion = nextRegion ?? output.primaryRegion;
-      const regionChanged = !regionResolved || desiredRegion !== output.primaryRegion;
-      const hasOrgSlug = AddOns.hasField(news, "orgSlug");
-      const nextOrgSlug = AddOns.resolvedStringField(news, "orgSlug");
-      const orgResolved = !hasOrgSlug || nextOrgSlug !== undefined;
-      const rawOrgChanged =
-        !orgResolved ||
-        (nextOrgSlug !== undefined &&
-          nextOrgSlug !== output.orgSlug &&
-          !(nextOrgSlug === "personal" && olds?.orgSlug === "personal"));
-      const resolvedOrg =
-        orgResolved && rawOrgChanged && nextOrgSlug !== undefined
-          ? yield* resolveOrganization(nextOrgSlug)
-          : undefined;
-      const orgChanged =
-        !orgResolved ||
-        (rawOrgChanged &&
-          (resolvedOrg === undefined ||
-            output.orgSlug === undefined ||
-            (output.orgSlug !== resolvedOrg.rawSlug && output.orgSlug !== resolvedOrg.slug)));
-      const nextReadRegions = AddOns.resolvedStringListField(news, "readRegions");
-      if (nextReadRegions !== undefined && regionResolved) {
-        yield* validateReadRegions(desiredRegion, nextReadRegions);
+    diff: Effect.fn(function* ({ news, output }) {
+      if (output === undefined || Output.isExpr(news) || Config.isConfig(news)) return undefined;
+      const fields = news as { [K in keyof RedisProps]?: Input<RedisProps[K]> };
+      // A prop that is still an Output is unknown, not changed: only a
+      // resolved value plans a replacement.
+      const nextName = isResolved(fields.name) ? fields.name : undefined;
+      const nameChanged = nextName !== undefined && sanitizeFlyAppName(nextName) !== output.name;
+      const nextRegion = isResolved(fields.primaryRegion) ? fields.primaryRegion : undefined;
+      const regionChanged = nextRegion !== undefined && nextRegion !== output.primaryRegion;
+      const nextOrgSlug = isResolved(fields.orgSlug) ? fields.orgSlug : undefined;
+      const org = yield* AddOns.diffOrganization(nextOrgSlug, output.orgSlug);
+      const nextReadRegions = isResolved(fields.readRegions) ? fields.readRegions : undefined;
+      if (
+        nextReadRegions !== undefined &&
+        (fields.primaryRegion === undefined || nextRegion !== undefined)
+      ) {
+        yield* validateReadRegions(nextRegion ?? output.primaryRegion, nextReadRegions);
       }
-      if (nameChanged || regionChanged || orgChanged) {
-        const deleteFirst = hasName && (!nameResolved || desiredName === output.name);
-        if (deleteFirst) {
-          if (
-            orgResolved &&
-            rawOrgChanged &&
-            nextOrgSlug !== undefined &&
-            resolvedOrg === undefined
-          ) {
-            return yield* new RedisOrgMissing({ orgSlug: nextOrgSlug });
-          }
-          const nextPlan = AddOns.resolvedStringField(news, "plan");
-          if (nextPlan !== undefined) {
-            yield* resolvePlan(nextPlan, output.planId);
-          }
-          const regionsToValidate = [
-            ...(regionResolved && regionChanged ? [desiredRegion] : []),
-            ...(nextReadRegions ?? []),
-          ];
-          if (regionsToValidate.length > 0) {
-            yield* validateRegions(regionsToValidate);
-          }
+      if (!nameChanged && !regionChanged && !org.changed) return undefined;
+      // The name cannot exist twice: a replacement that keeps (or may keep) a
+      // pinned name must delete the old database first, so check everything
+      // that could make the new one fail before planning that.
+      const deleteFirst = fields.name !== undefined && !nameChanged;
+      if (deleteFirst) {
+        if (org.missing && nextOrgSlug !== undefined) {
+          return yield* new RedisOrgMissing({ orgSlug: nextOrgSlug });
         }
-        return {
-          action: "replace" as const,
-          deleteFirst,
-        };
+        const nextPlan = isResolved(fields.plan) ? fields.plan : undefined;
+        if (nextPlan !== undefined) {
+          yield* resolvePlan(nextPlan, output.planId);
+        }
+        const regions = [
+          ...(regionChanged && nextRegion !== undefined ? [nextRegion] : []),
+          ...(nextReadRegions ?? []),
+        ];
+        if (regions.length > 0) {
+          yield* validateRegions(regions);
+        }
       }
-      return undefined;
+      return { action: "replace" as const, deleteFirst };
     }),
 
     lookup: Effect.fn(function* ({ name }) {

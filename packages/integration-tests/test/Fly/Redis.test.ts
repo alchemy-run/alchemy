@@ -231,14 +231,10 @@ describe.sequential("Redis", () => {
               });
             }),
           );
-          expect(unresolvedRegionWithReadRegionsPlan.resources.ReplaceRegion?.action).toEqual(
+          // An unresolved prop is unknown, not changed: the database stays.
+          expect(unresolvedRegionWithReadRegionsPlan.resources.ReplaceRegion?.action).not.toEqual(
             "replace",
           );
-          if (unresolvedRegionWithReadRegionsPlan.resources.ReplaceRegion?.action === "replace") {
-            expect(
-              unresolvedRegionWithReadRegionsPlan.resources.ReplaceRegion.deleteFirst,
-            ).not.toEqual(true);
-          }
 
           const unresolvedNamePlan = yield* stack.plan(
             Effect.gen(function* () {
@@ -249,10 +245,7 @@ describe.sequential("Redis", () => {
               });
             }),
           );
-          expect(unresolvedNamePlan.resources.ReplaceRegion?.action).toEqual("replace");
-          if (unresolvedNamePlan.resources.ReplaceRegion?.action === "replace") {
-            expect(unresolvedNamePlan.resources.ReplaceRegion.deleteFirst).toEqual(true);
-          }
+          expect(unresolvedNamePlan.resources.ReplaceRegion?.action).not.toEqual("replace");
 
           const unresolvedOrgPlan = yield* stack.plan(
             Effect.gen(function* () {
@@ -263,10 +256,7 @@ describe.sequential("Redis", () => {
               });
             }),
           );
-          expect(unresolvedOrgPlan.resources.ReplaceRegion?.action).toEqual("replace");
-          if (unresolvedOrgPlan.resources.ReplaceRegion?.action === "replace") {
-            expect(unresolvedOrgPlan.resources.ReplaceRegion.deleteFirst).not.toEqual(true);
-          }
+          expect(unresolvedOrgPlan.resources.ReplaceRegion?.action).not.toEqual("replace");
 
           const failedReplace = yield* stack
             .deploy(
@@ -475,6 +465,19 @@ describe.sequential("Redis", () => {
           const provider = yield* Provider.findProvider(Fly.Redis);
           const listed = yield* provider.list();
           expect(listed.some((row) => row.redisId === created.redisId)).toEqual(true);
+
+          // The same name arriving through an Output that is unresolved at plan
+          // time (its upstream is created in this deploy) keeps the database.
+          const viaOutput = yield* stack.deploy(
+            Effect.gen(function* () {
+              const seed = yield* Random("NameSeed", { bytes: 4 });
+              return yield* Fly.Redis("Hardened", {
+                name: Output.map(seed.text, () => explicitName),
+                primaryRegion: "fra",
+              });
+            }),
+          );
+          expect(viaOutput.redisId).toEqual(created.redisId);
 
           const omitToAliasPlan = yield* stack.plan(
             Effect.gen(function* () {

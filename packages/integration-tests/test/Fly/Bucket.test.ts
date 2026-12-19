@@ -335,10 +335,8 @@ describe.concurrent("Bucket", () => {
               });
             }),
           );
-          expect(unresolvedNamePlan.resources.OrgStable?.action).toEqual("replace");
-          if (unresolvedNamePlan.resources.OrgStable?.action === "replace") {
-            expect(unresolvedNamePlan.resources.OrgStable.deleteFirst).toEqual(true);
-          }
+          // An unresolved name is unknown, not changed: the bucket stays.
+          expect(unresolvedNamePlan.resources.OrgStable?.action).not.toEqual("replace");
 
           const unresolvedOrgPlan = yield* stack.plan(
             Effect.gen(function* () {
@@ -348,10 +346,7 @@ describe.concurrent("Bucket", () => {
               });
             }),
           );
-          expect(unresolvedOrgPlan.resources.OrgStable?.action).toEqual("replace");
-          if (unresolvedOrgPlan.resources.OrgStable?.action === "replace") {
-            expect(unresolvedOrgPlan.resources.OrgStable.deleteFirst).not.toEqual(true);
-          }
+          expect(unresolvedOrgPlan.resources.OrgStable?.action).not.toEqual("replace");
 
           const pinnedMissingOrgPlan = yield* stack
             .plan(

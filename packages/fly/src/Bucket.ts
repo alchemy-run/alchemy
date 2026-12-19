@@ -4,10 +4,13 @@ import type { RegionName } from "@distilled.cloud/aws/Region";
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as machines from "@distilled.cloud/fly-io/machines";
 import { Unowned } from "alchemy/AdoptPolicy";
-import { deepEqual } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags } from "alchemy/Tags";
+import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -754,48 +757,23 @@ export const BucketProvider = () =>
   Provider.succeed(Bucket, {
     stables: ["addOnId", "name", "orgSlug"],
 
-    diff: Effect.fn(function* ({ news, olds, output }) {
-      if (news === undefined || output === undefined) return undefined;
-      const hasName = AddOns.hasField(news, "name");
-      const nextName = AddOns.resolvedStringField(news, "name");
-      const nameResolved = !hasName || nextName !== undefined;
-      const desiredName = nextName !== undefined ? sanitizeFlyBucketName(nextName) : output.name;
-      const nameChanged = !nameResolved || desiredName !== output.name;
-      const hasOrgSlug = AddOns.hasField(news, "orgSlug");
-      const nextOrgSlug = AddOns.resolvedStringField(news, "orgSlug");
-      const orgResolved = !hasOrgSlug || nextOrgSlug !== undefined;
-      const rawOrgChanged =
-        !orgResolved ||
-        (nextOrgSlug !== undefined &&
-          nextOrgSlug !== output.orgSlug &&
-          !(nextOrgSlug === "personal" && olds?.orgSlug === "personal"));
-      const resolvedOrg =
-        orgResolved && rawOrgChanged && nextOrgSlug !== undefined
-          ? yield* resolveOrganization(nextOrgSlug)
-          : undefined;
-      const orgChanged =
-        !orgResolved ||
-        (rawOrgChanged &&
-          (resolvedOrg === undefined ||
-            output.orgSlug === undefined ||
-            (output.orgSlug !== resolvedOrg.rawSlug && output.orgSlug !== resolvedOrg.slug)));
-      if (nameChanged || orgChanged) {
-        // Tigris bucket names are globally unique; moving a pinned name across
-        // orgs (or resolving a pinned name that might match output.name) must
-        // delete the old bucket first.
-        const deleteFirst = hasName && (!nameResolved || desiredName === output.name);
-        if (
-          deleteFirst &&
-          orgResolved &&
-          rawOrgChanged &&
-          nextOrgSlug !== undefined &&
-          resolvedOrg === undefined
-        ) {
-          return yield* new BucketOrgMissing({ orgSlug: nextOrgSlug });
-        }
-        return { action: "replace" as const, deleteFirst };
+    diff: Effect.fn(function* ({ news, output }) {
+      if (output === undefined || Output.isExpr(news) || Config.isConfig(news)) return undefined;
+      const fields = news as { [K in keyof BucketProps]?: Input<BucketProps[K]> };
+      // A prop that is still an Output is unknown, not changed: only a
+      // resolved value plans a replacement.
+      const nextName = isResolved(fields.name) ? fields.name : undefined;
+      const nameChanged = nextName !== undefined && sanitizeFlyBucketName(nextName) !== output.name;
+      const nextOrgSlug = isResolved(fields.orgSlug) ? fields.orgSlug : undefined;
+      const org = yield* AddOns.diffOrganization(nextOrgSlug, output.orgSlug);
+      if (!nameChanged && !org.changed) return undefined;
+      // Tigris bucket names are globally unique: a replacement that keeps (or
+      // may keep) a pinned name must delete the old bucket first.
+      const deleteFirst = fields.name !== undefined && !nameChanged;
+      if (deleteFirst && org.missing && nextOrgSlug !== undefined) {
+        return yield* new BucketOrgMissing({ orgSlug: nextOrgSlug });
       }
-      return undefined;
+      return { action: "replace" as const, deleteFirst };
     }),
 
     lookup: Effect.fn(function* ({ name }) {
