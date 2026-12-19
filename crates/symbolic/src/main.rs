@@ -1,7 +1,8 @@
 //! Checks a Domain model natively.
 //!
-//! It is given one request, as JSON on standard input, and prints one report,
-//! as JSON. Nothing else passes between it and what started it.
+//! It is given one request, as one line of JSON on standard input, and prints one
+//! report, as JSON. On the way it may ask what a schema's own check says of a value: see
+//! `oracle`.
 
 mod engine;
 mod eval;
@@ -10,13 +11,14 @@ mod ir;
 mod linked;
 mod lower;
 mod model;
+mod oracle;
 mod prove;
 mod reads;
 mod scope;
 mod support;
 
 use ir::Sym;
-use std::io::Read;
+use std::io::BufRead;
 
 // A search makes and drops small values by the million, on every core at once.
 #[global_allocator]
@@ -29,7 +31,8 @@ fn main() {
         return;
     }
     let mut input = String::new();
-    if let Err(error) = std::io::stdin().read_to_string(&mut input) {
+    // One line: what follows on standard input answers what the engine asks.
+    if let Err(error) = std::io::stdin().lock().read_line(&mut input) {
         fail(&format!("the request could not be read: {error}"));
     }
     let request: model::Request = match serde_json::from_str(&input) {

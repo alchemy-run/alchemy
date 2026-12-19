@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
 import type * as Api from "./Api.ts";
+import * as SchemaChecks from "./internal/SchemaChecks.ts";
 import type * as Model from "./Model.ts";
 
 /** The values a search tries for the fields of the commands it sends. */
@@ -445,17 +446,10 @@ interface Writer {
 }
 
 /** What a schema says a value is, as far as the engine's proofs read it. */
-type Type =
-  | { readonly t: "bool" | "null" | "undef" | "any" }
-  | {
-      readonly t: "string";
-      /** The fewest and the most UTF-16 code units it holds: its `length`. */
-      readonly min?: number;
-      readonly max?: number;
-      readonly checks?: ReadonlyArray<string>;
-    }
+type Type = (
+  | { readonly t: "bool" | "null" | "undef" | "any" | "string" }
   /** A list: `of` is what each thing in it is, or anything where its places differ. */
-  | { readonly t: "list"; readonly of: Type }
+  | { readonly t: "list"; readonly of: Type; readonly min?: number; readonly max?: number }
   | { readonly t: "lit"; readonly value: string | number | boolean | null }
   | {
       readonly t: "num";
@@ -466,57 +460,15 @@ type Type =
       readonly max?: number;
       readonly xmin?: number;
       readonly xmax?: number;
-      readonly checks?: ReadonlyArray<string>;
     }
   | { readonly t: "struct"; readonly fields: Readonly<Record<string, Type>> }
-  | { readonly t: "union"; readonly of: ReadonlyArray<Type> };
-
-/** A check on a number or a text, as the schema keeps it. */
-interface Check {
-  readonly annotations?: {
-    readonly representation?: {
-      readonly id?: string;
-      readonly payload?: {
-        readonly minimum?: number;
-        readonly maximum?: number;
-        readonly exclusiveMinimum?: number;
-        readonly exclusiveMaximum?: number;
-        readonly minLength?: number;
-        readonly maxLength?: number;
-      } | null;
-    };
-  };
-}
-
-const unnamed = new WeakMap<object, string>();
-let named = 0;
-
-/**
- * A check the engine has no model for, by a name that two checks share only
- * where they let the same values through: what the schema says of it where it
- * says, and otherwise the check itself, so a filter of the model's own is the
- * same one wherever its schema is used.
- */
-const checkName = (check: Check): string => {
-  const { id, payload } = check.annotations?.representation ?? {};
-  if (id !== undefined) return JSON.stringify([id, payload ?? null]);
-  let name = unnamed.get(check);
-  if (name === undefined) {
-    name = `check ${named++}`;
-    unnamed.set(check, name);
-  }
-  return name;
+  | { readonly t: "union"; readonly of: ReadonlyArray<Type> }
+) & {
+  /** Every check its schema holds a value to past its kind and its bounds. */
+  readonly checks?: ReadonlyArray<SchemaChecks.Predicate>;
 };
 
-const startsAllowed = (state: Schema.Top | undefined, initial: unknown): boolean => {
-  if (state === undefined) return false;
-  try {
-    return Schema.is(state as Schema.Codec<unknown, unknown, never, never>)(initial);
-  } catch {
-    return false;
-  }
-};
-
+/** The checks of a number its own bounds say. */
 const NUMBER_CHECKS = new Set([
   "effect/schema/isInt",
   "effect/schema/isFinite",
@@ -527,10 +479,35 @@ const NUMBER_CHECKS = new Set([
   "effect/schema/isLessThanOrEqualTo",
 ]);
 
+/** The checks of a list its own length says. */
+const LIST_CHECKS = new Set([
+  "effect/schema/isMinLength",
+  "effect/schema/isMaxLength",
+  "effect/schema/isBetweenLength",
+]);
+
+const idOf = (check: SchemaChecks.Check) => check.annotations?.representation?.id ?? "";
+
+const payloadOf = (check: SchemaChecks.Check, key: string): number | undefined => {
+  const held = check.annotations?.representation?.payload?.[key];
+  return typeof held === "number" ? held : undefined;
+};
+
+/** A type held to these checks too: a literal or a truth is one of a kind of one. */
+const checking = (type: Type, checks: ReadonlyArray<SchemaChecks.Predicate>): Type =>
+  checks.length === 0
+    ? type
+    : type.t === "lit" || type.t === "bool" || type.t === "null" || type.t === "undef"
+      ? { t: "union", of: [type], checks }
+      : type.t === "any"
+        ? type
+        : { ...type, checks: [...(type.checks ?? []), ...checks] };
+
 /**
- * What a schema says of its values. A check it has no model for is named, and
- * a value is shown to pass it only where the same check already let it
- * through. A shape it does not know is `any`, and nothing is proved through it.
+ * What a schema says of its values. Every check it holds a value to goes with
+ * it: what the solver can say of one is said, and the engine asks the schema
+ * itself of a value it knows. A shape it does not know is `any`, and nothing is
+ * proved through it.
  */
 const typeOf = (ast: unknown): Type => {
   const node = ast as
@@ -538,7 +515,7 @@ const typeOf = (ast: unknown): Type => {
         readonly _tag: string;
         readonly literal?: string | number | boolean | null;
         readonly types?: ReadonlyArray<unknown>;
-        readonly checks?: ReadonlyArray<Check>;
+        readonly checks?: ReadonlyArray<SchemaChecks.Check>;
         readonly indexSignatures?: ReadonlyArray<unknown>;
         readonly propertySignatures?: ReadonlyArray<{
           readonly name: PropertyKey;
@@ -550,60 +527,41 @@ const typeOf = (ast: unknown): Type => {
         readonly annotations?: { readonly representation?: { readonly id?: string } };
       }
     | undefined;
+  const filters = SchemaChecks.filtersOf(node?.checks);
+  const held = (kind: "text" | "number" | "other", skip: ReadonlySet<string> = new Set()) =>
+    filters
+      .filter((check) => !skip.has(idOf(check)))
+      .map((check) => SchemaChecks.predicate(check, ast, kind));
   switch (node?._tag) {
-    case "String": {
-      const least: Array<number> = [];
-      const most: Array<number> = [];
-      const checks: Array<string> = [];
-      for (const check of node.checks ?? []) {
-        const { id, payload } = check.annotations?.representation ?? {};
-        if (id === "effect/schema/isMinLength") least.push(payload?.minLength ?? 0);
-        else if (id === "effect/schema/isMaxLength") most.push(payload?.maxLength ?? Infinity);
-        else if (id === "effect/schema/isBetweenLength") {
-          least.push(payload?.minimum ?? 0);
-          most.push(payload?.maximum ?? Infinity);
-        } else checks.push(checkName(check));
-      }
-      const min = least.length > 0 ? Math.max(...least) : undefined;
-      const max = most.length > 0 && Math.min(...most) !== Infinity ? Math.min(...most) : undefined;
-      return {
-        t: "string",
-        ...(min === undefined ? {} : { min }),
-        ...(max === undefined ? {} : { max }),
-        ...(checks.length > 0 ? { checks } : {}),
-      };
-    }
+    case "String":
+      return checking({ t: "string" }, held("text"));
     case "Boolean":
-      return { t: "bool" };
+      return checking({ t: "bool" }, held("other"));
     case "Null":
-      return { t: "null" };
+      return checking({ t: "null" }, held("other"));
     case "Undefined":
-      return { t: "undef" };
+      return checking({ t: "undef" }, held("other"));
     case "Literal":
       return node.literal === undefined || typeof node.literal === "bigint"
         ? { t: "any" }
-        : { t: "lit", value: node.literal };
+        : checking({ t: "lit", value: node.literal }, held("other"));
     case "Number": {
       let type: Extract<Type, { readonly t: "num" }> = { t: "num", int: false };
-      const checks: Array<string> = [];
-      for (const check of node.checks ?? []) {
-        const { id, payload } = check.annotations?.representation ?? {};
-        if (!NUMBER_CHECKS.has(id ?? "")) checks.push(checkName(check));
+      const most = (a: number | undefined, b: number | undefined, pick: typeof Math.max) =>
+        a === undefined ? b : b === undefined ? a : pick(a, b);
+      for (const check of filters) {
+        const id = idOf(check);
         if (id === "effect/schema/isInt") type = { ...type, int: true };
         if (id === "effect/schema/isFinite") type = { ...type, finite: true };
-        const most = (a: number | undefined, b: number | undefined, pick: typeof Math.max) =>
-          a === undefined ? b : b === undefined ? a : pick(a, b);
         if (
-          id === "effect/schema/isBetween" ||
-          id === "effect/schema/isGreaterThan" ||
-          id === "effect/schema/isGreaterThanOrEqualTo" ||
-          id === "effect/schema/isLessThan" ||
-          id === "effect/schema/isLessThanOrEqualTo"
+          NUMBER_CHECKS.has(id) &&
+          id !== "effect/schema/isInt" &&
+          id !== "effect/schema/isFinite"
         ) {
-          const min = most(type.min, payload?.minimum, Math.max);
-          const max = most(type.max, payload?.maximum, Math.min);
-          const xmin = most(type.xmin, payload?.exclusiveMinimum, Math.max);
-          const xmax = most(type.xmax, payload?.exclusiveMaximum, Math.min);
+          const min = most(type.min, payloadOf(check, "minimum"), Math.max);
+          const max = most(type.max, payloadOf(check, "maximum"), Math.min);
+          const xmin = most(type.xmin, payloadOf(check, "exclusiveMinimum"), Math.max);
+          const xmax = most(type.xmax, payloadOf(check, "exclusiveMaximum"), Math.min);
           type = {
             t: "num",
             int: type.int,
@@ -615,57 +573,86 @@ const typeOf = (ast: unknown): Type => {
           };
         }
       }
-      return checks.length > 0 ? { ...type, checks } : type;
+      return checking(type, held("number", NUMBER_CHECKS));
     }
     case "Union":
-      return { t: "union", of: (node.types ?? []).map(typeOf) };
+      return checking({ t: "union", of: (node.types ?? []).map(typeOf) }, held("other"));
     case "Objects":
       if ((node.indexSignatures ?? []).length > 0) return { t: "any" };
-      return {
-        t: "struct",
-        fields: Object.fromEntries(
-          (node.propertySignatures ?? []).flatMap((property) =>
-            typeof property.name === "string"
-              ? [
-                  [
-                    property.name,
-                    property.type.context?.isOptional === true
-                      ? {
-                          t: "union" as const,
-                          of: [{ t: "undef" as const }, typeOf(property.type)],
-                        }
-                      : typeOf(property.type),
-                  ],
-                ]
-              : [],
+      return checking(
+        {
+          t: "struct",
+          fields: Object.fromEntries(
+            (node.propertySignatures ?? []).flatMap((property) =>
+              typeof property.name === "string"
+                ? [
+                    [
+                      property.name,
+                      property.type.context?.isOptional === true
+                        ? {
+                            t: "union" as const,
+                            of: [{ t: "undef" as const }, typeOf(property.type)],
+                          }
+                        : typeOf(property.type),
+                    ],
+                  ]
+                : [],
+            ),
           ),
-        ),
-      };
+        },
+        held("other"),
+      );
     // A list, whatever it holds: a proof takes nothing of its items but what a rule says.
-    case "Arrays":
-      return {
-        t: "list",
-        of:
-          (node.elements ?? []).length === 0 && node.rest?.length === 1
-            ? typeOf(node.rest[0])
-            : { t: "any" },
-      };
+    case "Arrays": {
+      const least: Array<number> = [];
+      const most: Array<number> = [];
+      for (const check of filters) {
+        const id = idOf(check);
+        if (id === "effect/schema/isMinLength") least.push(payloadOf(check, "minLength") ?? 0);
+        if (id === "effect/schema/isMaxLength")
+          most.push(payloadOf(check, "maxLength") ?? Infinity);
+        if (id === "effect/schema/isBetweenLength") {
+          least.push(payloadOf(check, "minimum") ?? 0);
+          most.push(payloadOf(check, "maximum") ?? Infinity);
+        }
+      }
+      const min = least.length > 0 ? Math.max(...least) : undefined;
+      const max = most.length > 0 ? Math.min(...most) : undefined;
+      return checking(
+        {
+          t: "list",
+          of:
+            (node.elements ?? []).length === 0 && node.rest?.length === 1
+              ? typeOf(node.rest[0])
+              : { t: "any" },
+          ...(min === undefined ? {} : { min }),
+          ...(max === undefined || max === Infinity ? {} : { max }),
+        },
+        held("other", LIST_CHECKS),
+      );
+    }
     // An Option is nothing, or something of what it is declared with.
     case "Declaration":
       if (
         node.annotations?.representation?.id === "effect/schema/Option" &&
         node.typeParameters?.length === 1
       )
-        return {
-          t: "union",
-          of: [
-            { t: "struct", fields: { _tag: { t: "lit", value: "None" } } },
-            {
-              t: "struct",
-              fields: { _tag: { t: "lit", value: "Some" }, value: typeOf(node.typeParameters[0]) },
-            },
-          ],
-        };
+        return checking(
+          {
+            t: "union",
+            of: [
+              { t: "struct", fields: { _tag: { t: "lit", value: "None" } } },
+              {
+                t: "struct",
+                fields: {
+                  _tag: { t: "lit", value: "Some" },
+                  value: typeOf(node.typeParameters[0]),
+                },
+              },
+            ],
+          },
+          held("other"),
+        );
       return { t: "any" };
     default:
       return { t: "any" };
@@ -682,7 +669,7 @@ const shapeOf = (ast: unknown): Shape => {
         readonly literal?: unknown;
         readonly types?: ReadonlyArray<unknown>;
         readonly checks?: ReadonlyArray<
-          Check & {
+          SchemaChecks.Check & {
             readonly annotations?: {
               readonly representation?: {
                 readonly payload?: Readonly<Record<string, unknown>> | null;
@@ -1146,8 +1133,6 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
       // A proof of one of its rules speaks for every writer, and the engine is told of each:
       // commands, decisions, rewrites and compactions.
       closed: true,
-      // Whether its schema takes where it starts, checks the engine has no model for and all.
-      starts: startsAllowed(aggregate.definition.state, aggregate.definition.initial),
       events: (aggregate.definition.events ?? []).map((event) => ({
         name: event.name,
         input: inputOf(event.fields),
@@ -1308,11 +1293,30 @@ const run = (
       );
     const child = spawn(program, [], { stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
+    let pending = "";
     let err = "";
-    child.stdout.on("data", (chunk) => (out += chunk));
+    // What the engine asks of a check, a line at a time: the schema's own check answers it.
+    child.stdout.on("data", (chunk) => {
+      pending += chunk;
+      let end = pending.indexOf("\n");
+      while (end >= 0) {
+        const line = pending.slice(0, end);
+        pending = pending.slice(end + 1);
+        if (line.startsWith('{"ask":')) {
+          const { ask } = JSON.parse(line) as {
+            readonly ask: { readonly check: string; readonly value: unknown };
+          };
+          const said = SchemaChecks.answer(ask.check, ask.value);
+          child.stdin.write(`${said === undefined ? "unknown" : String(said)}\n`);
+        } else out += `${line}\n`;
+        end = pending.indexOf("\n");
+      }
+    });
     child.stderr.on("data", (chunk) => (err += chunk));
+    child.stdin.on("error", () => {});
     child.on("error", (error) => resume(Effect.fail(new NativeError({ reason: String(error) }))));
     child.on("close", () => {
+      out += pending;
       const line = out.trim().split("\n").at(-1) ?? "";
       if (!line.startsWith("{"))
         return resume(Effect.fail(new NativeError({ reason: err.trim() || "it gave no report" })));
@@ -1324,10 +1328,11 @@ const run = (
       );
     });
     // JSON has no way to write `NaN` or an infinity: a value given to try is named instead.
-    child.stdin.end(
-      JSON.stringify(request(model, options, kept), (_, value: unknown) =>
+    // One line, and the line stays open for what the engine asks.
+    child.stdin.write(
+      `${JSON.stringify(request(model, options, kept), (_, value: unknown) =>
         typeof value === "number" && !Number.isFinite(value) ? { $number: String(value) } : value,
-      ),
+      )}\n`,
     );
     return Effect.sync(() => void child.kill());
   });

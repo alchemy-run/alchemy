@@ -697,9 +697,19 @@ fn commit(model: &Model, state: &mut State, aggregate: Sym, id: &Arc<str>, event
             )?;
         }
     }
-    // A platform writes the state down through its schema and reads it back.
+    // A platform writes the state down through its schema and reads it back: one its
+    // schema refuses, a check of it and all, it throws on.
     if let Some(ty) = &defined.state {
         next = crate::model::kept(ty, &next, names);
+        if crate::eval::allows(ty, &next, names) == Some(false) {
+            return Err(Stop::Unread(Unread {
+                line: 0,
+                what: format!(
+                    "a state of {} its schema refuses, which a platform throws on as it writes it down",
+                    names.text(aggregate)
+                ),
+            }));
+        }
     }
     came(model, Some(aggregate), aggregate, Kind::State, &next);
     let instance = Arc::make_mut(&mut state.instances[at]);

@@ -131,23 +131,31 @@ pub struct AnswerShapes {
     pub error: Option<serde_json::Value>,
 }
 
+/// A check a schema holds a value to, past its kind: `isPattern`, `isMultipleOf`, a filter
+/// of the model's own, on a text, a number, a record or a list.
+#[derive(Deserialize, Clone, PartialEq)]
+pub struct Predicate {
+    /// Two checks share a name only where they let the same values through. A known value
+    /// is asked of the schema by it: see `oracle`.
+    pub name: String,
+    /// What is known of a value it let through, as the solver writes a truth of `v`: a text
+    /// is a `String`, a number a `Real`. It may say less than the check does.
+    #[serde(default)]
+    pub assumes: Option<String>,
+    /// What is enough for a value to pass it, written the same way: it may ask more than the
+    /// check does. Nothing where the solver has no way to say it: a value that is not known
+    /// then passes only where it was already held to the same check.
+    #[serde(default)]
+    pub holds: Option<String>,
+}
+
 /// What a schema says a value is, as far as a proof reads it.
 #[derive(Deserialize, Clone, PartialEq)]
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum Type {
     String {
-        /// The fewest and the most UTF-16 code units its schema lets it hold: what
-        /// JavaScript counts as its `length`.
         #[serde(default)]
-        min: Option<f64>,
-        #[serde(default)]
-        max: Option<f64>,
-        /// The checks its schema holds it to that a proof has no model for: a pattern, a
-        /// filter of the model's own. Each is named so that two are the same name only where
-        /// they let the same values through. What a value holds that is not known is not
-        /// shown to pass one: only a value already held to it is.
-        #[serde(default)]
-        checks: Vec<String>,
+        checks: Vec<Predicate>,
     },
     Bool,
     Null,
@@ -165,10 +173,8 @@ pub enum Type {
         max: Option<f64>,
         xmin: Option<f64>,
         xmax: Option<f64>,
-        /// The checks its schema holds it to that a proof has no model for, as a text's are:
-        /// `isMultipleOf`, a filter of the model's own.
         #[serde(default)]
-        checks: Vec<String>,
+        checks: Vec<Predicate>,
     },
     Struct {
         fields: indexmap::IndexMap<String, Type>,
@@ -176,13 +182,24 @@ pub enum Type {
         /// first asked for.
         #[serde(skip)]
         names: std::sync::OnceLock<Vec<Option<Sym>>>,
+        #[serde(default)]
+        checks: Vec<Predicate>,
     },
     Union {
         of: Vec<Type>,
+        #[serde(default)]
+        checks: Vec<Predicate>,
     },
     /// A list, and what its schema says each thing in it is.
     List {
         of: Box<Type>,
+        /// The fewest and the most things it holds.
+        #[serde(default)]
+        min: Option<f64>,
+        #[serde(default)]
+        max: Option<f64>,
+        #[serde(default)]
+        checks: Vec<Predicate>,
     },
     /// Something a proof does not read: nothing is proved of an aggregate that holds one.
     Any,
@@ -190,11 +207,46 @@ pub enum Type {
 
 impl Type {
     /// A text its schema says nothing more of.
-    pub const TEXT: Type = Type::String {
-        min: None,
-        max: None,
-        checks: Vec::new(),
-    };
+    pub const TEXT: Type = Type::String { checks: Vec::new() };
+
+    /// Of one of these kinds, held to nothing more.
+    pub fn union(of: Vec<Type>) -> Type {
+        Type::Union {
+            of,
+            checks: Vec::new(),
+        }
+    }
+
+    /// A list of these, held to nothing more.
+    pub fn list(of: Type) -> Type {
+        Type::List {
+            of: Box::new(of),
+            min: None,
+            max: None,
+            checks: Vec::new(),
+        }
+    }
+
+    /// A record of these fields, held to nothing more.
+    pub fn record(fields: indexmap::IndexMap<String, Type>) -> Type {
+        Type::Struct {
+            fields,
+            names: std::sync::OnceLock::new(),
+            checks: Vec::new(),
+        }
+    }
+
+    /// The checks its schema holds a value of it to, past its kind and its bounds.
+    pub fn checks(&self) -> &[Predicate] {
+        match self {
+            Type::String { checks, .. }
+            | Type::Num { checks, .. }
+            | Type::Struct { checks, .. }
+            | Type::Union { checks, .. }
+            | Type::List { checks, .. } => checks,
+            _ => &[],
+        }
+    }
 }
 
 /// The most things tried of one aggregate that nobody wrote: see where they are made.
@@ -298,10 +350,6 @@ pub struct AggregateRequest {
     /// A proof can speak for everything that records on it: no compaction does.
     #[serde(default)]
     pub closed: bool,
-    /// Where an instance starts is a state its schema allows, as the schema itself says,
-    /// checks and all: what a proof has no model for is not asked of it again.
-    #[serde(default)]
-    pub starts: bool,
     /// Each event it records: its class, and what its schema says it is.
     #[serde(default)]
     pub events: Vec<EventRequest>,
@@ -401,8 +449,6 @@ pub struct Aggregate {
     pub commands: Vec<Command>,
     pub state: Option<Type>,
     pub closed: bool,
-    /// See `AggregateRequest::starts`.
-    pub starts: bool,
     /// Each event it records: its class, its tag, and what its schema says it is.
     pub events: Vec<(Sym, Sym, Type)>,
 }
@@ -879,7 +925,12 @@ fn timed(program: &Program, handler: &Value, from: usize) -> bool {
 /// the order the schema declares them. A shape the schema does not say is left as it is.
 pub fn kept(ty: &Type, value: &Value, names: &Names) -> Value {
     match (ty, value) {
-        (Type::Struct { fields, names: known }, Value::Obj(obj)) => {
+        (
+            Type::Struct {
+                fields, names: known, ..
+            },
+            Value::Obj(obj),
+        ) => {
             let known = known.get_or_init(|| fields.keys().map(|name| names.find(name)).collect());
             // A state that is already what its schema keeps is kept as it is.
             let same = obj.class.is_none()
@@ -907,7 +958,7 @@ pub fn kept(ty: &Type, value: &Value, names: &Names) -> Value {
                     .collect(),
             }))
         }
-        (Type::Union { of }, Value::Obj(obj)) => {
+        (Type::Union { of, .. }, Value::Obj(obj)) => {
             // The kind it is of is the one whose tag it carries.
             let tag = names.find("_tag").and_then(|tag| obj.get(tag));
             let kind = of.iter().find(|kind| match (kind, tag) {
@@ -1195,7 +1246,6 @@ impl Model {
                 commands,
                 state: requested.state.clone(),
                 closed: requested.closed,
-                starts: requested.starts,
                 events: requested
                     .events
                     .iter()
@@ -1612,7 +1662,7 @@ impl Model {
             let Some(aggregate) = aggregates.iter().find(|one: &&Aggregate| one.name == check.of) else {
                 continue;
             };
-            let Some(Type::Union { of }) = &aggregate.state else {
+            let Some(Type::Union { of, .. }) = &aggregate.state else {
                 continue;
             };
             let kinds: Vec<(&str, &indexmap::IndexMap<String, Type>)> = of
@@ -1690,7 +1740,7 @@ impl Model {
             }
             let kinds: Vec<(Option<&str>, &indexmap::IndexMap<String, Type>)> = match &aggregate.state {
                 Some(Type::Struct { fields, .. }) => vec![(None, fields)],
-                Some(Type::Union { of }) => of
+                Some(Type::Union { of, .. }) => of
                     .iter()
                     .filter_map(|kind| match kind {
                         Type::Struct { fields, .. } => match fields.get("_tag") {

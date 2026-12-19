@@ -13,7 +13,7 @@
 use crate::eval::{Program, binary};
 use crate::ir::*;
 use crate::lower::Kind;
-use crate::model::{Aggregate, Model, Type};
+use crate::model::{Aggregate, Model, Predicate, Type};
 use std::io::Write;
 use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
@@ -539,7 +539,7 @@ fn kept(ty: Option<&Type>, value: S, program: &Program) -> S {
                 })
                 .collect(),
         })),
-        (Type::Union { of }, S::Obj(obj)) => {
+        (Type::Union { of, .. }, S::Obj(obj)) => {
             let tag = names.find("_tag").and_then(|tag| obj.get(tag).cloned());
             let kind = of.iter().find(|kind| match (kind, &tag) {
                 (Type::Struct { fields, .. }, Some(S::Val(Value::Str(tag)))) => matches!(
@@ -591,47 +591,56 @@ fn ite(term: &str) -> Option<[&str; 3]> {
     parts.try_into().ok()
 }
 
-/// The type without the checks a proof has no model for: what a value that passed them
-/// already is held to.
-fn unchecked(ty: &Type) -> Type {
-    match ty {
-        Type::String { min, max, .. } => Type::String {
-            min: *min,
-            max: *max,
-            checks: Vec::new(),
-        },
-        Type::Num {
-            int,
-            finite,
-            min,
-            max,
-            xmin,
-            xmax,
-            ..
-        } => Type::Num {
-            int: *int,
-            finite: *finite,
-            min: *min,
-            max: *max,
-            xmin: *xmin,
-            xmax: *xmax,
-            checks: Vec::new(),
-        },
-        Type::Struct { fields, .. } => Type::Struct {
-            fields: fields
-                .iter()
-                .map(|(key, ty)| (key.clone(), unchecked(ty)))
-                .collect(),
-            names: std::sync::OnceLock::new(),
-        },
-        Type::Union { of } => Type::Union {
-            of: of.iter().map(unchecked).collect(),
-        },
-        Type::List { of } => Type::List {
-            of: Box::new(unchecked(of)),
-        },
-        other => other.clone(),
+/// A text or a number as the solver writes it, a number as a `Real`: what a check's truth
+/// of `v` is said of.
+fn scalar(value: &S) -> Option<String> {
+    match value {
+        S::Str(term) => Some(term.clone()),
+        S::Num(term, whole) => Some(real(term, *whole)),
+        S::Val(Value::Str(known)) => Some(text(known)),
+        S::Val(Value::Num(known)) => {
+            let (term, whole) = number(*known)?;
+            Some(real(&term, whole))
+        }
+        _ => None,
     }
+}
+
+/// A value as what names it, where it is made of names and what is known: one that is still
+/// the value a check let through is marked as that one was. Fields are in name order, so a
+/// record made again in another order is the same.
+fn mark(value: &S, names: &Names) -> Option<String> {
+    Some(match value {
+        S::Str(term) | S::Num(term, _) | S::Bool(term) => term.clone(),
+        S::Val(known) => known.json(names).to_string(),
+        S::Obj(obj) => {
+            let mut fields = obj
+                .fields
+                .iter()
+                .map(|(key, field)| Some(format!("{}:{}", names.text(*key), mark(field, names)?)))
+                .collect::<Option<Vec<_>>>()?;
+            fields.sort();
+            format!("{{{}}}", fields.join(","))
+        }
+        S::Arr(items) => format!(
+            "[{}]",
+            items
+                .iter()
+                .map(|item| mark(item, names))
+                .collect::<Option<Vec<_>>>()?
+                .join(",")
+        ),
+        S::List(list) => format!(
+            "[{}|{}]",
+            list.items
+                .iter()
+                .map(|item| mark(item, names))
+                .collect::<Option<Vec<_>>>()?
+                .join(","),
+            list.rests.join(",")
+        ),
+        _ => return None,
+    })
 }
 
 /// Whether every number a schema lets through is finite: a whole one, one held to be
@@ -648,7 +657,7 @@ fn finite(ty: &Type) -> bool {
             ..
         } => *int || *finite || ((min.is_some() || xmin.is_some()) && (max.is_some() || xmax.is_some())),
         Type::Struct { fields, .. } => fields.values().all(finite),
-        Type::Union { of } => of.iter().all(finite),
+        Type::Union { of, .. } => of.iter().all(finite),
         _ => true,
     }
 }
@@ -822,20 +831,38 @@ impl<'m> Run<'m> {
     /// `checked` says the value was held against its schema, so what the schema says of a
     /// number is known of it: a state is what `evolve` gave, which nothing held against one.
     fn any(&mut self, ty: &Type, hint: &str, checked: bool) -> P<S> {
+        let made = self.any_kind(ty, hint, checked)?;
+        if checked {
+            self.assume(&made, ty.checks());
+        }
+        Ok(made)
+    }
+
+    /// What is known of a value its schema's checks let through: what the solver can say of
+    /// each, and that it passed them, which a value that is still it passes again.
+    fn assume(&mut self, value: &S, checks: &[Predicate]) {
+        if checks.is_empty() {
+            return;
+        }
+        if let Some(term) = scalar(value) {
+            for check in checks {
+                if let Some(assumes) = &check.assumes {
+                    self.path.push(format!("(let ((v {term})) {assumes})"));
+                }
+            }
+        }
+        if let Some(mark) = mark(value, &self.program.names) {
+            self.passed
+                .push((mark, checks.iter().map(|check| check.name.clone()).collect()));
+        }
+    }
+
+    /// Of any value of a kind, within its bounds: its checks are said by `any`.
+    fn any_kind(&mut self, ty: &Type, hint: &str, checked: bool) -> P<S> {
         Ok(match ty {
-            Type::String { min, max, checks } => {
+            Type::String { .. } => {
                 let name = self.name(hint);
                 self.declared.push(format!("(declare-const {name} String)"));
-                if checked {
-                    for (bound, operator) in [(min, ">="), (max, "<=")] {
-                        if let Some((written, _)) = bound.and_then(number) {
-                            self.path.push(format!("({operator} (str.len {name}) {written})"));
-                        }
-                    }
-                    if !checks.is_empty() {
-                        self.passed.push((name.clone(), checks.clone()));
-                    }
-                }
                 S::Str(name)
             }
             Type::Bool => {
@@ -859,7 +886,7 @@ impl<'m> Run<'m> {
                 max,
                 xmin,
                 xmax,
-                checks,
+                ..
             } => {
                 let _ = finite;
                 let name = self.name(hint);
@@ -878,9 +905,6 @@ impl<'m> Run<'m> {
                     if whole {
                         self.path.push(format!("(<= (- {SAFE}) {name} {SAFE})"));
                     }
-                    if !checks.is_empty() {
-                        self.passed.push((name.clone(), checks.clone()));
-                    }
                 }
                 S::Num(name, whole)
             }
@@ -895,7 +919,7 @@ impl<'m> Run<'m> {
                     fields: made,
                 }))
             }
-            Type::Union { of } => {
+            Type::Union { of, .. } => {
                 if of.is_empty() {
                     return Err(gave_up());
                 }
@@ -904,11 +928,20 @@ impl<'m> Run<'m> {
             }
             // A list a state holds is one whose items are not known: a part by itself, the
             // same wherever it is read until something is made of it.
-            Type::List { of } => {
+            Type::List { of, min, max, .. } => {
                 let name = self.name(hint);
-                // Held against its schema, each thing in it is what the schema says.
+                // Held against its schema, each thing in it is what the schema says, and
+                // there are as many as it says.
                 if checked {
                     self.typed.push((name.clone(), (**of).clone()));
+                    if min.is_some() || max.is_some() {
+                        let count = self.taken("count", &name, "Int");
+                        for (bound, operator) in [(min, ">="), (max, "<=")] {
+                            if let Some((written, _)) = bound.and_then(number) {
+                                self.path.push(format!("({operator} {count} {written})"));
+                            }
+                        }
+                    }
                 }
                 S::List(Arc::new(SList {
                     items: Vec::new(),
@@ -1062,6 +1095,18 @@ impl<'m> Run<'m> {
         }
         if let (S::Val(a), S::Val(b)) = (&left, &right) {
             return binary(operator, a, b).map(S::Val).ok_or_else(gave_up);
+        }
+        // Two texts added are the one after the other. A number added to a text is written
+        // as JavaScript writes it, which the solver does not.
+        let texted = |value: &S| match value {
+            S::Str(term) => Some(term.clone()),
+            S::Val(Value::Str(known)) => Some(text(known)),
+            _ => None,
+        };
+        if operator == Binary::Add
+            && let (Some(a), Some(b)) = (texted(&left), texted(&right))
+        {
+            return Ok(S::Str(format!("(str.++ {a} {b})")));
         }
         match operator {
             Binary::Eq => self.equal(&left, &right),
@@ -3112,46 +3157,111 @@ impl<'m> Run<'m> {
         }
     }
 
-    /// Whether a value was held to each of these checks, which a proof has no model for:
-    /// only one a schema with them let through, untouched since, is shown to pass them.
-    fn passed_all(&self, value: &S, checks: &[String]) -> bool {
+    /// Whether a value passes each of these checks: what the solver must agree to for it
+    /// to, or `None` where it is not shown to. A value known whole is asked of the schema; one
+    /// that still is a value that passed a check passes it again; past that, the solver is
+    /// asked what is enough for one to pass, where it can be.
+    fn held_to(&self, value: &S, checks: &[Predicate]) -> Option<Vec<String>> {
         if checks.is_empty() {
-            return true;
+            return Some(Vec::new());
         }
-        let (S::Str(term) | S::Num(term, _)) = value else {
-            return false;
-        };
-        self.term_passed(term, checks)
+        if let Some(known) = self.whole(value) {
+            let names = &self.program.names;
+            return checks
+                .iter()
+                .all(|check| crate::oracle::passes(&check.name, &known, names) == Some(true))
+                .then(Vec::new);
+        }
+        let mut goals = Vec::new();
+        for check in checks {
+            if self.was_passed(value, &check.name) {
+                continue;
+            }
+            match (scalar(value), &check.holds) {
+                (Some(term), Some(holds)) => goals.push(format!("(let ((v {term})) {holds})")),
+                _ => return None,
+            }
+        }
+        Some(goals)
     }
 
-    /// The same of a term: a name held to them, or a choice between two terms that are.
-    fn term_passed(&self, term: &str, checks: &[String]) -> bool {
-        if let Some([_, then, other]) = ite(term) {
-            return self.term_passed(then, checks) && self.term_passed(other, checks);
+    /// Whether a value is one that passed a check: one made where it did, or a choice between
+    /// two that are.
+    fn was_passed(&self, value: &S, check: &str) -> bool {
+        match value {
+            S::Str(term) | S::Num(term, _) | S::Bool(term) => self.term_passed(term, check),
+            _ => mark(value, &self.program.names).is_some_and(|mark| self.marked(&mark, check)),
         }
+    }
+
+    fn term_passed(&self, term: &str, check: &str) -> bool {
+        if let Some([_, then, other]) = ite(term) {
+            return self.term_passed(then, check) && self.term_passed(other, check);
+        }
+        self.marked(term, check)
+    }
+
+    fn marked(&self, mark: &str, check: &str) -> bool {
         self.passed
             .iter()
-            .any(|(name, held)| name == term && checks.iter().all(|check| held.contains(check)))
+            .any(|(held, checks)| held == mark && checks.iter().any(|name| name == check))
     }
 
-    /// Whether a value is one a type allows: what the solver must agree to for it to be, or
-    /// `None` where it is not, whatever the solver says.
+    /// Whether a value is one a type allows, its checks and all: what the solver must agree
+    /// to for it to be, or `None` where it is not, whatever the solver says.
     fn fits(&self, value: &S, ty: &Type) -> P<Option<Vec<String>>> {
+        let Some(mut goals) = self.fits_kind(value, ty)? else {
+            return Ok(None);
+        };
+        match self.held_to(value, ty.checks()) {
+            Some(more) => goals.extend(more),
+            None => return Ok(None),
+        }
+        Ok(Some(goals))
+    }
+
+    /// Whether a value is of the kind a type says, within its bounds: what the solver must
+    /// agree to for it to be, or `None` where it is not, whatever the solver says.
+    fn fits_kind(&self, value: &S, ty: &Type) -> P<Option<Vec<String>>> {
         let no = Ok(None);
         let yes = Ok(Some(Vec::new()));
         match ty {
             Type::Any => Err(gave_up()),
             // Each thing known to be in it is what the schema says, and each part that is
             // not known is one that was: a part made some other way is not shown to be.
-            Type::List { of } => {
+            Type::List { of, min, max, .. } => {
                 let (items, rests): (Vec<S>, &[String]) = match value {
                     S::List(list) => (list.items.clone(), &list.rests),
                     S::Arr(items) => (items.to_vec(), &[]),
                     S::Val(Value::Arr(items)) => (items.iter().cloned().map(S::Val).collect(), &[]),
                     _ => return no,
                 };
+                // As many as its schema says: each part not known by what the solver counts
+                // of it, and a part nothing counted is not shown to be few enough.
+                let mut bounds = Vec::new();
+                if rests.is_empty() {
+                    let count = items.len() as f64;
+                    if min.is_some_and(|least| count < least) || max.is_some_and(|most| count > most) {
+                        return no;
+                    }
+                } else if min.is_some() || max.is_some() {
+                    let mut terms = vec![items.len().to_string()];
+                    for rest in rests {
+                        let key = format!("count {rest}");
+                        match self.unknown.iter().find(|(known, _)| *known == key) {
+                            Some((_, count)) => terms.push(count.clone()),
+                            None => return no,
+                        }
+                    }
+                    let count = format!("(+ {})", terms.join(" "));
+                    for (bound, operator) in [(min, ">="), (max, "<=")] {
+                        if let Some((written, _)) = bound.and_then(number) {
+                            bounds.push(format!("({operator} {count} {written})"));
+                        }
+                    }
+                }
                 if matches!(**of, Type::Any) {
-                    return yes;
+                    return Ok(Some(bounds));
                 }
                 if !rests
                     .iter()
@@ -3159,7 +3269,7 @@ impl<'m> Run<'m> {
                 {
                     return no;
                 }
-                let mut goals = Vec::new();
+                let mut goals = bounds;
                 for item in &items {
                     match self.fits(item, of)? {
                         Some(more) => goals.extend(more),
@@ -3168,30 +3278,10 @@ impl<'m> Run<'m> {
                 }
                 Ok(Some(goals))
             }
-            Type::String { min, max, checks } => {
-                if !self.passed_all(value, checks) {
-                    return no;
-                }
-                match value {
-                    // A text that is known is as long as it is: nothing is asked.
-                    S::Val(Value::Str(text)) => {
-                        let length = text.encode_utf16().count() as f64;
-                        let within =
-                            min.is_none_or(|least| length >= least) && max.is_none_or(|most| length <= most);
-                        if within { yes } else { no }
-                    }
-                    S::Str(term) => {
-                        let mut goals = Vec::new();
-                        for (bound, operator) in [(min, ">="), (max, "<=")] {
-                            if let Some((written, _)) = bound.and_then(number) {
-                                goals.push(format!("({operator} (str.len {term}) {written})"));
-                            }
-                        }
-                        Ok(Some(goals))
-                    }
-                    _ => no,
-                }
-            }
+            Type::String { .. } => match value {
+                S::Str(_) | S::Val(Value::Str(_)) => yes,
+                _ => no,
+            },
             Type::Bool => match value {
                 S::Bool(_) | S::Val(Value::Bool(_)) => yes,
                 _ => no,
@@ -3244,12 +3334,8 @@ impl<'m> Run<'m> {
                 max,
                 xmin,
                 xmax,
-                checks,
                 ..
             } => {
-                if !self.passed_all(value, checks) {
-                    return no;
-                }
                 let Some((term, whole)) = self.numeric(value) else {
                     return match value {
                         // A number that is no number to the solver: not one to say anything of.
@@ -3299,7 +3385,7 @@ impl<'m> Run<'m> {
                 }
                 Ok(Some(goals))
             }
-            Type::Union { of } => {
+            Type::Union { of, .. } => {
                 let mut ways: Vec<Vec<String>> = Vec::new();
                 for inner in of {
                     match self.fits(value, inner)? {
@@ -7241,7 +7327,7 @@ fn settled_by_kind(
             continue;
         }
         // The kinds of state, by tag.
-        let Some(Type::Union { of }) = &aggregate.state else {
+        let Some(Type::Union { of, .. }) = &aggregate.state else {
             continue;
         };
         let kinds: Option<Vec<Arc<str>>> = of
@@ -8034,7 +8120,7 @@ fn kept_each(
                     strict: None,
                 },
             ));
-            if let Some(Type::Union { of }) = &aggregate.state {
+            if let Some(Type::Union { of, .. }) = &aggregate.state {
                 for kind in of {
                     if let Type::Struct { fields, .. } = kind
                         && let Some(Type::Lit {
@@ -8399,7 +8485,7 @@ fn field_of(at: usize) -> usize {
 fn shape<'a>(program: &Program, ty: &'a Type, state: &S) -> Option<&'a indexmap::IndexMap<String, Type>> {
     match ty {
         Type::Struct { fields, .. } => Some(fields),
-        Type::Union { of } => {
+        Type::Union { of, .. } => {
             let tag = match state {
                 S::Obj(obj) => match obj.get(program.tag) {
                     Some(S::Val(Value::Str(tag))) => tag.clone(),
@@ -8787,7 +8873,7 @@ fn changed(
     };
     match aggregate.state.as_ref().ok_or_else(gave_up)? {
         Type::Struct { fields, .. } => add(fields),
-        Type::Union { of } => {
+        Type::Union { of, .. } => {
             for inner in of {
                 match inner {
                     Type::Struct { fields, .. } => add(fields),
@@ -10122,7 +10208,7 @@ fn unread(ty: &Type) -> Option<String> {
                 }
             })
         }),
-        Type::Union { of } => of.iter().find_map(unread),
+        Type::Union { of, .. } => of.iter().find_map(unread),
         _ => None,
     }
 }
@@ -10197,10 +10283,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                     "something the proof is not told of can record on {name}"
                 )),
                 None => Some(format!("{name} declares no schema for its state")),
-                Some(state) => match blank.fits(
-                    &S::Val(aggregate.initial.clone()),
-                    &if aggregate.starts { unchecked(state) } else { state.clone() },
-                ) {
+                Some(state) => match blank.fits(&S::Val(aggregate.initial.clone()), state) {
                     Ok(Some(goals)) if goals.is_empty() => None,
                     Ok(_) => Some(format!(
                         "where an instance of {name} starts is not a state its schema allows"
@@ -11163,7 +11246,7 @@ impl Run<'_> {
                     Vec::new(),
                 ))
             }
-            Type::Union { of } => {
+            Type::Union { of, .. } => {
                 let picked = self.choose(of.len() as u32) as usize;
                 let Type::Struct { fields, .. } = &of[picked] else {
                     return Err(gave_up());

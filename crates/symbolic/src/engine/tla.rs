@@ -667,7 +667,7 @@ fn shape_of(ty: &Type) -> Option<Shape> {
         }
         // Each kind of state is one record with every kind's fields: a field two kinds
         // have has to be the same in both.
-        Type::Union { of } => {
+        Type::Union { of, .. } => {
             let mut made: BTreeMap<String, Shape> = BTreeMap::new();
             for kind in of {
                 let Shape::Record(fields) = shape_of(kind)? else {
