@@ -13,6 +13,7 @@ import * as Presign from "@distilled.cloud/s3/Presign";
 import type * as Upload from "@distilled.cloud/s3/Upload";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as SandboxBase from "alchemy/Sandbox";
+import { shellQuote } from "alchemy/Util/shell";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -801,9 +802,6 @@ export const makeDiskHandle = (
       authorize(removeDiskUser({ diskId: disk.diskId, type: "token", identifier })),
   };
 };
-
-/** Single-quote a value for `sh`. */
-const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 const commandLine = (command: Command) =>
   typeof command === "string" ? command : command.map(shellQuote).join(" ");

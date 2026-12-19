@@ -24,6 +24,7 @@ import type {
   ToolRegistration,
 } from "@earendil-works/pi-durable";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { messageOf } from "alchemy/Util/error";
 import { Tool as AiTool } from "effect/ai";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -31,7 +32,6 @@ import type * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { makeSandbox } from "./Env.ts";
-import { messageOf } from "./internal/promise.ts";
 
 /** The services every tool handler on a Pi harness may use. */
 export type ToolServices = Sandbox | ToolCall | ThreadStateStore | RuntimeContext;

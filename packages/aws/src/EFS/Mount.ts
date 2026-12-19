@@ -1,6 +1,8 @@
 import * as Binding from "alchemy/Binding";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type { Runtime } from "../BedrockAgentCore/Runtime.ts";
 import { isTask } from "../ECS/Task.ts";
 import type { Function } from "../Lambda/Function.ts";
 import type { AccessPoint } from "./AccessPoint.ts";
@@ -49,6 +51,15 @@ export interface MountedFileSystem {
  * - **ECS Task** — injects a task-level EFS volume (transit encryption on,
  *   IAM auth on, access-point scoped when one is given) plus a container
  *   mount point, and grants the task role the matching client actions.
+ * - **AgentCore Runtime** — injects a `filesystemConfigurations` entry (the
+ *   access point ARN + mount path) and grants the runtime's role the client
+ *   actions of both network modes. Every session's microVM mounts the same
+ *   file system. A runtime in `PUBLIC` network mode (the default) mounts it
+ *   through EFS's regional endpoint, so it needs no VPC and no mount target;
+ *   that mode is in Preview and needs platform version `"V2"`, which a
+ *   runtime with mounts uses unless told otherwise. The path must be one
+ *   level under `/mnt/` (e.g. `/mnt/data`), and AgentCore only mounts access
+ *   points.
  *
  * Provide the `EFS.MountLive` layer on the Function/Task Effect to satisfy
  * the binding. Mount targets for the file system's VPC/subnets must already
@@ -75,6 +86,14 @@ const isLambdaFunction = (value: unknown): value is Function =>
   typeof value === "object" &&
   value !== null &&
   (value as { Type?: string }).Type === "AWS.Lambda.Function";
+
+const isAgentRuntime = (value: unknown): value is Runtime =>
+  typeof value === "object" &&
+  value !== null &&
+  (value as { Type?: string }).Type === "AWS.BedrockAgentCore.Runtime";
+
+/** A mount path AgentCore accepts: one directory under `/mnt/`. */
+const AGENTCORE_MOUNT_PATH = /^\/mnt\/[a-zA-Z0-9._-]+\/?$/;
 
 /**
  * Host-agnostic implementation of the {@link Mount} binding. Detects the
@@ -173,10 +192,69 @@ export const MountLive = Layer.effect(
               },
             ],
           });
+        } else if (isAgentRuntime(host)) {
+          if (!isAccessPoint(target)) {
+            return yield* Effect.die(
+              new Error(
+                `AWS.EFS.Mount(${target.LogicalId}): AgentCore can only mount an EFS access point — create an AWS.EFS.AccessPoint for the file system and mount that instead`,
+              ),
+            );
+          }
+          if (!AGENTCORE_MOUNT_PATH.test(options.path)) {
+            return yield* Effect.die(
+              new Error(
+                `AWS.EFS.Mount(${target.LogicalId}): AgentCore mounts at one directory under /mnt/, such as /mnt/data (got ${options.path})`,
+              ),
+            );
+          }
+          const fileSystemArn = Output.map(
+            Output.all(target.accessPointArn, target.fileSystemId),
+            ([accessPointArn, fileSystemId]) =>
+              accessPointArn.replace(/:access-point\/.*$/, `:file-system/${fileSystemId}`),
+          );
+          yield* host.bind`Allow(${host}, AWS.EFS.Mount(${target}))`({
+            policyStatements: [
+              {
+                Effect: "Allow" as const,
+                Action: ["elasticfilesystem:DescribeAccessPoints"],
+                Resource: [fileSystemArn, target.accessPointArn],
+              },
+              {
+                Effect: "Allow" as const,
+                Action: actions,
+                Resource: [fileSystemArn],
+                Condition: {
+                  StringEquals: {
+                    "elasticfilesystem:AccessPointArn": target.accessPointArn,
+                  },
+                },
+              },
+              {
+                // PUBLIC mode mounts through EFS's regional endpoint: a mount
+                // session, then the endpoint's own client actions.
+                Effect: "Allow" as const,
+                Action: [
+                  "elasticfilesystem:CreateMountSession",
+                  ...actions.map((action) =>
+                    action.replace("elasticfilesystem:", "elasticfilesystem-endpoint:"),
+                  ),
+                ],
+                Resource: [fileSystemArn],
+              },
+            ],
+            filesystemConfigurations: [
+              {
+                efsAccessPoint: {
+                  accessPointArn: target.accessPointArn,
+                  mountPath: options.path,
+                },
+              },
+            ],
+          });
         } else {
           return yield* Effect.die(
             new Error(
-              `AWS.EFS.Mount(${target.LogicalId}): unsupported host ${(host as { Type?: string }).Type} — EFS mounts are supported on AWS.Lambda.Function and AWS.ECS.Task`,
+              `AWS.EFS.Mount(${target.LogicalId}): unsupported host ${(host as { Type?: string }).Type} — EFS mounts are supported on AWS.Lambda.Function, AWS.ECS.Task and AWS.BedrockAgentCore.Runtime`,
             ),
           );
         }

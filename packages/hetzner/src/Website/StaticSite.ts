@@ -16,7 +16,6 @@ import {
   publishWebsiteDomain,
   requireWebsiteDomainZone,
   resolveWebsiteServer,
-  unwrapEnv,
   websiteDomainName,
   websiteUrl,
   type FrameworkSiteProps,
@@ -197,7 +196,7 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
         command: `${bun} ${servePath}`,
         cwd: path.dirname(servePath),
         env: {
-          ...unwrapEnv(props.env),
+          ...props.env,
           ALCHEMY_BUILD_HASH: build.hash.output as unknown as string,
           PORT: "0",
           HOST: "127.0.0.1",
@@ -216,7 +215,7 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
       extraFiles: [{ source: outdir, destination: path.basename(outdir) }],
       port,
       healthPath: WEBSITE_HEALTH_PATH,
-      env: { ...unwrapEnv(props.env), PORT: String(port) },
+      env: { ...props.env, PORT: String(port) },
       // Generated static-file server is a complete bun/node program.
       isExternal: true,
     });
