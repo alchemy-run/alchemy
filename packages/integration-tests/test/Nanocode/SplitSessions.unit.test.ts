@@ -2,6 +2,7 @@ import * as AI from "@alchemy.run/ai";
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import { AgentSessions } from "@alchemy.run/nanocode/Cloudflare/AgentSessions";
 import { SplitSessions } from "@alchemy.run/nanocode/Cloudflare/SplitSessions";
+import { subagents } from "@alchemy.run/nanocode/Subagents";
 import { describe, expect, test } from "@alchemy.run/test";
 import * as Output from "alchemy/Output";
 import { RuntimeContext } from "alchemy/RuntimeContext";
@@ -315,6 +316,118 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       );
     },
   );
+  test.effect("controls children through the runner's subagent routes", () => {
+    const summary = (agent_id: number) => ({
+      agent_id,
+      role: "worker",
+      task: "Return the child marker.",
+      parent_agent_id: null,
+      status: { state: "completed", output: "child-ok" },
+      reasoning_mode: "standard",
+    });
+    const child = (agent_id: number) => ({
+      ...summary(agent_id),
+      can_manage: true,
+      can_message: true,
+    });
+    const directory = [child(1), child(2)];
+    const childEvents = {
+      events: [{ seq: 7, request_id: "c", created_at: 0, event: { source: "subagent" } }],
+      has_more: true,
+      next_cursor: 7,
+    };
+    const requests: string[] = [];
+    let busy = 1;
+    return Effect.gen(function* () {
+      const kids = subagents((yield* Notes).get("one"));
+      const paging = yield* kids.agentsPage({ limit: 1 }).pipe(Effect.forkChild);
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* Fiber.join(paging)).toEqual({ agents: [child(1)], next_after_agent_id: 1 });
+      expect(yield* kids.agents).toEqual(directory);
+      expect(yield* kids.events(1, { after: 5, limit: 1, subtree: true })).toEqual(childEvents);
+      expect(yield* kids.setBudget(2, 0.25)).toEqual({ ...summary(2), budget_usd: 0.25 });
+
+      busy = 1;
+      const message = yield* kids
+        .sendUserMessage(2, "work-more")
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("60 seconds");
+      expect((yield* Fiber.join(message))._tag).toBe("HarnessError");
+      expect(requests).toEqual([
+        "GET /subagents?limit=1",
+        "GET /subagents?limit=1",
+        "GET /subagents?limit=100",
+        "GET /subagents/1/events?after=5&limit=1&subtree=1",
+        'POST /subagents/2/budget {"budget_usd":0.25}',
+        'POST /subagents/2/messages {"message":"work-more"}',
+      ]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          const url = new URL(request.url);
+          const path = url.pathname.replace("/sessions/team-notes.v1%2Fone", "");
+          const body = request.method === "POST" ? " " + (await request.text()) : "";
+          requests.push(`${request.method} ${path}${url.search}${body}`);
+          if (busy-- > 0) return new Response("busy", { status: 503 });
+          if (path === "/subagents") {
+            const after = Number(url.searchParams.get("after") ?? 0);
+            const limit = Number(url.searchParams.get("limit"));
+            const rest = directory.filter((agent) => agent.agent_id > after);
+            const agents = rest.slice(0, limit);
+            return Response.json({
+              agents,
+              next_after_agent_id: rest.length > limit ? (agents.at(-1)?.agent_id ?? null) : null,
+            });
+          }
+          if (path === "/subagents/1/events") return Response.json(childEvents);
+          if (path === "/subagents/2/budget")
+            return Response.json({ agent: { ...summary(2), budget_usd: 0.25 } });
+          return new Response("unexpected", { status: 500 });
+        }),
+      ),
+      Effect.provide(TestClock.layer()),
+    );
+  });
+  test.effect("a steer sent again as a turn retries a busy runner and stops on a refusal", () => {
+    const bodies: Array<{ steer?: boolean }> = [];
+    let fallback: Response[] = [];
+    return Effect.gen(function* () {
+      const session = (yield* Notes).get("one");
+      fallback = [
+        new Response("busy", { status: 503 }),
+        Response.json({ request_id: "s", status: "queued" }, { status: 202 }),
+      ];
+      const steered = yield* session.steer("hi", { requestId: "s" }).pipe(Effect.forkChild);
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(steered);
+      expect(bodies.map((body) => body.steer)).toEqual([true, false, false]);
+
+      bodies.length = 0;
+      fallback = [Response.json({ error: "session provider is immutable" }, { status: 409 })];
+      const refused = yield* session
+        .steer("hi", { requestId: "t" })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("60 seconds");
+      expect((yield* Fiber.join(refused))._tag).toBe("HarnessError");
+      expect(bodies.map((body) => body.steer)).toEqual([true, false]);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          if (request.method === "GET")
+            return Response.json({ events: running, next_cursor: 140, has_more: false });
+          const body = (await request.json()) as { steer?: boolean };
+          bodies.push(body);
+          if (body.steer)
+            return Response.json(
+              { error: "no running turn takes steering; submit the message as a turn" },
+              { status: 409 },
+            );
+          return fallback.shift() ?? new Response("unexpected", { status: 500 });
+        }),
+      ),
+      Effect.provide(TestClock.layer()),
+    );
+  });
   test.effect(
     "a cancelled turn completes the prompt while its response stream is still open",
     () => {

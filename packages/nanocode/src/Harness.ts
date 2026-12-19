@@ -38,11 +38,13 @@ import { ModelUnavailable, RecoveryError } from "./Errors.ts";
 import { Progress, publishedProgress, transcript } from "./internal/history.ts";
 import { messagesStream } from "./internal/model.ts";
 import { recoverCalls } from "./internal/recovery.ts";
+import * as Retry from "./internal/retry.ts";
 import { store } from "./internal/store.ts";
 import { modelCall, timings, type SessionMetric, type Metric } from "./internal/telemetry.ts";
 import { toolset } from "./internal/tools.ts";
 import { Native, ToolSession } from "./Native.ts";
 import { failure, open as openRuntime, sqlHost, Storage } from "./Runtime.ts";
+import type { Subagents } from "./Subagents.ts";
 import { record } from "./Telemetry.ts";
 
 export interface ImageAttachment {
@@ -65,6 +67,8 @@ export interface ManagedSession extends EngineSession {
   ) => Effect.Effect<void, HarnessError, RuntimeContext>;
   readonly send: (text: string, options?: Input) => ReturnType<EngineSession["send"]>;
   readonly prompt: (text: string, options?: Input) => ReturnType<EngineSession["prompt"]>;
+  /** The session's child agents, under its lock. */
+  readonly subagents: Subagents;
 }
 
 interface Identity {
@@ -729,12 +733,13 @@ function makeEngine(
                       : "idle",
             });
             if (result.retry || result.busy) {
-              if (++retries > 8)
+              if (++retries > Retry.retries)
                 throw new Error(
-                  "Nanocode paused after 8 retries. Retry the request or interrupt it.",
+                  `Nanocode paused after ${Retry.retries} retries. Retry the request or interrupt it.`,
                 );
-              const delay = Math.min(500 * 2 ** (retries - 1), 8000);
-              await run(interrupted.pipe(Deferred.await, Effect.timeoutOption(delay)));
+              await run(
+                interrupted.pipe(Deferred.await, Effect.timeoutOption(Retry.backoff(retries))),
+              );
             } else {
               retries = 0;
               if (result.waiting || result.idle)
@@ -924,7 +929,32 @@ function makeEngine(
         if (!session) throw new Error("Nanocode session is busy");
         return session;
       };
+      const child = <A>(f: (runtime: AgentRuntime.AgentRuntime) => Promise<A>) =>
+        task(async () => {
+          if (!(await identity())) throw new Error("Open the session first");
+          return f((await open()).runtime);
+        });
+      const subagents: Subagents = {
+        agents: child((runtime) => runtime.subagents.agents()),
+        agentsPage: ({ after, limit = 100 } = {}) =>
+          child((runtime) => runtime.subagents.agentsPage({ after, limit })),
+        events: () =>
+          Effect.fail(failure("A local Nanocode runtime keeps no subagent events. Use a Split.")),
+        sendUserMessage: (id, message, priority) =>
+          child(async (runtime) => {
+            const receipt = await runtime.subagents.sendUserMessage(id, { message, priority });
+            // Closing an idle runtime would stop the turn this message started.
+            if (!driving) await runtime.settle();
+            return receipt;
+          }),
+        sideQuestion: (id, question) =>
+          child((runtime) => runtime.subagents.sideQuestion(id, { question })),
+        setBudget: (id, usd) => child((runtime) => runtime.subagents.setBudget(id, usd)),
+        interrupt: (id) => child((runtime) => runtime.subagents.interrupt(id)),
+        close: (id) => child((runtime) => runtime.subagents.close(id)),
+      };
       return {
+        subagents,
         snapshot: task(async () => {
           if (!(await identity())) return { snapshot: false } as const;
           const session = await idleSession();

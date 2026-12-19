@@ -1,5 +1,11 @@
 import * as AI from "@alchemy.run/ai";
-import { Harness, HarnessLive, nativeModel } from "@alchemy.run/nanocode";
+import {
+  type Contracts,
+  Harness,
+  HarnessLive,
+  nativeModel,
+  subagents,
+} from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { test, expect, describe } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
@@ -15,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { children } from "./fixtures/Children.ts";
 import { Scripted, scripted } from "./fixtures/Editor.ts";
 import modelWorker from "./fixtures/ModelWorker.ts";
 import { Canned, cannedLive } from "./fixtures/Notes.ts";
@@ -263,6 +270,58 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         }).pipe(Effect.provide(live()));
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 20000 },
+  );
+
+  test.effect(
+    "pages, caps and messages a session's children through the session",
+    () => {
+      const sent: Array<Contracts.Subagent | null> = [];
+      const model = nativeModel(Canned, {
+        provider: "claude",
+        model: "claude-haiku-5-5",
+        code_mode: true,
+        claude_orchestration: "code_mode",
+        subagents: true,
+        subagent_budgets: true,
+        dispatch: (request, signal, timing) => {
+          sent.push(request.subagent);
+          return children(request, signal, timing);
+        },
+      });
+      const live = Layer.mergeAll(HarnessLive, RuntimeContext.phantom, model).pipe(
+        Layer.provide(SqliteStorage(":memory:")),
+      );
+      return Effect.gen(function* () {
+        const session = (yield* Harness({ models: [Canned] })).session("children");
+        const kids = subagents(session);
+        expect((yield* Effect.flip(kids.agentsPage())).message).toContain("Open the session first");
+
+        yield* session.prompt("spawn-child");
+        yield* session.prompt("spawn-child");
+        const first = yield* kids.agentsPage({ limit: 1 });
+        expect(first.agents.map((agent) => agent.agent_id)).toEqual([1]);
+        expect(first.next_after_agent_id).toBe(1);
+        const second = yield* kids.agentsPage({ after: 1, limit: 1 });
+        expect(second.agents.map((agent) => agent.agent_id)).toEqual([2]);
+        expect(second.next_after_agent_id).toBeNull();
+        expect(yield* kids.agents).toEqual([...first.agents, ...second.agents]);
+        expect(first.agents[0]?.status).toEqual({ state: "completed", output: "child-ok" });
+
+        expect((yield* kids.setBudget(1, 0.25)).budget_usd).toBe(0.25);
+        sent.length = 0;
+        expect((yield* kids.sendUserMessage(1, "work-more")).to_agent_id).toBe(1);
+        expect(sent.length).toBeGreaterThan(0);
+        for (const subagent of sent)
+          expect(subagent).toMatchObject({ id: 1, budgets: [{ id: 1, usd: 0.25 }] });
+        expect((yield* kids.agents)[0]).toMatchObject({
+          budget_usd: 0.25,
+          status: { state: "completed", output: "more" },
+        });
+        expect((yield* Effect.flip(kids.events(1))).message).toContain("no subagent events");
+        expect((yield* Effect.flip(kids.setBudget(9, 1))).message).toContain("unknown agent_id");
+      }).pipe(Effect.provide(live));
+    },
+    { timeout: 30000 },
   );
 
   test.effect("deleting a sandbox blocks only another open of that session", () =>

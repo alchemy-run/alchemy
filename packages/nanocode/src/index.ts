@@ -29,5 +29,12 @@ export { mcpHttp } from "./McpHttp.ts";
 
 export { Harness, type MessageOptions, type StandaloneSession } from "./Standalone.ts";
 export { Models, type CatalogModel } from "./Models.ts";
-export { subagents } from "./Subagents.ts";
+export {
+  subagents,
+  SubagentsTypeId,
+  type AgentsPageOptions,
+  type ManagesSubagents,
+  type SubagentEventsOptions,
+  type Subagents,
+} from "./Subagents.ts";
 export { AuthorizationError, ModelUnavailable, RecoveryError, StorageError } from "./Errors.ts";

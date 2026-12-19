@@ -62,6 +62,19 @@ const page = yield* session.history({ take: 20 });
 
 Use `session.interrupt` to stop the active turn and `session.withdraw(id)` to remove a queued message. Calling `clerk.delete("shipping")` removes the transcript, pending work and sandbox.
 
+## Control a session's child agents
+
+When a session spawns subagents, pass the session to `Nanocode.subagents`. The same controls work on a standalone session and on a `SplitSessions` session served by the Cloudflare runner. Each call takes the session's lock and fails until the session is open.
+
+```typescript
+const children = Nanocode.subagents(harness.session("review"));
+const page = yield* children.agentsPage({ limit: 20 });
+yield* children.setBudget(page.agents[0].agent_id, 0.5);
+yield* children.sendUserMessage(page.agents[0].agent_id, "Check the tests too.");
+```
+
+Pass `next_after_agent_id` as `after` to read the next page, or read `children.agents` for the whole directory. A child's budget reaches the model dispatcher with each of its requests. Only the Cloudflare runner keeps child event history, so `events` fails on a local runtime. A busy runner or a moved session lease is retried for reads. Writes such as messages and budgets are not resent.
+
 ## Choose a native model
 
 `nativeModel` provides an `AI.Model` Layer. Nanocode builds the provider request and consumes its stream. The harness still runs your model middleware and process tools. Choose `claude`, `codex`, `pi` or `antigravity` and supply a model ID your account can use.
