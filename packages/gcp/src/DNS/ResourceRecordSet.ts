@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
@@ -152,11 +153,11 @@ const isRelativeName = (name: string) => {
 const qualifyName = (name: string, dnsName: string) => {
   const zone = normalizeFqdn(dnsName);
   if (isRelativeName(name)) {
-    return `${name.replace(/\.$/, "").toLowerCase()}.${zone}`;
+    return `${normalizeDnsName(name)}.${zone}`;
   }
   const fqdn = normalizeFqdn(name);
   if (fqdn === zone || fqdn.endsWith(`.${zone}`)) return fqdn;
-  return `${name.replace(/\.$/, "").toLowerCase()}.${zone}`;
+  return `${normalizeDnsName(name)}.${zone}`;
 };
 
 const dnsLabel = (value: string) => {
@@ -178,7 +179,7 @@ const nameIdentityChanged = (newsName: string | undefined, previousName: string 
   if (newsName === undefined || previousName === undefined) return false;
   const previous = normalizeFqdn(previousName);
   if (isRelativeName(newsName)) {
-    const label = newsName.replace(/\.$/, "").toLowerCase();
+    const label = normalizeDnsName(newsName);
     return previous.split(".")[0] !== label;
   }
   return normalizeFqdn(newsName) !== previous;

@@ -1,6 +1,6 @@
+import { normalizeDnsName } from "alchemy/Util/Dns";
 /** A hostname or domain without case, surrounding space or a trailing dot. */
-export const normalizeHostname = (hostname: string) =>
-  hostname.trim().replace(/\.$/, "").toLowerCase();
+export const normalizeHostname = (hostname: string) => normalizeDnsName(hostname.trim());
 
 export const sameHostname = (left: string, right: string) =>
   normalizeHostname(left) === normalizeHostname(right);

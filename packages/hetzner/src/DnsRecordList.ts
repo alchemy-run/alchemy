@@ -4,6 +4,7 @@ import * as Zones from "@distilled.cloud/hetzner/zones";
 import type { DnsRecord, DnsRecordType } from "alchemy/DNS/Adapter";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -99,12 +100,10 @@ export type RecordList = Resource<
  */
 export const RecordList = Resource<RecordList>("Hetzner.DNS.RecordList");
 
-const normalizeName = (name: string) => name.replace(/\.$/, "").toLowerCase();
-
 const unquote = (value: string) => value.replace(/^"|"$/g, "");
 
 const normalizeValue = (type: DnsRecordType, value: string) =>
-  type === "TXT" ? unquote(value) : normalizeName(value);
+  type === "TXT" ? unquote(value) : normalizeDnsName(value);
 
 /** Hetzner expects fully qualified hostnames and quoted TXT values. */
 const toWire = (type: DnsRecordType, value: string) =>
@@ -154,7 +153,7 @@ const resolveZone = (pinned: string | undefined, hostname: string) =>
   });
 
 const relativeName = (hostname: string, zoneName: string) => {
-  const zone = normalizeName(zoneName);
+  const zone = normalizeDnsName(zoneName);
   return hostname === zone ? "@" : hostname.slice(0, -(zone.length + 1));
 };
 
@@ -259,7 +258,7 @@ export const RecordListProvider = () =>
               value: news.target!,
             }));
       for (const record of [...(news.records ?? []), ...aliases]) {
-        const hostname = normalizeName(record.name);
+        const hostname = normalizeDnsName(record.name);
         let zone = zones.get(hostname);
         if (zone === undefined) {
           zone = yield* resolveZone(news.zone, hostname);

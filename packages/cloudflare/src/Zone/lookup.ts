@@ -1,5 +1,6 @@
 import { Credentials } from "@distilled.cloud/cloudflare/Credentials";
 import * as zones from "@distilled.cloud/cloudflare/zones";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -85,8 +86,12 @@ export const findZoneByName = ({
       name,
       perPage: 1,
     });
+    // The `name` filter ignores case and a trailing dot, but the result
+    // carries the zone's canonical name: compare canonical forms.
     const match = (page.result ?? []).find(
-      (candidate) => candidate.name === name && candidate.account.id === accountId,
+      (candidate) =>
+        normalizeDnsName(candidate.name) === normalizeDnsName(name) &&
+        candidate.account.id === accountId,
     );
     if (match === undefined) return undefined;
     return {
