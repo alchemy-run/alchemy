@@ -7,6 +7,7 @@ import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Random } from "alchemy/Random";
+import { isActionState, State } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
@@ -426,72 +427,39 @@ describe.concurrent("Bucket", () => {
   );
 
   test.provider(
-    "refuses interrupted create without credentials and destroys explicit-name buckets cleanly",
+    "refuses to resume an interrupted create without credentials and destroys the bucket",
     (stack) =>
       Effect.gen(function* () {
         yield* stack.destroy();
 
-        const orgSlug = yield* Fly.resolveOrgSlug();
-        const org = yield* Query.fn(() =>
-          FlyGraphQL.organization({ slug: orgSlug }).pipe(Query.map((row) => ({ id: row.id }))),
-        )().pipe(Effect.provide(GraphQLLive));
-        expect(org).toBeDefined();
+        const program = Effect.gen(function* () {
+          return yield* Fly.Bucket("Recovered");
+        });
+        const created = yield* stack.deploy(program);
+        expect(created.accessKeyId).toBeDefined();
 
-        const explicitName = testName("fly-bkt-rec");
-        const seeded = yield* Query.fn(() =>
-          FlyGraphQL.createAddOn({
-            input: {
-              type: "tigris",
-              name: explicitName,
-              organizationId: org!.id,
-              options: { public: false, accelerate: false, website: { domain_name: "" } },
-            },
-          }).addOn.pipe(Query.map((row) => ({ id: row.id, name: row.name }))),
-        )().pipe(Effect.provide(GraphQLLive));
-        expect(seeded).toBeDefined();
-
+        // Reproduce a crash after the bucket was created and stamped but before
+        // state committed the one-time S3 credentials.
         yield* Effect.gen(function* () {
-          // Simulate a crash after ownership metadata was stamped but before
-          // state committed the one-time S3 credentials.
-          yield* Query.fn(() =>
-            FlyGraphQL.updateAddOn({
-              input: {
-                addOnId: seeded!.id,
-                metadata: { "alchemy::stack": stack.name },
-              },
-            }).addOn.pipe(Query.map((row) => ({ id: row.id }))),
-          )().pipe(Effect.provide(GraphQLLive));
-
-          const resumed = yield* stack
-            .deploy(
-              Effect.gen(function* () {
-                return yield* Fly.Bucket("Recovered", { name: explicitName, orgSlug });
-              }),
-            )
-            .pipe(Effect.result);
-          expect(Result.isFailure(resumed)).toEqual(true);
-          if (Result.isFailure(resumed)) {
-            expect(resumed.failure).toMatchObject({ _tag: "Fly.TigrisCredentialsMissing" });
+          const state = yield* yield* State;
+          const address = { stack: stack.name, stage: stack.stage, fqn: "Recovered" };
+          const stored = yield* state.get(address);
+          if (!stored || isActionState(stored) || stored.status !== "created") {
+            return yield* Effect.die(new Error("Expected a created bucket row"));
           }
+          const { attr: _attr, ...creating } = stored;
+          yield* state.set({ ...address, value: { ...creating, status: "creating" } });
+        }).pipe(Effect.provide(stack.state));
 
-          yield* stack.destroy();
-          const gone = yield* waitUntilBucketGone(seeded!.id, explicitName);
-          expect(gone).toEqual("gone");
-        }).pipe(
-          Effect.ensuring(
-            stack.destroy().pipe(
-              Effect.ignore,
-              Effect.andThen(
-                Query.fn(
-                  () =>
-                    FlyGraphQL.deleteAddOn({
-                      input: { addOnId: seeded!.id },
-                    }).deletedAddOnName,
-                )().pipe(Effect.provide(GraphQLLive), Effect.ignore),
-              ),
-            ),
-          ),
-        );
+        const resumed = yield* stack.deploy(program).pipe(Effect.result);
+        expect(Result.isFailure(resumed)).toEqual(true);
+        if (Result.isFailure(resumed)) {
+          expect(resumed.failure).toMatchObject({ _tag: "Fly.TigrisCredentialsMissing" });
+        }
+
+        yield* stack.destroy();
+        const gone = yield* waitUntilBucketGone(created.addOnId, created.name);
+        expect(gone).toEqual("gone");
       }).pipe(logLevel),
     { tags: ["provider:fly", "provider:fly:bucket", "live"], timeout: 120_000 },
   );
