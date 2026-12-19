@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as auth0 from "@distilled.cloud/auth0";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
+import * as Drift from "alchemy/Drift";
 import * as Provider from "alchemy/Provider";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -225,7 +226,7 @@ test.provider(
       const existing = yield* auth0.getClients
         .items({ per_page: 100, fields: "client_id,name" })
         .pipe(Stream.runCollect);
-      for (const client of existing) {
+      for (const client of Array.from(existing) as auth0.Client[]) {
         if (client.name === name) yield* auth0.deleteClient({ id: client.client_id! });
       }
       const foreign = yield* auth0.createClient({ name, app_type: "spa" });
@@ -251,4 +252,83 @@ test.provider(
       expect(yield* waitUntilGone(foreign.client_id!)).toEqual("gone");
     }),
   { tags, exclusive: auth0Applications, timeout: 120_000 },
+);
+
+/** Settings no other attribute holds, each declared on one resource. */
+const driftProgram = Effect.gen(function* () {
+  const web = yield* Auth0.Client("DriftWeb", {
+    appType: "spa",
+    callbacks: ["https://drift.example.com/callback"],
+    allowedLogoutUrls: ["https://drift.example.com"],
+  });
+  const api = yield* Auth0.ResourceServer("DriftApi", {
+    skipConsentForVerifiableFirstPartyClients: true,
+  });
+  const users = yield* Auth0.Connection("DriftUsers", {
+    strategy: "auth0",
+    options: { passwordPolicy: "fair" },
+  });
+  return { web, api, users };
+});
+
+test.provider(
+  "drift sees a dashboard change to a setting no other attribute holds",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { web, api, users } = yield* stack.deploy(driftProgram);
+      expect(web.outOfSync).toEqual([]);
+      expect(api.outOfSync).toEqual([]);
+      expect(users.outOfSync).toEqual([]);
+
+      const actions = Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+        Effect.map((drift) =>
+          Object.fromEntries(
+            Object.values(drift.resources).map((resource) => [resource.logicalId, resource.action]),
+          ),
+        ),
+      );
+      expect(yield* actions).toEqual({
+        DriftWeb: "unchanged",
+        DriftApi: "unchanged",
+        DriftUsers: "unchanged",
+      });
+
+      // Someone edits each one in the dashboard.
+      yield* auth0.updateClient({
+        id: web.clientId,
+        allowed_logout_urls: ["https://elsewhere.example.com"],
+      });
+      yield* auth0.updateResourceServer({
+        id: api.resourceServerId,
+        skip_consent_for_verifiable_first_party_clients: false,
+      });
+      const connection = yield* auth0.getConnection({ id: users.connectionId });
+      yield* auth0.updateConnection({
+        id: users.connectionId,
+        options: { ...connection.options, passwordPolicy: "good" } as auth0.UpdateConnectionOptions,
+      });
+      expect(yield* actions).toEqual({
+        DriftWeb: "drifted",
+        DriftApi: "drifted",
+        DriftUsers: "drifted",
+      });
+
+      // Repair writes the declared settings back.
+      yield* Drift.repair({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+      );
+      expect((yield* auth0.getClient({ id: web.clientId })).allowed_logout_urls).toEqual([
+        "https://drift.example.com",
+      ]);
+      expect(yield* actions).toEqual({
+        DriftWeb: "unchanged",
+        DriftApi: "unchanged",
+        DriftUsers: "unchanged",
+      });
+
+      yield* stack.destroy();
+    }),
+  { tags, exclusive: auth0Applications, timeout: 180_000 },
 );

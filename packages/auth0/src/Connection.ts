@@ -108,6 +108,14 @@ export interface ConnectionAttributes {
   enabledClients: string[];
   /** Your own metadata, without Alchemy's markers. */
   metadata: Record<string, string>;
+  /**
+   * The settings the props declare that Auth0 no longer holds, by Management
+   * API field name (e.g. `callbacks` after a dashboard edit); empty after a
+   * deploy. Drift compares attributes, so this makes it see every declared
+   * setting, including those no other attribute holds. Only names, so state
+   * holds no secret.
+   */
+  outOfSync: string[];
 }
 
 /** Props for {@link Connection.lookup}: find a connection this stack doesn't manage. */
@@ -267,7 +275,9 @@ const toConnectionName = (name: string): string => name.replace(/-+/g, "-").repl
 const toAttrs = (
   connection: ObservedConnection,
   enabledClients: string[],
+  outOfSync: string[] = [],
 ): ConnectionAttributes => ({
+  outOfSync,
   connectionId: connection.id!,
   name: connection.name ?? "",
   strategy: connection.strategy ?? "",
@@ -464,6 +474,26 @@ const metadataUpdate = (
   return { ...desired, ...Object.fromEntries(removed.map((key) => [key, null])) };
 };
 
+/** The declared settings Auth0 no longer holds. */
+const outOfSyncSettings = (
+  connection: ObservedConnection,
+  olds: ConnectionProps | undefined,
+): string[] => {
+  const settings = {
+    display_name: olds?.displayName === undefined || connection.display_name === olds.displayName,
+    is_domain_connection:
+      olds?.isDomainConnection === undefined ||
+      (connection.is_domain_connection ?? false) === olds.isDomainConnection,
+    options: optionsUpdate(connection.options, olds?.options, undefined) === undefined,
+    realms: olds?.realms === undefined || sameValue(connection.realms, olds.realms),
+    show_as_button:
+      olds?.showAsButton === undefined || connection.show_as_button === olds.showAsButton,
+  };
+  return Object.entries(settings)
+    .filter(([, held]) => !held)
+    .map(([name]) => name);
+};
+
 /** Waits until a deleted connection reads as missing (Auth0 deletes connections asynchronously). */
 const waitUntilGone = (connectionId: string) =>
   getById(connectionId).pipe(
@@ -530,6 +560,7 @@ export const ConnectionProvider = () =>
           output?.enabledClients ?? [],
           yield* observeEnabledClients(connection.id!),
         ),
+        outOfSyncSettings(connection, olds),
       );
       return (yield* hasOwnMarkers(id, connection.metadata)) ? attrs : Unowned(attrs);
     }),

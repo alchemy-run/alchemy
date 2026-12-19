@@ -122,6 +122,14 @@ export interface ResourceServerAttributes {
   tokenDialect: string | undefined;
   /** Whether this is an Auth0 system API (the Management API). Never `true` for an API Alchemy manages. */
   isSystem: boolean;
+  /**
+   * The settings the props declare that Auth0 no longer holds, by Management
+   * API field name (e.g. `callbacks` after a dashboard edit); empty after a
+   * deploy. Drift compares attributes, so this makes it see every declared
+   * setting, including those no other attribute holds. Only names, so state
+   * holds no secret.
+   */
+  outOfSync: string[];
 }
 
 /** Props for {@link ResourceServer.lookup}: find an API this stack doesn't manage. */
@@ -266,7 +274,11 @@ const toScopes = (scopes: ReadonlyArray<ResourceServerScope> | undefined): Resou
       : { value: scope.value },
   );
 
-const toAttrs = (rs: ObservedResourceServer): ResourceServerAttributes => ({
+const toAttrs = (
+  rs: ObservedResourceServer,
+  outOfSync: string[] = [],
+): ResourceServerAttributes => ({
+  outOfSync,
   resourceServerId: rs.id!,
   identifier: rs.identifier ?? "",
   name: rs.name ?? "",
@@ -407,7 +419,14 @@ export const ResourceServerProvider = () =>
       const { physicalName, identifier } = yield* identityOf(id, olds);
       const found = yield* observe(output?.resourceServerId, output?.identifier ?? identifier);
       if (found === undefined) return undefined;
-      const attrs = toAttrs(found.rs);
+      const changed = Object.keys(
+        changedSettings(found.rs, desiredSettings(olds ?? {}, found.rs.name ?? "")),
+      );
+      const secret = secretOf(olds?.signingSecret);
+      if (secret !== undefined && secretOf(found.rs.signing_secret) !== secret) {
+        changed.push("signing_secret");
+      }
+      const attrs = toAttrs(found.rs, changed.sort());
       // No metadata to mark ownership: the ID in state, the previous
       // generation's ID, or the generated name proves the API is ours.
       const owned =
@@ -421,7 +440,7 @@ export const ResourceServerProvider = () =>
     list: Effect.fn(function* () {
       return (yield* listResourceServers)
         .filter((rs) => rs.id !== undefined && isAlchemyNamedResourceServer(rs))
-        .map(toAttrs);
+        .map((rs) => toAttrs(rs));
     }),
 
     reconcile: Effect.fn(function* ({ id, news, olds, output }) {

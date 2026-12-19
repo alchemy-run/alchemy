@@ -133,6 +133,14 @@ export interface ClientAttributes {
   tokenExchange: auth0.ClientTokenExchangeConfiguration | undefined;
   /** Tenant domain, for SDK configuration (`https://<domain>`). */
   domain: string;
+  /**
+   * The settings the props declare that Auth0 no longer holds, by Management
+   * API field name (e.g. `callbacks` after a dashboard edit); empty after a
+   * deploy. Drift compares attributes, so this makes it see every declared
+   * setting, including those no other attribute holds. Only names, so state
+   * holds no secret.
+   */
+  outOfSync: string[];
 }
 
 /** Props for {@link Client.lookup}: find an application this stack doesn't manage. */
@@ -288,7 +296,12 @@ type ClientSettings = Partial<
 
 const PAGE_SIZE = 100;
 
-const toAttrs = (client: ObservedClient, domain: string): ClientAttributes => ({
+const toAttrs = (
+  client: ObservedClient,
+  domain: string,
+  outOfSync: string[] = [],
+): ClientAttributes => ({
+  outOfSync,
   clientId: client.client_id!,
   clientSecret: toRedacted(client.client_secret),
   name: client.name ?? "",
@@ -463,7 +476,12 @@ export const ClientProvider = () =>
           ? yield* findForeignByName(olds.name)
           : undefined);
       if (client === undefined) return undefined;
-      const attrs = toAttrs(client, (yield* currentTenant).domain);
+      const declared = desiredSettings(olds ?? {}, client.name ?? "");
+      const attrs = toAttrs(
+        client,
+        (yield* currentTenant).domain,
+        Object.keys(changedSettings(client, declared)).sort(),
+      );
       return (yield* hasOwnMarkers(id, client.client_metadata)) ? attrs : Unowned(attrs);
     }),
 

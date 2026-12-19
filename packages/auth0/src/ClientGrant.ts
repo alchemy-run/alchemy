@@ -89,6 +89,14 @@ export interface ClientGrantAttributes {
   allowAnyOrganization: boolean;
   /** Whether this is a grant Auth0 created and manages itself. Never `true` for a grant Alchemy manages. */
   isSystem: boolean;
+  /**
+   * The settings the props declare that Auth0 no longer holds, by Management
+   * API field name (e.g. `callbacks` after a dashboard edit); empty after a
+   * deploy. Drift compares attributes, so this makes it see every declared
+   * setting, including those no other attribute holds. Only names, so state
+   * holds no secret.
+   */
+  outOfSync: string[];
 }
 
 /** Props for {@link ClientGrant.lookup}: find a grant this stack doesn't manage. */
@@ -206,7 +214,8 @@ type ClientGrantSettings = Partial<
 
 const PAGE_SIZE = 100;
 
-const toAttrs = (grant: ObservedClientGrant): ClientGrantAttributes => ({
+const toAttrs = (grant: ObservedClientGrant, outOfSync: string[] = []): ClientGrantAttributes => ({
+  outOfSync,
   clientGrantId: grant.id!,
   clientId: grant.client_id,
   audience: grant.audience ?? "",
@@ -274,6 +283,15 @@ const clearedSettings = (
 };
 
 /** The fields of `desired` whose observed value differs. */
+/**
+ * The declared settings Auth0 no longer holds. `scope` is left out: bindings
+ * add to it, `read` does not get them, and it is an attribute already.
+ */
+const outOfSyncSettings = (grant: ObservedClientGrant, olds: ClientGrantProps): string[] =>
+  Object.keys(changedSettings(grant, desiredSettings(olds, [])))
+    .filter((key) => key !== "scope")
+    .sort();
+
 const changedSettings = (
   observed: ObservedClientGrant,
   desired: ClientGrantSettings,
@@ -433,7 +451,7 @@ export const ClientGrantProvider = () =>
       if (output !== undefined) {
         const byId = yield* getById(output.clientGrantId);
         if (byId !== undefined) {
-          const attrs = toAttrs(byId);
+          const attrs = toAttrs(byId, olds === undefined ? [] : outOfSyncSettings(byId, olds));
           return (yield* protectedReason(byId)) === undefined ? attrs : Unowned(attrs);
         }
       }
@@ -443,7 +461,7 @@ export const ClientGrantProvider = () =>
       if (olds === undefined || typeof olds.audience !== "string") return undefined;
       const found = yield* findByIdentity(identityOf(olds));
       if (found === undefined) return undefined;
-      const attrs = toAttrs(found);
+      const attrs = toAttrs(found, outOfSyncSettings(found, olds));
       const owned =
         (yield* protectedReason(found)) === undefined &&
         ((previous !== undefined && previous.clientGrantId === found.id) ||
@@ -485,7 +503,7 @@ export const ClientGrantProvider = () =>
             managedClient || (grant.audience !== undefined && ownedAudiences.has(grant.audience))
           );
         })
-        .map(toAttrs);
+        .map((grant) => toAttrs(grant));
     }),
 
     reconcile: Effect.fn(function* ({ news, olds, output, bindings }) {
