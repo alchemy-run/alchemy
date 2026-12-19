@@ -10,7 +10,7 @@ export interface SetSecretInput {
   /** Project-unique secret name. */
   readonly name: string;
   /** Secret value (write-only). */
-  readonly value: string | Redacted.Redacted<string>;
+  readonly value: Redacted.Redacted<string>;
   /** Required egress domain allowlist (e.g. `["api.openai.com"]` or `["*"]`). */
   readonly allowedDomains: string[];
   /** Optional description. */

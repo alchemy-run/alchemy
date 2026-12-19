@@ -86,11 +86,21 @@ export interface InstanceProps extends PlatformProps {
    * Changes force replacement — EC2 does not re-run user data on an
    * in-place update.
    *
-   * Pass a `Redacted` when the script carries credentials: it is revealed
-   * only when building the `RunInstances` request and compared by value,
-   * so it never appears in plan output.
+   * `Redacted`, as EC2 marks user data sensitive: it is revealed only when
+   * building the `RunInstances` request, so it never appears in plan output.
    */
-  userData?: string | Redacted.Redacted<string>;
+  userData?: Redacted.Redacted<string>;
+  /**
+   * Size of the root EBS volume in GiB, set on the AMI's root device at
+   * launch. Defaults to the AMI's size. Raising it grows the live volume in
+   * place, on the same instance; EBS volumes cannot shrink, so lowering it
+   * fails with `RootVolumeShrinkUnsupported`. EBS allows one modification
+   * per volume every 6 hours, so a second increase within that window fails.
+   * Growing the filesystem is the guest's job: cloud-init does it at boot,
+   * and a running instance needs `growpart` and `resize2fs` (or
+   * `xfs_growfs`).
+   */
+  rootVolumeSize?: number;
   /**
    * Whether to associate a public IPv4 address on launch.
    */
@@ -455,6 +465,17 @@ export type InstanceRuntimeContext = Ec2HostRuntimeContext;
  *     httpTokens: "required",
  *     httpPutResponseHopLimit: 1,
  *   },
+ * });
+ * ```
+ *
+ * **Example:** A larger root volume
+ * The AMI's root volume is sized in GiB at launch. Raising the size later
+ * grows the same volume in place; it can't shrink.
+ * ```typescript
+ * const instance = yield* AWS.EC2.Instance("AppInstance", {
+ *   imageId: AWS.EC2.amazonLinux2023(),
+ *   instanceType: "t3.micro",
+ *   rootVolumeSize: 30,
  * });
  * ```
  *
@@ -871,9 +892,11 @@ export const InstanceProvider = () =>
         },
         tags: Record<string, string>,
         clientToken: string,
+        blockDeviceMappings: ec2.BlockDeviceMapping[] | undefined,
       ): ec2.RunInstancesRequest => {
         const tenancy = news.tenancy ?? (news.hostId ? "host" : undefined);
         return {
+          BlockDeviceMappings: blockDeviceMappings,
           ...hosted.buildLaunchTemplateData(
             {
               imageId: news.imageId,
@@ -919,6 +942,72 @@ export const InstanceProvider = () =>
         };
       };
 
+      // The root device's name is the AMI's (`/dev/sda1`, `/dev/xvda`, …).
+      const rootVolumeMappings = (news: InstanceProps) =>
+        news.rootVolumeSize === undefined
+          ? Effect.succeed(undefined)
+          : ec2.describeImages({ ImageIds: [news.imageId] }).pipe(
+              Effect.flatMap((images) => {
+                const deviceName = images.Images?.[0]?.RootDeviceName;
+                return deviceName
+                  ? Effect.succeed([
+                      { DeviceName: deviceName, Ebs: { VolumeSize: news.rootVolumeSize } },
+                    ])
+                  : Effect.fail(
+                      new RootVolumeUnresolved({
+                        message: `AMI ${news.imageId} names no root device`,
+                      }),
+                    );
+              }),
+            );
+
+      const latestVolumeModification = (volumeId: string) =>
+        ec2.describeVolumesModifications({ VolumeIds: [volumeId] }).pipe(
+          Effect.map(
+            ({ VolumesModifications }) =>
+              [...(VolumesModifications ?? [])].sort(
+                (a, b) => (b.StartTime?.getTime() ?? 0) - (a.StartTime?.getTime() ?? 0),
+              )[0],
+          ),
+          // A volume that was never modified has no modification to report.
+          Effect.catchTag("InvalidVolumeModification.NotFound", () => Effect.undefined),
+        );
+
+      // The new size is usable once the modification leaves `modifying`
+      // (it may keep `optimizing` in the background for hours).
+      const waitForVolumeResize = Effect.fn(function* (
+        volumeId: string,
+        session: Pick<ScopedPlanStatusSession, "note">,
+      ) {
+        yield* latestVolumeModification(volumeId).pipe(
+          Effect.tap((modification) =>
+            session.note(
+              `Waiting for root volume ${volumeId}: ${modification?.ModificationState ?? "unknown"}`,
+            ),
+          ),
+          Effect.flatMap(
+            (
+              modification,
+            ): Effect.Effect<void, RootVolumeUnresolved | RootVolumeStillModifying> => {
+              if (modification?.ModificationState === "failed") {
+                return Effect.fail(
+                  new RootVolumeUnresolved({
+                    message: `resizing root volume ${volumeId} failed: ${modification.StatusMessage ?? "no reason given"}`,
+                  }),
+                );
+              }
+              return modification === undefined || modification.ModificationState === "modifying"
+                ? Effect.fail(new RootVolumeStillModifying({ volumeId }))
+                : Effect.void;
+            },
+          ),
+          Effect.retry({
+            while: (error) => error._tag === "RootVolumeStillModifying",
+            schedule: Schedule.max([Schedule.spaced("2 seconds"), Schedule.recurs(30)]),
+          }),
+        );
+      });
+
       return {
         stables: ["instanceId", "instanceArn", "vpcId", "subnetId"],
         list: () =>
@@ -951,10 +1040,11 @@ export const InstanceProvider = () =>
           // prove the launch config didn't change.
           const launchConfigChanged = (next: unknown, prev: unknown) =>
             !isResolved(next) || prev !== next;
-          // `Redacted` userData decoded from state is a fresh object, so it
-          // must be compared by value rather than by reference.
+          // Compared by revealed text: `Redacted` userData decoded from state
+          // is a fresh object, and state written before `userData` became
+          // `Redacted` holds the same script as a plain string.
           const userDataChanged =
-            !isResolved(raw.userData) || !deepEqual(raw.userData, olds.userData);
+            !isResolved(raw.userData) || reveal(raw.userData) !== reveal(olds.userData);
           const hostModeChanged =
             Boolean(olds.main || olds.context) !== Boolean(raw.main || raw.context);
           // User data installs the unit once, so a different container unit
@@ -1037,6 +1127,7 @@ export const InstanceProvider = () =>
           if (
             olds.instanceType !== news.instanceType ||
             olds.sourceDestCheck !== news.sourceDestCheck ||
+            olds.rootVolumeSize !== news.rootVolumeSize ||
             !deepEqual(olds.metadataOptions ?? {}, news.metadataOptions ?? {}) ||
             olds.main !== news.main ||
             olds.context !== news.context ||
@@ -1128,7 +1219,7 @@ export const InstanceProvider = () =>
             id,
             news: {
               ...news,
-              userData: reveal(news.userData),
+              userData: news.userData === undefined ? undefined : Redacted.value(news.userData),
             },
             bindings,
             output,
@@ -1163,10 +1254,17 @@ export const InstanceProvider = () =>
           // hosted-runtime reboot below is only for an instance that existed.
           const launchedNow = instance === undefined;
           if (instance === undefined) {
+            const blockDeviceMappings = yield* rootVolumeMappings(news);
             const launch = (previous: string) =>
               ec2
                 .runInstances(
-                  buildRunInstancesRequest(news, runtime, desiredTags, `${generation}-${previous}`),
+                  buildRunInstancesRequest(
+                    news,
+                    runtime,
+                    desiredTags,
+                    `${generation}-${previous}`,
+                    blockDeviceMappings,
+                  ),
                 )
                 .pipe(
                   Effect.retry({
@@ -1300,6 +1398,49 @@ export const InstanceProvider = () =>
             }
           }
 
+          // Sync root volume size — observed root EBS volume vs desired. EBS
+          // grows in place; a smaller size is an error, since it cannot shrink.
+          if (news.rootVolumeSize !== undefined) {
+            const rootDevice = instance.RootDeviceName;
+            const volumeId = instance.BlockDeviceMappings?.find((m) => m.DeviceName === rootDevice)
+              ?.Ebs?.VolumeId;
+            if (!volumeId) {
+              return yield* new RootVolumeUnresolved({
+                message: `instance ${instanceId} has no EBS root volume`,
+              });
+            }
+            const { Volumes } = yield* ec2.describeVolumes({ VolumeIds: [volumeId] });
+            const reportedSize = Volumes?.[0]?.Size;
+            if (reportedSize === undefined) {
+              return yield* new RootVolumeUnresolved({
+                message: `root volume ${volumeId} reports no size`,
+              });
+            }
+            // A modification still in flight already targets its new size;
+            // DescribeVolumes reports the old one until it applies, and a
+            // second ModifyVolume is rejected while it runs.
+            const inFlight = yield* latestVolumeModification(volumeId);
+            const observedSize =
+              inFlight?.ModificationState === "modifying" ||
+              inFlight?.ModificationState === "optimizing"
+                ? Math.max(reportedSize, inFlight.TargetSize ?? reportedSize)
+                : reportedSize;
+            if (observedSize > news.rootVolumeSize) {
+              return yield* new RootVolumeShrinkUnsupported({
+                volumeId,
+                observedSize,
+                desiredSize: news.rootVolumeSize,
+                message: `root volume ${volumeId} is ${observedSize} GiB; EBS cannot shrink it to ${news.rootVolumeSize} GiB`,
+              });
+            }
+            if (observedSize < news.rootVolumeSize) {
+              yield* ec2.modifyVolume({ VolumeId: volumeId, Size: news.rootVolumeSize });
+            }
+            if (observedSize < news.rootVolumeSize || inFlight?.ModificationState === "modifying") {
+              yield* waitForVolumeResize(volumeId, session);
+            }
+          }
+
           // Sync tags — observed cloud tags vs desired.
           const currentTags = Object.fromEntries(
             (instance.Tags ?? [])
@@ -1370,6 +1511,21 @@ const isTerminating = (instance: ec2.Instance) =>
 
 class InstanceLaunchFailed extends Data.TaggedError("InstanceLaunchFailed")<{
   id: string;
+  message: string;
+}> {}
+
+class RootVolumeUnresolved extends Data.TaggedError("RootVolumeUnresolved")<{
+  message: string;
+}> {}
+
+class RootVolumeStillModifying extends Data.TaggedError("RootVolumeStillModifying")<{
+  volumeId: string;
+}> {}
+
+class RootVolumeShrinkUnsupported extends Data.TaggedError("RootVolumeShrinkUnsupported")<{
+  volumeId: string;
+  observedSize: number;
+  desiredSize: number;
   message: string;
 }> {}
 

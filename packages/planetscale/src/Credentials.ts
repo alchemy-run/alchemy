@@ -27,24 +27,24 @@ export {
  * ```ts
  * Effect.provide(
  *   Planetscale.fromToken({
- *     tokenId: "abcd1234",
- *     token: "api-token-secret",
+ *     tokenId: Redacted.make("abcd1234"),
+ *     token: Redacted.make("api-token-secret"),
  *     organization: "my-org",
  *   }),
  * )
  * ```
  */
 export const fromToken = (input: {
-  tokenId: string | Redacted.Redacted<string>;
-  token: string | Redacted.Redacted<string>;
+  tokenId: Redacted.Redacted<string>;
+  token: Redacted.Redacted<string>;
   organization: string;
   apiBaseUrl?: string;
 }) =>
   Layer.succeed(
     Credentials,
     Effect.succeed({
-      tokenId: typeof input.tokenId === "string" ? Redacted.make(input.tokenId) : input.tokenId,
-      token: typeof input.token === "string" ? Redacted.make(input.token) : input.token,
+      tokenId: input.tokenId,
+      token: input.token,
       organization: input.organization,
       apiBaseUrl: input.apiBaseUrl ?? DEFAULT_API_BASE_URL,
     }),

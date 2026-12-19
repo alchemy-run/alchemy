@@ -8,6 +8,9 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Sandboxes as SandboxesService } from "../Sandbox.ts";
+import { mountWorkspaces, openWorkspace, removeWorkspace } from "../Workspaces.ts";
+
+const USE = { platform: "AIDaytona.Sandboxes" };
 
 /** Options of {@link Sandboxes}. */
 export interface SandboxesOptions {
@@ -50,22 +53,27 @@ export const Sandboxes = <E, R>(
   Layer.effect(
     SandboxesService,
     Effect.gen(function* () {
-      const sandboxes = yield* Daytona.CreateSandbox(yield* base);
+      const image = yield* base;
+      // What a sandbox boots from is what its workspaces mount on.
+      const workspaces = yield* mountWorkspaces(image);
+      const sandboxes = yield* Daytona.CreateSandbox(image);
 
       // `open` finds a key's sandbox through `getOrCreate`; `suspend` and
       // `remove` use the same lookup (`find`: the `name` label and the actual
       // name, judged by the current record).
       return {
         open: (key) =>
-          sandboxes.getOrCreate(key, {
-            persistent: true,
-            lifecyclePolicy: {
-              idleTimeout: options.idleTimeout ?? "15 minutes",
-              onIdleTimeout: "stop",
-              timeout: options.timeout ?? "8 hours",
-              onTimeout: "stop",
-            },
-          }),
+          sandboxes
+            .getOrCreate(key, {
+              persistent: true,
+              lifecyclePolicy: {
+                idleTimeout: options.idleTimeout ?? "15 minutes",
+                onIdleTimeout: "stop",
+                timeout: options.timeout ?? "8 hours",
+                onTimeout: "stop",
+              },
+            })
+            .pipe(Effect.flatMap((sandbox) => openWorkspace(workspaces, key, sandbox, USE))),
         suspend: Effect.fn(function* (key) {
           const found = yield* sandboxes.find(key);
           if (found?.status === "running") yield* found.sandbox.stopSandbox();
@@ -73,7 +81,14 @@ export const Sandboxes = <E, R>(
         remove: Effect.fn(function* (key) {
           // A failed sandbox never runs again, but it's still there to delete.
           const found = yield* sandboxes.find(key, { includeFailed: true });
-          if (found !== undefined) yield* sandboxes.delete(found.sandbox.sandboxId);
+          if (found === undefined) return;
+          // A workspace that outlives the sandbox is deleted from inside it,
+          // which a failed sandbox can't run.
+          if (workspaces.lasting && found.status !== "failed") {
+            if (found.status !== "running") yield* found.sandbox.startSandbox();
+            yield* removeWorkspace(workspaces, key, Effect.succeed(found.sandbox));
+          }
+          yield* sandboxes.delete(found.sandbox.sandboxId);
         }),
       };
     }),

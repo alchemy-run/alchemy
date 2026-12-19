@@ -96,6 +96,11 @@ const sourceRoots: SourceRoot[] = [
     sourceDisplayPrefix: "packages/1password/src",
   },
   {
+    srcRoot: "packages/discord/src",
+    providerPrefix: "Discord",
+    sourceDisplayPrefix: "packages/discord/src",
+  },
+  {
     srcRoot: "packages/proton-pass/src",
     providerPrefix: "ProtonPass",
     sourceDisplayPrefix: "packages/proton-pass/src",

@@ -1,4 +1,3 @@
-import { reveal } from "alchemy/Util/Redaction";
 import * as Redacted from "effect/Redacted";
 
 /**
@@ -53,7 +52,7 @@ export interface SqlConnectionUrlOptions {
   port?: number;
   database?: string;
   username?: string;
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /**
    * When `true`, appends `sslmode={sslMode}` to the URL query (the
    * postgres-flavored TLS opt-in that both `postgres.js` and Hyperdrive
@@ -84,7 +83,7 @@ export const formatSqlConnectionUrl = (
   options: SqlConnectionUrlOptions,
 ): Redacted.Redacted<string> => {
   const scheme = options.scheme ?? "postgresql";
-  const password = reveal(options.password);
+  const password = options.password === undefined ? undefined : Redacted.value(options.password);
   const auth =
     options.username !== undefined
       ? password !== undefined

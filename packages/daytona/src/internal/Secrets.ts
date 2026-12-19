@@ -1,12 +1,11 @@
 import * as secrets from "@distilled.cloud/daytona/v2/secrets";
 import { deepEqual } from "alchemy/Diff";
-import { conceal, reveal } from "alchemy/Util/Redaction";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type { SecretAttributes } from "../Secret.ts";
 
-const hashSecretValue = (value: string | Redacted.Redacted<string>) => sha256(reveal(value));
+const hashSecretValue = (value: Redacted.Redacted<string>) => value.pipe(Redacted.value, sha256);
 
 export const toSecretAttributes = (s: secrets.Secret, valueHash: string): SecretAttributes => ({
   name: s.name,
@@ -25,7 +24,7 @@ const normalizeDomains = (domains: ReadonlyArray<string>) =>
 
 export const ensureSecret = Effect.fn(function* (input: {
   readonly name: string;
-  readonly value: string | Redacted.Redacted<string>;
+  readonly value: Redacted.Redacted<string>;
   readonly allowedDomains: string[];
   readonly description?: string | undefined;
   readonly existing?: secrets.Secret | undefined;
@@ -39,7 +38,7 @@ export const ensureSecret = Effect.fn(function* (input: {
   readonly createOnly?: boolean | undefined;
 }) {
   const valueHash = yield* hashSecretValue(input.value);
-  const value = conceal(input.value);
+  const value = input.value;
   if (input.createOnly) {
     const created = yield* secrets.setSecret({
       name: input.name,

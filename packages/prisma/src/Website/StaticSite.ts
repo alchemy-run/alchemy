@@ -4,6 +4,7 @@ import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
+import { shellQuote } from "alchemy/Util/shell";
 import { loadFrontendCore } from "alchemy/Website/FrontendCore";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
@@ -30,8 +31,6 @@ export interface StaticSiteProps
   /** HTML file returned with HTTP 404; relative to outdir. Mutually exclusive with spa. */
   errorPage?: string;
 }
-
-const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 /**
  * Build a static website with a shell command and serve it on Prisma Compute.
@@ -118,7 +117,7 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
           clientDirExpression: JSON.stringify(path.resolve(initialCwd, outdir)),
           printUrl: true,
         });
-        return `${quote(runtime)} --eval ${quote(source)}`;
+        return `${shellQuote(runtime)} --eval ${shellQuote(source)}`;
       });
       const dev = yield* Command.Dev("Dev", {
         command,

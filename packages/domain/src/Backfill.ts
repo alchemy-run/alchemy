@@ -1,6 +1,7 @@
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
 import { type ReplayInput, type ReplayResult, type Routed, routeLive } from "./CatchUp.ts";
 import * as FanOut from "./FanOut.ts";
@@ -113,6 +114,17 @@ export interface SourceRpc {
    */
   readonly cursor: (ref: SourceRef, target: string) => Effect.Effect<number>;
   /**
+   * For each key of `target` it still had live deliveries staged for when its
+   * reader first asked for the `cursor`, the highest of their seqs: the `prev`
+   * of the first row the reader gives the key, which the key refuses until it
+   * has them. Kept with the cursor. Older code doesn't have it: a reader then
+   * gives its first rows no `prev`.
+   */
+  readonly floors?: (
+    ref: SourceRef,
+    target: string,
+  ) => Effect.Effect<Readonly<Record<string, number>>>;
+  /**
    * Its stored rows (events, or a view key's entries) after `after`, as stored.
    * Any code answers it: nothing in it depends on the consumer asking.
    */
@@ -144,6 +156,8 @@ export interface Read {
   readonly rows: ReadonlyArray<unknown>;
   /** Fewer rows than asked for: the end of the log, and whether it switched the target to live there. */
   readonly handoff?: Handoff;
+  /** For `after` 0: the last seq the source sent the reader's key up to `from` (see `floors`). */
+  readonly prev?: number;
 }
 
 /** A page a key read from its source. */
@@ -161,6 +175,8 @@ export interface Pulled {
    * switch to live, rather than wait.
    */
   readonly end?: boolean;
+  /** The last seq of the page's rows for the key: the next page's first `prev`. */
+  readonly last?: number;
 }
 
 export interface ConsumerRpc {
@@ -555,6 +571,74 @@ const generationOf = (target: string) => Number(/[#@](\d+)$/.exec(target)?.[1] ?
 class Stale extends Data.TaggedError("Stale")<{ readonly message: string }> {}
 
 /**
+ * The first of `deliveries` a key would refuse, taking them in order from
+ * `cursors` (the last seq it has from each source): one at or below its
+ * source's cursor is a repeat, one whose `prev` is past it follows an event the
+ * key hasn't had. Revisions, and deliveries for another generation, are left out.
+ */
+export const firstGap = (
+  cursors: Readonly<Record<string, number>>,
+  deliveries: ReadonlyArray<Delivery>,
+  generation: number,
+): { readonly delivery: Delivery; readonly cursor: number } | undefined => {
+  const at: Record<string, number> = { ...cursors };
+  for (const delivery of deliveries) {
+    if (delivery.revision !== undefined || (delivery.target.generation ?? 0) !== generation)
+      continue;
+    const had = at[delivery.source] ?? 0;
+    if (had >= delivery.seq) continue;
+    if (delivery.prev !== undefined && delivery.prev > had) return { delivery, cursor: had };
+    at[delivery.source] = delivery.seq;
+  }
+  return undefined;
+};
+
+/**
+ * A key's refusal of a delivery that follows an event it hasn't had: its call
+ * fails, and the sender delivers it again, by then after the one it lacked.
+ */
+export class IntakeGap extends Data.TaggedError("IntakeGap")<{ readonly message: string }> {}
+
+/** The refusal (see `IntakeGap`) of `consumer`'s key for the delivery `firstGap` found. */
+export const intakeGap = (consumer: string, gap: NonNullable<ReturnType<typeof firstGap>>) =>
+  new IntakeGap({
+    message: `${consumer} refused ${gap.delivery.source} seq ${gap.delivery.seq}: it follows seq ${gap.delivery.prev}, and the key has ${gap.cursor}`,
+  });
+
+/** Give a key's deliveries, in order, the seq each follows: the first follows `last`. */
+const chain = (deliveries: ReadonlyArray<Delivery>, last: number | undefined) => {
+  let prev = last;
+  const chained = deliveries.map((delivery) => {
+    const out = prev === undefined ? delivery : { ...delivery, prev };
+    prev = delivery.seq;
+    return out;
+  });
+  return { chained, last: prev };
+};
+
+/** How many times a reader asks a source for its floors before it takes it to be on older code. */
+const FLOOR_TRIES = 3;
+
+/**
+ * A source's floors (see `SourceRpc.floors`). A call that fails is asked again:
+ * without them a key can take a row ahead of a commit still in the source's
+ * outbox, and drop that commit as a repeat. None from a source that still
+ * fails, which is one on older code. A call the account's load refused fails,
+ * for the caller to back off.
+ */
+const floorsAt = Effect.fn(function* (net: Network, ref: SourceRef, target: string) {
+  const floors = net.source.floors;
+  if (floors === undefined) return {} as Readonly<Record<string, number>>;
+  for (let tries = 1; ; tries += 1) {
+    const exit = yield* floors(ref, target).pipe(bounded, Effect.exit);
+    if (Exit.isSuccess(exit)) return exit.value;
+    if (overloaded(exit.cause)) return yield* Effect.failCause(exit.cause);
+    if (tries >= FLOOR_TRIES) return {} as Readonly<Record<string, number>>;
+    yield* Effect.sleep("100 millis");
+  }
+});
+
+/**
  * A source's durable outbox of control messages: staged with the state change
  * that produced them, sent in order, deleted once sent. One flush at a time.
  */
@@ -631,6 +715,12 @@ export interface SourceHost {
   readonly markLive: (target: string) => Effect.Effect<void>;
   /** Its stored rows after `after`, as stored: what a reader routes with its own code. */
   readonly log: (after: number, limit: number) => Effect.Effect<ReadonlyArray<unknown>>;
+  /**
+   * For each key of `target` it has deliveries for that it hasn't sent yet, the
+   * highest of their seqs. A host whose deliveries reach their keys before its
+   * commit returns leaves it out.
+   */
+  readonly pending?: (target: string) => Effect.Effect<Readonly<Record<string, number>>>;
 }
 
 /**
@@ -653,6 +743,8 @@ export const makeSource = (
   const kickedKey = (target: string) => `bf:kick:${enc(target)}`;
 
   const fromKey = (target: string) => `bf:from:${enc(target)}`;
+  /** `floors` as they were when a reader first asked for `target`'s cursor. */
+  const floorsKey = (target: string) => `bf:floors:${enc(target)}`;
 
   /**
    * Where live routing to `target` stopped (see `SourceRpc.cursor`), as it was
@@ -666,7 +758,13 @@ export const makeSource = (
         if (kept !== undefined) return kept;
         const routed = yield* host.routed;
         const from = routed === undefined ? yield* host.version : (routed[target] ?? 0);
-        yield* storage.put({ [fromKey(target)]: from });
+        // A key may not have yet what was staged for it before here: its reader's
+        // first row follows the last of it.
+        const floors = host.pending === undefined ? {} : yield* host.pending(target);
+        yield* storage.put({
+          [fromKey(target)]: from,
+          ...(Object.keys(floors).length > 0 ? { [floorsKey(target)]: floors } : {}),
+        });
         return from;
       }),
     );
@@ -726,15 +824,32 @@ export const makeSource = (
 
     cursor: (target: string) => cursor(target),
 
-    read: Effect.fn(function* (target: string, key: string, after: number, limit: number) {
+    /** See `SourceRpc.floors`: kept with the cursor, as they were when it was first asked. */
+    floors: Effect.fn(function* (target: string) {
+      yield* cursor(target);
+      return (yield* storage.get<Record<string, number>>(floorsKey(target))) ?? {};
+    }),
+
+    read: Effect.fn(function* (
+      target: string,
+      key: string,
+      after: number,
+      limit: number,
+    ): Effect.fn.Return<Read> {
       const from = after > 0 ? after : yield* cursor(target);
+      const floor =
+        after > 0
+          ? undefined
+          : (yield* storage.get<Record<string, number>>(floorsKey(target)))?.[key];
+      const prev = floor === undefined ? {} : { prev: floor };
       const rows = yield* host.log(from, limit);
-      if (rows.length >= limit) return { from, rows } satisfies Read;
+      if (rows.length >= limit) return { from, rows, ...prev } satisfies Read;
       // Rows are numbered without gaps: these end at `from + rows.length`.
       return {
         from,
         rows,
         handoff: yield* handoff(target, key, from + rows.length),
+        ...prev,
       } satisfies Read;
     }),
 
@@ -779,6 +894,8 @@ interface ScanState {
   readonly readied?: boolean;
   /** Started by a commit, not a run: it asks the run whether it is past the barrier. */
   readonly kicked?: boolean;
+  /** The source's floors when it started (see `SourceRpc.floors`): the `prev` of each key's first row. */
+  readonly floors?: Readonly<Record<string, number>>;
 }
 
 /**
@@ -803,12 +920,21 @@ export const makeScanner = (
 
   /** Start where the source's live routing stopped: the keys have every row before it. */
   const start = Effect.fn(function* (target: string, state: ScanState) {
-    const cursor = yield* cursorOf(net, state.ref, target);
+    // Asked at once: the source answers both as of the first time either asks.
+    const [cursor, floors] = yield* Effect.all(
+      [cursorOf(net, state.ref, target), Effect.orDie(floorsAt(net, state.ref, target))],
+      { concurrency: 2 },
+    );
     return yield* storage.exclusive(
       Effect.gen(function* () {
         const current = (yield* getState(target)) ?? state;
         if (current.started) return current;
-        const started = { ...current, started: true, through: Math.max(current.through, cursor) };
+        const started = {
+          ...current,
+          started: true,
+          through: Math.max(current.through, cursor),
+          floors,
+        };
         yield* storage.put({ [stateKey(target)]: started });
         return started;
       }),
@@ -873,18 +999,27 @@ export const makeScanner = (
           list.push(delivery);
           byKey.set(delivery.key, list);
         }
+      // Each row follows the last one pushed to its key, or for the first, the
+      // source's floor: a key missing rows before them refuses them, and the push fails.
+      const keys: Record<string, number | true> = {};
       yield* Effect.forEach(
         byKey,
-        ([key, deliveries]) =>
-          bounded(net.consumer.push(target, key, deliveries)).pipe(Effect.orDie),
+        Effect.fnUntraced(function* ([key, deliveries]) {
+          const row = `${keysPrefix(target)}${enc(key)}`;
+          const pushed = yield* storage.get<number | true>(row);
+          const { chained, last } = chain(
+            deliveries,
+            typeof pushed === "number" ? pushed : state.floors?.[key],
+          );
+          keys[row] = last ?? true;
+          yield* bounded(net.consumer.push(target, key, chained)).pipe(Effect.orDie);
+        }),
         { concurrency: limits.concurrency, discard: true },
       );
       // The keys first, so a `ready` pass lists them; then, past the barrier (which no
       // pass will tell them of), tell them here; only then move past these rows, so a
       // step that fails telling them reads and tells them again. (`ready` marks the
       // state before it lists keys, so a key is told by one or the other.)
-      const keys: Record<string, true> = {};
-      for (const key of byKey.keys()) keys[`${keysPrefix(target)}${enc(key)}`] = true;
       yield* storage.exclusive(storage.put(keys));
       const current = yield* getState(target);
       if (current === undefined || current.through !== state.through)
@@ -1011,6 +1146,8 @@ interface Feed {
   readonly ref: SourceRef | null;
   /** The last seq pulled. */
   readonly cursor: number;
+  /** The last seq pulled for this key, or the source's floor before one: the next pulled row's `prev`. */
+  readonly last?: number;
   /** Switched to live delivery: nothing more to pull. */
   readonly live: boolean;
   /** Deliveries from it waiting in the buffer. */
@@ -1049,6 +1186,18 @@ export interface ConsumerHost {
    * exclusive section.
    */
   readonly apply: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>;
+  /**
+   * `apply` for a consumer that ends up the same whether it takes deliveries
+   * one call each or all in one (a projection's log): the merge then gives it
+   * each page in one call, written once.
+   */
+  readonly applyRun?: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>;
+  /**
+   * Whether the key would refuse `delivery` (see `firstGap`): its `prev` is
+   * past what the key has from its source. The merge leaves it buffered and
+   * waits for the rows before it. A host without it takes every row by seq.
+   */
+  readonly gap?: (delivery: Delivery) => Effect.Effect<boolean>;
   /** Work an `apply` left for after its exclusive section commits (pushes, sends). */
   readonly after?: Effect.Effect<void>;
 }
@@ -1131,8 +1280,17 @@ export const makeConsumer = (
   /** Record a feed's buffered count and whether it starves the merge. */
   const starves = (feed: Feed | undefined) =>
     feed !== undefined && !feed.live && feed.buffered === 0;
-  const putFeed = Effect.fn(function* (target: string, stream: string, feed: Feed) {
-    const before = yield* storage.get<Feed>(feedKey(target, stream));
+  const putFeed = Effect.fn(function* (
+    target: string,
+    stream: string,
+    feed: Feed,
+    /** The feed as stored, when the caller just read it (`null`: it has none). */
+    stored?: Feed | null,
+  ) {
+    const before =
+      stored === undefined
+        ? yield* storage.get<Feed>(feedKey(target, stream))
+        : (stored ?? undefined);
     yield* storage.put({ [feedKey(target, stream)]: feed });
     // The indexes change only when the feed's state does: one write per row otherwise.
     if (before === undefined || before.live !== feed.live) {
@@ -1162,9 +1320,16 @@ export const makeConsumer = (
   ) {
     // Each feed is written once per call, however many of its deliveries arrive.
     const feeds = new Map<string, Feed>();
+    /** Each feed as it was stored when first read here. */
+    const stored = new Map<string, Feed | null>();
     for (const delivery of deliveries) {
+      if (!feeds.has(delivery.source) && !stored.has(delivery.source))
+        stored.set(
+          delivery.source,
+          (yield* storage.get<Feed>(feedKey(target, delivery.source))) ?? null,
+        );
       const feed = feeds.get(delivery.source) ??
-        (yield* storage.get<Feed>(feedKey(target, delivery.source))) ?? {
+        stored.get(delivery.source) ?? {
           ref: null,
           cursor: 0,
           // Arriving live from a source it never heard of: one with no history for this key.
@@ -1193,7 +1358,14 @@ export const makeConsumer = (
       const counted: Feed = next
         ? { ...feed, buffered: feed.buffered + 1, top: delivery.seq, high: at }
         : { ...feed, buffered: feed.buffered + 1 };
-      if (key !== own && (yield* storage.get(own)) !== undefined) {
+      // The next of a source this key doesn't read itself, so holds no rows of
+      // (see `holds`): every row of it in the buffer is at or below `top`, so this
+      // one isn't there. Not for a feed whose rows were buffered by code that kept
+      // no `top`.
+      const fresh = next && feed.ref === null && (feed.top !== undefined || feed.buffered === 0);
+      if (fresh) {
+        // Nothing to look up.
+      } else if (key !== own && (yield* storage.get(own)) !== undefined) {
         // Held live at its own time, now read from the log: it moves, and counts.
         if ((yield* storage.get(heldKey(own))) === undefined) continue;
         yield* storage.delete([own, heldKey(own)]);
@@ -1217,7 +1389,7 @@ export const makeConsumer = (
       }
       feeds.set(delivery.source, counted);
     }
-    for (const [stream, feed] of feeds) yield* putFeed(target, stream, feed);
+    for (const [stream, feed] of feeds) yield* putFeed(target, stream, feed, stored.get(stream));
   });
 
   /**
@@ -1225,19 +1397,30 @@ export const makeConsumer = (
    * end of the log, ask the source to deliver live from there: `caughtUp` either
    * way, since the key has every row the source had.
    */
-  const readLog = Effect.fn(function* (target: string, ref: SourceRef, from: number) {
+  const readLog = Effect.fn(function* (
+    target: string,
+    ref: SourceRef,
+    from: number,
+    last: number | undefined,
+  ) {
     // At first, start where the source's live routing stopped: this key has the rest.
     const read = yield* readAt(net, ref, target, host.key, from, limits.page);
     const rows = read.rows;
     const routed = yield* host.history!(ref, rows);
     const through = routed.length > 0 ? routed[routed.length - 1]!.seq : read.from;
-    const deliveries = routed
-      .flatMap((row) => row.deliveries)
-      .filter((delivery) => delivery.key === host.key);
+    // Each follows the last one pulled, or for the first, the source's floor.
+    const { chained: deliveries, last: pulled } = chain(
+      routed.flatMap((row) => row.deliveries).filter((delivery) => delivery.key === host.key),
+      last ?? read.prev,
+    );
     if (rows.length >= limits.page)
-      return { deliveries, live: false, through, caughtUp: false } satisfies Pulled & {
-        readonly caughtUp: boolean;
-      };
+      return {
+        deliveries,
+        live: false,
+        through,
+        last: pulled,
+        caughtUp: false,
+      } satisfies Pulled & { readonly caughtUp: boolean };
     const handoff =
       read.handoff ??
       (yield* bounded(net.source.handoff(ref, target, host.key, through)).pipe(
@@ -1247,6 +1430,7 @@ export const makeConsumer = (
       deliveries,
       live: handoff === "live",
       through,
+      last: pulled,
       // Rows were added meanwhile: read them at once.
       end: handoff === "more",
       caughtUp: handoff !== "more",
@@ -1268,7 +1452,7 @@ export const makeConsumer = (
       const feed = yield* storage.get<Feed>(feedKey(target, stream));
       if (!feed || feed.live || feed.ref === null) return false;
       // Keyed by its source: the key reads the source's log and routes it itself.
-      const pulled = yield* readLog(target, feed.ref, feed.cursor).pipe(
+      const pulled = yield* readLog(target, feed.ref, feed.cursor, feed.last).pipe(
         // Refused (still on older code) or lost in transit: pull it again later.
         Effect.catchCause(() => Effect.void),
       );
@@ -1284,13 +1468,15 @@ export const makeConsumer = (
             yield* trace("caught-up", { key: host.key, target });
           }
           // Its only source, and nothing buffered ahead: the page is already in
-          // order, so apply it rather than buffer it.
+          // order, so apply it rather than buffer it. Unless rows before it are
+          // still on their way: then the merge waits for them.
+          const first = pulled.deliveries[0];
           const direct =
             host.singleSource?.() === true &&
-            (yield* storage.list({ prefix: bufferPrefix(target), limit: 1 })).length === 0;
-          if (direct) {
-            for (const delivery of pulled.deliveries) yield* host.apply([delivery]);
-          } else yield* buffer(target, pulled.deliveries, false);
+            (yield* storage.list({ prefix: bufferPrefix(target), limit: 1 })).length === 0 &&
+            !(first !== undefined && host.gap !== undefined && (yield* host.gap(first)));
+          if (direct) yield* applyAll(pulled.deliveries);
+          else yield* buffer(target, pulled.deliveries, false);
           const after = (yield* storage.get<Feed>(feedKey(target, stream)))!;
           yield* putFeed(target, stream, {
             ...after,
@@ -1300,6 +1486,7 @@ export const makeConsumer = (
               ...pulled.deliveries.map((d) => d.seq),
             ),
             live: pulled.live,
+            ...(pulled.last === undefined ? {} : { last: pulled.last }),
           });
         }),
       );
@@ -1314,6 +1501,17 @@ export const makeConsumer = (
   });
 
   /**
+   * Apply deliveries in order: each on its own (as live, so watchers and
+   * downstream consumers see every change), or at once where the host ends up
+   * the same either way (see `ConsumerHost.applyRun`).
+   */
+  const applyAll = Effect.fn(function* (deliveries: ReadonlyArray<Delivery>) {
+    if (deliveries.length === 0) return;
+    if (host.applyRun !== undefined) return yield* host.applyRun(deliveries);
+    for (const delivery of deliveries) yield* host.apply([delivery]);
+  });
+
+  /**
    * Apply buffered deliveries in merge order while no pulling feed starves the
    * merge. Once ready, with no feed left to pull and nothing buffered, the
    * backfill is done and the key goes back to applying directly.
@@ -1325,27 +1523,52 @@ export const makeConsumer = (
         if (!backfill) return "done" as const;
         if ((yield* storage.list({ prefix: starvedPrefix(target), limit: 1 })).length > 0)
           return "starved" as const;
-        // A page in merge order, each delivery applied on its own (as live, so watchers and
-        // downstream consumers see every change), each feed written once. It stops after
+        // A page in merge order (see `applyAll`), each feed written once. It stops after
         // the delivery that leaves a feed still pulling with nothing buffered.
         const page = yield* storage.list<Delivery>({
           prefix: bufferPrefix(target),
           limit: limits.apply,
         });
         const feeds = new Map<string, Feed>();
+        /** Each feed as it was stored when first read here. */
+        const stored = new Map<string, Feed | null>();
         /** Rows applied here, and where a moved one's place was recorded: one delete. */
         const applied: Array<string> = [];
         let starved = false;
+        /** The key is missing rows before one: it stays buffered until they come. */
+        let gapped = false;
+        /** The rows to apply, in order, and the last seq of each source among them. */
+        const run: Array<Delivery> = [];
+        const taken = new Map<string, number>();
+        const generation = generationOf(target);
         for (const [row, delivery] of page) {
-          const feed =
-            feeds.get(delivery.source) ??
-            (yield* storage.get<Feed>(feedKey(target, delivery.source)))!;
+          // One that follows a row of this page has what it follows. The key is asked
+          // about each source's first, and about one that doesn't follow the row
+          // before it here: the key may have what it follows from an earlier page.
+          const before = taken.get(delivery.source);
+          if (
+            host.gap !== undefined &&
+            (before === undefined || (delivery.prev !== undefined && delivery.prev > before)) &&
+            (yield* host.gap(delivery))
+          ) {
+            gapped = true;
+            break;
+          }
+          if ((delivery.target.generation ?? 0) === generation)
+            taken.set(delivery.source, Math.max(before ?? 0, delivery.seq));
+          if (!stored.has(delivery.source))
+            stored.set(
+              delivery.source,
+              (yield* storage.get<Feed>(feedKey(target, delivery.source))) ?? null,
+            );
+          const feed = feeds.get(delivery.source) ?? stored.get(delivery.source)!;
           // A held delivery wasn't counted (see `buffer`).
-          const held = (yield* storage.get(heldKey(row))) !== undefined;
+          // Only a key that reads the source itself holds its rows.
+          const held = feed.ref !== null && (yield* storage.get(heldKey(row))) !== undefined;
           if (held) yield* storage.delete([heldKey(row)]);
           const next = held ? feed : { ...feed, buffered: feed.buffered - 1 };
           feeds.set(delivery.source, next);
-          yield* host.apply([delivery]);
+          run.push(delivery);
           applied.push(row);
           if (row !== orderKey(target, delivery)) applied.push(bySourceKey(target, delivery));
           if (starves(next)) {
@@ -1354,9 +1577,12 @@ export const makeConsumer = (
           }
         }
         if (applied.length > 0) {
+          yield* applyAll(run);
           yield* storage.delete(applied);
-          for (const [stream, feed] of feeds) yield* putFeed(target, stream, feed);
+          for (const [stream, feed] of feeds)
+            yield* putFeed(target, stream, feed, stored.get(stream));
         }
+        if (gapped) return "gap" as const;
         if (starved) return "starved" as const;
         if (page.length >= limits.apply) return "more" as const;
         if (!backfill.ready) return "waiting" as const;
@@ -1435,6 +1661,9 @@ export const makeConsumer = (
     if (host.after) yield* host.after;
     if (outcome === "done" || outcome === "waiting")
       return yield* Effect.as(retry.clear(jobId(target)), false);
+    // Rows before a buffered one are still on their way: their arrival runs the
+    // merge again, and so does this, later, in case they arrived meanwhile.
+    if (outcome === "gap") return yield* Effect.as(retry.later(jobId(target), RETRY_MS), true);
     // A remote failure never fails the job (which a durable callback would retry
     // with a growing delay, then park): it asks again after a fixed wait.
     const failed = outcome === "starved" ? yield* pullStarved(target) : false;

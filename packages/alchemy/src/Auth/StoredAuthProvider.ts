@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Interaction from "../Interaction.ts";
-import { reveal } from "../Util/Redaction.ts";
+import { reveal, toRedacted } from "../Util/Redaction.ts";
 import {
   AuthError,
   AuthProviderLayer,
@@ -22,7 +22,7 @@ export type StoredValues = Record<string, StoredValue | undefined>;
 
 /** Preserve or introduce redaction for a collected secret. */
 export const storedSecret = (value: StoredValue | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
+  value === undefined ? undefined : toRedacted(value);
 
 /**
  * Everything needed to generate a complete single-method ("stored")

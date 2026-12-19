@@ -9,6 +9,7 @@ import {
   type MountCapability,
 } from "alchemy/Mount";
 import { sha256Object } from "alchemy/Util/sha256";
+import { shellQuote } from "alchemy/Util/shell";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -42,8 +43,6 @@ export const capabilitiesOf = (
 
 export const installLinesOf = (caps: ReadonlyArray<MountCapability>) =>
   caps.length === 0 ? [] : ["USER root", ...mountInstallLines(caps)];
-
-const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 /**
  * Lower {@link MountCapability} Dockerfile instructions into sequential shell

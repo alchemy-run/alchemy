@@ -3,7 +3,6 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { conceal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -29,7 +28,7 @@ export interface RegistryProps {
    * Registry password or access token (write-only). Required for every kind
    * except `"ecr_role"`. Updated in place.
    */
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /** Optional user-facing description. Updated in place. */
   description?: string;
 }
@@ -219,7 +218,7 @@ export const RegistryProvider = () =>
           host: normalizeRegistryHost(news.host),
           kind: news.kind,
           username: news.username,
-          password: news.password === undefined ? undefined : conceal(news.password),
+          password: news.password,
           description: news.description ?? null,
         });
         return toAttributes(saved);

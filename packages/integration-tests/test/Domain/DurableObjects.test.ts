@@ -1799,6 +1799,121 @@ class Tallying extends Domain.Model("Tallying", {
 }) {}
 class TallyingBefore extends Domain.Model("Tallying", { aggregates: [Counter], views: [Tally] }) {}
 
+/** The model before the view, too. */
+class TallyingBare extends Domain.Model("Tallying", { aggregates: [Counter] }) {}
+
+describe("what a backfill reads and writes", { tags: ["unit"] }, () => {
+  it.live(
+    "a projection key reads and writes each row of history it merges a few times, not once per step",
+    () => {
+      const t = countingSim();
+      t.stats.rowsWritten = 0;
+      const events = 400;
+      return Effect.gen(function* () {
+        yield* Effect.gen(function* () {
+          const counters = yield* Counter;
+          for (let i = 0; i < events; i++) yield* counters.send(new Count({ id: `s${i % 20}` }));
+        }).pipe(Effect.scoped, Effect.provide(t.before));
+        yield* t.sim.evict;
+        const read = t.stats.rowsRead;
+        const written = t.stats.rowsWritten!;
+        yield* Effect.gen(function* () {
+          yield* count("z");
+          yield* eventually(() => t.handled.length === events + 1, "60 seconds");
+          yield* eventually(() => t.rows().has("bf:done:projection%3AAllCounts"), "30 seconds");
+        }).pipe(Effect.scoped, Effect.provide(t.layer()));
+        // The whole run, per event of history: every object's rows, the sources' too.
+        // Applying each merged row in a call of its own read 10.5 and wrote 7.1.
+        expect((t.stats.rowsRead - read) / events).toBeLessThan(7);
+        expect((t.stats.rowsWritten! - written) / events).toBeLessThan(6);
+      });
+    },
+    { timeout: 120_000 },
+  );
+
+  it.live(
+    "a merge whose write fails part way takes nothing, and takes each row once when it runs again",
+    () => {
+      /** Fails the key's writes of its cursors while it merges, this many times. */
+      const failing = { armed: false, left: 3, failed: 0 };
+      const t = countingSim({
+        failPut: (key) => {
+          if (!failing.armed || failing.left === 0 || !key.startsWith("intake:")) return false;
+          failing.left -= 1;
+          failing.failed += 1;
+          return true;
+        },
+      });
+      const events = 300;
+      return Effect.gen(function* () {
+        yield* Effect.gen(function* () {
+          const counters = yield* Counter;
+          for (let i = 0; i < events; i++) yield* counters.send(new Count({ id: `s${i % 10}` }));
+        }).pipe(Effect.scoped, Effect.provide(t.before));
+        yield* t.sim.evict;
+        failing.armed = true;
+        yield* Effect.gen(function* () {
+          yield* (yield* Counter).send(new Count({ id: "z" }));
+          yield* eventually(() => t.rows().has("bf:done:projection%3AAllCounts"), "60 seconds");
+          yield* eventually(() => t.handled.length >= events + 1, "30 seconds");
+          yield* Effect.sleep("300 millis");
+        }).pipe(Effect.scoped, Effect.provide(t.layer()));
+        expect(failing.failed).toBe(3);
+        // Each event once, and each counter's in order.
+        expect(t.handled.length).toBe(events + 1);
+        expect(new Set(t.handled).size).toBe(events + 1);
+        for (let source = 0; source < 10; source++) {
+          const seqs = t.handled
+            .filter((row) => row.startsWith(`Counter/s${source}#`))
+            .map((row) => Number(row.split("#")[1]));
+          expect(seqs).toEqual(Array.from({ length: events / 10 }, (_, n) => n + 1));
+        }
+        // Nothing left of the merge: its buffer, its held rows and its feeds are gone.
+        expect([...t.rows().keys()].filter((row) => /^bf:[bhsfxp]:/.test(row))).toEqual([]);
+        expect(t.prefixed("intake:")).toEqual(t.prefixed("ckpt:"));
+      });
+    },
+    { timeout: 120_000 },
+  );
+
+  it.live(
+    "a view key reads and writes each row of history it merges a few times, not once per step",
+    () => {
+      const disk: Disk = { objects: new Map() };
+      const stats: Stats = { rowsRead: 0, rowsWritten: 0 };
+      const events = 400;
+      const on = <A, E, R>(model: Layer.Layer<A, E, R>) =>
+        model.pipe(
+          Layer.provideMerge(DurableObjects.makePlatform(simHost(stats, { disk }).host)),
+          Layer.provideMerge(SecureRandom.layerWebCrypto),
+        );
+      const view = () => disk.objects.get("Tallying.TallyView/all")?.data ?? new Map();
+      return Effect.gen(function* () {
+        yield* Effect.gen(function* () {
+          const counters = yield* Counter;
+          for (let i = 0; i < events; i++) yield* counters.send(new Count({ id: `s${i % 20}` }));
+        }).pipe(Effect.scoped, Effect.provide(on(TallyingBare.layer(Layer.empty))));
+        const read = stats.rowsRead;
+        const written = stats.rowsWritten!;
+        // The deploy that adds the view: its run reads every counter's events.
+        yield* Effect.gen(function* () {
+          yield* (yield* Counter).send(new Count({ id: "z" }));
+          yield* eventually(
+            () =>
+              [...view().keys()].filter((row) => row.startsWith("entry:")).length === events + 1,
+            "60 seconds",
+          );
+          yield* eventually(() => view().has("bf:done:view%3ATally"), "30 seconds");
+        }).pipe(Effect.scoped, Effect.provide(on(TallyingBefore.layer(Layer.empty))));
+        // Applying each merged row in a call of its own read 12.5 and wrote 8.2.
+        expect((stats.rowsRead - read) / events).toBeLessThan(6);
+        expect((stats.rowsWritten! - written) / events).toBeLessThan(6);
+      });
+    },
+    { timeout: 120_000 },
+  );
+});
+
 describe("a backfill merge keeps each source's order", { tags: ["unit"] }, () => {
   it.live(
     "a key takes a source's rows in seq order when their times are not: a view key's entries",
@@ -1876,4 +1991,101 @@ describe("a backfill merge keeps each source's order", { tags: ["unit"] }, () =>
     },
     { timeout: 60_000 },
   );
+});
+
+// ---------------------------------------------------------------- a key takes each source's events in order
+
+describe("a key takes each source's events in order", { tags: ["unit"] }, () => {
+  /** `lost`: how many of the scanner's first `bfFloors` calls fail. */
+  const waitingCommitFirst = (lost: number) => () => {
+    let losses = lost;
+    const handled: Array<string> = [];
+    /** c's second event is slow to leave its outbox. */
+    const deliver = Deferred.makeUnsafe<void>();
+    const registered = Deferred.makeUnsafe<void>();
+    /** The run lists the directory after c's second commit. */
+    const listed = Deferred.makeUnsafe<void>();
+    /** The scanner has pushed c's third event to the key. */
+    const pushed = Deferred.makeUnsafe<void>();
+    /** c commits again between answering the scanner's `bfCursor` and its `bfLog`. */
+    const between = { commit: Effect.void as Effect.Effect<unknown, unknown> };
+    const sim = simHost(
+      { rowsRead: 0 },
+      {
+        intercept: ({ cls, method, args }, run) => {
+          const counted =
+            cls === COUNTS && method === "bfPush"
+              ? run.pipe(Effect.ensuring(Deferred.succeed(pushed, undefined)))
+              : run;
+          if (
+            cls === COUNTS &&
+            method === "receive" &&
+            deliveriesOf(args[1]).some((d) => d.source === "Counter/c" && d.seq >= 2)
+          )
+            return Deferred.await(deliver).pipe(Effect.andThen(counted));
+          if (isDirectory(cls) && method === "list")
+            return Deferred.await(listed).pipe(Effect.andThen(run));
+          if (isDirectory(cls) && method === "register" && (args[1] as { id: string }).id === "c")
+            return run.pipe(Effect.tap(() => Deferred.succeed(registered, undefined)));
+          if (cls === "Counting.CounterAggregate" && method === "bfFloors" && losses > 0) {
+            losses -= 1;
+            return Effect.die(new Error("Network connection lost."));
+          }
+          if (cls === "Counting.CounterAggregate" && method === "bfCursor" && args[0] === "c")
+            return run.pipe(
+              Effect.tap(() => {
+                const commit = between.commit;
+                between.commit = Effect.void;
+                return commit;
+              }),
+            );
+          return counted;
+        },
+      },
+    );
+    const layer = Counting.layer(
+      AllCounts.toLayer(
+        Effect.succeed(
+          Effect.fn(function* (batch) {
+            for (const { envelope } of batch) handled.push(`${envelope.stream}#${envelope.seq}`);
+          }),
+        ),
+      ),
+    ).pipe(
+      Layer.provideMerge(DurableObjects.makePlatform(sim.host)),
+      Layer.provideMerge(SecureRandom.layerWebCrypto),
+    );
+    return Effect.gen(function* () {
+      const counters = yield* Counter;
+      between.commit = counters.send(new Count({ id: "c" }));
+      // A new instance routes live from its first commit; its second waits in its outbox.
+      yield* counters.send(new Count({ id: "c" }));
+      yield* Deferred.await(registered);
+      yield* counters.send(new Count({ id: "c" }));
+      // The scanner is told where c's live routing stopped (2), c commits a third time,
+      // and the scanner pushes c#3, which follows c#2: the key hasn't had c#2.
+      yield* Deferred.succeed(listed, undefined);
+      yield* Deferred.await(pushed);
+      yield* Effect.sleep("200 millis");
+      expect(handled).toEqual(["Counter/c#1"]);
+      yield* Deferred.succeed(deliver, undefined);
+      yield* eventually(
+        () =>
+          handled.length >= 3 &&
+          ![...(sim.disk.objects.get("Counting.CounterAggregate/c")?.data.keys() ?? [])].some(
+            (row) => row.startsWith("outbox:"),
+          ),
+      );
+      yield* Effect.sleep("200 millis");
+      expect(handled).toEqual(["Counter/c#1", "Counter/c#2", "Counter/c#3"]);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  };
+  it.live(
+    "a scanner that starts while a commit waits in its instance's outbox: the key takes that commit first",
+    waitingCommitFirst(0),
+    { timeout: 60_000 },
+  );
+  it.live("and when the scanner's first call for what waits there is lost", waitingCommitFirst(1), {
+    timeout: 60_000,
+  });
 });

@@ -2,20 +2,21 @@ import {
   Credentials,
   CredentialsFromEnv,
   credentials,
+  GatewayTimeout,
   MachineIdentity,
 } from "@distilled.cloud/fly-io";
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import type * as Context from "effect/Context";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import type { App } from "./App.ts";
 import { bindFlyApiToken } from "./Credentials.ts";
 import type { Secret } from "./Secret.ts";
-import type { SecretKey } from "./SecretKey.ts";
 
 /**
  * Shared scaffolding for the HTTP-backed Fly Secret bindings.
@@ -28,23 +29,16 @@ import type { SecretKey } from "./SecretKey.ts";
  *
  * NOT exported from `index.ts`.
  */
-export type AppNamed = Secret | SecretKey;
-
-export const makeHttpSecretBinding = <Target extends AppNamed, Client>(options: {
+export const makeHttpSecretBinding = <Target extends Secret, Client>(options: {
   makeClient: (
     auth: SecretAuth,
     appName: Effect.Effect<string>,
     secretName: Effect.Effect<string>,
   ) => Client;
-  /**
-   * PetSem encrypt/sign/decrypt/verify only work from a Machine over
-   * `/.fly/api` (implicit machine identity). Org tokens return Forbidden.
-   */
-  kms?: boolean;
 }) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<Credentials | HttpClient.HttpClient>();
-    const auth = options.kms === true ? makeKmsAuth(context) : makeSecretAuth(context);
+    const auth = makeSecretAuth(context);
 
     return Effect.fn(function* (resource: Target) {
       yield* bindFlyApiToken().pipe(Effect.provideContext(context));
@@ -78,8 +72,19 @@ export const makeHttpAppBinding = <Client>(options: {
 export interface SecretAuth {
   authorize: <A, E>(
     eff: Effect.Effect<A, E, Credentials | HttpClient.HttpClient>,
-  ) => Effect.Effect<A, E, RuntimeContext>;
+  ) => Effect.Effect<A, E | GatewayTimeout, RuntimeContext>;
 }
+
+const requestTimeout = <A, E, R>(
+  eff: Effect.Effect<A, E, R>,
+  label: string,
+): Effect.Effect<A, E | GatewayTimeout, R> =>
+  eff.pipe(
+    Effect.timeoutOrElse({
+      duration: "8 seconds",
+      orElse: () => Effect.fail(new GatewayTimeout({ message: `${label} timed out after 8s` })),
+    }),
+  );
 
 /** Build auth that uses ambient stack creds, or env creds inside a host. */
 export const makeSecretAuth = (
@@ -87,15 +92,18 @@ export const makeSecretAuth = (
 ): SecretAuth => ({
   authorize: <A, E>(
     eff: Effect.Effect<A, E, Credentials | HttpClient.HttpClient>,
-  ): Effect.Effect<A, E, RuntimeContext> => {
+  ): Effect.Effect<A, E | GatewayTimeout, RuntimeContext> => {
     if (globalThis.__ALCHEMY_RUNTIME__) {
-      // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- TimeoutError/env-credential errors surface untyped; widening SecretAuth would ripple through every Fly secret client
-      return eff.pipe(
-        Effect.provide(Layer.mergeAll(CredentialsFromEnv, FetchHttpClient.layer)),
-        Effect.timeout("8 seconds"),
-      ) as Effect.Effect<A, E, RuntimeContext>;
+      // Without `FLY_API_TOKEN` the env layer fails when it is built; `authorize`
+      // adds no config error, so that dies (matching SpriteHttp.ts).
+      return requestTimeout(
+        eff.pipe(
+          Effect.provide(Layer.mergeAll(Layer.orDie(CredentialsFromEnv), FetchHttpClient.layer)),
+        ),
+        "Fly Secrets request",
+      );
     }
-    return eff.pipe(Effect.provideContext(ambient)) as Effect.Effect<A, E, RuntimeContext>;
+    return eff.pipe(Effect.provideContext(ambient));
   },
 });
 
@@ -118,29 +126,37 @@ const flyMachineApiHttp: Layer.Layer<HttpClient.HttpClient> =
  * {@link MachineIdentity} is the protocol signal (no Authorization,
  * Connection: close). GetSecret in the same process keeps Bearer.
  */
-export const makeKmsAuth = (
-  ambient: Context.Context<Credentials | HttpClient.HttpClient>,
-): SecretAuth => ({
+export const makeKmsAuth = (ambient: Context.Context<HttpClient.HttpClient>): SecretAuth => ({
   authorize: <A, E>(
     eff: Effect.Effect<A, E, Credentials | HttpClient.HttpClient>,
-  ): Effect.Effect<A, E, RuntimeContext> => {
+  ): Effect.Effect<A, E | GatewayTimeout, RuntimeContext> => {
     if (globalThis.__ALCHEMY_RUNTIME__) {
-      // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- TimeoutError surfaces untyped; widening SecretAuth would ripple through every Fly secret client
-      return Effect.scoped(
-        eff.pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.succeed(MachineIdentity, true),
-              flyMachineApiHttp,
-              credentials({
-                apiKey: Redacted.make("unused"),
-                apiBaseUrl: "http://localhost/v1",
-              }),
+      return requestTimeout(
+        Effect.scoped(
+          eff.pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.succeed(MachineIdentity, true),
+                flyMachineApiHttp,
+                credentials({
+                  apiKey: Redacted.make("unused"),
+                  apiBaseUrl: "http://localhost/v1",
+                }),
+              ),
             ),
           ),
         ),
-      ).pipe(Effect.timeout("8 seconds")) as Effect.Effect<A, E, RuntimeContext>;
+        "Fly KMS request",
+      );
     }
-    return eff.pipe(Effect.provideContext(ambient)) as Effect.Effect<A, E, RuntimeContext>;
+    const creds = Context.getOption(ambient, Credentials);
+    if (Option.isSome(creds)) {
+      return eff.pipe(Effect.provideContext(Context.add(ambient, Credentials, creds.value)));
+    }
+    return eff.pipe(
+      Effect.provide(
+        Layer.mergeAll(Layer.orDie(CredentialsFromEnv), Layer.succeedContext(ambient)),
+      ),
+    );
   },
 });

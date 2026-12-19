@@ -8,6 +8,7 @@ import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
 import { envString } from "alchemy/RuntimeContext";
 import { sha256Object } from "alchemy/Util/sha256";
+import { shellQuote } from "alchemy/Util/shell";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -112,14 +113,12 @@ http
   .listen(port, "0.0.0.0");
 `;
 
-const shellQuote = (value: unknown) => `'${(envString(value) ?? "").replaceAll("'", `'\\''`)}'`;
-
 /** The process environment as a shell file, sorted so its hash is stable. */
 export const renderEnv = (env: Record<string, unknown>) =>
   Object.entries(env)
     .filter(([, value]) => value !== undefined)
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, value]) => `${key}=${shellQuote(value)}`)
+    .map(([key, value]) => `${key}=${shellQuote(envString(value) ?? "")}`)
     .join("\n") + "\n";
 
 /** Bundle `main` for Node, with the Daytona bootstrap around an Effect program. */

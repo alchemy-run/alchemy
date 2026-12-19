@@ -20,7 +20,7 @@ export interface SecretProps {
    */
   name?: string;
   /** The secret value (write-only, max 64 KiB). Updated in place. */
-  value: string | Redacted.Redacted<string>;
+  value: Redacted.Redacted<string>;
   /**
    * Required per-secret egress scope: hostnames, `*.` wildcards, or `["*"]`
    * for any verified host. Daytona substitutes the real value only on

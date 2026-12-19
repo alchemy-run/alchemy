@@ -47,6 +47,7 @@ const V1_PREFIXES = ["/docs/", "/guides/", "/providers/", "/concepts/"];
  * dropped.
  */
 const REDIRECTS: Record<string, string> = {
+  "/aws/ai/bedrock": "/aws/bedrock/models",
   "/docker/build-and-push": "/docker/build-images",
   "/modal/concepts": "/modal/workspaces-and-tokens",
   "/modal/security/network-and-secrets": "/modal/networking/network",

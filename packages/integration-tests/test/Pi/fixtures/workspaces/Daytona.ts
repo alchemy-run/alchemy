@@ -1,11 +1,17 @@
+import * as AI from "@alchemy.run/ai";
 import * as AIDaytona from "@alchemy.run/ai/Daytona";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Daytona from "@alchemy.run/daytona";
+import * as Layer from "effect/Layer";
 import { api, workspace } from "./workspace.ts";
 
 export class PiDaytonaWorkspace extends Cloudflare.DurableObject<PiDaytonaWorkspace>()(
   "PiDaytonaWorkspace",
-  workspace(AIDaytona.Sandboxes(Daytona.Image("PiDaytonaBase", { image: "node:22-bookworm" }))),
+  workspace(
+    AIDaytona.Sandboxes(Daytona.Image("PiDaytonaBase", { image: "node:22-bookworm" })).pipe(
+      Layer.provide(AI.EphemeralWorkspaces),
+    ),
+  ),
 ) {}
 
 export default class PiDaytonaApi extends Cloudflare.Worker<PiDaytonaApi>()(
