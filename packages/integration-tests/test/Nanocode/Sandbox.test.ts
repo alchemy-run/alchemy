@@ -17,7 +17,7 @@ const stack = Alchemy.Stack(
     return { url: worker.url.as<string>() };
   }),
 );
-const deployed = beforeAll(Effect.andThen(destroy(stack), deploy(stack)), { timeout: 120_000 });
+const deployed = beforeAll(Effect.andThen(destroy(stack), deploy(stack)), { timeout: 300_000 });
 afterAll(destroy(stack));
 test(
   "coding tools write, edit and read files in a Cloudflare Container",
