@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import * as ECR from "@alchemy.run/aws/ECR";
 import * as Lambda from "@alchemy.run/aws/Lambda";
 import * as S3 from "@alchemy.run/aws/S3";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -160,7 +161,7 @@ export default EcrTestFunction.make(
           const res = yield* getAuthorizationToken();
           const data = res.authorizationData?.[0];
           const token = data?.authorizationToken;
-          const raw = Redacted.isRedacted(token) ? Redacted.value(token) : (token ?? "");
+          const raw = reveal(token) ?? "";
           const decoded = Buffer.from(raw, "base64").toString("utf8");
           return yield* HttpServerResponse.json({
             redacted: Redacted.isRedacted(token),
@@ -209,7 +210,8 @@ export default EcrTestFunction.make(
         if (request.method === "GET" && pathname === "/layer") {
           const res = yield* getDownloadUrl({ layerDigest: param("digest") });
           return yield* HttpServerResponse.json({
-            hasUrl: (res.downloadUrl ?? "").startsWith("https://"),
+            // AWS answers https; an emulator answers the scheme its registry serves.
+            hasUrl: /^https?:\/\//.test(res.downloadUrl ?? ""),
             layerDigest: res.layerDigest,
           });
         }

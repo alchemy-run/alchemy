@@ -46,7 +46,7 @@ export type ReportConfigProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * config. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -319,13 +319,11 @@ export const ReportConfigProvider = () =>
       if (current === undefined) {
         const created = yield* mc
           .createProjectsLocationsReportConfigs({
+            displayName,
+            description,
+            groupPreferencesetAssignments,
             parent: locationParent(env.project, location),
             reportConfigId,
-            body: {
-              displayName,
-              description,
-              groupPreferencesetAssignments,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

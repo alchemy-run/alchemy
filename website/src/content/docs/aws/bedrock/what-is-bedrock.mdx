@@ -1,0 +1,87 @@
+---
+title: What is Bedrock?
+description: Amazon Bedrock's models, Claude Managed Agents and AgentCore, and where each fits when you run AI processes on AWS with Alchemy AI.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+Amazon Bedrock is AWS's service for AI. It serves foundation models from Anthropic, Amazon, Meta and others behind one API that IAM signs, and it runs the agents that use them. Claude Managed Agents runs Claude's own agent loop for you. AgentCore runs your agent, or AWS's, with each session in a microVM of its own, beside the services an agent needs: storage for its files, an identity for its keys, a gateway for shared tools, memory and evaluations.
+
+Everything is a resource in your account, and every call is made by an IAM role, so there are no API keys to keep. Take one small app: an `Api` Lambda Function serves an [AI process](/ai/processes), `Engineer`, with a session for each pull request. Each session runs Claude Code in a microVM of an AgentCore Runtime, calls a Claude model through Bedrock, and keeps its checkout on an EFS file system.
+
+<Tree
+  nodes={[
+    { id: "account", label: "123456789012", type: "account", icon: "brand:aws", areas: ["region"] },
+    { id: "region", label: "us-west-2", type: "region", parent: "account", dashed: true, icon: "map-pin", areas: ["api api", "runtime model", "runtime files"], phoneAreas: ["api api", "runtime runtime", "model files"], colGap: 6 },
+    { id: "api", label: "Api", type: "Lambda Function · your app", parent: "region", icon: "square-function" },
+    { id: "runtime", label: "Engineers", type: "AgentCore Runtime", parent: "region", tone: "accent", icon: "layers" },
+    { id: "a", label: "pr-142", type: "microVM · Claude Code", parent: "runtime", dashed: true, icon: "cpu" },
+    { id: "b", label: "pr-157", type: "microVM · Claude Code", parent: "runtime", dashed: true, icon: "cpu" },
+    { id: "model", label: "us.anthropic…", type: "Bedrock model", parent: "region", icon: "sparkles" },
+    { id: "files", label: "MyWorkspaces", type: "EFS file system", parent: "region", icon: "hard-drive" },
+  ]}
+  links={[
+    { from: "api", to: "runtime", label: "invokes" },
+    { from: "runtime", to: "model", label: "calls" },
+    { from: "runtime", to: "files", label: "mounts" },
+  ]}
+  caption="Api invokes the Runtime with a session's key, and each key gets a microVM of its own. Every session runs as the Runtime's role, which may call the model and mount the file system."
+/>
+
+## Models
+
+A **foundation model** is an LLM Bedrock runs for you, named by an **inference profile** such as `us.anthropic.claude-sonnet-5-5`. A process's [model](/ai/models) is backed by one with `AIAWS.Model`, and the host's role is granted that model alone:
+
+```typescript
+export const SmartLive = AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" });
+```
+
+See [Models](/aws/bedrock/models).
+
+## Who runs the agent loop
+
+A [harness](/ai/harnesses) runs a process's turns: it asks the model, runs the tools it picks, and asks again. Bedrock can run that loop three ways, from the least you manage to the most.
+
+**Claude Managed Agents** runs Claude's own loop as a service, and runs Claude's commands in containers of a **tool runner** you own. **An AgentCore Harness** is AWS's own loop, declared as configuration: a model, instructions and tools. **AgentCore Runtime** runs a loop of your own, such as Claude Code, in a microVM for each session.
+
+```typescript
+AIAWS.ManagedAgentsHarness({ tools: MyTools }); // Claude's loop, in Bedrock
+AIAWS.AgentCoreHarness({ agent: MyAgent }); // AWS's loop, your configuration
+ClaudeCode.Harness(); // your loop, hosted by AIAWS.AgentCoreSessions
+```
+
+See [Claude Managed Agents](/aws/bedrock/managed-agents), [AgentCore Harness](/aws/bedrock/agentcore-harness) and [AgentCore Runtime](/aws/bedrock/agentcore-runtime).
+
+## Where Sessions run
+
+An **AgentCore Runtime** hosts a program and starts it in a microVM for each **session**. The first call with a new session id starts one, later calls reach it, and nothing in one session can see another. A session left idle stops, and its next call resumes it in a fresh microVM. Every deploy that changes the program makes a new **version**.
+
+The Runtime can be a process's [host](/ai/hosting), with a microVM for each session, or its [sandboxes](/ai/sandboxes), with a microVM for each sandbox.
+
+See [AgentCore Runtime](/aws/bedrock/agentcore-runtime).
+
+## Where files live
+
+A microVM's disk goes when the microVM stops. A Runtime **mounts** storage that outlasts it: **session storage**, a disk of each session's own that a new version resets, or a file system you own, such as **EFS**, **S3 Files** or a folder of an **S3 bucket**. Each is a [workspace](/ai/workspaces) Layer:
+
+```typescript
+AIAWS.EfsWorkspaces(Root); // a directory for each session on EFS
+```
+
+See [Workspaces](/aws/bedrock/workspaces).
+
+## What an agent reaches
+
+**AgentCore Identity** keeps the API keys and OAuth clients a process's tools need, so a key is in no environment variable and never in a sandbox. A **Gateway** serves tools over MCP to every agent that may use them, and checks each call against **Cedar policies**. **Knowledge bases** answer a query with passages of your documents. The **Code Interpreter** runs a snippet in a sandbox, and the **Browser** drives a browser in the cloud.
+
+See [Identity and Keys](/aws/bedrock/identity), [Gateway and Policies](/aws/bedrock/gateway), [Knowledge Bases](/aws/bedrock/knowledge-bases) and [Code Interpreter and Browser](/aws/bedrock/code-interpreter-and-browser).
+
+## What it remembers, and how it did
+
+**AgentCore Memory** keeps a conversation's events and the facts extracted from them, which later sessions search. **Evaluations** judge what an agent did from its traces.
+
+See [Memory](/aws/bedrock/memory) and [Evaluations](/aws/bedrock/evaluations).
+
+## How Alchemy models Bedrock
+
+Each Bedrock and AgentCore resource is a resource of `@alchemy.run/aws` under `AWS.Bedrock` or `AWS.BedrockAgentCore`, and each runtime call is a binding that grants the caller's role exactly that call. `@alchemy.run/ai/AWS` builds on them: a Layer for each part of a process (its model, harness, host, sandboxes and workspaces) that you provide like any other platform's. [Alchemy AI on AWS](/ai/aws) puts them together in one program.

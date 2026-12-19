@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { strFromU8, unzipSync } from "fflate";
 import {
+  externalizeInstalled,
   hashPackageInstallIdentity,
   installPackages,
   installResolvedPackages,
@@ -57,6 +58,26 @@ const withLockfileFixture = <A, E, R>(
       yield* fs.remove(root, { recursive: true }).pipe(Effect.ignore);
     }
   });
+
+describe("externalizeInstalled", { tags: ["unit"] }, () => {
+  it("externalizes install roots, then defers to build.external", () => {
+    const byString = externalizeInstalled({ pg: "*" }, ["left-pad"]);
+    expect(byString("pg", undefined, false)).toBe(true);
+    expect(byString("pg/lib/client", undefined, false)).toBe(true);
+    expect(byString("pg-pool", undefined, false)).toBe(false);
+    expect(byString("left-pad", undefined, false)).toBe(true);
+    expect(byString("left-pad/sub", undefined, false)).toBe(false);
+
+    const byRegex = externalizeInstalled({}, /^@aws-sdk\//);
+    expect(byRegex("@aws-sdk/client-s3", undefined, false)).toBe(true);
+    expect(byRegex("effect", undefined, false)).toBe(false);
+
+    const byPredicate = externalizeInstalled({}, (id, parent) => parent === "a" && id === "b");
+    expect(byPredicate("b", "a", true)).toBe(true);
+    expect(byPredicate("b", "c", true)).toBe(false);
+    expect(externalizeInstalled({}, undefined)("pg", undefined, false)).toBe(false);
+  });
+});
 
 describe("Lambda external packages", { tags: ["unit", "local"] }, () => {
   it("accepts only package roots, not subpaths", () => {

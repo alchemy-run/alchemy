@@ -1,0 +1,183 @@
+---
+title: Agents
+description: Run agents on the Azure AI Foundry Agent Service — a Foundry account and project, a model deployment, then create agents, start threads and runs, poll them, and answer tool calls from a Function.
+---
+
+import StateMachine from "../../../../components/diagrams/StateMachine.astro";
+
+The **Azure AI Foundry Agent Service** runs agents for you. An **agent**
+is a model deployment with instructions and tools. A **thread** is one
+conversation, a list of messages. A **run** asks the agent to work on a
+thread: the service calls the model, runs built-in tools, and appends the
+agent's replies to the thread. Agents, threads and files live in a
+Foundry **project** inside an Azure AI services account.
+
+<StateMachine
+  states={[
+    { id: "queued", label: "queued", col: 0, row: 0, start: true },
+    { id: "progress", label: "in_progress", type: "calling the model", col: 1, row: 0, tone: "accent" },
+    { id: "done", label: "completed", type: "reply on the thread", col: 2, row: 0, end: true },
+    { id: "action", label: "requires_action", type: "your tool", col: 1, row: 1, tone: "warn" },
+    { id: "failed", label: "failed", col: 0, row: 1, end: true, tone: "danger" },
+  ]}
+  transitions={[
+    { from: "queued", to: "progress", label: "picked up" },
+    { from: "progress", to: "done", label: "answers" },
+    { from: "progress", to: "action", label: "calls a tool", bend: 0.7 },
+    { from: "action", to: "progress", label: "tool outputs", bend: 0.7 },
+    { from: "progress", to: "failed", label: "error" },
+  ]}
+  caption="A run moves on by itself until the agent calls a function tool you defined. It then waits in requires_action until you submit the tool's output."
+/>
+
+## Create a project and a model
+
+```typescript
+// src/agents.ts
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+
+export const Foundry = Azure.CognitiveServices.Account("Foundry", {
+  allowProjectManagement: true,
+  identity: { type: "SystemAssigned" },
+});
+
+export const Support = Effect.gen(function* () {
+  const account = yield* Foundry;
+  yield* Azure.CognitiveServices.Deployment("Chat", {
+    account: account.accountName,
+    name: "chat",
+    model: { format: "OpenAI", name: "gpt-4.1-mini", version: "2025-04-14" },
+    sku: { name: "GlobalStandard", capacity: 10 },
+  });
+  return yield* Azure.CognitiveServices.Project("Support", {
+    account: account.accountName,
+    displayName: "Support",
+  });
+});
+```
+
+Agents name a deployment of the project's account as their `model`, here
+`chat`. Destroying the project deletes its agents, threads and files.
+
+## Create an agent and run it
+
+Bind the project. Each agent binding assigns a custom role with one data
+action, `agents/write` or `agents/read`, on this project only:
+
+```typescript title="src/api.ts"
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Support } from "./agents.ts";
+
+export default class Api extends Azure.Functions.Function<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const project = yield* Support;
+    const createAgent = yield* Azure.CognitiveServices.CreateAgent(project);
+    const createAgentThreadAndRun = yield* Azure.CognitiveServices.CreateAgentThreadAndRun(project);
+
+    return {
+      fetch: Effect.gen(function* () {
+        const agent = yield* createAgent({
+          model: "chat",
+          name: "support",
+          instructions: "Answer in one sentence.",
+        });
+        const run = yield* createAgentThreadAndRun({
+          assistant_id: agent.id,
+          thread: { messages: [{ role: "user", content: "Hello" }] },
+        });
+        return yield* HttpServerResponse.json({ threadId: run.thread_id, runId: run.id });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Azure.CognitiveServices.CreateAgentHttp,
+        Azure.CognitiveServices.CreateAgentThreadAndRunHttp,
+      ),
+    ),
+  ),
+) {}
+```
+
+An agent lives in the project until you delete it, so create it once and
+keep its `id`, rather than on every request.
+
+## Wait for the reply
+
+A run is asynchronous. Poll it, then read the thread's messages:
+
+```typescript
+import * as Schedule from "effect/Schedule";
+
+// init
+const getAgentRun = yield* Azure.CognitiveServices.GetAgentRun(project);
+const listAgentMessages = yield* Azure.CognitiveServices.ListAgentMessages(project);
+
+// runtime
+const finished = yield* getAgentRun({ threadId, runId }).pipe(
+  Effect.repeat({
+    schedule: Schedule.spaced("1 second"),
+    until: (run) => run.status !== "queued" && run.status !== "in_progress",
+    times: 60,
+  }),
+);
+const { data } = yield* listAgentMessages({ threadId, order: "asc" });
+```
+
+Provide `GetAgentRunHttp` and `ListAgentMessagesHttp`.
+
+## Answer a tool call
+
+When the agent calls a function tool you gave it, the run stops in
+`requires_action`. Run the tool yourself and send the result back:
+
+```typescript
+// init
+const submitAgentRunToolOutputs = yield* Azure.CognitiveServices.SubmitAgentRunToolOutputs(project);
+
+// runtime
+yield* submitAgentRunToolOutputs({ threadId, runId, tool_outputs });
+```
+
+The run continues to `completed`.
+
+## Continue a conversation
+
+Add a message to an existing thread with `CreateAgentMessage`, then start
+another run on it with `CreateAgentRun`. The thread keeps the whole
+history, so the agent sees earlier turns.
+
+## Give an agent files
+
+`UploadAgentFile`, `CreateAgentVectorStore` and
+`CreateAgentVectorStoreFile` give an agent documents to search with its
+file search tool.
+
+## Publish agents
+
+An **agent application** puts a project's agents behind a stable endpoint
+with its own identity and authorization policy. It's in preview, and the
+agents must already exist in the project:
+
+```typescript
+yield* Azure.CognitiveServices.AgentApplication("SupportApp", {
+  account: account.accountName,
+  project: project.projectName,
+  displayName: "Customer support",
+  agents: [{ agentName: "support" }],
+});
+```
+
+## Where next
+
+- [Azure OpenAI](/azure/ai/openai) — call a model directly, without an
+  agent.
+- [AI Search](/azure/ai/search) — an index your agents and apps search.
+- [CognitiveServices reference](/providers/azure/cognitiveservices#project)
+  — every prop and binding.

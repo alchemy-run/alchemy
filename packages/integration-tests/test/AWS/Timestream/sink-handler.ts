@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import path from "pathe";
 
@@ -95,7 +96,9 @@ export default TimestreamSinkFunction.make(
         if (request.method === "GET" && pathname === "/count") {
           const host = new URL(request.originalUrl).searchParams.get("host");
           const result = yield* query({
-            QueryString: `SELECT COUNT(*) AS c FROM "${DatabaseName}"."${TableName}" WHERE host = '${host}'`,
+            QueryString: Redacted.make(
+              `SELECT COUNT(*) AS c FROM "${DatabaseName}"."${TableName}" WHERE host = '${host}'`,
+            ),
           });
           return yield* HttpServerResponse.json({ rows: result.Rows });
         }

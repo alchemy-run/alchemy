@@ -48,7 +48,7 @@ export type ReasoningEnginesMemoryProps = {
   reasoningEngine: string;
   /**
    * Vertex AI location. Used when `reasoningEngine` is a bare id.
-   * Immutable. @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * Immutable. @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -363,17 +363,15 @@ export const ReasoningEnginesMemoryProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsReasoningEnginesMemories({
+            scope: news.scope,
+            fact: news.fact,
+            displayName: news.displayName,
+            description: stampedDescription,
+            metadata: news.metadata,
+            ttl: news.ttl,
+            expireTime: news.expireTime,
             parent,
             memoryId,
-            body: {
-              scope: news.scope,
-              fact: news.fact,
-              displayName: news.displayName,
-              description: stampedDescription,
-              metadata: news.metadata,
-              ttl: news.ttl,
-              expireTime: news.expireTime,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -402,15 +400,12 @@ export const ReasoningEnginesMemoryProvider = () =>
           metadataChanged ? "metadata" : undefined,
         ].filter((field): field is string => field !== undefined);
         const patched = yield* aiplatform.patchProjectsLocationsReasoningEnginesMemories({
+          fact: news.fact,
+          displayName: news.displayName,
+          description: stampedDescription,
+          metadata: news.metadata,
           name: observedName,
           updateMask: updateMask.join(","),
-          body: {
-            name: observedName,
-            fact: news.fact,
-            displayName: news.displayName,
-            description: stampedDescription,
-            metadata: news.metadata,
-          },
         });
         yield* waitForOperation(patched);
         current = yield* getByName(observedName);

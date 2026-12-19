@@ -5,9 +5,11 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Logs from "@distilled.cloud/aws/cloudwatch-logs";
 import * as iam from "@distilled.cloud/aws/iam";
 import * as Lambda from "@distilled.cloud/aws/lambda";
+import * as SQS from "@distilled.cloud/aws/sqs";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
 import * as Output from "alchemy/Output";
+import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { State } from "alchemy/State";
 import { zipCode } from "alchemy/Util/zip";
@@ -16,6 +18,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -23,13 +26,19 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
 import { aliasFunction, AliasFunction } from "./fixtures/alias-handler.ts";
+import CorsFunctionLive, { allowedOrigin, CorsFunction } from "./fixtures/cors-handler.ts";
 import ListenerProbe from "./fixtures/listener-probe.ts";
 import { TestFunction, TestFunctionLive } from "./handler.ts";
 import StreamingFunctionLive, { StreamingFunction } from "./streaming-handler.ts";
 
 const asyncHandlerPath = fileURLToPath(new URL("./async-handler.ts", import.meta.url));
 const namedHandlerPath = fileURLToPath(new URL("./named-handler.ts", import.meta.url));
+const nodeVersionHandlerPath = fileURLToPath(
+  new URL("./fixtures/node-version-handler.ts", import.meta.url),
+);
 const timeoutHandlerPath = fileURLToPath(new URL("./timeout-handler.ts", import.meta.url));
+const layerV1Path = fileURLToPath(new URL("./fixtures/layer-v1", import.meta.url));
+const layerV2Path = fileURLToPath(new URL("./fixtures/layer-v2", import.meta.url));
 const externalPackageHandlerPath = fileURLToPath(
   new URL("./external-package-handler.ts", import.meta.url),
 );
@@ -302,6 +311,50 @@ test.provider(
 );
 
 test.provider(
+  "runs on nodejs26.x and switches runtime in place",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deploy = (runtime: "nodejs24.x" | "nodejs26.x") =>
+        stack.deploy(
+          AWS.Lambda.Function("NodeVersionFn", {
+            main: nodeVersionHandlerPath,
+            functionUrl: false,
+            runtime,
+          }),
+        );
+      const nodeVersion = Effect.fn(function* (functionName: string) {
+        const response = yield* Lambda.invoke({ FunctionName: functionName, Payload: "{}" });
+        expect(response.FunctionError).toBeUndefined();
+        const payload = response.Payload
+          ? yield* response.Payload.pipe(Stream.decodeText(), Stream.mkString)
+          : "";
+        return (JSON.parse(payload) as { version: string }).version;
+      });
+
+      const node26 = yield* deploy("nodejs26.x");
+      const created = yield* Lambda.getFunctionConfiguration({ FunctionName: node26.functionName });
+      expect(created.Runtime).toBe("nodejs26.x");
+      expect(yield* nodeVersion(node26.functionName)).toMatch(/^v26\./);
+
+      const node24 = yield* deploy("nodejs24.x");
+      expect(node24.functionName).toBe(node26.functionName);
+      const updated = yield* Lambda.getFunctionConfiguration({ FunctionName: node24.functionName });
+      expect(updated.Runtime).toBe("nodejs24.x");
+      expect(yield* nodeVersion(node24.functionName)).toMatch(/^v24\./);
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(node24.functionName);
+      yield* assertRoleDeleted(node24.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  {
+    tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "live"],
+    timeout: 180_000,
+  },
+);
+
+test.provider(
   "async handler invokes the export named by `handler`",
   (stack) =>
     Effect.gen(function* () {
@@ -498,6 +551,59 @@ test.provider(
       expect(yield* describeGroup).toBeUndefined();
     }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
   { tags: ["provider:aws", "provider:aws:lambda", "provider:aws:logs", "live"], timeout: 180_000 },
+);
+
+test.provider(
+  "sets and updates the execution role's permissions boundary",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const boundaryDocument = (action: string) => ({
+        Version: "2012-10-17" as const,
+        Statement: [{ Effect: "Allow" as const, Action: [action], Resource: ["*"] }],
+      });
+
+      const deploy = (boundary: "first" | "second") =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const first = yield* AWS.IAM.Policy("BoundaryFirst", {
+              policyDocument: boundaryDocument("logs:*"),
+            });
+            const second = yield* AWS.IAM.Policy("BoundarySecond", {
+              policyDocument: boundaryDocument("logs:*"),
+            });
+            const fn = yield* AWS.Lambda.Function("BoundaryFn", {
+              main: timeoutHandlerPath,
+              handler: "handler",
+              isExternal: true,
+              functionUrl: false,
+              permissionsBoundary: (boundary === "first" ? first : second).policyArn,
+            });
+            return {
+              roleName: fn.roleName,
+              first: first.policyArn,
+              second: second.policyArn,
+            };
+          }),
+        );
+
+      const boundaryOf = (roleName: string) =>
+        iam
+          .getRole({ RoleName: roleName })
+          .pipe(Effect.map((role) => role.Role.PermissionsBoundary?.PermissionsBoundaryArn));
+
+      const created = yield* deploy("first");
+      expect(yield* boundaryOf(created.roleName)).toBe(created.first);
+
+      const updated = yield* deploy("second");
+      expect(updated.roleName).toBe(created.roleName);
+      expect(yield* boundaryOf(updated.roleName)).toBe(updated.second);
+
+      yield* stack.destroy();
+      yield* assertRoleDeleted(created.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags: ["provider:aws", "provider:aws:lambda", "provider:aws:iam", "live"], timeout: 180_000 },
 );
 
 // Roles deployed by older Alchemy versions have no guard; the next deploy
@@ -884,7 +990,10 @@ test.provider(
       yield* Lambda.updateFunctionConfiguration({
         FunctionName: fn.functionName,
         Environment: {
-          Variables: { ...deployed.Environment?.Variables, DRIFT_MARKER: "out-of-band" },
+          Variables: {
+            ...deployed.Environment?.Variables,
+            DRIFT_MARKER: Redacted.make("out-of-band"),
+          },
         },
         TracingConfig: { Mode: "Active" },
       }).pipe(
@@ -897,7 +1006,7 @@ test.provider(
       yield* settled;
       yield* Lambda.updateFunctionCode({
         FunctionName: fn.functionName,
-        ZipFile: yield* zipCode("export const handler = async () => 'replaced';"),
+        ZipFile: Redacted.make(yield* zipCode("export const handler = async () => 'replaced';")),
       }).pipe(
         Effect.retry({
           while: (e) => e._tag === "ResourceConflictException",
@@ -948,7 +1057,7 @@ test.provider(
 
       const config = yield* Lambda.getFunctionConfiguration({ FunctionName: fn.functionName });
       const marker = config.Environment?.Variables?.DRIFT_MARKER;
-      expect(Redacted.isRedacted(marker) ? Redacted.value(marker) : marker).toBe("declared");
+      expect(marker?.pipe(Redacted.value)).toBe("declared");
       expect(config.TracingConfig?.Mode).toBe("PassThrough");
       expect(config.CodeSha256).toBe(deployed.CodeSha256);
       const url = yield* Lambda.getFunctionUrlConfig({ FunctionName: fn.functionName });
@@ -1012,7 +1121,7 @@ test.provider(
 
       const config = yield* Lambda.getFunctionConfiguration({ FunctionName: fn.functionName });
       const marker = config.Environment?.Variables?.DRIFT_MARKER;
-      expect(Redacted.isRedacted(marker) ? Redacted.value(marker) : marker).toBe("bound");
+      expect(marker?.pipe(Redacted.value)).toBe("bound");
       const policies = yield* iam.listRolePolicies({ RoleName: fn.roleName });
       const documents = yield* Effect.all(
         policies.PolicyNames.map((PolicyName) =>
@@ -1059,6 +1168,68 @@ test.provider(
 
       yield* stack.destroy();
       yield* assertFunctionDeleted(deployed.functionName);
+    }).pipe(
+      Effect.tap(() => stack.destroy()),
+      Effect.onError(() => stack.destroy().pipe(Effect.ignore)),
+    ),
+  { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 180_000 },
+);
+
+// `HttpRouter.cors` answers the preflight itself, and adds its headers to
+// every other response through a pre-response handler, which only a request
+// root runs (#4079).
+test.provider(
+  "HttpRouter.cors adds its headers to GET, POST, 404 and 500 Function URL responses",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { functionName, functionUrl } = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* CorsFunction;
+        }).pipe(Effect.provide(CorsFunctionLive)),
+      );
+      const base = functionUrl!.replace(/\/$/, "");
+
+      // Send `request` from the allowed origin, retrying until the fresh
+      // Function URL serves `status`.
+      const send = (request: HttpClientRequest.HttpClientRequest, status: number) =>
+        HttpClient.execute(request.pipe(HttpClientRequest.setHeader("origin", allowedOrigin))).pipe(
+          Effect.flatMap((response) =>
+            response.status === status
+              ? Effect.succeed(response)
+              : Effect.fail(new Error(`Expected ${status}, got ${response.status}`)),
+          ),
+          Effect.retry({
+            schedule: Schedule.max([Schedule.exponential(500), Schedule.recurs(10)]),
+          }),
+        );
+
+      const preflight = yield* send(
+        HttpClientRequest.make("OPTIONS")(`${base}/echo`).pipe(
+          HttpClientRequest.setHeader("access-control-request-method", "POST"),
+        ),
+        204,
+      );
+      expect(preflight.headers["access-control-allow-origin"]).toBe(allowedOrigin);
+
+      const get = yield* send(HttpClientRequest.get(`${base}/hello`), 200);
+      expect(yield* get.text).toBe("hello");
+      const post = yield* send(
+        HttpClientRequest.post(`${base}/echo`).pipe(HttpClientRequest.bodyText("ping")),
+        200,
+      );
+      expect(yield* post.json).toEqual({ body: "ping" });
+      const missing = yield* send(HttpClientRequest.get(`${base}/missing`), 404);
+      const failed = yield* send(HttpClientRequest.get(`${base}/boom`), 500);
+
+      for (const response of [get, post, missing, failed]) {
+        expect(response.headers["access-control-allow-origin"]).toBe(allowedOrigin);
+        expect(response.headers["access-control-allow-credentials"]).toBe("true");
+      }
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(functionName);
     }).pipe(
       Effect.tap(() => stack.destroy()),
       Effect.onError(() => stack.destroy().pipe(Effect.ignore)),
@@ -1121,6 +1292,54 @@ test.provider(
       Effect.onError(() => stack.destroy().pipe(Effect.ignore)),
     ),
   { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 180_000 },
+);
+
+// Redeploying a public function must never drop either of the two statements
+// a public URL needs (https://github.com/alchemy-run/alchemy/issues/4637).
+test.provider(
+  "keeps both public function URL permissions across redeploys",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deploy = (revision: number) =>
+        stack.deploy(
+          AWS.Lambda.Function("PublicUrlRedeployFn", {
+            main: timeoutHandlerPath,
+            handler: "handler",
+            isExternal: true,
+            functionUrl: true,
+            env: { REVISION: String(revision) },
+          }),
+        );
+
+      const initial = yield* deploy(0);
+      const before = yield* getPolicyRevisionId(initial.functionName);
+
+      for (const revision of [1, 2, 3, 4, 5, 6]) {
+        const { functionName } = yield* deploy(revision);
+        expect(
+          yield* findPolicyStatement(functionName, "FunctionURLAllowPublicAccess"),
+        ).toBeTruthy();
+        expect(
+          yield* findPolicyStatement(functionName, "FunctionURLAllowPublicInvoke"),
+        ).toBeTruthy();
+      }
+
+      // Statements that already match are left alone: the policy is never
+      // rewritten, so there is no moment at which the URL is not public.
+      expect(yield* getPolicyRevisionId(initial.functionName)).toBe(before);
+
+      const response = yield* HttpClient.get(initial.functionUrl!);
+      expect(response.status).toBe(200);
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(initial.functionName);
+    }).pipe(
+      Effect.tap(() => stack.destroy()),
+      Effect.onError(() => stack.destroy().pipe(Effect.ignore)),
+    ),
+  { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 360_000 },
 );
 
 test.provider(
@@ -1338,7 +1557,7 @@ const assertFunctionReady = Effect.fn(function* (functionName: string, marker: s
   expect(Configuration?.State).toBe("Active");
   expect(Configuration?.LastUpdateStatus).toBe("Successful");
   const observed = Configuration?.Environment?.Variables?.READINESS_MARKER;
-  expect(Redacted.isRedacted(observed) ? Redacted.value(observed) : observed).toBe(marker);
+  expect(observed?.pipe(Redacted.value)).toBe(marker);
 
   expect(yield* invokeHttpFunction(functionName, "/readiness")).toBe(marker);
 });
@@ -1520,9 +1739,7 @@ test.provider(
       expect(fn.functionName).toBe(`${queueName.slice(-56)}-named`);
       const live = yield* Lambda.getFunction({ FunctionName: fn.functionName });
       const selfName = live.Configuration?.Environment?.Variables?.SELF_NAME;
-      expect(Redacted.isRedacted(selfName) ? Redacted.value(selfName) : selfName).toBe(
-        fn.functionName,
-      );
+      expect(selfName?.pipe(Redacted.value)).toBe(fn.functionName);
       yield* stack.destroy();
       yield* assertFunctionDeleted(fn.functionName);
       yield* assertRoleDeleted(fn.roleName);
@@ -1568,6 +1785,216 @@ test.provider(
   },
 );
 
+// CreateFunction rejects a DurableConfig with no ExecutionTimeout. By then the
+// create has made the execution role and the log group, and recorded nothing.
+const failedCreateFunction = (options: { cyclic: boolean; valid: boolean }) =>
+  Effect.gen(function* () {
+    const fn = yield* AWS.Lambda.Function("FailedCreate", {
+      main: asyncHandlerPath,
+      functionUrl: false,
+      durableConfig: options.valid
+        ? { RetentionPeriodInDays: 14, ExecutionTimeout: 60 }
+        : { RetentionPeriodInDays: 14 },
+    });
+    if (options.cyclic) {
+      // A function in a cycle is precreated. Its peer needs the function to
+      // exist, so a retry must still create it before the peer reconciles.
+      const permission = yield* AWS.Lambda.Permission("FailedCreatePermission", {
+        action: "lambda:InvokeFunction",
+        functionName: fn.functionName,
+        principal: "events.amazonaws.com",
+      });
+      yield* fn.bind`Peer`({ env: { PERMISSION: permission.statementId } });
+    }
+    return fn;
+  });
+
+for (const cyclic of [false, true]) {
+  test.provider(
+    `a failed ${cyclic ? "precreate" : "create"} releases its role and log group, and a retry creates the function`,
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const error = yield* stack
+          .deploy(failedCreateFunction({ cyclic, valid: false }))
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "InvalidParameterValueException" });
+        const row = yield* Effect.gen(function* () {
+          const state = yield* yield* State;
+          return yield* state.get({
+            stack: stack.name,
+            stage: stack.stage,
+            fqn: "FailedCreate",
+          });
+        }).pipe(Effect.provide(stack.state));
+        if (row === undefined || !("instanceId" in row)) {
+          return yield* Effect.die("Missing the failed create's checkpoint");
+        }
+        // The role and the function share the name the engine generates.
+        const name = yield* createPhysicalName({
+          id: "FailedCreate",
+          instanceId: row.instanceId,
+          maxLength: 64,
+        });
+        yield* assertFunctionDeleted(name);
+        yield* assertRoleDeleted(name);
+        yield* assertLogGroupDeleted(name);
+
+        const fn = yield* stack.deploy(failedCreateFunction({ cyclic, valid: true }));
+        expect(fn.functionName).toBe(name);
+        expect(fn.roleName).toBe(name);
+        const configuration = yield* Lambda.getFunctionConfiguration({
+          FunctionName: fn.functionName,
+        });
+        expect(configuration.Role).toBe(fn.roleArn);
+        expect(configuration.DurableConfig?.ExecutionTimeout).toBe(60);
+
+        yield* stack.destroy();
+        yield* assertFunctionDeleted(name);
+        yield* assertRoleDeleted(name);
+        yield* assertLogGroupDeleted(name);
+      }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+    {
+      tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "live"],
+      timeout: 300_000,
+    },
+  );
+}
+
+// The peer keeps one layer ARN unresolved during precreate. PENDING_LAYER
+// declares the dependency hidden inside flatMap, so reconcile can resolve it.
+test.provider(
+  "a cyclic precreate reconciles same-deploy, raw-ARN, and cycle-derived layers",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const program = (selection: "all" | "resource" | "none") =>
+        Effect.gen(function* () {
+          const queue = yield* AWS.SQS.Queue("LayerCycleQueue");
+          const published = yield* AWS.Lambda.LayerVersion("CycleLayer", {
+            path: layerV1Path,
+            compatibleRuntimes: ["nodejs22.x"],
+          });
+          const byArn = yield* AWS.Lambda.LayerVersion("CycleLayerArn", {
+            path: layerV2Path,
+            compatibleRuntimes: ["nodejs22.x"],
+          });
+          const pending = yield* AWS.Lambda.LayerVersion("CycleLayerPending", {
+            path: layerV1Path,
+            compatibleRuntimes: ["nodejs22.x"],
+          });
+          const peer = yield* AWS.Lambda.Function("LayerCyclePeer", {
+            main: asyncHandlerPath,
+            functionUrl: false,
+          });
+          const fn = yield* AWS.Lambda.Function("CyclicLayered", {
+            main: asyncHandlerPath,
+            functionUrl: false,
+            runtime: "nodejs22.x",
+            architecture: "arm64",
+            memorySize: 256,
+            timeout: Duration.seconds(15),
+            tracing: "Active",
+            env: {
+              QUEUE_URL: queue.queueUrl,
+              PENDING_LAYER: pending.layerVersionArn,
+            },
+            layers:
+              selection === "none"
+                ? []
+                : selection === "resource"
+                  ? [published]
+                  : [
+                      published,
+                      byArn.layerVersionArn,
+                      peer.functionName.pipe(Output.flatMap(() => pending.layerVersionArn)),
+                    ],
+          });
+          yield* peer.bind`Back`({ env: { PEER_NAME: fn.functionName } });
+          yield* fn.bind`Self`({ env: { SELF_NAME: fn.functionName } });
+          return { fn, peer, queue, published, byArn, pending };
+        });
+
+      const created = yield* stack.deploy(program("all"));
+      const { fn, peer, queue, published, byArn, pending } = created;
+      yield* assertCyclicLayerConfiguration(fn.functionName, {
+        layers: [published.layerVersionArn, byArn.layerVersionArn, pending.layerVersionArn],
+        queueUrl: queue.queueUrl,
+        pendingLayerArn: pending.layerVersionArn,
+      });
+      yield* assertPeerBinding(peer.functionName, fn.functionName);
+
+      const resourceOnly = yield* stack.deploy(program("resource"));
+      expect(resourceOnly.fn.functionName).toBe(fn.functionName);
+      yield* assertCyclicLayerConfiguration(fn.functionName, {
+        layers: [published.layerVersionArn],
+        queueUrl: queue.queueUrl,
+        pendingLayerArn: pending.layerVersionArn,
+      });
+      yield* assertPeerBinding(peer.functionName, fn.functionName);
+
+      const detached = yield* stack.deploy(program("none"));
+      expect(detached.fn.functionName).toBe(fn.functionName);
+      yield* assertCyclicLayerConfiguration(fn.functionName, {
+        layers: [],
+        queueUrl: queue.queueUrl,
+        pendingLayerArn: pending.layerVersionArn,
+      });
+      yield* assertPeerBinding(peer.functionName, fn.functionName);
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(fn.functionName);
+      yield* assertFunctionDeleted(peer.functionName);
+      yield* assertRoleDeleted(fn.roleName);
+      yield* assertRoleDeleted(peer.roleName);
+      yield* assertLayerVersionDeleted(published.layerName, published.version);
+      yield* assertLayerVersionDeleted(byArn.layerName, byArn.version);
+      yield* assertLayerVersionDeleted(pending.layerName, pending.version);
+      yield* assertQueueDeleted(queue.queueName);
+    }).pipe(
+      Effect.tap(() => stack.destroy()),
+      Effect.onError(() => stack.destroy().pipe(Effect.ignore)),
+    ),
+  {
+    tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "provider:aws:sqs", "live"],
+    timeout: 480_000,
+  },
+);
+
+const envValue = (value: string | Redacted.Redacted<string> | undefined) =>
+  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
+
+const assertCyclicLayerConfiguration = Effect.fn(function* (
+  functionName: string,
+  expected: {
+    layers: readonly string[];
+    queueUrl: string;
+    pendingLayerArn: string;
+  },
+) {
+  const configuration = yield* Lambda.getFunctionConfiguration({ FunctionName: functionName });
+  expect(configuration.State).toBe("Active");
+  expect(configuration.LastUpdateStatus).toBe("Successful");
+  expect(configuration.MemorySize).toBe(256);
+  expect(configuration.Timeout).toBe(15);
+  expect(configuration.Runtime).toBe("nodejs22.x");
+  expect(configuration.Architectures).toEqual(["arm64"]);
+  expect(configuration.TracingConfig?.Mode).toBe("Active");
+  const variables = configuration.Environment?.Variables;
+  expect(envValue(variables?.QUEUE_URL)).toBe(expected.queueUrl);
+  expect(envValue(variables?.SELF_NAME)).toBe(functionName);
+  expect(envValue(variables?.PENDING_LAYER)).toBe(expected.pendingLayerArn);
+  expect((configuration.Layers ?? []).map((layer) => layer.Arn)).toEqual(expected.layers);
+});
+
+// The back-binding lands on the peer, not on the layered function.
+const assertPeerBinding = Effect.fn(function* (peerName: string, functionName: string) {
+  const configuration = yield* Lambda.getFunctionConfiguration({ FunctionName: peerName });
+  expect(envValue(configuration.Environment?.Variables?.PEER_NAME)).toBe(functionName);
+});
+
 // Out-of-band proof that the trailing destroy actually removed the function
 // from the cloud (bounded retry to ride out delete propagation).
 const assertFunctionDeleted = Effect.fn(function* (functionName: string) {
@@ -1586,6 +2013,42 @@ const assertRoleDeleted = Effect.fn(function* (roleName: string) {
   yield* iam.getRole({ RoleName: roleName }).pipe(
     Effect.flatMap(() => Effect.fail(new Error(`Role ${roleName} still exists`))),
     Effect.catchTag("NoSuchEntityException", () => Effect.void),
+    Effect.retry({
+      schedule: Schedule.spaced("1 second"),
+      times: 8,
+    }),
+  );
+});
+
+const assertLogGroupDeleted = Effect.fn(function* (functionName: string) {
+  const logGroupName = `/aws/lambda/${functionName}`;
+  yield* Logs.describeLogGroups({ logGroupNamePrefix: logGroupName }).pipe(
+    Effect.flatMap((result) => {
+      const present = (result.logGroups ?? []).some((group) => group.logGroupName === logGroupName);
+      return present
+        ? Effect.fail(new Error(`Log group ${logGroupName} still exists`))
+        : Effect.void;
+    }),
+    Effect.retry({
+      schedule: Schedule.max([Schedule.exponential(500), Schedule.recurs(8)]),
+    }),
+  );
+});
+
+const assertLayerVersionDeleted = Effect.fn(function* (layerName: string, version: number) {
+  yield* Lambda.getLayerVersion({ LayerName: layerName, VersionNumber: version }).pipe(
+    Effect.flatMap(() => Effect.fail(new Error(`Layer ${layerName}:${version} still exists`))),
+    Effect.catchTag("ResourceNotFoundException", () => Effect.void),
+    Effect.retry({
+      schedule: Schedule.max([Schedule.exponential(500), Schedule.recurs(8)]),
+    }),
+  );
+});
+
+const assertQueueDeleted = Effect.fn(function* (queueName: string) {
+  yield* SQS.getQueueUrl({ QueueName: queueName }).pipe(
+    Effect.flatMap(() => Effect.fail(new Error(`Queue ${queueName} still exists`))),
+    Effect.catchTag("QueueDoesNotExist", () => Effect.void),
     Effect.retry({
       schedule: Schedule.spaced("1 second"),
       times: 8,
@@ -1620,6 +2083,11 @@ const waitForPolicyStatementAbsent = Effect.fn(function* (
       schedule: Schedule.max([Schedule.exponential(500), Schedule.recurs(10)]),
     }),
   );
+});
+
+const getPolicyRevisionId = Effect.fn(function* (functionName: string) {
+  const { RevisionId } = yield* Lambda.getPolicy({ FunctionName: functionName });
+  return RevisionId;
 });
 
 const findPolicyStatement = Effect.fn(function* (functionName: string, statementId: string) {

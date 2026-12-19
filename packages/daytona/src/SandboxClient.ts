@@ -15,6 +15,7 @@ import * as telemetry from "@distilled.cloud/daytona/telemetry";
 import * as toolboxStreams from "@distilled.cloud/daytona/Toolbox";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Sandbox from "alchemy/Sandbox";
+import { shellArg } from "alchemy/Util/shell";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -376,13 +377,9 @@ type Runner = <A, E, R>(
 /** Everything on a handle but its identity. */
 export type SandboxMethods = Omit<DaytonaSandbox, "sandboxId" | "name" | "toolboxProxyUrl">;
 
-/** POSIX single-quote one argument. */
-const quote = (arg: string) =>
-  /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`;
-
 /** A shell line for a command: a string as is, an argument vector quoted. */
 const shellLine = (command: Command) =>
-  typeof command === "string" ? command : command.map(quote).join(" ");
+  typeof command === "string" ? command : command.map(shellArg).join(" ");
 
 /** Run a shell line without quoting problems: pass it base64-encoded. */
 const viaShell = (line: string) =>
@@ -400,6 +397,12 @@ const newSessionId = (prefix: string) =>
  * runtime for a sandbox declared at deploy); `run` supplies the binding's
  * credentials, and toolbox calls are additionally scoped to the sandbox.
  */
+/** Download a file and collect its streamed body. */
+const downloadBytes = (path: string) =>
+  fileSystem
+    .downloadFile({ path })
+    .pipe(Effect.flatMap((response) => Stream.mkUint8Array(response.body)));
+
 export const makeSandboxMethods = (
   identity: Effect.Effect<SandboxIdentity, never, RuntimeContext>,
   organizationId: Effect.Effect<string, never, RuntimeContext>,
@@ -441,9 +444,13 @@ export const makeSandboxMethods = (
   const start = Effect.fn(function* (command: Command, options?: ExecOptions) {
     const sessionId = yield* newSessionId("alchemy");
     const env = Object.entries(options?.env ?? {})
-      .map(([key, value]) => `export ${key}=${quote(value)}`)
+      .map(([key, value]) => `export ${key}=${shellArg(value)}`)
       .join("; ");
-    const line = [env, options?.cwd ? `cd ${quote(options.cwd)}` : "", `exec ${shellLine(command)}`]
+    const line = [
+      env,
+      options?.cwd ? `cd ${shellArg(options.cwd)}` : "",
+      `exec ${shellLine(command)}`,
+    ]
       .filter(Boolean)
       .join("; ");
     yield* toolbox(process.createSession({ sessionId }));
@@ -451,7 +458,7 @@ export const makeSandboxMethods = (
     const begun = yield* toolbox(
       process.sessionExecuteCommand({
         sessionId,
-        command: `sh -c ${quote(line)}`,
+        command: `sh -c ${shellArg(line)}`,
         runAsync: true,
         suppressInputEcho: true,
       }),
@@ -494,11 +501,9 @@ export const makeSandboxMethods = (
   });
 
   const files: SandboxFiles = {
-    read: (path) => toolbox(fileSystem.downloadFile({ path })),
+    read: (path) => toolbox(downloadBytes(path)),
     readText: (path) =>
-      toolbox(fileSystem.downloadFile({ path })).pipe(
-        Effect.map((bytes) => new TextDecoder().decode(bytes)),
-      ),
+      toolbox(downloadBytes(path)).pipe(Effect.map((bytes) => new TextDecoder().decode(bytes))),
     write: (path, content) =>
       toolbox(fileSystem.uploadFile({ path, body: content })).pipe(Effect.asVoid),
     list: (path) => toolbox(fileSystem.listFiles({ path })),
@@ -542,10 +547,14 @@ export const makeSandboxMethods = (
           const preview = yield* sandboxes.getPortPreviewUrl({ sandboxIdOrName, port });
           const client = yield* HttpClient.HttpClient;
           const base = preview.url.replace(/\/$/, "");
+          const token =
+            typeof preview.token === "string"
+              ? preview.token
+              : Redacted.value<string>(preview.token);
           return {
             port,
             url: preview.url,
-            token: Redacted.make(preview.token),
+            token: Redacted.make(token),
             fetch: Sandbox.portFetch<DaytonaError>((request) =>
               Effect.suspend(() => {
                 // Only the path and query reach the port: a proxied server
@@ -554,7 +563,7 @@ export const makeSandboxMethods = (
                 return client.execute(
                   request.pipe(
                     HttpClientRequest.setUrl(`${base}${target.pathname}${target.search}`),
-                    HttpClientRequest.setHeader("X-Daytona-Preview-Token", preview.token),
+                    HttpClientRequest.setHeader("X-Daytona-Preview-Token", token),
                   ),
                 );
               }),

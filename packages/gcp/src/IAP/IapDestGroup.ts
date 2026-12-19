@@ -35,7 +35,7 @@ export type IapDestGroupProps = {
    * Region of the destination group (`us-central1`, …). Immutable —
    * changing it replaces the group. `US-CENTRAL1` is accepted and
    * normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -216,9 +216,11 @@ export const IapDestGroupProvider = () =>
       if (current === undefined) {
         const created = yield* iap
           .createProjectsIap_tunnelLocationsDestGroups({
+            name,
+            cidrs,
+            fqdns,
             parent,
             tunnelDestGroupId: destGroupId,
-            body: { name, cidrs, fqdns },
           })
           .pipe(Effect.catchTag("Conflict", () => getDestGroup(name)));
         current = created ?? undefined;
@@ -233,12 +235,13 @@ export const IapDestGroupProvider = () =>
       const fqdnsChanged = !sameStringList(current.fqdns, fqdns);
       if (cidrsChanged || fqdnsChanged) {
         current = yield* iap.patchProjectsIap_tunnelLocationsDestGroups({
+          cidrs,
+          fqdns,
           name: currentName,
           updateMask: updateMaskOf(
             cidrsChanged ? "cidrs" : undefined,
             fqdnsChanged ? "fqdns" : undefined,
           ),
-          body: { name: currentName, cidrs, fqdns },
         });
       }
 

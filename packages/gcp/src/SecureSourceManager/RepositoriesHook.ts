@@ -43,7 +43,7 @@ export type RepositoriesHookProps = {
   repository: string;
   /**
    * Region used when `repository` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -279,15 +279,13 @@ export const RepositoriesHookProvider = () =>
       if (current === undefined) {
         const created = yield* ssm
           .createProjectsLocationsRepositoriesHooks({
+            targetUri,
+            events: events.length > 0 ? events : undefined,
+            disabled: news.disabled === true ? true : undefined,
+            sensitiveQueryString: news.sensitiveQueryString,
+            pushOption: news.pushOption,
             parent: repository,
             hookId,
-            body: {
-              targetUri,
-              events: events.length > 0 ? events : undefined,
-              disabled: news.disabled === true ? true : undefined,
-              sensitiveQueryString: news.sensitiveQueryString,
-              pushOption: news.pushOption,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -311,15 +309,13 @@ export const RepositoriesHookProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* ssm.patchProjectsLocationsRepositoriesHooks({
+          targetUri,
+          events,
+          disabled: news.disabled === true,
+          sensitiveQueryString: news.sensitiveQueryString,
+          pushOption: news.pushOption,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            targetUri,
-            events,
-            disabled: news.disabled === true,
-            sensitiveQueryString: news.sensitiveQueryString,
-            pushOption: news.pushOption,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

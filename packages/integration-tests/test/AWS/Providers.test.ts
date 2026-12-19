@@ -81,7 +81,10 @@ const provided = Test.make({
   providers: AWS.providers().pipe(Layer.provide(providedEnvironment)),
 });
 
-provided.test.provider(
+// A dev run (`ALCHEMY_TEST_DEV`, as the floci suite sets) emulates the
+// bucket in floci's one region, so the provided region is only observable
+// against live providers.
+provided.test.provider.skipIf(!!process.env.ALCHEMY_TEST_DEV)(
   "a provided AWSEnvironment drives providers() and state()",
   (stack) =>
     Effect.gen(function* () {
@@ -128,4 +131,28 @@ provided.test.provider(
     tags: ["provider:aws", "provider:aws:s3", "provider:aws:statestore", "live"],
     timeout: 180_000,
   },
+);
+
+const regional = Test.make({
+  providers: AWS.providers().pipe(Layer.provideMerge(AWS.region(PROVIDED_REGION))),
+});
+
+// `AWS.region(...)` overrides the profile's region, like `GCP.region(...)`
+// and `Azure.location(...)`.
+regional.test.provider.skipIf(!!process.env.ALCHEMY_TEST_DEV)(
+  "AWS.region overrides the profile's region",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const bucket = yield* stack.deploy(
+        AWS.S3.Bucket("RegionOverrideBucket", { forceDestroy: true }),
+      );
+      expect(bucket.region).toBe(PROVIDED_REGION);
+      const location = yield* s3.getBucketLocation({ Bucket: bucket.bucketName });
+      expect(location.LocationConstraint).toBe(PROVIDED_REGION);
+
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:aws", "provider:aws:s3", "live"], timeout: 180_000 },
 );

@@ -7,9 +7,11 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import path from "pathe";
+import { stageHash } from "../../stageHash.ts";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
@@ -28,7 +30,9 @@ const sessionAuthorizationPolicy = {
 };
 
 /** Deterministic names shared with the test for out-of-band verification. */
-const stageSuffix = process.env.ALCHEMY_TEST_STAGE ? `-${process.env.ALCHEMY_TEST_STAGE}` : "";
+const stageSuffix = process.env.ALCHEMY_TEST_STAGE
+  ? `-${stageHash(process.env.ALCHEMY_TEST_STAGE)}`
+  : "";
 export const BINDINGS_APP_NAME = `alchemy-test-emrs-bind${stageSuffix}`;
 export const BINDINGS_ROLE_NAME = `alchemy-test-emrs-bind-role${stageSuffix}`;
 
@@ -219,7 +223,7 @@ export default EmrServerlessTestFunction.make(
             executionRoleArn: roleArn,
             jobDriver: {
               sparkSubmit: {
-                entryPoint: "local:///usr/lib/spark/examples/src/main/python/pi.py",
+                entryPoint: Redacted.make("local:///usr/lib/spark/examples/src/main/python/pi.py"),
               },
             },
             executionTimeoutMinutes: 10,

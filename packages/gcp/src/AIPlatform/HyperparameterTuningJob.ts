@@ -31,7 +31,7 @@ import { waitForOperation } from "./operations.ts";
 export type HyperparameterTuningJobProps = {
   /**
    * Vertex AI location. Immutable — changing it replaces the job.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -285,17 +285,15 @@ export const HyperparameterTuningJobProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsHyperparameterTuningJobs({
+            displayName,
+            labels: desiredLabels,
+            maxTrialCount: news.maxTrialCount,
+            parallelTrialCount: news.parallelTrialCount,
+            maxFailedTrialCount: news.maxFailedTrialCount,
+            studySpec: news.studySpec,
+            trialJobSpec: news.trialJobSpec,
+            encryptionSpec: news.encryptionSpec,
             parent: `projects/${env.project}/locations/${location}`,
-            body: {
-              displayName,
-              labels: desiredLabels,
-              maxTrialCount: news.maxTrialCount,
-              parallelTrialCount: news.parallelTrialCount,
-              maxFailedTrialCount: news.maxFailedTrialCount,
-              studySpec: news.studySpec,
-              trialJobSpec: news.trialJobSpec,
-              encryptionSpec: news.encryptionSpec,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         current = created ?? (yield* findOwned(env.project, location, desiredLabels));

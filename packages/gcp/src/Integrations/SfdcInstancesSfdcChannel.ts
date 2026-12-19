@@ -45,7 +45,7 @@ export type SfdcInstancesSfdcChannelProps = {
   sfdcChannelId?: string;
   /**
    * Location used when `sfdcInstance` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -262,7 +262,7 @@ export const SfdcInstancesSfdcChannelProvider = () =>
         const created = yield* integrations
           .createProjectsLocationsSfdcInstancesSfdcChannels({
             parent: sfdcInstance,
-            body,
+            ...body,
           })
           .pipe(
             Effect.catchTag("Conflict", () =>
@@ -283,13 +283,13 @@ export const SfdcInstancesSfdcChannelProvider = () =>
 
       if (displayChanged || descriptionChanged || topicChanged) {
         current = yield* integrations.patchProjectsLocationsSfdcInstancesSfdcChannels({
+          ...body,
           name: currentName,
           updateMask: updateMaskOf(
             displayChanged ? "displayName" : undefined,
             descriptionChanged ? "description" : undefined,
             topicChanged ? "channelTopic" : undefined,
           ),
-          body: { ...body, name: currentName },
         });
       }
 

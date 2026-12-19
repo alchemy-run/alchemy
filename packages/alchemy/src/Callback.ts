@@ -1,7 +1,9 @@
 import * as Context from "effect/Context";
+import * as Cron from "effect/Cron";
 import * as Data from "effect/Data";
-import type * as Duration from "effect/Duration";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import type { RuntimeContext } from "./RuntimeContext.ts";
 
@@ -26,13 +28,151 @@ export type CallbackScheduleOptions<Payload> = {
       /** Absolute delivery time, as a Date or positive milliseconds since the Unix epoch. */
       readonly at: Date | number;
       readonly after?: never;
+      readonly every?: never;
+      readonly cron?: never;
+      readonly timeZone?: never;
     }
   | {
       /** Minimum delay before delivery. Zero schedules the callback as soon as possible. */
       readonly after: Duration.Input;
       readonly at?: never;
+      readonly every?: never;
+      readonly cron?: never;
+      readonly timeZone?: never;
+    }
+  | {
+      /**
+       * Deliver once per interval, first one interval from now. The job stays
+       * pending after each delivery; a run missed during an outage is
+       * delivered once, then the interval continues from its original start.
+       */
+      readonly every: Duration.Input;
+      readonly at?: never;
+      readonly after?: never;
+      readonly cron?: never;
+      readonly timeZone?: never;
+    }
+  | {
+      /**
+       * Deliver on a cron expression, with an optional leading seconds field:
+       * `"0 9 * * *"`, `"*\/30 * * * * *"`. The job stays pending after each
+       * delivery; runs missed during an outage are delivered once.
+       */
+      readonly cron: string;
+      /** The IANA time zone the expression is read in. @default "UTC" */
+      readonly timeZone?: string;
+      readonly at?: never;
+      readonly after?: never;
+      readonly every?: never;
     }
 );
+
+/**
+ * How a recurring job repeats, as an implementation stores it with the job:
+ * an interval in milliseconds, or a cron expression.
+ *
+ * @internal For `Callbacks` implementations.
+ */
+export type CallbackRecurrence =
+  | { readonly every: number }
+  | { readonly cron: string; readonly timeZone?: string };
+
+/**
+ * When a job first runs, and how it repeats if it does. Fails on a schedule
+ * that names no time or more than one, a negative delay, a non-positive
+ * interval, or a cron expression or time zone that doesn't parse.
+ *
+ * @internal For `Callbacks` implementations.
+ */
+export const resolveCallbackSchedule = (
+  callback: string,
+  options: CallbackScheduleOptions<unknown>,
+  now: number,
+): Effect.Effect<
+  { readonly at: number; readonly recurrence: CallbackRecurrence | undefined },
+  CallbackError
+> =>
+  Effect.gen(function* () {
+    const invalid = (message: string, cause?: unknown) =>
+      new CallbackError({ callback, message, cause });
+    const given = [options.at, options.after, options.every, options.cron].filter(
+      (value) => value !== undefined,
+    ).length;
+    if (given !== 1) return yield* invalid("Specify exactly one of at, after, every or cron");
+    if (options.at !== undefined) {
+      const at = typeof options.at === "number" ? options.at : options.at.getTime();
+      if (!Number.isFinite(at) || at <= 0) return yield* invalid("Delivery time must be positive");
+      return { at, recurrence: undefined };
+    }
+    if (options.after !== undefined) {
+      const delay = durationMillis(options.after);
+      if (delay === undefined || delay < 0 || !Number.isFinite(delay)) {
+        return yield* invalid("Delay must be non-negative and finite");
+      }
+      return { at: now + delay, recurrence: undefined };
+    }
+    if (options.every !== undefined) {
+      const every = durationMillis(options.every);
+      if (every === undefined || every <= 0 || !Number.isFinite(every)) {
+        return yield* invalid("Interval must be positive and finite");
+      }
+      return { at: now + every, recurrence: { every } };
+    }
+    const recurrence: CallbackRecurrence =
+      options.timeZone === undefined
+        ? { cron: options.cron! }
+        : { cron: options.cron!, timeZone: options.timeZone };
+    const cron = yield* parseCron(callback, "Invalid cron schedule", recurrence);
+    return { at: Cron.next(cron, now).getTime(), recurrence };
+  });
+
+/**
+ * The run after one delivered at `scheduledAt`: the first occurrence after
+ * `now`, so runs missed during an outage collapse into one.
+ *
+ * @internal For `Callbacks` implementations.
+ */
+export const nextCallbackRun = (
+  callback: string,
+  recurrence: CallbackRecurrence,
+  scheduledAt: number,
+  now: number,
+): Effect.Effect<number, CallbackError> => {
+  if ("every" in recurrence) {
+    const { every } = recurrence;
+    return Effect.succeed(
+      scheduledAt > now
+        ? scheduledAt + every
+        : scheduledAt + every * (Math.floor((now - scheduledAt) / every) + 1),
+    );
+  }
+  return parseCron(callback, "Invalid stored cron schedule", recurrence).pipe(
+    Effect.map((cron) => Cron.next(cron, now).getTime()),
+  );
+};
+
+const durationMillis = (input: Duration.Input) => {
+  const millis = Option.getOrUndefined(Duration.fromInput(input));
+  return millis === undefined ? undefined : Duration.toMillis(millis);
+};
+
+// `Cron.parse` returns a failure for a bad expression and throws for an
+// unknown time zone.
+const parseCron = (
+  callback: string,
+  message: string,
+  recurrence: { readonly cron: string; readonly timeZone?: string },
+): Effect.Effect<Cron.Cron, CallbackError> =>
+  Effect.try({
+    try: () => Cron.parse(recurrence.cron, recurrence.timeZone ?? "UTC"),
+    catch: (cause) => new CallbackError({ callback, message, cause }),
+  }).pipe(
+    Effect.flatMap((result) =>
+      Effect.fromResult(result).pipe(
+        Effect.mapError((cause) => new CallbackError({ callback, message, cause })),
+      ),
+    ),
+  );
 
 /** Durable scheduling state, available without decoding the job's payload. */
 export interface CallbackStatus {
@@ -67,6 +207,25 @@ export type CallbackFactory = <Payload, R>(
 ) => Effect.Effect<Callback<Payload>, never, Exclude<R, Scope.Scope>>;
 
 /**
+ * A handler the runtime runs soon after {@link Wake.wake}, at least once.
+ * It carries nothing and keeps no status: the handler finds its work in its
+ * own storage, so a wake it finds nothing for is harmless.
+ */
+export interface Wake {
+  /**
+   * Run the handler soon. Inside a storage transaction, the wake commits or
+   * rolls back with it.
+   */
+  readonly wake: Effect.Effect<void, CallbackError, RuntimeContext>;
+}
+
+/** Registers a {@link Wake}. */
+export type WakeFactory = <R>(
+  name: string,
+  handler: Effect.Effect<unknown, never, R>,
+) => Effect.Effect<Wake, never, Exclude<R, Scope.Scope>>;
+
+/**
  * The durable callback implementation a runtime is provided with. Each
  * backend is its own Layer: `AWS.Scheduler.SchedulerCallbacks` keeps jobs
  * as EventBridge Scheduler schedules that invoke a Lambda Function, and
@@ -78,8 +237,28 @@ export class Callbacks extends Context.Service<
   {
     /** Register a callback with this implementation. */
     readonly make: CallbackFactory;
+    /**
+     * Register a {@link Wake}, where the implementation has a cheaper way to
+     * run a handler soon than a scheduled job (a Durable Object's alarm).
+     */
+    readonly makeWake?: WakeFactory;
   }
 >()("alchemy/Callbacks") {}
+
+/**
+ * Register a {@link Wake} with the provided {@link Callbacks}, or
+ * `undefined` where it has none: schedule a callback's job instead.
+ *
+ * @internal
+ */
+export const makeWake = <R>(
+  name: string,
+  handler: Effect.Effect<unknown, never, R>,
+): Effect.Effect<Wake | undefined, never, Callbacks | Exclude<R, Scope.Scope>> =>
+  Effect.gen(function* () {
+    const callbacks = yield* Callbacks;
+    return callbacks.makeWake === undefined ? undefined : yield* callbacks.makeWake(name, handler);
+  });
 
 /**
  * Register a durable callback with the provided {@link Callbacks}
@@ -121,6 +300,36 @@ export class Callbacks extends Context.Service<
  *   payload: { orderId: "order-42" },
  * });
  * yield* onExpire.cancel("order-42");
+ * ```
+ *
+ * ### Recurring Jobs
+ * A job scheduled with `every` or `cron` stays pending after each run, until
+ * it is cancelled or scheduled again under the same ID. A run that fails is
+ * redelivered like any other job, and the next run is the first one due after
+ * it succeeds, so runs missed during an outage are delivered once.
+ *
+ * **Example:** Sweep every ten seconds and report every morning
+ * ```typescript
+ * const sweep = yield* Alchemy.makeCallback(
+ *   "sweep",
+ *   Effect.fn(function* () {
+ *     yield* sweepExpired;
+ *   }),
+ * );
+ * const report = yield* Alchemy.makeCallback(
+ *   "report",
+ *   Effect.fn(function* () {
+ *     yield* sendReport;
+ *   }),
+ * );
+ *
+ * // runtime
+ * yield* sweep.schedule("expired", { every: "10 seconds", payload: undefined });
+ * yield* report.schedule("daily", {
+ *   cron: "0 9 * * *",
+ *   timeZone: "Europe/London",
+ *   payload: undefined,
+ * });
  * ```
  *
  * ### Choosing an Implementation

@@ -2,6 +2,8 @@ import * as Effect from "effect/Effect";
 import * as AWSBindings from "../AWSBindings.ts";
 import type { Endpoint } from "./Endpoint.ts";
 import type { FeatureGroup } from "./FeatureGroup.ts";
+import type { Leaderboard } from "./Leaderboard.ts";
+import type { ModelMonitorConfig } from "./ModelMonitorConfig.ts";
 
 /**
  * Shared scaffolding for Amazon SageMaker HTTP bindings.
@@ -88,6 +90,84 @@ export const makeEndpointHttpBinding = <I extends { EndpointName?: string }, A, 
       ) {
         const endpointName = yield* EndpointName;
         return yield* op({ ...request, EndpointName: endpointName } as I);
+      });
+    });
+  });
+
+/**
+ * Build the impl Effect for a SageMaker operation scoped to a
+ * {@link Leaderboard}: the deploy-time half grants `actions` on the bound
+ * leaderboard's ARN, and the runtime half injects the ARN into every request
+ * via `prepare`.
+ */
+export const makeLeaderboardHttpBinding = <Req, I, A, E, R>(options: {
+  /** Fully-qualified binding tag, e.g. `AWS.SageMaker.AddCandidate`. */
+  tag: string;
+  /** The distilled operation. */
+  operation: Effect.Effect<(input: I) => Effect.Effect<A, E>, never, R>;
+  /** IAM actions granted on the leaderboard ARN. */
+  actions: readonly string[];
+  /** Shape the caller's request into the wire request (injecting the ARN). */
+  prepare: (request: Req, leaderboardArn: string) => I;
+}) =>
+  Effect.gen(function* () {
+    const bind = yield* AWSBindings.Bind;
+    const op = yield* AWSBindings.withCredentials(options.operation);
+
+    return Effect.fn(function* (leaderboard: Leaderboard) {
+      const LeaderboardArn = yield* leaderboard.leaderboardArn;
+      if (!globalThis.__ALCHEMY_RUNTIME__) {
+        yield* bind`${options.tag}(${leaderboard})`({
+          policyStatements: [
+            {
+              Effect: "Allow",
+              Action: [...options.actions],
+              Resource: [leaderboard.leaderboardArn],
+            },
+          ],
+        });
+      }
+      return Effect.fn(`${options.tag}(${leaderboard.LogicalId})`)(function* (request: Req) {
+        return yield* op(options.prepare(request, yield* LeaderboardArn));
+      });
+    });
+  });
+
+/**
+ * Build the impl Effect for a SageMaker operation scoped to a
+ * {@link ModelMonitorConfig}: the deploy-time half grants `actions` on the
+ * bound configuration's ARN, and the runtime half injects the ARN into every
+ * request via `prepare`.
+ */
+export const makeModelMonitorConfigHttpBinding = <Req, I, A, E, R>(options: {
+  /** Fully-qualified binding tag, e.g. `AWS.SageMaker.GetModelMonitorConfig`. */
+  tag: string;
+  /** The distilled operation. */
+  operation: Effect.Effect<(input: I) => Effect.Effect<A, E>, never, R>;
+  /** IAM actions granted on the model monitor configuration ARN. */
+  actions: readonly string[];
+  /** Shape the caller's request into the wire request (injecting the ARN). */
+  prepare: (request: Req, modelMonitorConfigArn: string) => I;
+}) =>
+  Effect.gen(function* () {
+    const bind = yield* AWSBindings.Bind;
+    const op = yield* AWSBindings.withCredentials(options.operation);
+
+    return Effect.fn(function* (monitor: ModelMonitorConfig) {
+      const ModelMonitorConfigArn = yield* monitor.modelMonitorConfigArn;
+      if (!globalThis.__ALCHEMY_RUNTIME__) {
+        yield* bind`${options.tag}(${monitor})`({
+          policyStatements: [
+            {
+              Effect: "Allow",
+              Action: [...options.actions],
+              Resource: [monitor.modelMonitorConfigArn],
+            },
+          ],
+        });
+      }
+      return Effect.fn(`${options.tag}(${monitor.LogicalId})`)(function* (request: Req) {
+        return yield* op(options.prepare(request, yield* ModelMonitorConfigArn));
       });
     });
   });

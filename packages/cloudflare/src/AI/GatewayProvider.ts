@@ -257,15 +257,17 @@ export const GatewayProviderProvider = () =>
       });
     }),
     delete: Effect.fn(function* ({ output }) {
-      yield* aiGateway
-        .deleteProviderConfig({
-          accountId: output.accountId,
-          gatewayId: output.gatewayId,
-          id: output.providerConfigId,
-        })
-        // Cloudflare reports both a missing config and a missing parent
-        // gateway with code 7002 — either way it's already gone.
-        .pipe(Effect.catchTag("ProviderConfigNotFound", () => Effect.void));
+      yield* (
+        aiGateway
+          .deleteGatewayProvider({
+            accountId: output.accountId,
+            gatewayId: output.gatewayId,
+            id: output.providerConfigId,
+          })
+          // Cloudflare reports both a missing config and a missing parent
+          // gateway with code 7002 — either way it's already gone.
+          .pipe(Effect.catchTag("ProviderConfigNotFound", () => Effect.void))
+      );
     }),
     // Provider configs are nested under an AI Gateway, with no account-wide
     // collection endpoint. Enumerate every gateway in the account, then fan
@@ -277,7 +279,7 @@ export const GatewayProviderProvider = () =>
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
 
-      const gatewayIds = yield* aiGateway.listAiGateways.pages({ accountId }).pipe(
+      const gatewayIds = yield* aiGateway.listGateways.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) => (page.result ?? []).map((gateway) => gateway.id)),
@@ -287,7 +289,7 @@ export const GatewayProviderProvider = () =>
       const rows = yield* Effect.forEach(
         gatewayIds,
         (gatewayId) =>
-          aiGateway.listProviderConfigs.pages({ accountId, gatewayId }).pipe(
+          aiGateway.listGatewayProviders.pages({ accountId, gatewayId }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -362,7 +364,7 @@ const reconcileProviderConfig = (desired: {
       }
       // No update API — delete the stale occupant before recreating.
       yield* aiGateway
-        .deleteProviderConfig({ accountId, gatewayId, id: observed.id })
+        .deleteGatewayProvider({ accountId, gatewayId, id: observed.id })
         .pipe(Effect.catchTag("ProviderConfigNotFound", () => Effect.void));
     }
 
@@ -370,7 +372,7 @@ const reconcileProviderConfig = (desired: {
     // asynchronously (status `pending` → `active`), so retry the typed
     // "secret was not found" error with bounded backoff.
     const created = yield* aiGateway
-      .createProviderConfig({
+      .createGatewayProvider({
         accountId,
         gatewayId,
         alias,
@@ -403,7 +405,7 @@ const reconcileProviderConfig = (desired: {
  */
 const listProviderConfigs = (accountId: string, gatewayId: string) =>
   aiGateway
-    .listProviderConfigs({ accountId, gatewayId, perPage: 50 })
+    .listGatewayProviders({ accountId, gatewayId, perPage: 50 })
     .pipe(Effect.map((page) => page.result));
 
 const createAlias = (id: string, alias: string | undefined) =>
@@ -412,9 +414,7 @@ const createAlias = (id: string, alias: string | undefined) =>
   });
 
 const toAttributes = (
-  config:
-    | aiGateway.CreateProviderConfigResponse
-    | aiGateway.ListProviderConfigsResponse["result"][number],
+  config: aiGateway.CreateGatewayProviderResponse | aiGateway.GatewayProvider,
   accountId: string,
 ): GatewayProviderAttributes => ({
   providerConfigId: config.id,

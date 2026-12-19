@@ -65,7 +65,7 @@ export type NetworkPoliciesExternalAccessRuleProps = {
   /**
    * Region of the parent policy. Inferred from `networkPolicy` when that
    * value is a full resource name. Immutable.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -411,18 +411,16 @@ export const NetworkPoliciesExternalAccessRuleProvider = () =>
       if (current === undefined) {
         const created = yield* vmwareengine
           .createProjectsLocationsNetworkPoliciesExternalAccessRules({
+            priority,
+            action,
+            ipProtocol,
+            sourceIpRanges,
+            destinationIpRanges,
+            sourcePorts,
+            destinationPorts,
+            description: desiredDescription,
             parent,
             externalAccessRuleId: ruleId,
-            body: {
-              priority,
-              action,
-              ipProtocol,
-              sourceIpRanges,
-              destinationIpRanges,
-              sourcePorts,
-              destinationPorts,
-              description: desiredDescription,
-            },
           })
           .pipe(
             Effect.retry({
@@ -473,19 +471,16 @@ export const NetworkPoliciesExternalAccessRuleProvider = () =>
       if (updateMask.length > 0) {
         const operation =
           yield* vmwareengine.patchProjectsLocationsNetworkPoliciesExternalAccessRules({
+            description: desiredDescription,
+            priority,
+            action,
+            ipProtocol,
+            sourceIpRanges,
+            destinationIpRanges,
+            sourcePorts,
+            destinationPorts,
             name: current.name ?? name,
             updateMask: updateMask.join(","),
-            body: {
-              name: current.name ?? name,
-              description: desiredDescription,
-              priority,
-              action,
-              ipProtocol,
-              sourceIpRanges,
-              destinationIpRanges,
-              sourcePorts,
-              destinationPorts,
-            },
           });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

@@ -60,7 +60,14 @@ const runLogs = Effect.fn(function* ({
     .map((resource) => resource.trim())
     .filter((resource) => resource.length > 0);
   const stack = yield* Alchemist.importStack(main);
-  const options = { stage, profile, envFile: Option.getOrUndefined(envFile) };
+  // Logs only read state: they need read access to the store alone, and a
+  // missing store fails instead of being provisioned.
+  const options = {
+    stage,
+    profile,
+    envFile: Option.getOrUndefined(envFile),
+    stateAccess: "read-only" as const,
+  };
   // Colors are assigned as each resource first appears, so the command
   // builds the stack once instead of listing resources up front.
   const colors = new Map<string, (typeof TAIL_COLORS)[number]>();

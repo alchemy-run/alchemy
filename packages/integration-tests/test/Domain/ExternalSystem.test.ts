@@ -1,5 +1,6 @@
 import * as Domain from "@alchemy.run/domain";
 import { describe, expect, it } from "@alchemy.run/test";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -29,15 +30,17 @@ const adapter = (answer: (args: { settlementId: string; amount: number }) => unk
       },
       ping: () => Effect.succeed("pong" as unknown as void),
     }),
+  ).pipe(
+    // An operation runs inside a runtime: the test is one.
+    Layer.merge(RuntimeContext.phantom),
   );
   return { seen, layer };
 };
 
-const refund = (args: unknown) =>
-  Effect.gen(function* () {
-    const payments = yield* Payments;
-    return yield* payments.refund(args as never);
-  });
+const refund = Effect.fn(function* (args: unknown) {
+  const payments = yield* Payments;
+  return yield* payments.refund(args as never);
+});
 
 const defectOf = <A, E>(exit: Exit.Exit<A, E>) =>
   Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
@@ -128,12 +131,15 @@ describe("Domain ExternalSystem", { tags: ["unit", "local"] }, () => {
               ? Effect.fail(new CardFrozen())
               : Effect.fail(new RefundDeclined({ reason: "low" })),
         }),
-      );
-      const charge = (amount: number) =>
-        Effect.gen(function* () {
+      ).pipe(Layer.merge(RuntimeContext.phantom));
+      const charge = Effect.fn(
+        function* (amount: number) {
           const cards = yield* Cards;
           return yield* cards.charge({ amount });
-        }).pipe(Effect.flip, Effect.provide(layer));
+        },
+        Effect.flip,
+        Effect.provide(layer),
+      );
       expect(yield* charge(500)).toEqual(new CardFrozen());
       expect(yield* charge(5)).toEqual(new RefundDeclined({ reason: "low" }));
     }),
@@ -168,7 +174,7 @@ describe("Domain ExternalSystem", { tags: ["unit", "local"] }, () => {
           ping: () => Effect.void,
         }),
         { validate: false },
-      );
+      ).pipe(Layer.merge(RuntimeContext.phantom));
       const result = yield* refund({ settlementId: "st_1", amount: 1.5 }).pipe(
         Effect.provide(layer),
       );

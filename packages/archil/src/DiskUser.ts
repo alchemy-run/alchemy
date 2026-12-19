@@ -5,7 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type { Providers } from "./Providers.ts";
 
@@ -208,9 +208,6 @@ export interface DiskUserSpec {
 const userType = (user: Pick<DiskUserSpec, "principal" | "type">) =>
   user.principal !== undefined ? ("awssts" as const) : (user.type ?? "token");
 
-const redacted = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : typeof value === "string" ? Redacted.make(value) : value;
-
 /** Add a token, S3, or IAM user to a disk. */
 export const addDiskUser = Effect.fn(function* (diskId: string, user: DiskUserSpec) {
   const type = userType(user);
@@ -241,9 +238,9 @@ export const addDiskUser = Effect.fn(function* (diskId: string, user: DiskUserSp
     identifier: data.identifier ?? data.s3AccessKeyId ?? user.principal ?? "",
     nickname: data.nickname ?? user.nickname,
     principal: user.principal,
-    token: redacted(data.token),
+    token: data.token,
     accessKeyId: data.s3AccessKeyId,
-    secretAccessKey: redacted(data.s3SecretKey),
+    secretAccessKey: data.s3SecretKey,
     readOnly: data.readOnly ?? user.readOnly ?? false,
     expiresAt: data.expiresAt ?? user.expiresAt,
     oneUse: data.oneUse ?? user.oneUse ?? false,

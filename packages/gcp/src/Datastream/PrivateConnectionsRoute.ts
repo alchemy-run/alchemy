@@ -37,7 +37,7 @@ export type PrivateConnectionsRouteProps = {
   privateConnection: string;
   /**
    * Region used when `privateConnection` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -317,14 +317,12 @@ export const PrivateConnectionsRouteProvider = () =>
       if (current === undefined) {
         const created = yield* ds
           .createProjectsLocationsPrivateConnectionsRoutes({
+            displayName,
+            labels: desiredLabels,
+            destinationAddress: news.destinationAddress,
+            destinationPort: news.destinationPort,
             parent,
             routeId,
-            body: {
-              displayName,
-              labels: desiredLabels,
-              destinationAddress: news.destinationAddress,
-              destinationPort: news.destinationPort,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         yield* settleOperation(created);

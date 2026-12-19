@@ -35,7 +35,7 @@ export type MetadataStoreProps = {
   metadataStoreId?: string;
   /**
    * Vertex AI location. Immutable — changing it replaces the store.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -297,13 +297,11 @@ export const MetadataStoreProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsMetadataStores({
+            description: desiredDescription,
+            encryptionSpec: news.encryptionSpec,
+            dataplexConfig: news.dataplexConfig,
             parent: `projects/${env.project}/locations/${location}`,
             metadataStoreId,
-            body: {
-              description: desiredDescription,
-              encryptionSpec: news.encryptionSpec,
-              dataplexConfig: news.dataplexConfig,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

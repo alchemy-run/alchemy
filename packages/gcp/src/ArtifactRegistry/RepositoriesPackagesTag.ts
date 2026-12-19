@@ -41,7 +41,7 @@ export type RepositoriesPackagesTagProps = {
   packageId: string;
   /**
    * Region used when `repository` is a bare id.
-   * @default the repository's location, else the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the repository's location, else the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -299,13 +299,7 @@ export const RepositoriesPackagesTagProvider = () =>
 
       if (current === undefined) {
         const created = yield* artifactregistry
-          .createProjectsLocationsRepositoriesPackagesTags({
-            parent: packageName,
-            tagId,
-            body: {
-              version,
-            },
-          })
+          .createProjectsLocationsRepositoriesPackagesTags({ version, parent: packageName, tagId })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
       }
@@ -317,12 +311,9 @@ export const RepositoriesPackagesTagProvider = () =>
       const observed = current.name ?? name;
       if (!sameText(current.version, version)) {
         current = yield* artifactregistry.patchProjectsLocationsRepositoriesPackagesTags({
+          version,
           name: observed,
           updateMask: "version",
-          body: {
-            name: observed,
-            version,
-          },
         });
       }
 
