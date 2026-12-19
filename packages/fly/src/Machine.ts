@@ -1202,9 +1202,9 @@ export const MachineProvider = () =>
       }
       if (output === undefined) return undefined;
       const fields = news as {
-        app?: Input<App>;
-        name?: Input<string>;
-        region?: Input<string>;
+        app?: Input<App | undefined>;
+        name?: Input<string | undefined>;
+        region?: Input<string | undefined>;
       };
       // A new or replaced App is unknown at plan time; either way the Machine moves.
       const appChanged =
