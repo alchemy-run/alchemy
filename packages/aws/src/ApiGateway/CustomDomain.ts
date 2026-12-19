@@ -1,85 +1,129 @@
 import type { DnsConfig } from "alchemy/DNS/Adapter";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { domainCertificate, resolveDomainDns } from "../CustomDomain.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import { BasePathMapping } from "./BasePathMapping.ts";
 import { DomainName } from "./DomainName.ts";
-import type { RestApi } from "./RestApi.ts";
 import type { ApiGatewayStage } from "./Stage.ts";
 
-/**
- * A regional custom hostname attached to an existing REST API stage.
- *
- * This composite deliberately does not create an API or a stage. It composes
- * the native API Gateway v1 `DomainName` and `BasePathMapping` resources,
- * plus ACM and the shared DNS adapter when those are requested.
- */
 export interface CustomDomainProps {
-  /** Existing REST API to expose. The stage must belong to this API. */
-  api: RestApi;
-  /** Existing stage belonging to {@link api} to expose through the hostname. */
+  /**
+   * The stage the hostname serves. Its REST API is the one the stage belongs
+   * to.
+   */
   stage: ApiGatewayStage;
-  /** Hostname to serve, for example `api.example.com`. */
+  /** Hostname to serve, e.g. `api.example.com`. */
   name: string;
-  /** Route 53 hosted zone to use when `dns` is omitted. */
-  hostedZoneId?: string;
-  /** DNS host for ACM validation and the API Gateway target record. */
-  dns?: false | DnsConfig;
-  /** Existing validated regional ACM certificate ARN. */
-  cert?: Input<string>;
-  /** Optional path segment; omit or use an empty string for the root. */
+  /**
+   * Path under the hostname that maps to the stage, e.g. `v1` serves the
+   * stage at `https://api.example.com/v1`. Leading and trailing slashes are
+   * ignored. Changing it replaces the mapping.
+   * @default the root of the hostname
+   */
   basePath?: string;
-  /** User-defined tags for an ACM certificate and API Gateway domain. */
+  /**
+   * ARN of an existing ACM certificate covering {@link name}, in the API's
+   * region. Skips certificate creation and validation.
+   * @default a certificate requested and DNS-validated through {@link dns}
+   */
+  cert?: Input<string>;
+  /**
+   * The DNS host that publishes the hostname's records and validates the
+   * certificate, e.g. `Cloudflare.DNS.Adapter()` (see
+   * [DNS Adapters](/infrastructure-as-code/dns-adapters)). `false` publishes
+   * nothing: pass {@link cert} and point the hostname at `target` yourself.
+   * @default Route 53
+   */
+  dns?: false | DnsConfig;
+  /**
+   * Route 53 hosted zone for the certificate validation and alias records.
+   * Used only with Route 53 DNS.
+   * @default the public hosted zone inferred from {@link name}
+   */
+  hostedZoneId?: Input<string>;
+  /** Tags for the certificate and the API Gateway domain name. */
   tags?: Record<string, string>;
 }
 
-/**
- * The resources and endpoint produced by {@link CustomDomain}.
- */
+/** What {@link CustomDomain} declares and where it serves. */
 export interface CustomDomain {
-  /** Native API Gateway regional custom domain. */
-  domain: Effect.Success<ReturnType<typeof DomainName>>;
-  /** Native API Gateway base-path mapping. */
-  mapping: Effect.Success<ReturnType<typeof BasePathMapping>>;
-  /** Regional API Gateway hostname used by DNS providers. */
-  target: Input<string>;
-  /** HTTPS URL for the mapped stage. */
-  url: Input<string>;
-  /** Certificate ARN used by the regional domain. */
-  certificateArn: Input<string>;
+  /** The API Gateway domain name. */
+  domain: DomainName;
+  /** The mapping from {@link CustomDomainProps.basePath} to the stage. */
+  mapping: BasePathMapping;
+  /** `https://{name}`, plus the base path when there is one. */
+  url: string;
+  /**
+   * The regional API Gateway hostname (`d-xxxx.execute-api.{region}.amazonaws.com`)
+   * the custom hostname points at. With `dns: false`, publish a `CNAME` to it.
+   */
+  target: Output.Output<string>;
+  /** ARN of the certificate the domain serves. */
+  certificateArn: Output.Output<string>;
 }
 
 /**
- * Attach a custom hostname directly to an existing REST API and stage.
+ * The props of an `AWS.ApiGateway.CustomDomain` are invalid. Raised as a
+ * defect while the stack program is built, before anything is deployed.
+ */
+export class InvalidCustomDomain extends Data.TaggedError("InvalidCustomDomain")<{
+  readonly id: string;
+  readonly message: string;
+}> {}
+
+/**
+ * Serves a REST API stage on your own hostname.
  *
- * ### Regional REST API custom domains
- * **Example:** Cloudflare DNS with an ACM certificate managed by Alchemy
+ * Declares the regional `AWS.ApiGateway.DomainName`, the
+ * `AWS.ApiGateway.BasePathMapping` to the stage, an ACM certificate in the
+ * API's region, and the DNS records that validate the certificate and point
+ * the hostname at API Gateway. The domain is regional and serves TLS 1.2;
+ * for an edge-optimized or private domain, declare `DomainName` and
+ * `BasePathMapping` yourself.
+ *
+ * ### Serving a Stage on a Hostname
+ * **Example:** Route 53
  * ```typescript
- * const customDomain = yield* ApiGateway.CustomDomain("ApiDomain", {
- *   api,
+ * const domain = yield* AWS.ApiGateway.CustomDomain("ApiDomain", {
+ *   stage,
+ *   name: "api.example.com",
+ * });
+ * // domain.url === "https://api.example.com"
+ * ```
+ *
+ * **Example:** Another DNS host
+ * ```typescript
+ * yield* AWS.ApiGateway.CustomDomain("ApiDomain", {
  *   stage,
  *   name: "api.example.com",
  *   dns: Cloudflare.DNS.Adapter(),
+ * });
+ * ```
+ *
+ * ### Mapping a Base Path
+ * **Example:** Two stages under one hostname
+ * ```typescript
+ * yield* AWS.ApiGateway.CustomDomain("V1", {
+ *   stage: v1,
+ *   name: "api.example.com",
  *   basePath: "v1",
  * });
  * ```
  *
- * **Example:** Existing regional certificate and manually managed DNS
+ * ### Bringing Your Own Certificate and DNS
+ * **Example:** Existing certificate, records published elsewhere
  * ```typescript
- * const customDomain = yield* ApiGateway.CustomDomain("ApiDomain", {
- *   api,
+ * const domain = yield* AWS.ApiGateway.CustomDomain("ApiDomain", {
  *   stage,
  *   name: "api.example.com",
- *   cert: existingCertificateArn,
+ *   cert: certificateArn,
  *   dns: false,
  * });
+ * // publish a CNAME from api.example.com to domain.target
  * ```
- *
- * This helper creates a regional API Gateway domain. The REST API, its stage,
- * and any non-regional domain variants remain explicit resources and are not
- * created by this helper.
  *
  * @resource
  */
@@ -89,29 +133,32 @@ export const CustomDomain = Effect.fn("AWS.ApiGateway.CustomDomain")(function* (
 ) {
   if (props.dns === false && props.cert === undefined) {
     return yield* Effect.die(
-      "ApiGateway.CustomDomain with `dns: false` requires an existing `cert`.",
+      new InvalidCustomDomain({
+        id,
+        message: `AWS.ApiGateway.CustomDomain "${id}": \`dns: false\` publishes no validation records, so it needs an existing \`cert\``,
+      }),
     );
   }
 
-  const { region } = yield* AWSEnvironment.current;
   const basePath = props.basePath?.replace(/^\/+|\/+$/g, "") || undefined;
-  const certificate =
-    props.cert === undefined
-      ? yield* domainCertificate(
-          `${id}Certificate`,
-          {
-            domainName: props.name,
-            ...(props.hostedZoneId === undefined ? {} : { hostedZoneId: props.hostedZoneId }),
-            region,
-            tags: props.tags,
-          },
-          props.dns,
-        )
-      : { certificateArn: props.cert };
+  // A regional API Gateway domain needs its certificate in the API's region.
+  const { region } = yield* AWSEnvironment.current;
+  const certificateArn =
+    props.cert ??
+    (yield* domainCertificate(
+      `${id}Certificate`,
+      {
+        domainName: props.name,
+        ...(props.hostedZoneId === undefined ? {} : { hostedZoneId: props.hostedZoneId }),
+        region,
+        tags: props.tags,
+      },
+      props.dns,
+    )).certificateArn;
 
   const domain = yield* DomainName(`${id}Domain`, {
     domainName: props.name,
-    regionalCertificateArn: certificate.certificateArn,
+    regionalCertificateArn: certificateArn,
     endpointConfiguration: { types: ["REGIONAL"] },
     securityPolicy: "TLS_1_2",
     tags: props.tags,
@@ -119,17 +166,19 @@ export const CustomDomain = Effect.fn("AWS.ApiGateway.CustomDomain")(function* (
 
   const mapping = yield* BasePathMapping(`${id}Mapping`, {
     domainName: domain.domainName,
-    restApiId: props.api.restApiId,
+    restApiId: props.stage.restApiId,
     stage: props.stage.stageName,
     basePath,
   });
 
+  // A regional domain always has a regional target.
+  const target = Output.map(domain.regionalDomainName, (hostname) => hostname!);
   if (props.dns !== false) {
     const dns = yield* resolveDomainDns(props.dns, props.hostedZoneId);
     yield* dns.alias(`${id}Record`, {
       name: props.name,
       target: {
-        hostname: Output.map(domain.regionalDomainName, (target) => target!),
+        hostname: target,
         route53Alias: {
           hostedZoneId: Output.map(domain.regionalHostedZoneId, (zoneId) => zoneId!),
         },
@@ -140,11 +189,8 @@ export const CustomDomain = Effect.fn("AWS.ApiGateway.CustomDomain")(function* (
   return {
     domain,
     mapping,
-    target: Output.map(domain.regionalDomainName, (target) => target!),
-    url: Output.map(
-      Output.asOutput(basePath),
-      (basePath) => `https://${props.name}${basePath ? `/${basePath.replace(/^\/+/, "")}` : ""}`,
-    ),
-    certificateArn: certificate.certificateArn,
-  };
+    url: `https://${props.name}${basePath === undefined ? "" : `/${basePath}`}`,
+    target,
+    certificateArn: Output.asOutput(certificateArn as string | Output.Output<string>),
+  } satisfies CustomDomain;
 });
