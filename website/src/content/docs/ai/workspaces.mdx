@@ -70,7 +70,7 @@ const Root = Effect.gen(function* () {
 +const Base = AWS.Bedrock.ToolRunner("MyBase", { packages: ["git", "nodejs", "npm"] });
 +
 -export const Sandboxes = AI.LocalSandboxes().pipe(Layer.provide(AIAWS.EfsWorkspaces(Root)));
-+export const Sandboxes = AIAWS.Sandboxes(Base).pipe(Layer.provide(AIAWS.EfsWorkspaces(Root)));
++export const Sandboxes = AIAWS.AgentCoreSandboxes(Base).pipe(Layer.provide(AIAWS.EfsWorkspaces(Root)));
 ```
 
 Storage a platform can't mount is refused when you deploy, with the hosts it does mount on. An S3 Bucket folder mounts on an AgentCore Runtime only, for example.

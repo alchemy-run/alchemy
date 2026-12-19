@@ -7,8 +7,8 @@ import * as Daytona from "@alchemy.run/daytona";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import { mountWorkspaces, openWorkspace, removeWorkspace } from "../internal/workspaces.ts";
 import { Sandboxes as SandboxesService } from "../Sandbox.ts";
-import { mountWorkspaces, openWorkspace, removeWorkspace } from "../Workspaces.ts";
 
 const USE = { platform: "AIDaytona.Sandboxes" };
 

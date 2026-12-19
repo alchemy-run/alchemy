@@ -89,11 +89,11 @@ See [AgentCore Runtime](/aws/bedrock/agentcore-runtime#host-the-processes-on-the
 
 ## The Sandboxes
 
-On a Runtime, `AI.LocalSandboxes` makes the session's own microVM its sandbox. From any other host, `AIAWS.Sandboxes` gives each sandbox a session of a Runtime:
+On a Runtime, `AI.LocalSandboxes` makes the session's own microVM its sandbox. From any other host, `AIAWS.AgentCoreSandboxes` gives each sandbox a session of a Runtime:
 
 ```typescript
 AI.LocalSandboxes(); // in the session's microVM, on AIAWS.AgentCoreSessions
-AIAWS.Sandboxes(MyBase); // a Runtime session per sandbox, from any host
+AIAWS.AgentCoreSandboxes(MyBase); // a Runtime session per sandbox, from any host
 ```
 
 See [AgentCore Runtime](/aws/bedrock/agentcore-runtime#use-a-runtime-as-another-harnesss-sandboxes), or [Sandboxes](/ai/sandboxes) for other platforms' sandboxes.

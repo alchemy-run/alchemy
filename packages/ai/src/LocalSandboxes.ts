@@ -11,8 +11,8 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 import { messageOf } from "./internal/HostTools.ts";
+import { mountWorkspaces, WorkspaceUnsupported } from "./internal/workspaces.ts";
 import { SandboxError, Sandboxes, type SandboxHandle } from "./Sandbox.ts";
-import { mountWorkspaces, WorkspaceUnsupported } from "./Workspaces.ts";
 
 interface RunOptions {
   readonly cwd?: string;
