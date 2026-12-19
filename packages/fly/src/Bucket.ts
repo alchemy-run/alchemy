@@ -10,6 +10,7 @@ import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -435,7 +436,8 @@ const toAttrs = (
     public: typeof options.public === "boolean" ? options.public : (previous?.public ?? false),
     domainName: websiteDomain(options),
     accelerate: options.accelerate === true,
-    ssoLink: addOn.ssoLink ?? undefined,
+    // The SDK now marks the link sensitive; the attribute stays a string.
+    ssoLink: reveal(addOn.ssoLink) ?? undefined,
     createdAt: addOn.createdAt,
     accessKeyId: keepSecret(redact(envString(env, "AWS_ACCESS_KEY_ID")), previous?.accessKeyId),
     secretAccessKey: keepSecret(
