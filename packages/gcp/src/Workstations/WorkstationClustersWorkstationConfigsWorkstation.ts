@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -12,7 +13,6 @@ import type { Providers } from "../Providers.ts";
 import {
   expandParent,
   fieldMask,
-  fingerprint,
   listAtNested,
   listLabeledPages,
   normalizeLocation,
@@ -418,12 +418,12 @@ export const WorkstationClustersWorkstationConfigsWorkstationProvider = () =>
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
         !sameText(current.displayName, news.displayName) && "displayName",
-        fingerprint(stringMap(current.annotations)) !== fingerprint(desiredAnnotations) &&
+        stablePrunedJson(stringMap(current.annotations)) !== stablePrunedJson(desiredAnnotations) &&
           "annotations",
-        fingerprint(stringMap(current.env)) !== fingerprint(desiredEnv) && "env",
+        stablePrunedJson(stringMap(current.env)) !== stablePrunedJson(desiredEnv) && "env",
         news.persistentDirectories !== undefined &&
-          fingerprint(current.persistentDirectories?.map(toPersistent)) !==
-            fingerprint(news.persistentDirectories.map(toPersistent)) &&
+          stablePrunedJson(current.persistentDirectories?.map(toPersistent)) !==
+            stablePrunedJson(news.persistentDirectories.map(toPersistent)) &&
           "persistentDirectories",
       ]);
 

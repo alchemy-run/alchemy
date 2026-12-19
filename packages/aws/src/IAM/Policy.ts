@@ -4,6 +4,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, createTagsList, diffTags, hasTags } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -104,30 +105,19 @@ export interface ServiceControlPolicyDocument {
  * the offending value) instead of throwing inside a provider.
  */
 export const normalizePolicyDocument = (json: string | object): string => {
-  const stable = (value: unknown): unknown =>
-    Array.isArray(value)
-      ? value.length === 1
-        ? stable(value[0])
-        : value.map(stable)
-      : value !== null && typeof value === "object"
-        ? Object.fromEntries(
-            Object.entries(value as Record<string, unknown>)
-              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-              .map(([k, v]) => [k, stable(v)]),
-          )
-        : value;
+  const normalize = (value: unknown) => stableJson(collapseSingletons(value));
   if (typeof json === "string") {
     try {
-      return JSON.stringify(stable(JSON.parse(json)));
+      return normalize(JSON.parse(json));
     } catch {
       try {
-        return JSON.stringify(stable(JSON.parse(decodeURIComponent(json))));
+        return normalize(JSON.parse(decodeURIComponent(json)));
       } catch {
         return json;
       }
     }
   }
-  return JSON.stringify(stable(json));
+  return normalize(json);
 };
 
 // IAM reads `["x"]` and `"x"` as the same value in any position.

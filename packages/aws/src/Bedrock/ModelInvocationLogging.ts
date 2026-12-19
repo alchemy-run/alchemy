@@ -2,6 +2,7 @@ import * as bedrock from "@distilled.cloud/aws/bedrock";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import type { Providers } from "../Providers.ts";
@@ -154,18 +155,6 @@ const toAttributes = (config: bedrock.LoggingConfig): ModelInvocationLoggingAttr
   audioDataDeliveryEnabled: config.audioDataDeliveryEnabled ?? false,
 });
 
-/** Compare with absent members dropped, so `undefined` and missing agree. */
-const canonical = (value: unknown) =>
-  JSON.stringify(value, (_, v) =>
-    v && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v)
-            .filter(([, member]) => member !== undefined)
-            .sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : v,
-  );
-
 /**
  * Bedrock checks it can write with the delivery role when the configuration
  * is put; a role created moments earlier fails that check until IAM
@@ -210,7 +199,7 @@ export const ModelInvocationLoggingProvider = () =>
           const observed = yield* observe;
           if (
             observed === undefined ||
-            canonical(toAttributes(observed)) !== canonical(toAttributes(desired))
+            stableJson(toAttributes(observed)) !== stableJson(toAttributes(desired))
           ) {
             yield* retryWhileRolePropagates(
               bedrock.putModelInvocationLoggingConfiguration({ loggingConfig: desired }),

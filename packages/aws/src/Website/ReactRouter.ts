@@ -76,6 +76,17 @@ export type ReactRouterProps = FrameworkSiteProps;
  * });
  * ```
  *
+ * **Example:** Allow Slow Server Responses
+ * ```typescript
+ * // CloudFront's read timeout follows `timeout` up to 60 seconds; set
+ * // `originReadTimeout` to go past it (needs a CloudFront quota increase).
+ * const site = yield* AWS.Website.ReactRouter("Web", {
+ *   rootDir: "./app",
+ *   timeout: Duration.minutes(2),
+ *   originReadTimeout: Duration.seconds(90),
+ * });
+ * ```
+ *
  * **Example:** Read An Environment Variable From A Loader
  * ```typescript
  * // app/routes/home.tsx
