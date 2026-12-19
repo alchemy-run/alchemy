@@ -7,6 +7,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import { recordsEqual } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -183,8 +184,6 @@ type CloudZone = ZonePrimary | ZoneSecondary;
 
 const DEFAULT_MODE: ZoneMode = "primary";
 
-const normalizeName = (name: string): string => name.toLowerCase().replace(/\.$/, "");
-
 const generateZoneName = (id: string) =>
   createPhysicalName({ id, lowercase: true, maxLength: 63 }).pipe(
     Effect.map((physical) => `${physical}.com`),
@@ -197,7 +196,7 @@ const resolveZoneName = (
 ) =>
   Effect.gen(function* () {
     if (news.name !== undefined) {
-      return normalizeName(news.name);
+      return normalizeDnsName(news.name);
     }
     if (output?.name !== undefined) {
       return output.name;
@@ -253,7 +252,7 @@ export const ZoneProvider = () =>
     diff: Effect.fn(function* ({ news, output }) {
       if (!isResolved(news)) return undefined;
       if (!output) return undefined;
-      if (news.name !== undefined && normalizeName(news.name) !== output.name) {
+      if (news.name !== undefined && normalizeDnsName(news.name) !== output.name) {
         return { action: "replace" } as const;
       }
       if ((news.mode ?? DEFAULT_MODE) !== output.mode) {
@@ -268,7 +267,7 @@ export const ZoneProvider = () =>
       return undefined;
     }),
     lookup: Effect.fn(function* ({ name }) {
-      const zone = yield* getZoneBy(normalizeName(name));
+      const zone = yield* getZoneBy(normalizeDnsName(name));
       return zone === undefined ? undefined : toAttrs(zone);
     }),
 
@@ -280,7 +279,7 @@ export const ZoneProvider = () =>
       if (zone === undefined) {
         const name = output?.name ?? olds?.name;
         if (name !== undefined) {
-          zone = yield* getZoneBy(normalizeName(name));
+          zone = yield* getZoneBy(normalizeDnsName(name));
         }
       }
       if (zone === undefined) {
@@ -299,7 +298,7 @@ export const ZoneProvider = () =>
         isReplacedGeneration({
           previousId: previous?.zoneId,
           foundId: zone.id,
-          claimedName: olds?.name === undefined ? undefined : normalizeName(olds.name),
+          claimedName: olds?.name === undefined ? undefined : normalizeDnsName(olds.name),
           foundName: zone.name,
         })
       ) {

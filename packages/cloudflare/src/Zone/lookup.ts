@@ -1,5 +1,6 @@
 import { Credentials } from "@distilled.cloud/cloudflare/Credentials";
 import * as zones from "@distilled.cloud/cloudflare/zones";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -32,9 +33,6 @@ export const zoneReferenceKey = <Z>(zone: Z): Z | string => {
 };
 
 export const isId = (zone: string): boolean => /^[a-f0-9]{32}$/i.test(zone);
-
-/** A zone name in the form Cloudflare stores it: lowercase, no trailing dot. */
-const canonicalZoneName = (name: string): string => name.replace(/\.+$/, "").toLowerCase();
 
 export const matchesZoneHostname = (zoneName: string, hostname: string): boolean =>
   hostname === zoneName || hostname.endsWith(`.${zoneName}`);
@@ -92,7 +90,7 @@ export const findZoneByName = ({
     // carries the zone's canonical name: compare canonical forms.
     const match = (page.result ?? []).find(
       (candidate) =>
-        canonicalZoneName(candidate.name) === canonicalZoneName(name) &&
+        normalizeDnsName(candidate.name) === normalizeDnsName(name) &&
         candidate.account.id === accountId,
     );
     if (match === undefined) return undefined;

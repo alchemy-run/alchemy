@@ -2,6 +2,7 @@ import * as route53 from "@distilled.cloud/aws/route-53";
 import type { DnsRecord, DnsRecordType } from "alchemy/DNS/Adapter";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import type { Providers } from "../Providers.ts";
@@ -84,12 +85,10 @@ export const RecordList = Resource<RecordList>("AWS.Route53.RecordList");
 
 const DEFAULT_TTL = 300;
 
-const normalizeName = (name: string) => name.replace(/\.$/, "").toLowerCase();
-
 const unquote = (value: string) => value.replace(/^"|"$/g, "");
 
 const normalizeValue = (type: DnsRecordType, value: string) =>
-  type === "TXT" ? unquote(value) : normalizeName(value);
+  type === "TXT" ? unquote(value) : normalizeDnsName(value);
 
 const toWire = (type: DnsRecordType, value: string) => (type === "TXT" ? `"${value}"` : value);
 
@@ -121,7 +120,7 @@ const findRecordSet = (hostedZoneId: string, name: string, type: DnsRecordType) 
       Effect.map((response) =>
         (response.ResourceRecordSets ?? []).find(
           (recordSet) =>
-            normalizeName(recordSet.Name) === name &&
+            normalizeDnsName(recordSet.Name) === name &&
             recordSet.Type === type &&
             recordSet.SetIdentifier === undefined &&
             recordSet.AliasTarget === undefined,
@@ -280,7 +279,7 @@ export const RecordListProvider = () =>
       const zoneCache = new Map<string, string>();
       const desiredByKey = new Map<string, RecordListEntry>();
       for (const record of news.records) {
-        const name = normalizeName(record.name);
+        const name = normalizeDnsName(record.name);
         let hostedZoneId = zoneCache.get(name);
         if (hostedZoneId === undefined) {
           hostedZoneId = normalizeHostedZoneId(yield* resolveHostedZoneId(news.hostedZoneId, name));

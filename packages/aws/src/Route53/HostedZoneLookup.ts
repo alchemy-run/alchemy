@@ -1,4 +1,5 @@
 import * as route53 from "@distilled.cloud/aws/route-53";
+import { normalizeDnsName } from "alchemy/Util/Dns";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 
@@ -19,7 +20,7 @@ export class AmbiguousHostedZone extends Data.TaggedError("AmbiguousHostedZone")
 }> {}
 
 /** A zone name as Route 53 lists it: lowercase, one trailing dot. */
-const normalizeZoneName = (name: string): string => `${name.replace(/\.+$/, "").toLowerCase()}.`;
+const normalizeZoneName = (name: string): string => `${normalizeDnsName(name)}.`;
 
 /**
  * Find the most specific PUBLIC Route 53 hosted zone containing
