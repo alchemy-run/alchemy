@@ -11,6 +11,7 @@ import {
   Stalled,
   StalledApi,
 } from "./fixtures/Errands.model.ts";
+import { LaterVisits, LaterVisitsApi, Visits, VisitsApi } from "./fixtures/Guestbook.model.ts";
 import { Kiosk, KioskApi } from "./fixtures/Kiosk.model.ts";
 import { AwardLive, BonusLive, Tally, TallyApi } from "./fixtures/Tally.model.ts";
 
@@ -143,6 +144,35 @@ it.effect(
       expect(broke?.standing).toBe("broken");
       expect(broke!.commands[0]).toMatch(/^AskErrand /);
       expect(idle.undone.filter((line) => line.includes("a run of the real model"))).toEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "an event that keeps the time decide was given is the event the real model records",
+  () =>
+    Effect.gen(function* () {
+      const source = fixture("Guestbook.model.ts");
+      // The engine's clock starts where a story's does: what it reads is what a run records.
+      const plain = yield* Verify.model(Visits, { source, apis: [VisitsApi], depth: 1 });
+      expect(plain.rules.map((rule) => [rule.name, rule.standing])).toEqual([
+        ["Visits.SignedTheDayItOpened", "reached"],
+      ]);
+      const real = yield* Verify.model(Visits, { source, apis: [VisitsApi], depth: 1, real: {} });
+      expect(real.rules.map((rule) => rule.real)).toEqual([{ outcome: "confirmed" }]);
+      // A sequence where time passes moves the real model's clock as far.
+      const later = yield* Verify.model(LaterVisits, {
+        source,
+        apis: [LaterVisitsApi],
+        depth: 1,
+        real: {},
+      });
+      const next = later.rules.find((rule) => rule.name === "LaterVisits.SignedTheNextDay")!;
+      expect(next.trace.map((line) => line.trim())).toEqual([
+        "⏲ a day passes",
+        'Sign {"_tag":"Sign","id":"guestbook-1"}',
+      ]);
+      expect(next.real).toEqual({ outcome: "confirmed" });
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
