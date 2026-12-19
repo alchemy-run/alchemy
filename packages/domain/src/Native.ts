@@ -1046,7 +1046,8 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
       readonly definition: {
         readonly commands: ReadonlyArray<Named>;
         readonly events?: ReadonlyArray<Named>;
-        readonly state?: { readonly ast?: unknown };
+        readonly state?: Schema.Top;
+        readonly initial?: unknown;
       };
     }>;
     readonly sagas?: ReadonlyArray<{

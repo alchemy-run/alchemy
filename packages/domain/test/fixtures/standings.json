@@ -42,6 +42,13 @@
     "Glass.ThreeGlassesAreNeverFiftySeven": "broken",
     "Clock.NeverSeven": "proved"
   },
+  "Capped.Capped": {
+    "Short.NeverNegative": "checked: a step is not shown to leave a state its schema allows",
+    "Coding.NeverNegative": "checked: a step is not shown to leave a state its schema allows",
+    "Even.NeverNegative": "checked: a step is not shown to leave a state its schema allows",
+    "Keep.NeverNegative": "proved",
+    "models reached": 22
+  },
   "Chore.Chores": {
     "EveryChoreIsDropped": "checked: it does not hold of where an instance starts",
     "models reached": 88
@@ -195,13 +202,13 @@
       "Gate.model.ts:34: LATE, which the engine did not make: Gate.model.ts:23: DateTime.makeUnsafe, which the engine has no model for"
     ]
   },
+  "Guestbook.Visits": {
+    "SignedTheDayItOpened": "reached",
+    "models reached": 14
+  },
   "Guestbook.LaterVisits": {
     "SignedTheDayItOpened": "reached",
     "SignedTheNextDay": "reached",
-    "models reached": 14
-  },
-  "Guestbook.Visits": {
-    "SignedTheDayItOpened": "reached",
     "models reached": 14
   },
   "Hold.Wallets": {
