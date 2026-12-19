@@ -30,9 +30,14 @@ export type DynamicWorkerEntrypoint<Shape = unknown> = Fetcher & {
   [K in keyof Shape]: Shape[K];
 };
 
-/** A loaded Worker: its default entrypoint, and any other it exports. */
+/** A loaded Worker: its default entrypoint and the entrypoints and classes it exports. */
 export interface WorkerStub extends Fetcher {
-  getEntrypoint<Shape = unknown>(name?: string): DynamicWorkerEntrypoint<Shape>;
+  getEntrypoint<Shape = unknown>(
+    name?: string,
+    options?: cf.WorkerStubEntrypointOptions,
+  ): DynamicWorkerEntrypoint<Shape>;
+  /** The native class handle for use with Durable Object facets. */
+  getDurableObjectClass: cf.WorkerStub["getDurableObjectClass"];
 }
 
 export interface WorkerLoaderClient {
@@ -63,20 +68,30 @@ const unwrapWorkerLoader = (loader: WorkerLoaderWorkerCode) => ({
   streamingTails: loader.streamingTails?.map((t) => t.raw),
 });
 
+// The engine's stub supplies the RPC shape. We only need the native fetcher here.
+interface NativeWorkerStub {
+  getEntrypoint(...args: Parameters<cf.WorkerStub["getEntrypoint"]>): cf.Fetcher;
+  getDurableObjectClass: cf.WorkerStub["getDurableObjectClass"];
+}
+
 /** The client over a native Worker Loader, given the engine's RPC stub. */
 export const makeWorkerLoaderClient = (
-  loader: cf.WorkerLoader,
+  loader: {
+    get(...args: Parameters<cf.WorkerLoader["get"]>): NativeWorkerStub;
+    load(...args: Parameters<cf.WorkerLoader["load"]>): NativeWorkerStub;
+  },
   stub: (raw: unknown, options?: RpcStubOptions) => any,
 ): WorkerLoaderClient => {
-  const wrapDynamicWorkerEntrypoint = <Shape>(raw: any): DynamicWorkerEntrypoint<Shape> =>
+  const wrapDynamicWorkerEntrypoint = <Shape>(raw: cf.Fetcher): DynamicWorkerEntrypoint<Shape> =>
     Object.assign(stub(raw), fromCloudflareFetcher(raw));
 
-  const wrapWorkerStub = (raw: any): WorkerStub => {
+  const wrapWorkerStub = (raw: NativeWorkerStub): WorkerStub => {
     const defaultEntrypoint = fromCloudflareFetcher(raw.getEntrypoint());
     return {
       ...defaultEntrypoint,
-      getEntrypoint: <Shape>(name?: string) =>
-        wrapDynamicWorkerEntrypoint<Shape>(name ? raw.getEntrypoint(name) : raw.getEntrypoint()),
+      getEntrypoint: <Shape>(...args: Parameters<cf.WorkerStub["getEntrypoint"]>) =>
+        wrapDynamicWorkerEntrypoint<Shape>(raw.getEntrypoint(...args)),
+      getDurableObjectClass: (...args) => raw.getDurableObjectClass(...args),
     };
   };
 
