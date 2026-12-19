@@ -110,6 +110,16 @@ test.provider(
           ],
         });
       });
+      // The plan names the records the update deletes from the zone: a new
+      // value is a new record, so the old CNAME is among them.
+      const dropPlan = yield* stack.plan(second);
+      const dropNode = dropPlan.resources.Records;
+      expect(dropNode?.action).toEqual("update");
+      expect(dropNode?.action === "update" ? dropNode.deletes : undefined).toEqual([
+        { name: `CNAME cname.${domain}`, type: "Bunny.DNS.Record" },
+        { name: `A a.${domain}`, type: "Bunny.DNS.Record" },
+        { name: `CNAME ${domain}`, type: "Bunny.DNS.Record" },
+      ]);
       const idOf = (records: typeof created.records, name: string) =>
         records.find((record) => record.name === name)?.recordId;
       // One of the list's records disappears behind its back.

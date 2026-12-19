@@ -1,4 +1,5 @@
 import * as core from "@distilled.cloud/bunny/core";
+import { isResolved } from "alchemy/Diff";
 import type { DnsRecord, DnsRecordType } from "alchemy/DNS/Adapter";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
@@ -93,6 +94,13 @@ export type RecordList = Resource<
  * bunny.net flattens a `CNAME` at the zone apex, so an apex hostname may
  * point at another hostname. A record without a `ttl` gets 300 seconds.
  *
+ * :::caution
+ * A record you remove from `records`, a hostname you remove from `names`,
+ * and a record whose value you change are deleted from the zone on the next
+ * deploy, and the name stops resolving to it; the plan lists each one.
+ * Destroying the list deletes every record it published.
+ * :::
+ *
  * ### Publishing records
  * **Example:** Point a hostname at an address
  * ```typescript
@@ -147,6 +155,59 @@ const normalizeValue = (type: DnsRecordType, value: string) =>
 type Wanted = Omit<RecordListEntry, "recordId">;
 
 const keyOf = (entry: Wanted) => `${entry.zoneId}|${entry.name}|${entry.type}|${entry.value}`;
+
+/** The hostnames bound through the `{ names }` binding contract. */
+const boundNames = (bindings: ReadonlyArray<ResourceBinding<RecordListBinding>>) =>
+  bindings.flatMap((binding) => binding.data?.names ?? []);
+
+/**
+ * The records the props and bindings declare, with the name and value
+ * written the way the list compares them: what a deploy publishes.
+ */
+const declaredRecords = (
+  props: Pick<RecordListProps, "records" | "names" | "target">,
+  bound: ReadonlyArray<string>,
+): DnsRecord[] => {
+  const target = props.target;
+  const aliases =
+    target === undefined
+      ? []
+      : [...new Set([...(props.names ?? []), ...bound])].map((name): DnsRecord => ({
+          name,
+          type: "CNAME",
+          value: target,
+        }));
+  return [...(props.records ?? []), ...aliases].map((record) => ({
+    ...record,
+    name: normalizeName(record.name),
+    value: normalizeValue(record.type, record.value),
+  }));
+};
+
+/**
+ * The records `before` declared, `after` no longer does, and the list
+ * published: an update deletes them from their zone. A published entry's
+ * name is relative to its zone (empty at the apex), so it is matched as the
+ * start of the hostname.
+ */
+const droppedRecords = (
+  before: ReadonlyArray<DnsRecord>,
+  after: ReadonlyArray<DnsRecord>,
+  published: ReadonlyArray<RecordListEntry>,
+) => {
+  const same = (a: DnsRecord, b: DnsRecord) =>
+    a.name === b.name && a.type === b.type && a.value === b.value;
+  return before.filter(
+    (record) =>
+      !after.some((kept) => same(kept, record)) &&
+      published.some(
+        (entry) =>
+          entry.type === record.type &&
+          entry.value === record.value &&
+          (entry.name === "" || record.name.startsWith(`${entry.name}.`)),
+      ),
+  );
+};
 
 /** A zone with the members the list reads. */
 interface LiveZone {
@@ -212,7 +273,29 @@ export const RecordListProvider = () =>
         );
 
       return {
-        // No `diff`: every change converges in place.
+        // Every change converges in place; `diff` only names the records an
+        // update deletes. A record is its name, type and value, so nothing
+        // is named while a prop is unresolved (a value that comes from a
+        // resource this deploy creates): the record of that name may be the
+        // one already published.
+        diff: Effect.fn(function* ({ news, olds, oldBindings, newBindings, output }) {
+          if (!output || !olds || !isResolved(news) || !isResolved(newBindings)) {
+            return undefined;
+          }
+          const dropped = droppedRecords(
+            declaredRecords(olds, boundNames(oldBindings)),
+            declaredRecords(news, boundNames(newBindings)),
+            output.records,
+          );
+          if (dropped.length === 0) return undefined;
+          return {
+            action: "update",
+            deletes: dropped.map((record) => ({
+              name: `${record.type} ${record.name}`,
+              type: "Bunny.DNS.Record",
+            })),
+          } as const;
+        }),
 
         // The list's records have no name of their own to recognise, and
         // they are deleted with their zone, so there is nothing to list.
@@ -231,24 +314,11 @@ export const RecordListProvider = () =>
         }),
 
         reconcile: Effect.fn(function* ({ news, output, session, bindings }) {
-          const bound = (bindings as ReadonlyArray<ResourceBinding<RecordListBinding>>).flatMap(
-            (binding) => binding.data?.names ?? [],
-          );
-          const target = news.target;
-          const aliases =
-            target === undefined
-              ? []
-              : [...new Set([...(news.names ?? []), ...bound])].map((name): DnsRecord => ({
-                  name,
-                  type: "CNAME",
-                  value: target,
-                }));
-
           // Observe: the zone of each hostname, with the records it has now.
           const zoneOf = new Map<string, LiveZone>();
           const wanted = new Map<string, Wanted>();
-          for (const record of [...(news.records ?? []), ...aliases]) {
-            const hostname = normalizeName(record.name);
+          for (const record of declaredRecords(news, boundNames(bindings))) {
+            const hostname = record.name;
             let zone = zoneOf.get(hostname);
             if (zone === undefined) {
               zone = yield* findZone(news.zone, hostname);
@@ -258,7 +328,7 @@ export const RecordListProvider = () =>
               zoneId: zone.id,
               name: hostname === zone.domain ? "" : hostname.slice(0, -(zone.domain.length + 1)),
               type: record.type,
-              value: normalizeValue(record.type, record.value),
+              value: record.value,
               ttl: record.ttl ?? DEFAULT_TTL,
             };
             wanted.set(keyOf(entry), entry);

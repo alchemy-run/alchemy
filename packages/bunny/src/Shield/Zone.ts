@@ -646,6 +646,12 @@ const settingsThatDiffer = (
 const endpointKey = (method: string | null | undefined, path: string | null | undefined) =>
   `${(method ?? "").toUpperCase()} ${path ?? ""}`;
 
+/** The pages this resource uploaded that `declared` no longer lists: an update deletes them. */
+const droppedResponsePages = (
+  declared: ZoneResponsePages | undefined,
+  uploaded: ReadonlyArray<ShieldResponsePage>,
+) => uploaded.filter((page) => declared?.[page] === undefined);
+
 export const ZoneProvider = () =>
   Provider.effect(
     Zone,
@@ -1032,12 +1038,13 @@ export const ZoneProvider = () =>
         uploaded: ReadonlyArray<ShieldResponsePage>,
       ) {
         const kept: ShieldResponsePage[] = [];
+        const dropped = droppedResponsePages(declared, uploaded);
         for (const page of PAGE_NAMES) {
           const pageType = PAGE_TYPES[page];
           const html = declared?.[page];
           if (html === undefined) {
             // Deleting a page that is not there is a 200.
-            if (uploaded.includes(page)) yield* deletePage({ shieldZoneId, pageType });
+            if (dropped.includes(page)) yield* deletePage({ shieldZoneId, pageType });
             continue;
           }
           const current = yield* getPage({ shieldZoneId, pageType }).pipe(
@@ -1057,10 +1064,21 @@ export const ZoneProvider = () =>
         list: () => Effect.succeed([]),
 
         diff: Effect.fn(function* ({ news, output }) {
-          if (!isResolved(news) || !output) return undefined;
-          return news.pullZoneId !== output.pullZoneId
-            ? ({ action: "replace" } as const)
-            : undefined;
+          // Without the pull zone's id an update can't be told from a replacement.
+          if (!output || !("pullZoneId" in news) || !isResolved(news.pullZoneId)) return undefined;
+          if (news.pullZoneId !== output.pullZoneId) return { action: "replace" } as const;
+          // The pages an update deletes follow from `responsePages` alone,
+          // so they are named while other props are still unresolved too.
+          if (!isResolved(news.responsePages)) return undefined;
+          const dropped = droppedResponsePages(news.responsePages, output.responsePages ?? []);
+          if (dropped.length === 0) return undefined;
+          return {
+            action: "update",
+            deletes: dropped.map((page) => ({
+              name: `response page ${page}`,
+              type: "Bunny.Shield.ResponsePage",
+            })),
+          } as const;
         }),
 
         // A Shield zone is owned through its pull zone, which has at most one.

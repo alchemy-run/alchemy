@@ -464,7 +464,7 @@ export const deploySite = Effect.fn(function* (props: {
               return release === undefined ? undefined : { path: RELEASE_PATH, body: release };
             }).pipe(
               // An entry without a release (another target wrote it): no wait.
-              Effect.catch(() => Effect.succeed(undefined)),
+              Effect.orElseSucceed(() => undefined),
             ),
           )(props.serverEntry),
     // A new release, or a new image, renders other pages than the ones the

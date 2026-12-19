@@ -221,7 +221,10 @@ describe(
           const egress = yield* call("/statistics/egress");
           expectOk(egress);
           expect(Object.keys(egress.result.HttpEgressChart).length).toBeGreaterThanOrEqual(28);
-          expect(typeof egress.result.TotalEgress).toBe("number");
+          // The total is the sum of the total chart.
+          expect(egress.result.TotalEgress).toEqual(
+            Object.values<number>(egress.result.TotalEgressChart).reduce((a, b) => a + b, 0),
+          );
 
           const from = yield* day(1);
           const to = yield* day(0);

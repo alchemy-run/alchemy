@@ -8,7 +8,10 @@ import type * as Redacted from "effect/Redacted";
  * set, so this hash, kept in the resource's attributes, is how a changed
  * value is told from an unchanged one.
  */
-export const valueHash = (value: Redacted.Redacted<string>) => sha256(reveal(value));
+export const valueHash = (value: Redacted.Redacted<string>) => {
+  const plain = reveal(value);
+  return sha256(plain);
+};
 
 /** The variable named `name` among a script's variables. */
 export const variableNamed = (

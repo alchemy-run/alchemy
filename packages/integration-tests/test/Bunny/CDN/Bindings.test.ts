@@ -177,7 +177,10 @@ describe(
         Effect.gen(function* () {
           const daily = yield* call("/statistics");
           expectOk(daily);
-          expect(typeof daily.result.TotalRequestsServed).toBe("number");
+          // The total is the chart's sum.
+          expect(daily.result.TotalRequestsServed).toEqual(
+            Object.values<number>(daily.result.RequestsServedChart).reduce((a, b) => a + b, 0),
+          );
           // 30 days by default, one point per day; `loadErrors` adds the error charts.
           const days = Object.keys(daily.result.RequestsServedChart).length;
           expect(days).toBeGreaterThanOrEqual(28);

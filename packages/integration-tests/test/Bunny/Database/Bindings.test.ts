@@ -183,7 +183,15 @@ describe(
             "RowsRead",
             "RowsWritten",
           ]);
-          expect(body.result.RowsWritten).toBeGreaterThanOrEqual(0);
+
+          // A day that ended before the database existed has no usage.
+          const now = yield* DateTime.now;
+          const before = yield* call("/usage", {
+            from: DateTime.formatIso(now.pipe(DateTime.subtract({ days: 3 }))),
+            to: DateTime.formatIso(now.pipe(DateTime.subtract({ days: 2 }))),
+          });
+          expectOk(before);
+          expect(before.result).toEqual({ RowsRead: 0, RowsWritten: 0, AvgLatencyMs: 0 });
         }),
         { timeout: 120_000 },
       );

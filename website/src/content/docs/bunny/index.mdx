@@ -78,6 +78,8 @@ export default Alchemy.Stack(
 - **The partner portal API**, which manages other customers' accounts.
 - **Videos as resources.** A video is content your users upload while your app runs, so you create, upload and delete videos through [bindings](/bunny/media/stream#work-with-videos-while-the-app-runs), not in a Stack.
 - **Durable workflows.** bunny.net has no durable execution engine, so there is no Effect workflow engine for it. Run workflows on [Cloudflare](/cloudflare/compute/effect-workflows) or [AWS](/aws/compute/effect-workflows).
+- **Event sources.** bunny.net has no queues, cron triggers or storage events that start an Edge Script or a container, so nothing here subscribes a runtime to an event. An Edge Script and a Magic Container answer HTTP requests only.
+- **Identity federation.** bunny.net has no OIDC or workload identity, in either direction. A binding to bunny.net gives its host a scoped API key, kept as a secret, and a bunny.net runtime reaches another cloud with a key too.
 
 ## The docs
 

@@ -161,10 +161,12 @@ export const withCredentials: <Op>(operation: Effect.Effect<Op, never, any>) => 
       globalThis.__ALCHEMY_RUNTIME__ && runtime !== undefined
         ? yield* runtime.get<Redacted.Redacted<string>>(KEY_ENV)
         : undefined;
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- any distilled operation: its requirements are the deployer's credentials and HTTP client, provided where the binding layer is built
     if (apiKey === undefined) return yield* operation as Effect.Effect<Op>;
     // The default origins are origins: the check cannot fail.
     const checked = yield* Effect.orDie(check({ apiKey, baseUrls: DEFAULT_BASE_URLS }));
     const http = yield* httpClient;
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- any distilled operation: the layer below provides the two services it requires
     return yield* (operation as Effect.Effect<Op>).pipe(
       Effect.provide(Layer.mergeAll(Layer.succeed(Credentials, Effect.succeed(checked)), http)),
     );

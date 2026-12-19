@@ -42,18 +42,19 @@ export class EdgeScriptReleaseNotLive extends Data.TaggedError("EdgeScriptReleas
   }
 }
 
-/** The script's `*.bunny.run` hostname did not start serving its release in time. */
+/**
+ * The script's `*.bunny.run` hostname still answers bunny.net's Edge
+ * Scripting placeholder: the edge was reached and has no release to serve.
+ */
 export class EdgeScriptNotServing extends Data.TaggedError("EdgeScriptNotServing")<{
-  readonly name: string;
+  readonly scriptName: string;
   readonly scriptId: number;
   readonly url: string;
-  /** Status of the last answer; 0 when the hostname did not answer. */
+  /** Status of the placeholder's answer. */
   readonly status: number;
 }> {
   override get message() {
-    return `Edge Script "${this.name}" (${this.scriptId}) is published, but ${this.url} still ${
-      this.status === 0 ? "does not answer" : `answers bunny.net's placeholder (${this.status})`
-    }. The release may only need longer to reach the edge: deploy again.`;
+    return `Edge Script "${this.scriptName}" (${this.scriptId}) is published, but ${this.url} still answers bunny.net's placeholder (${this.status}). The release may only need longer to reach the edge: deploy again.`;
   }
 }
 
@@ -61,19 +62,19 @@ export class EdgeScriptNotServing extends Data.TaggedError("EdgeScriptNotServing
 export class EdgeScriptMiddlewareLinkedPullZone extends Data.TaggedError(
   "EdgeScriptMiddlewareLinkedPullZone",
 )<{
-  readonly name: string;
+  readonly scriptName: string;
 }> {
   override get message() {
-    return `Edge Script "${this.name}" is a middleware: it can't have a linked pull zone. Remove \`linkedPullZone\` and attach the script to a pull zone instead.`;
+    return `Edge Script "${this.scriptName}" is a middleware: it can't have a linked pull zone. Remove \`linkedPullZone\` and attach the script to a pull zone instead.`;
   }
 }
 
 /** An Effect-form script was declared as a middleware. */
 export class EdgeScriptEffectMiddleware extends Data.TaggedError("EdgeScriptEffectMiddleware")<{
-  readonly name: string;
+  readonly scriptName: string;
 }> {
   override get message() {
-    return `Edge Script "${this.name}" is a middleware written in the Effect form, which serves \`fetch\` only. Write a middleware as an async script: \`main\` pointing at a file whose default export holds the hooks.`;
+    return `Edge Script "${this.scriptName}" is a middleware written in the Effect form, which serves \`fetch\` only. Write a middleware as an async script: \`main\` pointing at a file whose default export holds the hooks.`;
   }
 }
 
@@ -209,7 +210,13 @@ export type EdgeScript<Env extends Record<string, any> = Record<string, any>> = 
  * and secrets in step with `env`, and publishes a release whenever the code
  * or the environment changed. A script's first deploy returns once its
  * `*.bunny.run` hostname answers with the script instead of bunny.net's
- * placeholder, so the first request you send reaches your handler. A later
+ * placeholder, so the first request you send reaches your handler. To find
+ * out, each deploy requests `/__alchemy_ready__` on that hostname for about
+ * 20 seconds. A deploy fails with `EdgeScriptNotServing` only when the
+ * placeholder is still what answers; when the linked pull zone refuses the
+ * deploying machine (token authentication, a blocked country or address) or
+ * the hostname can't be reached from it, the deploy logs a warning and
+ * succeeds, since the script may well be serving everyone else. A later
  * release takes about two more seconds to replace the previous one at the
  * edge, which keeps answering until then. bunny.net creates the pull zone a
  * standalone script is served from, and Alchemy deletes it with the script. A pull zone you attach a
@@ -966,6 +973,10 @@ export const EdgeScriptProvider = () =>
        * included, carries `cdn-bess-version`; any other body or status
        * with it is the script's own, whatever its handler does (a script
        * that fails to start answers 503 there, and is served all the same).
+       * An answer without the header is the pull zone's own: a new zone's
+       * page, or a zone that refuses the deploying machine (token
+       * authentication, a blocked country or address), which says nothing
+       * about the release.
        *
        * This is a raw request rather than a distilled call because its
        * target is the user's own deployed endpoint, not bunny.net's API.
@@ -973,16 +984,16 @@ export const EdgeScriptProvider = () =>
       const probe = (url: string) =>
         http.get(`${url}${READY_PATH}`).pipe(
           Effect.flatMap((response) =>
-            Effect.map(response.text, (body) => ({
-              status: response.status,
-              served:
-                response.headers["cdn-bess-version"] !== undefined &&
-                !(response.status === 200 && body === `Hello from ${READY_PATH}`),
-            })),
+            Effect.map(response.text, (body) => {
+              const scripting = response.headers["cdn-bess-version"] !== undefined;
+              const placeholder =
+                scripting && response.status === 200 && body === `Hello from ${READY_PATH}`;
+              return { status: response.status, served: scripting && !placeholder, placeholder };
+            }),
           ),
           Effect.timeout("5 seconds"),
           // A hostname that doesn't resolve or answer yet is not serving.
-          Effect.catch(() => Effect.succeed({ status: 0, served: false })),
+          Effect.orElseSucceed(() => ({ status: 0, served: false, placeholder: false })),
         );
 
       const toAttrs = Effect.fn(function* (
@@ -1102,10 +1113,10 @@ export const EdgeScriptProvider = () =>
           const name = yield* scriptName(id, news.name);
           const scriptType = news.scriptType ?? "standalone";
           if (scriptType === "middleware" && news.linkedPullZone === true) {
-            return yield* new EdgeScriptMiddlewareLinkedPullZone({ name });
+            return yield* new EdgeScriptMiddlewareLinkedPullZone({ scriptName: name });
           }
           if (scriptType === "middleware" && news.isExternal !== true) {
-            return yield* new EdgeScriptEffectMiddleware({ name });
+            return yield* new EdgeScriptEffectMiddleware({ scriptName: name });
           }
           const bundle = yield* bundleScript(news, stack);
 
@@ -1206,8 +1217,14 @@ export const EdgeScriptProvider = () =>
 
           // Wait until the edge serves a release. A middleware, and a script
           // without a linked pull zone, have no address to ask: for those
-          // the live release above is all bunny.net reports. Up to 20
-          // seconds, four times the longest wait measured.
+          // the live release above is all bunny.net reports. Ten probes
+          // two seconds apart, four times the longest wait measured (up to
+          // 70 seconds when every probe runs into its 5 second timeout).
+          // Only the placeholder fails the deploy: it is the edge saying it
+          // has no release. A pull zone that refuses the deploying machine,
+          // or a hostname this machine can't reach, hides the answer from
+          // here while the script serves everyone else, so that is a
+          // warning, like `Bunny.Website.AssetDeployment`'s waits.
           if (attrs.url !== undefined) {
             const last = yield* probe(attrs.url).pipe(
               Effect.repeat({
@@ -1216,9 +1233,18 @@ export const EdgeScriptProvider = () =>
                 times: 10,
               }),
             );
-            if (!last.served) {
+            if (!last.served && !last.placeholder) {
+              yield* Effect.logWarning(
+                `Edge Script "${name}" is published, but ${attrs.url} ${
+                  last.status === 0
+                    ? "did not answer this machine"
+                    : `answered ${last.status} from its pull zone, not from the script`
+                }: could not confirm the edge serves the release.`,
+              );
+            }
+            if (last.placeholder) {
               return yield* new EdgeScriptNotServing({
-                name,
+                scriptName: name,
                 scriptId,
                 url: attrs.url,
                 status: last.status,

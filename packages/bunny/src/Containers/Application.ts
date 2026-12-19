@@ -10,6 +10,7 @@ import * as containers from "@distilled.cloud/bunny/containers";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved, stripExportEffects } from "alchemy/Diff";
 import type { InputProps, PropsInput } from "alchemy/Input";
+import * as Output from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -1462,10 +1463,21 @@ export const ApplicationProvider = () =>
           // An Effect program's handlers never resolve at plan time; the
           // code hash below stands for them.
           const news = stripExportEffects(desired);
-          if (!isResolved(news) || !output) return undefined;
-          const name = yield* applicationName(id, news.name);
+          // Props that are one expression as a whole say nothing yet.
+          if (!output || Output.isExpr(news) || Effect.isEffect(news)) return undefined;
+          // Without the name an update can't be told from a replacement.
+          const declaredName = "name" in news ? news.name : undefined;
+          if (!isResolved(declaredName)) return undefined;
+          const name = yield* applicationName(id, declaredName);
           if (name !== output.name) return { action: "replace" } as const;
-          const dropped = droppedVolumes(Object.keys(output.volumes), news.volumes);
+          // The volumes an update deletes follow from `volumes` alone, so
+          // they are named while other props (an env value, an image from
+          // another resource) are still unresolved too. A `volumes` that is
+          // itself unresolved names nothing: its keys are not known yet.
+          const declaredVolumes = "volumes" in news ? news.volumes : undefined;
+          const dropped = isResolved(declaredVolumes)
+            ? droppedVolumes(Object.keys(output.volumes), declaredVolumes)
+            : [];
           if (dropped.length > 0) {
             return {
               action: "update",
@@ -1475,6 +1487,7 @@ export const ApplicationProvider = () =>
               })),
             } as const;
           }
+          if (!isResolved(news)) return undefined;
           // A built image changes with its program or build context, which
           // no prop shows.
           if (isBuilt(news)) {

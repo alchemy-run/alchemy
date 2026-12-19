@@ -51,16 +51,19 @@ export const bootstrap = (entrypoint: unknown): Promise<void> => {
   const program = Effect.gen(function* () {
     const managed = yield* Effect.serviceOption(ManagedHttpShutdown);
     if (Option.isNone(managed)) {
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the entrypoint is any platform program: `entrypointLayer` and `resolveProgram` are untyped in core
       return yield* resolveProgram("program").pipe(Effect.provide(services), Effect.scoped);
     }
     // Initializer dependencies outlive both run finalizers and HTTP responses.
     const context = yield* Layer.buildWithScope(services, managed.value.dependencies);
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the entrypoint is any platform program: `entrypointLayer` and `resolveProgram` are untyped in core
     return yield* resolveProgram("program").pipe(
       Effect.provideContext(context),
       Scope.provide(managed.value.dependencies),
     );
   });
 
+  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the entrypoint is any platform program: `entrypointLayer` and `resolveProgram` are untyped in core
   return runProcess("Bunny container", program, {
     managedHttpShutdownTimeoutMs: SHUTDOWN_TIMEOUT_MS,
   });

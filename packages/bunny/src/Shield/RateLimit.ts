@@ -13,6 +13,7 @@ import {
   type RuleMatchProps,
   sameJson,
   ShieldUnexpectedResponse,
+  withShieldZoneCreateLock,
 } from "./internal.ts";
 
 // The index of each name is bunny.net's numeric enum value.
@@ -285,7 +286,9 @@ export const RateLimitProvider = () =>
             output?.shieldZoneId === shieldZoneId ? output.name : name,
           );
           if (observed?.id === undefined) {
-            const created = yield* create({ shieldZoneId, ...body });
+            const created = yield* create({ shieldZoneId, ...body }).pipe(
+              withShieldZoneCreateLock(shieldZoneId),
+            );
             return yield* toAttrs(shieldZoneId, created);
           }
 

@@ -86,7 +86,10 @@ describe(
             "TotalMonthlyCost",
             "TotalRequestsServed",
           ]);
-          expect(body.result.TotalRequestsServed).toBeGreaterThanOrEqual(0);
+          // The total is the chart's sum.
+          expect(body.result.TotalRequestsServed).toEqual(
+            Object.values<number>(body.result.RequestsServedChart).reduce((a, b) => a + b, 0),
+          );
           // The last 30 days, one entry per day.
           expect(Object.keys(body.result.RequestsServedChart).length).toBeGreaterThanOrEqual(30);
         }),

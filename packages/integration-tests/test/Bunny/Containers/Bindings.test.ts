@@ -191,7 +191,10 @@ describe(
           expectOk(usage);
           // This route writes the status in PascalCase.
           expect(usage.result.status).toBe("Active");
-          expect(usage.result.monthlyCost).toBeGreaterThanOrEqual(0);
+          // The application declares no volume.
+          expect(usage.result.totalVolumeSizeInGb).toEqual(0);
+          // One point per day, the last 30 days.
+          expect(Object.keys(usage.result.latencyChart).length).toBeGreaterThanOrEqual(28);
         }),
         { timeout: 120_000 },
       );

@@ -7,7 +7,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { standingZone } from "./standing-zone.ts";
+import { advancedZone } from "./advanced-zone.ts";
 
 /** One endpoint, so API Guardian has endpoint metrics to read. */
 export const openApiSpec = `openapi: 3.0.3
@@ -32,13 +32,13 @@ paths:
           description: Created
 `;
 
-/** The standing Advanced zone, recording what API Guardian sees. */
-export const Zone = standingZone({
+/** An Advanced zone of the stack, recording what API Guardian sees. */
+export const Zone = advancedZone({
   apiGuardian: { enabled: true, executionMode: "log", openApiSpec },
 });
 
 /**
- * A Cloudflare Worker reading the standing Advanced zone through the
+ * A Cloudflare Worker reading the stack's Advanced zone through the
  * `Bunny.Shield` bindings: what the Basic plan refuses (the recommendation)
  * or can only answer empty. One route per read; each answers
  * `{ ok, result }` or `{ ok, tag, error }`.

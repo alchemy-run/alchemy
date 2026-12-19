@@ -2,6 +2,25 @@ import type * as shield from "@distilled.cloud/bunny/shield";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
+
+const createLocks = new Map<number, Semaphore.Semaphore>();
+
+/**
+ * One create at a time per Shield zone. bunny.net refuses a rate limit or a
+ * custom WAF rule created while another is being created on the same zone
+ * (400 `unknown.error`), and a retry does not always get through: of three
+ * rate limits created at once, when two succeeded the third was still
+ * refused 80 seconds later, in 5 of 12 runs (2026-12-19). Sent one after
+ * another, every create succeeds. Updates and deletes are not affected.
+ */
+export const withShieldZoneCreateLock =
+  (shieldZoneId: number) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
+    let lock = createLocks.get(shieldZoneId);
+    if (lock === undefined) createLocks.set(shieldZoneId, (lock = Semaphore.makeUnsafe(1)));
+    return lock.withPermits(1)(effect);
+  };
 
 /** bunny.net answered a Shield resource without the members every one has. */
 export class ShieldUnexpectedResponse extends Data.TaggedError("ShieldUnexpectedResponse")<{

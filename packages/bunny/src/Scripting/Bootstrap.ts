@@ -68,6 +68,7 @@ export const bootstrap = (
   let ready: Promise<unknown> | undefined;
 
   Bunny.v1.serve(async (request) => {
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the entrypoint is any platform program: `entrypointTag` is untyped in core
     ready ??= Effect.runPromise(build);
     const fetch = (await ready.catch((error: unknown) => {
       // A failed build is retried by the next request.

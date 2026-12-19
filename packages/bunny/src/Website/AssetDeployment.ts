@@ -10,8 +10,8 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -22,6 +22,11 @@ import type { Providers } from "../Providers.ts";
 export class AssetDeploymentZoneNotFound extends Data.TaggedError("AssetDeploymentZoneNotFound")<{
   /** Name of the storage zone. */
   readonly zone: string;
+  /**
+   * The zone was looked for by name in the account's list, which trails a
+   * new zone by seconds, so a zone made moments ago may be the one missing.
+   */
+  readonly byName: boolean;
 }> {
   override get message() {
     return `Storage zone "${this.zone}" does not exist on this bunny.net account.`;
@@ -58,6 +63,13 @@ export interface AssetDeploymentProps {
     region: string;
     /** The zone's read-write password. */
     password: Redacted.Redacted<string>;
+    /**
+     * Id of the storage zone, which a `Bunny.Storage.StorageZone` carries.
+     * When the storage host refuses the password, the zone is read by this
+     * id to tell a deleted zone from a wrong password; without it the zone
+     * is searched for by name.
+     */
+    storageZoneId?: number;
   };
   /**
    * Local directory to upload, relative to where the deploy runs.
@@ -142,6 +154,13 @@ export type AssetDeployment = Resource<
  * `Bunny.Website.StaticSite` and the framework sites use it; reach for it
  * directly when you manage the storage zone and pull zone yourself.
  *
+ * :::caution
+ * The deployment owns the whole storage zone: every file in it that is not
+ * in `sourcePath` is deleted on deploy, including files something else
+ * uploaded (user uploads, another deployment). Give the site a storage zone
+ * of its own.
+ * :::
+ *
  * ### Deploying files
  * **Example:** Upload a build directory behind a pull zone
  * ```typescript
@@ -187,6 +206,7 @@ export const AssetDeploymentProvider = () =>
       const uploadFile = yield* BunnyBindings.withStorageCredentials(storage.uploadFile);
       const deleteFile = yield* BunnyBindings.withStorageCredentials(storage.deleteFile);
       const listZones = yield* core.listStorageZones;
+      const getZone = yield* core.getStorageZone;
       const purgeZone = yield* core.purgePullZoneCache;
       const purgeUrl = yield* core.purgeUrl;
       const http = yield* HttpClient.HttpClient;
@@ -206,7 +226,7 @@ export const AssetDeploymentProvider = () =>
           ),
           Effect.timeout("5 seconds"),
           // No answer: nothing to compare, so nothing to wait for.
-          Effect.catch(() => Effect.succeed({ hit: false, storedAt: undefined })),
+          Effect.orElseSucceed(() => ({ hit: false, storedAt: undefined })),
         );
 
       const accessOf = (
@@ -222,15 +242,27 @@ export const AssetDeploymentProvider = () =>
        * zone, a wrong or reset password and a zone's first seconds, so the
        * account API decides: only a zone it no longer lists is gone.
        */
-      const refused = Effect.fn(function* (name: string) {
-        // `search` matches substrings, so filter to the exact name.
-        const found = yield* listZones.items({ page: 1, perPage: 1000, search: name }).pipe(
-          Stream.filter((zone) => zone.Name === name && zone.Deleted !== true),
-          Stream.runHead,
-        );
-        if (found._tag === "None") return yield* new AssetDeploymentZoneNotFound({ zone: name });
-        // The list writes UTC without a zone designator.
-        const modified = found.value.DateModified;
+      const refused = Effect.fn(function* (zone: AssetDeploymentProps["storageZone"]) {
+        const name = zone.name;
+        const id = zone.storageZoneId;
+        // By id when the zone carries it: the list's `search` trails a new
+        // zone by seconds, which is when a zone refuses its password. The
+        // search matches substrings, so filter to the exact name.
+        const found =
+          id === undefined
+            ? yield* listZones.items({ page: 1, perPage: 1000, search: name }).pipe(
+                Stream.filter((listed) => listed.Name === name),
+                Stream.runHead,
+                Effect.map(Option.getOrUndefined),
+              )
+            : yield* getZone({ id }).pipe(
+                Effect.catchTag("StorageZoneNotFound", () => Effect.undefined),
+              );
+        if (found === undefined || found.Deleted === true) {
+          return yield* new AssetDeploymentZoneNotFound({ zone: name, byName: id === undefined });
+        }
+        // bunny.net writes UTC without a zone designator.
+        const modified = found.DateModified;
         const at = modified === undefined ? NaN : Date.parse(modified.replace(/Z?$/, "Z"));
         const now = yield* Clock.currentTimeMillis;
         return yield* new AssetDeploymentZoneAccessDenied({
@@ -336,7 +368,7 @@ export const AssetDeploymentProvider = () =>
             // Refused: the files went with a deleted zone. A zone that is
             // still there (its password was reset) keeps its files, and the
             // next deploy reads them with the current password.
-            return yield* refused(olds.storageZone.name).pipe(
+            return yield* refused(olds.storageZone).pipe(
               Effect.catchTags({
                 AssetDeploymentZoneNotFound: () => Effect.undefined,
                 AssetDeploymentZoneAccessDenied: () => Effect.succeed(output),
@@ -366,14 +398,21 @@ export const AssetDeploymentProvider = () =>
           // The refusal comes and goes while the password spreads (seen
           // 2026-12-19: a listing answered, then an upload was refused 1.5 s
           // later), so every storage call of the sync waits it out.
-          const settled = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+          const settled = <A, R>(
+            call: Effect.Effect<
+              A,
+              storage.ListFilesError | storage.UploadFileError | storage.DeleteFileError,
+              R
+            >,
+          ) =>
             call.pipe(
-              Effect.catchIf(
-                (error) => Predicate.isTagged(error, "Unauthorized"),
-                () => refused(news.storageZone.name),
-              ),
+              Effect.catchTag("Unauthorized", () => refused(news.storageZone)),
               Effect.retry({
-                while: (error) => error instanceof AssetDeploymentZoneAccessDenied && error.recent,
+                // A zone found by name only may be too new for the list to
+                // return: that is waited out like a new zone's refusal.
+                while: (error) =>
+                  (error._tag === "AssetDeploymentZoneAccessDenied" && error.recent) ||
+                  (error._tag === "AssetDeploymentZoneNotFound" && error.byName),
                 schedule: Schedule.spaced("2 seconds"),
                 times: 10,
               }),
@@ -404,7 +443,7 @@ export const AssetDeploymentProvider = () =>
               Effect.map((text) => text === body),
               Effect.timeout("5 seconds"),
               // A hostname that doesn't answer yet is not serving.
-              Effect.catch(() => Effect.succeed(false)),
+              Effect.orElseSucceed(() => false),
               Effect.repeat({
                 schedule: Schedule.spaced("500 millis"),
                 until: (serving) => serving,
@@ -528,7 +567,7 @@ export const AssetDeploymentProvider = () =>
             // Refused: nothing is left to delete only when the zone itself
             // is gone. A zone that is still there fails, naming it.
             Effect.catchTag("Unauthorized", () =>
-              refused(olds.storageZone.name).pipe(
+              refused(olds.storageZone).pipe(
                 Effect.catchTag("AssetDeploymentZoneNotFound", () => Effect.void),
               ),
             ),

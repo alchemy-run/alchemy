@@ -77,6 +77,14 @@ export type DatabaseToken = Resource<
  * or revoke every token of the database at once (**Access** in the dashboard,
  * or `POST /v3/databases/{id}/auth/revoke`) and deploy with changed token
  * props to mint new ones.
+ *
+ * :::caution
+ * Destroying a `DatabaseToken`, or changing one of its props, does not
+ * revoke the token: it keeps running SQL on the database until its
+ * `expiration`, or for as long as the database exists when it has none.
+ * Treat a token that leaked as live until you revoke every token of the
+ * database.
+ * :::
  * @see https://docs.bunny.net/database/connect/sql-api
  *
  * ### Creating a token

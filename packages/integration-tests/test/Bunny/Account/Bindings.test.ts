@@ -53,8 +53,12 @@ const call = (route: string, params: Record<string, string> = {}) =>
 const expectOk = (body: Body) =>
   expect({ ok: body.ok, tag: body.tag, error: body.error }).toEqual({ ok: true });
 
-// Today in UTC, the day the stack was deployed on.
-const today = Effect.sync(() => new Date().toISOString().slice(0, 10));
+// The UTC days the deploy can have written its entries on: today, and
+// yesterday when midnight passed between the deploy and the read.
+const deployDays = Effect.sync(() => {
+  const now = Date.now();
+  return [now, now - 24 * 60 * 60 * 1000].map((at) => new Date(at).toISOString().slice(0, 10));
+});
 
 const expectTag = (body: Body, tag: string) =>
   expect({ ok: body.ok, tag: body.tag }).toEqual({ ok: false, tag });
@@ -68,15 +72,27 @@ describe(
         "reads the entry a resource of the stack was created with, and pages",
         Effect.gen(function* () {
           const { storageZoneId } = yield* stack;
-          const date = yield* today;
-          // An entry trails its change by a moment.
-          const found = yield* call("/audit-log", {
-            date,
-            resourceId: String(storageZoneId),
-          }).pipe(
+          const [today = "", yesterday = ""] = yield* deployDays;
+          const entriesOn = (date: string) =>
+            Effect.map(
+              call("/audit-log", { date, resourceId: String(storageZoneId) }),
+              (found) => ({
+                date,
+                found,
+              }),
+            );
+          const has = (day: { found: Body }) => day.found.ok && day.found.result.Logs.length > 0;
+          // The day that holds the zone's entry. An entry trails its change
+          // by a moment.
+          const { date, found } = yield* entriesOn(today).pipe(
+            Effect.flatMap((now) =>
+              has(now) || !now.found.ok
+                ? Effect.succeed(now)
+                : Effect.map(entriesOn(yesterday), (before) => (has(before) ? before : now)),
+            ),
             Effect.repeat({
               schedule: Schedule.spaced("3 seconds"),
-              until: (body) => !body.ok || body.result.Logs.length > 0,
+              until: (day) => !day.found.ok || has(day),
               times: 10,
             }),
           );
@@ -159,7 +175,7 @@ describe(
             // An unchanged redeploy issues no new key, and the grant still works.
             const after = yield* hostKeys;
             expect(after.map((key) => key.Id)).toEqual(before.map((key) => key.Id));
-            const date = yield* today;
+            const [date = ""] = yield* deployDays;
             expectOk(yield* call("/audit-log", { date, limit: "1" }));
             expectTag(yield* call("/zone/read"), "Forbidden");
           }),

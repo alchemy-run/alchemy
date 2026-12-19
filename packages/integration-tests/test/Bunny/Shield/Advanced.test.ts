@@ -2,15 +2,15 @@ import * as Bunny from "@alchemy.run/bunny";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as core from "@distilled.cloud/bunny/core";
 import * as shield from "@distilled.cloud/bunny/shield";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import ShieldAdvancedWorker, { openApiSpec, Zone } from "./fixtures/advanced-worker.ts";
-import { PULL_ZONE, standingSite, standingZone } from "./fixtures/standing-zone.ts";
+import { AdvancedSite, advancedZone } from "./fixtures/advanced-zone.ts";
 
 // The paid parts of Shield: custom WAF rules, bot detection, curated access
 // lists, API Guardian, scanning modes, response pages, long rate limit
@@ -22,30 +22,33 @@ import { PULL_ZONE, standingSite, standingZone } from "./fixtures/standing-zone.
 //   by the second the zone is on it (the first charge after an upgrade was
 //   451 s of a 31-day month, to the last digit; 2026-12-19). Nothing is
 //   charged at the upgrade and a zone back on Basic stops costing.
-// - So every case shares ONE standing zone (`fixtures/standing-zone.ts`: a
-//   constant pull zone name, adopted on each run, retained on destroy) and
-//   holds the `bunny:shield-advanced` lock; each case creates and deletes
-//   its own rules, limits, lists and pages on it.
-// - The plan lasts as long as the run. The first case to deploy puts the
-//   zone on `advanced`; the last one destroys the zone's resource, which
-//   switches off what the cases enabled and puts it back on `basic`, and the
-//   `afterAll` below does the same when that case did not run. A run is
-//   about 90 seconds, or $0.0003. Leaving the zone subscribed between runs
-//   would cost the full $9.50 a month.
-// - A run killed before its `afterAll` leaves the zone on Advanced
-//   ($0.31 a day) until the next run ends, or until `planType` is set to 0.
-//
-// Pull zone names are unique across bunny.net, so the standing zone's name
-// belongs to the account that created it first.
+// - So every case has a pull zone and a Shield zone of its own
+//   (`fixtures/advanced-zone.ts`), named by the engine from the stack and
+//   stage, created on `advanced` by the case and destroyed with it: the
+//   Shield zone's delete puts it back on `basic`, and deleting the pull zone
+//   removes it. Six zones for about a minute each are $0.002 a run.
+// - A case that fails or times out is destroyed by the harness. A run killed
+//   before that leaves its zones on Advanced ($0.31 a day each) until the
+//   next run, whose cases each start with `stack.destroy()`.
 
-// The bindings case hosts its reads on a Cloudflare Worker.
+// The bindings cases host their reads on a Cloudflare Worker.
 const providers = Layer.mergeAll(Bunny.providers(), Cloudflare.providers());
 
-const { test, afterAll, deploy, destroy } = Test.make({ providers, state: Alchemy.localState() });
+const { test } = Test.make({ providers, state: Alchemy.localState() });
 
 const tags = ["provider:bunny", "provider:bunny:shield", "live"];
-// One zone for every case, here and in AdvancedBindings.test.ts: one at a time.
-const options = { timeout: 120_000, exclusive: "bunny:shield-advanced" } as const;
+const options = { timeout: 120_000 } as const;
+
+const waitUntilGone = (id: number) =>
+  core.getPullZone({ id }).pipe(
+    Effect.map(() => "found" as const),
+    Effect.catchTag("PullZoneNotFound", () => Effect.succeed("gone" as const)),
+    Effect.repeat({
+      schedule: Schedule.spaced("1 second"),
+      until: (status) => status === "gone",
+      times: 10,
+    }),
+  );
 
 const zoneOf = (shieldZoneId: number) =>
   shield.getShieldZoneConfiguration({ shieldZoneId }).pipe(Effect.map((zone) => zone.data));
@@ -93,9 +96,8 @@ const listStatus = (shieldZoneId: number, id: number) =>
     Effect.catchTag("AccessListNotFound", () => Effect.succeed("gone" as const)),
   );
 
-// Everything the Advanced cases switch on, switched off again. The zone is
-// kept, so this is what the next run (and the bill) starts from.
-const restored: Omit<Bunny.Shield.ZoneProps, "pullZoneId"> = {
+// Everything the Advanced cases switch on, switched off again.
+const restored: Omit<Bunny.Shield.ZoneProps, "pullZoneId" | "plan"> = {
   whitelabelResponsePages: false,
   waf: { realtimeThreatIntelligence: false },
   botDetection: {
@@ -111,31 +113,6 @@ const restored: Omit<Bunny.Shield.ZoneProps, "pullZoneId"> = {
   },
   apiGuardian: { enabled: false, executionMode: "log" },
 };
-
-// The plan ends with the file, whatever ran or failed: the last case does it
-// through the resource's delete, and this covers a run that skipped or
-// never reached that case.
-const BackOnBasic = Alchemy.Stack(
-  "BunnyShieldAdvancedBackOnBasicStack",
-  { providers, state: Alchemy.localState() },
-  Effect.gen(function* () {
-    const zone = yield* standingZone({}, "basic");
-    return {
-      plan: zone.plan,
-      customWafRulesLimit: zone.customWafRulesLimit,
-      rateLimitRulesLimit: zone.rateLimitRulesLimit,
-    };
-  }),
-);
-
-afterAll(
-  Effect.gen(function* () {
-    const basic = yield* deploy(BackOnBasic);
-    yield* destroy(BackOnBasic);
-    expect(basic).toEqual({ plan: "basic", customWafRulesLimit: 0, rateLimitRulesLimit: 2 });
-  }),
-  { timeout: 120_000, exclusive: "bunny:shield-advanced" },
-);
 
 type Body = { ok: boolean; result?: any; tag?: string; error?: string };
 
@@ -156,6 +133,17 @@ const call = (url: string, route: string, params: Record<string, string | number
 const expectOk = (body: Body) =>
   expect({ ok: body.ok, tag: body.tag, error: body.error }).toEqual({ ok: true });
 
+const EXPORT_HEADER =
+  "timestamp,guid,key,feature,ruleId,action,method,country,asn,ip,url,ja4,ua,requestId";
+
+/** The Worker with its Advanced zone, which records what API Guardian sees. */
+const bindingsProgram = Effect.gen(function* () {
+  const worker = yield* ShieldAdvancedWorker;
+  const zone = yield* Zone;
+  const cdn = yield* AdvancedSite;
+  return { url: worker.url.as<string>(), zone, site: cdn.url };
+});
+
 const adminRule: Record<"first" | "second", Omit<Bunny.Shield.WafRuleProps, "shieldZoneId">> = {
   first: {
     description: "admin area",
@@ -174,9 +162,10 @@ const adminRule: Record<"first" | "second", Omit<Bunny.Shield.WafRuleProps, "shi
   },
 };
 
-describe
-  .skipIf(!process.env.BUNNY_TEST_SHIELD_ADVANCED)
-  .sequential("Bunny.Shield on the Advanced plan", { tags }, () => {
+describe.skipIf(!process.env.BUNNY_TEST_SHIELD_ADVANCED)(
+  "Bunny.Shield on the Advanced plan",
+  { tags },
+  () => {
     test.provider(
       "the zone: plan, bot detection, curated lists, API Guardian, scanning modes, response pages",
       (stack) =>
@@ -184,7 +173,7 @@ describe
           yield* stack.destroy();
 
           const program = (step: "first" | "second") =>
-            standingZone({
+            advancedZone({
               whitelabelResponsePages: step === "first",
               waf: { realtimeThreatIntelligence: step === "first" },
               botDetection: {
@@ -281,6 +270,14 @@ describe
           expect(yield* pageOf(shieldZoneId, "ratelimit")).toEqual("<h1>Slow down</h1>");
           expect(yield* pageOf(shieldZoneId, "challenge")).toEqual(undefined);
 
+          // The plan names the response page the update deletes.
+          const dropPlan = yield* stack.plan(program("second"));
+          const dropNode = dropPlan.resources.ShieldAdvancedZone;
+          expect(dropNode?.action).toEqual("update");
+          expect(dropNode?.action === "update" ? dropNode.deletes : undefined).toEqual([
+            { name: "response page rateLimit", type: "Bunny.Shield.ResponsePage" },
+          ]);
+
           // Every one of them changed in place.
           const updated = yield* stack.deploy(program("second"));
           expect(updated.shieldZoneId).toEqual(shieldZoneId);
@@ -328,16 +325,16 @@ describe
           // keeps its value, or refuses with a typed plan error.
           const complex = yield* stack
             .deploy(
-              standingZone({ botDetection: { browserFingerprint: { complexEnabled: true } } }),
+              advancedZone({ botDetection: { browserFingerprint: { complexEnabled: true } } }),
             )
             .pipe(Effect.flip);
           expect(String(complex)).toContain("botDetection.browserFingerprint.complexEnabled");
           const csamLog = yield* stack
-            .deploy(standingZone({ uploadScanning: { csamMode: "log" } }))
+            .deploy(advancedZone({ uploadScanning: { csamMode: "log" } }))
             .pipe(Effect.flip);
           expect(String(csamLog)).toContain("uploadScanning.csamScanningMode");
           const business = yield* stack
-            .deploy(standingZone({ accessLists: { "FireHOL L2": { action: "block" } } }))
+            .deploy(advancedZone({ accessLists: { "FireHOL L2": { action: "block" } } }))
             .pipe(Effect.flip);
           expect(String(business)).toContain("Curated Threat List");
           const badSpec = yield* shield
@@ -354,7 +351,7 @@ describe
           expect(noEndpoint._tag).toEqual("ApiGuardianEndpointNotFound");
 
           // Switch it all off; the pages no longer declared are deleted.
-          const off = yield* stack.deploy(standingZone(restored));
+          const off = yield* stack.deploy(advancedZone(restored));
           expect(off.responsePages).toEqual([]);
           expect(yield* pageOf(shieldZoneId, "block")).toEqual(undefined);
           expect(yield* pageOf(shieldZoneId, "challenge")).toEqual(undefined);
@@ -365,9 +362,9 @@ describe
           );
           expect((yield* zoneOf(shieldZoneId))?.whitelabelResponsePages).toEqual(false);
 
-          // The zone is retained: a destroy forgets it and deletes nothing.
+          // The Shield zone goes with its pull zone.
           yield* stack.destroy();
-          expect((yield* zoneOf(shieldZoneId))?.pullZoneId).toEqual(off.pullZoneId);
+          expect(yield* waitUntilGone(off.pullZoneId)).toEqual("gone");
         }),
       { ...options, timeout: 240_000 },
     );
@@ -380,7 +377,7 @@ describe
 
           const program = (step: "first" | "second") =>
             Effect.gen(function* () {
-              const zone = yield* standingZone();
+              const zone = yield* advancedZone();
               const admin = yield* Bunny.Shield.WafRule("BlockAdmin", {
                 shieldZoneId: zone.shieldZoneId,
                 ...adminRule[step],
@@ -520,12 +517,15 @@ describe
             .pipe(Effect.flip);
           expect(tooMany._tag).toEqual("CustomWafRuleLimitReached");
 
-          // The rules go; the retained zone stays.
-          yield* stack.destroy();
+          // Without the rules in the stack they are deleted; the zone stays.
+          yield* stack.deploy(advancedZone());
           expect(yield* ruleStatus(created.admin.wafRuleId)).toEqual("gone");
           expect(yield* ruleStatus(created.wide.wafRuleId)).toEqual("gone");
           const rules = yield* shield.getCustomWAFRules({ shieldZoneId, page: 1, perPage: 50 });
           expect(rules.data ?? []).toEqual([]);
+
+          yield* stack.destroy();
+          expect(yield* waitUntilGone(created.zone.pullZoneId)).toEqual("gone");
         }),
       options,
     );
@@ -538,7 +538,7 @@ describe
 
           const program = (step: "first" | "second") =>
             Effect.gen(function* () {
-              const zone = yield* standingZone();
+              const zone = yield* advancedZone();
               const login = yield* Bunny.Shield.RateLimit("Login", {
                 shieldZoneId: zone.shieldZoneId,
                 conditions: [{ variable: "requestUri", operator: "beginsWith", value: "/login" }],
@@ -601,10 +601,14 @@ describe
             "noop",
           ]);
 
-          yield* stack.destroy();
+          // Without the limits in the stack they are deleted; the zone stays.
+          yield* stack.deploy(advancedZone());
           expect(yield* rateLimitStatus(created.login.rateLimitId)).toEqual("gone");
           expect(yield* rateLimitStatus(created.api.rateLimitId)).toEqual("gone");
           expect(yield* rateLimitStatus(created.search.rateLimitId)).toEqual("gone");
+
+          yield* stack.destroy();
+          expect(yield* waitUntilGone(created.zone.pullZoneId)).toEqual("gone");
         }),
       options,
     );
@@ -617,7 +621,7 @@ describe
 
           const program = (step: "first" | "second") =>
             Effect.gen(function* () {
-              const zone = yield* standingZone({
+              const zone = yield* advancedZone({
                 accessLists: { "VPN Providers": { action: "log", enabled: step === "first" } },
               });
               const office = yield* Bunny.Shield.AccessList("Office", {
@@ -682,45 +686,30 @@ describe
             "noop",
           ]);
 
-          yield* stack.destroy();
+          // Without the lists in the stack they are deleted; the zone stays.
+          yield* stack.deploy(advancedZone());
           expect(yield* listStatus(shieldZoneId, created.office.accessListId)).toEqual("gone");
           expect(yield* listStatus(shieldZoneId, created.countries.accessListId)).toEqual("gone");
           expect(yield* listStatus(shieldZoneId, created.networks.accessListId)).toEqual("gone");
+
+          yield* stack.destroy();
+          expect(yield* waitUntilGone(created.zone.pullZoneId)).toEqual("gone");
         }),
       options,
     );
+
     test.provider(
-      "bindings: a real recommendation, triggered rules, event logs and endpoint metrics",
+      "bindings on a zone no request reached: endpoint metrics, a typed refusal, empty logs",
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
 
-          const deployed = yield* stack.deploy(
-            Effect.gen(function* () {
-              const worker = yield* ShieldAdvancedWorker;
-              const zone = yield* Zone;
-              return { url: worker.url.as<string>(), zone };
-            }),
-          );
+          const deployed = yield* stack.deploy(bindingsProgram);
           const url = deployed.url;
           const shieldZoneId = deployed.zone.shieldZoneId;
           expect(deployed.zone.plan).toEqual("advanced");
 
-          // Requests for Shield to record: one the WAF flags, one API
-          // Guardian logs (its body misses the required `sku`). An event
-          // shows up two to five minutes after its request (150 s measured,
-          // 2026-12-19), so these feed the next run; this one reads what
-          // the zone recorded in the last day.
-          const site = `https://${PULL_ZONE}.b-cdn.net`;
-          // (`/.env` trips rule 930130, restricted file access.)
-          yield* HttpClient.get(`${site}/.env`).pipe(Effect.ignore);
-          yield* HttpClient.execute(
-            HttpClientRequest.post(`${site}/orders`).pipe(
-              HttpClientRequest.bodyJsonUnsafe({ quantity: 1 }),
-            ),
-          ).pipe(Effect.ignore);
-
-          // API Guardian metrics of a real endpoint.
+          // API Guardian metrics of a real endpoint, which nothing called.
           const guardian = yield* shield.getAPIGuardian({ shieldZoneId });
           const orders = guardian.data?.endpoints?.find(
             (endpoint) => endpoint.requestPath === "/orders",
@@ -730,7 +719,7 @@ describe
             endpoint: orders?.apiGuardianEndpointId ?? 0,
           });
           expectOk(endpoint);
-          expect(endpoint.result.data.totalRequestsInspected).toBeGreaterThanOrEqual(0);
+          expect(endpoint.result.data.totalRequestsInspected).toEqual(0);
           expect(
             Object.keys(endpoint.result.data.overviewPastTwentyEightDays).length,
           ).toBeGreaterThanOrEqual(28);
@@ -743,99 +732,141 @@ describe
             tag: "TriggeredRuleNotFound",
           });
 
-          // The event log: searched, then the day, the groups and the
-          // export around the newest event.
+          // The zone is minutes old and its hostname was never requested:
+          // every log read answers, empty.
           const to = yield* Effect.sync(() => Date.now());
-          const found = yield* call(url, "/events/search", { from: to - 24 * 60 * 60 * 1000, to });
+          const window = { from: to - 24 * 60 * 60 * 1000, to };
+          const found = yield* call(url, "/events/search", window);
           expectOk(found);
-          const newest = found.result.rows?.[0];
-          if (newest === undefined) {
-            // A zone no request reached in the last day, as on its first run.
-            expect(found.result.total).toEqual(0);
-          } else {
-            expect(found.result.total).toBeGreaterThanOrEqual(1);
-            expect(newest.fields.url).toContain(site);
-            expect(newest.fields.ruleId.length).toBeGreaterThan(0);
-
-            const at = new Date(newest.timestamp);
-            const [year = "", month = "", day = ""] = at.toISOString().slice(0, 10).split("-");
-            const dayLog = yield* call(url, "/events/day", { date: `${month}-${day}-${year}` });
-            expectOk(dayLog);
-            expect(dayLog.result.logs.length).toBeGreaterThanOrEqual(1);
-            expect(dayLog.result.logs[0].labels.country).toMatch(/^[A-Z]{2}$/);
-
-            const window = { from: at.getTime() - 60_000, to: at.getTime() + 60_000 };
-            const grouped = yield* call(url, "/events/group", window);
-            expectOk(grouped);
-            // Several rules can fire in the same minutes: find the newest event's.
-            const group = grouped.result.groups.find(
-              (candidate: { key: { ruleId: string } }) =>
-                candidate.key.ruleId === newest.fields.ruleId,
-            );
-            expect(group?.count).toBeGreaterThanOrEqual(1);
-            const csv = yield* call(url, "/events/export", window);
-            expectOk(csv);
-            const lines = String(csv.result).trim().split(/\r?\n/);
-            expect(lines[0]).toEqual(
-              "timestamp,guid,key,feature,ruleId,action,method,country,asn,ip,url,ja4,ua,requestId",
-            );
-            expect(lines.length).toBeGreaterThan(1);
-          }
-
-          // The rules the WAF triggered, and bunny.net's advice on one.
+          expect({ total: found.result.total, rows: found.result.rows }).toEqual({
+            total: 0,
+            rows: [],
+          });
+          const [year = "", month = "", day = ""] = new Date(to)
+            .toISOString()
+            .slice(0, 10)
+            .split("-");
+          const dayLog = yield* call(url, "/events/day", { date: `${month}-${day}-${year}` });
+          expectOk(dayLog);
+          expect(dayLog.result.logs).toEqual([]);
+          const grouped = yield* call(url, "/events/group", window);
+          expectOk(grouped);
+          expect(grouped.result.groups).toEqual([]);
+          const csv = yield* call(url, "/events/export", window);
+          expectOk(csv);
+          expect(String(csv.result).trim().split(/\r?\n/)).toEqual([EXPORT_HEADER]);
           const review = yield* call(url, "/triggered-rules");
           expectOk(review);
-          const triggered = review.result.triggeredRules[0];
-          if (triggered === undefined) {
-            // None in the zone's review list right now: the shapes only.
-            expect(review.result).toMatchObject({ triggeredRules: [], totalTriggeredRules: 0 });
-          } else {
-            expect(triggered.ruleId).toMatch(/^\d+$/);
-            expect(triggered.totalTriggeredRequests).toBeGreaterThanOrEqual(1);
-            expect(triggered.ruleLogs[0].labels.ruleId).toEqual(triggered.ruleId);
-            expect(Object.keys(triggered.topTargetedUrls)[0]).toContain(site);
+          expect(review.result).toMatchObject({ triggeredRules: [], totalTriggeredRules: 0 });
 
-            const recommendation = yield* call(url, "/rule-recommendation", {
-              rule: triggered.ruleId,
-            });
-            expectOk(recommendation);
-            expect(recommendation.result.success).toEqual(true);
-            expect(recommendation.result.ruleId).toEqual(triggered.ruleId);
-            expect(recommendation.result.recommendation.length).toBeGreaterThan(10);
-
-            const ruleMetrics = yield* call(url, "/metrics/waf-rule", { rule: triggered.ruleId });
-            expectOk(ruleMetrics);
-            expect(
-              Object.keys(ruleMetrics.result.data.overviewPastTwentyEightDays).length,
-            ).toBeGreaterThanOrEqual(28);
-          }
-
-          // The Worker and its scoped key go; the retained zone stays.
+          // The Worker, its scoped key and the zone go.
           yield* stack.destroy();
-          expect((yield* zoneOf(shieldZoneId))?.shieldZoneId).toEqual(shieldZoneId);
+          expect(yield* waitUntilGone(deployed.zone.pullZoneId)).toEqual("gone");
         }),
-      { ...options, timeout: 300_000 },
+      { ...options, timeout: 180_000 },
     );
-    // Last: it ends the paid plan.
-    test.provider(
-      "destroying the zone's resource deletes its pages, switches it off and ends the paid plan",
+
+    // Shield records a request two to three minutes after it was made
+    // (144 s and 150 s measured, 2026-12-19): too slow for the default run.
+    test.provider.skipIf(!process.env.BUNNY_TEST_SLOW)(
+      "bindings on a zone with traffic: the event, its day, group and export, the triggered rule, its recommendation and metrics",
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
 
-          // The pull zone is kept; the Shield zone's resource is not, so a
-          // destroy runs its delete (bunny.net can't delete the zone itself).
+          const deployed = yield* stack.deploy(bindingsProgram);
+          const url = deployed.url;
+          const site = deployed.site;
+
+          // A request the WAF flags: `/.env` trips rule 930130, restricted
+          // file access. A new pull zone's hostname takes a few seconds to
+          // answer; any answer means the edge saw the request.
+          const flagged = `${site}/.env`;
+          yield* HttpClient.get(flagged).pipe(
+            Effect.timeout("10 seconds"),
+            Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 10 }),
+          );
+
+          // The event log: searched until the request is in it, then the
+          // day, the groups and the export around it.
+          const started = yield* Effect.sync(() => Date.now());
+          const found = yield* Effect.suspend(() =>
+            call(url, "/events/search", {
+              from: started - 60 * 60 * 1000,
+              to: Date.now() + 60_000,
+            }),
+          ).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("10 seconds"),
+              until: (body) => !body.ok || body.result.total >= 1,
+              times: 30,
+            }),
+          );
+          expectOk(found);
+          expect(found.result.total).toBeGreaterThanOrEqual(1);
+          const event = found.result.rows[0];
+          expect(event.fields.url).toEqual(flagged);
+          expect(event.fields.ruleId).toEqual("930130");
+
+          const at = new Date(event.timestamp);
+          const [year = "", month = "", day = ""] = at.toISOString().slice(0, 10).split("-");
+          const dayLog = yield* call(url, "/events/day", { date: `${month}-${day}-${year}` });
+          expectOk(dayLog);
+          expect(dayLog.result.logs.length).toBeGreaterThanOrEqual(1);
+          expect(dayLog.result.logs[0].labels.ruleId).toEqual("930130");
+
+          const window = { from: at.getTime() - 60_000, to: at.getTime() + 60_000 };
+          const grouped = yield* call(url, "/events/group", window);
+          expectOk(grouped);
+          const group = grouped.result.groups.find(
+            (candidate: { key: { ruleId: string } }) => candidate.key.ruleId === "930130",
+          );
+          expect(group?.count).toBeGreaterThanOrEqual(1);
+          const csv = yield* call(url, "/events/export", window);
+          expectOk(csv);
+          const lines = String(csv.result).trim().split(/\r?\n/);
+          expect(lines[0]).toEqual(EXPORT_HEADER);
+          expect(lines.slice(1).some((line) => line.includes(flagged))).toEqual(true);
+
+          // The rule the request triggered, and bunny.net's advice on it.
+          const review = yield* call(url, "/triggered-rules");
+          expectOk(review);
+          const triggered = review.result.triggeredRules.find(
+            (rule: { ruleId: string }) => rule.ruleId === "930130",
+          );
+          expect(triggered?.totalTriggeredRequests).toBeGreaterThanOrEqual(1);
+          expect(triggered?.ruleLogs[0].labels.ruleId).toEqual("930130");
+          expect(Object.keys(triggered?.topTargetedUrls ?? {})).toContain(flagged);
+
+          const recommendation = yield* call(url, "/rule-recommendation", { rule: "930130" });
+          expectOk(recommendation);
+          expect(recommendation.result.success).toEqual(true);
+          expect(recommendation.result.ruleId).toEqual("930130");
+          expect(recommendation.result.recommendation.length).toBeGreaterThan(10);
+
+          const ruleMetrics = yield* call(url, "/metrics/waf-rule", { rule: "930130" });
+          expectOk(ruleMetrics);
+          expect(
+            Object.keys(ruleMetrics.result.data.overviewPastTwentyEightDays).length,
+          ).toBeGreaterThanOrEqual(28);
+
+          yield* stack.destroy();
+          expect(yield* waitUntilGone(deployed.zone.pullZoneId)).toEqual("gone");
+        }),
+      { ...options, timeout: 540_000 },
+    );
+
+    test.provider(
+      "removing the zone's resource deletes its pages, switches it off and ends the paid plan",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+
           const deployed = yield* stack.deploy(
-            Effect.gen(function* () {
-              const cdn = yield* standingSite;
-              return yield* Bunny.Shield.Zone("ShieldAdvancedZone", {
-                pullZoneId: cdn.pullZoneId,
-                plan: "advanced",
-                ...restored,
-                uploadScanning: { enabled: true },
-                accessLists: { "TOR Exit Nodes": { action: "log" } },
-                responsePages: { block: "<h1>Blocked</h1>" },
-              });
+            advancedZone({
+              uploadScanning: { enabled: true },
+              accessLists: { "TOR Exit Nodes": { action: "log" } },
+              responsePages: { block: "<h1>Blocked</h1>" },
             }),
           );
           const shieldZoneId = deployed.shieldZoneId;
@@ -844,7 +875,10 @@ describe
           expect(yield* pageOf(shieldZoneId, "block")).toEqual("<h1>Blocked</h1>");
           expect((yield* curatedOf(shieldZoneId))("TOR Exit Nodes")).toEqual([true, 4]);
 
-          yield* stack.destroy();
+          // The pull zone stays in the stack and the Shield zone's resource
+          // leaves it, so its delete runs (bunny.net can't delete the zone
+          // itself while its pull zone exists).
+          yield* stack.deploy(AdvancedSite);
           const zone = yield* zoneOf(shieldZoneId);
           expect(zone?.pullZoneId).toEqual(deployed.pullZoneId);
           expect(zone?.wafEnabled).toEqual(false);
@@ -863,7 +897,11 @@ describe
           expect(page._tag).toEqual("CustomResponsePagePlanRequired");
           const bots = yield* shield.getCurrentBotDetection({ shieldZoneId }).pipe(Effect.flip);
           expect(bots._tag).toEqual("BotDetectionPlanRequired");
+
+          yield* stack.destroy();
+          expect(yield* waitUntilGone(deployed.pullZoneId)).toEqual("gone");
         }),
       options,
     );
-  });
+  },
+);

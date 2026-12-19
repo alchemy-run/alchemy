@@ -25,11 +25,11 @@ export class StorageZoneUnexpectedResponse extends Data.TaggedError(
 export class StorageZoneReplicationRegionRemoval extends Data.TaggedError(
   "StorageZoneReplicationRegionRemoval",
 )<{
-  readonly name: string;
+  readonly zoneName: string;
   readonly regions: ReadonlyArray<string>;
 }> {
   override get message() {
-    return `bunny.net can't remove replication regions (${this.regions.join(", ")}) from storage zone "${this.name}".`;
+    return `bunny.net can't remove replication regions (${this.regions.join(", ")}) from storage zone "${this.zoneName}".`;
   }
 }
 
@@ -478,7 +478,10 @@ export const StorageZoneProvider = () =>
           const current = yield* toAttrs(zone);
           const removed = removedRegions(current.replicationRegions, replicationRegions);
           if (removed.length > 0) {
-            return yield* new StorageZoneReplicationRegionRemoval({ name, regions: removed });
+            return yield* new StorageZoneReplicationRegionRemoval({
+              zoneName: name,
+              regions: removed,
+            });
           }
           const desired = {
             ftpEnabled: news.ftpEnabled ?? false,
