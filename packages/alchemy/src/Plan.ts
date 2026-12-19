@@ -1376,6 +1376,8 @@ const makePlan = <A>(
               stack: refStack,
               stage: refStage,
               fqn: expr.resourceId,
+              // Another stack's or stage's lease belongs to its own deploys.
+              snapshot: refStack !== stackName || refStage !== stage,
             })
             .pipe(Effect.orDie);
           if (!refState) {

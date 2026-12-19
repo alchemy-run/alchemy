@@ -595,6 +595,10 @@ test.provider(
           expect(yield* held.get({ stack: STACK, stage, fqn: created.fqn })).toMatchObject({
             attr: { vpcId: "vpc-aaaa" },
           });
+          // A reference from another stage reads the held stage without its lease.
+          expect(
+            yield* other.get({ stack: STACK, stage, fqn: created.fqn, snapshot: true }),
+          ).toMatchObject({ attr: { vpcId: "vpc-aaaa" } });
           // The lease item is not a resource row.
           expect(yield* held.list({ stack: STACK, stage })).toEqual([created.fqn]);
         }),
