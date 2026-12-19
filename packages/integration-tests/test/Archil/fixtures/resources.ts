@@ -4,6 +4,9 @@ import * as Effect from "effect/Effect";
 /** A shared disk the bindings read, write, exec and mount. */
 export const Dataset = Archil.Disk("Dataset", {});
 
+/** A disk the mount Container holds exclusively. */
+export const Solo = Archil.Disk("Solo", {});
+
 /** A disk seeded once, then branched per session. */
 export const Seed = Archil.Disk("Seed", {});
 

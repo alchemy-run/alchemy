@@ -14,8 +14,10 @@ import {
   mapPromptCancellation,
 } from "alchemy/Auth/Env";
 import { withProfileCredentialsLock } from "alchemy/Auth/Lock";
-import { storedValueText, validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
+import { refreshAndSave } from "alchemy/Auth/Refresh";
+import { validateFieldValues } from "alchemy/Auth/StoredAuthProvider";
 import * as Interaction from "alchemy/Interaction";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -267,8 +269,8 @@ export const RivetCloudAuth = AuthProviderLayer<RivetCloudAuthConfig, RivetCloud
           ).pipe(
             Effect.map((values): RivetCloudAuthConfig => ({
               method: "stored",
-              cluster: storedValueText(values.cluster) ?? "",
-              token: storedValueText(values.token) ?? "",
+              cluster: reveal(values.cluster) ?? "",
+              token: reveal(values.token) ?? "",
             })),
           )
         : Effect.fail(
@@ -291,20 +293,25 @@ export const RivetCloudAuth = AuthProviderLayer<RivetCloudAuthConfig, RivetCloud
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         if (config.expires > now + 60_000) return config;
-        const session = yield* refreshDeviceSession(Redacted.make(config.refresh)).pipe(
-          Effect.provide(FetchHttpClient.layer),
-          Effect.mapError((cause) =>
-            NeedsReauth.make({
-              provider: RIVET_CLOUD_AUTH_PROVIDER_NAME,
-              profile: profileName,
-              message: `Rivet Cloud sign-in expired. ${refreshHint(RIVET_CLOUD_AUTH_PROVIDER_NAME, profileName)}`,
-              cause,
-            }),
+        return yield* refreshAndSave(
+          refreshDeviceSession(Redacted.make(config.refresh)).pipe(
+            Effect.provide(FetchHttpClient.layer),
+            // refreshAndSave waits on the request, so it must end on its own.
+            Effect.timeout("30 seconds"),
+            Effect.mapError((cause) =>
+              NeedsReauth.make({
+                provider: RIVET_CLOUD_AUTH_PROVIDER_NAME,
+                profile: profileName,
+                message: `Rivet Cloud sign-in expired. ${refreshHint(RIVET_CLOUD_AUTH_PROVIDER_NAME, profileName)}`,
+                cause,
+              }),
+            ),
+            Effect.flatMap((session) =>
+              sessionConfig(config.cluster, config.organization, session),
+            ),
           ),
+          (next) => updateConfig?.(next) ?? Effect.void,
         );
-        const next = yield* sessionConfig(config.cluster, config.organization, session);
-        yield* updateConfig?.(next) ?? Effect.void;
-        return next;
       });
 
     const read = (

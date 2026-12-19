@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -36,7 +37,7 @@ export interface SlackChannelConfigurationProps {
   /**
    * Name of the Slack channel. Informational only.
    */
-  slackChannelName?: string;
+  slackChannelName?: Redacted.Redacted<string>;
   /**
    * ARN of the IAM role that defines the permissions for running commands
    * from this channel (the channel role). Must trust
@@ -161,9 +162,9 @@ export const SlackChannelConfigurationProvider = () =>
       });
 
       const configurationArn = Effect.fn(function* (configurationName: string) {
-        const { accountId } = yield* AWSEnvironment.current;
+        const { accountId, partition } = yield* AWSEnvironment.current;
         // Chatbot chat-configuration ARNs are global (no region component).
-        return `arn:aws:chatbot::${accountId}:chat-configuration/slack-channel/${configurationName}`;
+        return `arn:${partition}:chatbot::${accountId}:chat-configuration/slack-channel/${configurationName}`;
       });
 
       // describeSlackChannelConfigurations is a filter — an unknown ARN

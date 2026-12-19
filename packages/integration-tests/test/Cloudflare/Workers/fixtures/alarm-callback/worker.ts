@@ -64,36 +64,20 @@ export default class AlarmCallbackWorker extends Cloudflare.Worker<AlarmCallback
                   Number(url.searchParams.get("count") ?? "0"),
                 ),
             );
-          case "worker-registration": {
-            const snapshot = yield* object.snapshot();
-            const context = yield* Alchemy.RuntimeContext;
-            const exit = yield* Effect.exit(
-              Alchemy.makeCallback(
-                "unsupported-worker",
-                (_payload: { value: string }) => Effect.void,
-              ),
-            );
-            const defect = Exit.isFailure(exit)
-              ? Result.getOrUndefined(Cause.findDefect(exit.cause))
-              : undefined;
-            const result: RegistrationResult & { runtimeType: string } = {
-              runtimeType: context.Type,
-              failure:
-                defect instanceof Alchemy.CallbackError
-                  ? {
-                      tag: defect._tag,
-                      callback: defect.callback,
-                      message: defect.message,
-                    }
-                  : null,
-              snapshot,
-            };
-            return yield* HttpServerResponse.json(result);
-          }
           case "late-registration":
             return yield* HttpServerResponse.json(yield* object.registerLate());
           case "bookkeeping":
             return yield* HttpServerResponse.json(yield* object.bookkeeping());
+          case "recurring":
+            return yield* HttpServerResponse.json(yield* object.recurring());
+          case "cancel-recurring":
+            return yield* HttpServerResponse.json(yield* object.cancelRecurring());
+          case "wake-before-later-jobs":
+            return yield* HttpServerResponse.json(yield* object.wakeBeforeLaterJobs());
+          case "wake-left-by-earlier-instance":
+            return yield* HttpServerResponse.json(yield* object.wakeLeftByEarlierInstance());
+          case "schedule-after-delete-all":
+            return yield* HttpServerResponse.json(yield* object.scheduleAfterDeleteAll());
           case "cancel-bookkeeping":
             return yield* HttpServerResponse.json(yield* object.cancelBookkeeping());
           case "bookkeeping-rollback":

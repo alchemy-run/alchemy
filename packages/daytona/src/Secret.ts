@@ -18,7 +18,7 @@ export interface SecretProps {
    */
   name?: string;
   /** The secret value. Changing it updates the secret in place. */
-  value: string | Redacted.Redacted<string>;
+  value: Redacted.Redacted<string>;
   /** What the secret is for. */
   description?: string;
   /**
@@ -86,12 +86,8 @@ export type Secret = Resource<"Daytona.Secret", SecretProps, SecretAttributes, n
  */
 export const Secret = Resource<Secret>("Daytona.Secret");
 
-export const hashSecretValue = (value: string | Redacted.Redacted<string>) =>
-  Effect.sync(() =>
-    createHash("sha256")
-      .update(Redacted.isRedacted(value) ? Redacted.value(value) : value)
-      .digest("hex"),
-  );
+export const hashSecretValue = (value: Redacted.Redacted<string>) =>
+  Effect.sync(() => createHash("sha256").update(Redacted.value(value)).digest("hex"));
 
 export const toSecretAttributes = (s: secrets.Secret2, valueHash: string): SecretAttributes => ({
   secretId: s.id,
@@ -115,19 +111,20 @@ export const findSecretByName = (name: string) =>
 
 export const ensureSecret = Effect.fn(function* (input: {
   readonly name: string;
-  readonly value: string | Redacted.Redacted<string>;
+  readonly value: Redacted.Redacted<string>;
   readonly description?: string | undefined;
   readonly hosts?: string[] | undefined;
   readonly existing?: secrets.Secret2 | undefined;
   readonly knownHash?: string | undefined;
 }) {
   const valueHash = yield* hashSecretValue(input.value);
+  const value = Redacted.isRedacted(input.value) ? input.value : Redacted.make(input.value);
   const existing = input.existing ?? (yield* findSecretByName(input.name));
   if (existing === undefined) {
     const created = yield* secrets
       .createSecret({
         name: input.name,
-        value: input.value,
+        value,
         description: input.description,
         hosts: input.hosts,
       })
@@ -148,7 +145,7 @@ export const ensureSecret = Effect.fn(function* (input: {
     return toSecretAttributes(current, valueHash);
   const updated = yield* secrets.updateSecret({
     secretId: current.id,
-    value: valueChanged ? input.value : undefined,
+    value: valueChanged ? value : undefined,
     description: descriptionChanged ? input.description : undefined,
     hosts: hostsChanged ? input.hosts : undefined,
   });

@@ -37,7 +37,7 @@ export type RegionInstanceGroupManagerResizeRequestProps = {
   /**
    * Region of the parent managed instance group. Immutable. `US-CENTRAL1`
    * is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -349,15 +349,13 @@ export const RegionInstanceGroupManagerResizeRequestProvider = () =>
           env.project,
           region,
           compute.insertRegionInstanceGroupManagerResizeRequests({
+            name: requestName,
+            description: desiredDescription,
+            resizeBy: news.resizeBy,
+            requestedRunDuration: news.requestedRunDuration,
             project: env.project,
             region,
             instanceGroupManager,
-            body: {
-              name: requestName,
-              description: desiredDescription,
-              resizeBy: news.resizeBy,
-              requestedRunDuration: news.requestedRunDuration,
-            },
           }),
           { ignoreAlreadyExists: true },
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));

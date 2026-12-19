@@ -47,7 +47,7 @@ layer(Layer.merge(NodeServices.layer, SecureRandom.layerWebCrypto), { excludeTes
   (it) => {
     const lockPathOf = Effect.fn(function* (key: string) {
       const path = yield* Path.Path;
-      return path.join(rootDir(), "lock", `${sanitizeLockKey(key)}.lock`);
+      return path.join(yield* rootDir, "lock", `${sanitizeLockKey(key)}.lock`);
     });
 
     /** Create a foreign lock as another process would have left it. */

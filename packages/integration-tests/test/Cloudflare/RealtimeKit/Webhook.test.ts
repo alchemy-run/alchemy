@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as realtimeKit from "@distilled.cloud/cloudflare/realtime-kit";
+import * as realtime from "@distilled.cloud/cloudflare/unstable/realtime";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -19,14 +19,14 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // the App suite pins the typed tag.
 const probeEntitlement = Effect.gen(function* () {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  return yield* realtimeKit.getApp({ accountId }).pipe(
+  return yield* realtime.listKitApps({ accountId }).pipe(
     Effect.as(true),
     Effect.catchTag("Forbidden", () => Effect.succeed(false)),
   );
 });
 
 const getWebhook = (accountId: string, appId: string, webhookId: string) =>
-  realtimeKit.getWebhookByIdWebhook({ accountId, appId, webhookId }).pipe(
+  realtime.getKitWebhook({ accountId, appId, webhookId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: Schedule.exponential("500 millis"),

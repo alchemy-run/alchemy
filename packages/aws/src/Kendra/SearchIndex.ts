@@ -5,11 +5,15 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
+import { reveal, toRedacted } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
 export class KendraSearchIndexInvalidProps extends Data.TaggedError(
@@ -35,9 +39,10 @@ export type IndexEdition = kendra.IndexEdition;
 export interface IndexServerSideEncryption {
   /**
    * The identifier of the customer-managed KMS key. Kendra does not support
-   * asymmetric keys.
+   * asymmetric keys. A `KMS.Key`'s `keyId` or `keyArn`; a `Redacted` value
+   * is accepted too.
    */
-  kmsKeyId?: string;
+  kmsKeyId?: string | Redacted.Redacted<string>;
 }
 
 /**
@@ -330,7 +335,8 @@ const waitForIndexStatus = (id: string, target: "ACTIVE" | "DELETED") =>
 
 const currentArnOf = Effect.gen(function* () {
   const { accountId, region } = yield* AWSEnvironment.current;
-  return (indexId: string) => `arn:aws:kendra:${region}:${accountId}:index/${indexId}`;
+  return (indexId: string) =>
+    `arn:${partitionOf(region)}:kendra:${region}:${accountId}:index/${indexId}`;
 });
 
 export const IndexProvider = () =>
@@ -379,7 +385,10 @@ export const IndexProvider = () =>
           // Edition and encryption-at-rest are fixed at creation.
           if (
             (olds.edition ?? "DEVELOPER_EDITION") !== (news.edition ?? "DEVELOPER_EDITION") ||
-            olds.serverSideEncryption?.kmsKeyId !== news.serverSideEncryption?.kmsKeyId
+            !sameValue(
+              reveal(olds.serverSideEncryption?.kmsKeyId),
+              reveal(news.serverSideEncryption?.kmsKeyId),
+            )
           ) {
             return { action: "replace" } as const;
           }
@@ -410,7 +419,12 @@ export const IndexProvider = () =>
                 RoleArn: news.roleArn,
                 Description: news.description,
                 ServerSideEncryptionConfiguration: news.serverSideEncryption
-                  ? { KmsKeyId: news.serverSideEncryption.kmsKeyId }
+                  ? {
+                      KmsKeyId:
+                        news.serverSideEncryption.kmsKeyId === undefined
+                          ? undefined
+                          : toRedacted(news.serverSideEncryption.kmsKeyId),
+                    }
                   : undefined,
                 UserContextPolicy: news.userContextPolicy,
                 UserTokenConfigurations: news.userTokenConfigurations,

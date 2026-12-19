@@ -59,7 +59,7 @@ test.provider(
       expect(v1.producer.tailConsumers).toEqual([{ service: v1.consumer.workerName }]);
 
       // Out-of-band: the producer's script settings carry the tail consumer.
-      const settings = yield* workers.getScriptScriptAndVersionSetting({
+      const settings = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: v1.producer.workerName,
       });
@@ -77,7 +77,7 @@ test.provider(
           timeout: "15 seconds",
           label: "tail producer (poll)",
         });
-        const keys = yield* kv.listNamespaceKeys({
+        const keys = yield* kv.listKeys({
           accountId,
           namespaceId: v1.events.namespaceId,
           prefix: `evt:${v1.producer.workerName}:`,
@@ -94,7 +94,7 @@ test.provider(
 
       // The recorded batch references the producer script.
       const batch = yield* kv
-        .getNamespaceValue({
+        .getKey({
           accountId,
           namespaceId: v1.events.namespaceId,
           keyName: eventKeys[0],
@@ -113,7 +113,7 @@ test.provider(
       expect(v2.producer.workerId).toEqual(v1.producer.workerId);
       expect(v2.producer.workerName).toEqual(v1.producer.workerName);
       expect(v2.producer.tailConsumers ?? []).toEqual([]);
-      const detached = yield* workers.getScriptScriptAndVersionSetting({
+      const detached = yield* workers.getLegacyScriptAndVersionSettings({
         accountId,
         scriptName: v2.producer.workerName,
       });

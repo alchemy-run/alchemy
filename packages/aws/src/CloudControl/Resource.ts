@@ -100,17 +100,12 @@ class ResourceRequestFailed extends Data.TaggedError("ResourceRequestFailed")<{
   readonly statusMessage: string | undefined;
 }> {}
 
-/** Unwrap distilled's sensitive-string decoding to a plain string. */
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
 const parseProperties = (
-  properties: string | Redacted.Redacted<string> | undefined,
+  properties: Redacted.Redacted<string> | undefined,
 ): Record<string, unknown> => {
-  const raw = plain(properties);
-  if (raw === undefined) return {};
+  if (properties === undefined) return {};
   try {
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(Redacted.value(properties));
     return parsed !== null && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};
@@ -273,7 +268,7 @@ export const CloudControlResourceProvider = () =>
               TypeName: typeName,
               TypeVersionId: news.typeVersionId,
               RoleArn: news.roleArn,
-              DesiredState: JSON.stringify(news.desiredState),
+              DesiredState: Redacted.make(JSON.stringify(news.desiredState)),
             });
             const settled = yield* waitForRequest(created.ProgressEvent!.RequestToken!, typeName);
             identifier = settled.Identifier!;
@@ -292,7 +287,7 @@ export const CloudControlResourceProvider = () =>
                 TypeVersionId: news.typeVersionId,
                 RoleArn: news.roleArn,
                 Identifier: identifier,
-                PatchDocument: JSON.stringify(patch),
+                PatchDocument: Redacted.make(JSON.stringify(patch)),
               });
               yield* waitForRequest(updated.ProgressEvent!.RequestToken!, typeName);
               description = yield* getResource(typeName, identifier);

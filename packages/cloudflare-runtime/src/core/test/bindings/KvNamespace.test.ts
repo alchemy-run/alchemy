@@ -38,6 +38,7 @@ import * as Internet from "../../globals/Internet.ts";
 import * as Storage from "../../globals/Storage.ts";
 import * as Paths from "../../internal/Paths.ts";
 import * as Plugin from "../../Plugin.ts";
+import * as SharedStorage from "../../registry/SharedStorage.ts";
 import * as Runtime from "../../Runtime.ts";
 import * as RuntimeServices from "../../RuntimeServices.ts";
 import * as Workerd from "../../workerd/Workerd.ts";
@@ -360,18 +361,15 @@ class KvTestWorker extends Context.Service<KvTestWorker, TestWorker>()("test/KvT
 // Raw binding to the `kv` service for the test namespace, used to send
 // control operations (fake timers, storage inspection) to its Durable Object.
 // The plugin doesn't export a hook for this; the designator is constructed
-// directly, relying on the `NAMESPACE` binding to make the services exist.
-const controlBinding = Effect.succeed({
-  name: "CONTROL",
-  service: {
-    name: KvNamespace.SERVICE_KV,
-    props: {
-      json: JSON.stringify({
-        namespaceId: "namespace",
-      } satisfies KvNamespace.KvServiceProps),
-    },
+// directly and routed to the storage owner like the `NAMESPACE` binding.
+const controlBinding = SharedStorage.route({
+  name: KvNamespace.SERVICE_KV,
+  props: {
+    json: JSON.stringify({
+      namespaceId: "namespace",
+    } satisfies KvNamespace.KvServiceProps),
   },
-});
+}).pipe(Effect.map((service) => ({ name: "CONTROL", service })));
 
 const KvTestWorkerLive = Layer.effect(
   KvTestWorker,

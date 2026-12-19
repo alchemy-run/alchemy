@@ -215,7 +215,23 @@ yield* AWS.CloudWatch.Dashboard("Api", {
 
 `functionName` is only known once the Function is deployed, so the body is built from it with `Output.map`.
 
-See [CloudWatch](/aws/observability/cloudwatch).
+Your own code's spans, metrics and logs go to CloudWatch too, over **OpenTelemetry**. Each export is signed with the runtime's own role, so there's no token to manage:
+
+```typescript title="src/api.ts"
+Effect.provide(AWS.CloudWatch.Telemetry({ traces: true, metrics: true }));
+```
+
+See [Observability on AWS](/aws/observability/overview).
+
+## AI: Bedrock
+
+**Amazon Bedrock** serves foundation models, like Claude, behind an API your roles call, and runs agents: Claude's own loop as a service, or yours on **AgentCore Runtime**, which starts a microVM for each session. A model is a binding like any other:
+
+```typescript
+const model = yield* AWS.Bedrock.LanguageModel("us.anthropic.claude-sonnet-5-5");
+```
+
+See [What is Bedrock?](/aws/bedrock/what-is-bedrock).
 
 ## State: Alchemy's record in your account
 

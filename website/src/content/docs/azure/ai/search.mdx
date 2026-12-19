@@ -1,0 +1,184 @@
+---
+title: AI Search
+description: Run Azure AI Search — a search service, an index schema with suggesters, scoring and vector fields — and load and query documents from a Function with Entra ID roles on the index.
+---
+
+import Records from "../../../../components/diagrams/Records.astro";
+
+**Azure AI Search** is a managed search engine. A **search service**
+holds **indexes**. An index has a schema of **fields**, and each field
+says what it's for: `searchable` for full-text search, `filterable` and
+`sortable` for exact conditions, vector fields for similarity search.
+You load JSON **documents** into an index, and queries combine text,
+filters and vectors to rank them.
+
+<Records
+  title="Hotels · search index"
+  columns={["id", "name", "city", "rating"]}
+  rows={[
+    ["1", "Seaside Inn", "Lisbon", "4"],
+    ["2", "Beach House", "Porto", "5"],
+    ["3", "Harbor Hotel", "Lisbon", "3"],
+    ["4", "Beach Hostel", "Faro", "2"],
+  ]}
+  query={{ label: 'search: "beach", filter: "rating ge 4"', rows: [1] }}
+  caption="The text matches two documents, and the filter on the filterable rating field keeps the one rated 4 or more."
+/>
+
+## Create a service
+
+```typescript
+// src/search.ts
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+
+export const Search = Azure.Search.SearchService("Search", {
+  sku: "basic",
+  authMode: "aadOrApiKey",
+});
+```
+
+`authMode: "aadOrApiKey"` lets the service accept Microsoft Entra tokens,
+which the index and its bindings need. `sku: "free"` is one per
+subscription, for experiments. Creating a service takes a few minutes.
+
+:::caution[Changing `sku` or `location` replaces the service]
+The new service is empty: every index and document goes with the old one.
+:::
+
+## Define an index
+
+```typescript
+export const Hotels = Effect.gen(function* () {
+  const service = yield* Search;
+  return yield* Azure.Search.SearchIndex("Hotels", {
+    searchService: service.searchServiceName,
+    fields: [
+      { name: "id", type: "Edm.String", key: true },
+      { name: "name", type: "Edm.String", searchable: true },
+      { name: "city", type: "Edm.String", filterable: true, facetable: true },
+      { name: "rating", type: "Edm.Int32", filterable: true, sortable: true },
+    ],
+    suggesters: [{ name: "names", searchMode: "analyzingInfixMatching", sourceFields: ["name"] }],
+  });
+});
+```
+
+Adding a field updates the index in place and keeps its documents.
+
+:::caution[Removing or changing a field replaces the index]
+The index is deleted with its documents and created again. Load the
+documents again after the deploy.
+:::
+
+## Load and query from a Function
+
+`SearchIndexReadWrite` assigns **Search Index Data Reader** and a custom
+role for writes and deletes, on this index only:
+
+```typescript title="src/api.ts"
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Hotels } from "./search.ts";
+
+export default class Api extends Azure.Functions.Function<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const hotels = yield* Azure.Search.SearchIndexReadWrite(Hotels);
+    return {
+      fetch: Effect.gen(function* () {
+        yield* hotels.mergeOrUpload([{ id: "2", name: "Beach House", city: "Porto", rating: 5 }]);
+        const results = yield* hotels.search({ search: "beach", filter: "rating ge 4", top: 10 });
+        return yield* HttpServerResponse.json(results.value);
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Azure.Search.SearchIndexReadWriteHttp)),
+) {}
+```
+
+A runtime that only queries binds `SearchIndexRead`, and an indexer that
+only loads binds `SearchIndexWrite`. New documents are searchable within a
+few seconds.
+
+## Suggest as people type
+
+```typescript
+const suggestions = yield* hotels.suggest({ search: "bea", suggesterName: "names" });
+```
+
+`autocomplete` completes the word instead, and `count` returns the number
+of documents.
+
+## Rank by relevance
+
+A scoring profile weights fields, here matches in `name` three times:
+
+```typescript
+yield* Azure.Search.SearchIndex("Hotels", {
+  searchService: service.searchServiceName,
+  fields,
+  scoringProfiles: [{ name: "byName", text: { weights: { name: 3 } } }],
+  defaultScoringProfile: "byName",
+});
+```
+
+With `semanticSearch: "standard"` on the service, a `semantic`
+configuration re-ranks results with a language model.
+
+## Search by vector
+
+A vector field holds an embedding, for example from an
+[Azure OpenAI](/azure/ai/openai#add-an-embeddings-model) embeddings model:
+
+```typescript
+yield* Azure.Search.SearchIndex("Docs", {
+  searchService: service.searchServiceName,
+  fields: [
+    { name: "id", type: "Edm.String", key: true },
+    { name: "content", type: "Edm.String", searchable: true },
+    {
+      name: "embedding",
+      type: "Collection(Edm.Single)",
+      searchable: true,
+      dimensions: 1536,
+      vectorSearchProfile: "default",
+    },
+  ],
+  vectorSearch: {
+    algorithms: [{ name: "hnsw", kind: "hnsw" }],
+    profiles: [{ name: "default", algorithm: "hnsw" }],
+  },
+});
+```
+
+Query it with the embedding of the question:
+
+```typescript
+const results = yield* docs.search({
+  vectorQueries: [{ kind: "vector", vector: embedding, fields: "embedding", k: 5 }],
+});
+```
+
+Add `search` to the same request for a hybrid query that ranks by both.
+
+## Scale
+
+`replicaCount` adds query throughput and availability, and
+`partitionCount` adds storage. Both change in place:
+
+```typescript
+export const Search = Azure.Search.SearchService("Search", {
+  sku: "standard",
+  authMode: "aadOrApiKey",
+  replicaCount: 2,
+  partitionCount: 2,
+});
+```
+
+## Where next
+
+- [Agents](/azure/ai/agents) — agents that search your documents.
+- [Azure OpenAI](/azure/ai/openai) — embeddings for vector fields.
+- [Search reference](/providers/azure/search#searchindex) — every prop.

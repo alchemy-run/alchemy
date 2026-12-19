@@ -38,7 +38,7 @@ export type ClustersTopicProps = {
   cluster: string;
   /**
    * Region used when `cluster` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -270,13 +270,11 @@ export const ClustersTopicProvider = () =>
         const created = yield* retryTransient(
           kafka
             .createProjectsLocationsClustersTopics({
+              partitionCount,
+              replicationFactor,
+              configs,
               parent: cluster,
               topicId,
-              body: {
-                partitionCount,
-                replicationFactor,
-                configs,
-              },
             })
             .pipe(Effect.catchTag("Conflict", () => getTopic(name))),
         );
@@ -305,15 +303,13 @@ export const ClustersTopicProvider = () =>
 
       if (partitionsChanged || configsChanged) {
         current = yield* kafka.patchProjectsLocationsClustersTopics({
+          partitionCount,
+          configs,
           name,
           updateMask: fieldMask([
             partitionsChanged && "partition_count",
             configsChanged && "configs",
           ]),
-          body: {
-            partitionCount,
-            configs,
-          },
         });
       }
 

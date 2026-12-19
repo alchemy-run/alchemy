@@ -87,7 +87,7 @@ export type EvaluationProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the evaluation. `US-CENTRAL1` is accepted and normalized
    * to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -269,9 +269,7 @@ const expandScope = (value: string, project: string) => {
   return `projects/${trimmed.length > 0 ? trimmed : project}`;
 };
 
-const toFilter = (
-  filter: workloadmanager.ResourceFilter | undefined,
-): ResourceFilter | undefined =>
+const toFilter = (filter: workloadmanager.ResourceFilter | undefined): ResourceFilter | undefined =>
   filter === undefined
     ? undefined
     : {
@@ -431,9 +429,9 @@ export const EvaluationProvider = () =>
       if (current === undefined) {
         const created = yield* workloadmanager
           .createProjectsLocationsEvaluations({
+            ...body,
             parent: parentOf(env.project, location),
             evaluationId,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -474,9 +472,9 @@ export const EvaluationProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* workloadmanager.patchProjectsLocationsEvaluations({
+          ...body,
           name: current.name ?? name,
           updateMask: mask,
-          body,
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

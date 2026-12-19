@@ -51,7 +51,7 @@ export type LbRouteExtensionProps = {
    * Location (`us-central1`, `global`, …). Immutable — changing it
    * replaces the extension. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -314,16 +314,14 @@ export const LbRouteExtensionProvider = () =>
       if (current === undefined) {
         const created = yield* networkservices
           .createProjectsLocationsLbRouteExtensions({
+            labels: desiredLabels,
+            description: news.description,
+            forwardingRules: desiredRules,
+            extensionChains: desiredChains,
+            loadBalancingScheme,
+            metadata: news.metadata,
             parent: parentOf(env.project, location),
             lbRouteExtensionId,
-            body: {
-              labels: desiredLabels,
-              description: news.description,
-              forwardingRules: desiredRules,
-              extensionChains: desiredChains,
-              loadBalancingScheme,
-              metadata: news.metadata,
-            },
           })
           .pipe(
             Effect.retry({
@@ -357,17 +355,14 @@ export const LbRouteExtensionProvider = () =>
 
       if (updateMask.length > 0) {
         const operation = yield* networkservices.patchProjectsLocationsLbRouteExtensions({
+          labels: desiredLabels,
+          description: news.description,
+          forwardingRules: desiredRules,
+          extensionChains: desiredChains,
+          loadBalancingScheme,
+          metadata: news.metadata,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            description: news.description,
-            forwardingRules: desiredRules,
-            extensionChains: desiredChains,
-            loadBalancingScheme,
-            metadata: news.metadata,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilPresent(getByName(current.name ?? name), current.name ?? name);

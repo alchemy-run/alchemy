@@ -4,9 +4,9 @@ import { getEnv, getEnvRedacted } from "alchemy/Auth/Env";
 import {
   makeStoredAuthProvider,
   storedSecret,
-  storedValueText,
   type StoredAuthConfig,
 } from "alchemy/Auth/StoredAuthProvider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -85,8 +85,8 @@ const archilAuth = makeStoredAuthProvider<ArchilResolvedCredentials>({
   toResolved: (values, source) => ({
     type: "apiKey",
     apiKey: storedSecret(values.apiKey) ?? Redacted.make(""),
-    region: storedValueText(values.region) || DEFAULT_REGION,
-    organization: storedValueText(values.organization) || undefined,
+    region: reveal(values.region) || DEFAULT_REGION,
+    organization: reveal(values.organization) || undefined,
     source: { type: source },
   }),
   readEnvironment,

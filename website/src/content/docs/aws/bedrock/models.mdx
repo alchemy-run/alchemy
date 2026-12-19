@@ -1,0 +1,130 @@
+---
+title: Models
+description: Back an AI process's model with one Amazon Bedrock hosts, signed with the host's IAM role, or call a Bedrock model directly through Effect AI's LanguageModel.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+A **foundation model** is an LLM Bedrock runs for you, like Anthropic's Claude, Amazon Nova or Meta Llama. Most are called through an **inference profile**, whose id starts with a geography: `us.anthropic.claude-sonnet-5-5` sends each request to a US region with capacity. Calls are signed with an IAM role, and the role's policy names the models it may call, so there is no API key.
+
+<Tree
+  nodes={[
+    { id: "account", label: "123456789012", type: "account", icon: "brand:aws", areas: ["region"] },
+    { id: "region", label: "us-west-2", type: "region", parent: "account", dashed: true, icon: "map-pin", areas: ["api profile"], colGap: 8 },
+    { id: "api", label: "Api", type: "Lambda Function", parent: "region", tone: "accent", icon: "square-function" },
+    { id: "profile", label: "us.anthropic…", type: "inference profile", parent: "region", icon: "sparkles", specs: [["routes to", "us-east-1 · us-east-2 · us-west-2"]] },
+  ]}
+  links={[{ from: "api", to: "profile", label: "calls as its role" }]}
+  caption="Api calls the inference profile as its own role. The profile sends each request to a US region with capacity, so one id serves the whole geography."
+/>
+
+## Back a Process's Model
+
+An [AI process](/ai/processes) names its [model](/ai/models) by a class, and a Layer says which LLM answers. `AIAWS.Model` backs it with one Bedrock hosts:
+
+```typescript title="src/Models.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+
+export class Smart extends AI.Model<Smart>()("smart") {}
+
+export const SmartLive = AIAWS.Model(Smart, {
+  model: "us.anthropic.claude-sonnet-5-5",
+  contextWindow: 200_000,
+  images: true,
+});
+```
+
+The role of the host that provides the Layer is granted `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on that model alone. Provide it with the harness, and make it the default for processes that name no model:
+
+```typescript title="src/Layers.ts"
+import * as AI from "@alchemy.run/ai";
+import * as Layer from "effect/Layer";
+import { EngineerLive } from "./Engineer.process.ts";
+// any harness and its coding tools; the next chapters show Bedrock's
+import { CodingTools, Harness } from "./Harness.ts";
+import { Smart, SmartLive } from "./Models.ts";
+
+export const Live = EngineerLive.pipe(
+  Layer.provide(
+    Layer.mergeAll(CodingTools, AI.DefaultModel(Smart)).pipe(
+      Layer.provideMerge(Layer.mergeAll(Harness, SmartLive)),
+    ),
+  ),
+);
+```
+
+Any harness can use it. The Bedrock harnesses in the next chapters, [Claude Managed Agents](/aws/bedrock/managed-agents), an [AgentCore Harness](/aws/bedrock/agentcore-harness) and Claude Code on [AgentCore Runtime](/aws/bedrock/agentcore-runtime), take only a model Bedrock hosts.
+
+## Enable the Model first
+
+A model must be enabled for the account in the Bedrock console (Model access), or its calls fail with `AccessDeniedException`. Most newer models answer only to their inference profile, so name the profile (`us.`, `eu.`, `global.`), not the bare model id.
+
+## Set parameters
+
+`parameters` are the Converse API's `inferenceConfig`, sent with every call:
+
+```typescript
+export const FastLive = AIAWS.Model(Fast, {
+  model: "us.amazon.nova-micro-v1:0",
+  parameters: { temperature: 0, maxTokens: 1024 },
+});
+```
+
+## Meter and check a Turn
+
+A model's [middleware](/ai/models#run-every-round-through-middleware) runs as whoever the session acts as, so it can count a person's spend or refuse a turn:
+
+```typescript
+export class Smart extends AI.Model<Smart>()("smart", { middleware: [Session, SpendCap] }) {}
+
+export const SmartLive = AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }).pipe(
+  Layer.provide(SpendCapLive),
+);
+```
+
+On a harness your program runs, middleware wraps every round. On the Bedrock harnesses, AWS or Claude Code calls the model instead, so it runs once around what your program hands over: a message on Claude Managed Agents, a request on an AgentCore Harness (one for the message and one after each of your tools answers), and a run of Claude Code. A refusal stops the turn before the model is asked.
+
+## Call a Model without a Process
+
+`AWS.Bedrock.LanguageModel` is the Layer under `AIAWS.Model`: Effect AI's `LanguageModel`, over Bedrock's Converse API. Use it to call a model directly from a Function:
+
+```typescript title="src/Api.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+import { LanguageModel } from "effect/ai";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export default class Api extends AWS.Lambda.Function<Api>()(
+  "Api",
+  { main: import.meta.url, functionUrl: true },
+  Effect.gen(function* () {
+    const model = yield* AWS.Bedrock.LanguageModel("us.amazon.nova-micro-v1:0", {
+      parameters: { maxTokens: 1024 },
+    });
+
+    return {
+      fetch: Effect.gen(function* () {
+        const response = yield* LanguageModel.generateText({ prompt: "Say hello." }).pipe(
+          Effect.orDie,
+        );
+        return yield* HttpServerResponse.json({ text: response.text });
+      }).pipe(Effect.provide(model)),
+    };
+  }).pipe(Effect.provide(AWS.Bedrock.LanguageModelHttp)),
+) {}
+```
+
+`streamText`, toolkits and structured output work as Effect AI documents them. `AWS.Bedrock.withModelParameters` overrides the parameters for the calls inside it:
+
+```typescript
+const response = yield* LanguageModel.generateText({ prompt }).pipe(
+  AWS.Bedrock.withModelParameters({ temperature: 0, maxTokens: 64 }),
+);
+```
+
+A list of models grants all of them, the first being the default, and `withModelParameters({ modelId })` picks one per call. `AWS.Bedrock.Converse`, `ConverseStream` and `InvokeModel` are the raw calls underneath; see the [API reference](/providers/aws/bedrock#converse).
+
+Bedrock also has an OpenAI-compatible endpoint, but it takes long-lived Bedrock API keys and covers fewer models. The Converse API is signed with the role and covers every conversational model.
+
+Next, choose who runs the agent loop, starting with [Claude Managed Agents](/aws/bedrock/managed-agents).

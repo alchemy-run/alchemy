@@ -4,7 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -76,7 +78,7 @@ export type ServiceConnectionMapProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * map. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -88,7 +90,7 @@ export type ServiceConnectionMapProps = {
   /**
    * Consumer-provided token that authenticates PSC connection creation.
    */
-  token?: string;
+  token?: Redacted.Redacted<string>;
   /**
    * Producer-side PSC configurations (service attachments).
    */
@@ -124,7 +126,7 @@ export type ServiceConnectionMap = Resource<
     /** Service class URI (output-only). */
     serviceClassUri: string | undefined;
     /** Consumer-provided token. */
-    token: string | undefined;
+    token: Redacted.Redacted<string> | undefined;
     /** Producer PSC configs. */
     producerPscConfigs: ProducerPscConfig[];
     /** Consumer PSC configs. */
@@ -391,16 +393,14 @@ export const ServiceConnectionMapProvider = () =>
       if (current === undefined) {
         const created = yield* networkconnectivity
           .createProjectsLocationsServiceConnectionMaps({
+            serviceClass: news.serviceClass,
+            token: news.token,
+            producerPscConfigs,
+            consumerPscConfigs,
+            description: news.description,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             serviceConnectionMapId,
-            body: {
-              serviceClass: news.serviceClass,
-              token: news.token,
-              producerPscConfigs,
-              consumerPscConfigs,
-              description: news.description,
-              labels: desiredLabels,
-            },
           })
           .pipe(
             Effect.retry({
@@ -424,7 +424,7 @@ export const ServiceConnectionMapProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
-      const tokenChanged = (current.token ?? "") !== (news.token ?? "");
+      const tokenChanged = !sameValue(current.token, news.token);
       const producerChanged = !sameJson(
         (current.producerPscConfigs ?? []).map(toProducer),
         producerPscConfigs,
@@ -445,17 +445,14 @@ export const ServiceConnectionMapProvider = () =>
 
       if (updateMask.length > 0) {
         const operation = yield* networkconnectivity.patchProjectsLocationsServiceConnectionMaps({
+          labels: desiredLabels,
+          description: news.description,
+          token: news.token,
+          producerPscConfigs,
+          consumerPscConfigs,
+          etag: current.etag,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            description: news.description,
-            token: news.token,
-            producerPscConfigs,
-            consumerPscConfigs,
-            etag: current.etag,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilPresent(getByName(current.name ?? name), current.name ?? name);

@@ -27,19 +27,13 @@ An organization is also a boundary. Its Apps share one private network, and noth
 
 Alchemy deploys with an **API token**. An organization token is scoped to one organization, so the token is how you choose where things go: a Service creates its App in the token's organization, and `Fly.App` uses it when you leave out `orgSlug`.
 
-Create an organization token in the dashboard under **Account → Access Tokens**, or with the Fly CLI:
-
-```sh
-fly tokens create org
-```
-
-Then store it in a [profile](/environments/profiles):
+Sign in to Fly.io from a [profile](/environments/profiles), and Alchemy creates an organization token for the organization you pick:
 
 ```sh
 alchemy profile edit --add Fly
 ```
 
-See [Setup](/fly/setup) for the details.
+See [Setup](/fly/setup) for pasting a token you already have.
 
 ## One organization per environment
 
@@ -55,7 +49,17 @@ Many stages can share a development organization, each with its own Apps.
 
 ## In CI
 
-With `CI=true`, Alchemy skips the profile and reads `FLY_API_TOKEN` from the environment. Use a separate token for CI, so you can revoke it without touching yours. See [CI](/environments/ci).
+With `CI=true`, Alchemy skips the profile and reads `FLY_API_TOKEN` (`fly tokens create org`) from the environment. Use a separate token for CI, so you can revoke it without touching yours. See [CI](/environments/ci).
+
+A CI token restricted to specific Apps (an `Apps` caveat, as `fly tokens attenuate` adds) can deploy Services into Apps that already exist. Fly won't let it manage the organization's remote builders, so build those images locally:
+
+```typescript
+const api = yield* Fly.Service("Api", {
+  app, // an existing App the token is restricted to
+  main: import.meta.url,
+  build: { remote: false },
+});
+```
 
 ## Next
 

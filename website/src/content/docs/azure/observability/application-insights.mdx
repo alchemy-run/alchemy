@@ -1,0 +1,139 @@
+---
+title: Application Insights
+description: Trace your app with Application Insights — a component that stores telemetry in a Log Analytics workspace, a Function that sends it requests and traces, KQL over the App tables, and a smart detector that alerts on failure anomalies.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+**Application Insights** is Azure Monitor's application performance
+monitoring. An app sends it **telemetry**: each request it served, each
+call it made to a dependency, exceptions, traces and custom events. A
+**component** is the resource that receives one app's telemetry, through
+its **connection string**, and stores it in a Log Analytics workspace, in
+tables named `AppRequests`, `AppDependencies`, `AppExceptions` and
+`AppTraces`.
+
+<Tree
+  areas={["api insights logs", ". rule oncall"]}
+  phoneAreas={["oncall .", "rule api", "insights insights", "logs logs"]}
+  colGap={6}
+  nodes={[
+    { id: "api", label: "Api", type: "Azure Function", tone: "accent", icon: "square-function" },
+    { id: "insights", label: "Insights", type: "Insights component", icon: "activity" },
+    { id: "logs", label: "Logs", type: "Log Analytics workspace", icon: "database", areas: ["requests"] },
+    { id: "requests", label: "AppRequests", type: "table", parent: "logs", icon: "table" },
+    { id: "rule", label: "Failures", type: "smart detector rule", icon: "bell" },
+    { id: "oncall", label: "OnCall", type: "action group", icon: "mail" },
+  ]}
+  links={[
+    { from: "api", to: "insights", label: "telemetry" },
+    { from: "insights", to: "logs", label: "stores" },
+    { from: "rule", to: "insights", label: "watches" },
+    { from: "rule", to: "oncall", label: "notifies" },
+  ]}
+  caption="The Function sends telemetry to the component with its connection string, and the component writes it to the workspace's App tables. A smart detector watches the component and notifies the action group when failures spike."
+/>
+
+## Create a component
+
+```typescript
+// src/insights.ts
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+import { Logs } from "./logs.ts";
+
+export const Insights = Effect.gen(function* () {
+  const logs = yield* Logs;
+  return yield* Azure.ApplicationInsights.Component("Insights", {
+    workspace: logs.workspaceId,
+  });
+});
+```
+
+`Logs` is the workspace from [Logs & queries](/azure/observability/monitor#create-a-workspace).
+The component itself is free: you pay for the telemetry the workspace
+ingests.
+
+:::caution[Changing `name` or `location` replaces the component]
+The new component has a new connection string and instrumentation key.
+Telemetry already sent stays in the workspace.
+:::
+
+## Send a Function's telemetry
+
+The Functions host reports to the component named by the
+`APPLICATIONINSIGHTS_CONNECTION_STRING` app setting. Pass the component's
+connection string in `env`:
+
+```typescript
+// alchemy.run.ts, in the Stack's Effect
+const insights = yield* Insights;
+const api = yield* Azure.Functions.Function("Api", {
+  main: "./src/api.ts",
+  env: {
+    APPLICATIONINSIGHTS_CONNECTION_STRING: insights.connectionString,
+  },
+});
+```
+
+Each invocation becomes a row in `AppRequests`, and what the Function
+logs becomes rows in `AppTraces`. Any other app reports with the same
+connection string through an OpenTelemetry exporter or the Application
+Insights SDK.
+
+## Keep less of it
+
+```typescript
+yield* Azure.ApplicationInsights.Component("Insights", {
+  workspace: logs.workspaceId,
+  retentionInDays: 30,
+  samplingPercentage: 25,
+});
+```
+
+`samplingPercentage` keeps that share of telemetry as it arrives, and is
+the quickest way to cut cost on a busy app.
+
+## Query the App tables
+
+The tables are in the workspace, so the [Log Analytics
+bindings](/azure/observability/monitor#query-logs-from-a-function) read
+them like any other:
+
+```typescript
+// runtime
+const slow = yield* executeQuery({
+  query: "AppRequests | where DurationMs > 1000 | summarize count() by Name",
+  timespan: "PT1H",
+});
+```
+
+## Alert on failure anomalies
+
+A smart detector learns the app's normal failure rate and alerts when it
+jumps:
+
+```typescript
+const insights = yield* Insights;
+const oncall = yield* Azure.Monitor.ActionGroup("OnCall", {
+  emailReceivers: [{ name: "primary", emailAddress: "oncall@example.com" }],
+});
+yield* Azure.Monitor.SmartDetectorAlertRule("Failures", {
+  detector: { id: "FailureAnomaliesDetector" },
+  scopes: [insights.componentId],
+  severity: "Sev3",
+  frequency: "PT1M",
+  actionGroups: { groupIds: [oncall.actionGroupId] },
+});
+```
+
+Smart detection rules cost nothing. See [Alerts](/azure/observability/alerts)
+for alerts on your own queries.
+
+## Where next
+
+- [Logs & queries](/azure/observability/monitor) — the workspace and its
+  query bindings.
+- [Alerts](/azure/observability/alerts) — action groups and query rules.
+- [ApplicationInsights reference](/providers/azure/applicationinsights#component)
+  — every prop.

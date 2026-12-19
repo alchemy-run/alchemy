@@ -33,7 +33,7 @@ export type NetworkAttachmentProps = {
   /**
    * Region the attachment lives in. Immutable — changing it replaces the
    * attachment. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   region?: string;
   /**
@@ -470,16 +470,14 @@ export const NetworkAttachmentProvider = () =>
       if (current === undefined) {
         yield* compute
           .insertNetworkAttachments({
+            name: networkAttachmentName,
+            description: desiredDescription,
+            subnetworks,
+            connectionPreference,
+            producerAcceptLists: news.producerAcceptLists,
+            producerRejectLists: news.producerRejectLists,
             project: env.project,
             region,
-            body: {
-              name: networkAttachmentName,
-              description: desiredDescription,
-              subnetworks,
-              connectionPreference,
-              producerAcceptLists: news.producerAcceptLists,
-              producerRejectLists: news.producerRejectLists,
-            },
           })
           .pipe(
             Effect.flatMap((operation) =>
@@ -507,16 +505,14 @@ export const NetworkAttachmentProvider = () =>
           region,
           networkAttachmentName,
           compute.patchNetworkAttachments({
+            fingerprint: latest.fingerprint,
+            description: desiredDescription,
+            subnetworks,
+            producerAcceptLists: news.producerAcceptLists ?? current.producerAcceptLists,
+            producerRejectLists: news.producerRejectLists ?? current.producerRejectLists,
             project: env.project,
             region,
             networkAttachment: networkAttachmentName,
-            body: {
-              fingerprint: latest.fingerprint,
-              description: desiredDescription,
-              subnetworks,
-              producerAcceptLists: news.producerAcceptLists ?? current.producerAcceptLists,
-              producerRejectLists: news.producerRejectLists ?? current.producerRejectLists,
-            },
           }),
         );
         current = (yield* getByName(env.project, region, networkAttachmentName)) ?? current;

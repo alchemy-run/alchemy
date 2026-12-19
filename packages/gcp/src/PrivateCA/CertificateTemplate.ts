@@ -151,7 +151,7 @@ export type CertificateTemplateProps = {
    * Location of the template (`us-central1`, …). Immutable — changing it
    * replaces the template. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -676,9 +676,9 @@ export const CertificateTemplateProvider = () =>
       if (current === undefined) {
         const created = yield* privateca
           .createProjectsLocationsCertificateTemplates({
+            ...body,
             parent: locationParent(env.project, location),
             certificateTemplateId,
-            body,
           })
           .pipe(
             Effect.retry({
@@ -732,12 +732,9 @@ export const CertificateTemplateProvider = () =>
         ].filter((field): field is string => field !== undefined);
 
         const operation = yield* privateca.patchProjectsLocationsCertificateTemplates({
+          ...body,
           name,
           updateMask: updateMask.join(","),
-          body: {
-            name,
-            ...body,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(name);

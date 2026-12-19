@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as datastream from "@distilled.cloud/gcp/datastream_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectFound } from "../lookup.ts";
 import { LOCATION, logLevel, currentProject, runLifecycle, waitUntilGone } from "./common.ts";
 
@@ -46,7 +47,7 @@ test.provider.skipIf(!runLifecycle)(
               hostname: "10.0.0.8",
               port: 3306,
               username: "alchemy",
-              password: "AlchemyTestPass1",
+              password: Redacted.make("AlchemyTestPass1"),
             },
             staticServiceIpConnectivity: {},
             force: true,
