@@ -90,11 +90,6 @@ export type MultipartOptions = runtime.R2MultipartOptions;
 export type UploadedPart = runtime.R2UploadedPart;
 export interface UploadPartOptions extends runtime.R2UploadPartOptions {}
 
-/**
- * Failure while minting a presigned URL (`PresignGetObject` /
- * `PresignPutObject`): a malformed URL or header, or a WebCrypto error.
- */
-
 export interface ReadBucketClient {
   raw: Effect.Effect<runtime.R2Bucket, never, RuntimeContext>;
   head(key: string): Effect.Effect<R2Object | null, R2Error, RuntimeContext>;
