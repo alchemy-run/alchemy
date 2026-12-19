@@ -35,6 +35,10 @@ export const GetAssets = seeded("GetAssets");
 export const PutAssets = bucket("PutAssets");
 export const DeleteAssets = seeded("DeleteAssets");
 export const SignAssets = seeded("SignAssets");
+export const SignPutAssets = bucket("SignPutAssets");
+/** Object the test uploads through a signed PUT URL. */
+export const SIGNED_PUT_KEY = "signed/upload.txt";
+export const SIGNED_PUT_TEXT = "hello through a signed PUT URL";
 export const MountReadAssets = seeded("MountReadAssets");
 export const MountWriteAssets = bucket("MountWriteAssets");
 
@@ -78,6 +82,7 @@ export default class StorageBindingsHost extends GCP.Function<StorageBindingsHos
     const putObject = yield* GCP.Storage.PutObject(PutAssets);
     const deleteObject = yield* GCP.Storage.DeleteObject(DeleteAssets);
     const signGetObjectUrl = yield* GCP.Storage.SignGetObjectUrl(SignAssets);
+    const signPutObjectUrl = yield* GCP.Storage.SignPutObjectUrl(SignPutAssets);
     const mountedRead = yield* GCP.Storage.MountBucket(yield* MountReadAssets, {
       path: MOUNT_READ_PATH,
       readOnly: true,
@@ -179,7 +184,16 @@ export default class StorageBindingsHost extends GCP.Function<StorageBindingsHos
           object: SEED_KEY,
           expiresIn: 600,
           contentType: "text/plain",
-        }).pipe(Effect.map((url) => ({ url }))),
+          contentDisposition: 'attachment; filename="hello.txt"',
+        }),
+        signPutObjectUrl: signPutObjectUrl({
+          object: SIGNED_PUT_KEY,
+          expiresIn: 600,
+          contentType: "text/plain",
+          contentLength: SIGNED_PUT_TEXT.length,
+          ifGenerationMatch: "0",
+          metadata: { source: "signed-put" },
+        }),
       }),
     };
   }).pipe(
@@ -190,6 +204,7 @@ export default class StorageBindingsHost extends GCP.Function<StorageBindingsHos
     Effect.provide(GCP.Storage.PutObjectHttp),
     Effect.provide(GCP.Storage.DeleteObjectHttp),
     Effect.provide(GCP.Storage.SignGetObjectUrlHttp),
+    Effect.provide(GCP.Storage.SignPutObjectUrlHttp),
     Effect.provide(GCP.Storage.MountBucketLive),
   ),
 ) {}

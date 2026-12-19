@@ -20,7 +20,7 @@ import { makeS3Credentials, type S3CredentialsAccess } from "./S3Credentials.ts"
 export const makePresignBinding = <I, O, E, R>(options: {
   name: string;
   access: S3CredentialsAccess;
-  operation: Parameters<typeof Presign.presignRequest<I, O, E, R>>[0];
+  operation: Parameters<typeof Presign.presignOperation<I, O, E, R>>[0];
 }) =>
   Effect.gen(function* () {
     // Resolved once at layer construction and provided to each bind, so the
@@ -28,18 +28,17 @@ export const makePresignBinding = <I, O, E, R>(options: {
     const host = yield* Worker;
     const env = yield* WorkerEnvironment;
 
+    const presignOperation = Presign.presignOperation(options.operation);
     return Effect.fn(function* (bucket: Bucket) {
       const credentials = yield* makeS3Credentials(host, env, bucket, options.access);
-      return Effect.fn(`${options.name}(${bucket.LogicalId})`)(function* ({
-        expiresIn,
-        ...input
-      }: Omit<I, "Bucket" | "Body"> & { expiresIn?: number }) {
+      return Effect.fn(`${options.name}(${bucket.LogicalId})`)(function* (
+        input: Omit<Presign.PresignInput<I>, "Bucket">,
+      ) {
         const s3 = yield* credentials;
-        return yield* Presign.presignRequest(
-          options.operation,
-          { ...input, Bucket: s3.bucketName } as unknown as Omit<I, "Body">,
-          { expiresIn },
-        ).pipe(
+        return yield* presignOperation({
+          ...input,
+          Bucket: s3.bucketName,
+        } as unknown as Presign.PresignInput<I>).pipe(
           Effect.provideService(
             AwsCredentials.Credentials,
             Effect.succeed({
