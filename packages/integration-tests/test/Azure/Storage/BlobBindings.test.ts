@@ -380,8 +380,13 @@ describe("Storage blob bindings on an Azure Function", LIVE, () => {
           Effect.retry({ schedule: Schedule.spaced("10 seconds"), times: 30 }),
         );
         expect(created.status).toBe(201);
-        // Create-only: the same URL cannot replace the blob it created.
-        expect((yield* put(upload.url, upload.headers)).status).toBe(409);
+        // Create-only: the same URL cannot replace the blob it created; a
+        // `c` SAS does not permit an overwrite.
+        const overwrite = yield* put(upload.url, upload.headers);
+        expect({ status: overwrite.status, body: yield* overwrite.text }).toMatchObject({
+          status: 403,
+          body: expect.stringContaining("UnauthorizedBlobOverwrite"),
+        });
         // A tampered signature is refused.
         const tampered = new URL(upload.url);
         tampered.searchParams.set("sig", "AAAA" + (tampered.searchParams.get("sig") ?? ""));
@@ -404,13 +409,26 @@ describe("Storage blob bindings on an Azure Function", LIVE, () => {
         const accountId = ids.signed.slice(0, ids.signed.indexOf("/blobServices/"));
         const actions = yield* Effect.gen(function* () {
           const { subscriptionId } = yield* Azure.AzureEnvironment.current;
-          const page = yield* authorization.ListRoleAssignmentForSubscription({
-            subscriptionId,
-            _filter: `principalId eq '${principalId}'`,
-          });
-          const assigned = page.value
-            .filter((a) => a.properties?.scope?.toLowerCase() === accountId.toLowerCase())
-            .map((a) => a.properties?.roleDefinitionId ?? "");
+          const assigned = yield* authorization
+            .ListRoleAssignmentForSubscription({
+              subscriptionId,
+              _filter: `principalId eq '${principalId}'`,
+            })
+            .pipe(
+              Effect.map((page) => [
+                ...new Set(
+                  page.value
+                    .filter((a) => a.properties?.scope?.toLowerCase() === accountId.toLowerCase())
+                    .map((a) => a.properties?.roleDefinitionId ?? ""),
+                ),
+              ]),
+              // The subscription-wide list trails new assignments by a minute or more.
+              Effect.repeat({
+                schedule: Schedule.spaced("10 seconds"),
+                until: (roles) => roles.length > 0,
+                times: 18,
+              }),
+            );
           return yield* Effect.forEach(assigned, (roleDefinitionId) =>
             authorization
               .GetRoleDefinition({
@@ -424,7 +442,7 @@ describe("Storage blob bindings on an Azure Function", LIVE, () => {
               ),
           );
         }).pipe(Effect.provide(azure));
-        expect(actions.flat()).toEqual([DELEGATION_KEY]);
+        expect([...new Set(actions.flat())]).toEqual([DELEGATION_KEY]);
       }),
       T,
     );
