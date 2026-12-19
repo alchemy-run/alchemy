@@ -3,7 +3,6 @@ import type { InputProps } from "alchemy/Input";
 import type { Input } from "alchemy/Input";
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
-import { normalizeDurationInput } from "alchemy/Util/Duration";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { Table } from "../DynamoDB/Table.ts";
@@ -22,6 +21,7 @@ import {
   type FunctionServerProps,
   type WebFunctionServerProps,
   type WebsiteServerVpc,
+  defaultOriginReadTimeout,
 } from "./FrameworkSite.ts";
 import { frameworkSiteMode } from "./internal.ts";
 import {
@@ -66,12 +66,11 @@ export interface NextjsBaseProps {
    */
   timeout?: Duration.Duration;
   /**
-   * CloudFront's idle/inter-packet origin read timeout for SSR responses (not
-   * an overall response deadline). Defaults to the server timeout rounded up
-   * to whole seconds, conservatively capped at 60 seconds by this application.
-   * CloudFront accepts 1–120 seconds; an explicit value is subject to the
-   * account quota. See https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_CustomOriginConfig.html
-   * and https://docs.aws.amazon.com/general/latest/gr/cf_region.html.
+   * How long CloudFront waits for the server to send the next chunk of a
+   * response before it gives up with a 504. It is an idle timeout between
+   * packets, not a deadline for the whole response. CloudFront accepts 1–120
+   * seconds; above 60 seconds your account needs a quota increase.
+   * @default `timeout` rounded up to whole seconds, at most 60 seconds
    */
   originReadTimeout?: Duration.Duration;
   /**
@@ -219,20 +218,24 @@ export type NextjsProps = NextjsBaseProps & (WebFunctionServerProps | NextjsFunc
  * });
  * ```
  *
+ * **Example:** Allow Slow Server Responses
+ * ```typescript
+ * // CloudFront's read timeout follows `timeout` up to 60 seconds; set
+ * // `originReadTimeout` to go past it (needs a CloudFront quota increase).
+ * const site = yield* AWS.Website.Nextjs("Web", {
+ *   rootDir: "./app",
+ *   timeout: Duration.minutes(2),
+ *   originReadTimeout: Duration.seconds(90),
+ * });
+ * ```
+ *
  * @resource
  */
 
 export const Nextjs = Effect.fn("AWS.Website.Nextjs")(
   function* (id: string, propsIn: InputProps<NextjsProps, "server"> = {}) {
     const props = propsIn as NextjsProps;
-    const timeout = props.timeout ?? Duration.seconds(30);
-    const originReadTimeout =
-      props.originReadTimeout ??
-      Output.map(Output.isOutput(timeout) ? timeout : Output.literal(timeout), (value) =>
-        Duration.seconds(
-          Math.min(60, Math.max(1, Math.ceil(Duration.toSeconds(normalizeDurationInput(value))))),
-        ),
-      );
+    const originReadTimeout = props.originReadTimeout ?? defaultOriginReadTimeout(props.timeout);
     yield* checkWebsiteRegions(`AWS.Website.Nextjs "${id}"`, props);
     const mode = yield* frameworkSiteMode(props.dev);
     const onWebFunction = (props.server ?? "web-function") === "web-function";

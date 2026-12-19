@@ -44,12 +44,11 @@ export interface FrameworkSiteBaseProps {
    */
   timeout?: Duration.Duration;
   /**
-   * CloudFront's idle/inter-packet origin read timeout for SSR responses (not
-   * an overall response deadline). Defaults to the server timeout rounded up
-   * to whole seconds, conservatively capped at 60 seconds by this application.
-   * CloudFront accepts 1–120 seconds; an explicit value is subject to the
-   * account quota. See https://docs.aws.amazon.com/cloudfront/latest/APIReference/API_CustomOriginConfig.html
-   * and https://docs.aws.amazon.com/general/latest/gr/cf_region.html.
+   * How long CloudFront waits for the server to send the next chunk of a
+   * response before it gives up with a 504. It is an idle timeout between
+   * packets, not a deadline for the whole response. CloudFront accepts 1–120
+   * seconds; above 60 seconds your account needs a quota increase.
+   * @default `timeout` rounded up to whole seconds, at most 60 seconds
    */
   originReadTimeout?: Duration.Duration;
   /**
@@ -192,6 +191,27 @@ export class WebsiteVpcRequiresHomeRegion extends Data.TaggedError("WebsiteVpcRe
 }> {}
 
 /**
+ * CloudFront's origin read timeout for an SSR server: the server timeout
+ * (30 seconds by default) rounded up to whole seconds and kept within
+ * 1–60 seconds, the range every account accepts without a quota increase.
+ * @internal
+ */
+export const defaultOriginReadTimeout = (
+  timeout: Duration.Duration | undefined,
+): Input<Duration.Duration> =>
+  Output.map(Output.isOutput(timeout) ? timeout : Output.literal(timeout), (value) =>
+    Duration.seconds(
+      Math.min(
+        60,
+        Math.max(
+          1,
+          Math.ceil(Duration.toSeconds(normalizeDurationInput(value ?? Duration.seconds(30)))),
+        ),
+      ),
+    ),
+  );
+
+/**
  * Fail at plan when `regions` is combined with `server: "function"` or
  * with `vpc`.
  */
@@ -318,14 +338,7 @@ export const makeFrameworkSite = Effect.fn("AWS.Website.FrameworkSite")(function
   // fields is unsupported, same as on the Cloudflare side. The derived
   // origin timeout is kept Input-safe because it is consumed by a resource.
   const props = propsIn as FrameworkSiteProps;
-  const timeout = props.timeout ?? Duration.seconds(30);
-  const originReadTimeout =
-    props.originReadTimeout ??
-    Output.map(Output.isOutput(timeout) ? timeout : Output.literal(timeout), (value) =>
-      Duration.seconds(
-        Math.min(60, Math.max(1, Math.ceil(Duration.toSeconds(normalizeDurationInput(value))))),
-      ),
-    );
+  const originReadTimeout = props.originReadTimeout ?? defaultOriginReadTimeout(props.timeout);
   yield* checkWebsiteRegions(`AWS.Website.${config.name} "${id}"`, props);
   const mode = yield* frameworkSiteMode(props.dev);
 
