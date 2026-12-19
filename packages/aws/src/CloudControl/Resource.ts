@@ -26,7 +26,10 @@ export interface CloudControlResourceProps {
    * resource type's property schema (e.g. `{ Name, Type, Value }` for
    * `AWS::SSM::Parameter`). Only the keys you specify are managed — on update,
    * a JSON Patch is computed over exactly these keys, so create-only
-   * properties you never change are left untouched.
+   * properties you never change are left untouched. The same patch removes
+   * any property Cloud Control reads back that the type's schema doesn't
+   * declare (fetched with `cloudformation:DescribeType`), such as an Auto
+   * Scaling group's `SuspendedProcesses`.
    */
   desiredState: Record<string, unknown>;
   /**
@@ -99,7 +102,11 @@ class ResourceRequestFailed extends Data.TaggedError("ResourceRequestFailed")<{
   readonly operation: string;
   readonly errorCode: string | undefined;
   readonly statusMessage: string | undefined;
-}> {}
+}> {
+  override get message() {
+    return `${this.operation} ${this.typeName} failed: ${this.errorCode ?? "UnknownError"}: ${this.statusMessage ?? ""}`;
+  }
+}
 
 const parseProperties = (
   properties: Redacted.Redacted<string> | undefined,
