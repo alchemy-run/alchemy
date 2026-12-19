@@ -29,7 +29,15 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./Account": "./src/Account/index.ts",
+    "./CDN": "./src/CDN/index.ts",
+    "./Containers": "./src/Containers/index.ts",
+    "./Database": "./src/Database/index.ts",
+    "./DNS": "./src/DNS/index.ts",
+    "./LoadBalancing": "./src/LoadBalancing/index.ts",
+    "./Scripting": "./src/Scripting/index.ts",
     "./Storage": "./src/Storage/index.ts",
+    "./Stream": "./src/Stream/index.ts",
     "./*": "./src/*.ts",
     "./package.json": "./package.json"
   },
@@ -41,13 +49,62 @@
         "worker": "./src/index.ts",
         "default": "./lib/index.js"
       },
+      "./Account": {
+        "types": "./lib/Account/index.d.ts",
+        "bun": "./src/Account/index.ts",
+        "worker": "./src/Account/index.ts",
+        "default": "./lib/Account/index.js"
+      },
+      "./CDN": {
+        "types": "./lib/CDN/index.d.ts",
+        "bun": "./src/CDN/index.ts",
+        "worker": "./src/CDN/index.ts",
+        "default": "./lib/CDN/index.js"
+      },
+      "./Containers": {
+        "types": "./lib/Containers/index.d.ts",
+        "bun": "./src/Containers/index.ts",
+        "worker": "./src/Containers/index.ts",
+        "default": "./lib/Containers/index.js"
+      },
+      "./Database": {
+        "types": "./lib/Database/index.d.ts",
+        "bun": "./src/Database/index.ts",
+        "worker": "./src/Database/index.ts",
+        "default": "./lib/Database/index.js"
+      },
+      "./DNS": {
+        "types": "./lib/DNS/index.d.ts",
+        "bun": "./src/DNS/index.ts",
+        "worker": "./src/DNS/index.ts",
+        "default": "./lib/DNS/index.js"
+      },
+      "./LoadBalancing": {
+        "types": "./lib/LoadBalancing/index.d.ts",
+        "bun": "./src/LoadBalancing/index.ts",
+        "worker": "./src/LoadBalancing/index.ts",
+        "default": "./lib/LoadBalancing/index.js"
+      },
+      "./Scripting": {
+        "types": "./lib/Scripting/index.d.ts",
+        "bun": "./src/Scripting/index.ts",
+        "worker": "./src/Scripting/index.ts",
+        "default": "./lib/Scripting/index.js"
+      },
       "./Storage": {
         "types": "./lib/Storage/index.d.ts",
         "bun": "./src/Storage/index.ts",
         "worker": "./src/Storage/index.ts",
         "default": "./lib/Storage/index.js"
       },
+      "./Stream": {
+        "types": "./lib/Stream/index.d.ts",
+        "bun": "./src/Stream/index.ts",
+        "worker": "./src/Stream/index.ts",
+        "default": "./lib/Stream/index.js"
+      },
       "./internal/*": null,
+      "./*/internal": null,
       "./*": {
         "types": "./lib/*.d.ts",
         "bun": "./src/*.ts",
@@ -62,6 +119,7 @@
     "build:package": "node scripts/build.ts"
   },
   "dependencies": {
+    "@alchemy.run/sql": "workspace:*",
     "@distilled.cloud/bunny": "workspace:*",
     "@distilled.cloud/core": "workspace:*"
   },

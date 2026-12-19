@@ -11071,6 +11071,9 @@ importers:
 
   packages/bunny:
     dependencies:
+      '@alchemy.run/sql':
+        specifier: workspace:*
+        version: link:../sql
       '@distilled.cloud/bunny':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/bunny

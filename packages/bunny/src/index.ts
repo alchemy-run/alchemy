@@ -1,4 +1,12 @@
 export * from "./AuthProvider.ts";
 export * from "./Credentials.ts";
 export * from "./Providers.ts";
+export * as CDN from "./CDN/index.ts";
+export * as Database from "./Database/index.ts";
+export * as DNS from "./DNS/index.ts";
+export * as Scripting from "./Scripting/index.ts";
 export * as Storage from "./Storage/index.ts";
+export * as Stream from "./Stream/index.ts";
+export * as Account from "./Account/index.ts";
+export * as LoadBalancing from "./LoadBalancing/index.ts";
+export * as Containers from "./Containers/index.ts";
