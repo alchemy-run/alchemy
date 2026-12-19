@@ -13,7 +13,9 @@ import type { Zone } from "./Zone.ts";
  * the rule, log it or disable it, with the reasoning.
  *
  * It needs the Advanced Shield plan or higher: on the free Basic plan the
- * call fails with `AiRecommendationPlanRequired`. The host's scoped API key
+ * call fails with `AiRecommendationPlanRequired`. A rule the zone did not
+ * trigger (see `Bunny.Shield.ReadTriggeredRules`) has no recommendation and
+ * fails with `TriggeredRuleNotFound`. The host's scoped API key
  * gets `Shield.Read` on the bound zone, the only permission bunny.net
  * accepts for this call, so the key can also read that zone's configuration
  * (and no other zone's). Works on any host. Provide
@@ -44,6 +46,9 @@ import type { Zone } from "./Zone.ts";
  *           Effect.map((response) => response.recommendation ?? "no recommendation"),
  *           Effect.catchTag("AiRecommendationPlanRequired", () =>
  *             Effect.succeed("recommendations need the Advanced plan"),
+ *           ),
+ *           Effect.catchTag("TriggeredRuleNotFound", () =>
+ *             Effect.succeed("the rule did not trigger on this zone"),
  *           ),
  *         );
  *         return HttpServerResponse.text(answer);

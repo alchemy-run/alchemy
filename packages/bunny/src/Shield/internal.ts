@@ -118,7 +118,7 @@ const SEVERITIES = { notice: 0, warning: 1, critical: 2 } as const;
  * The part of the request (or response) a rule condition inspects, named
  * after the ModSecurity variable: `requestUri` is `REQUEST_URI`,
  * `requestHeaders` is `REQUEST_HEADERS`, and so on. `geo`, `requestBody`,
- * `responseBody` and `fingerprint` need a paid Shield plan.
+ * `responseBody` and `fingerprint` need the Advanced Shield plan or higher.
  */
 export type RuleVariable = keyof typeof VARIABLES;
 
@@ -127,7 +127,7 @@ export type RuleVariable = keyof typeof VARIABLES;
  * string matches (`beginsWith`, `endsWith`, `contains`, `containsWord`,
  * `strMatch`, `strEq`, `within`), numbers (`eq`, `ge`, `gt`, `le`, `lt`),
  * `ipMatch` (IPs and CIDR ranges), `rx` (a regular expression), and the
- * injection detectors `detectSqli` and `detectXss` (paid plans; no `value`).
+ * injection detectors `detectSqli` and `detectXss` (Advanced plan or higher; no `value`).
  */
 export type RuleOperator = keyof typeof OPERATORS;
 
@@ -162,7 +162,7 @@ export interface RuleMatchProps {
   /**
    * What a request must match. The first condition is the rule itself; each
    * further one is chained to it, and all of them must match. The Shield
-   * plan caps the number of conditions (5 on Basic).
+   * plan caps the number of conditions (5 on Basic, 10 on Advanced).
    */
   conditions: [RuleCondition, ...RuleCondition[]];
   /**

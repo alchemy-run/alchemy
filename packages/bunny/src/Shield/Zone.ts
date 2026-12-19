@@ -74,6 +74,10 @@ const BOT_CATEGORIES = [
 const BOT_CATEGORY_ACTIONS = ["none", "block", "allow"] as const;
 const BOT_ACTIONS = ["none", "block", "allow", "ignore"] as const;
 const SCANNING_MODES = ["disabled", "log", "block"] as const;
+// Prop name -> the page type in the path (`PUT .../custom-page/nope` -> 400
+// "Must be one of: block, ratelimit, challenge", 2026-12-19).
+const PAGE_TYPES = { block: "block", rateLimit: "ratelimit", challenge: "challenge" } as const;
+const PAGE_NAMES = ["block", "rateLimit", "challenge"] as const;
 
 const indexOf = <Name extends string>(names: ReadonlyArray<Name>, name: Name | undefined) =>
   name === undefined ? undefined : names.indexOf(name);
@@ -122,6 +126,18 @@ export type ShieldBotAction = (typeof BOT_ACTIONS)[number];
 /** What a file scanner does with an upload it flags. */
 export type ShieldScanningMode = (typeof SCANNING_MODES)[number];
 
+/** A response Shield serves itself: a blocked request, a rate limited one, or a challenge. */
+export type ShieldResponsePage = (typeof PAGE_NAMES)[number];
+
+export interface ZoneResponsePages {
+  /** HTML shown to a visitor whose request Shield blocked. */
+  block?: string;
+  /** HTML shown to a visitor who exceeded a rate limit. */
+  rateLimit?: string;
+  /** HTML shown around the check a challenged visitor has to pass. */
+  challenge?: string;
+}
+
 export interface ZoneCuratedAccessList {
   /** What Shield does with a request that matches the list. */
   action: AccessListAction;
@@ -157,7 +173,7 @@ export interface ZoneWaf {
   requestBodyLogging?: boolean;
   /** Names of the request headers left out of the event log, e.g. `["Authorization", "Cookie"]`. */
   ignoredRequestHeaders?: string[];
-  /** Whether the WAF uses bunny.net's real-time threat intelligence. Needs a paid plan. */
+  /** Whether the WAF uses bunny.net's real-time threat intelligence. Needs the Advanced plan or higher. */
   realtimeThreatIntelligence?: boolean;
   /** What the WAF does with a request body over the size it can inspect. */
   requestBodyLimitAction?: ShieldPayloadLimitAction;
@@ -191,7 +207,7 @@ export interface ZoneBotDetection {
     sensitivity?: ShieldBotSensitivity;
     /** How hard the check probes the visitor's browser. */
     aggression?: ShieldFingerprintAggression;
-    /** Whether the more expensive fingerprint probes run too. */
+    /** Whether the more expensive fingerprint probes run too. The Advanced plan does not include it. */
     complexEnabled?: boolean;
   };
 }
@@ -212,9 +228,13 @@ export interface ZoneUploadScanning {
    * @default true
    */
   enabled?: boolean;
-  /** What the CSAM scanner does with a file it flags. The Basic plan fixes it to `block`. */
+  /**
+   * What the CSAM scanner does with a file it flags: `block` or `disabled`.
+   * The Basic plan fixes it to `block`, and no plan up to Advanced takes
+   * `log`.
+   */
   csamMode?: ShieldScanningMode;
-  /** What the antivirus scanner does with a file it flags. Needs a paid plan. */
+  /** What the antivirus scanner does with a file it flags. Needs the Advanced plan or higher. */
   antivirusMode?: ShieldScanningMode;
 }
 
@@ -256,12 +276,19 @@ export interface ZoneApiGuardian {
   /** What API Guardian does with a request to a path the specification does not declare. */
   unmatchedPathAction?: ShieldPayloadLimitAction;
   /**
-   * The OpenAPI specification of the API behind the pull zone, as text
+   * The OpenAPI 3.0 specification of the API behind the pull zone, as text
    * (YAML or JSON). bunny.net does not return it, so it is uploaded again
-   * only when its content changes.
+   * only when it or `enforceAuthorization` changes. An upload keeps the
+   * settings of the endpoints the new specification still has. The other
+   * settings need a specification: declare one here, or upload one first.
+   * bunny.net has no call that removes a specification.
    */
   openApiSpec?: string;
-  /** Whether uploading the specification switches authorization checks on for its endpoints. */
+  /**
+   * Whether an upload of the specification switches authorization checks
+   * on for every endpoint it declares. An endpoint listed in `endpoints`
+   * with `validateAuthorization` keeps the value declared there.
+   */
   enforceAuthorization?: boolean;
   /** Settings of single endpoints of the specification. */
   endpoints?: ZoneApiGuardianEndpoint[];
@@ -316,6 +343,13 @@ export interface ZoneProps {
    * without bunny.net branding. Needs the Advanced plan or higher.
    */
   whitelabelResponsePages?: boolean;
+  /**
+   * Your own HTML for the pages Shield serves, per page. bunny.net wraps it
+   * in the page's `<body>` and keeps the status code and the challenge
+   * itself. A page removed from here is deleted, and Shield serves its
+   * generic one again. Needs the Advanced plan or higher.
+   */
+  responsePages?: ZoneResponsePages;
 }
 
 export interface ZoneAttributes {
@@ -341,8 +375,10 @@ export interface ZoneAttributes {
   customWafRulesLimit: number;
   /** Number of conditions the zone's plan allows in one rule. */
   ruleConditionsLimit: number;
-  /** SHA-256 of the OpenAPI specification last uploaded for API Guardian. */
+  /** SHA-256 of the OpenAPI specification (and `enforceAuthorization`) last uploaded for API Guardian. */
   apiGuardianSpecHash: string | undefined;
+  /** The response pages this resource uploaded, which it deletes when they are no longer declared. */
+  responsePages: ShieldResponsePage[];
 }
 
 /**
@@ -376,8 +412,8 @@ export type Zone = Resource<
  *
  * bunny.net has no call that deletes a Shield zone: it lives as long as its
  * pull zone. Destroying this resource switches off what it manages (the
- * WAF, upload scanning and the curated access lists) and puts a paid zone
- * back on the Basic plan; the zone itself goes
+ * WAF, upload scanning, the curated access lists and its response pages)
+ * and puts a paid zone back on the Basic plan; the zone itself goes
  * away when the pull zone is deleted. A pull zone that already has a Shield
  * zone, e.g. one enabled in the dashboard or kept from an earlier deploy,
  * is taken over as it is.
@@ -534,6 +570,23 @@ export type Zone = Resource<
  * });
  * ```
  *
+ * ### Response pages
+ * **Example:** Your own block and rate limit pages (Advanced plan)
+ * ```typescript
+ * const cdn = yield* Bunny.CDN.PullZone("Site", {
+ *   originUrl: "https://example.com",
+ * });
+ * const shield = yield* Bunny.Shield.Zone("Shield", {
+ *   pullZoneId: cdn.pullZoneId,
+ *   plan: "advanced",
+ *   whitelabelResponsePages: true,
+ *   responsePages: {
+ *     block: `<h1>Access restricted</h1><p>Write to support@example.com if this is a mistake.</p>`,
+ *     rateLimit: `<h1>Too many requests</h1><p>Wait a minute and try again.</p>`,
+ *   },
+ * });
+ * ```
+ *
  * ### Looking up an existing Shield zone
  * `Zone.lookup` references the Shield zone of a pull zone Alchemy doesn't
  * manage. It is read during plan and deploy, never created or changed.
@@ -614,8 +667,10 @@ export const ZoneProvider = () =>
       const getGuardian = yield* shield.getAPIGuardian;
       const updateGuardian = yield* shield.updateAPIGuardianConfiguration;
       const updateGuardianEndpoint = yield* shield.updateAPIGuardianEndpoint;
-      const uploadSpec = yield* shield.uploadOpenAPISpecification;
       const updateSpec = yield* shield.updateOpenAPISpecification;
+      const getPage = yield* shield.getCustomResponsePage;
+      const uploadPage = yield* shield.uploadCustomResponsePage;
+      const deletePage = yield* shield.deleteCustomResponsePage;
 
       // By the id in state, else by the pull zone, which has at most one.
       const observe = Effect.fn(function* (shieldZoneId: number | undefined, pullZoneId: number) {
@@ -634,6 +689,7 @@ export const ZoneProvider = () =>
       const toAttrs = Effect.fn(function* (
         zone: shield.ShieldZoneResponse,
         apiGuardianSpecHash: string | undefined,
+        responsePages: ReadonlyArray<ShieldResponsePage>,
       ) {
         const plan = nameOf(PLANS, zone.planType);
         if (zone.shieldZoneId === undefined || zone.pullZoneId == null || !plan) {
@@ -654,6 +710,7 @@ export const ZoneProvider = () =>
           customWafRulesLimit: zone.customWafRulesLimit ?? 0,
           ruleConditionsLimit: zone.ruleConditionsLimit ?? 0,
           apiGuardianSpecHash,
+          responsePages: [...responsePages],
         } satisfies ZoneAttributes;
       });
 
@@ -762,7 +819,11 @@ export const ZoneProvider = () =>
         }
       });
 
-      const syncBotDetection = Effect.fn(function* (shieldZoneId: number, bots: ZoneBotDetection) {
+      const syncBotDetection = Effect.fn(function* (
+        zone: shield.ShieldZoneResponse,
+        bots: ZoneBotDetection,
+      ) {
+        const shieldZoneId = zone.shieldZoneId ?? 0;
         const fingerprint = bots.browserFingerprint;
         const desired = {
           executionMode: indexOf(BOT_EXECUTION_MODES, bots.executionMode),
@@ -784,8 +845,27 @@ export const ZoneProvider = () =>
                 },
         };
         const current = yield* getBotDetection({ shieldZoneId });
-        if (subsetDiffers(desired, current.data)) {
-          yield* updateBotDetection({ shieldZoneId, ...desired });
+        if (!subsetDiffers(desired, current.data)) return;
+        // bunny.net answers 200 and keeps what the plan does not include
+        // (`complexEnabled: true` on Advanced came back `false`, 2026-12-19).
+        const updated = yield* updateBotDetection({ shieldZoneId, ...desired });
+        const answered = updated.data;
+        const ignored = [
+          ...settingsThatDiffer(
+            { executionMode: desired.executionMode },
+            { executionMode: answered?.executionMode },
+          ),
+          ...(["requestIntegrity", "ipAddress", "browserFingerprint"] as const).flatMap((group) =>
+            settingsThatDiffer({ ...desired[group] }, { ...answered?.[group] }).map(
+              (key) => `${group}.${key}`,
+            ),
+          ),
+        ];
+        if (ignored.length > 0) {
+          return yield* notApplied(
+            zone,
+            ignored.map((key) => `botDetection.${key}`),
+          );
         }
       });
 
@@ -878,16 +958,18 @@ export const ZoneProvider = () =>
           Effect.catchTag("ApiGuardianNotConfigured", () => Effect.undefined),
         );
         if (guardian.openApiSpec !== undefined) {
-          const specHash = yield* sha256(guardian.openApiSpec);
-          const body = {
-            shieldZoneId,
-            content: guardian.openApiSpec,
-            enforceAuthorizationValidation: guardian.enforceAuthorization,
-          };
-          if (current?.data === undefined) {
-            current = yield* uploadSpec(body);
-          } else if (specHash !== uploadedHash) {
-            current = yield* updateSpec(body);
+          // `enforceAuthorization` only takes effect with an upload.
+          const specHash = yield* sha256(
+            JSON.stringify([guardian.openApiSpec, guardian.enforceAuthorization ?? null]),
+          );
+          // The PATCH is an upsert: it also creates the zone's first
+          // specification (the POST refuses a zone that has one).
+          if (current?.data === undefined || specHash !== uploadedHash) {
+            current = yield* updateSpec({
+              shieldZoneId,
+              content: guardian.openApiSpec,
+              enforceAuthorizationValidation: guardian.enforceAuthorization,
+            });
           }
           hash = specHash;
         }
@@ -943,6 +1025,30 @@ export const ZoneProvider = () =>
         return hash;
       });
 
+      /** Returns the pages the zone now has from this resource. */
+      const syncResponsePages = Effect.fn(function* (
+        shieldZoneId: number,
+        declared: ZoneResponsePages | undefined,
+        uploaded: ReadonlyArray<ShieldResponsePage>,
+      ) {
+        const kept: ShieldResponsePage[] = [];
+        for (const page of PAGE_NAMES) {
+          const pageType = PAGE_TYPES[page];
+          const html = declared?.[page];
+          if (html === undefined) {
+            // Deleting a page that is not there is a 200.
+            if (uploaded.includes(page)) yield* deletePage({ shieldZoneId, pageType });
+            continue;
+          }
+          const current = yield* getPage({ shieldZoneId, pageType }).pipe(
+            Effect.catchTag("CustomResponsePageNotFound", () => Effect.undefined),
+          );
+          if (current !== html) yield* uploadPage({ shieldZoneId, pageType, body: html });
+          kept.push(page);
+        }
+        return kept;
+      });
+
       return {
         stables: ["shieldZoneId", "pullZoneId"],
 
@@ -962,7 +1068,9 @@ export const ZoneProvider = () =>
           const pullZoneId = output?.pullZoneId ?? olds?.pullZoneId;
           if (pullZoneId === undefined) return undefined;
           const zone = yield* observe(output?.shieldZoneId, pullZoneId);
-          return zone ? yield* toAttrs(zone, output?.apiGuardianSpecHash) : undefined;
+          return zone
+            ? yield* toAttrs(zone, output?.apiGuardianSpecHash, output?.responsePages ?? [])
+            : undefined;
         }),
 
         reconcile: Effect.fn(function* ({ news, olds, output }) {
@@ -989,7 +1097,7 @@ export const ZoneProvider = () =>
           // Sync each declared aspect against what the zone has now.
           const zone = yield* syncSettings(observed, news, olds);
           if (news.uploadScanning) yield* syncUploadScanning(zone, news.uploadScanning);
-          if (news.botDetection) yield* syncBotDetection(shieldZoneId, news.botDetection);
+          if (news.botDetection) yield* syncBotDetection(zone, news.botDetection);
           if (news.verifiedBots) yield* syncVerifiedBots(shieldZoneId, news.verifiedBots);
           const declaredLists = news.accessLists ?? {};
           const droppedLists = Object.keys(olds?.accessLists ?? {}).filter(
@@ -1000,7 +1108,13 @@ export const ZoneProvider = () =>
             ? yield* syncApiGuardian(shieldZoneId, news.apiGuardian, prior?.apiGuardianSpecHash)
             : prior?.apiGuardianSpecHash;
 
-          return yield* toAttrs(zone, specHash);
+          const pages = yield* syncResponsePages(
+            shieldZoneId,
+            news.responsePages,
+            prior?.responsePages ?? [],
+          );
+
+          return yield* toAttrs(zone, specHash, pages);
         }),
 
         // bunny.net has no call that deletes a Shield zone; it goes away
@@ -1008,13 +1122,13 @@ export const ZoneProvider = () =>
         delete: Effect.fn(function* ({ output }) {
           const shieldZoneId = output.shieldZoneId;
           yield* Effect.gen(function* () {
-            yield* update({
-              shieldZoneId,
-              shieldZone: {
-                wafEnabled: false,
-                ...(output.plan === "basic" ? {} : { planType: 0 }),
-              },
-            });
+            // What the paid plan added goes first: a zone back on Basic
+            // refuses those calls.
+            for (const page of output.responsePages ?? []) {
+              yield* deletePage({ shieldZoneId, pageType: PAGE_TYPES[page] }).pipe(
+                Effect.catchTag("CustomResponsePagePlanRequired", () => Effect.void),
+              );
+            }
             const scanning = yield* getScanning({ shieldZoneId });
             if (scanning.data?.isEnabled) {
               yield* updateScanning({ shieldZoneId, isEnabled: false });
@@ -1029,12 +1143,19 @@ export const ZoneProvider = () =>
                 });
               }
             }
+            yield* update({
+              shieldZoneId,
+              shieldZone: {
+                wafEnabled: false,
+                ...(output.plan === "basic" ? {} : { planType: 0 }),
+              },
+            });
           }).pipe(Effect.catchTag("ShieldZoneNotFound", () => Effect.void));
         }),
 
         lookup: Effect.fn(function* ({ pullZoneId }) {
           const zone = yield* observe(undefined, pullZoneId);
-          return zone ? yield* toAttrs(zone, undefined) : undefined;
+          return zone ? yield* toAttrs(zone, undefined, []) : undefined;
         }),
       };
     }),

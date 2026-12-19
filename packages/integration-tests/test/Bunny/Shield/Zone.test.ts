@@ -240,7 +240,7 @@ test.provider(
 );
 
 // What the free Basic plan refuses, each as its typed tag. These prove the
-// gate of the lifecycle below, at no cost.
+// gate of the paid lifecycle in Advanced.test.ts, at no cost.
 test.provider(
   "the Basic plan refuses bot detection, API Guardian, curated lists and custom pages",
   (stack) =>
@@ -318,130 +318,6 @@ test.provider(
 
       yield* stack.destroy();
       expect(yield* waitUntilGone(deployed.cdn.pullZoneId)).toEqual("gone");
-    }),
-  { tags, timeout: 120_000 },
-);
-
-const openApiSpec = `openapi: 3.0.3
-info:
-  title: Orders
-  version: "1.0.0"
-paths:
-  /orders:
-    post:
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [sku]
-              properties:
-                sku:
-                  type: string
-      responses:
-        "201":
-          description: Created
-`;
-
-// Bot detection, the curated access lists, API Guardian and white-label
-// pages need the Advanced Shield plan, which bunny.net bills per zone and
-// month. Set BUNNY_TEST_SHIELD_ADVANCED=1 on an account that may be billed
-// for it; the test puts its zone on `advanced` and destroys it.
-test.provider.skipIf(!process.env.BUNNY_TEST_SHIELD_ADVANCED)(
-  "the Advanced plan: bot detection, curated lists, API Guardian",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-
-      const program = (step: "first" | "second") =>
-        Effect.gen(function* () {
-          const cdn = yield* Bunny.CDN.PullZone("Site", { originUrl: "https://example.com" });
-          const zone = yield* Bunny.Shield.Zone("Shield", {
-            pullZoneId: cdn.pullZoneId,
-            plan: "advanced",
-            whitelabelResponsePages: step === "first",
-            botDetection: {
-              executionMode: step === "first" ? "log" : "challenge",
-              requestIntegrity: step === "first" ? "low" : "high",
-              ipAddress: "medium",
-              browserFingerprint: { sensitivity: "medium", aggression: "low" },
-            },
-            accessLists:
-              step === "first"
-                ? {
-                    "TOR Exit Nodes": { action: "challenge" },
-                    "FireHOL L1": { action: "block" },
-                  }
-                : { "TOR Exit Nodes": { action: "block" } },
-            apiGuardian: {
-              enabled: true,
-              executionMode: step === "first" ? "log" : "block",
-              unmatchedPathAction: "log",
-              openApiSpec,
-              endpoints: [
-                {
-                  method: "POST",
-                  path: "/orders",
-                  validateRequestBody: step === "second",
-                  rateLimit: { type: "ip", requestCount: 20, timeframe: 60 },
-                },
-              ],
-            },
-          });
-          return { cdn, zone };
-        });
-
-      const created = yield* stack.deploy(program("first"));
-      const shieldZoneId = created.zone.shieldZoneId;
-      expect(created.zone.plan).toEqual("advanced");
-      expect(created.zone.apiGuardianSpecHash).toMatch(/^[0-9a-f]{64}$/);
-      expect((yield* zoneOf(shieldZoneId))?.whitelabelResponsePages).toEqual(true);
-      const bots = yield* shield.getCurrentBotDetection({ shieldZoneId });
-      expect(bots.data?.executionMode).toEqual(0);
-      expect(bots.data?.requestIntegrity.sensitivity).toEqual(1);
-      const managed = (yield* shield.getAccessLists({ shieldZoneId })).managedLists ?? [];
-      expect(
-        managed.filter((list) => list.isEnabled).map((list) => [list.name, list.action]),
-      ).toEqual([
-        ["TOR Exit Nodes", 3],
-        ["FireHOL L1", 2],
-      ]);
-      const guardian = yield* shield.getAPIGuardian({ shieldZoneId });
-      expect(guardian.data?.configuration.isEnabled).toEqual(true);
-      expect(guardian.data?.configuration.executionMode).toEqual(0);
-      expect(guardian.data?.endpoints?.[0]?.rateLimitingRequestCount).toEqual(20);
-
-      const updated = yield* stack.deploy(program("second"));
-      expect(updated.zone.shieldZoneId).toEqual(shieldZoneId);
-      expect(updated.zone.apiGuardianSpecHash).toEqual(created.zone.apiGuardianSpecHash);
-      expect((yield* zoneOf(shieldZoneId))?.whitelabelResponsePages).toEqual(false);
-      const botsAfter = yield* shield.getCurrentBotDetection({ shieldZoneId });
-      expect(botsAfter.data?.executionMode).toEqual(1);
-      expect(botsAfter.data?.requestIntegrity.sensitivity).toEqual(3);
-      const managedAfter = (yield* shield.getAccessLists({ shieldZoneId })).managedLists ?? [];
-      // The list dropped from the props is switched off.
-      expect(
-        managedAfter.filter((list) => list.isEnabled).map((list) => [list.name, list.action]),
-      ).toEqual([["TOR Exit Nodes", 2]]);
-      const guardianAfter = yield* shield.getAPIGuardian({ shieldZoneId });
-      expect(guardianAfter.data?.configuration.executionMode).toEqual(1);
-      expect(guardianAfter.data?.endpoints?.[0]?.validateRequestBodySchema).toEqual(true);
-
-      const plan = yield* stack.plan(program("second"));
-      expect(Object.values(plan.resources).map((node) => node.action)).toEqual(["noop", "noop"]);
-
-      // Destroying only the Shield zone's resource stops the billing.
-      yield* stack.deploy(
-        Effect.gen(function* () {
-          const cdn = yield* Bunny.CDN.PullZone("Site", { originUrl: "https://example.com" });
-          return { cdn };
-        }),
-      );
-      expect((yield* zoneOf(shieldZoneId))?.planType).toEqual(0);
-
-      yield* stack.destroy();
-      expect(yield* waitUntilGone(created.cdn.pullZoneId)).toEqual("gone");
     }),
   { tags, timeout: 120_000 },
 );

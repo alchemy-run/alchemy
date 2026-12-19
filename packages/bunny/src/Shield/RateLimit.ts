@@ -31,21 +31,21 @@ const COUNTER_KEYS = [
 /**
  * What Shield does once the limit is exceeded: refuse the client's requests
  * for `blockTime` (`rateLimit`), only record it (`log`), or ask the visitor
- * to prove they are human (`challenge`, paid plans).
+ * to prove they are human (`challenge`, Advanced plan or higher).
  */
 export type RateLimitAction = Exclude<(typeof ACTIONS)[number], "">;
 
 /**
  * What requests are counted per: the client's IP address, the `Host`
- * header, or (paid plans) the country, city, ASN, organization, JA4 TLS
+ * header, or (Advanced plan or higher) the country, city, ASN, organization, JA4 TLS
  * fingerprint, or IP address and JA4 together.
  */
 export type RateLimitCounterKey = (typeof COUNTER_KEYS)[number];
 
-/** Length of the counting window, in seconds. Above 10 needs a paid plan. */
+/** Length of the counting window, in seconds. Above 10 needs the Advanced plan or higher. */
 export type RateLimitTimeframe = 1 | 10 | 60 | 300 | 900 | 3600;
 
-/** How long an offending client stays limited, in seconds. Above 60 needs a paid plan. */
+/** How long an offending client stays limited, in seconds. Above 60 needs the Advanced plan or higher. */
 export type RateLimitBlockTime = 30 | 60 | 300 | 900 | 1800 | 3600;
 
 export interface RateLimitProps extends RuleMatchProps {
@@ -106,7 +106,9 @@ export type RateLimit = Resource<
  *
  * A rate limit belongs to its Shield zone. The Basic plan allows two per
  * zone, a `timeframe` of at most 10 seconds and a `blockTime` of at most a
- * minute; more than that fails the deploy with bunny.net's plan error.
+ * minute; more than that fails the deploy with bunny.net's plan error. The
+ * Advanced plan allows 10 per zone (Business 25) with every `timeframe`,
+ * `blockTime`, `counterKey` and the `challenge` action.
  *
  * :::caution
  * Changing `shieldZoneId` replaces the rate limit: it is created on the new

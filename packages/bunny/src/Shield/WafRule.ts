@@ -70,7 +70,9 @@ export type WafRule = Resource<
  *
  * A rule belongs to its Shield zone. Custom WAF rules need the Advanced
  * Shield plan or higher: on the free Basic plan the zone's limit is zero,
- * and creating one fails the deploy with `CustomWafRuleLimitReached`.
+ * and creating one fails the deploy with `CustomWafRuleLimitReached`. The
+ * Advanced plan allows 10 rules per zone with up to 10 conditions each, and
+ * every variable, operator and action; the Business plan allows 25 rules.
  *
  * :::caution
  * Changing `shieldZoneId` replaces the rule: it is created on the new Shield

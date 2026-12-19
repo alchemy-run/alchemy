@@ -82,7 +82,8 @@ export type AccessList = Resource<
  *
  * A list belongs to its Shield zone. The Basic plan allows one custom list
  * per zone, with 1000 entries; a second one fails the deploy with
- * `AccessListLimitReached`. The lists bunny.net curates (VPNs, Tor exit
+ * `AccessListLimitReached`. The Advanced plan allows 5 lists with 5000
+ * entries between them, the Business plan 10 with 15000. The lists bunny.net curates (VPNs, Tor exit
  * nodes, …) are switched on with the zone's `accessLists` prop instead.
  *
  * :::caution
