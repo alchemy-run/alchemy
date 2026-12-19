@@ -221,6 +221,18 @@ pub const ROWS: &[Row] = &[
     runs("library", "Array.fromOption", ""),
     runs(
         "library",
+        "Array.contains",
+        "Array.contains(list, value), by what the values are",
+    ),
+    runs("library", "Array.append", "Array.append(list, value)"),
+    runs("library", "Array.takeRight", "Array.takeRight(list, count)"),
+    runs(
+        "library",
+        "Array.dedupe",
+        "each value once, by what the values are",
+    ),
+    runs(
+        "library",
         "Array.map",
         "Array.map(list, f): what a list is asked, with the list first",
     ),
@@ -295,6 +307,11 @@ pub const ROWS: &[Row] = &[
     runs("library", "Stream.runHead", ""),
     runs("library", "Stream.runCollect", ""),
     runs("library", "Stream.runDrain", ""),
+    runs(
+        "library",
+        "Predicate.isTagged",
+        "with the value first, or the tag alone",
+    ),
     runs("library", "Optic.id", ""),
     runs("library", "Optic.replace", ""),
     runs("library", "DateTime.formatIsoDate", ""),

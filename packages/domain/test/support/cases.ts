@@ -87,6 +87,8 @@ const placeGiven = (a) => { const l = [a]; l[0] = 2; return l[0]; };
 let outer = 1;
 const outerGiven = () => { outer = 2; return outer; };
 const spreading = (a, b, c) => a + b * 10 + (c ?? 0) * 100;
+const Shape = Schema.TaggedUnion({ Dot: {}, Box: { side: Schema.Int.check(Schema.isGreaterThan(0)) } });
+const Pin = Schema.TaggedStruct("Pin", { at: Schema.Number, note: Schema.optional(Schema.String) });
 `;
 
 export const cases: ReadonlyArray<Case> = [
@@ -499,6 +501,49 @@ export const cases: ReadonlyArray<Case> = [
   {
     rows: ["library:Result.succeed", "library:Result.isSuccess"],
     js: "Result.isSuccess(Result.succeed(s.one)) && !Result.isSuccess(Result.fail(s.one))",
+  },
+  {
+    rows: ["library:Array.contains"],
+    js: "Array.contains(s.list, 3) && !Array.contains(s.list, 9) && Array.contains([{ a: [1], b: 2 }], { b: 2, a: [1] }) && Array.contains([0 / 0], 0 / 0) && Array.contains([0], -0) && !Array.contains([s.pair], { a: 2 })",
+  },
+  {
+    rows: ["library:Array.append"],
+    js: "Array.append(s.list, 4).length === 4 && Array.append(s.list, 4)[3] === 4 && s.list.length === 3",
+  },
+  {
+    rows: ["library:Array.takeRight"],
+    js: "`${Array.takeRight(s.list, 2)}` === '1,2' && Array.takeRight(s.list, 9).length === 3 && Array.takeRight(s.list, -1).length === 0 && `${Array.takeRight(s.list, 1.9)}` === '2' && Array.takeRight(s.list, 0 / 0).length === 0",
+  },
+  {
+    // Under a name of the file's own, the module is the same one.
+    rows: ["library:Array.dedupe"],
+    js: "`${Array.dedupe([1, 1, 2, 1])}` === '1,2' && Arr.dedupe([{ a: 1, b: 2 }, { b: 2, a: 1 }]).length === 1 && Arr.dedupe(s.none).length === 0 && Arr.dedupe([0 / 0, 0 / 0]).length === 1 && Arr.dedupe([0, -0]).length === 1",
+  },
+  {
+    rows: ["library:Predicate.isTagged"],
+    js: "Predicate.isTagged({ _tag: 'a' }, 'a') && !Predicate.isTagged('a')({ _tag: 'b' }) && Predicate.isTagged('a')({ _tag: 'a' }) && !Predicate.isTagged(s.nothing, 'a') && !Predicate.isTagged('a')(s.one)",
+  },
+  // A tagged union: its cases, what asks whether a value is one, and what picks by the tag.
+  {
+    rows: ["library:Schema.*"],
+    js: "Shape.match(Shape.cases.Box.make({ side: s.two }), { Dot: () => 0, Box: (box) => box.side }) === 2 && Shape.match({ Dot: () => 5, Box: () => 6 })(Shape.cases.Dot.make({})) === 5",
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Shape.matchOrElse(Shape.cases.Dot.make({}), { Box: () => 'box' }, (other) => other._tag) === 'Dot' && Shape.matchOrElse({ Box: () => 'box' }, () => 'other')({ _tag: 'Box', side: 1 }) === 'box'",
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Shape.guards.Box({ _tag: 'Box', side: s.one }) && !Shape.guards.Box({ _tag: 'Box', side: s.zero }) && !Shape.guards.Box({ _tag: 'Box', side: s.half }) && !Shape.guards.Box({ _tag: 'Box' }) && !Shape.guards.Box({ _tag: 'Dot' }) && !Shape.guards.Dot(s.nothing) && Shape.guards.Dot({ _tag: 'Dot', more: 1 })",
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Shape.isAnyOf(['Dot'])(Shape.cases.Dot.make({})) && !Shape.isAnyOf(['Dot'])({ _tag: 'Box', side: 1 }) && Shape.isAnyOf(['Dot', 'Box'])({ _tag: 'Box', side: 1 })",
+  },
+  {
+    // `make` gives the tag, keeps the order the schema declares, and drops what it does not.
+    rows: ["library:Schema.*"],
+    js: "Pin.make({ at: s.one })._tag === 'Pin' && `${Object.keys(Pin.make({ note: 'n', at: s.one, more: 1 }))}` === '_tag,at,note' && `${Object.keys(Shape.cases.Dot.make({}))}` === '_tag'",
   },
   {
     rows: ["library:Result.fail", "library:Result.isFailure"],
