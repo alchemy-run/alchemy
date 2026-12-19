@@ -137,7 +137,8 @@ export type ServerDeclaration<
 /**
  * Declare the server separately from the Layer that implements it. Export the
  * declaration by name and the registration Layer as the default export of main.
- * Before `register`, supply the server's own handlers. After `register`, supply
+ * Start with a single handler Layer, `Layer.mergeAll(...)` for multiple handlers,
+ * or `Layer.empty` for a server with no functions. After `register`, supply
  * its component Layers. The default export must include every component, even
  * when you assemble a nested component's Layers here at the root. Convex builds
  * only the handlers for the component it is running.
@@ -146,8 +147,7 @@ export type ServerDeclaration<
  * export const Press = Convex.Server("Press", {
  *   functions: [Read], components: [Archive],
  * });
- * export default Press.make().pipe(
- *   Layer.provide(ReadLive),
+ * export default ReadLive.pipe(
  *   Press.register({ main: import.meta.url }),
  *   Layer.provide(ArchiveLive),
  * );

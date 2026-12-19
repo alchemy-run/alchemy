@@ -81,9 +81,6 @@ export const definition = <
     declare readonly functions: Fns;
   }
   const registration: Context.Key<Owner<Name, Fns>, Registration> = Key;
-  // Project just this declaration’s handlers out of the supplied services.
-  const make = (): Layer.Layer<Handlers, never, Handlers> =>
-    Layer.effectContext(Effect.map(Effect.context<Handlers>(), Context.pick(...props.functions)));
 
   // Capture the fully provided handler Layer as a value. Only child
   // registrations are evaluated here, so each Layer builds in its own runtime.
@@ -108,5 +105,5 @@ export const definition = <
           return { handlers, children, source };
         }),
       );
-  return { name, ...props, registration, make, register };
+  return { name, ...props, registration, register };
 };

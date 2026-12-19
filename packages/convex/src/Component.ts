@@ -178,10 +178,7 @@ const declared = <
  *
  * ```typescript
  * const Archive = Convex.Component("archive", { functions: [Save, Recent] });
- * const ArchiveLive = Archive.make().pipe(
- *   Layer.provide([SaveLive, RecentLive]),
- *   Archive.register,
- * );
+ * const ArchiveLive = Layer.mergeAll(SaveLive, RecentLive).pipe(Archive.register);
  * ```
  *
  * A component of the app, with the name that the app mounts it under.

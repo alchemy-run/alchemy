@@ -16,8 +16,6 @@ export const Press = Convex.Server("Press", {
   crons: [Convex.cronJob("Publish", Cron.parseUnsafe("0 0 * * *"), Publish)],
 });
 
-export const handlers = Press.make().pipe(
-  Layer.provide([SubmitLive, ReadLive, PublishLive, PrintLive]),
-);
+export const handlers = Layer.mergeAll(SubmitLive, ReadLive, PublishLive, PrintLive);
 
 export default handlers.pipe(Press.register({ main: import.meta.url }), Layer.provide(ArchiveLive));

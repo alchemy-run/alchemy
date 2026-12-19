@@ -24,7 +24,7 @@ const StampLive = Layer.effect(
     });
   }),
 );
-export const VaultLive = Vault.make().pipe(Layer.provide(StampLive), Vault.register);
+export const VaultLive = StampLive.pipe(Vault.register);
 
 export class Copy extends Convex.Query<Copy>()("entries:copy", {
   args: Headline,
@@ -32,8 +32,4 @@ export class Copy extends Convex.Query<Copy>()("entries:copy", {
 }) {}
 export const Archive = Convex.Component("archive", { functions: [Copy], components: [Vault] });
 const CopyLive = Layer.succeed(Copy, (entry) => Vault.run(Stamp, entry));
-export const ArchiveLive = Archive.make().pipe(
-  Layer.provide(CopyLive),
-  Archive.register,
-  Layer.provide(VaultLive),
-);
+export const ArchiveLive = CopyLive.pipe(Archive.register, Layer.provide(VaultLive));

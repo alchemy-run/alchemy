@@ -9,9 +9,9 @@ import { ReadLive } from "./read.ts";
 export const typeChecks = () => {
   const register = Press.register({ main: import.meta.url });
   // @ts-expect-error a single handler cannot implement the whole server
-  register(Press.make().pipe(Layer.provide(ReadLive)));
+  register(ReadLive);
   // @ts-expect-error the archive's query still needs its implementation
-  Archive.register(Archive.make());
+  Archive.register(Layer.empty);
   // @ts-expect-error the stack still needs the archive's registration
   const closed: Layer.Layer<typeof Press.registration.Identifier> = register(handlers);
   // @ts-expect-error a component can only call functions in its public API

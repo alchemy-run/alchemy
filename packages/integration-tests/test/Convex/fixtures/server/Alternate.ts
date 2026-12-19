@@ -5,10 +5,9 @@ import { handlers, Press } from "./Backend.ts";
 
 export { Press };
 
-const Alternate = Archive.make().pipe(
-  Layer.provide(Layer.succeed(Copy, ({ headline }) => Effect.succeed(`Alternate: ${headline}`))),
-  Archive.register,
-);
+const Alternate = Layer.succeed(Copy, ({ headline }) =>
+  Effect.succeed(`Alternate: ${headline}`),
+).pipe(Archive.register);
 
 export default handlers.pipe(
   Press.register({ main: import.meta.url }),
