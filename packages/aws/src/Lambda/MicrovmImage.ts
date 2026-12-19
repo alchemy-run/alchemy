@@ -6,7 +6,7 @@ import type { Input } from "alchemy/Input";
 import { Platform } from "alchemy/Platform";
 import type { Main } from "alchemy/Platform";
 import type { Resource } from "alchemy/Resource";
-import type { ProcessContext } from "alchemy/Runtime/Process";
+import type { ProcessContext } from "alchemy/Runtime/ServerHost";
 import * as Effect from "effect/Effect";
 import * as AWSBindings from "../AWSBindings.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";

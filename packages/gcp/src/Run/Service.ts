@@ -5,12 +5,12 @@ import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import { Unowned } from "alchemy/AdoptPolicy";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import type { PackageInstall } from "alchemy/Bundle/InstalledPackages";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved, stripExportEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { type LookupMethod, Resource, type ResourceBinding } from "alchemy/Resource";
-import { type ServerHost } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { tagRecord } from "alchemy/Tags";
 import type { ExtraFile } from "alchemy/Util/extraFiles";
 import * as Data from "effect/Data";
@@ -39,7 +39,9 @@ import {
   alchemyRuntimeEnv,
   isManagedServiceAccount,
   mergeContainerEnv,
-  mountCloudSqlInstances,
+  clearStaleBoundVolumes,
+  connectBoundVolumes,
+  mountBoundVolumes,
   releaseHostIdentity,
   resolveHostIdentity,
 } from "../HostRuntime.ts";
@@ -74,6 +76,7 @@ import {
   type BoundContainer,
   type Container,
 } from "./Container.ts";
+import { publicInvokerGrant, ServiceRpcPublic } from "./RpcExposure.ts";
 
 const DEFAULT_IMAGE = "us-docker.pkg.dev/cloudrun/container/hello";
 const MAX_NAME_LENGTH = 49;
@@ -285,7 +288,7 @@ export type ServiceProps = PlatformProps & {
    * Region (`us-central1`, `europe-west1`, …). Immutable — changing it
    * replaces the service. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -359,6 +362,18 @@ export type ServiceProps = PlatformProps & {
    */
   runtime?: ContainerRuntime;
   /**
+   * Container image. Beside `main`, the base the bundled program is built
+   * on, in place of the {@link runtime}'s own (`node:26-slim`, `oven/bun:1`):
+   * use it for system packages or native modules the bundle can't carry
+   * (ffmpeg, sharp); it needs the runtime's binary (`node` or `bun`) on its
+   * `PATH`. Without `main`, the image the main container
+   * (`template.containers[0]`) runs as is — shorthand for setting it on the
+   * container. A tag is resolved when the revision is created, so pin a
+   * digest to keep revisions reproducible.
+   * @default the runtime's base image with `main`; else the container's `image`
+   */
+  image?: string;
+  /**
    * HTTP port the Effect-native program listens on (Cloud Run injects
    * `PORT`). Only used with `main`.
    * @default 8080
@@ -391,11 +406,12 @@ export type ServiceProps = PlatformProps & {
   build?: Bundle.BundleConfig & BuildCacheOptions & { install?: PackageInstall };
   /**
    * Host files or directories baked into the image next to `main`
-   * (`dest` is relative to `/app`; `"."` merges into `/app`). When set on
-   * an external (non-Effect) `main`, the program is not bundled: `main`
-   * is copied as-is and run by `node` on `node:26-slim`. Content-hashed,
-   * so a changed file rolls out a new revision. `GCP.Website.*` uses this
-   * to ship framework build output.
+   * (`dest` is relative to `/app`; `"."` merges into `/app`), e.g. a web
+   * app's build output an Effect program serves with `HttpStaticServer`.
+   * When set on an external (non-Effect) `main`, the program is not
+   * bundled: `main` is copied as-is and run by `node` on `node:26-slim`.
+   * Content-hashed, so a changed file rolls out a new revision.
+   * `GCP.Website.*` uses this to ship framework build output.
    */
   extraFiles?: ReadonlyArray<ExtraFile>;
 };
@@ -619,6 +635,36 @@ export type ServiceShape = Main<ServiceServices>;
  * `worker.name` is an Output that resolves to the container's name in the
  * revision, so the proxy starts after it.
  *
+ * ### Choosing the image
+ * **Example:** Run a prebuilt image
+ * ```typescript
+ * const hello = yield* GCP.Run.Service("hello", {
+ *   image: "us-docker.pkg.dev/cloudrun/container/hello@sha256:…",
+ *   invokerIamDisabled: true,
+ * });
+ * ```
+ * `image` is shorthand for the main container's image
+ * (`template.containers[0].image`).
+ *
+ * **Example:** Run `main` on a base image with system packages
+ * ```typescript
+ * export class Transcoder extends GCP.Run.Service<Transcoder>()(
+ *   "Transcoder",
+ *   {
+ *     main: import.meta.url,
+ *     runtime: "bun",
+ *     // an image with ffmpeg and bun installed
+ *     image: "us-docker.pkg.dev/my-project/images/bun-ffmpeg:1",
+ *   },
+ *   Effect.gen(function* () {
+ *     return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+ *   }),
+ * ) {}
+ * ```
+ * Beside `main`, `image` is the base the bundle is built on, in place of
+ * the runtime's own; changing it builds a new image and rolls a new
+ * revision.
+ *
  * ### Effect-native Function with bindings
  * **Example:** Publish tweets to Pub/Sub, cache in Memorystore
  * ```typescript
@@ -758,17 +804,7 @@ export class ServiceReconciling extends Data.TaggedError("GCP.Run.ServiceReconci
   state: string;
 }> {}
 
-/**
- * The service returns RPC methods but `invokerIamDisabled` is set, so
- * anyone could call them.
- */
-export class ServiceRpcPublic extends Data.TaggedError("GCP.Run.ServiceRpcPublic")<{
-  id: string;
-}> {
-  override get message() {
-    return `GCP.Run.Service ${this.id} returns RPC methods but sets invokerIamDisabled, so they would be public. Keep the IAM invoker check on and call it with GCP.Run.InvokeService.`;
-  }
-}
+export { ServiceRpcPublic };
 
 export class ServiceStillExists extends Data.TaggedError("GCP.Run.ServiceStillExists")<{
   resourceName: string;
@@ -863,6 +899,9 @@ const desiredTemplate = (news: ServiceProps): cloudrun.GoogleCloudRunV2RevisionT
     containers: [
       {
         ...main,
+        // Beside `main`, `image` is the bundle's base, and the built image
+        // replaces this one.
+        image: news.image ?? main.image,
         startupProbe: news.startupProbe ?? main.startupProbe,
         livenessProbe: news.livenessProbe ?? main.livenessProbe,
       },
@@ -997,13 +1036,13 @@ const containerNeedsSync = (
     }
     if (
       container.resources?.cpuIdle !== undefined &&
-      container.resources.cpuIdle !== current.resources?.cpuIdle
+      container.resources.cpuIdle !== (current.resources?.cpuIdle === true)
     ) {
       return true;
     }
     if (
       container.resources?.startupCpuBoost !== undefined &&
-      container.resources.startupCpuBoost !== current.resources?.startupCpuBoost
+      container.resources.startupCpuBoost !== (current.resources?.startupCpuBoost === true)
     ) {
       return true;
     }
@@ -1043,10 +1082,10 @@ const containerNeedsSync = (
 
 const scalingFingerprint = (scaling: ServiceScaling | undefined) =>
   JSON.stringify({
-    min: scaling?.minInstanceCount ?? null,
+    min: scaling?.minInstanceCount ?? 0,
     max: scaling?.maxInstanceCount ?? null,
     mode: scaling?.scalingMode ?? "",
-    manual: scaling?.manualInstanceCount ?? null,
+    manual: scaling?.manualInstanceCount ?? 0,
   });
 
 const trafficFingerprint = (traffic: TrafficTarget[] | undefined) =>
@@ -1115,16 +1154,10 @@ const templateNeedsSync = (
   ) {
     return true;
   }
-  if (
-    desired.vpcAccess !== undefined &&
-    JSON.stringify(desired.vpcAccess) !== JSON.stringify(current.vpcAccess ?? {})
-  ) {
+  if (desired.vpcAccess !== undefined && !deepEqual(desired.vpcAccess, current.vpcAccess ?? {})) {
     return true;
   }
-  if (
-    desired.volumes !== undefined &&
-    JSON.stringify(desired.volumes) !== JSON.stringify(current.volumes ?? [])
-  ) {
+  if (desired.volumes !== undefined && !deepEqual(desired.volumes, current.volumes ?? [])) {
     return true;
   }
   if (
@@ -1194,6 +1227,7 @@ const toAttrs = (
 const sourceOf = (news: ServiceProps, main: string) => ({
   main,
   runtime: news.runtime,
+  image: news.image,
   handler: news.handler ?? "default",
   build: news.build,
   extraFiles: news.extraFiles,
@@ -1318,7 +1352,8 @@ const makeServiceProvider = () =>
   Service.Provider.of({
     stables: ["name", "serviceId", "project", "location", "uid", "createTime"],
 
-    diff: Effect.fn(function* ({ news, olds, output }) {
+    diff: Effect.fn(function* ({ news: desired, olds, output }) {
+      const news = stripExportEffects(desired);
       if (!isResolved(news)) return undefined;
       const env = yield* GcpEnvironment.current;
       const previousId = olds?.serviceId ?? output?.serviceId;
@@ -1403,13 +1438,25 @@ const makeServiceProvider = () =>
       }),
 
     reconcile: Effect.fn(function* ({ id, news, output, bindings, session }) {
-      if (news.invokerIamDisabled === true && news.env?.[RPC_METHODS_ENV] !== undefined) {
-        return yield* new ServiceRpcPublic({ id });
+      const servesRpcMethods = news.env?.[RPC_METHODS_ENV] !== undefined;
+      if (servesRpcMethods && news.invokerIamDisabled === true) {
+        return yield* new ServiceRpcPublic({ service: id, via: "sets invokerIamDisabled" });
       }
       const env = yield* GcpEnvironment.current;
       const serviceId = yield* toId(id, news.serviceId, output?.serviceId);
       const location = normalizeLocation(news.location ?? output?.location, env.region);
       const name = resourceName(env.project, location, serviceId);
+      if (servesRpcMethods) {
+        // A public invoker grant (a `GCP.IAM.Member` or one made by hand)
+        // opens the service just like `invokerIamDisabled`.
+        const policy = yield* cloudrun
+          .getIamPolicyProjectsLocationsServices({ resource: name })
+          .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+        const grant = publicInvokerGrant(policy);
+        if (grant !== undefined) {
+          return yield* new ServiceRpcPublic({ service: id, via: `${grant} on its IAM policy` });
+        }
+      }
       const parent = `projects/${env.project}/locations/${location}`;
       const desiredLabels = {
         ...toLabels(news.labels),
@@ -1483,9 +1530,12 @@ const makeServiceProvider = () =>
         ];
       }
 
-      const mounted = mountCloudSqlInstances(template, hostBindings);
+      const mounted = mountBoundVolumes(template, hostBindings);
       template.volumes = mounted.volumes;
       template.containers = mounted.containers;
+      const connected = yield* connectBoundVolumes(template, hostBindings);
+      template.vpcAccess = connected.vpcAccess;
+      template.executionEnvironment = connected.executionEnvironment;
 
       // `Redacted` env values go to Secret Manager before the service
       // account is granted to read them, and both before the revision.
@@ -1578,6 +1628,7 @@ const makeServiceProvider = () =>
       const trafficChanged =
         news.traffic !== undefined &&
         trafficFingerprint(current.traffic) !== trafficFingerprint(news.traffic);
+      Object.assign(template, clearStaleBoundVolumes(template, current.template));
       const templateChanged = templateNeedsSync(template, current.template);
 
       if (

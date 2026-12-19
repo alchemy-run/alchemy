@@ -3,6 +3,7 @@ import { Decrypt } from "@alchemy.run/gcp/KMS/Decrypt";
 import { Encrypt } from "@alchemy.run/gcp/KMS/Encrypt";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { fromBase64, toBase64 } from "../KeyWrap.ts";
 import { type KeptKeyOptions, keptReceiptKey, ReceiptKey, ReceiptKeyError } from "../ReceiptKey.ts";
 
@@ -85,7 +86,7 @@ export const KmsReceiptKey = <E = never, R = never>(
         make: Effect.gen(function* () {
           const signing = yield* Effect.sync(() => crypto.getRandomValues(new Uint8Array(32)));
           const sealed = yield* encrypt({
-            plaintext: toBase64(signing),
+            plaintext: Redacted.make(toBase64(signing)),
             additionalAuthenticatedData: PURPOSE,
           }).pipe(Effect.mapError(failed));
           if (sealed.ciphertext === undefined) return yield* missing();
@@ -94,15 +95,15 @@ export const KmsReceiptKey = <E = never, R = never>(
           { key: Uint8Array<ArrayBuffer>; wrapped: Uint8Array<ArrayBuffer> },
           ReceiptKeyError
         >,
-        unwrap: ((wrapped: Uint8Array<ArrayBuffer>) =>
-          Effect.gen(function* () {
-            const opened = yield* decrypt({
-              ciphertext: toBase64(wrapped),
-              additionalAuthenticatedData: PURPOSE,
-            }).pipe(Effect.mapError(failed));
-            if (opened.plaintext === undefined) return yield* missing();
-            return fromBase64(opened.plaintext);
-          })) as unknown as (
+        unwrap: Effect.fn(function* (wrapped: Uint8Array<ArrayBuffer>) {
+          const opened = yield* decrypt({
+            ciphertext: toBase64(wrapped),
+            additionalAuthenticatedData: PURPOSE,
+          }).pipe(Effect.mapError(failed));
+          if (opened.plaintext === undefined) return yield* missing();
+          // Cloud KMS decodes the plaintext as a secret (`Redacted`); the key is used as bytes.
+          return opened.plaintext.pipe(Redacted.value, fromBase64);
+        }) as unknown as (
           wrapped: Uint8Array<ArrayBuffer>,
         ) => Effect.Effect<Uint8Array<ArrayBuffer>, ReceiptKeyError>,
       });

@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -198,12 +199,12 @@ export const NotificationWebhookProvider = () =>
       // Cloudflare's update only accepts `name`; `url` and `secret` are
       // immutable, so a change to either needs a new destination.
       if (!isResolved(news)) return undefined;
-      const oldUrl = output?.url ?? olds?.url;
+      const oldUrl = unmaskUrl(output?.url, olds?.url) ?? olds?.url;
       if (oldUrl !== undefined && oldUrl !== news.url) {
         return { action: "replace" } as const;
       }
-      const oldSecret = olds?.secret === undefined ? undefined : Redacted.value(olds.secret);
-      const newSecret = news.secret === undefined ? undefined : Redacted.value(news.secret);
+      const oldSecret = reveal(olds?.secret);
+      const newSecret = reveal(news.secret);
       if (olds !== undefined && oldSecret !== newSecret) {
         return { action: "replace" } as const;
       }
@@ -224,14 +225,14 @@ export const NotificationWebhookProvider = () =>
       // Owned path: refresh by the persisted webhook id.
       if (output?.webhookId) {
         const observed = yield* observeWebhook(acct, output.webhookId);
-        if (observed) return toWebhookAttributes(observed, acct);
+        if (observed) return toWebhookAttributes(observed, acct, olds?.url ?? output.url);
       }
 
       // Cold read: no persisted id (state-persistence failure) — find the
       // deterministic physical name in the account's webhook list.
       const name = yield* createWebhookName(id, olds?.name);
       const match = yield* findWebhookByName(acct, name);
-      if (match) return toWebhookAttributes(match, acct);
+      if (match) return toWebhookAttributes(match, acct, olds?.url ?? output?.url);
       return undefined;
     }),
 
@@ -241,7 +242,7 @@ export const NotificationWebhookProvider = () =>
       // Inputs are resolved to concrete values by the engine before
       // reconcile runs.
       const url = news.url as string;
-      const secret = news.secret === undefined ? undefined : Redacted.value(news.secret);
+      const secret = news.secret;
 
       // 1. Observe — by cached id first, then by deterministic name.
       let observed: ObservedWebhook | undefined;
@@ -284,7 +285,7 @@ export const NotificationWebhookProvider = () =>
           });
         }
         const fresh = yield* observeWebhook(accountId, created.id);
-        return toWebhookAttributes(fresh ?? { id: created.id }, accountId);
+        return toWebhookAttributes(fresh ?? { id: created.id, url }, accountId, url);
       }
 
       // 3. Sync — only `name` is mutable; `diff` replaces the destination
@@ -305,11 +306,11 @@ export const NotificationWebhookProvider = () =>
             }),
           );
         const fresh = yield* observeWebhook(accountId, observed.id);
-        return toWebhookAttributes(fresh ?? observed, accountId);
+        return toWebhookAttributes(fresh ?? observed, accountId, url);
       }
 
       // 4. Return.
-      return toWebhookAttributes(observed, accountId);
+      return toWebhookAttributes(observed, accountId, url);
     }),
 
     delete: Effect.fn(function* ({ output }) {
@@ -376,14 +377,30 @@ const findWebhookByName = (accountId: string, name: string) =>
     Effect.map((w) => (w === undefined ? undefined : narrowWebhook(w))),
   );
 
+/**
+ * Cloudflare masks a destination's URL in responses, keeping only its origin:
+ * `https://hooks.example.com/...`. Keep the URL we created it with when the
+ * observed one is its masked form, so `url` stays the real destination and
+ * `diff` doesn't see a change on every deploy.
+ */
+const unmaskUrl = (observed: string | undefined, known: string | undefined) => {
+  if (observed === undefined || known === undefined) return observed;
+  if (!observed.endsWith("/...")) return observed;
+  const origin = observed.slice(0, -"/...".length);
+  return known === origin || known.startsWith(`${origin}/`) || known.startsWith(`${origin}?`)
+    ? known
+    : observed;
+};
+
 const toWebhookAttributes = (
   observed: ObservedWebhook,
   accountId: string,
+  knownUrl?: string,
 ): NotificationWebhookAttributes => ({
   webhookId: observed.id,
   accountId,
   name: observed.name ?? "",
-  url: observed.url ?? "",
+  url: unmaskUrl(observed.url, knownUrl) ?? "",
   type: observed.type,
   createdAt: observed.createdAt,
 });

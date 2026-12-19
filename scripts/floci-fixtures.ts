@@ -675,7 +675,7 @@ const ensureRdsProxySecret = (ledger: Array<Cleanup>) =>
       .createSecret({
         Name: RDS_PROXY_SECRET,
         Description: "Standing DB proxy credentials for the Floci test run",
-        SecretString: JSON.stringify({ username: "alchemy", password }),
+        SecretString: Redacted.make(JSON.stringify({ username: "alchemy", password })),
         Tags: [{ Key: FIXTURE_TAG_KEY, Value: FIXTURE_TAG_VALUE }],
       })
       .pipe(
@@ -1336,7 +1336,7 @@ const ensureQAppsInstance = (ledger: Array<Cleanup>) =>
 const linkWhatsAppBusinessAccount = (ledger: Array<Cleanup>) =>
   Effect.gen(function* () {
     const callback = yield* socialmessaging.associateWhatsAppBusinessAccount({
-      signupCallback: { accessToken: NAME },
+      signupCallback: { accessToken: Redacted.make(NAME) },
     });
     const result = callback.signupCallbackResult;
     const [id, pending] = Object.entries(result?.linkedAccountsWithIncompleteSetup ?? {})[0] ?? [];
@@ -1351,7 +1351,7 @@ const linkWhatsAppBusinessAccount = (ledger: Array<Cleanup>) =>
     yield* socialmessaging.associateWhatsAppBusinessAccount({
       setupFinalization: {
         associateInProgressToken: result.associateInProgressToken,
-        phoneNumbers: [{ id: phoneNumberId, twoFactorPin: "123456" }],
+        phoneNumbers: [{ id: phoneNumberId, twoFactorPin: Redacted.make("123456") }],
       },
     });
     yield* register(ledger, {

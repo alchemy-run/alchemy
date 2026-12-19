@@ -1,150 +1,255 @@
-import { stripVTControlCharacters } from "node:util";
-import { redactText } from "alchemy/Util/Redaction";
+import * as Retry from "@distilled.cloud/convex/Retry";
+import * as Push from "@distilled.cloud/convex/unstable/functions";
+import * as ResponseValidation from "@distilled.cloud/core/response-validation";
+import { collectRedactedSecrets, redactText } from "alchemy/Util/Redaction";
+import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
-import * as Stream from "effect/Stream";
-import { findConvexCli } from "./cli.ts";
+import * as Schedule from "effect/Schedule";
+import { fromDeployment } from "../Credentials.ts";
+import type { PushRequest } from "./bundle/pushRequest.ts";
+import { ConcurrentPush, type EnvSyncPlan, readEnv, restoreEnv, writeEnv } from "./env.ts";
+import { createPolicy, retryRead } from "./retry.ts";
+import { checkSchema, hasValidIndexes } from "./schemaChecks.ts";
 
-/** Where `convex deploy` pushes, and the credential it pushes with. */
-export type PushTarget =
-  | { readonly kind: "cloud"; readonly url: string; readonly deployKey: Redacted.Redacted<string> }
-  | {
-      readonly kind: "selfHosted";
-      readonly url: string;
-      readonly adminKey: Redacted.Redacted<string>;
-    };
+/** Where the push goes, and the key it is sent with. */
+export interface PushTarget {
+  readonly url: string;
+  readonly token: Redacted.Redacted<string>;
+}
 
-/** `convex deploy` failed, or exited 0 without saying where it pushed. */
+/** A request of the push failed before the commit. The deployment still runs the earlier code. */
 export class CodePushFailed extends Data.TaggedError("CodePushFailed")<{
+  /** What the deployment answered, with every secret removed. */
   readonly message: string;
-  readonly exitCode: number | undefined;
-  /** The last lines of the CLI output, with every secret removed. */
-  readonly outputTail: string;
+  readonly step: "evaluateSchema" | "startPush" | "waitForSchema" | "finishPush";
+  /** The kind of failure, such as `InvalidConfig` or `BadAdminKey`. */
+  readonly code: string;
 }> {}
 
-/** The CLI pushed somewhere other than the target. */
-export class PushTargetMismatch extends Data.TaggedError("PushTargetMismatch")<{
+/** Documents in the deployment do not match the pushed schema. Nothing was committed. */
+export class SchemaValidationFailed extends Data.TaggedError("SchemaValidationFailed")<{
+  /** The backend may quote a private document, so omit its raw diagnostic. */
   readonly message: string;
-  readonly expected: string;
-  readonly actual: string;
+  /** The table with the document that does not match, when the deployment names one. */
+  readonly tableName: string | undefined;
+  /** The component of the schema. Empty for the app. */
+  readonly componentPath: string;
 }> {}
 
-const DEPLOYED_LINE = /Deployed Convex functions to (https?:\/\/\S+)/;
-const TAIL_LINES = 20;
-const MIN_SECRET_LENGTH = 8;
+/** The commit was sent and no clear answer came back, so the new code may be live. */
+export class PushOutcomeUnknown extends Data.TaggedError("PushOutcomeUnknown")<{
+  readonly message: string;
+  readonly url: string;
+}> {}
 
-/** The origin the CLI reports in its "Deployed Convex functions to <url>" line. */
-export const parseDeployedUrl = (output: string): string | undefined => {
-  const match = DEPLOYED_LINE.exec(stripVTControlCharacters(output))?.[1];
-  return match !== undefined && URL.canParse(match) ? new URL(match).origin : undefined;
-};
+/** Answers of `finishPush` that say the deployment committed nothing. */
+const REFUSALS: ReadonlySet<Push.FinishPushError["_tag"]> = new Set([
+  "BadAdminKey",
+  "MalformedAccessToken",
+  "OperationNotPermitted",
+  "BadJsonBody",
+  "PushMessageTooLong",
+  "BadRequest",
+  "Unauthorized",
+  "Forbidden",
+  "NotFound",
+  "Conflict",
+  "UnprocessableEntity",
+  "TooManyRequests",
+  "Locked",
+  // Raised before anything is sent.
+  "ConfigError",
+  "InvalidInput",
+]);
 
-/**
- * The CLI's environment: this process's variables without any `CONVEX_*`
- * name, which could select another deployment. HOME stays, because Node
- * version managers find `node` through it; the key in the env file takes
- * precedence over a login saved on this machine.
- */
-export const cliEnvironment = (
-  env: Readonly<Record<string, string | undefined>>,
-): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(env).filter(
-      (entry): entry is [string, string] =>
-        entry[1] !== undefined && !entry[0].toUpperCase().startsWith("CONVEX_"),
+/** Write variables and push code under the same rollback rules. */
+export const pushCode = (input: {
+  readonly request: PushRequest;
+  readonly target: PushTarget;
+  readonly observed: Readonly<Record<string, string | undefined>>;
+  readonly desired: Readonly<Record<string, string>>;
+  readonly plan: EnvSyncPlan;
+  readonly skipLargeIndexesCheck: boolean;
+  readonly allowUnstagingSchema: boolean;
+}) => {
+  const { url, token: adminKey } = input.target;
+  const { observed, desired, plan } = input;
+  const key = Redacted.value(adminKey);
+  const secrets = [
+    key,
+    key.slice(key.indexOf("|") + 1),
+    ...collectRedactedSecrets(Redacted.make([observed, desired])),
+  ].filter((secret) => secret.length > 0);
+  const redact = (text: string) => redactText(text, secrets, "[REDACTED]");
+  // The answer of startPush holds every variable of the deployment, so an
+  // error keeps only the tag and the message of what failed.
+  const failed =
+    (step: CodePushFailed["step"]) =>
+    (error: { readonly _tag: string; readonly message: string }) =>
+      new CodePushFailed({
+        step,
+        code: error._tag,
+        message: redact(`${step} failed on ${url} with ${error._tag}: ${error.message}`),
+      });
+  // No retry, as in the CLI: a repeat could commit this code with the
+  // variable values of the other deploy.
+  const concurrent = (answer: string) =>
+    new ConcurrentPush({
+      message: redact(
+        `Another push or a change of a variable ran on ${url} at the same time (${answer}). This push did not commit. Environment variables were left in place to avoid overwriting another writer. Check them before deploying again.`,
+      ),
+    });
+
+  // The key travels in each body, so the credentials hold only the address.
+  const onTarget = Effect.provide(fromDeployment({ url }));
+
+  const onEnv = Effect.provide(fromDeployment(input.target));
+  const undo = onEnv(restoreEnv(plan.restore, desired)).pipe(
+    Effect.catch((error) =>
+      Effect.logWarning(
+        `Could not confirm environment rollback on ${url} (${error._tag}). Check the variables before retrying.`,
+      ),
     ),
   );
 
-/** The last lines of `output`, without colour codes and with every secret replaced. */
-export const redactOutput = (output: string, secrets: ReadonlyArray<string>): string =>
-  redactText(
-    stripVTControlCharacters(output),
-    secrets.filter((secret) => secret.length >= MIN_SECRET_LENGTH),
-    "[REDACTED]",
-  )
-    .split(/\r?\n|\r/)
-    .filter((line) => line.trim() !== "")
-    .slice(-TAIL_LINES)
-    .join("\n");
-
-const envFileOf = (target: PushTarget) =>
-  target.kind === "cloud"
-    ? `CONVEX_DEPLOY_KEY=${Redacted.value(target.deployKey)}\n`
-    : `CONVEX_SELF_HOSTED_URL=${target.url}\nCONVEX_SELF_HOSTED_ADMIN_KEY=${Redacted.value(target.adminKey)}\n`;
-
-const secretOf = (target: PushTarget) =>
-  Redacted.value(target.kind === "cloud" ? target.deployKey : target.adminKey);
-
-/**
- * Runs the app's own `convex deploy` against `target` and returns the origin
- * it pushed to. The CLI gets its credentials only from an env file in a fresh
- * temporary directory, removed afterwards whatever happens.
- */
-export const runConvexDeploy = Effect.fn(function* (input: {
-  readonly rootDir: string;
-  readonly target: PushTarget;
-  /** More values to keep out of the error text, such as secret variables. */
-  readonly secrets: ReadonlyArray<string>;
-}) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const cli = yield* findConvexCli(input.rootDir);
-  const secret = secretOf(input.target);
-  const secrets = [secret, secret.slice(secret.indexOf("|") + 1), ...input.secrets];
-  const expected = new URL(input.target.url).origin;
-
-  const result = yield* Effect.scoped(
-    Effect.gen(function* () {
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-convex-push-" });
-      const envFile = path.join(dir, "deploy.env");
-      yield* fs.writeFileString(envFile, envFileOf(input.target), { mode: 0o600 });
-      const parent = yield* Effect.sync(() => ({ ...process.env }));
-      const child = yield* spawner.spawn(
-        ChildProcess.make(cli, ["deploy", "--yes", "--env-file", envFile], {
-          cwd: path.resolve(input.rootDir),
-          env: cliEnvironment(parent),
-          extendEnv: false,
-          stdin: "ignore",
-          stdout: "pipe",
-          stderr: "pipe",
-        }),
+  // No code is committed yet. Even a failed write may have reached Convex.
+  const prepare = Effect.gen(function* () {
+    if (plan.before.length) yield* onEnv(writeEnv(plan.before));
+    const body = { ...input.request, adminKey };
+    if (!input.skipLargeIndexesCheck || !input.allowUnstagingSchema) {
+      const evaluation = yield* Push.evaluateSchema(body).pipe(
+        retryRead,
+        Effect.provide(ResponseValidation.additionalProperties),
+        onTarget,
+        Effect.mapError(failed("evaluateSchema")),
       );
-      const [exitCode, stdout, stderr] = yield* Effect.all(
-        [
-          child.exitCode,
-          child.stdout.pipe(Stream.decodeText(), Stream.mkString),
-          child.stderr.pipe(Stream.decodeText(), Stream.mkString),
-        ],
-        { concurrency: "unbounded" },
-      );
-      return { exitCode: Number(exitCode), output: `${stdout}\n${stderr}` };
-    }),
+      if (!evaluation?.componentSchemaEvaluations?.[""]) {
+        return yield* failed("evaluateSchema")({
+          _tag: "MissingRootSchemaEvaluation",
+          message: "Convex returned no schema evaluation for the root app.",
+        });
+      }
+      if (!input.skipLargeIndexesCheck && !hasValidIndexes(evaluation)) {
+        return yield* failed("evaluateSchema")({
+          _tag: "InvalidIndexPrediction",
+          message: "Convex returned incomplete or invalid index predictions.",
+        });
+      }
+      yield* checkSchema(evaluation, {
+        url,
+        skipLargeIndexesCheck: input.skipLargeIndexesCheck,
+        allowUnstagingSchema: input.allowUnstagingSchema,
+      });
+    }
+    const started = yield* Push.startPush(body).pipe(
+      Effect.provide(ResponseValidation.additionalProperties),
+      onTarget,
+      Effect.mapError(failed("startPush")),
+    );
+    // startPush returns opaque version strings. Read the actual values once
+    // here. Convex checks for later changes when finishPush commits.
+    if (Object.keys(desired).length || plan.after.length) {
+      const live = yield* onEnv(readEnv());
+      if (
+        Object.entries(desired).some(([name, value]) => live[name] !== value) ||
+        plan.after.some(({ name }) => live[name] !== observed[name])
+      )
+        return yield* concurrent("environment variables changed before startPush");
+    }
+    const wait = Push.waitForSchema({ adminKey, schemaChange: started.schemaChange }).pipe(
+      retryRead,
+      onTarget,
+      Effect.mapError(failed("waitForSchema")),
+      // Distilled passes this response through as an unvalidated JSON value.
+      Effect.filterOrFail(
+        (result) => typeof result?.type === "string",
+        () =>
+          failed("waitForSchema")({
+            _tag: "UnexpectedSchemaStatus",
+            message: "Convex returned no schema status.",
+          }),
+      ),
+    );
+    // Bound the entire validation, including slow or stalled long polls.
+    // Leave time to undo environment writes before the two-hour key expires.
+    const schema = yield* wait.pipe(
+      Effect.repeat({
+        while: (result) => result.type === "inProgress",
+        schedule: Schedule.spaced("1 second"),
+      }),
+      Effect.timeoutOrElse({
+        duration: "90 minutes",
+        orElse: () =>
+          Effect.fail(
+            failed("waitForSchema")({
+              _tag: "SchemaTimeout",
+              message: "Schema validation did not complete within 90 minutes.",
+            }),
+          ),
+      }),
+    );
+    const status: string = schema.type;
+    if (schema.type === "complete") return started;
+    if (schema.type === "failed") {
+      return yield* new SchemaValidationFailed({
+        tableName: schema.tableName ?? undefined,
+        componentPath: schema.componentPath,
+        message: redact(
+          `The documents${schema.tableName ? ` in table ${schema.tableName}` : ""} on ${url} do not match the new schema.\nChange the schema or the documents, then deploy again.`,
+        ),
+      });
+    }
+    if (schema.type === "raceDetected") {
+      return yield* concurrent("the schema of this push was replaced by another push");
+    }
+    // The commit follows only an explicit `complete`.
+    return yield* failed("waitForSchema")({
+      _tag: "UnexpectedSchemaStatus",
+      message: `the deployment gave the schema status ${status}, which is not complete`,
+    });
+  });
+
+  const commit = (started: Push.StartPushResponse) =>
+    Push.finishPush({ adminKey, startPush: started, dryRun: false }).pipe(
+      // Repeated only when the deployment throttled the request, and a
+      // throttled request did nothing. After a lost answer, a repeat could
+      // be refused and hide a commit.
+      Retry.policy(createPolicy),
+      Effect.provide(ResponseValidation.additionalProperties),
+      onTarget,
+      // A missing commit reply has an unknown outcome. Never retry or undo it.
+      Effect.timeout("5 minutes"),
+      Effect.mapError((error) =>
+        error._tag === "SchemaAlreadyOverwritten" || error._tag === "RaceDetected"
+          ? concurrent(error.message)
+          : error._tag !== "TimeoutError" && REFUSALS.has(error._tag)
+            ? failed("finishPush")(error)
+            : new PushOutcomeUnknown({
+                url,
+                message: redact(
+                  `The push to ${url} may have been applied: finishPush gave no clear answer (${error._tag}: ${error.message}). The environment variables were not put back. Deploy again.`,
+                ),
+              }),
+      ),
+      Effect.tapError((error) => (error._tag === "CodePushFailed" ? undo : Effect.void)),
+    );
+
+  // The commit is not interrupted, so its outcome always decides the undo.
+  return Effect.uninterruptibleMask((restore) =>
+    restore(prepare).pipe(
+      // Convex has no conditional environment write. Restoring a snapshot after
+      // a race could overwrite a newer value or recreate a deleted variable.
+      Effect.onError((cause) =>
+        cause.reasons.some(
+          (reason) => Cause.isFailReason(reason) && reason.error instanceof ConcurrentPush,
+        )
+          ? Effect.void
+          : undo,
+      ),
+      Effect.flatMap(commit),
+      Effect.asVoid,
+    ),
   );
-
-  const actual = parseDeployedUrl(result.output);
-  if (result.exitCode !== 0 || actual === undefined) {
-    const outputTail = redactOutput(result.output, secrets);
-    return yield* new CodePushFailed({
-      exitCode: result.exitCode,
-      outputTail,
-      message:
-        result.exitCode === 0
-          ? `convex deploy exited 0 but never said where it pushed. Last output:\n${outputTail}`
-          : `convex deploy failed with exit code ${result.exitCode}. Last output:\n${outputTail}`,
-    });
-  }
-  if (actual !== expected) {
-    return yield* new PushTargetMismatch({
-      expected,
-      actual,
-      message: `convex deploy pushed to ${actual}, not ${expected}. Check that convex.json or .env.local in the app folder does not select another deployment.`,
-    });
-  }
-  return actual;
-});
+};

@@ -1,5 +1,6 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { serveProbes } from "../../bindingHost.ts";
 
 /** Cluster → config → workstation, on the project's `default` network. */
@@ -61,7 +62,11 @@ export default class WorkstationsBindingsHost extends GCP.Function<WorkstationsB
         ),
         generateAccessToken: generateAccessToken({ ttl: "600s" }).pipe(
           Effect.map((token) => ({
-            hasToken: (token.accessToken ?? "").length > 0,
+            hasToken:
+              (Redacted.isRedacted(token.accessToken)
+                ? Redacted.value(token.accessToken)
+                : (token.accessToken ?? "")
+              ).length > 0,
             expireTime: token.expireTime,
           })),
         ),

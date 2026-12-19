@@ -33,7 +33,7 @@ export const PostAnswerLive = PostAnswer.make(
 
 The outer Effect runs where the process is yielded, so bindings it declares are part of the deploy. A tool with nothing to build passes the handler alone: `Add.make(({ a, b }) => ({ sum: a + b }))`.
 
-Bind in that outer Effect, never outside the tool: a plan lists each tool with what it binds, and a handler that uses a client bound elsewhere (one it closed over or was handed) fails that call with `CapabilityDenied`.
+Bind in that outer Effect, never outside the tool: a tool may use only what it binds while it is built, and a handler that uses a client bound elsewhere (one it closed over or was handed) fails that call with `CapabilityDenied`.
 
 More: [Declare a tool](https://alchemy.run/ai/tools#declare-a-tool), [Use a binding](https://alchemy.run/ai/tools#use-a-binding), [A tool uses only what it binds](https://alchemy.run/ai/tools#a-tool-uses-only-what-it-binds).
 
@@ -74,7 +74,7 @@ More: [Work in the sandbox](https://alchemy.run/ai/tools#work-in-the-sandbox).
 
 ## Coding tools
 
-`AI.Bash`, `AI.Read`, `AI.Edit`, `AI.Write`, `AI.Grep`, `AI.Glob`, or all six as `AI.CodingTools`. They are names: provide `Pi.CodingTools` or `OpenCode.CodingTools`, and an `AI.Sandboxes` Layer.
+`AI.Bash`, `AI.Read`, `AI.Edit`, `AI.Write`, `AI.Grep`, `AI.Glob`, or all six as `AI.CodingTools`. They are names: provide `Pi.CodingTools` or `OpenCode.CodingTools`, and an `AI.Sandboxes` Layer. On Claude Managed Agents, `AIAWS.ManagedAgentsCodingTools` are Claude's own, and need no other sandbox.
 
 More: [Mention them in a process](https://alchemy.run/ai/coding-tools#mention-them-in-a-process).
 
@@ -110,6 +110,52 @@ export const FastLive = AIOpenAI.Model(Fast, { model: "gpt-5.4-mini" });
 `AI.DefaultModel(Smart)` is required by every process. A mentioned model can be chosen at `start`, per message (`{ model: Fast }`), or by a session when it starts another.
 
 More: [Back it with an LLM](https://alchemy.run/ai/models#back-it-with-an-llm), [Use Anthropic](https://alchemy.run/ai/models#use-anthropic), [Use OpenAI](https://alchemy.run/ai/models#use-openai), [Set the default model](https://alchemy.run/ai/models#set-the-default-model).
+
+## State a session keeps
+
+`AI.ThreadState` is typed state every session has, stored beside its transcript. The model never reads it.
+
+```typescript
+// src/Phase.state.ts
+export class Phase extends AI.ThreadState("phase", {
+  schema: Schema.Struct({ phase: Schema.Literals(["research", "draft", "publish"]) }),
+  initial: { phase: "research" },
+}) {}
+
+// in a tool: the state of the session whose model made the call
+export const AdvanceLive = Advance.make(
+  Effect.fn(function* () {
+    yield* Phase.set({ phase: "draft" });
+  }),
+);
+
+// from outside: name the session
+yield* engineer.get(taskId).state(Phase).update((state) => ({ ...state, phase: "publish" }));
+```
+
+More: [Thread state](https://alchemy.run/ai/thread-state), [Read and write it from outside](https://alchemy.run/ai/thread-state#read-and-write-it-from-outside).
+
+## Delegation
+
+A tool or a model may list Effect RPC middleware. A session of a process that mentions it is started `as` what the middleware provides, and every call runs through the middleware as that person:
+
+```typescript
+export class Refund extends AI.Tool<Refund>()("refund", {
+  description: "Refund one of the customer's orders.",
+  parameters: Schema.Struct({ orderId: Schema.String }),
+  success: Schema.Struct({ refunded: Schema.String }),
+  middleware: [Session], // provides Customer, a RequestContext
+}) {}
+
+export class Smart extends AI.Model<Smart>()("smart", { middleware: [Session, SpendCap] }) {}
+
+yield* support.start("ada-1", { as: Customer.context("ada"), model: Smart });
+```
+
+- A handler reads `yield* Customer` only when its tool lists a middleware that provides it.
+- A middleware that only says who is calling needs no Layer; one that checks something (`requires: Customer`) needs one where the process runs.
+
+More: [Delegation](https://alchemy.run/ai/delegation).
 
 ## An MCP server
 

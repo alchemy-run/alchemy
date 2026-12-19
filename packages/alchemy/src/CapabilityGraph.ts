@@ -42,6 +42,7 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -101,11 +102,6 @@ export interface Term {
   readonly bindings: ReadonlyArray<Permission>;
   /** The terms it uses. */
   readonly references: ReadonlyArray<Reference>;
-  /**
-   * The runtime's bindings that are this term's own resources, by name: the
-   * Durable Objects of a Domain model's aggregates, views and policies.
-   */
-  readonly resources?: ReadonlyArray<string>;
 }
 
 /** The kind of the frame around what a runtime hosts: a Durable Object. It is not a term. */
@@ -125,8 +121,6 @@ export interface CapabilityGraphShape {
   readonly label: (frame: Frame, name: string) => void;
   /** Every permission reachable from the frames of a named term. */
   readonly ofFrame: (kind: NamedFrameKind, name: string) => ReadonlyArray<Permission>;
-  /** Record that one of the runtime's bindings is a resource of a term. */
-  readonly owns: (kind: string, name: string, resource: string) => void;
   /** Mark a frame's term as having no host. */
   readonly unhosted: (frame: Frame) => void;
   /** Record what hosts a term that is not built inside its host. */
@@ -179,17 +173,12 @@ export const makeCapabilityGraph = (): CapabilityGraphShape => {
   const hosting = new Map<string, string>();
   /** A value given out for a term → the term's id. */
   const standing = new WeakMap<object, string>();
-  /** Term id → the bindings that are its resources. */
-  const owned = new Map<string, Set<string>>();
   /** key → frames whose build produced it (several when two Layers
    *  provide one tag). */
   const providersByKey = new Map<string, Set<Frame>>();
   /** the produced service VALUE → its frame: disambiguates by identity
    *  when two Layers provide the same key. */
   const providersByValue = new WeakMap<object, Frame>();
-
-  const isObject = (value: unknown): value is object =>
-    (typeof value === "object" || typeof value === "function") && value !== null;
 
   /** Term id → the frames built under that name. */
   const named = new Map<string, Set<Frame>>();
@@ -198,7 +187,7 @@ export const makeCapabilityGraph = (): CapabilityGraphShape => {
   const NONE: ReadonlySet<Frame> = new Set();
 
   const providersOf = (key: string, value: unknown): ReadonlySet<Frame> => {
-    if (isObject(value)) {
+    if (Predicate.isObjectKeyword(value)) {
       const term = standing.get(value);
       if (term !== undefined) {
         const built = named.get(term);
@@ -303,7 +292,7 @@ export const makeCapabilityGraph = (): CapabilityGraphShape => {
       for (const [key, value] of services) {
         // The innermost Layer that produced a value finished first, and is
         // its provider. A Layer that merges others only passes theirs on.
-        if (isObject(value)) {
+        if (Predicate.isObjectKeyword(value)) {
           if (providersByValue.has(value)) continue;
           providersByValue.set(value, frame);
         }
@@ -327,12 +316,6 @@ export const makeCapabilityGraph = (): CapabilityGraphShape => {
       (frame as { name: string | undefined }).name = name;
     },
     ofFrame: (kind, name) => closure(frames.filter((f) => f.kind === kind && f.name === name)),
-    owns: (kind, name, resource) => {
-      const id = `${kind}:${name}`;
-      const set = owned.get(id);
-      if (set === undefined) owned.set(id, new Set([resource]));
-      else set.add(resource);
-    },
     unhosted: (frame) => {
       loose.add(frame);
     },
@@ -340,7 +323,7 @@ export const makeCapabilityGraph = (): CapabilityGraphShape => {
       hosting.set(`${kind}:${name}`, host);
     },
     stands: (kind, name, value) => {
-      if (isObject(value)) standing.set(value, `${kind}:${name}`);
+      if (Predicate.isObjectKeyword(value)) standing.set(value, `${kind}:${name}`);
     },
     refers: (frame, relation, kind, name) => {
       const reference = { relation, to: `${kind}:${name}` };
@@ -461,18 +444,6 @@ export const makeCapabilityGraph = (): CapabilityGraphShape => {
           });
         }
       }
-      // A term known only by its resources (a Domain model) is a term too.
-      for (const [id, resources] of owned) {
-        const at = id.indexOf(":");
-        const known = terms.get(id) ?? {
-          id,
-          kind: id.slice(0, at),
-          name: id.slice(at + 1),
-          bindings: [],
-          references: [],
-        };
-        terms.set(id, { ...known, resources: [...resources].sort() });
-      }
       return [...terms.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
     },
     ofService: (key) => closure(providersByKey.get(key) ?? []),
@@ -486,7 +457,6 @@ export const makeCapabilityGraph = (): CapabilityGraphShape => {
       references.clear();
       loose.clear();
       hosting.clear();
-      owned.clear();
       providersByKey.clear();
       named.clear();
       alone.clear();
@@ -557,15 +527,6 @@ export const refer = (relation: string, kind: string, name: string): Effect.Effe
           if (term !== undefined && term.kind !== HOST) graph.refers(term, relation, kind, name);
         }),
       );
-
-/**
- * Record that one of the runtime's bindings is a resource of a term:
- * `own("Model", "Board", "Board.IssueAggregate")`. Without a graph it does nothing.
- */
-export const own = (kind: string, name: string, resource: string): Effect.Effect<void> =>
-  globalThis.__ALCHEMY_RUNTIME__
-    ? Effect.void
-    : recording(Effect.void, (graph) => Effect.sync(() => graph.owns(kind, name, resource)));
 
 /**
  * Record what hosts a term that is not built inside its host:
@@ -850,7 +811,7 @@ export const calling = (kind: NamedFrameKind, name: string) => {
     Effect.provideService(effect, CurrentCaller, caller);
 };
 
-/** A term used a binding the plan does not list under it. */
+/** A term used a binding it does not bind where it is built. */
 export class CapabilityDenied extends Data.TaggedError("CapabilityDenied")<{
   /** The kind of term that made the call: `Tool`. */
   readonly kind: string;
@@ -919,7 +880,7 @@ const held = (
         term: caller.name,
         binding,
         targets,
-        message: `${caller.kind} ${caller.name} used ${what}, which the plan does not list under it. Bind it where the ${caller.kind.toLowerCase()} is built.`,
+        message: `${caller.kind} ${caller.name} used ${what}, which it does not bind where it is built. Bind it where the ${caller.kind.toLowerCase()} is built.`,
       }),
     );
   };
@@ -940,8 +901,6 @@ const held = (
     }
     return value;
   };
-  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a client that is an Effect, of any shape
-  if (Effect.isEffect(client)) return guard(client);
   if (typeof client !== "function" && (typeof client !== "object" || client === null)) {
     return client;
   }
@@ -964,6 +923,18 @@ const held = (
     methods.set(prop, { from: value, to });
     return to;
   };
+  if (Effect.isEffect(client)) {
+    // An Effect client may carry members too (a secret's `get` and `raw`).
+    // The held Effect answers for its own fields; the rest are the client's,
+    // held like any other client's members.
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a client that is an Effect, of any shape
+    const effect = guard(client) as object;
+    return new Proxy(effect, {
+      get: (target, prop, receiver) =>
+        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a client that is an Effect, of any shape
+        prop in target ? Reflect.get(target, prop, receiver) : member(client, prop, client),
+    });
+  }
   return new Proxy(
     client,
     typeof client === "function"

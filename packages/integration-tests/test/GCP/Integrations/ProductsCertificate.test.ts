@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as integrations from "@distilled.cloud/gcp/integrations_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { CERT_A_PEM, KEY_A_PEM } from "../Compute/fixtures/https-proxy-cert.ts";
@@ -66,7 +67,7 @@ test.provider(
             description: "client tls",
             rawCertificate: {
               sslCertificate: CERT_A_PEM,
-              encryptedPrivateKey: KEY_A_PEM,
+              encryptedPrivateKey: Redacted.make(KEY_A_PEM),
             },
           });
         }),

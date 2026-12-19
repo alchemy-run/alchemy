@@ -1,12 +1,16 @@
 import * as NodeHttp from "node:http";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
+import { DockerLive } from "@alchemy.run/docker";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Layer from "effect/Layer";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
@@ -14,6 +18,7 @@ import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as pathe from "pathe";
 import { WebSocketServer } from "ws";
+import { privateEchoImage } from "../../Docker/Runtime.ts";
 import { cloneFixture } from "../Utils/Fixture.ts";
 import { expectResponse } from "../Utils/Http.ts";
 import { expectWorkerExists, waitForWorkerToBeDeleted } from "../Utils/Worker.ts";
@@ -31,6 +36,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 const tempRoot = pathe.resolve(import.meta.dirname, "../../../.tmp");
 const fixtureDir = pathe.resolve(import.meta.dirname, "vite-runtime-fixture");
 const containerFixtureDir = pathe.resolve(import.meta.dirname, "vite-container-runtime-fixture");
+const privateContainerFixtureDir = pathe.resolve(import.meta.dirname, "vite-container-fixture");
 const partyserverFixtureDir = pathe.resolve(import.meta.dirname, "vite-partyserver-fixture");
 const sensitiveFilesFixtureDir = pathe.resolve(import.meta.dirname, "vite-sensitive-files-fixture");
 const SENSITIVE_FILES = [
@@ -148,6 +154,7 @@ const deploySite = (stack: Test.ScratchStack, mode: Mode, options: { domain?: st
             EXTERNAL_WORKFLOW: Cloudflare.Workflow(`ViteRuntimeExternal${mode}`, {
               className: "MyWorkflow",
               scriptName: workerB.workerName,
+              workflowName: workerB.env.MY_WORKFLOW.workflowName,
             }),
             NAMED_ENTRYPOINT: Cloudflare.WorkerEntrypoint("NamedEntrypoint"),
             LEGACY_ENTRYPOINT: Cloudflare.WorkerEntrypoint("legacy"),
@@ -745,6 +752,59 @@ describe.concurrent(
             ),
           ).toEqual([]);
         }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.ignore)), logLevel),
+      {
+        tags: ["provider:cloudflare:container", "provider:cloudflare:worker", "local"],
+        timeout: 300_000,
+      },
+    );
+
+    // A private `image` with `registry` under `alchemy dev`: the Vite Worker's
+    // runtime runs in a child process, so the Container's registry password
+    // crosses a process boundary on its way to the `docker pull`.
+    devTest.provider(
+      "Vite runtime: a private Container image pulls with its registry credentials (dev)",
+      (stack) =>
+        Effect.gen(function* () {
+          const { image, credentials } = yield* privateEchoImage();
+          yield* stack.destroy();
+          const rootDir = yield* cloneFixture(privateContainerFixtureDir, {
+            prefix: "alchemy-vite-private-container-",
+            tempRoot,
+            entries: ["index.html", "package.json", "vite.config.ts", "src"],
+          });
+          const site = yield* stack.deploy(
+            Cloudflare.Website.Vite("VitePrivateContainer", {
+              rootDir,
+              main: "./src/worker.ts",
+              workersDev: true,
+              compatibility: { date: "2026-03-17", flags: ["nodejs_compat"] },
+              memo: { include: ["**/*"] },
+              assets: { runWorkerFirst: ["/api/*"] },
+              env: {
+                ECHO: Cloudflare.Container("VitePrivateEchoContainer", {
+                  className: "EchoObject",
+                  image,
+                  registry: credentials,
+                }),
+              },
+              dev: { port: 0 },
+            }),
+          );
+          const url = site.url!.replace(/\/$/, "");
+          // The echo image reflects the request as JSON; "method" only appears
+          // in a real echo response, never in an error page.
+          yield* expectResponse(`${url}/api/echo`, (res) =>
+            res.status === 200 && res.body.includes("method")
+              ? undefined
+              : `${res.status} ${res.body.slice(0, 300)}`,
+          );
+        }).pipe(
+          Effect.ensuring(stack.destroy().pipe(Effect.ignore)),
+          Effect.provide(
+            Layer.provideMerge(DockerLive, Layer.merge(NodeServices.layer, FetchHttpClient.layer)),
+          ),
+          logLevel,
+        ),
       {
         tags: ["provider:cloudflare:container", "provider:cloudflare:worker", "local"],
         timeout: 300_000,
@@ -1559,8 +1619,9 @@ describe.concurrent(
       { tags: ["provider:cloudflare:worker", "local"], timeout: 180_000 },
     );
 
-    // `stream-binding`: the preview URL is on the dev server's own origin
-    // (the port it actually bound) under `/__cf_local/stream`.
+    // `stream-binding`: the preview URL is under `/__cf_local/stream` on the
+    // origin of the runtime that owns local storage: the dev server's own,
+    // or another runtime's when several share `.alchemy/local` (both serve it).
     runtimeTests(
       "Vite runtime: Stream uploads return a local preview URL",
       (url) =>
@@ -1568,7 +1629,7 @@ describe.concurrent(
           const upload = yield* fetchText(`${url}/stream/upload`);
           const { preview, id } = JSON.parse(upload.body) as { preview: string; id: string };
           expect(id).toBeTruthy();
-          expect(preview).toBe(`${new URL(url).origin}/__cf_local/stream/${id}/watch`);
+          expect(new URL(preview).pathname).toBe(`/__cf_local/stream/${id}/watch`);
           const video = yield* fetchText(preview);
           expect(video.status).toBe(200);
         }),

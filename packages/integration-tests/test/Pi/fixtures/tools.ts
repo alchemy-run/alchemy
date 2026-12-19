@@ -57,11 +57,16 @@ export const GlobLive = AI.Glob.make(
 );
 
 /** The `codemode` section of the system prompt a conversation was last sent, if it has one. */
-export const codemodeSection = (messages: unknown): string | undefined => {
+export const codemodeSection = (messages: unknown): string | undefined =>
+  promptSection(messages, "codemode");
+
+/** The last text of the system prompt section `key` in a conversation's messages. */
+export const promptSection = (messages: unknown, key: string): string | undefined => {
+  const pattern = new RegExp(`<${key}>\\n([\\s\\S]*?)\\n</${key}>`);
   const found: string[] = [];
   const visit = (value: unknown): void => {
     if (typeof value === "string") {
-      const match = /<codemode>\n([\s\S]*?)\n<\/codemode>/.exec(value);
+      const match = pattern.exec(value);
       if (match) found.push(match[1]!);
     } else if (Array.isArray(value)) value.forEach(visit);
     else if (value !== null && typeof value === "object") Object.values(value).forEach(visit);
@@ -69,6 +74,21 @@ export const codemodeSection = (messages: unknown): string | undefined => {
   visit(messages);
   return found.at(-1);
 };
+
+/** The programs a conversation's model sent the `codemode` tool, as it wrote them. */
+export const codemodePrograms = (
+  messages: ReadonlyArray<{ readonly role: string; readonly content?: unknown }>,
+): ReadonlyArray<string> =>
+  messages.flatMap((message) =>
+    message.role === "assistant" && Array.isArray(message.content)
+      ? message.content.flatMap(
+          (part: { type?: string; name?: string; arguments?: Record<string, unknown> }) =>
+            part.type === "toolCall" && part.name === "codemode"
+              ? Object.values(part.arguments ?? {}).filter((value) => typeof value === "string")
+              : [],
+        )
+      : [],
+  );
 
 /** A tool declared with its implementation: its Effect binds what the tool uses. */
 export class SaveNote extends AI.Tool<SaveNote>()(
@@ -86,3 +106,22 @@ export class SaveNote extends AI.Tool<SaveNote>()(
     });
   }),
 ) {}
+
+/** The phase a conversation is in: state kept beside its transcript. */
+export class Phase extends AI.ThreadState("phase", {
+  schema: Schema.Struct({ phase: Schema.Literals(["research", "draft", "publish"]) }),
+  initial: { phase: "research" },
+}) {}
+
+/** A tool that writes the state of the conversation whose model called it. */
+export const Advance = AI.Tool(
+  "advance",
+  {
+    description: "Say the research is done, so drafting can start. Call it when asked to advance.",
+    parameters: Schema.Struct({}),
+    success: Schema.Struct({ phase: Schema.String }),
+  },
+  Effect.fn(function* () {
+    return yield* Phase.update(() => ({ phase: "draft" as const }));
+  }),
+);

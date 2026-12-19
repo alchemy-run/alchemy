@@ -534,17 +534,26 @@ export const make = (kit: Kit) => {
     return method && native(key, (args, site) => method(self, args, site));
   };
 
-  /** `String.startsWith(prefix)(self)`: the arguments first, then the string. */
-  const curried =
-    (name: string, key: string = name): Model =>
-    (args) =>
-      Effect.succeed(
-        native(`String.${name}`, ([self], site) =>
-          self && Compare.textual(self)
-            ? methods[key]!(self, args, site)
-            : wrongArguments(site, `String.${name}`),
-        ),
-      );
+  const applyMethod =
+    (name: string): Model =>
+    ([self, ...args], site) =>
+      self && Compare.textual(self)
+        ? methods[name]!(self, args, site)
+        : wrongArguments(site, `String.${name}`);
+
+  /** When an argument in this position is a string, Effect takes the receiver first. */
+  const textDual =
+    (name: string, position: 0 | 1, body: Model): Model =>
+    (args, site) => {
+      const value = args[position];
+      return value && Compare.textual(value)
+        ? body(args, site)
+        : Effect.succeed(
+            native(`String.${name}`, ([self], at) =>
+              self ? body([self, ...args], at) : wrongArguments(at, `String.${name}`),
+            ),
+          );
+    };
 
   /** `String.trim(self)`: the string itself. */
   const direct =
@@ -581,13 +590,10 @@ export const make = (kit: Kit) => {
         })
       : wrongArguments(site, `String.${name}`);
 
-  /** `String.indexOf(needle)(self)`: the string is always given second. */
-  const optional =
-    (name: string, key: string, nothing: V): Model =>
-    (args) =>
-      Effect.succeed(
-        native(`String.${name}`, ([self], site) => placed(name, key, nothing, self, args, site)),
-      );
+  const searchIndex = (name: "indexOf" | "lastIndexOf"): Model =>
+    textDual(name, 1, ([self, ...args], site) =>
+      placed(name, name, Value.num(-1), self, args, site),
+    );
 
   /** `String.at(self, index)`, or `String.at(index)` then the string. */
   const optionalDual = (name: string, key: string, nothing: V): Model =>
@@ -613,16 +619,16 @@ export const make = (kit: Kit) => {
     "effect/String:concat": dual("String.concat", 2, ([self, that], site) =>
       self && that ? methods.concat!(self, [that], site) : wrongArguments(site, "String.concat"),
     ),
-    "effect/String:startsWith": curried("startsWith"),
-    "effect/String:endsWith": curried("endsWith"),
-    "effect/String:includes": curried("includes"),
-    "effect/String:slice": curried("slice"),
-    "effect/String:substring": curried("substring"),
-    "effect/String:replace": curried("replace"),
-    "effect/String:replaceAll": curried("replaceAll"),
-    "effect/String:padStart": curried("padStart"),
-    "effect/String:padEnd": curried("padEnd"),
-    "effect/String:repeat": curried("repeat"),
+    "effect/String:startsWith": textDual("startsWith", 1, applyMethod("startsWith")),
+    "effect/String:endsWith": textDual("endsWith", 1, applyMethod("endsWith")),
+    "effect/String:includes": textDual("includes", 1, applyMethod("includes")),
+    "effect/String:slice": textDual("slice", 0, applyMethod("slice")),
+    "effect/String:substring": textDual("substring", 0, applyMethod("substring")),
+    "effect/String:replace": dual("String.replace", 3, applyMethod("replace")),
+    "effect/String:replaceAll": dual("String.replaceAll", 3, applyMethod("replaceAll")),
+    "effect/String:padStart": textDual("padStart", 0, applyMethod("padStart")),
+    "effect/String:padEnd": textDual("padEnd", 0, applyMethod("padEnd")),
+    "effect/String:repeat": dual("String.repeat", 2, applyMethod("repeat")),
     "effect/String:split": dual("String.split", 2, ([self, separator], site) =>
       self && separator
         ? methods.split!(self, [separator], site)
@@ -636,8 +642,8 @@ export const make = (kit: Kit) => {
     "effect/String:takeRight": dual("String.takeRight", 2, (args, site) => takeRight(args, site)),
     "effect/String:charAt": optionalDual("charAt", "charAt", Value.str("")),
     "effect/String:at": optionalDual("at", "at", Value.undef),
-    "effect/String:indexOf": optional("indexOf", "indexOf", Value.num(-1)),
-    "effect/String:lastIndexOf": optional("lastIndexOf", "lastIndexOf", Value.num(-1)),
+    "effect/String:indexOf": searchIndex("indexOf"),
+    "effect/String:lastIndexOf": searchIndex("lastIndexOf"),
     "effect/String:trim": direct("trim"),
     "effect/String:trimStart": direct("trimStart"),
     "effect/String:trimEnd": direct("trimEnd"),

@@ -10,7 +10,12 @@ import * as Metric from "effect/Metric";
 import * as Redacted from "effect/Redacted";
 import { runtimeConfigProvider } from "@/Runtime.ts";
 import { packEnvValue } from "@/RuntimeContext.ts";
-import { buildEventTelemetry, EXPORTERS_KEY, SERVICE_NAME_KEY } from "@/TelemetryRuntime.ts";
+import {
+  buildEventTelemetry,
+  EXPORTERS_KEY,
+  registerSigner,
+  SERVICE_NAME_KEY,
+} from "@/TelemetryRuntime.ts";
 
 const runEvent = (
   provider: ConfigProvider.ConfigProvider,
@@ -152,6 +157,45 @@ describe("event telemetry configuration", { tags: ["unit", "local"] }, () => {
             .stringValue,
         ).toBe(expected);
       }
+    }),
+  );
+
+  // Live clock: the unsigned export is retried after real one-second delays.
+  it.live("signs a bound destination's requests with its registered signer", () =>
+    Effect.gen(function* () {
+      const destinations = (signer: string) =>
+        new Map<string, ConfigProvider.Node>([
+          [
+            EXPORTERS_KEY,
+            ConfigProvider.makeValue(
+              packEnvValue(
+                JSON.stringify([{ traces: { url: "https://signed.example/v1/traces", signer } }]),
+              ),
+            ),
+          ],
+        ]);
+      yield* registerSigner("test-signer", (request) =>
+        Effect.succeed(HttpClientRequest.setHeader(request, "authorization", "signed")),
+      );
+
+      const signed: HttpClientRequest.HttpClientRequest[] = [];
+      const values = destinations("test-signer");
+      yield* runEvent(
+        ConfigProvider.make((path) => Effect.sync(() => values.get(path.join("_")))),
+        recordingClient(signed),
+      );
+      expect(signed).toHaveLength(1);
+      expect(signed[0].url).toBe("https://signed.example/v1/traces");
+      expect(signed[0].headers.authorization).toBe("signed");
+
+      // A destination whose signer nothing registered is never sent unsigned.
+      const unsigned: HttpClientRequest.HttpClientRequest[] = [];
+      const missing = destinations("not-registered");
+      yield* runEvent(
+        ConfigProvider.make((path) => Effect.sync(() => missing.get(path.join("_")))),
+        recordingClient(unsigned),
+      );
+      expect(unsigned).toHaveLength(0);
     }),
   );
 

@@ -98,7 +98,8 @@ export const R2BucketLive = Layer.effect(
 
     /**
      * The S3-compatible endpoint, a fetch middleware after `plugin:entry`
-     * (which restores the client-facing URL and Host that SigV4 signs).
+     * (which restores the client-facing URL and Host that SigV4 signs) and
+     * before `assets:router`, so a Worker's static assets never answer it.
      * Each exposed bucket is an ordinary `r2Bucket` binding onto the shared
      * `r2` service.
      */
@@ -125,7 +126,8 @@ export const R2BucketLive = Layer.effect(
             bindings: [{ name: BINDING_R2_S3_BUCKETS, json: JSON.stringify(buckets) }, ...bindings],
           },
           upstreamBindingName: BINDING_R2_S3_UPSTREAM,
-          order: 1,
+          // Between `plugin:entry` (-2) and `assets:router` (-1)
+          order: -1.5,
         } satisfies Plugin.Middleware;
       });
 
@@ -164,9 +166,11 @@ export const R2BucketLive = Layer.effect(
               ),
           },
           defer: Effect.gen(function* () {
-            // A candidate storage owner hosts the simulator even unbound, so
-            // it can serve other runtimes' buckets (see `SharedStorage`).
-            if (!used && !(yield* SharedStorage.hosting)) return {};
+            // The storage host serves every runtime's buckets (see
+            // `SharedStorage`); the S3 endpoint stays with the bucket's
+            // binding, on routed buckets.
+            const hostsSimulator = yield* SharedStorage.hosts(used);
+            if (!hostsSimulator && s3Buckets.size === 0) return {};
             if (s3Conflicts.size > 0) {
               return yield* ConfigError.make({
                 subtag: "R2Bucket",
@@ -175,6 +179,8 @@ export const R2BucketLive = Layer.effect(
                 detail: { buckets: [...s3Conflicts] },
               });
             }
+            const middlewares = s3Buckets.size > 0 ? [yield* makeS3Middleware(s3Buckets)] : [];
+            if (!hostsSimulator) return { middlewares };
             const storageService = yield* makeStorageService;
             const r2Service: WorkerdConfig.Service = {
               name: SERVICE_R2,
@@ -205,10 +211,7 @@ export const R2BucketLive = Layer.effect(
                 ],
               },
             };
-            return {
-              services: [storageService, r2Service],
-              middlewares: s3Buckets.size > 0 ? [yield* makeS3Middleware(s3Buckets)] : [],
-            };
+            return { services: [storageService, r2Service], middlewares };
           }),
         };
       }),

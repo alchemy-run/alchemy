@@ -9,10 +9,11 @@ import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
 import { type LookupMethod, Resource } from "alchemy/Resource";
-import type { ServerHost } from "alchemy/Runtime/Process";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
 import { createAlchemyTagFilters, createInternalTags, diffTags } from "alchemy/Tags";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -85,11 +86,21 @@ export interface InstanceProps extends PlatformProps {
    * Changes force replacement — EC2 does not re-run user data on an
    * in-place update.
    *
-   * Pass a `Redacted` when the script carries credentials: it is revealed
-   * only when building the `RunInstances` request and compared by value,
-   * so it never appears in plan output.
+   * `Redacted`, as EC2 marks user data sensitive: it is revealed only when
+   * building the `RunInstances` request, so it never appears in plan output.
    */
-  userData?: string | Redacted.Redacted<string>;
+  userData?: Redacted.Redacted<string>;
+  /**
+   * Size of the root EBS volume in GiB, set on the AMI's root device at
+   * launch. Defaults to the AMI's size. Raising it grows the live volume in
+   * place, on the same instance; EBS volumes cannot shrink, so lowering it
+   * fails with `RootVolumeShrinkUnsupported`. EBS allows one modification
+   * per volume every 6 hours, so a second increase within that window fails.
+   * Growing the filesystem is the guest's job: cloud-init does it at boot,
+   * and a running instance needs `growpart` and `resize2fs` (or
+   * `xfs_growfs`).
+   */
+  rootVolumeSize?: number;
   /**
    * Whether to associate a public IPv4 address on launch.
    */
@@ -102,6 +113,28 @@ export interface InstanceProps extends PlatformProps {
    * Optional availability zone override.
    */
   availabilityZone?: string;
+  /**
+   * The {@link DedicatedHost} to launch the instance on. Implies
+   * `tenancy: "host"`; the host must run this instance type and sit in the
+   * subnet's zone. Changing it replaces the instance.
+   */
+  hostId?: string;
+  /**
+   * Where the instance runs: on shared hardware (`"default"`), on hardware
+   * dedicated to your account (`"dedicated"`), or on one of your Dedicated
+   * Hosts (`"host"`). With `"host"` and no {@link hostId}, EC2 picks a host
+   * of yours that has auto-placement on. Changing it replaces the instance.
+   * @default "default", or "host" when hostId is set
+   */
+  tenancy?: "default" | "dedicated" | "host";
+  /**
+   * Secondary interfaces that attach the instance to
+   * {@link SecondarySubnet}s, each on its own network card, beside the VPC
+   * interface. Only instance types built for a secondary network have the
+   * network cards; EC2 gives the interfaces at launch and they can't be
+   * changed afterwards, so changing the list replaces the instance.
+   */
+  secondaryInterfaces?: InstanceSecondaryInterfaceProps[];
   /**
    * Whether source/destination checking is enabled.
    * @default true
@@ -188,6 +221,47 @@ export interface InstanceProps extends PlatformProps {
   roleManagedPolicyArns?: string[];
 }
 
+/**
+ * A secondary interface: the instance's attachment to a
+ * {@link SecondarySubnet}.
+ */
+export interface InstanceSecondaryInterfaceProps {
+  /**
+   * The secondary subnet to attach to. It must be in the instance's zone.
+   */
+  secondarySubnetId: string;
+  /**
+   * The network card the interface uses. Card 0 carries the VPC interface,
+   * so secondary interfaces start at 1.
+   */
+  networkCardIndex?: number;
+  /**
+   * The interface's position on its network card.
+   * @default 0
+   */
+  deviceIndex?: number;
+  /**
+   * Private IPv4 addresses to give the interface, from the subnet's block.
+   * Set this or {@link privateIpAddressCount}.
+   */
+  privateIpAddresses?: string[];
+  /**
+   * How many private IPv4 addresses EC2 picks for the interface.
+   * @default 1
+   */
+  privateIpAddressCount?: number;
+  /**
+   * How many IPv6 addresses EC2 picks for the interface, from the subnet's
+   * IPv6 block.
+   */
+  ipv6AddressCount?: number;
+  /**
+   * Whether the interface is deleted with the instance.
+   * @default true
+   */
+  deleteOnTermination?: boolean;
+}
+
 export interface Instance extends Resource<
   "AWS.EC2.Instance",
   InstanceProps,
@@ -224,6 +298,10 @@ export interface Instance extends Resource<
      * The availability zone of the instance.
      */
     availabilityZone?: string;
+    /**
+     * The Dedicated Host the instance runs on, if any.
+     */
+    hostId?: string;
     /**
      * The attached security group IDs.
      */
@@ -390,6 +468,17 @@ export type InstanceRuntimeContext = Ec2HostRuntimeContext;
  * });
  * ```
  *
+ * **Example:** A larger root volume
+ * The AMI's root volume is sized in GiB at launch. Raising the size later
+ * grows the same volume in place; it can't shrink.
+ * ```typescript
+ * const instance = yield* AWS.EC2.Instance("AppInstance", {
+ *   imageId: AWS.EC2.amazonLinux2023(),
+ *   instanceType: "t3.micro",
+ *   rootVolumeSize: 30,
+ * });
+ * ```
+ *
  * ### Nitro Sandboxes
  * **Example:** Instance that runs Nitro Sandboxes
  * Enable Nitro Enclaves on a supported instance type, then launch each
@@ -399,6 +488,37 @@ export type InstanceRuntimeContext = Ec2HostRuntimeContext;
  *   imageId: AWS.EC2.amazonLinux2023(),
  *   instanceType: "m6i.xlarge",
  *   enclaveOptions: { enabled: true },
+ * });
+ * ```
+ *
+ * ### Running on a Dedicated Host
+ * **Example:** Instance on a host allocated by the stack
+ * ```typescript
+ * const host = yield* AWS.EC2.DedicatedHost("Host", {
+ *   availabilityZone: "us-west-2a",
+ *   instanceFamily: "m5",
+ * });
+ *
+ * const server = yield* AWS.EC2.Instance("Server", {
+ *   imageId: AWS.EC2.amazonLinux2023(),
+ *   instanceType: "m5.large",
+ *   subnetId: subnet.subnetId,
+ *   hostId: host.hostId,
+ * });
+ * ```
+ *
+ * ### Joining a secondary network
+ * **Example:** Instance with an interface in a secondary subnet
+ * The VPC interface stays on network card 0; each secondary interface gets
+ * its own card.
+ * ```typescript
+ * const server = yield* AWS.EC2.Instance("Server", {
+ *   imageId,
+ *   instanceType,
+ *   subnetId: subnet.subnetId,
+ *   secondaryInterfaces: [
+ *     { secondarySubnetId: secondarySubnet.secondarySubnetId, networkCardIndex: 1 },
+ *   ],
  * });
  * ```
  *
@@ -592,6 +712,7 @@ export const InstanceProvider = () =>
           vpcId: instance.VpcId as VpcId | undefined,
           subnetId: instance.SubnetId as SubnetId | undefined,
           availabilityZone: instance.Placement?.AvailabilityZone,
+          hostId: instance.Placement?.HostId,
           securityGroupIds: (instance.SecurityGroups ?? [])
             .map((group) => group.GroupId)
             .filter((value): value is string => Boolean(value)),
@@ -771,26 +892,120 @@ export const InstanceProvider = () =>
         },
         tags: Record<string, string>,
         clientToken: string,
-      ): ec2.RunInstancesRequest => ({
-        ...hosted.buildLaunchTemplateData(
-          {
-            imageId: news.imageId,
-            instanceType: news.instanceType,
-            keyName: news.keyName as string | undefined,
-            subnetId: news.subnetId as string | undefined,
-            securityGroupIds: news.securityGroupIds as string[] | undefined,
-            associatePublicIpAddress: news.associatePublicIpAddress,
-            privateIpAddress: news.privateIpAddress,
-            availabilityZone: news.availabilityZone,
-            metadataOptions: news.metadataOptions,
-            enclaveOptions: news.enclaveOptions,
-            tags,
-          },
-          runtime,
-        ),
-        MinCount: 1,
-        MaxCount: 1,
-        ClientToken: clientToken,
+        blockDeviceMappings: ec2.BlockDeviceMapping[] | undefined,
+      ): ec2.RunInstancesRequest => {
+        const tenancy = news.tenancy ?? (news.hostId ? "host" : undefined);
+        return {
+          BlockDeviceMappings: blockDeviceMappings,
+          ...hosted.buildLaunchTemplateData(
+            {
+              imageId: news.imageId,
+              instanceType: news.instanceType,
+              keyName: news.keyName as string | undefined,
+              subnetId: news.subnetId as string | undefined,
+              securityGroupIds: news.securityGroupIds as string[] | undefined,
+              associatePublicIpAddress: news.associatePublicIpAddress,
+              privateIpAddress: news.privateIpAddress,
+              availabilityZone: news.availabilityZone,
+              metadataOptions: news.metadataOptions,
+              enclaveOptions: news.enclaveOptions,
+              tags,
+            },
+            runtime,
+          ),
+          Placement:
+            news.availabilityZone || news.hostId || tenancy
+              ? {
+                  AvailabilityZone: news.availabilityZone,
+                  HostId: news.hostId,
+                  Tenancy: tenancy,
+                }
+              : undefined,
+          SecondaryInterfaces: news.secondaryInterfaces?.map((secondary) => ({
+            SecondarySubnetId: secondary.secondarySubnetId,
+            InterfaceType: "secondary",
+            NetworkCardIndex: secondary.networkCardIndex,
+            DeviceIndex: secondary.deviceIndex ?? 0,
+            PrivateIpAddresses: secondary.privateIpAddresses?.map((address) => ({
+              PrivateIpAddress: address,
+            })),
+            PrivateIpAddressCount:
+              secondary.privateIpAddresses === undefined
+                ? (secondary.privateIpAddressCount ?? 1)
+                : undefined,
+            Ipv6AddressCount: secondary.ipv6AddressCount,
+            DeleteOnTermination: secondary.deleteOnTermination ?? true,
+          })),
+          MinCount: 1,
+          MaxCount: 1,
+          ClientToken: clientToken,
+        };
+      };
+
+      // The root device's name is the AMI's (`/dev/sda1`, `/dev/xvda`, …).
+      const rootVolumeMappings = (news: InstanceProps) =>
+        news.rootVolumeSize === undefined
+          ? Effect.succeed(undefined)
+          : ec2.describeImages({ ImageIds: [news.imageId] }).pipe(
+              Effect.flatMap((images) => {
+                const deviceName = images.Images?.[0]?.RootDeviceName;
+                return deviceName
+                  ? Effect.succeed([
+                      { DeviceName: deviceName, Ebs: { VolumeSize: news.rootVolumeSize } },
+                    ])
+                  : Effect.fail(
+                      new RootVolumeUnresolved({
+                        message: `AMI ${news.imageId} names no root device`,
+                      }),
+                    );
+              }),
+            );
+
+      const latestVolumeModification = (volumeId: string) =>
+        ec2.describeVolumesModifications({ VolumeIds: [volumeId] }).pipe(
+          Effect.map(
+            ({ VolumesModifications }) =>
+              [...(VolumesModifications ?? [])].sort(
+                (a, b) => (b.StartTime?.getTime() ?? 0) - (a.StartTime?.getTime() ?? 0),
+              )[0],
+          ),
+          // A volume that was never modified has no modification to report.
+          Effect.catchTag("InvalidVolumeModification.NotFound", () => Effect.undefined),
+        );
+
+      // The new size is usable once the modification leaves `modifying`
+      // (it may keep `optimizing` in the background for hours).
+      const waitForVolumeResize = Effect.fn(function* (
+        volumeId: string,
+        session: Pick<ScopedPlanStatusSession, "note">,
+      ) {
+        yield* latestVolumeModification(volumeId).pipe(
+          Effect.tap((modification) =>
+            session.note(
+              `Waiting for root volume ${volumeId}: ${modification?.ModificationState ?? "unknown"}`,
+            ),
+          ),
+          Effect.flatMap(
+            (
+              modification,
+            ): Effect.Effect<void, RootVolumeUnresolved | RootVolumeStillModifying> => {
+              if (modification?.ModificationState === "failed") {
+                return Effect.fail(
+                  new RootVolumeUnresolved({
+                    message: `resizing root volume ${volumeId} failed: ${modification.StatusMessage ?? "no reason given"}`,
+                  }),
+                );
+              }
+              return modification === undefined || modification.ModificationState === "modifying"
+                ? Effect.fail(new RootVolumeStillModifying({ volumeId }))
+                : Effect.void;
+            },
+          ),
+          Effect.retry({
+            while: (error) => error._tag === "RootVolumeStillModifying",
+            schedule: Schedule.max([Schedule.spaced("2 seconds"), Schedule.recurs(30)]),
+          }),
+        );
       });
 
       return {
@@ -825,10 +1040,11 @@ export const InstanceProvider = () =>
           // prove the launch config didn't change.
           const launchConfigChanged = (next: unknown, prev: unknown) =>
             !isResolved(next) || prev !== next;
-          // `Redacted` userData decoded from state is a fresh object, so it
-          // must be compared by value rather than by reference.
+          // Compared by revealed text: `Redacted` userData decoded from state
+          // is a fresh object, and state written before `userData` became
+          // `Redacted` holds the same script as a plain string.
           const userDataChanged =
-            !isResolved(raw.userData) || !deepEqual(raw.userData, olds.userData);
+            !isResolved(raw.userData) || reveal(raw.userData) !== reveal(olds.userData);
           const hostModeChanged =
             Boolean(olds.main || olds.context) !== Boolean(raw.main || raw.context);
           // User data installs the unit once, so a different container unit
@@ -854,6 +1070,10 @@ export const InstanceProvider = () =>
             launchConfigChanged(raw.associatePublicIpAddress, olds.associatePublicIpAddress) ||
             launchConfigChanged(raw.privateIpAddress, olds.privateIpAddress) ||
             launchConfigChanged(raw.availabilityZone, olds.availabilityZone) ||
+            launchConfigChanged(raw.hostId, olds.hostId) ||
+            launchConfigChanged(raw.tenancy, olds.tenancy) ||
+            !isResolved(raw.secondaryInterfaces) ||
+            !deepEqual(raw.secondaryInterfaces ?? [], olds.secondaryInterfaces ?? []) ||
             !isResolved(raw.enclaveOptions) ||
             (olds.enclaveOptions?.enabled ?? false) !==
               ((raw.enclaveOptions as InstanceEnclaveOptions | undefined)?.enabled ?? false)
@@ -907,6 +1127,7 @@ export const InstanceProvider = () =>
           if (
             olds.instanceType !== news.instanceType ||
             olds.sourceDestCheck !== news.sourceDestCheck ||
+            olds.rootVolumeSize !== news.rootVolumeSize ||
             !deepEqual(olds.metadataOptions ?? {}, news.metadataOptions ?? {}) ||
             olds.main !== news.main ||
             olds.context !== news.context ||
@@ -998,10 +1219,7 @@ export const InstanceProvider = () =>
             id,
             news: {
               ...news,
-              userData:
-                news.userData === undefined || typeof news.userData === "string"
-                  ? news.userData
-                  : Redacted.value(news.userData),
+              userData: news.userData === undefined ? undefined : Redacted.value(news.userData),
             },
             bindings,
             output,
@@ -1036,10 +1254,17 @@ export const InstanceProvider = () =>
           // hosted-runtime reboot below is only for an instance that existed.
           const launchedNow = instance === undefined;
           if (instance === undefined) {
+            const blockDeviceMappings = yield* rootVolumeMappings(news);
             const launch = (previous: string) =>
               ec2
                 .runInstances(
-                  buildRunInstancesRequest(news, runtime, desiredTags, `${generation}-${previous}`),
+                  buildRunInstancesRequest(
+                    news,
+                    runtime,
+                    desiredTags,
+                    `${generation}-${previous}`,
+                    blockDeviceMappings,
+                  ),
                 )
                 .pipe(
                   Effect.retry({
@@ -1173,6 +1398,49 @@ export const InstanceProvider = () =>
             }
           }
 
+          // Sync root volume size — observed root EBS volume vs desired. EBS
+          // grows in place; a smaller size is an error, since it cannot shrink.
+          if (news.rootVolumeSize !== undefined) {
+            const rootDevice = instance.RootDeviceName;
+            const volumeId = instance.BlockDeviceMappings?.find((m) => m.DeviceName === rootDevice)
+              ?.Ebs?.VolumeId;
+            if (!volumeId) {
+              return yield* new RootVolumeUnresolved({
+                message: `instance ${instanceId} has no EBS root volume`,
+              });
+            }
+            const { Volumes } = yield* ec2.describeVolumes({ VolumeIds: [volumeId] });
+            const reportedSize = Volumes?.[0]?.Size;
+            if (reportedSize === undefined) {
+              return yield* new RootVolumeUnresolved({
+                message: `root volume ${volumeId} reports no size`,
+              });
+            }
+            // A modification still in flight already targets its new size;
+            // DescribeVolumes reports the old one until it applies, and a
+            // second ModifyVolume is rejected while it runs.
+            const inFlight = yield* latestVolumeModification(volumeId);
+            const observedSize =
+              inFlight?.ModificationState === "modifying" ||
+              inFlight?.ModificationState === "optimizing"
+                ? Math.max(reportedSize, inFlight.TargetSize ?? reportedSize)
+                : reportedSize;
+            if (observedSize > news.rootVolumeSize) {
+              return yield* new RootVolumeShrinkUnsupported({
+                volumeId,
+                observedSize,
+                desiredSize: news.rootVolumeSize,
+                message: `root volume ${volumeId} is ${observedSize} GiB; EBS cannot shrink it to ${news.rootVolumeSize} GiB`,
+              });
+            }
+            if (observedSize < news.rootVolumeSize) {
+              yield* ec2.modifyVolume({ VolumeId: volumeId, Size: news.rootVolumeSize });
+            }
+            if (observedSize < news.rootVolumeSize || inFlight?.ModificationState === "modifying") {
+              yield* waitForVolumeResize(volumeId, session);
+            }
+          }
+
           // Sync tags — observed cloud tags vs desired.
           const currentTags = Object.fromEntries(
             (instance.Tags ?? [])
@@ -1243,6 +1511,21 @@ const isTerminating = (instance: ec2.Instance) =>
 
 class InstanceLaunchFailed extends Data.TaggedError("InstanceLaunchFailed")<{
   id: string;
+  message: string;
+}> {}
+
+class RootVolumeUnresolved extends Data.TaggedError("RootVolumeUnresolved")<{
+  message: string;
+}> {}
+
+class RootVolumeStillModifying extends Data.TaggedError("RootVolumeStillModifying")<{
+  volumeId: string;
+}> {}
+
+class RootVolumeShrinkUnsupported extends Data.TaggedError("RootVolumeShrinkUnsupported")<{
+  volumeId: string;
+  observedSize: number;
+  desiredSize: number;
   message: string;
 }> {}
 

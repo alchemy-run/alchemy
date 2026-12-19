@@ -37,6 +37,36 @@ export const plaintextSecrets = (text: string): string[] => {
 export const secretsOfTexts = (texts: Iterable<string>) =>
   [...texts].flatMap(plaintextSecrets).sort();
 
+/** Stored records, parsed, by name. */
+export const recordsByName = (texts: ReadonlyMap<string, string>) =>
+  Object.fromEntries([...texts].map(([name, text]) => [name, JSON.parse(text) as unknown]));
+
+/**
+ * Records the released version wrote, as the new version keeps them once it
+ * deploys the stage: each resource record gains the `refs` it saves beside
+ * its props, empty for the fixture's resources. Its stack output is unchanged.
+ */
+export const upgradedByName = (texts: ReadonlyMap<string, string>) =>
+  Object.fromEntries(
+    [...texts].map(([name, text]) => {
+      const record: unknown = JSON.parse(text);
+      return [
+        name,
+        typeof record === "object" && record !== null && "fqn" in record
+          ? { ...record, refs: { props: [], bindings: {} } }
+          : record,
+      ];
+    }),
+  );
+
+/** {@link recordsByName} for records listed in order, named by position. */
+export const recordsOf = (texts: ReadonlyArray<string>) =>
+  recordsByName(new Map(texts.map((text, i) => [String(i), text])));
+
+/** {@link upgradedByName} for records listed in order, named by position. */
+export const upgradedOf = (texts: ReadonlyArray<string>) =>
+  upgradedByName(new Map(texts.map((text, i) => [String(i), text])));
+
 /** Every `Redacted` value in a decoded record. */
 const redactedValues = (value: unknown): string[] => {
   if (Redacted.isRedacted(value)) {

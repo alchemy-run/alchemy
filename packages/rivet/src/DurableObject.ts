@@ -805,12 +805,12 @@ const namespaceOf = (name: string, declaration: Effect.Effect<DurableObject, nev
           Output.isOutput(value) ? value : Output.literal(value),
         )
         .pipe(Effect.flatMap((bound) => ctx.get<T>(bound)));
-    const token = yield* bind<Redacted.Redacted<string> | string>("TOKEN", object?.token);
+    const token = yield* bind<Redacted.Redacted<string>>("TOKEN", object?.token);
     return makeNamespace(name, {
       endpoint: (yield* bind<string>("ENDPOINT", object?.endpoint)) ?? "",
       namespace: (yield* bind<string>("NAMESPACE", object?.namespace)) ?? "",
       pool: (yield* bind<string>("POOL", object?.pool)) ?? "",
-      token: token === undefined ? "" : Redacted.isRedacted(token) ? Redacted.value(token) : token,
+      token: token === undefined ? "" : Redacted.value(token),
     });
   });
 

@@ -1,5 +1,5 @@
 import * as AWS from "@alchemy.run/aws";
-import { ServerHost } from "alchemy/Runtime/Process";
+import { ServerHost } from "alchemy/Runtime/ServerHost";
 import * as Telemetry from "alchemy/Telemetry";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";

@@ -1,8 +1,6 @@
 import {
   ClusterObjects,
-  CONNECT_METHOD,
-  LIVE_METHOD,
-  type LiveFrame,
+  connectObject,
   ObjectClassNotHosted,
 } from "@alchemy.run/effect-cluster/ObjectHost";
 /**
@@ -26,16 +24,12 @@ import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { HttpServerRequest } from "effect/http/HttpServerRequest";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as Socket from "effect/socket/Socket";
-import * as Stream from "effect/Stream";
 import { type Activity, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 import {
   type Attachment,
@@ -47,7 +41,7 @@ import {
   runtimeClaim,
 } from "../DurableObjects.ts";
 import type { Platform, Subscription } from "../Platform.ts";
-import { type Retention, sweep } from "./internal.ts";
+import { type Retention, sweep, sweptRows } from "./internal.ts";
 
 export type { Retention } from "./internal.ts";
 
@@ -57,60 +51,7 @@ export type { Retention } from "./internal.ts";
  * a `Live` call, and each frame it sends is written to the socket.
  */
 const connectTo = (namespace: Namespace, key: string, subscription: Subscription): HttpEffect =>
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest;
-    const stub = namespace.getByName(key) as unknown as {
-      readonly [LIVE_METHOD]: (attachment: string) => Stream.Stream<LiveFrame, unknown>;
-      readonly [CONNECT_METHOD]: (
-        request: Request,
-        attachment: string,
-      ) => Effect.Effect<Response | undefined, unknown>;
-    };
-    const attachment = JSON.stringify({ key, subscription } satisfies Attachment);
-    // Where the instance has an object of its own (a Durable Object), the
-    // object holds the socket, hibernating in between commits.
-    const upgrade = new Request(new URL(request.url, "http://instance/"), {
-      headers: request.headers as Record<string, string>,
-    });
-    const forwarded = yield* stub[CONNECT_METHOD](upgrade, attachment).pipe(
-      Effect.filterOrFail(
-        (response) => response === undefined || response.status === 101,
-        (response) => new Error(`Live read upgrade answered ${response?.status}`),
-      ),
-      // An object still running the previous deploy's code cannot upgrade.
-      Effect.retry({ schedule: Schedule.exponential("200 millis"), times: 5 }),
-    );
-    if (forwarded !== undefined) {
-      const webSocket = (forwarded as unknown as { readonly webSocket: unknown }).webSocket;
-      return HttpServerResponse.raw(
-        new Response(null, { status: 101, webSocket } as ResponseInit),
-        {
-          status: 101,
-        },
-      );
-    }
-    const frames = stub[LIVE_METHOD](attachment);
-    const socket = yield* request.upgrade;
-    const writer = yield* socket.writer;
-    // The client closed: stop the read.
-    const closed = Effect.scoped(
-      Effect.flatMap(socket.reader, ({ pull }) => Effect.forever(pull)),
-    ).pipe(Effect.ignore);
-    yield* Effect.raceFirst(
-      frames.pipe(
-        Stream.runForEach((frame) =>
-          writer.write(
-            frame._tag === "Frame" ? frame.text : new Socket.CloseEvent(frame.code, frame.reason),
-          ),
-        ),
-        Effect.catchCause(() =>
-          writer.write(new Socket.CloseEvent(1011, "The live read failed")).pipe(Effect.ignore),
-        ),
-      ),
-      closed,
-    );
-    return HttpServerResponse.empty({ status: 101 });
-  }).pipe(Effect.scoped, Effect.orDie) as HttpEffect;
+  connectObject(namespace, key, JSON.stringify({ key, subscription } satisfies Attachment));
 
 /** Built for one entity id: an object's methods. */
 type InstanceBuild = ObjectImpl;
@@ -143,36 +84,34 @@ const remoteEngine = (workflows: Namespace): WorkflowEngine.WorkflowEngine["Serv
     );
   return WorkflowEngine.WorkflowEngine.of({
     register: () => Effect.void,
-    execute: ((
+    execute: Effect.fn(function* (
       workflow: Workflow.Any,
       options: { executionId: string; payload: unknown; discard?: boolean },
-    ) =>
-      Effect.gen(function* () {
-        const any = workflow as Workflow.AnyWithProps;
-        const payload = yield* Schema.encodeEffect(payloadCodec(any))(options.payload).pipe(
-          Effect.orDie,
-        );
-        const result = yield* call<string | null>(
-          stub(workflow).wfExecute(options.executionId, JSON.stringify(payload), !!options.discard),
-        );
-        if (options.discard) return options.executionId;
-        if (result === null) return yield* Effect.die(new Error("suspended"));
-        const complete = yield* decodeResult(any, result);
-        return yield* complete.exit;
-      })) as never,
-    poll: ((workflow: Workflow.Any, executionId: string) =>
-      Effect.gen(function* () {
-        const polled = yield* call<{ started: boolean; result: string | null }>(
-          stub(workflow).wfPoll(executionId),
-        );
-        if (!polled.started) return Option.none();
-        if (polled.result === null) return Option.some(Workflow.Suspended.make({}));
-        return Option.some(yield* decodeResult(workflow as Workflow.AnyWithProps, polled.result));
-      })) as never,
+    ) {
+      const any = workflow as Workflow.AnyWithProps;
+      const payload = yield* Schema.encodeEffect(payloadCodec(any))(options.payload).pipe(
+        Effect.orDie,
+      );
+      const result = yield* call<string | null>(
+        stub(workflow).wfExecute(options.executionId, JSON.stringify(payload), !!options.discard),
+      );
+      if (options.discard) return options.executionId;
+      if (result === null) return yield* Effect.die(new Error("suspended"));
+      const complete = yield* decodeResult(any, result);
+      return yield* complete.exit;
+    }) as never,
+    poll: Effect.fn(function* (workflow: Workflow.Any, executionId: string) {
+      const polled = yield* call<{ started: boolean; result: string | null }>(
+        stub(workflow).wfPoll(executionId),
+      );
+      if (!polled.started) return Option.none();
+      if (polled.result === null) return Option.some(Workflow.Suspended.make({}));
+      return Option.some(yield* decodeResult(workflow as Workflow.AnyWithProps, polled.result));
+    }) as never,
     interrupt: (workflow, executionId) => call(stub(workflow).wfInterrupt(executionId)),
     interruptUnsafe: (workflow, executionId) => call(stub(workflow).wfInterruptUnsafe(executionId)),
     resume: (workflow, executionId) => call(stub(workflow).wfResume(executionId)),
-    deferredDone: ((
+    deferredDone: Effect.fn(function* (
       deferred: DurableDeferred.DurableDeferred<Schema.Top, Schema.Top>,
       options: {
         workflowName: string;
@@ -180,17 +119,16 @@ const remoteEngine = (workflows: Namespace): WorkflowEngine.WorkflowEngine["Serv
         deferredName: string;
         exit: Exit.Exit<unknown, unknown>;
       },
-    ) =>
-      Effect.gen(function* () {
-        const encoded = yield* Schema.encodeEffect(
-          deferred.exitSchema as unknown as Schema.Codec<unknown, unknown>,
-        )(options.exit).pipe(Effect.orDie);
-        yield* call(
-          workflows
-            .getByName(options.workflowName)
-            .wfSignal(options.executionId, options.deferredName, JSON.stringify(encoded)),
-        );
-      })) as never,
+    ) {
+      const encoded = yield* Schema.encodeEffect(
+        deferred.exitSchema as unknown as Schema.Codec<unknown, unknown>,
+      )(options.exit).pipe(Effect.orDie);
+      yield* call(
+        workflows
+          .getByName(options.workflowName)
+          .wfSignal(options.executionId, options.deferredName, JSON.stringify(encoded)),
+      );
+    }) as never,
     activityExecute: () => outside("step"),
     deferredResult: () => outside("wait"),
     scheduleClock: () => outside("sleep"),
@@ -252,36 +190,34 @@ const workflowsObject = (
   engine: Effect.Effect<WorkflowEngine.WorkflowEngine["Service"]>,
 ): InstanceBuild =>
   Effect.succeed({
-    wfExecute: (executionId: string, payload: string, _discard: boolean) =>
-      Effect.gen(function* () {
-        const workflow = workflows.get(yield* workflowName) as Workflow.AnyWithProps;
-        const decoded = yield* Schema.decodeEffect(payloadCodec(workflow))(
-          JSON.parse(payload),
-        ).pipe(Effect.orDie);
-        yield* (yield* engine).execute(workflow as never, {
-          executionId,
-          payload: decoded as never,
-          discard: true,
-        });
-        // The run starts; callers that wait poll it.
-        const polled = yield* (yield* engine).poll(workflow as never, executionId);
-        return Option.isSome(polled) && polled.value._tag === "Complete"
-          ? yield* encodeResult(workflow, polled.value.exit as Exit.Exit<unknown, unknown>)
-          : null;
-      }),
-    wfPoll: (executionId: string) =>
-      Effect.gen(function* () {
-        const workflow = workflows.get(yield* workflowName) as Workflow.AnyWithProps;
-        const polled = yield* (yield* engine).poll(workflow as never, executionId);
-        if (Option.isNone(polled)) return { started: false, result: null };
-        return {
-          started: true,
-          result:
-            polled.value._tag === "Complete"
-              ? yield* encodeResult(workflow, polled.value.exit as Exit.Exit<unknown, unknown>)
-              : null,
-        };
-      }),
+    wfExecute: Effect.fn(function* (executionId: string, payload: string, _discard: boolean) {
+      const workflow = workflows.get(yield* workflowName) as Workflow.AnyWithProps;
+      const decoded = yield* Schema.decodeEffect(payloadCodec(workflow))(JSON.parse(payload)).pipe(
+        Effect.orDie,
+      );
+      yield* (yield* engine).execute(workflow as never, {
+        executionId,
+        payload: decoded as never,
+        discard: true,
+      });
+      // The run starts; callers that wait poll it.
+      const polled = yield* (yield* engine).poll(workflow as never, executionId);
+      return Option.isSome(polled) && polled.value._tag === "Complete"
+        ? yield* encodeResult(workflow, polled.value.exit as Exit.Exit<unknown, unknown>)
+        : null;
+    }),
+    wfPoll: Effect.fn(function* (executionId: string) {
+      const workflow = workflows.get(yield* workflowName) as Workflow.AnyWithProps;
+      const polled = yield* (yield* engine).poll(workflow as never, executionId);
+      if (Option.isNone(polled)) return { started: false, result: null };
+      return {
+        started: true,
+        result:
+          polled.value._tag === "Complete"
+            ? yield* encodeResult(workflow, polled.value.exit as Exit.Exit<unknown, unknown>)
+            : null,
+      };
+    }),
     wfInterrupt: (executionId: string) =>
       Effect.flatMap(Effect.all([workflowName, engine]), ([name, engine]) =>
         engine.interrupt(workflows.get(name)!, executionId),
@@ -294,19 +230,18 @@ const workflowsObject = (
       Effect.flatMap(Effect.all([workflowName, engine]), ([name, engine]) =>
         engine.resume(workflows.get(name)!, executionId),
       ),
-    wfSignal: (executionId: string, deferredName: string, exit: string) =>
-      Effect.gen(function* () {
-        const deferred = encodedDeferred(deferredName);
-        const decoded = yield* Schema.decodeEffect(
-          deferred.exitSchema as unknown as Schema.Codec<unknown, unknown>,
-        )(JSON.parse(exit)).pipe(Effect.orDie);
-        yield* (yield* engine).deferredDone(deferred, {
-          workflowName: yield* workflowName,
-          executionId,
-          deferredName,
-          exit: decoded as Exit.Exit<unknown, unknown>,
-        });
-      }),
+    wfSignal: Effect.fn(function* (executionId: string, deferredName: string, exit: string) {
+      const deferred = encodedDeferred(deferredName);
+      const decoded = yield* Schema.decodeEffect(
+        deferred.exitSchema as unknown as Schema.Codec<unknown, unknown>,
+      )(JSON.parse(exit)).pipe(Effect.orDie);
+      yield* (yield* engine).deferredDone(deferred, {
+        workflowName: yield* workflowName,
+        executionId,
+        deferredName,
+        exit: decoded as Exit.Exit<unknown, unknown>,
+      });
+    }),
   });
 
 /** The workflow a `~workflows/<name>` object serves: its key. */
@@ -463,6 +398,7 @@ export const layerEntities = (
             // it, and its runners sweep them there. The Durable Object pool
             // has none: each instance prunes its own storage.
             if (Option.isSome(runner.database)) {
+              yield* runner.sweeps(sweptRows(options.retention));
               // Each runner sweeps on its own; a sweep that fails runs at the next interval.
               yield* Effect.forkScoped(
                 Effect.flatMap(runner.database.value, (client) =>

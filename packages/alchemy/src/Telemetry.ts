@@ -56,6 +56,8 @@ import {
   EXPORTERS_KEY,
   SERVICE_NAME_KEY,
   fromBoundConfig,
+  registerSigner,
+  type RequestSigner,
   type ResolvedDestination,
   type ResolvedSignal,
   Telemetry,
@@ -65,8 +67,10 @@ import {
 export {
   buildEventTelemetry,
   provideProcessTelemetry,
+  type RequestSigner,
   Telemetry,
   type TelemetryLayer,
+  TelemetrySignerNotRegistered,
 } from "./TelemetryRuntime.ts";
 export {
   type Destination as RelayDestination,
@@ -117,7 +121,9 @@ export const layer = (exporter: TelemetryLayer): Layer.Layer<never> =>
  * A header value: a plain string, a `Redacted` secret, or an Output of
  * either (e.g. an ApiToken's `token` attribute).
  */
-export type OtlpHeaderValue = Input<string | Redacted.Redacted<string>>;
+export type OtlpHeaderValue =
+  | Input<string | Redacted.Redacted<string>>
+  | Effect.Effect<string | Redacted.Redacted<string>, never, any>;
 
 /**
  * OTLP configuration for one signal. `url` and header values accept plain
@@ -126,7 +132,7 @@ export type OtlpHeaderValue = Input<string | Redacted.Redacted<string>>;
  */
 export interface OtlpSignalOptions {
   /** The OTLP/HTTP URL exports for this signal are POSTed to. */
-  url: Input<string>;
+  url: Input<string> | Effect.Effect<string, never, any>;
   /**
    * Headers sent with each export request (e.g. auth tokens). `Redacted`
    * values bind as secrets.
@@ -141,7 +147,7 @@ export interface OtlpSignalOptions {
  */
 export interface OtlpOptions {
   /** Base OTLP/HTTP URL; `/v1/{traces,logs,metrics}` is appended per signal. */
-  url?: Input<string> | undefined;
+  url?: Input<string> | Effect.Effect<string, never, any> | undefined;
   /** Headers for every signal; per-signal `headers` take precedence. */
   headers?: Record<string, OtlpHeaderValue> | undefined;
   traces?: OtlpSignalOptions | undefined;
@@ -151,7 +157,23 @@ export interface OtlpOptions {
    * The exported `service.name`. Takes precedence over `OTEL_SERVICE_NAME`.
    * @default the deployed Function/Worker's physical name
    */
-  serviceName?: Input<string> | undefined;
+  serviceName?: Input<string> | Effect.Effect<string, never, any> | undefined;
+  /**
+   * Signs every export request to this destination, for receivers that
+   * authenticate each request (AWS SigV4) rather than with a fixed header.
+   * Only `name` is bound at deploy; `sign` runs in the Function/Worker,
+   * after the url and headers are set.
+   */
+  signer?: OtlpSigner | undefined;
+}
+
+/**
+ * A request signer for {@link OtlpOptions.signer}. `name` identifies it
+ * among the host's destinations, so two layers that sign alike share it.
+ */
+export interface OtlpSigner {
+  readonly name: string;
+  readonly sign: RequestSigner;
 }
 
 /**
@@ -190,6 +212,7 @@ const destinationsOutput = (
       ? undefined
       : Object.fromEntries(Object.entries(headers).map(([key, value]) => [key, capture(value)]));
   const template = list.map((options) => ({
+    signer: options.signer?.name,
     url: options.url !== undefined ? capture(options.url) : undefined,
     headers: captureHeaders(options.headers),
     traces: options.traces && {
@@ -230,19 +253,26 @@ const destinationsOutput = (
             );
       const resolveSignal = (
         entry: { url: Placeholder; headers?: Record<string, Placeholder> },
-        base: { url?: Placeholder; headers?: Record<string, Placeholder> },
+        base: {
+          url?: Placeholder;
+          headers?: Record<string, Placeholder>;
+          signer?: string | undefined;
+        },
         path: string,
       ): ResolvedSignal | undefined => {
+        const signer = base.signer !== undefined ? { signer: base.signer } : undefined;
         if (entry !== undefined) {
           return {
             url: resolve(entry.url),
             headers: resolveHeaders(entry.headers),
+            ...signer,
           };
         }
         if (base.url !== undefined) {
           return {
             url: `${resolve(base.url).replace(/\/$/, "")}/v1/${path}`,
             headers: resolveHeaders(base.headers),
+            ...signer,
           };
         }
         return undefined;
@@ -304,6 +334,11 @@ export const layerOtlp = (options: OtlpOptions): Layer.Layer<never> =>
         if (options.serviceName !== undefined) {
           yield* rc.set(SERVICE_NAME_KEY, Output.asOutput(options.serviceName as never));
         }
+      }
+      // A signer holds the running host's credentials, so it is registered
+      // in the Function/Worker rather than bound.
+      if (globalThis.__ALCHEMY_RUNTIME__ && options.signer !== undefined) {
+        yield* registerSigner(options.signer.name, options.signer.sign);
       }
       // The runtime half reads the bound destinations back per event (or
       // once per process via `provideProcessTelemetry`).

@@ -1,4 +1,5 @@
 import type { CredentialsError, ResolvedCredentials } from "@distilled.cloud/aws/Credentials";
+import { Region } from "@distilled.cloud/aws/Region";
 import { lazyCredentials } from "alchemy/Auth/Resolve";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -6,11 +7,9 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import {
-  AWS_AUTH_PROVIDER_NAME,
-  LOCAL_ACCOUNT_ID,
-  type AwsResolvedCredentials,
-} from "./AuthProvider.ts";
+import { AWS_AUTH_PROVIDER_NAME } from "./AuthConstants.ts";
+import type { AwsResolvedCredentials } from "./AuthProvider.ts";
+import { LOCAL_ACCOUNT_ID } from "./Local/FlociConstants.ts";
 import { partitionOf, type Partition } from "./Partition.ts";
 
 export const AWS_PROFILE = Config.String("AWS_PROFILE").pipe(Config.withDefault("default"));
@@ -101,16 +100,35 @@ export const Default = Layer.effect(
  * `AWSEnvironment` the caller provided from outside wins, otherwise
  * {@link Default} (profile / CI / ambient). Layers that build on this instead
  * of `Default` can be pointed at another account, region or credential
- * source with `layer.pipe(Layer.provide(environment))`.
+ * source with `layer.pipe(Layer.provide(environment))`. An `AWS.region(...)`
+ * provided alongside overrides the environment's region, like `GCP.region`
+ * and `Azure.location`.
  */
 export const providedOrDefault = () =>
   // A fresh layer per call: layers are memoized by identity, so a shared
   // instance built once with nothing provided (e.g. by a layer used to derive
   // the provided environment) would be reused here and shadow it.
-  AWSEnvironment.pipe(
-    Effect.serviceOption,
-    Effect.map((provided) =>
-      Option.isSome(provided) ? Layer.succeed(AWSEnvironment, provided.value) : Default,
-    ),
-    Layer.unwrap,
+  Effect.gen(function* () {
+    const provided = yield* Effect.serviceOption(AWSEnvironment);
+    const override = yield* Effect.serviceOption(Region);
+    const environment = Option.isSome(provided)
+      ? Layer.succeed(AWSEnvironment, provided.value)
+      : Default;
+    return Option.isSome(override)
+      ? withRegion(override.value).pipe(Layer.provide(environment))
+      : environment;
+  }).pipe(Layer.unwrap);
+
+/** The `AWSEnvironment` in context, with its region replaced by `region`. */
+const withRegion = (region: Region["Service"]) =>
+  Layer.effect(
+    AWSEnvironment,
+    Effect.gen(function* () {
+      const environment = yield* AWSEnvironment;
+      // `AWSEnvironment` never fails; a region layer that does is a defect.
+      return Effect.zipWith(environment, Effect.orDie(region), (env, region) => ({
+        ...env,
+        region,
+      }));
+    }),
   );

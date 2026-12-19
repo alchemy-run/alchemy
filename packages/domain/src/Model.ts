@@ -1,4 +1,3 @@
-import { sha256Object } from "alchemy/Util/sha256";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -31,6 +30,7 @@ import {
   UnvalidatedRead,
 } from "./DefinitionError.ts";
 import { type Filter, matches } from "./Filter.ts";
+import * as Implemented from "./Implemented.ts";
 import * as Kernel from "./Kernel.ts";
 import * as Key from "./Key.ts";
 import * as Mention from "./Mention.ts";
@@ -50,8 +50,10 @@ import {
   type Revised,
   type StoredEvent,
   type StreamEntry,
+  type StreamHandled,
   type StreamMeta,
   type StreamStore,
+  type StreamWrite,
   type ViewEntry,
   type StoredViewSnapshot,
   type ViewStore,
@@ -120,8 +122,38 @@ export class Internals extends Context.Service<
       receipt: Aggregate.Receipt,
       options?: { readonly timeout?: Duration.Input },
     ) => Effect.Effect<void, View.ConsistencyTimeout>;
+    /**
+     * Where each policy, projection and saga this model runs was written: the
+     * `toLayer` call of the implementation its Layer holds, by `Kind:name`.
+     * `Verify` reads the code there.
+     */
+    readonly implemented: Implemented.Sites;
   }
 >()("alchemy/Domain/ModelInternals") {}
+
+/**
+ * The key a hosted model's {@link Internals} are also held under, by the
+ * model's name. A context holds one `Internals`, the last model hosted, and
+ * one of these for every model hosted in it.
+ */
+const internalsKey = (modelName: string) =>
+  Context.Service<Internals, Internals["Service"]>(`alchemy/Domain/ModelInternals/${modelName}`);
+
+/**
+ * The {@link Internals} of one model, whichever other models are hosted in
+ * the same context: an Api reads its own model's with it. Falls back to the
+ * context's `Internals` where they were provided on their own.
+ *
+ * @internal
+ */
+export const internalsOf = (model: {
+  readonly modelName: string;
+}): Effect.Effect<Internals["Service"], never, Internals> =>
+  Effect.map(Effect.context<Internals>(), (context) =>
+    Option.getOrElse(Context.getOption(context, internalsKey(model.modelName)), () =>
+      Context.get(context, Internals),
+    ),
+  );
 
 /**
  * The entities that make up a Model.
@@ -752,6 +784,80 @@ export const make = <
 };
 
 /**
+ * A projection run's appends, held until its handler returns and then written
+ * to each stream key in one call, not one call per append.
+ */
+class HeldAppends extends Context.Service<
+  HeldAppends,
+  { readonly hold: (store: StreamStore, key: string, write: StreamWrite) => void }
+>()("alchemy/Domain/HeldAppends") {}
+
+/** Hold appends for a projection run; `flush` writes what is held, in order per key. */
+const holdAppends = () => {
+  const held = new Map<StreamStore, Map<string, Array<StreamWrite>>>();
+  const service = HeldAppends.of({
+    hold: (store, key, write) => {
+      let byKey = held.get(store);
+      if (byKey === undefined) held.set(store, (byKey = new Map()));
+      const writes = byKey.get(key);
+      if (writes === undefined) byKey.set(key, [write]);
+      else writes.push(write);
+    },
+  });
+  /**
+   * Write what is held. `handled`, for a key, is recorded with that key's last
+   * append, as `advance` would; the keys it was recorded for are returned.
+   */
+  const flushWith = (handledFor?: (store: StreamStore, key: string) => StreamHandled | undefined) =>
+    Effect.suspend(() => {
+      const writes = [...held].flatMap(([store, byKey]) =>
+        [...byKey].map(([key, list]) => ({ store, key, list })),
+      );
+      held.clear();
+      const recorded = new Set<StreamStore>();
+      // A key's writes go in order, a call at a time.
+      return Effect.forEach(
+        writes,
+        ({ store, key, list }) => {
+          const parts = byBytes(list);
+          const handled = handledFor?.(store, key);
+          if (handled !== undefined) recorded.add(store);
+          return Effect.forEach(
+            parts,
+            (part, index) =>
+              store.append(key, part, index === parts.length - 1 ? handled : undefined),
+            { discard: true },
+          );
+        },
+        { concurrency: 6, discard: true },
+      ).pipe(Effect.as(recorded as ReadonlySet<StreamStore>));
+    });
+  return { service, flush: Effect.asVoid(flushWith()), flushWith };
+};
+
+/** The most one flushed call carries, as JSON, unless one write alone is more. */
+const APPEND_BYTES = 4 * 1024 * 1024;
+
+/** Writes in runs of at most {@link APPEND_BYTES}, in order. */
+const byBytes = (writes: ReadonlyArray<StreamWrite>): ReadonlyArray<ReadonlyArray<StreamWrite>> => {
+  const runs: Array<Array<StreamWrite>> = [];
+  let run: Array<StreamWrite> = [];
+  let bytes = 0;
+  for (const write of writes) {
+    const size = JSON.stringify(write).length;
+    if (run.length > 0 && bytes + size > APPEND_BYTES) {
+      runs.push(run);
+      run = [];
+      bytes = 0;
+    }
+    run.push(write);
+    bytes += size;
+  }
+  if (run.length > 0) runs.push(run);
+  return runs;
+};
+
+/**
  * Trace one projection batch. A batch merges events from many commits, so it
  * starts its own trace and links to each event's.
  */
@@ -761,8 +867,8 @@ const observeProjection =
     const tags = { "domain.kind": "projection", "domain.consumer": name };
     const { links, correlations } = Telemetry.batch(batch.map(({ delivery }) => delivery.envelope));
     return effect.pipe(
-      Effect.onExit((exit) =>
-        Effect.gen(function* () {
+      Effect.onExit(
+        Effect.fn(function* (exit) {
           const now = yield* Clock.currentTimeMillis;
           for (const { delivery } of batch) {
             yield* Telemetry.record(Telemetry.lag, tags, now - delivery.envelope.at);
@@ -789,7 +895,7 @@ const observeProjection =
     );
   };
 
-const build = <A, E, R>(
+const build = Effect.fn(function* <A, E, R>(
   modelName: string,
   definitions: Kernel.Definitions,
   policies: Layer.Layer<A, E, R>,
@@ -798,289 +904,308 @@ const build = <A, E, R>(
   telemetry: Telemetry.Resolved,
   legacyData: boolean,
   lazy: ReadonlyArray<string>,
-) =>
-  Effect.gen(function* () {
-    // The model's own storage: models sharing a definition never share its data.
-    const platform = yield* (yield* Platform).model({
-      modelName,
-      id: definitions,
-      sagas: sagas.map((saga) => saga.workflow._tag),
-      legacyData,
-    });
-    const kernel = yield* Kernel.make(definitions, telemetry);
-    const random = yield* SecureRandom.SecureRandom;
-    // A command's values that wait to be sealed are sealed here, before the command is stored.
-    const vault = yield* Effect.serviceOption(Vault.Vault);
-    const settle: Settle = <A>(json: A) =>
-      Effect.orDie(Vault.settle(json, vault)) as Effect.Effect<A>;
+) {
+  // The model's own storage: models sharing a definition never share its data.
+  const platform = yield* (yield* Platform).model({
+    modelName,
+    id: definitions,
+    sagas: sagas.map((saga) => saga.workflow._tag),
+    legacyData,
+  });
+  const kernel = yield* Kernel.make(definitions, telemetry);
+  const random = yield* SecureRandom.SecureRandom;
+  // A command's values that wait to be sealed are sealed here, before the command is stored.
+  const vault = yield* Effect.serviceOption(Vault.Vault);
+  const settle: Settle = <A>(json: A) =>
+    Effect.orDie(Vault.settle(json, vault)) as Effect.Effect<A>;
 
-    const aggregateStores = new Map<string, AggregateStore>();
-    const viewStores = new Map<string, ViewStore>();
-    const policyStores = new Map<string, PolicyStore>();
-    const projectionStores = new Map<string, ProjectionStore>();
-    const streamStores = new Map<string, StreamStore>();
-    // Filled once the handlers' Layer is built; pushes read it when they run.
-    const validators = new Map<string, Read.AnyValidate>();
-    const validatorOf = (name: string) => validators.get(name);
+  const aggregateStores = new Map<string, AggregateStore>();
+  const viewStores = new Map<string, ViewStore>();
+  const policyStores = new Map<string, PolicyStore>();
+  const projectionStores = new Map<string, ProjectionStore>();
+  const streamStores = new Map<string, StreamStore>();
+  // Filled once the handlers' Layer is built; pushes read it when they run.
+  const validators = new Map<string, Read.AnyValidate>();
+  const validatorOf = (name: string) => validators.get(name);
 
-    const deliver = (delivery: Delivery): Effect.Effect<void> =>
-      Effect.suspend(() => {
+  // Each target object is given its share of a batch in one call, in order.
+  const deliver = (deliveries: ReadonlyArray<Delivery>): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      const runs = new Map<string, Array<Delivery>>();
+      for (const delivery of deliveries) {
         const { kind, name } = delivery.target;
-        if (kind === "view") return viewStores.get(name)!.receive(delivery.key, [delivery]);
-        const store = kind === "policy" ? policyStores.get(name) : projectionStores.get(name);
-        return store
-          ? store.receive(delivery)
-          : Effect.die(new Error(`${kind} ${name} is not hosted yet`));
-      });
-
-    for (const aggregate of definitions.aggregates) {
-      aggregateStores.set(
-        aggregate.aggregateName,
-        // Assigned, not spread: a kit's `targets` is read when used, once versions are set.
-        yield* platform.aggregate(aggregate, kernel.aggregateKit(aggregate, deliver)),
+        const run = kind === "view" ? `view\0${name}\0${delivery.key}` : `${kind}\0${name}`;
+        const held = runs.get(run);
+        if (held === undefined) runs.set(run, [delivery]);
+        else held.push(delivery);
+      }
+      return Effect.forEach(
+        runs.values(),
+        (run) => {
+          const { kind, name } = run[0].target;
+          if (kind === "view") return viewStores.get(name)!.receive(run[0].key, run);
+          const store = kind === "policy" ? policyStores.get(name) : projectionStores.get(name);
+          return store
+            ? store.receive(run)
+            : Effect.die(new Error(`${kind} ${name} is not hosted yet`));
+        },
+        { discard: true },
       );
-    }
-    // Decisions commit across the aggregates' stores, so they are hosted after them.
-    const decisions = definitions.decisions ?? [];
-    const decisionStores = new Map<string, DecisionStore>();
-    if (decisions.length > 0) {
-      const host = platform.decision;
-      if (host === undefined) {
-        return yield* Effect.die(
-          new DefinitionError({
-            reason: new DecisionsUnsupported({
-              decisions: decisions.map((decision) => decision.decisionName),
-            }),
-          }),
-        );
-      }
-      for (const decision of decisions) {
-        decisionStores.set(
-          decision.decisionName,
-          yield* host(decision, kernel.decisionKit(decision)),
-        );
-      }
-    }
-    const viewTarget = (name: string) => kernel.targetIdOf("view", name);
-    for (const name of lazy) {
-      if (!kernel.inPlace("view", name))
-        return yield* Effect.die(
-          new DefinitionError({ reason: new LazyViewNeedsOneSource({ view: name }) }),
-        );
-    }
-    // A view keyed by the one aggregate it reads fills each key itself, from its
-    // instance's events, before the key answers: when it is lazy, and when its
-    // version was bumped (it is rebuilt in place). The deploy runs no backfill for it.
-    const selfFilled = new Set(
-      definitions.views
-        .filter(
-          (view) =>
-            kernel.inPlace("view", view.viewName) &&
-            (lazy.includes(view.viewName) || kernel.generationOf("view", view.viewName) > 0),
-        )
-        .map((view) => view.viewName),
+    });
+
+  for (const aggregate of definitions.aggregates) {
+    aggregateStores.set(
+      aggregate.aggregateName,
+      // Assigned, not spread: a kit's `targets` is read when used, once versions are set.
+      yield* platform.aggregate(aggregate, kernel.aggregateKit(aggregate, deliver)),
     );
-    for (const view of definitions.views) {
-      // Only a view that fills itself reads its keys' history on first touch; any
-      // other view is filled by the deploy's backfill, and its keys apply live.
-      const source = selfFilled.has(view.viewName)
-        ? kernel.sourcesOf(viewTarget(view.viewName))?.[0]
-        : undefined;
-      viewStores.set(
-        view.viewName,
-        yield* platform.view(
-          view,
-          Object.assign(kernel.viewKit(view, deliver), {
-            push: Watch.viewPush(kernel, view, validatorOf),
-            ...(source === undefined ? {} : { catchUp: { source } }),
+  }
+  // Decisions commit across the aggregates' stores, so they are hosted after them.
+  const decisions = definitions.decisions ?? [];
+  const decisionStores = new Map<string, DecisionStore>();
+  if (decisions.length > 0) {
+    const host = platform.decision;
+    if (host === undefined) {
+      return yield* Effect.die(
+        new DefinitionError({
+          reason: new DecisionsUnsupported({
+            decisions: decisions.map((decision) => decision.decisionName),
           }),
-        ),
-      );
-    }
-
-    for (const stream of definitions.streams) {
-      streamStores.set(
-        stream.streamName,
-        yield* platform.stream(stream, {
-          name: stream.streamName,
-          push: Watch.streamPush(kernel, stream, validatorOf),
         }),
       );
     }
-
-    let hosts = Context.empty() as Context.Context<unknown>;
-    const commands = new Map<string, Aggregate.ClientImpl>();
-    for (const aggregate of definitions.aggregates) {
-      const client = aggregateClient(
-        kernel,
-        aggregate,
-        aggregateStores.get(aggregate.aggregateName)!,
-        random,
-        settle,
-        { views: viewStores, projections: projectionStores },
-      );
-      hosts = Context.add(hosts, aggregate, client);
-      for (const command of aggregate.definition.commands) commands.set(command.tag, client);
-    }
     for (const decision of decisions) {
-      const client = decisionClient(
-        kernel,
-        decision,
-        decisionStores.get(decision.decisionName)!,
-        random,
-        settle,
+      decisionStores.set(
+        decision.decisionName,
+        yield* host(decision, kernel.decisionKit(decision)),
       );
-      hosts = Context.add(hosts, decision, client);
-      // An Api and a story send every command the same way.
-      commands.set(decision.command.tag, {
-        send: (command, options) =>
-          Effect.map(client.send(command, options), (receipt) => ({
-            // The first stream it committed to: what a read takes as `atLeast`.
-            stream: receipt.commits[0]?.stream ?? "",
-            version: receipt.commits[0]?.version ?? 0,
-            events: receipt.events,
-            reply: receipt.reply,
-            commits: receipt.commits,
-          })),
-        schedule: () => Effect.die(new Error(`${decision.decisionName} cannot be scheduled`)),
-        unschedule: () => Effect.die(new Error(`${decision.decisionName} cannot be scheduled`)),
-        import: () => Effect.die(new Error(`${decision.decisionName} cannot import events`)),
-        get: () => Effect.die(new Error(`${decision.decisionName} has no state`)),
-        rewrite: () => Effect.die(new Error(`${decision.decisionName} has no events to rewrite`)),
-        rewritten: () => Effect.die(new Error(`${decision.decisionName} has no events to rewrite`)),
-        compact: () => Effect.die(new Error(`${decision.decisionName} has no events to compact`)),
-      });
     }
-    const viewHosts = new Map<string, View.Host<unknown, Key.Any, unknown>>();
-    for (const view of definitions.views) {
-      const host = viewHost(
-        kernel,
+  }
+  const viewTarget = (name: string) => kernel.targetIdOf("view", name);
+  for (const name of lazy) {
+    if (!kernel.inPlace("view", name))
+      return yield* Effect.die(
+        new DefinitionError({ reason: new LazyViewNeedsOneSource({ view: name }) }),
+      );
+  }
+  // A view keyed by the one aggregate it reads fills each key itself, from its
+  // instance's events, before the key answers: when it is lazy, and when its
+  // version was bumped (it is rebuilt in place). The deploy runs no backfill for it.
+  const selfFilled = new Set(
+    definitions.views
+      .filter(
+        (view) =>
+          kernel.inPlace("view", view.viewName) &&
+          (lazy.includes(view.viewName) || kernel.generationOf("view", view.viewName) > 0),
+      )
+      .map((view) => view.viewName),
+  );
+  for (const view of definitions.views) {
+    // Only a view that fills itself reads its keys' history on first touch; any
+    // other view is filled by the deploy's backfill, and its keys apply live.
+    const source = selfFilled.has(view.viewName)
+      ? kernel.sourcesOf(viewTarget(view.viewName))?.[0]
+      : undefined;
+    viewStores.set(
+      view.viewName,
+      yield* platform.view(
         view,
-        viewStores.get(view.viewName)!,
-        // Such a key reads its history before it answers: every answer has it all.
-        selfFilled.has(view.viewName)
-          ? Effect.succeed({ complete: true })
-          : history(platform, () => viewTarget(view.viewName)),
-      );
-      viewHosts.set(view.viewName, host);
-      hosts = Context.add(hosts, view, host);
-    }
-    const streamHosts = new Map<string, DomainStream.Host<Key.Any, unknown>>();
-    for (const stream of definitions.streams) {
-      const host = streamHost(kernel, stream, streamStores.get(stream.streamName)!);
-      streamHosts.set(stream.streamName, host);
-      hosts = Context.add(hosts, stream, host);
-    }
-    const route: Route = { kernel, aggregates: aggregateStores, views: viewStores };
-    for (const projection of definitions.projections) {
-      hosts = Context.add(
-        hosts,
-        projection.Progress,
-        projectionProgress(
-          route,
-          projection,
-          () => projectionStores.get(projection.projectionName)!,
-          history(platform, () =>
-            CatchUp.targetId({
-              kind: "projection",
-              name: projection.projectionName,
-              generation: kernel.generationOf("projection", projection.projectionName),
-            }),
-          ),
-        ),
-      );
-    }
+        Object.assign(kernel.viewKit(view, deliver), {
+          push: Watch.viewPush(kernel, view, validatorOf),
+          ...(source === undefined ? {} : { catchUp: { source } }),
+        }),
+      ),
+    );
+  }
 
-    // Sagas run on the platform's workflow engine.
-    if (sagas.length > 0) {
-      const engine = yield* Effect.serviceOption(WorkflowEngine.WorkflowEngine);
-      if (Option.isNone(engine)) {
-        return yield* Effect.die(
-          new DefinitionError({
-            reason: new MissingWorkflowEngine({ sagas: sagas.map((saga) => saga.sagaName) }),
+  for (const stream of definitions.streams) {
+    streamStores.set(
+      stream.streamName,
+      yield* platform.stream(stream, {
+        name: stream.streamName,
+        push: Watch.streamPush(kernel, stream, validatorOf),
+      }),
+    );
+  }
+
+  let hosts = Context.empty() as Context.Context<unknown>;
+  const commands = new Map<string, Aggregate.ClientImpl>();
+  for (const aggregate of definitions.aggregates) {
+    const client = aggregateClient(
+      kernel,
+      aggregate,
+      aggregateStores.get(aggregate.aggregateName)!,
+      random,
+      settle,
+      modelName,
+      vault,
+      { views: viewStores, projections: projectionStores },
+    );
+    hosts = Context.add(hosts, aggregate, client);
+    for (const command of aggregate.definition.commands) commands.set(command.tag, client);
+  }
+  for (const decision of decisions) {
+    const client = decisionClient(
+      kernel,
+      decision,
+      decisionStores.get(decision.decisionName)!,
+      random,
+      settle,
+    );
+    hosts = Context.add(hosts, decision, client);
+    // An Api and a story send every command the same way.
+    commands.set(decision.command.tag, {
+      send: (command, options) =>
+        Effect.map(client.send(command, options), (receipt) => ({
+          // The first stream it committed to: what a read takes as `atLeast`.
+          stream: receipt.commits[0]?.stream ?? "",
+          version: receipt.commits[0]?.version ?? 0,
+          events: receipt.events,
+          reply: receipt.reply,
+          commits: receipt.commits,
+        })),
+      schedule: () => Effect.die(new Error(`${decision.decisionName} cannot be scheduled`)),
+      unschedule: () => Effect.die(new Error(`${decision.decisionName} cannot be scheduled`)),
+      import: () => Effect.die(new Error(`${decision.decisionName} cannot import events`)),
+      get: () => Effect.die(new Error(`${decision.decisionName} has no state`)),
+      receipt: () => Effect.die(new Error(`${decision.decisionName} keeps no receipts`)),
+      rewrite: () => Effect.die(new Error(`${decision.decisionName} has no events to rewrite`)),
+      rewritten: () => Effect.die(new Error(`${decision.decisionName} has no events to rewrite`)),
+      compact: () => Effect.die(new Error(`${decision.decisionName} has no events to compact`)),
+    });
+  }
+  const viewHosts = new Map<string, View.Host<unknown, Key.Any, unknown>>();
+  for (const view of definitions.views) {
+    const host = viewHost(
+      kernel,
+      view,
+      viewStores.get(view.viewName)!,
+      // Such a key reads its history before it answers: every answer has it all.
+      selfFilled.has(view.viewName)
+        ? Effect.succeed({ complete: true })
+        : history(platform, () => viewTarget(view.viewName)),
+    );
+    viewHosts.set(view.viewName, host);
+    hosts = Context.add(hosts, view, host);
+  }
+  const streamHosts = new Map<string, DomainStream.Host<Key.Any, unknown>>();
+  for (const stream of definitions.streams) {
+    const host = streamHost(kernel, stream, streamStores.get(stream.streamName)!);
+    streamHosts.set(stream.streamName, host);
+    hosts = Context.add(hosts, stream, host);
+  }
+  const route: Route = { kernel, aggregates: aggregateStores, views: viewStores };
+  for (const projection of definitions.projections) {
+    hosts = Context.add(
+      hosts,
+      projection.Progress,
+      projectionProgress(
+        route,
+        projection,
+        () => projectionStores.get(projection.projectionName)!,
+        history(platform, () =>
+          CatchUp.targetId({
+            kind: "projection",
+            name: projection.projectionName,
+            generation: kernel.generationOf("projection", projection.projectionName),
           }),
+        ),
+      ),
+    );
+  }
+
+  // Sagas run on the platform's workflow engine.
+  if (sagas.length > 0) {
+    const engine = yield* Effect.serviceOption(WorkflowEngine.WorkflowEngine);
+    if (Option.isNone(engine)) {
+      return yield* Effect.die(
+        new DefinitionError({
+          reason: new MissingWorkflowEngine({ sagas: sagas.map((saga) => saga.sagaName) }),
+        }),
+      );
+    }
+    // The model's own runs: its sagas register and start under `<model>/<saga>`.
+    const modelEngine = Saga.engineFor(engine.value, modelName);
+    hosts = Context.add(hosts, WorkflowEngine.WorkflowEngine, modelEngine);
+    for (const saga of sagas) hosts = Context.add(hosts, saga, Saga.client(saga, modelEngine));
+  }
+
+  // Policies, projections and sagas are built with the clients available, then hosted.
+  const implementations = yield* Layer.build(policies).pipe(Effect.provide(hosts));
+  // Each guarded view's and stream's `validate`, traced as `Domain.validate <Name>`.
+  for (const [name, entry] of [
+    ...definitions.views.map((view) => [view.viewName, view] as const),
+    ...definitions.streams.map((stream) => [stream.streamName, stream] as const),
+  ]) {
+    const implementation = Context.getOption(
+      implementations as Context.Context<unknown>,
+      entry.Validator as Context.Key<unknown, Read.Implementation>,
+    );
+    if (Option.isNone(implementation)) {
+      if (Read.isGuarded(entry.definition)) {
+        return yield* Effect.die(
+          new DefinitionError({ reason: new UnvalidatedRead({ entity: name }) }),
         );
       }
-      // The model's own runs: its sagas register and start under `<model>/<saga>`.
-      const modelEngine = Saga.engineFor(engine.value, modelName);
-      hosts = Context.add(hosts, WorkflowEngine.WorkflowEngine, modelEngine);
-      for (const saga of sagas) hosts = Context.add(hosts, saga, Saga.client(saga, modelEngine));
+      continue;
     }
-
-    // Policies, projections and sagas are built with the clients available, then hosted.
-    const implementations = yield* Layer.build(policies).pipe(Effect.provide(hosts));
-    // Each guarded view's and stream's `validate`, traced as `Domain.validate <Name>`.
-    for (const [name, entry] of [
-      ...definitions.views.map((view) => [view.viewName, view] as const),
-      ...definitions.streams.map((stream) => [stream.streamName, stream] as const),
-    ]) {
-      const implementation = Context.getOption(
-        implementations as Context.Context<unknown>,
-        entry.Validator as Context.Key<unknown, Read.Implementation>,
-      );
-      if (Option.isNone(implementation)) {
-        if (Read.isGuarded(entry.definition)) {
-          return yield* Effect.die(
-            new DefinitionError({ reason: new UnvalidatedRead({ entity: name }) }),
-          );
-        }
-        continue;
-      }
-      const validate = implementation.value.validate as Read.AnyValidate;
-      validators.set(name, (request, state) =>
-        validate(request, state).pipe(
-          Effect.withSpan(`Domain.validate ${name}`, {
-            attributes: { "domain.read": name, "domain.mode": request.mode },
-          }),
-        ),
-      );
-    }
-    const implementationOf = (projection: Projection.Any) =>
-      Context.getUnsafe(
-        implementations as Context.Context<unknown>,
-        projection as Context.Key<unknown, Projection.Implementation<unknown>>,
-      );
-    for (const projection of definitions.projections) {
-      const version = implementationOf(projection).options.version;
-      if (version) kernel.setVersion(`projection:${projection.projectionName}`, version);
-    }
-    // A rewrite changes what a projection was given: its Layer says what that means.
-    const unhandled = (definitions.rewrites ?? []).flatMap((rewrite) =>
-      kernel
-        .rewriteReach(rewrite)
-        .filter(
-          (name) =>
-            implementationOf(definitions.projections.find((p) => p.projectionName === name)!)
-              .rewrite === undefined,
-        )
-        .map(
-          (projection) =>
-            new DefinitionError({
-              reason: new MissingRewriteHandler({ projection, rewrite: rewrite.rewriteName }),
-            }),
-        ),
+    const validate = implementation.value.validate as Read.AnyValidate;
+    validators.set(name, (request, state) =>
+      validate(request, state).pipe(
+        Effect.withSpan(`Domain.validate ${name}`, {
+          attributes: { "domain.read": name, "domain.mode": request.mode },
+        }),
+      ),
     );
-    if (unhandled.length > 0) {
-      return yield* Effect.failCause(Cause.fromReasons(unhandled.map(Cause.makeDieReason)));
-    }
-    for (const compaction of definitions.compactions ?? []) {
-      const implementation = Context.getUnsafe(
-        implementations as Context.Context<unknown>,
-        compaction as Context.Key<unknown, Compaction.Implementation<Aggregate.Any>>,
-      );
-      const aggregate = compaction.definition.of.aggregateName;
-      kernel.setCompaction(compaction.compactionName, {
-        afterEvents: implementation.options.after?.events,
-        archive: (id, rows) =>
-          Effect.gen(function* () {
-            const events = yield* Effect.forEach(rows, kernel.decodeStored);
-            // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
-            yield* implementation.handle({
-              id,
-              stream: `${aggregate}/${id}`,
-              events,
-            } as never) as Effect.Effect<void>;
-          }).pipe(
+  }
+  const implementationOf = (projection: Projection.Any) =>
+    Context.getUnsafe(
+      implementations as Context.Context<unknown>,
+      projection as Context.Key<unknown, Projection.Implementation<unknown>>,
+    );
+  for (const projection of definitions.projections) {
+    const version = implementationOf(projection).options.version;
+    if (version) kernel.setVersion(`projection:${projection.projectionName}`, version);
+  }
+  // A rewrite changes what a projection was given: its Layer says what that means.
+  const unhandled = (definitions.rewrites ?? []).flatMap((rewrite) =>
+    kernel
+      .rewriteReach(rewrite)
+      .filter(
+        (name) =>
+          implementationOf(definitions.projections.find((p) => p.projectionName === name)!)
+            .rewrite === undefined,
+      )
+      .map(
+        (projection) =>
+          new DefinitionError({
+            reason: new MissingRewriteHandler({ projection, rewrite: rewrite.rewriteName }),
+          }),
+      ),
+  );
+  if (unhandled.length > 0) {
+    return yield* Effect.failCause(Cause.fromReasons(unhandled.map(Cause.makeDieReason)));
+  }
+  for (const compaction of definitions.compactions ?? []) {
+    const implementation = Context.getUnsafe(
+      implementations as Context.Context<unknown>,
+      compaction as Context.Key<unknown, Compaction.Implementation<Aggregate.Any>>,
+    );
+    const aggregate = compaction.definition.of.aggregateName;
+    kernel.setCompaction(compaction.compactionName, {
+      afterEvents: implementation.options.after?.events,
+      archive: Effect.fn(
+        function* (id, rows) {
+          const events = yield* Effect.forEach(rows, kernel.decodeStored);
+          // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
+          yield* implementation.handle({
+            id,
+            stream: `${aggregate}/${id}`,
+            events,
+          } as never) as Effect.Effect<void>;
+        },
+        (effect, id, rows) =>
+          effect.pipe(
             Effect.withSpan(`Domain.compaction ${compaction.compactionName}`, {
               attributes: {
                 "domain.aggregate": aggregate,
@@ -1089,136 +1214,175 @@ const build = <A, E, R>(
               },
             }),
           ),
-      });
-    }
-    for (const projection of definitions.projections) {
-      const implementation = implementationOf(projection);
-      const writes = (projection.definition.writes ?? []).map((stream) =>
-        streamStores.get(stream.streamName)!,
-      );
-      const generation = kernel.generationOf("projection", projection.projectionName);
-      projectionStores.set(
-        projection.projectionName,
-        yield* platform.projection(projection, {
-          name: projection.projectionName,
-          options: { batch: Projection.batchMillis(implementation.options) },
-          generation,
-          singleSource: kernel.singleSource(`projection:${projection.projectionName}`),
-          history: kernel.history,
-          run: (key, batch) =>
-            Effect.gen(function* () {
-              // Platforms run handlers inside their runtime (a Durable Object, or this process).
-              // A rewrite's revisions go to `rewrite`, in order with the key's other inputs.
-              for (const run of projectionRuns(batch)) {
-                if (run.kind === "apply") {
-                  const inputs = yield* kernel.projectionInputs(projection, key, run.rows);
-                  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
-                  yield* implementation.handle(inputs) as Effect.Effect<void>;
-                  continue;
-                }
-                const rewrite = implementation.rewrite;
-                if (rewrite === undefined) continue;
-                const inputs = yield* kernel.projectionRewrites(projection, key, run.rows);
-                // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
-                yield* rewrite(inputs as ReadonlyArray<never>) as Effect.Effect<void>;
-              }
-              // What this run handled, so stream reads `atLeast` a receipt see it.
-              if (writes.length === 0) return;
-              const checkpoints: Record<string, number> = {};
-              const roots: Record<string, number> = {};
-              for (const { delivery } of batch) {
-                checkpoints[delivery.source] = Math.max(
-                  checkpoints[delivery.source] ?? 0,
-                  delivery.seq,
-                );
-                const root = Kernel.rootOf(delivery);
-                roots[root.source] = Math.max(roots[root.source] ?? 0, root.seq);
-              }
-              const handled = { generation, checkpoints, roots };
-              yield* Effect.forEach(writes, (store) => store.advance(key, handled), {
-                discard: true,
-              });
-            }).pipe(observeProjection(projection.projectionName, key, batch)),
-        }),
-      );
-    }
-    for (const policy of definitions.policies) {
-      // Platforms run handlers inside their runtime (a Durable Object, or this process).
-      const handler = Context.getUnsafe(
-        implementations as Context.Context<unknown>,
-        policy as Context.Key<unknown, Policy.Handler<unknown>>,
-      ) as (trigger: unknown) => Effect.Effect<void>;
-      policyStores.set(
-        policy.policyName,
-        yield* platform.policy(policy, kernel.policyKit(policy, handler)),
-      );
-    }
-    // Every store is built: catch up the consumers that are new to the platform.
-    // Lazy views have no backfill: their keys catch up when read.
-    const lazyTargets = new Set([...selfFilled].map(viewTarget));
-    // Every consumer is in the model, so its sources route to it; those that fill
-    // themselves get no backfill.
-    if (platform.start)
-      yield* platform.start(
-        kernel.targets,
-        kernel.planOf,
-        kernel.targets.filter((target) => !lazyTargets.has(target)),
-      );
-
-    // Queries run where the Api runs, reading your store and the model's members.
-    const queryHosts = new Map<string, Query.Host>();
-    const progressOf = (projection: Projection.Any) =>
-      Context.getUnsafe(hosts, projection.Progress as Context.Key<unknown, Projection.Progress>);
-    const caughtUpOf = (read: Query.Waitable): Query.CaughtUp => {
-      if (read.kind === "Projection") return progressOf(read).caughtUp;
-      if (read.kind === "View") return viewCaughtUp(route, read);
-      // A stream is caught up once every projection that writes it is.
-      const writers = definitions.projections.filter((projection) =>
-        (projection.definition.writes ?? []).includes(read),
-      );
-      return (receipt, options) =>
-        Effect.forEach(writers, (writer) => progressOf(writer).caughtUp(receipt, options), {
-          discard: true,
-        });
-    };
-    // The kernel has refused duplicate names and unknown projections.
-    for (const query of queries) {
-      const implementation = Context.getUnsafe(
-        implementations as Context.Context<unknown>,
-        query as Context.Key<unknown, Query.Implementation>,
-      );
-      queryHosts.set(query.queryName, Query.host(query, implementation, hosts, caughtUpOf));
-    }
-    const caughtUp = new Map<string, Query.CaughtUp>();
-    for (const view of definitions.views) caughtUp.set(view.viewName, caughtUpOf(view));
-    for (const stream of definitions.streams ?? []) {
-      caughtUp.set(stream.streamName, caughtUpOf(stream));
-    }
-
-    const hosted = Context.add(hosts, Internals, {
-      kernel,
-      aggregates: aggregateStores,
-      views: viewStores,
-      streams: streamStores,
-      commands,
-      viewHosts,
-      streamHosts,
-      queries: queryHosts,
-      validators,
-      caughtUp,
-      applied: viewsApplied(
-        route,
-        definitions.views.map((view) => ({
-          view,
-          // A view that fills its own keys reads their history before it answers.
-          history: selfFilled.has(view.viewName)
-            ? Effect.succeed({ complete: true })
-            : history(platform, () => viewTarget(view.viewName)),
-        })),
       ),
     });
-    return hosted as typeof hosts;
-  });
+  }
+  for (const projection of definitions.projections) {
+    const implementation = implementationOf(projection);
+    const writes = (projection.definition.writes ?? []).map((stream) =>
+      streamStores.get(stream.streamName)!,
+    );
+    const generation = kernel.generationOf("projection", projection.projectionName);
+    // The handler gets `size` inputs at a time, however many a platform hands a run.
+    const size = Projection.batchMillis(implementation.options)?.size ?? 1;
+    projectionStores.set(
+      projection.projectionName,
+      yield* platform.projection(projection, {
+        name: projection.projectionName,
+        options: { batch: Projection.batchMillis(implementation.options) },
+        generation,
+        singleSource: kernel.singleSource(`projection:${projection.projectionName}`),
+        history: kernel.history,
+        run: Effect.fn(
+          function* (key, batch) {
+            // The handler's appends are written once it returns, a call per stream key.
+            const appends = holdAppends();
+            // Platforms run handlers inside their runtime (a Durable Object, or this process).
+            // A rewrite's revisions go to `rewrite`, in order with the key's other inputs.
+            for (const run of projectionRuns(batch)) {
+              if (run.kind === "apply") {
+                const inputs = yield* kernel.projectionInputs(projection, key, run.rows);
+                for (let at = 0; at < inputs.length; at += size) {
+                  const chunk = inputs.slice(at, at + size);
+                  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
+                  const handled = implementation.handle(chunk) as Effect.Effect<void>;
+                  yield* handled.pipe(Effect.provideService(HeldAppends, appends.service));
+                }
+                continue;
+              }
+              const rewrite = implementation.rewrite;
+              if (rewrite === undefined) continue;
+              // A rewrite replaces what was appended: what is held is written first.
+              yield* appends.flush;
+              const inputs = yield* kernel.projectionRewrites(projection, key, run.rows);
+              // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
+              yield* rewrite(inputs as ReadonlyArray<never>) as Effect.Effect<void>;
+            }
+            // What this run handled, so stream reads `atLeast` a receipt see it:
+            // recorded with the run's append to its own key, or on its own.
+            if (writes.length === 0) return yield* appends.flush;
+            const checkpoints: Record<string, number> = {};
+            const roots: Record<string, number> = {};
+            for (const { delivery } of batch) {
+              checkpoints[delivery.source] = Math.max(
+                checkpoints[delivery.source] ?? 0,
+                delivery.seq,
+              );
+              const root = Kernel.rootOf(delivery);
+              roots[root.source] = Math.max(roots[root.source] ?? 0, root.seq);
+            }
+            const handled = { generation, checkpoints, roots };
+            const recorded = yield* appends.flushWith((store, appended) =>
+              appended === key && writes.includes(store) ? handled : undefined,
+            );
+            yield* Effect.forEach(
+              writes.filter((store) => !recorded.has(store)),
+              (store) => store.advance(key, handled),
+              { discard: true },
+            );
+          },
+          (effect, key, batch) =>
+            effect.pipe(observeProjection(projection.projectionName, key, batch)),
+        ),
+      }),
+    );
+  }
+  for (const policy of definitions.policies) {
+    // Platforms run handlers inside their runtime (a Durable Object, or this process).
+    const handler = Context.getUnsafe(
+      implementations as Context.Context<unknown>,
+      policy as Context.Key<unknown, Policy.Handler<unknown>>,
+    ) as (trigger: unknown) => Effect.Effect<void>;
+    policyStores.set(
+      policy.policyName,
+      yield* platform.policy(policy, kernel.policyKit(policy, handler)),
+    );
+  }
+  // Every store is built: catch up the consumers that are new to the platform.
+  // Lazy views have no backfill: their keys catch up when read.
+  const lazyTargets = new Set([...selfFilled].map(viewTarget));
+  // Every consumer is in the model, so its sources route to it; those that fill
+  // themselves get no backfill.
+  if (platform.start)
+    yield* platform.start(
+      kernel.targets,
+      kernel.planOf,
+      kernel.targets.filter((target) => !lazyTargets.has(target)),
+    );
+
+  // Queries run where the Api runs, reading your store and the model's members.
+  const queryHosts = new Map<string, Query.Host>();
+  const progressOf = (projection: Projection.Any) =>
+    Context.getUnsafe(hosts, projection.Progress as Context.Key<unknown, Projection.Progress>);
+  const caughtUpOf = (read: Query.Waitable): Query.CaughtUp => {
+    if (read.kind === "Projection") return progressOf(read).caughtUp;
+    if (read.kind === "View") return viewCaughtUp(route, read);
+    // A stream is caught up once every projection that writes it is.
+    const writers = definitions.projections.filter((projection) =>
+      (projection.definition.writes ?? []).includes(read),
+    );
+    return (receipt, options) =>
+      Effect.forEach(writers, (writer) => progressOf(writer).caughtUp(receipt, options), {
+        discard: true,
+      });
+  };
+  // The kernel has refused duplicate names and unknown projections.
+  for (const query of queries) {
+    const implementation = Context.getUnsafe(
+      implementations as Context.Context<unknown>,
+      query as Context.Key<unknown, Query.Implementation>,
+    );
+    queryHosts.set(query.queryName, Query.host(query, implementation, hosts, caughtUpOf));
+  }
+  const caughtUp = new Map<string, Query.CaughtUp>();
+  for (const view of definitions.views) caughtUp.set(view.viewName, caughtUpOf(view));
+  for (const stream of definitions.streams ?? []) {
+    caughtUp.set(stream.streamName, caughtUpOf(stream));
+  }
+
+  const implemented = new Map<string, Implemented.Site>();
+  for (const [kind, names] of [
+    ["Policy", definitions.policies.map((policy) => policy.policyName)],
+    ["Projection", definitions.projections.map((projection) => projection.projectionName)],
+    ["Saga", sagas.map((saga) => saga.sagaName)],
+  ] as const)
+    for (const name of names) {
+      const site = Implemented.find(implementations as Context.Context<never>, kind, name);
+      if (site !== undefined) implemented.set(Implemented.idOf(kind, name), site);
+    }
+
+  const internals: Internals["Service"] = {
+    implemented,
+    kernel,
+    aggregates: aggregateStores,
+    views: viewStores,
+    streams: streamStores,
+    commands,
+    viewHosts,
+    streamHosts,
+    queries: queryHosts,
+    validators,
+    caughtUp,
+    applied: viewsApplied(
+      route,
+      definitions.views.map((view) => ({
+        view,
+        // A view that fills its own keys reads their history before it answers.
+        history: selfFilled.has(view.viewName)
+          ? Effect.succeed({ complete: true })
+          : history(platform, () => viewTarget(view.viewName)),
+      })),
+    ),
+  };
+  // Under the model's own name too: another model hosted beside this one
+  // replaces `Internals`, and an Api must still find its own model's.
+  const hosted = Context.add(
+    Context.add(hosts, Internals, internals),
+    internalsKey(modelName),
+    internals,
+  );
+  return hosted as typeof hosts;
+});
 
 /**
  * A run of a projection key's input log as its handlers take it: runs of
@@ -1251,13 +1415,13 @@ interface Consumers {
  * they reach to the projections, waiting for each on the way. Every wait
  * shares one `timeout`.
  */
-const rewriteSettled = (
-  store: AggregateStore,
-  consumers: Consumers,
-  receipt: Rewrite.Receipt,
-  timeout: Duration.Input | undefined,
-) =>
-  Effect.gen(function* () {
+const rewriteSettled = Effect.fn(
+  function* (
+    store: AggregateStore,
+    consumers: Consumers,
+    receipt: Rewrite.Receipt,
+    timeout: Duration.Input | undefined,
+  ) {
     const [aggregate = "", ...rest] = receipt.stream.split("/");
     const id = rest.join("/");
     const root = `${receipt.stream}#${receipt.rewriteId}`;
@@ -1324,7 +1488,12 @@ const rewriteSettled = (
       concurrency: "unbounded",
       discard: true,
     });
-  }).pipe(Effect.withSpan("Domain.rewritten", { attributes: { "domain.stream": receipt.stream } }));
+  },
+  (effect, _store, _consumers, receipt) =>
+    effect.pipe(
+      Effect.withSpan("Domain.rewritten", { attributes: { "domain.stream": receipt.stream } }),
+    ),
+);
 
 /** Seals what waits to be sealed in an encoded command; dies when it can't. */
 type Settle = <A>(json: A) => Effect.Effect<A>;
@@ -1335,35 +1504,36 @@ const aggregateClient = (
   store: AggregateStore,
   random: SecureRandom.SecureRandom["Service"],
   settle: Settle,
+  modelName: string,
+  vault: Option.Option<Vault.Vault["Service"]>,
   consumers: Consumers,
 ): Aggregate.ClientImpl => {
   /** What a send carries besides the command: its id, context, flow and trace. */
-  const metaFor = (
+  const metaFor = Effect.fn(function* (
     target: unknown,
     command: { readonly _tag: string },
     options: Aggregate.SendOptions | undefined,
     link: boolean,
-  ) =>
-    Effect.gen(function* () {
-      const commandId = yield* Aggregate.commandIdFor(options, random);
-      const context = yield* RequestContext.capture;
-      const correlationId = yield* Telemetry.correlationFor(commandId);
-      yield* Effect.annotateCurrentSpan({
-        "domain.command_id": commandId,
-        "domain.correlation_id": correlationId,
-      });
-      const trace = yield* Telemetry.currentTrace;
-      return {
-        id: Aggregate.targetId(target),
-        meta: {
-          commandId,
-          context,
-          correlationId,
-          ...(trace ? { trace } : {}),
-          ...(link ? { link } : {}),
-        },
-      };
+  ) {
+    const commandId = yield* Aggregate.commandIdFor(options, random);
+    const context = yield* RequestContext.capture;
+    const correlationId = yield* Telemetry.correlationFor(commandId);
+    yield* Effect.annotateCurrentSpan({
+      "domain.command_id": commandId,
+      "domain.correlation_id": correlationId,
     });
+    const trace = yield* Telemetry.currentTrace;
+    return {
+      id: Aggregate.targetId(target),
+      meta: {
+        commandId,
+        context,
+        correlationId,
+        ...(trace ? { trace } : {}),
+        ...(link ? { link } : {}),
+      },
+    };
+  });
   const spanOptions = (target: unknown) => ({
     kind: "client" as const,
     attributes: {
@@ -1374,7 +1544,9 @@ const aggregateClient = (
   /** The instance a command is for, from the aggregate's `keyOf`. */
   const targetFor = (command: { readonly _tag: string }): Effect.Effect<string> =>
     Effect.suspend(() => {
-      const target = Aggregate.targetOf(aggregate, command);
+      const target = Aggregate.routeOf(aggregate, command);
+      // A `keyOf` that reads the command's context runs here, as the sender.
+      if (Effect.isEffect(target)) return target;
       return target === undefined
         ? Effect.die(
             new DefinitionError({
@@ -1387,49 +1559,55 @@ const aggregateClient = (
         : Effect.succeed(target);
     });
   return {
-    send: (command, options) =>
-      Effect.gen(function* () {
-        const target = yield* targetFor(command);
-        // The span records a rejection as an outcome; the caller still fails with it.
-        const result = yield* Effect.gen(function* () {
-          const { id, meta } = yield* metaFor(target, command, options, false);
-          const unsealed = yield* kernel.encodeCommand(aggregate, command);
-          // A caller that names the id gets its input checked. Fingerprint
-          // before sealing (a fresh IV per send), counting sealed values by subject.
-          const fingerprint =
-            options?.commandId !== undefined
-              ? yield* sha256Object(Vault.withoutSealed(unsealed) as object)
-              : undefined;
-          const encoded = yield* settle(unsealed);
-          const result = yield* store.send(
-            id,
-            encoded,
-            fingerprint === undefined ? meta : { ...meta, fingerprint },
-          );
-          yield* Effect.annotateCurrentSpan(
-            "domain.outcome",
-            result._tag === "Accepted"
-              ? "accepted"
-              : result._tag === "Reused"
-                ? "reused"
-                : ((result.rejection as { readonly _tag?: string })._tag ?? "rejected"),
-          );
-          return result;
-        }).pipe(
-          Effect.withSpan(
-            `Domain.send ${aggregate.aggregateName}.${command._tag}`,
-            spanOptions(target),
-          ),
+    send: Effect.fn(function* (command, options) {
+      const target = yield* targetFor(command);
+      // The span records a rejection as an outcome; the caller still fails with it.
+      const result = yield* Effect.gen(function* () {
+        const { id, meta } = yield* metaFor(target, command, options, false);
+        const unsealed = yield* kernel.encodeCommand(aggregate, command);
+        // A caller that names the id gets its input checked. Fingerprint
+        // before sealing replaces plain boxes with randomized ciphertext.
+        const fingerprint =
+          options?.commandId !== undefined
+            ? yield* Effect.orDie(
+                Vault.commandFingerprint(unsealed, vault, [
+                  modelName,
+                  aggregate.aggregateName,
+                  id,
+                  meta.commandId,
+                ]),
+              )
+            : undefined;
+        const encoded = yield* settle(unsealed);
+        const result = yield* store.send(
+          id,
+          encoded,
+          fingerprint === undefined ? meta : { ...meta, fingerprint },
         );
-        if (result._tag === "Reused") {
-          return yield* Command.CommandIdReused.make({ commandId: result.commandId });
-        }
-        return result._tag === "Rejected"
-          ? yield* Effect.fail(kernel.decodeRejection(aggregate, result.rejection))
-          : yield* kernel.decodeReceipt(aggregate, command._tag, result.receipt);
-      }),
-    schedule: (command, options) =>
-      Effect.gen(function* () {
+        yield* Effect.annotateCurrentSpan(
+          "domain.outcome",
+          result._tag === "Accepted"
+            ? "accepted"
+            : result._tag === "Reused"
+              ? "reused"
+              : ((result.rejection as { readonly _tag?: string })._tag ?? "rejected"),
+        );
+        return result;
+      }).pipe(
+        Effect.withSpan(
+          `Domain.send ${aggregate.aggregateName}.${command._tag}`,
+          spanOptions(target),
+        ),
+      );
+      if (result._tag === "Reused") {
+        return yield* Command.CommandIdReused.make({ commandId: result.commandId });
+      }
+      return result._tag === "Rejected"
+        ? yield* Effect.fail(kernel.decodeRejection(aggregate, result.rejection))
+        : yield* kernel.decodeReceipt(aggregate, command._tag, result.receipt);
+    }),
+    schedule: Effect.fn(
+      function* (command, options) {
         const target = yield* targetFor(command);
         // The command runs later, so its span links back here rather than continuing this trace.
         // `commandId` names the scheduled command; the arming gets its own id, derived like a
@@ -1447,12 +1625,47 @@ const aggregateClient = (
             : { afterMillis: Duration.toMillis(Duration.fromInputUnsafe(options.after)) },
         );
         return { commandId: name, at: DateTime.makeUnsafe(at) };
-      }).pipe(
-        Effect.withSpan(`Domain.schedule ${aggregate.aggregateName}.${command._tag}`, {
-          kind: "client",
-          attributes: { "domain.aggregate": aggregate.aggregateName },
-        }),
-      ),
+      },
+      (effect, command) =>
+        effect.pipe(
+          Effect.withSpan(`Domain.schedule ${aggregate.aggregateName}.${command._tag}`, {
+            kind: "client",
+            attributes: { "domain.aggregate": aggregate.aggregateName },
+          }),
+        ),
+    ),
+    receipt: Effect.fn(
+      function* (command, options) {
+        const target = yield* targetFor(command);
+        const id = Aggregate.targetId(target);
+        // The same fingerprint a send under this id stored, so a lookup
+        // matches the command exactly as a resend would.
+        const fingerprint = yield* Effect.orDie(
+          Vault.commandFingerprint(yield* kernel.encodeCommand(aggregate, command), vault, [
+            modelName,
+            aggregate.aggregateName,
+            id,
+            options.commandId,
+          ]),
+        );
+        const result = yield* store.receipt(id, { commandId: options.commandId, fingerprint });
+        if (result === undefined) return undefined;
+        if (result._tag === "Reused") {
+          return yield* Command.CommandIdReused.make({ commandId: result.commandId });
+        }
+        return yield* kernel.decodeReceipt(aggregate, command._tag, result.receipt);
+      },
+      (effect, command, options) =>
+        effect.pipe(
+          Effect.withSpan(`Domain.receipt ${aggregate.aggregateName}.${command._tag}`, {
+            kind: "client",
+            attributes: {
+              "domain.aggregate": aggregate.aggregateName,
+              "domain.command_id": options.commandId,
+            },
+          }),
+        ),
+    ),
     unschedule: (target, commandId) =>
       store.unschedule(Aggregate.targetId(target), commandId).pipe(
         Effect.withSpan(`Domain.unschedule ${aggregate.aggregateName}`, {
@@ -1460,8 +1673,8 @@ const aggregateClient = (
           attributes: { ...spanOptions(target).attributes, "domain.command_id": commandId },
         }),
       ),
-    import: (target, events, options) =>
-      Effect.gen(function* () {
+    import: Effect.fn(
+      function* (target, events, options) {
         const id = Aggregate.targetId(target);
         if (!store.import) {
           return yield* Effect.die(
@@ -1510,22 +1723,25 @@ const aggregateClient = (
           reply: undefined,
           commits: [{ stream: result.receipt.stream, version: result.receipt.version }],
         };
-      }).pipe(
-        Effect.withSpan(`Domain.import ${aggregate.aggregateName}`, {
-          ...spanOptions(target),
-          attributes: {
-            ...spanOptions(target).attributes,
-            "domain.command_id": options.commandId,
-            "domain.events": events.length,
-          },
-        }),
-      ),
+      },
+      (effect, target, events, options) =>
+        effect.pipe(
+          Effect.withSpan(`Domain.import ${aggregate.aggregateName}`, {
+            ...spanOptions(target),
+            attributes: {
+              ...spanOptions(target).attributes,
+              "domain.command_id": options.commandId,
+              "domain.events": events.length,
+            },
+          }),
+        ),
+    ),
     get: (target) =>
       store
         .state(Aggregate.targetId(target))
         .pipe(Effect.map(({ state }) => kernel.decodeState(aggregate, state))),
-    rewrite: (target, rewrite, options) =>
-      Effect.gen(function* () {
+    rewrite: Effect.fn(
+      function* (target, rewrite, options) {
         const id = Aggregate.targetId(target);
         const run = store.rewrite;
         if (run === undefined) {
@@ -1553,15 +1769,18 @@ const aggregateClient = (
           });
         }
         return { stream: `${aggregate.aggregateName}/${id}`, rewriteId, changed: result.changed };
-      }).pipe(
-        Effect.withSpan(
-          `Domain.rewrite ${aggregate.aggregateName}.${rewrite._tag}`,
-          spanOptions(target),
+      },
+      (effect, target, rewrite) =>
+        effect.pipe(
+          Effect.withSpan(
+            `Domain.rewrite ${aggregate.aggregateName}.${rewrite._tag}`,
+            spanOptions(target),
+          ),
         ),
-      ),
+    ),
     rewritten: (receipt, options) => rewriteSettled(store, consumers, receipt, options?.timeout),
-    compact: (target, compaction) =>
-      Effect.gen(function* () {
+    compact: Effect.fn(
+      function* (target, compaction) {
         const id = Aggregate.targetId(target);
         const run = store.compact;
         if (run === undefined) {
@@ -1582,12 +1801,15 @@ const aggregateClient = (
           version: result.version,
           compacted: result.compacted,
         };
-      }).pipe(
-        Effect.withSpan(
-          `Domain.compact ${aggregate.aggregateName}.${compaction.compactionName}`,
-          spanOptions(target),
+      },
+      (effect, target, compaction) =>
+        effect.pipe(
+          Effect.withSpan(
+            `Domain.compact ${aggregate.aggregateName}.${compaction.compactionName}`,
+            spanOptions(target),
+          ),
         ),
-      ),
+    ),
   };
 };
 
@@ -1598,42 +1820,41 @@ const decisionClient = (
   random: SecureRandom.SecureRandom["Service"],
   settle: Settle,
 ): Decision.ClientImpl => ({
-  send: (command, options) =>
-    Effect.gen(function* () {
-      // The span records a rejection as an outcome; the caller still fails with it.
-      const result = yield* Effect.gen(function* () {
-        const commandId = yield* Aggregate.commandIdFor(options, random);
-        const context = yield* RequestContext.capture;
-        const correlationId = yield* Telemetry.correlationFor(commandId);
-        yield* Effect.annotateCurrentSpan({
-          "domain.command_id": commandId,
-          "domain.correlation_id": correlationId,
-        });
-        const trace = yield* Telemetry.currentTrace;
-        const encoded = yield* settle(yield* kernel.encodeDecisionCommand(decision, command));
-        const result = yield* store.send(encoded, {
-          commandId,
-          context,
-          correlationId,
-          ...(trace ? { trace } : {}),
-        });
-        yield* Effect.annotateCurrentSpan(
-          "domain.outcome",
-          result._tag === "Accepted"
-            ? "accepted"
-            : ((result.rejection as { readonly _tag?: string })._tag ?? "rejected"),
-        );
-        return result;
-      }).pipe(
-        Effect.withSpan(`Domain.send ${decision.decisionName}`, {
-          kind: "client",
-          attributes: { "domain.decision": decision.decisionName },
-        }),
+  send: Effect.fn(function* (command, options) {
+    // The span records a rejection as an outcome; the caller still fails with it.
+    const result = yield* Effect.gen(function* () {
+      const commandId = yield* Aggregate.commandIdFor(options, random);
+      const context = yield* RequestContext.capture;
+      const correlationId = yield* Telemetry.correlationFor(commandId);
+      yield* Effect.annotateCurrentSpan({
+        "domain.command_id": commandId,
+        "domain.correlation_id": correlationId,
+      });
+      const trace = yield* Telemetry.currentTrace;
+      const encoded = yield* settle(yield* kernel.encodeDecisionCommand(decision, command));
+      const result = yield* store.send(encoded, {
+        commandId,
+        context,
+        correlationId,
+        ...(trace ? { trace } : {}),
+      });
+      yield* Effect.annotateCurrentSpan(
+        "domain.outcome",
+        result._tag === "Accepted"
+          ? "accepted"
+          : ((result.rejection as { readonly _tag?: string })._tag ?? "rejected"),
       );
-      return result._tag === "Rejected"
-        ? yield* Effect.fail(kernel.decodeDecisionRejection(decision, result.rejection))
-        : yield* kernel.decodeDecisionReceipt(decision, result.receipt);
-    }),
+      return result;
+    }).pipe(
+      Effect.withSpan(`Domain.send ${decision.decisionName}`, {
+        kind: "client",
+        attributes: { "domain.decision": decision.decisionName },
+      }),
+    );
+    return result._tag === "Rejected"
+      ? yield* Effect.fail(kernel.decodeDecisionRejection(decision, result.rejection))
+      : yield* kernel.decodeDecisionReceipt(decision, result.receipt);
+  }),
 });
 
 const decodeSnapshot = (
@@ -1781,7 +2002,11 @@ const LIST_BATCH = 128;
  * reads the page and one entry more (to know there is a next page), not the
  * whole key. A filter reads in batches until it has them.
  */
-const listPage = <Row extends { readonly seq: number }, E, A extends { readonly event: E }>(
+const listPage = Effect.fn(function* <
+  Row extends { readonly seq: number },
+  E,
+  A extends { readonly event: E },
+>(
   read: (range: ListRange) => Effect.Effect<ReadonlyArray<Row>>,
   decode: (row: Row) => Effect.Effect<A>,
   options:
@@ -1792,37 +2017,54 @@ const listPage = <Row extends { readonly seq: number }, E, A extends { readonly 
         readonly after?: number;
       }
     | undefined,
-): Effect.Effect<View.Page<A>> =>
-  Effect.gen(function* () {
-    const take = options?.take === undefined ? undefined : Math.max(0, options.take);
-    const where = options?.where;
-    const limit =
-      take === undefined
-        ? undefined
-        : where === undefined
-          ? take + 1
-          : Math.max(take + 1, LIST_BATCH);
-    const page: Array<A> = [];
-    let last: number | null = null;
-    let after = options?.after;
-    for (;;) {
-      const rows = yield* read({
-        ...(options?.order === undefined ? {} : { order: options.order }),
-        ...(after === undefined ? {} : { after }),
-        ...(limit === undefined ? {} : { limit }),
-      });
-      for (const row of rows) {
-        const entry = yield* decode(row);
-        if (!matches(where, entry.event)) continue;
-        // One more match than the page: there is a next page, after the page's last entry.
-        if (page.length === take) return { entries: page, cursor: page.length > 0 ? last : null };
-        page.push(entry);
-        last = row.seq;
-      }
-      if (limit === undefined || rows.length < limit) return { entries: page, cursor: null };
-      after = rows[rows.length - 1]!.seq;
+): Effect.fn.Return<View.Page<A>> {
+  // Stores read whole seqs and whole counts: a take that is not a number, or
+  // infinite, is no take; a fractional one rounds down.
+  const take =
+    options?.take === undefined || Number.isNaN(options.take) || options.take === Infinity
+      ? undefined
+      : Math.max(0, Math.floor(options.take));
+  const desc = options?.order === "desc";
+  const cursor = options?.after;
+  // Past either end of the key there is nothing to read: seqs start at 1.
+  if (desc ? cursor !== undefined && cursor <= 1 : cursor === Infinity) {
+    return { entries: [], cursor: null };
+  }
+  const where = options?.where;
+  const limit =
+    take === undefined
+      ? undefined
+      : where === undefined
+        ? take + 1
+        : Math.max(take + 1, LIST_BATCH);
+  const page: Array<A> = [];
+  let last: number | null = null;
+  // A cursor that is not a number, or before the first entry, is none; a
+  // fractional one is the seq on its near side (after 1.5 is after 1).
+  let after =
+    cursor === undefined || !Number.isFinite(cursor)
+      ? undefined
+      : desc
+        ? Math.ceil(cursor)
+        : Math.max(0, Math.floor(cursor));
+  for (;;) {
+    const rows = yield* read({
+      ...(options?.order === undefined ? {} : { order: options.order }),
+      ...(after === undefined ? {} : { after }),
+      ...(limit === undefined ? {} : { limit }),
+    });
+    for (const row of rows) {
+      const entry = yield* decode(row);
+      if (!matches(where, entry.event)) continue;
+      // One more match than the page: there is a next page, after the page's last entry.
+      if (page.length === take) return { entries: page, cursor: page.length > 0 ? last : null };
+      page.push(entry);
+      last = row.seq;
     }
-  });
+    if (limit === undefined || rows.length < limit) return { entries: page, cursor: null };
+    after = rows[rows.length - 1]!.seq;
+  }
+});
 
 /** The pause between two tries of a progress check. */
 const WAIT_PAUSE = Duration.millis(25);
@@ -1835,12 +2077,13 @@ const WAIT_PAUSE = Duration.millis(25);
  * nobody advances must not hold a command or a read forever. A platform
  * that manages its runs' waits (`RunWait`) paces the pauses itself.
  */
-const waitUntil = <A>(
-  check: Effect.Effect<A, "stale">,
-  timeout: Duration.Input | undefined,
-  onTimeout: () => View.ConsistencyTimeout,
-) =>
-  Effect.gen(function* () {
+const waitUntil = Effect.fn(
+  function* <A>(
+    check: Effect.Effect<A, "stale">,
+    timeout: Duration.Input | undefined,
+    // Applied by the pipeable below, when the wait runs out.
+    _onTimeout: () => View.ConsistencyTimeout,
+  ) {
     const wait = yield* RunWait;
     const pause =
       wait === runDirectly
@@ -1860,7 +2103,9 @@ const waitUntil = <A>(
             ),
       );
     return yield* wait(attempt(tries));
-  }).pipe(Effect.mapError(onTimeout));
+  },
+  (effect, check, timeout, onTimeout) => effect.pipe(Effect.mapError(onTimeout)),
+);
 
 const streamHost = (
   kernel: Kernel.Kernel,
@@ -1931,21 +2176,28 @@ const streamHost = (
           );
         }
         meta.appends += 1;
+        const position: readonly [number, number] = [meta.position, meta.appends];
         return Effect.forEach(events, (event) =>
           kernel.encodeEvent(event as { readonly _tag: string }),
         ).pipe(
-          Effect.flatMap((encoded) =>
-            store.append(meta.key, {
+          Effect.flatMap((encoded) => {
+            const write: StreamWrite = {
               generation: meta.generation,
-              origin: [meta.position, meta.appends],
+              origin: position,
               root: meta.root,
               source: meta.source,
               sourceSeq: meta.sourceSeq,
               at: meta.at,
               commandId: meta.commandId,
               events: encoded,
-            }),
-          ),
+            };
+            // In a projection run, held until its handler returns; otherwise written now.
+            return Effect.flatMap(Effect.serviceOption(HeldAppends), (held) =>
+              Option.isSome(held)
+                ? Effect.sync(() => held.value.hold(store, meta.key, write))
+                : store.append(meta.key, [write]),
+            );
+          }),
         );
       }),
     rewrite: (origin, ...events) =>
@@ -1992,27 +2244,26 @@ const history = (platform: ModelHost, target: () => string): Effect.Effect<View.
  * the run of events up to it that share its last event's command id. Reads a
  * small window first, and widens it only for a command with many events.
  */
-const commandEvents = (
+const commandEvents = Effect.fn(function* (
   store: AggregateStore,
   id: string,
   version: number,
-): Effect.Effect<ReadonlyArray<StoredEvent>> =>
-  Effect.gen(function* () {
-    // A version beyond the instance's is clamped: there is nothing more to wait for.
-    const last = Math.min(version, (yield* store.state(id)).version);
-    if (last <= 0) return [];
-    for (let window = 8; ; window *= 4) {
-      const from = Math.max(0, last - window);
-      const events = yield* store.tail(id, from).pipe(
-        Stream.takeUntil((stored) => stored.envelope.seq >= last),
-        Stream.runCollect,
-      );
-      const commandId = events[events.length - 1]?.envelope.commandId;
-      let start = events.length - 1;
-      while (start > 0 && events[start - 1]!.envelope.commandId === commandId) start--;
-      if (start > 0 || from === 0) return events.slice(Math.max(0, start));
-    }
-  });
+): Effect.fn.Return<ReadonlyArray<StoredEvent>> {
+  // A version beyond the instance's is clamped: there is nothing more to wait for.
+  const last = Math.min(version, (yield* store.state(id)).version);
+  if (last <= 0) return [];
+  for (let window = 8; ; window *= 4) {
+    const from = Math.max(0, last - window);
+    const events = yield* store.tail(id, from).pipe(
+      Stream.takeUntil((stored) => stored.envelope.seq >= last),
+      Stream.runCollect,
+    );
+    const commandId = events[events.length - 1]?.envelope.commandId;
+    let start = events.length - 1;
+    while (start > 0 && events[start - 1]!.envelope.commandId === commandId) start--;
+    if (start > 0 || from === 0) return events.slice(Math.max(0, start));
+  }
+});
 
 /** The stores a command's events pass through on their way to a view or projection. */
 interface Route {
@@ -2058,215 +2309,219 @@ interface AppliedKey {
  * and a consumer, waiting for each view to apply them on the way. Every wait
  * shares one `timeout`.
  */
-const follow = (route: Route, receipt: CaughtUpReceipt, timeout: Duration.Input | undefined) =>
-  Effect.gen(function* () {
-    const { kernel } = route;
-    const [aggregate = "", ...rest] = receipt.stream.split("/");
-    const id = rest.join("/");
-    const store = route.aggregates.get(aggregate);
-    const deadline =
-      (yield* Clock.currentTimeMillis) +
-      Duration.toMillis(Duration.fromInputUnsafe(timeout ?? "10 seconds"));
-    /** Retry `check` until it holds or the deadline passes. */
-    const until = <A>(check: Effect.Effect<A, "stale">, onTimeout: () => View.ConsistencyTimeout) =>
-      Effect.flatMap(Clock.currentTimeMillis, (now) =>
-        waitUntil(check, Duration.millis(Math.max(0, deadline - now)), onTimeout),
-      );
-
-    let stored: ReadonlyArray<StoredEvent> | undefined;
-    /** The command's committed events, read once from its aggregate. */
-    const read: Effect.Effect<ReadonlyArray<StoredEvent>> = store
-      ? commandEvents(store, id, receipt.version)
-      : Effect.succeed([]);
-    const committed = Effect.suspend(() =>
-      stored !== undefined
-        ? Effect.succeed(stored)
-        : Effect.tap(read, (events) =>
-            Effect.sync(() => {
-              stored = events;
-            }),
-          ),
+const follow = Effect.fn(function* (
+  route: Route,
+  receipt: CaughtUpReceipt,
+  timeout: Duration.Input | undefined,
+) {
+  const { kernel } = route;
+  const [aggregate = "", ...rest] = receipt.stream.split("/");
+  const id = rest.join("/");
+  const store = route.aggregates.get(aggregate);
+  const deadline =
+    (yield* Clock.currentTimeMillis) +
+    Duration.toMillis(Duration.fromInputUnsafe(timeout ?? "10 seconds"));
+  /** Retry `check` until it holds or the deadline passes. */
+  const until = <A>(check: Effect.Effect<A, "stale">, onTimeout: () => View.ConsistencyTimeout) =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      waitUntil(check, Duration.millis(Math.max(0, deadline - now)), onTimeout),
     );
-    // A receipt from a client carries no events: read them from the aggregate.
-    const fromAggregate: Effect.Effect<ReadonlyArray<Reached>> =
-      receipt.events !== undefined
-        ? Effect.succeed(
-            receipt.events.map((event, index) => ({
+
+  let stored: ReadonlyArray<StoredEvent> | undefined;
+  /** The command's committed events, read once from its aggregate. */
+  const read: Effect.Effect<ReadonlyArray<StoredEvent>> = store
+    ? commandEvents(store, id, receipt.version)
+    : Effect.succeed([]);
+  const committed = Effect.suspend(() =>
+    stored !== undefined
+      ? Effect.succeed(stored)
+      : Effect.tap(read, (events) =>
+          Effect.sync(() => {
+            stored = events;
+          }),
+        ),
+  );
+  // A receipt from a client carries no events: read them from the aggregate.
+  const fromAggregate: Effect.Effect<ReadonlyArray<Reached>> =
+    receipt.events !== undefined
+      ? Effect.succeed(
+          receipt.events.map((event, index) => ({
+            source: aggregate,
+            id,
+            stream: receipt.stream,
+            seq: receipt.version - receipt.events!.length + 1 + index,
+            event: event as { readonly _tag: string },
+          })),
+        )
+      : Effect.flatMap(committed, (events) =>
+          Effect.forEach(events, (event) =>
+            Effect.map(kernel.decodeEvent(event.event), (decoded) => ({
               source: aggregate,
               id,
               stream: receipt.stream,
-              seq: receipt.version - receipt.events!.length + 1 + index,
-              event: event as { readonly _tag: string },
+              seq: event.envelope.seq,
+              event: decoded as { readonly _tag: string },
             })),
-          )
-        : Effect.flatMap(committed, (events) =>
-            Effect.forEach(events, (event) =>
-              Effect.map(kernel.decodeEvent(event.event), (decoded) => ({
-                source: aggregate,
-                id,
-                stream: receipt.stream,
-                seq: event.envelope.seq,
-                event: decoded as { readonly _tag: string },
-              })),
-            ),
-          );
+          ),
+        );
 
-    /** The positions, per key, a consumer must reach on each stream. */
-    const positions = (
-      reached: ReadonlyArray<Reached>,
-      keysOf: (reached: Reached) => ReadonlyArray<string>,
-    ) => {
-      const waits = new Map<string, Map<string, number>>();
-      for (const r of reached) {
-        for (const key of keysOf(r)) {
-          const streams = waits.get(key) ?? new Map<string, number>();
-          waits.set(key, streams);
-          streams.set(r.stream, Math.max(streams.get(r.stream) ?? 0, r.seq));
+  /** The positions, per key, a consumer must reach on each stream. */
+  const positions = (
+    reached: ReadonlyArray<Reached>,
+    keysOf: (reached: Reached) => ReadonlyArray<string>,
+  ) => {
+    const waits = new Map<string, Map<string, number>>();
+    for (const r of reached) {
+      for (const key of keysOf(r)) {
+        const streams = waits.get(key) ?? new Map<string, number>();
+        waits.set(key, streams);
+        streams.set(r.stream, Math.max(streams.get(r.stream) ?? 0, r.seq));
+      }
+    }
+    return waits;
+  };
+
+  /**
+   * Wait until a view has applied every event in `reached` it consumes, and
+   * return, per key it reaches: the positions it had to reach on each
+   * source, its snapshot once it had, and its cursor before them
+   * (`undefined` when it had applied them before we looked).
+   */
+  const applied = Effect.fn(function* (
+    view: View.Any,
+    reached: ReadonlyArray<Reached>,
+    only?: string,
+  ) {
+    const viewStore = route.views.get(view.viewName)!;
+    const waits = positions(reached, (r) =>
+      kernel.viewKeys(view, r.source, r.id, r.event, r.seq, r.state),
+    );
+    return yield* Effect.forEach(
+      only === undefined ? waits : [...waits].filter(([key]) => key === only),
+      Effect.fn(function* ([key, streams]) {
+        const missing = (snapshot: StoredViewSnapshot) =>
+          [...streams].find(([stream, seq]) => (snapshot.checkpoints[stream] ?? 0) < seq);
+        const first = yield* viewStore.read(key);
+        const unapplied = missing(first);
+        if (unapplied === undefined) {
+          return { key, streams, snapshot: first, before: undefined } satisfies AppliedKey;
+        }
+        const [stream, version] = unapplied;
+        const snapshot = yield* until(
+          viewStore
+            .read(key)
+            .pipe(
+              Effect.flatMap((snapshot) =>
+                missing(snapshot) === undefined
+                  ? Effect.succeed(snapshot)
+                  : Effect.fail("stale" as const),
+              ),
+            ),
+          () => View.ConsistencyTimeout.make({ view: view.viewName, key, stream, version }),
+        );
+        return { key, streams, snapshot, before: first.seq } satisfies AppliedKey;
+      }),
+      { concurrency: "unbounded" },
+    );
+  });
+
+  /** A view key's entry, as an event that reaches the view's consumers. */
+  const reachedFrom = (view: View.Any, key: string, entry: ViewEntry) =>
+    Effect.map(kernel.decodeEvent(entry.event), (event): Reached => ({
+      source: view.viewName,
+      id: key,
+      stream: `${view.viewName}/${key}`,
+      seq: entry.seq,
+      event: event as { readonly _tag: string },
+      state: entry.state,
+    }));
+
+  /**
+   * What a view key emitted for the command. When the key's snapshot records
+   * the command as the last to reach it from each source, its entries are
+   * read by range. Otherwise (a later command reached it first, or the
+   * snapshot predates the record) they are found by the command's id,
+   * newest first, back to the key's cursor before the command (`before`)
+   * or, without it, to the first entry before the command's.
+   */
+  const emitted = Effect.fn(function* (
+    view: View.Any,
+    { key, streams, snapshot, before }: AppliedKey,
+  ) {
+    const viewStore = route.views.get(view.viewName)!;
+    const ranges = [...streams].map(([stream, seq]) => {
+      const range = snapshot.emitted?.[stream];
+      return range?.sourceSeq === seq ? range : undefined;
+    });
+    if (ranges.every((range) => range !== undefined)) {
+      const bySeq = new Map<number, ViewEntry>();
+      for (const range of ranges as ReadonlyArray<EmittedRange>) {
+        if (range.through <= range.after) continue;
+        const entries = yield* viewStore.list(key, {
+          after: range.after,
+          limit: range.through - range.after,
+        });
+        for (const entry of entries) {
+          if (entry.envelope.commandId === range.commandId) bySeq.set(entry.seq, entry);
         }
       }
-      return waits;
-    };
-
-    /**
-     * Wait until a view has applied every event in `reached` it consumes, and
-     * return, per key it reaches: the positions it had to reach on each
-     * source, its snapshot once it had, and its cursor before them
-     * (`undefined` when it had applied them before we looked).
-     */
-    const applied = (view: View.Any, reached: ReadonlyArray<Reached>, only?: string) =>
-      Effect.gen(function* () {
-        const viewStore = route.views.get(view.viewName)!;
-        const waits = positions(reached, (r) =>
-          kernel.viewKeys(view, r.source, r.id, r.event, r.seq, r.state),
-        );
-        return yield* Effect.forEach(
-          only === undefined ? waits : [...waits].filter(([key]) => key === only),
-          ([key, streams]) =>
-            Effect.gen(function* () {
-              const missing = (snapshot: StoredViewSnapshot) =>
-                [...streams].find(([stream, seq]) => (snapshot.checkpoints[stream] ?? 0) < seq);
-              const first = yield* viewStore.read(key);
-              const unapplied = missing(first);
-              if (unapplied === undefined) {
-                return { key, streams, snapshot: first, before: undefined } satisfies AppliedKey;
-              }
-              const [stream, version] = unapplied;
-              const snapshot = yield* until(
-                viewStore
-                  .read(key)
-                  .pipe(
-                    Effect.flatMap((snapshot) =>
-                      missing(snapshot) === undefined
-                        ? Effect.succeed(snapshot)
-                        : Effect.fail("stale" as const),
-                    ),
-                  ),
-                () => View.ConsistencyTimeout.make({ view: view.viewName, key, stream, version }),
-              );
-              return { key, streams, snapshot, before: first.seq } satisfies AppliedKey;
-            }),
-          { concurrency: "unbounded" },
-        );
-      });
-
-    /** A view key's entry, as an event that reaches the view's consumers. */
-    const reachedFrom = (view: View.Any, key: string, entry: ViewEntry) =>
-      Effect.map(kernel.decodeEvent(entry.event), (event): Reached => ({
-        source: view.viewName,
-        id: key,
-        stream: `${view.viewName}/${key}`,
-        seq: entry.seq,
-        event: event as { readonly _tag: string },
-        state: entry.state,
-      }));
-
-    /**
-     * What a view key emitted for the command. When the key's snapshot records
-     * the command as the last to reach it from each source, its entries are
-     * read by range. Otherwise (a later command reached it first, or the
-     * snapshot predates the record) they are found by the command's id,
-     * newest first, back to the key's cursor before the command (`before`)
-     * or, without it, to the first entry before the command's.
-     */
-    const emitted = (view: View.Any, { key, streams, snapshot, before }: AppliedKey) =>
-      Effect.gen(function* () {
-        const viewStore = route.views.get(view.viewName)!;
-        const ranges = [...streams].map(([stream, seq]) => {
-          const range = snapshot.emitted?.[stream];
-          return range?.sourceSeq === seq ? range : undefined;
-        });
-        if (ranges.every((range) => range !== undefined)) {
-          const bySeq = new Map<number, ViewEntry>();
-          for (const range of ranges as ReadonlyArray<EmittedRange>) {
-            if (range.through <= range.after) continue;
-            const entries = yield* viewStore.list(key, {
-              after: range.after,
-              limit: range.through - range.after,
-            });
-            for (const entry of entries) {
-              if (entry.envelope.commandId === range.commandId) bySeq.set(entry.seq, entry);
-            }
-          }
-          return yield* Effect.forEach(bySeq.values(), (entry) => reachedFrom(view, key, entry));
-        }
-        const commandId = (yield* committed).at(-1)?.envelope.commandId;
-        if (commandId === undefined) return [];
-        const out: Array<Reached> = [];
-        let after = snapshot.seq + 1;
-        for (let limit = 8; ; limit *= 4) {
-          const page = yield* viewStore.list(key, { order: "desc", after, limit });
-          for (const entry of page) {
-            if (before !== undefined && entry.seq <= before) return out;
-            if (entry.envelope.commandId === commandId) {
-              out.push(yield* reachedFrom(view, key, entry));
-            } else if (before === undefined && out.length > 0) return out;
-          }
-          if (page.length < limit) return out;
-          after = page[page.length - 1]!.seq;
-        }
-      });
-
-    const reachedOf = new Map<string, ReadonlyArray<Reached>>();
-    /** Every event of the command that reaches a consumer of `source`. */
-    const reach = (
-      source: View.Source,
-    ): Effect.Effect<ReadonlyArray<Reached>, View.ConsistencyTimeout> =>
-      Effect.gen(function* () {
-        if (source.kind === "Aggregate") {
-          return (source as Aggregate.Any).aggregateName === aggregate ? yield* fromAggregate : [];
-        }
-        const view = source as View.Any;
-        const known = reachedOf.get(view.viewName);
-        if (known) return known;
-        const keys = yield* applied(view, yield* upstream(view));
-        const out = (yield* Effect.forEach(keys, (key) => emitted(view, key), {
-          concurrency: "unbounded",
-        })).flat();
-        reachedOf.set(view.viewName, out);
-        return out;
-      });
-    /** Every event of the command that reaches a consumer of all of `sources`. */
-    const upstream = (consumer: View.Any | Projection.Any) =>
-      Effect.map(
-        Effect.forEach(consumer.definition.from as ReadonlyArray<View.Source>, reach),
-        (all) => all.flat(),
-      );
-
-    return { until, positions, applied, upstream };
+      return yield* Effect.forEach(bySeq.values(), (entry) => reachedFrom(view, key, entry));
+    }
+    const commandId = (yield* committed).at(-1)?.envelope.commandId;
+    if (commandId === undefined) return [];
+    const out: Array<Reached> = [];
+    let after = snapshot.seq + 1;
+    for (let limit = 8; ; limit *= 4) {
+      const page = yield* viewStore.list(key, { order: "desc", after, limit });
+      for (const entry of page) {
+        if (before !== undefined && entry.seq <= before) return out;
+        if (entry.envelope.commandId === commandId) {
+          out.push(yield* reachedFrom(view, key, entry));
+        } else if (before === undefined && out.length > 0) return out;
+      }
+      if (page.length < limit) return out;
+      after = page[page.length - 1]!.seq;
+    }
   });
+
+  const reachedOf = new Map<string, ReadonlyArray<Reached>>();
+  /** Every event of the command that reaches a consumer of `source`. */
+  const reach = Effect.fn(function* (
+    source: View.Source,
+  ): Effect.fn.Return<ReadonlyArray<Reached>, View.ConsistencyTimeout> {
+    if (source.kind === "Aggregate") {
+      return (source as Aggregate.Any).aggregateName === aggregate ? yield* fromAggregate : [];
+    }
+    const view = source as View.Any;
+    const known = reachedOf.get(view.viewName);
+    if (known) return known;
+    const keys = yield* applied(view, yield* upstream(view));
+    const out = (yield* Effect.forEach(keys, (key) => emitted(view, key), {
+      concurrency: "unbounded",
+    })).flat();
+    reachedOf.set(view.viewName, out);
+    return out;
+  });
+  /** Every event of the command that reaches a consumer of all of `sources`. */
+  const upstream = (consumer: View.Any | Projection.Any) =>
+    Effect.map(
+      Effect.forEach(consumer.definition.from as ReadonlyArray<View.Source>, reach),
+      (all) => all.flat(),
+    );
+
+  return { until, positions, applied, upstream };
+});
 
 /**
  * Wait until a view has applied a command's events on every key they reach
  * (or on `key` alone, for a read of one key), through any views between it
  * and the command's aggregate, so a read sees the caller's write.
  */
-const viewCaughtUp =
-  (route: Route, view: View.Any): Query.CaughtUp =>
-  (receipt, options) =>
-    Effect.gen(function* () {
-      const chain = yield* follow(route, receipt, options?.timeout);
-      yield* chain.applied(view, yield* chain.upstream(view), options?.key);
-    });
+const viewCaughtUp = (route: Route, view: View.Any): Query.CaughtUp =>
+  Effect.fn(function* (receipt, options) {
+    const chain = yield* follow(route, receipt, options?.timeout);
+    yield* chain.applied(view, yield* chain.upstream(view), options?.key);
+  });
 
 /**
  * Wait until every view has applied a command's events, on every key they
@@ -2294,11 +2549,11 @@ const viewsApplied = (
           }),
     { concurrency: "unbounded" },
   );
-  return (
-    receipt: Aggregate.Receipt,
-    options?: { readonly timeout?: Duration.Input },
-  ): Effect.Effect<void, View.ConsistencyTimeout> =>
-    Effect.gen(function* () {
+  return Effect.fn(
+    function* (
+      receipt: Aggregate.Receipt,
+      options?: { readonly timeout?: Duration.Input },
+    ): Effect.fn.Return<void, View.ConsistencyTimeout> {
       if (views.length === 0) return;
       // An aggregate's command has its events in hand; a decision's are read per stream.
       const single = receipt.commits.length <= 1;
@@ -2321,7 +2576,12 @@ const viewsApplied = (
         }),
         { concurrency: "unbounded", discard: true },
       );
-    }).pipe(Effect.withSpan("Domain.applied", { attributes: { "domain.stream": receipt.stream } }));
+    },
+    (effect, receipt) =>
+      effect.pipe(
+        Effect.withSpan("Domain.applied", { attributes: { "domain.stream": receipt.stream } }),
+      ),
+  );
 };
 
 /**
@@ -2336,43 +2596,42 @@ const projectionProgress = (
   history: Effect.Effect<View.History>,
 ): Projection.Progress => ({
   history,
-  caughtUp: (receipt, options) =>
-    Effect.gen(function* () {
-      const chain = yield* follow(route, receipt, options?.timeout);
-      const waits = chain.positions(yield* chain.upstream(projection), (r) =>
-        route.kernel.projectionKeys(projection, r.source, r.id, r.event, r.seq, r.state),
-      );
-      // One read of a key's checkpoints covers every stream it waits on.
-      yield* Effect.forEach(
-        waits,
-        ([key, streams]) => {
-          let missing: readonly [string, number] = [...streams][0]!;
-          return chain.until(
-            store()
-              .checkpoints(
-                key,
-                [...streams].map(([stream]) => stream),
-              )
-              .pipe(
-                Effect.flatMap((checkpoints) => {
-                  const behind = [...streams].find(
-                    ([stream, seq]) => (checkpoints[stream] ?? 0) < seq,
-                  );
-                  if (behind === undefined) return Effect.void;
-                  missing = behind;
-                  return Effect.fail("stale" as const);
-                }),
-              ),
-            () =>
-              View.ConsistencyTimeout.make({
-                view: projection.projectionName,
-                key,
-                stream: missing[0],
-                version: missing[1],
+  caughtUp: Effect.fn(function* (receipt, options) {
+    const chain = yield* follow(route, receipt, options?.timeout);
+    const waits = chain.positions(yield* chain.upstream(projection), (r) =>
+      route.kernel.projectionKeys(projection, r.source, r.id, r.event, r.seq, r.state),
+    );
+    // One read of a key's checkpoints covers every stream it waits on.
+    yield* Effect.forEach(
+      waits,
+      ([key, streams]) => {
+        let missing: readonly [string, number] = [...streams][0]!;
+        return chain.until(
+          store()
+            .checkpoints(
+              key,
+              [...streams].map(([stream]) => stream),
+            )
+            .pipe(
+              Effect.flatMap((checkpoints) => {
+                const behind = [...streams].find(
+                  ([stream, seq]) => (checkpoints[stream] ?? 0) < seq,
+                );
+                if (behind === undefined) return Effect.void;
+                missing = behind;
+                return Effect.fail("stale" as const);
               }),
-          );
-        },
-        { concurrency: "unbounded", discard: true },
-      );
-    }),
+            ),
+          () =>
+            View.ConsistencyTimeout.make({
+              view: projection.projectionName,
+              key,
+              stream: missing[0],
+              version: missing[1],
+            }),
+        );
+      },
+      { concurrency: "unbounded", discard: true },
+    );
+  }),
 });

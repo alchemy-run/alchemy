@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as secretmanager from "@distilled.cloud/gcp/secretmanager_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
@@ -95,7 +96,7 @@ test.provider(
       const accessed = yield* secretmanager.accessProjectsLocationsSecretsVersions({
         name: `${created.name}/versions/latest`,
       });
-      expect(accessed.payload?.data).toEqual(payload);
+      expect(accessed.payload?.data?.pipe(Redacted.value)).toEqual(payload);
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {

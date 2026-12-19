@@ -1,10 +1,16 @@
 import type { Storage as PiStorage } from "@earendil-works/pi-durable";
+import type { MemoryStorage as PiMemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import type { Callbacks } from "alchemy/Callback";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { PiError } from "./Errors.ts";
+import { PiError } from "./Errors.ts";
+import { isBun, openBunSqliteDatabase } from "./internal/bunSqlite.ts";
 import { fromPi } from "./internal/promise.ts";
+import { removeFromMemory, removeFromSqlite, type SqlDatabase } from "./internal/remove.ts";
+
+/** A storage is asked to remove a conversation only after the harness opened it. */
+const notOpen = new PiError({ message: "The storage is not open: nothing is stored in it yet." });
 
 /** One instance's storage, opened on first use. */
 export interface InstanceStorage {
@@ -15,6 +21,15 @@ export interface InstanceStorage {
   readonly id: string;
   /** Open Pi's storage. Runs once per instance, on the first call. */
   readonly open: (prefix: string) => Effect.Effect<PiStorage, PiError>;
+  /**
+   * Remove everything stored for one conversation, by its id: its entries,
+   * tasks, submissions and documents, and the conversations its tasks own.
+   * Pi's own storage only appends, so the storage beneath it removes them.
+   *
+   * The harness calls it once the conversation is stopped and has nothing
+   * left to write. It fails for a conversation another was forked from.
+   */
+  readonly remove: (conversationId: number) => Effect.Effect<void, PiError>;
   /**
    * Whether the process can be evicted while work is pending (a Durable
    * Object). The harness then keeps a durable alarm armed and resumes from
@@ -33,6 +48,8 @@ export interface InstanceStorage {
   readonly values?: {
     readonly get: (key: string) => Effect.Effect<string | undefined>;
     readonly put: (key: string, value: string) => Effect.Effect<void>;
+    /** Remove a value. Does nothing when there is none. */
+    readonly delete: (key: string) => Effect.Effect<void>;
   };
 }
 
@@ -47,7 +64,7 @@ export class Storage extends Context.Service<
     /**
      * The storage of the instance yielding the harness. Runs where the
      * harness is yielded (a Durable Object's outer Effect, once per
-     * instance); performs no I/O.
+     * instance); its only I/O is on the instance's own storage.
      */
     readonly instance: Effect.Effect<InstanceStorage>;
   }
@@ -63,35 +80,59 @@ let memoryInstances = 0;
  * @provides Pi.Storage
  */
 export const MemoryStorage: Layer.Layer<Storage> = Layer.succeed(Storage, {
-  instance: Effect.sync(() => ({
-    id: `memory:${++memoryInstances}`,
-    evictable: false,
-    open: () =>
-      fromPi(async () => {
-        const { MemoryStorage } = await import("@earendil-works/pi-durable/storage/memory");
-        return new MemoryStorage();
-      }),
-  })),
+  instance: Effect.sync((): InstanceStorage => {
+    let opened: PiMemoryStorage | undefined;
+    return {
+      id: `memory:${++memoryInstances}`,
+      evictable: false,
+      open: () =>
+        fromPi(async () => {
+          const { MemoryStorage } = await import("@earendil-works/pi-durable/storage/memory");
+          return (opened = new MemoryStorage());
+        }),
+      remove: (conversationId) =>
+        Effect.suspend(() =>
+          opened === undefined ? Effect.fail(notOpen) : removeFromMemory(opened, conversationId),
+        ),
+    };
+  }),
 });
 
 /**
  * Keep conversations in a SQLite file, for a long-lived process that owns
  * it alone: a Fly Machine with a volume, an ECS task on EFS, a container.
- * Needs Node or Bun.
+ * It opens the file with the SQLite built into the runtime it runs on:
+ * `bun:sqlite` on Bun, `node:sqlite` on Node.js 22.5 or later.
  *
  * @layer
  * @provides Pi.Storage
  */
-export const SqliteFile = (path: string): Layer.Layer<Storage> =>
+export const SqliteFileStorage = (path: string): Layer.Layer<Storage> =>
   Layer.succeed(Storage, {
-    instance: Effect.sync((): InstanceStorage => ({
-      id: path,
-      evictable: false,
-      open: (prefix) =>
-        fromPi(async () => {
-          const { openNodeSqliteStorage } =
-            await import("@earendil-works/pi-durable/storage/sqlite/node");
-          return openNodeSqliteStorage(path, { prefix });
-        }),
-    })),
+    instance: Effect.sync((): InstanceStorage => {
+      let opened: { readonly database: SqlDatabase; readonly prefix: string } | undefined;
+      return {
+        id: path,
+        evictable: false,
+        open: (prefix) =>
+          fromPi(async () => {
+            const { SqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite");
+            // Bun opens the file with `bun:sqlite`; Node with `node:sqlite`, which Bun lacks.
+            // The connection is kept: a removal runs on it, in line with Pi's own writes.
+            const database = isBun()
+              ? await openBunSqliteDatabase(path)
+              : await (
+                  await import("@earendil-works/pi-durable/storage/sqlite/node")
+                ).openNodeSqliteDatabase(path);
+            opened = { database, prefix };
+            return SqliteStorage.open(database, { prefix });
+          }),
+        remove: (conversationId) =>
+          Effect.suspend(() =>
+            opened === undefined
+              ? Effect.fail(notOpen)
+              : removeFromSqlite(opened.database, opened.prefix, conversationId),
+          ),
+      };
+    }),
   });

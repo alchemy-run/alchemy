@@ -251,7 +251,7 @@ export const EvaluationProvider = () =>
     // to the result-derived ids otherwise.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const gatewayIds = yield* aiGateway.listAiGateways.pages({ accountId }).pipe(
+      const gatewayIds = yield* aiGateway.listGateways.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) => (page.result ?? []).map((gateway) => gateway.id)),

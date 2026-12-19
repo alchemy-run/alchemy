@@ -1,6 +1,7 @@
 import * as DNS from "alchemy/DNS/Adapter";
-import type { Input } from "alchemy/Input";
+import type { Input, InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
+import { isResource } from "alchemy/Resource";
 /**
  * Custom-domain plumbing shared by AWS composites (the `AWS.Website.*`
  * sites and Router, `AWS.ECS.Service`, `AWS.Lambda.Function`): the ACM
@@ -12,7 +13,8 @@ import * as Output from "alchemy/Output";
  * `AWS.ACM.Certificate` plus `AWS.Route53.Record`s), so existing stacks plan
  * no changes. Any other DNS host validates the certificate externally:
  * `Certificate` (`dnsValidation: "external"`) → the adapter's validation
- * records → `AWS.ACM.CertificateValidation`.
+ * records → `AWS.ACM.CertificateValidation`, which waits on the record
+ * Resource the adapter's `records` returns.
  *
  * Not exported from the AWS barrel.
  */
@@ -65,7 +67,7 @@ export const resolveDomainDns = (
  */
 export const domainCertificate = Effect.fn("AWS.domainCertificate")(function* (
   id: string,
-  props: CertificateProps,
+  props: InputProps<CertificateProps>,
   dns: DNS.DnsConfig | false | undefined,
 ) {
   if (dns === false || isRoute53Dns(dns)) {
@@ -78,15 +80,19 @@ export const domainCertificate = Effect.fn("AWS.domainCertificate")(function* (
     ...rest,
     dnsValidation: "external",
   });
-  yield* adapter.records(`${id}Validation`, {
+  const dnsRecords = yield* adapter.records(`${id}Validation`, {
     records: Output.map(
       certificate.domainValidationOptions,
       validationRecordsOf,
     ) as unknown as Input<DNS.DnsRecord[]>,
     retain: true,
   });
-  const issued = yield* CertificateValidation(`${id}Issued`, {
-    certificateArn: certificate.certificateArn,
-  });
+  // Validation waits on the records, so a record that fails to publish fails
+  // the deploy with its own error instead of a ten-minute issuance wait.
+  // Every built-in adapter returns its record Resource.
+  const certificateArn = isResource(dnsRecords)
+    ? Output.map(Output.all(certificate.certificateArn, Output.of(dnsRecords)), ([arn]) => arn)
+    : certificate.certificateArn;
+  const issued = yield* CertificateValidation(`${id}Issued`, { certificateArn });
   return { certificate, certificateArn: issued.certificateArn };
 });

@@ -221,6 +221,20 @@ const decodeArg = async (
     }
     return namespace.idFromString(arg.id);
   }
+  // Stubs can sit inside containers: `db.batch([db.prepare(…)])` sends an
+  // array of chains. Decode one at a time, as `evaluateChain` does.
+  if (arg.$ === "array") {
+    const decoded: Array<unknown> = [];
+    for (const entry of arg.value) decoded.push(await decodeArg(env, binding, entry, acquired));
+    return decoded;
+  }
+  if (arg.$ === "object") {
+    const decoded: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(arg.value)) {
+      decoded[key] = await decodeArg(env, binding, entry, acquired);
+    }
+    return decoded;
+  }
   return decodeValue(arg);
 };
 

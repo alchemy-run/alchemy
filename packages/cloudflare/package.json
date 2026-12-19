@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/cloudflare",
-  "version": "2.0.0-beta.87",
+  "version": "2.0.0-beta.88",
   "description": "Cloudflare Workers, Durable Objects, storage, networking and the Cloudflare state store for Alchemy.",
   "keywords": [
     "alchemy",
@@ -81,7 +81,6 @@
     "./LoadBalancer": "./src/LoadBalancer/index.ts",
     "./Logpush": "./src/Logpush/index.ts",
     "./LogsControl": "./src/LogsControl/index.ts",
-    "./MagicCloudNetworking": "./src/MagicCloudNetworking/index.ts",
     "./MagicNetworkMonitoring": "./src/MagicNetworkMonitoring/index.ts",
     "./MagicTransit": "./src/MagicTransit/index.ts",
     "./ManagedTransforms": "./src/ManagedTransforms/index.ts",
@@ -452,12 +451,6 @@
         "worker": "./src/LogsControl/index.ts",
         "default": "./lib/LogsControl/index.js"
       },
-      "./MagicCloudNetworking": {
-        "types": "./lib/MagicCloudNetworking/index.d.ts",
-        "bun": "./src/MagicCloudNetworking/index.ts",
-        "worker": "./src/MagicCloudNetworking/index.ts",
-        "default": "./lib/MagicCloudNetworking/index.js"
-      },
       "./MagicNetworkMonitoring": {
         "types": "./lib/MagicNetworkMonitoring/index.d.ts",
         "bun": "./src/MagicNetworkMonitoring/index.ts",
@@ -747,6 +740,7 @@
         "default": "./lib/Zone/index.js"
       },
       "./Basin/internal/*": null,
+      "./KV/internal/*": null,
       "./R2/internal/*": null,
       "./Workers/internal/*": null,
       "./WorkersForPlatforms/internal/*": null,
@@ -778,6 +772,7 @@
     "@distilled.cloud/core": "workspace:*",
     "@distilled.cloud/iceberg": "workspace:*",
     "@effect/sql-d1": "catalog:",
+    "@effect/sql-sqlite-do": "catalog:",
     "pathe": "catalog:",
     "picomatch": "catalog:",
     "rolldown": "catalog:",
@@ -798,6 +793,7 @@
   },
   "peerDependencies": {
     "@alchemy.run/frontend-frameworks": "workspace:*",
+    "@cloudflare/workers-types": "catalog:cloudflare-peer",
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "alchemy": "workspace:*",

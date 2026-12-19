@@ -1,3 +1,4 @@
+import * as observability from "@distilled.cloud/cloudflare/observability";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import type { LogLine, LogsInput } from "alchemy/Provider";
 import { profileCommandHint } from "alchemy/Util/interactive";
@@ -56,7 +57,7 @@ interface TailEventMessage {
     | undefined;
 }
 
-const parseEvents = (response: workers.QueryObservabilityTelemetryResponse): LogLine[] => {
+const parseEvents = (response: observability.QueryTelemetryResponse): LogLine[] => {
   const lines: LogLine[] = [];
   if (response.events?.events) {
     for (const event of response.events.events) {
@@ -72,9 +73,9 @@ const parseEvents = (response: workers.QueryObservabilityTelemetryResponse): Log
 };
 
 export const CloudflareLogs = Effect.gen(function* () {
-  const queryTelemetry = yield* workers.queryObservabilityTelemetry;
-  const createScriptTail = yield* workers.createScriptTail;
-  const deleteScriptTail = yield* workers.deleteScriptTail;
+  const queryTelemetry = yield* observability.queryTelemetry;
+  const createScriptTail = yield* workers.startTail;
+  const deleteScriptTail = yield* workers.deleteTail;
 
   /**
    * The telemetry query needs the `workers_observability:read` OAuth scope.
@@ -84,8 +85,8 @@ export const CloudflareLogs = Effect.gen(function* () {
    * explain the fix instead of surfacing the raw tag.
    */
   const explainMissingObservabilityScope = <A, R>(
-    effect: Effect.Effect<A, workers.QueryObservabilityTelemetryError, R>,
-  ): Effect.Effect<A, workers.QueryObservabilityTelemetryError, R> =>
+    effect: Effect.Effect<A, observability.QueryTelemetryError, R>,
+  ): Effect.Effect<A, observability.QueryTelemetryError, R> =>
     effect.pipe(
       Effect.catchTag("Unauthorized", () =>
         Effect.gen(function* () {

@@ -1,0 +1,145 @@
+---
+title: Memory
+description: Let an AI process remember what it learns about a person across sessions with AgentCore Memory, through tools that record events and search the facts extracted from them.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+A session's transcript is its own: a new session starts without it. What a process learns about a person, such as their preferences and the facts they told it, belongs somewhere every later session can search.
+
+**AgentCore Memory** keeps it. Its **short-term** memory holds the raw **events** of each session, as they were said, for as long as you say. **Strategies** read those events in the background and extract **long-term records**, such as facts, summaries and preferences, into **namespaces** you search by meaning. A process reaches it through two [tools](/ai/tools): one records, one recalls.
+
+<Tree
+  nodes={[
+    { id: "memory", label: "MyMemory", type: "AgentCore Memory", icon: "brain", tone: "accent", areas: ["events records"], phoneAreas: ["events", "records"], colGap: 7 },
+    { id: "events", label: "events", type: "short-term · 90 days", parent: "memory", icon: "scroll-text", specs: [["user-42", "I deploy from eu-west-1."]] },
+    { id: "records", label: "facts/user-42", type: "long-term namespace", parent: "memory", icon: "database", specs: [["record", "Deploys from eu-west-1"]] },
+  ]}
+  links={[{ from: "events", to: "records", label: "facts strategy", dashed: true }]}
+  caption="The remember tool records what user-42 said. The facts strategy extracts what lasts into user-42's namespace, which the recall tool searches in later sessions."
+/>
+
+## Declare a Memory
+
+```typescript title="src/Memory.ts"
+import * as AWS from "@alchemy.run/aws";
+
+export const Memory = AWS.BedrockAgentCore.Memory("MyMemory", {
+  eventExpiryDuration: "90 days",
+  memoryStrategies: [
+    { semanticMemoryStrategy: { name: "facts", namespaces: ["facts/{actorId}"] } },
+  ],
+});
+```
+
+A memory takes two or three minutes to become active. Its strategies are fixed when it's created: changing them replaces it.
+
+## Know whom a Session works for
+
+Memories are about a person, so the tools need to know whom the session works for, and the model must not be able to name someone else. A request context and a middleware say it, as [Delegation](/ai/delegation) sets up:
+
+```typescript title="src/Customer.ts"
+import * as Alchemy from "alchemy";
+import * as Schema from "effect/Schema";
+
+export class Customer extends Alchemy.RequestContext<Customer>()("Shop/Customer", Schema.String) {}
+```
+
+A session started as a `Customer` answers every tool that lists the `Session` middleware with that customer.
+
+## Record what a person says
+
+`AWS.BedrockAgentCore.CreateEvent` writes an event under an actor, and grants the host's role that one action on this memory:
+
+```typescript title="src/Remember.tool.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import { Customer } from "./Customer.ts";
+import { Memory } from "./Memory.ts";
+import { Session } from "./Session.ts";
+
+export class Remember extends AI.Tool<Remember>()("remember", {
+  description: "Remember something the customer told you, for later conversations.",
+  parameters: Schema.Struct({ text: Schema.String }),
+  success: Schema.Void,
+  middleware: [Session],
+}) {}
+
+export const RememberLive = Remember.make(
+  Effect.gen(function* () {
+    const createEvent = yield* AWS.BedrockAgentCore.CreateEvent(yield* Memory);
+    return Effect.fn(function* ({ text }) {
+      yield* createEvent({
+        actorId: yield* Customer,
+        sessionId: "remembered",
+        eventTimestamp: new Date(),
+        payload: [{ conversational: { role: "USER", content: { text: Redacted.make(text) } } }],
+      }).pipe(Effect.orDie);
+    });
+  }).pipe(Effect.provide(AWS.BedrockAgentCore.CreateEventHttp)),
+);
+```
+
+## Recall what was learned
+
+`AWS.BedrockAgentCore.RetrieveMemoryRecords` searches a namespace by meaning:
+
+```typescript title="src/Recall.tool.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AWS from "@alchemy.run/aws";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import { Customer } from "./Customer.ts";
+import { Memory } from "./Memory.ts";
+import { Session } from "./Session.ts";
+
+export class Recall extends AI.Tool<Recall>()("recall", {
+  description: "Recall what you know about the customer that bears on a question.",
+  parameters: Schema.Struct({ question: Schema.String }),
+  success: Schema.Struct({ facts: Schema.Array(Schema.String) }),
+  middleware: [Session],
+}) {}
+
+export const RecallLive = Recall.make(
+  Effect.gen(function* () {
+    const retrieve = yield* AWS.BedrockAgentCore.RetrieveMemoryRecords(yield* Memory);
+    return Effect.fn(function* ({ question }) {
+      const result = yield* retrieve({
+        namespace: `facts/${yield* Customer}`,
+        searchCriteria: { searchQuery: question, topK: 3 },
+      }).pipe(Effect.orDie);
+      return { facts: result.memoryRecordSummaries.map((r) => Redacted.value(r.content.text)) };
+    });
+  }).pipe(Effect.provide(AWS.BedrockAgentCore.RetrieveMemoryRecordsHttp)),
+);
+```
+
+## Mention them in a Process
+
+```typescript title="src/Support.process.ts"
+import * as AI from "@alchemy.run/ai";
+import { Customer } from "./Customer.ts";
+import { Recall } from "./Recall.tool.ts";
+import { Remember } from "./Remember.tool.ts";
+
+export class Support extends AI.Process<Support>()("Support", { as: [Customer] }) {}
+
+export const SupportLive = Support.toLayer({
+  description: "Help a customer with their deploys.",
+})`
+  Before answering, ${Recall} what you know about the customer.
+  When they tell you something that will matter next time, ${Remember} it.
+`;
+```
+
+`as: [Customer]` says each session works for one customer, so it must be started as one: `support.start(id, { as: Customer.context(customer) })`. Extraction runs in the background, so a fact recorded in one turn is searchable a little later, not in the same turn.
+
+## What belongs where
+
+Memory is what a process knows about people across sessions. A session's own transcript is kept by its harness, and its working files belong in a [workspace](/aws/bedrock/workspaces). `ListEvents`, `GetEvent`, `ListMemoryRecords` and the batch record bindings cover the rest of the API.
+
+Next, check what your agents did with [Evaluations](/aws/bedrock/evaluations).
