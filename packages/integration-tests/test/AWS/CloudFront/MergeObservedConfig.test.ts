@@ -255,7 +255,23 @@ describe(
         { ...desired, ViewerCertificate: { CloudFrontDefaultCertificate: true } },
         { ...observed, ViewerCertificate: acmConfig },
       );
-      expect(updated.ViewerCertificate).toEqual({ CloudFrontDefaultCertificate: true });
+      expect(updated.ViewerCertificate).toEqual({
+        CloudFrontDefaultCertificate: true,
+        MinimumProtocolVersion: "TLSv1",
+      });
+    });
+
+    test("keeping the default certificate keeps its observed TLS settings", () => {
+      // UpdateDistribution rejects a config without MinimumProtocolVersion.
+      const updated = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: { CloudFrontDefaultCertificate: true } },
+        observed,
+      );
+      expect(updated.ViewerCertificate).toEqual({
+        CloudFrontDefaultCertificate: true,
+        SSLSupportMethod: "vip",
+        MinimumProtocolVersion: "TLSv1",
+      });
     });
 
     test("switching between IAM and ACM replaces the certificate source but preserves omitted TLS settings", () => {

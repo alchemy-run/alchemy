@@ -1778,13 +1778,16 @@ export const mergeWithObservedConfig = (
     // inherit the observed selector or its deprecated aliases (which may
     // refer to a different certificate even when replacing ACM with ACM).
     const current = observed.ViewerCertificate;
-    // Only carry TLS settings from an existing custom certificate. Values
-    // reported for the default certificate are not a chosen custom TLS
-    // policy (in particular, vip would incur a separate charge).
-    const preserveTls =
-      certificate.CloudFrontDefaultCertificate !== true &&
-      current?.CloudFrontDefaultCertificate !== true &&
+    const currentIsDefault = current?.CloudFrontDefaultCertificate === true;
+    const currentIsCustom =
+      !currentIsDefault &&
       (current?.ACMCertificateArn !== undefined || current?.IAMCertificateId !== undefined);
+    const selectsDefault = certificate.CloudFrontDefaultCertificate === true;
+    // Carry TLS settings only within the same kind of certificate. Values
+    // reported for the default certificate are not a chosen custom TLS
+    // policy (in particular, vip would incur a separate charge), and a
+    // custom policy does not apply to the default certificate.
+    const preserveTls = selectsDefault ? currentIsDefault : currentIsCustom;
     merged.ViewerCertificate = fillUndefined<cloudfront.ViewerCertificate>(
       {
         ...certificate,
@@ -1795,7 +1798,11 @@ export const mergeWithObservedConfig = (
             SSLSupportMethod: current?.SSLSupportMethod,
             MinimumProtocolVersion: current?.MinimumProtocolVersion,
           }
-        : {},
+        : selectsDefault
+          ? // UpdateDistribution requires a MinimumProtocolVersion even for
+            // the default certificate, which CloudFront serves as TLSv1.
+            { MinimumProtocolVersion: "TLSv1" }
+          : {},
     );
   }
   if (merged.Origins?.Items && observed.Origins?.Items) {
