@@ -110,7 +110,7 @@ test.provider(
       yield* stack.destroy();
       yield* expectFunctionGone(fn.functionId);
     }),
-  { tags, timeout: 180_000 },
+  { tags },
 );
 
 test.provider(

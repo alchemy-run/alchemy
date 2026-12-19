@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { testName } from "../names.ts";
-import { loseCreateReply, permissionWritesTimeout } from "./lookup.ts";
+import { loseCreateReply } from "./lookup.ts";
 
 const { test } = Test.make({ providers: Braintrust.providers() });
 
@@ -72,7 +72,7 @@ test.provider(
         yield* expectRemoved(probe, account.serviceAccountId);
       }),
     ),
-  { tags, timeout: permissionWritesTimeout },
+  { tags },
 );
 
 test.provider(
@@ -100,7 +100,7 @@ test.provider(
         yield* expectRemoved(probe, renamed.serviceAccountId);
       }),
     ),
-  { tags, timeout: permissionWritesTimeout },
+  { tags },
 );
 
 test.provider(
