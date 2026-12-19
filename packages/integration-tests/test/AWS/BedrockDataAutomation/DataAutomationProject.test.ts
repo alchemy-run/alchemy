@@ -88,7 +88,7 @@ test.provider(
       // out-of-band verification via distilled
       const created = yield* findProject(project.projectArn);
       expect(created).toBeDefined();
-      expect(Redacted.value(created!.projectName)).toBe(project.projectName);
+      expect(Redacted.value(created!.projectName)).toBe(Redacted.value(project.projectName));
       expect(created!.projectDescription?.pipe(Redacted.value) ?? "").toBe("alchemy test project");
       expect(
         created!.standardOutputConfiguration?.document?.extraction?.granularity?.types,
@@ -140,7 +140,7 @@ test.provider(
             type: "DOCUMENT",
             schema: Redacted.make(
               JSON.stringify({
-                $schema: Redacted.make("http://json-schema.org/draft-07/schema#"),
+                $schema: "http://json-schema.org/draft-07/schema#",
                 description: "Extract receipt fields",
                 class: "receipt",
                 type: "object",

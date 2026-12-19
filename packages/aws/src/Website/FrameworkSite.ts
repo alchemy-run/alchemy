@@ -90,6 +90,22 @@ export interface FrameworkSiteBaseProps {
    * User-defined tags applied to created resources.
    */
   tags?: Record<string, string>;
+  /**
+   * Send the SSR server's outbound traffic through your VPC, e.g. to reach
+   * a database that only accepts private connections. Works with both
+   * servers. Use at least two subnets in different Availability Zones;
+   * private subnets need a NAT gateway to reach the internet. Can't be
+   * combined with `regions`.
+   */
+  vpc?: WebsiteServerVpc;
+}
+
+/** Subnets and security groups the SSR server's outbound traffic uses. */
+export interface WebsiteServerVpc {
+  /** Subnets the server's network interfaces are created in. */
+  subnetIds: string[];
+  /** Security groups applied to the server's network interfaces. */
+  securityGroupIds: string[];
 }
 
 /** The SSR server on a Lambda Web Function (the default). */
@@ -142,12 +158,6 @@ export interface FunctionServerProps {
    * @default "nodejs24.x"
    */
   runtime?: FunctionProps["runtime"];
-  /**
-   * Attach the server function to a VPC, e.g. to reach a database that only
-   * accepts private connections. A function in a VPC has no internet access
-   * unless its subnets route through a NAT gateway.
-   */
-  vpc?: FunctionProps["vpc"];
 }
 
 /**
@@ -165,19 +175,37 @@ export class WebsiteRegionsRequireWebFunction extends Data.TaggedError(
   "WebsiteRegionsRequireWebFunction",
 )<{ site: string; message: string }> {}
 
-/** Fail at plan when `regions` is combined with `server: "function"`. */
+/** `vpc` was combined with `regions`; VPC egress works only in the home Region. */
+export class WebsiteVpcRequiresHomeRegion extends Data.TaggedError("WebsiteVpcRequiresHomeRegion")<{
+  site: string;
+  message: string;
+}> {}
+
+/**
+ * Fail at plan when `regions` is combined with `server: "function"` or
+ * with `vpc`.
+ */
 export const checkWebsiteRegions = (
   site: string,
-  props: { server?: "web-function" | "function"; regions?: string[] },
+  props: { server?: "web-function" | "function"; regions?: string[]; vpc?: WebsiteServerVpc },
 ) =>
-  props.server === "function" && props.regions !== undefined && props.regions.length > 0
-    ? Effect.die(
-        new WebsiteRegionsRequireWebFunction({
-          site,
-          message: `"${site}": regions needs the Web Function server. Remove server: "function", or remove regions.`,
-        }),
-      )
-    : Effect.void;
+  props.regions === undefined || props.regions.length === 0
+    ? Effect.void
+    : props.server === "function"
+      ? Effect.die(
+          new WebsiteRegionsRequireWebFunction({
+            site,
+            message: `"${site}": regions needs the Web Function server. Remove server: "function", or remove regions.`,
+          }),
+        )
+      : props.vpc !== undefined
+        ? Effect.die(
+            new WebsiteVpcRequiresHomeRegion({
+              site,
+              message: `"${site}": vpc works only in the home Region. Remove vpc, or remove regions.`,
+            }),
+          )
+        : Effect.void;
 
 /**
  * The endpoint CloudFront reaches a Web Function server through. Without
@@ -364,6 +392,7 @@ export const makeFrameworkSite = Effect.fn("AWS.Website.FrameworkSite")(function
       ...(config.webPrebuilt ? { bundle: false as const } : {}),
       authType: "ApplicationManaged",
       env: props.env,
+      vpc: props.vpc,
       timeout: props.timeout ?? Duration.seconds(30),
       ...(props.server === "function"
         ? {}
@@ -401,7 +430,7 @@ export const makeFrameworkSite = Effect.fn("AWS.Website.FrameworkSite")(function
     runtime: (props.server === "function" ? props.runtime : undefined) ?? "nodejs24.x",
     architecture: props.server === "function" ? props.architecture : undefined,
     memorySize: (props.server === "function" ? props.memorySize : undefined) ?? 1024,
-    vpc: props.server === "function" ? props.vpc : undefined,
+    vpc: props.vpc,
     timeout: props.timeout ?? Duration.seconds(30),
     env: props.env,
     functionUrl: {

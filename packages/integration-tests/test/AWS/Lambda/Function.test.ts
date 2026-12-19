@@ -1193,6 +1193,54 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 180_000 },
 );
 
+// Redeploying a public function must never drop either of the two statements
+// a public URL needs (https://github.com/alchemy-run/alchemy/issues/4637).
+test.provider(
+  "keeps both public function URL permissions across redeploys",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deploy = (revision: number) =>
+        stack.deploy(
+          AWS.Lambda.Function("PublicUrlRedeployFn", {
+            main: timeoutHandlerPath,
+            handler: "handler",
+            isExternal: true,
+            functionUrl: true,
+            env: { REVISION: String(revision) },
+          }),
+        );
+
+      const initial = yield* deploy(0);
+      const before = yield* getPolicyRevisionId(initial.functionName);
+
+      for (const revision of [1, 2, 3, 4, 5, 6]) {
+        const { functionName } = yield* deploy(revision);
+        expect(
+          yield* findPolicyStatement(functionName, "FunctionURLAllowPublicAccess"),
+        ).toBeTruthy();
+        expect(
+          yield* findPolicyStatement(functionName, "FunctionURLAllowPublicInvoke"),
+        ).toBeTruthy();
+      }
+
+      // Statements that already match are left alone: the policy is never
+      // rewritten, so there is no moment at which the URL is not public.
+      expect(yield* getPolicyRevisionId(initial.functionName)).toBe(before);
+
+      const response = yield* HttpClient.get(initial.functionUrl!);
+      expect(response.status).toBe(200);
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(initial.functionName);
+    }).pipe(
+      Effect.tap(() => stack.destroy()),
+      Effect.onError(() => stack.destroy().pipe(Effect.ignore)),
+    ),
+  { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 360_000 },
+);
+
 test.provider(
   "updates function URL auth to AWS_IAM",
   (stack) =>
@@ -1934,6 +1982,11 @@ const waitForPolicyStatementAbsent = Effect.fn(function* (
       schedule: Schedule.max([Schedule.exponential(500), Schedule.recurs(10)]),
     }),
   );
+});
+
+const getPolicyRevisionId = Effect.fn(function* (functionName: string) {
+  const { RevisionId } = yield* Lambda.getPolicy({ FunctionName: functionName });
+  return RevisionId;
 });
 
 const findPolicyStatement = Effect.fn(function* (functionName: string, statementId: string) {

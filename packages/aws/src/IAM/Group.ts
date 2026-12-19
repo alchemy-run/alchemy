@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import { parsePolicyDocument, stringifyPolicyDocument } from "./common.ts";
-import type { PolicyDocument } from "./Policy.ts";
+import { policyDocumentsEqual, type PolicyDocument } from "./Policy.ts";
 
 export interface GroupProps {
   /**
@@ -186,7 +186,8 @@ export const GroupProvider = () =>
         news: Record<string, PolicyDocument>;
       }) {
         for (const [policyName, document] of Object.entries(news)) {
-          if (JSON.stringify(olds[policyName] ?? null) !== JSON.stringify(document)) {
+          const observed = olds[policyName];
+          if (observed === undefined || !policyDocumentsEqual(observed, document)) {
             yield* iam.putGroupPolicy({
               GroupName: groupName,
               PolicyName: policyName,
