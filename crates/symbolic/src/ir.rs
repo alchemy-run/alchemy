@@ -307,6 +307,13 @@ pub enum Shape {
     Void,
     /// An object, a list or a function.
     Object,
+    /// A schema held to checks that are asked of what it reads to: a function of the model,
+    /// a number that divides another, a list with nothing in it twice.
+    Checked(Box<Shape>, Vec<Check>),
+    /// A schema a function gives when it is asked: `Schema.suspend`.
+    Suspend(Value),
+    /// One schema read, and then another of what it gave: `from.pipe(Schema.decodeTo(to))`.
+    Compose(Box<Shape>, Box<Shape>),
     /// A whole number of any size, held to checks.
     Big(Vec<Check>),
     /// A result of one kind of thing, or a failure of another.
@@ -364,6 +371,13 @@ pub enum Check {
     Base64(bool),
     /// A whole number of any size between two, each end one of them where its flag is set.
     BigBound(Option<(Arc<Whole>, bool)>, Option<(Arc<Whole>, bool)>),
+    /// What a function of the model says of a value: a guard where the flag is set, which
+    /// says yes or no, and a filter where it is not, which says nothing for yes.
+    Call(Value, bool),
+    /// A number another divides.
+    Multiple(f64),
+    /// A list with nothing in it twice.
+    Unique,
     /// A count of keys between two.
     Props(usize, Option<usize>),
     /// A text a pattern matches.

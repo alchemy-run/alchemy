@@ -771,7 +771,7 @@ export const cases: ReadonlyArray<Case> = [
   },
   {
     rows: ["library:Schema.*"],
-    js: "Schema.is(Schema.Number.check(Schema.isMultipleOf(2)))(4)",
+    js: "Schema.is(Schema.Number.check(Schema.isMultipleOf(0.5)))(1.5)",
     refused: true,
   },
   // A value the schema refuses fails with the schema's error, which is not made here, and

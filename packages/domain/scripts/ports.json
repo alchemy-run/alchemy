@@ -1535,6 +1535,10 @@
         "source": "86fb1f8ccc2cd87a",
         "same": "native"
       },
+      "decodeTo": {
+        "source": "60d2fb6a47b82694",
+        "same": "native"
+      },
       "decodeUnknownEffect": {
         "source": "9445514eaba0b949",
         "same": "native"
@@ -1573,6 +1577,10 @@
       },
       "encodeSync": {
         "source": "cb39146351fb4d84",
+        "same": "native"
+      },
+      "encodeTo": {
+        "source": "e87bb17c029555c0",
         "same": "native"
       },
       "encodeUnknownEffect": {
@@ -1739,6 +1747,10 @@
         "source": "d2952fa4d7a314b6",
         "same": "native"
       },
+      "isMultipleOf": {
+        "source": "65e09e8af52a9a8a",
+        "same": "native"
+      },
       "isNonEmpty": {
         "source": "d747ea146a5f0186",
         "same": "native"
@@ -1783,6 +1795,10 @@
         "source": "aa3263e80b7ecf07",
         "same": "native"
       },
+      "isUnique": {
+        "source": "b3c2ead82594087b",
+        "same": "native"
+      },
       "isUppercased": {
         "source": "060e42489c7f4d01",
         "same": "native"
@@ -1805,6 +1821,10 @@
       },
       "Literals": {
         "source": "1c3c6173676c0c04",
+        "same": "native"
+      },
+      "makeFilter": {
+        "source": "dba54df5f0865713",
         "same": "native"
       },
       "mutable": {
@@ -1911,6 +1931,10 @@
         "source": "92f7c72046980d2e",
         "same": "native"
       },
+      "refine": {
+        "source": "2cff895f673d99d1",
+        "same": "native"
+      },
       "required": {
         "source": "3bbb89b0c8e0ff8f",
         "same": "native"
@@ -1945,6 +1969,10 @@
       },
       "StructWithRest": {
         "source": "66d1796b22330886",
+        "same": "native"
+      },
+      "suspend": {
+        "source": "68e14e1dad293698",
         "same": "native"
       },
       "tag": {
@@ -2009,6 +2037,10 @@
       },
       "Union": {
         "source": "22a204bb5a8c5eb1",
+        "same": "native"
+      },
+      "UniqueArray": {
+        "source": "4925f8dadbc97d6d",
         "same": "native"
       },
       "Unknown": {
