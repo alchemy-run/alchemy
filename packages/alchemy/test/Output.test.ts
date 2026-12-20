@@ -240,6 +240,19 @@ describe("Output.evaluate", { tags: ["unit", "local"] }, () => {
       expect(Output.isPropExpr(found.value)).toBe(true);
     });
 
+    // Bind templates and labels name a lookup by its logical id, so two
+    // lookups that share one would share a binding row.
+    it("gives same-named lookups under different resources different logical ids", () => {
+      const a = Output.of(fakeResource("Test.Project", "A/Project", "Project")) as any;
+      const b = Output.of(fakeResource("Test.Project", "B/Project", "Project")) as any;
+      const inA = LookupTarget.lookup({ project: a.projectId, name: "same" } as any);
+      const inB = LookupTarget.lookup({ project: b.projectId, name: "same" } as any);
+
+      expect(inA.LogicalId).toBe("A/Project.projectId-same");
+      expect(inB.LogicalId).toBe("B/Project.projectId-same");
+      expect(LookupTarget.lookup({ name: "same" }).LogicalId).toBe("same");
+    });
+
     it("leaves `kind` as the tag on other expressions", () => {
       const expr = Output.of(fakeResource("Test.Bucket", "KindTag")) as any;
 

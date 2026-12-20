@@ -375,13 +375,17 @@ export class LookupOfManagedResourceError extends Data.TaggedError("LookupOfMana
 
 /**
  * A logical id for a looked-up resource, used where a declared resource's
- * would be (bind templates, labels): its primitive lookup values joined.
+ * would be (bind templates, labels): its lookup values joined. An Output
+ * value is named by the attributes it reads (`A/Project.projectId`), so
+ * same-named lookups under two resources' ids stay apart.
  */
 const lookupLogicalId = (type: string, props: unknown): string => {
   const values =
     props && typeof props === "object"
-      ? Object.values(props).filter(
-          (value) => typeof value === "string" || typeof value === "number",
+      ? Object.values(props).flatMap((value) =>
+          typeof value === "string" || typeof value === "number"
+            ? [String(value)]
+            : Output.references(value).map(({ fqn, attr }) => [fqn, ...attr].join(".")),
         )
       : [];
   return values.length > 0 ? values.join("-") : type;
