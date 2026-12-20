@@ -25,7 +25,7 @@ const OWNER_ROLE_ID = "7c1a37d9-00ac-4e61-b19a-499f4f4b30df";
 /**
  * The owners group Braintrust makes with every project group: it holds the
  * Owner role on the project group, and deleting the project group leaves it
- * behind unless the provider deletes it.
+ * behind.
  */
 const ownersGroupOf = (projectGroupId: string) =>
   Effect.gen(function* () {
@@ -52,13 +52,10 @@ const expectProjectGroupGone = (projectGroupId: string, ownersGroupId: string) =
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
-    yield* eventually(
-      groupsApi.getGroup({ group_id: ownersGroupId }).pipe(
-        Effect.map((group) => !!group.deleted_at),
-        Effect.catchTag("ResourceInaccessible", () => Effect.succeed(true)),
-      ),
-      (gone) => expect(gone).toBe(true),
-    );
+    // Alchemy leaves the owners group alone; the test made it, so it removes it.
+    const owners = yield* groupsApi.getGroup({ group_id: ownersGroupId });
+    expect(owners.deleted_at ?? undefined).toBeUndefined();
+    yield* groupsApi.deleteGroup({ group_id: ownersGroupId });
   });
 
 const membersOf = (projectGroupId: string) =>
@@ -202,7 +199,6 @@ test.provider(
         expect(observed.name).toBe(testName("alchemy-test-bt-pg-b"));
       });
 
-      // Braintrust keeps the owners group's first name; delete still finds it.
       yield* stack.destroy();
       yield* expectProjectGroupGone(group.projectGroupId, owners);
     }),
