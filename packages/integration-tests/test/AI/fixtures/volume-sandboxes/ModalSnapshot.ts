@@ -9,7 +9,13 @@ import { api, desk } from "../sandboxes/desk.ts";
 
 const Base = Effect.gen(function* () {
   const app = yield* Modal.App("ModalSnapshotApp", {});
-  return yield* Modal.Image("ModalSnapshotBase", { app, image: "debian:bookworm-slim" });
+  return yield* Modal.Image("ModalSnapshotBase", {
+    app,
+    image: "debian:bookworm-slim",
+    // Modal gives identical builds one image id, and destroying a stack
+    // deletes it: an image of its own keeps this suite apart from the others.
+    commands: ["RUN echo snapshot > /fixture.txt"],
+  });
 });
 
 /** Sandboxes whose disk is saved as an image when they are suspended. */

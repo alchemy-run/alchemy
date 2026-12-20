@@ -13,7 +13,13 @@ import { api, desk } from "../sandboxes/desk.ts";
 
 const Base = Effect.gen(function* () {
   const app = yield* Modal.App("ModalBucketApp", {});
-  return yield* Modal.Image("ModalBucketBase", { app, image: "debian:bookworm-slim" });
+  return yield* Modal.Image("ModalBucketBase", {
+    app,
+    image: "debian:bookworm-slim",
+    // Modal gives identical builds one image id, and destroying a stack
+    // deletes it: an image of its own keeps this suite apart from the others.
+    commands: ["RUN echo bucket > /fixture.txt"],
+  });
 });
 
 /** A Cloudflare R2 bucket, which Modal mounts through its S3 API. */
