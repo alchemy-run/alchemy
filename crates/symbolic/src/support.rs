@@ -13,8 +13,26 @@ pub struct Row {
     pub name: &'static str,
     /// Run as JavaScript runs it, or refused and reported.
     pub runs: bool,
-    /// What it is, in a few words: for a row that is refused, what to write instead.
+    /// What it is, in a few words: for a row that is refused, what to write instead, after
+    /// a colon where there is something.
     pub what: &'static str,
+}
+
+impl Row {
+    /// What to write in place of something refused: what its row says after the colon.
+    pub fn instead(&self) -> Option<&'static str> {
+        if self.runs {
+            return None;
+        }
+        self.what.split_once(": ").map(|(_, instead)| instead)
+    }
+}
+
+/// What to write in place of something the engine refuses, where its row says.
+pub fn instead(kind: &str, name: &str) -> Option<&'static str> {
+    ROWS.iter()
+        .find(|row| row.kind == kind && row.name == name)
+        .and_then(Row::instead)
 }
 
 const fn runs(kind: &'static str, name: &'static str, what: &'static str) -> Row {
@@ -156,7 +174,7 @@ pub const ROWS: &[Row] = &[
         "!=",
         "between two things that are not nothing: write !==",
     ),
-    refused("binary", "**", "a power"),
+    refused("binary", "**", "a power: multiply it out, a * a"),
     refused("binary", "&", "bits"),
     refused("binary", "|", "bits"),
     refused("binary", "^", "bits"),
@@ -397,6 +415,7 @@ pub fn json() -> serde_json::Value {
                     "name": row.name,
                     "runs": row.runs,
                     "what": row.what,
+                    "instead": row.instead(),
                 })
             })
             .collect(),

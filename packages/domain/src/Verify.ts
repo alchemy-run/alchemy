@@ -1033,6 +1033,19 @@ export interface Rule {
   /** Why it is not proved, where it stands `checked`: see `Native.Rule.unproved`. */
   readonly unproved?: string;
   /**
+   * The same as data, and for a `sometimes` rule that is not reached too: a
+   * stable `reason`, the state and the input a proof failed from, whether a
+   * search reached that state, and each thing that would change it under
+   * `fixes`. See {@link Why}.
+   */
+  readonly why?: Why;
+  /**
+   * For a rule proved only with rules nobody declared: each one the proof
+   * needs, as source to declare under the aggregate's `invariants`. Declared,
+   * the rule is proved with nothing inferred. See {@link Suggested}.
+   */
+  readonly inferred?: ReadonlyArray<Suggested>;
+  /**
    * With `Options.real`, how `trace` ended on the real model: `confirmed`
    * where the code does what the engine says, `differs` where it does not,
    * and `not sent` where the sequence has a step a run in memory is not
@@ -1040,6 +1053,18 @@ export interface Rule {
    */
   readonly real?: { readonly outcome: "confirmed" | "differs" | "not sent"; readonly why?: string };
 }
+
+/** Why a rule is not proved or not reached, as data: see `Rule.why`. */
+export type Why = Native.Why;
+
+/** A rule nobody declared that a proof needs, as source: see `Rule.inferred`. */
+export type Suggested = Native.Suggested;
+
+/** One thing that would change how a rule stands: see `Why.fixes`. */
+export type Fix = Native.Fix;
+
+/** Code the engine did not run: see `Report.notRun`. */
+export type NotRun = Native.NotRun;
 
 /** What is known of one of the model's rewrites or compactions, by the rules of its aggregate. */
 export interface Kept {
@@ -1198,10 +1223,12 @@ export interface Report {
   /** What the engine searched, for the rules no proof settled. */
   readonly search: Omit<
     Native.Report,
-    "rules" | "unread" | "left" | "tried" | "assumed" | "questions" | "refuted"
+    "rules" | "unread" | "notRun" | "left" | "tried" | "assumed" | "questions" | "refuted"
   >;
   /** Code the engine did not run: the report says nothing of it. */
   readonly unread: ReadonlyArray<string>;
+  /** The same as data: each with its file and line, and what to write instead where known. */
+  readonly notRun: ReadonlyArray<NotRun>;
   /** Each part of the check that was not done. */
   readonly undone: ReadonlyArray<string>;
   /**
@@ -1212,6 +1239,38 @@ export interface Report {
   /** What the verification takes for granted. */
   readonly assumptions: ReadonlyArray<string>;
 }
+
+/**
+ * Why a `sometimes` rule is not reached: what the search sent, how far it
+ * went, and what to change. Where the search reached every model its values
+ * make, sending more of the same reaches nothing new.
+ */
+const unreached = (
+  search: Pick<Native.Report, "states" | "complete" | "depth">,
+  tried: Native.Report["tried"],
+): Why => {
+  const complete = search.complete && search.depth === "any";
+  return {
+    reason: "unreached",
+    searched: {
+      states: search.states,
+      complete,
+      ...(search.depth === "any" ? {} : { depth: search.depth }),
+    },
+    ...(tried === undefined ? {} : { sent: tried.commands }),
+    fixes: complete
+      ? [{ fix: "search", option: "values" }]
+      : search.depth === "any"
+        ? [
+            { fix: "search", option: "limit" },
+            { fix: "search", option: "values" },
+          ]
+        : [
+            { fix: "search", option: "depth" },
+            { fix: "search", option: "values" },
+          ],
+  };
+};
 
 /**
  * Each rewrite and compaction of a model, by what the rules say of its
@@ -1286,6 +1345,7 @@ export const report = (
     const {
       rules: found,
       unread,
+      notRun,
       left,
       tried,
       assumed,
@@ -1354,6 +1414,12 @@ export const report = (
         standing: rule.standing,
         trace: rule.trace ?? [],
         ...(rule.unproved === undefined ? {} : { unproved: rule.unproved }),
+        ...(rule.why !== undefined
+          ? { why: rule.why }
+          : rule.standing === "unreached"
+            ? { why: unreached(search, tried) }
+            : {}),
+        ...(rule.inferred === undefined ? {} : { inferred: rule.inferred }),
         ...(ended === undefined ? {} : { real: ended }),
       });
     }
@@ -1456,6 +1522,7 @@ export const report = (
           }),
       search,
       unread: unread ?? [],
+      notRun: notRun ?? [],
       undone: [
         ...rules.flatMap((rule) =>
           rule.standing === "unreached"
@@ -1660,6 +1727,197 @@ export const stored = Effect.fn(function* (ids: Readonly<Record<string, Readonly
 /** What {@link recordedReport} found, as text. */
 export const renderRecorded = Recorded.render;
 
+/** `held = 3, id = "a"`: each field a solver named, as it is written in a program. */
+const fieldsText = (fields: Readonly<Record<string, unknown>> | undefined): string =>
+  Object.entries(fields ?? {})
+    .map(([name, value]) => `${name} = ${JSON.stringify(value)}`)
+    .join(", ");
+
+/** `Spend, where it records Spent`. */
+const stepText = (example: Native.Example): string =>
+  `${example.by ?? "a step"}${example.way === undefined ? "" : `, where it ${example.way}`}`;
+
+/** What a rule proved with rules nobody declared says: each one, as source to declare. */
+const inferredLines = (inferred: ReadonlyArray<Suggested>): ReadonlyArray<string> =>
+  inferred.flatMap((one) => {
+    const without =
+      one.without === undefined
+        ? []
+        : [
+            `        without it, ${stepText(one.without)}, breaks the rule from ${[
+              fieldsText(one.without.state),
+              one.without.input === undefined ? "" : `by ${fieldsText(one.without.input)}`,
+            ]
+              .filter((part) => part !== "")
+              .join(", ")}`,
+          ];
+    if (one.from === "solver")
+      return one.rule === undefined
+        ? [
+            "      ▸ solver found  something it rests on, which could not be written out as a rule",
+            ...without,
+            `        the proof needs the solver each time: declare a rule of ${one.aggregate} that rules that state out to pin it`,
+          ]
+        : [
+            `      ▸ solver found  ${one.rule}`,
+            "        this is the solver's wording, and another solver may word it otherwise: refine it",
+            ...without,
+            `        declare it under ${one.aggregate}'s invariants, or a simpler rule that implies it, to pin the proof`,
+          ];
+    return one.rule === undefined
+      ? [
+          `      ▸ inferred  ${one.name ?? "a rule"}, which could not be written out`,
+          ...without,
+          `        declare a rule of ${one.aggregate} that rules that state out to pin the proof`,
+        ]
+      : [
+          `      ▸ inferred  ${one.name === undefined ? "" : `${one.name}: `}${one.rule}`,
+          ...without,
+          `        declare it under ${one.aggregate}'s invariants to pin the proof`,
+        ];
+  });
+
+/** The most commands a rule that is not reached lists as tried. */
+const SENT = 8;
+
+/** How a rule left checked is headed, by why it is not proved. */
+const REASONS: Readonly<Record<Why["reason"], string>> = {
+  "not-inductive": "one step does not keep it",
+  "schema-not-kept": "a step is not shown to leave a state the schema allows",
+  "starts-false": "it does not hold of where an instance starts",
+  "not-followed": "the proof does not follow some of the code",
+  "unbounded-whole-number": "a whole number has no most",
+  "solver-gave-up": "the solver gave no answer",
+  unreached: "nothing the search sent makes it",
+};
+
+/** One thing to do about a rule, as a line. */
+const fixText = (fix: Fix, why: Why): string => {
+  switch (fix.fix) {
+    case "declare":
+      return fix.rule !== undefined
+        ? `declare ${fix.name === undefined ? "" : `${fix.name}: `}${fix.rule} under ${fix.aggregate}'s invariants`
+        : `declare a rule of ${fix.aggregate} that rules that state out`;
+    case "bound":
+      return `give ${fix.command} a most for ${fix.field}: Schema.Int.check(${fix.check})`;
+    case "rewrite":
+      return fix.instead ?? "write it with what a proof follows: see `symbolic --support`";
+    case "search":
+      return fix.option === "depth"
+        ? why.reason === "unreached"
+          ? "search further: raise `depth`, or leave it out"
+          : why.searched?.complete === true
+            ? "the search reached every model its values make, and it held in each: name more values with `values` to search wider, or declare what carries it of the aggregates it reads"
+            : "search further to see whether it breaks: raise `depth` or `limit`, or leave `depth` out"
+        : fix.option === "limit"
+          ? "search further: raise `limit`"
+          : "name the values that make it with `values`, or a schema's `examples`: or the model can never get there, and the rule is wrong";
+    case "initial":
+      return `start an instance of ${fix.aggregate} in a state the rule holds of, or say the rule only of the states it is meant for`;
+    case "solver":
+      return "install z3, or say the rule more simply: or accept that it stays checked";
+  }
+};
+
+/** What each field held in the search: `at was 0, 1, 2, 3`. */
+const seenText = (seen: NonNullable<Why["seen"]>): string =>
+  Object.entries(seen)
+    .map(
+      ([field, held]) =>
+        `${field} was ${held.values.map((value) => JSON.stringify(value)).join(", ")}${
+          held.more === true ? `, and more, from ${held.least} to ${held.most}` : ""
+        }`,
+    )
+    .join("; ");
+
+/** Why a rule is not proved or not reached, and what would change that. */
+const whyLines = (why: Why, unproved: string | undefined): ReadonlyArray<string> => {
+  const out: Array<string> = [];
+  if (why.reason === "not-inductive" || why.reason === "schema-not-kept") {
+    const from = [
+      fieldsText(why.state),
+      `by ${why.by ?? "a step"}${why.input === undefined ? "" : ` with ${fieldsText(why.input)}`}`,
+    ]
+      .filter((part) => part !== "")
+      .join(", ");
+    out.push(`      ▸ fails from  ${from}${why.way === undefined ? "" : `, where it ${why.way}`}`);
+    const searched = why.searched;
+    if (why.reached === true)
+      out.push(
+        `        that state is reached${
+          (why.reachedBy ?? []).length === 0
+            ? ": it is where an instance starts"
+            : `, by ${(why.reachedBy ?? []).join(" ; ")}`
+        }`,
+      );
+    else if (why.reached === false && searched !== undefined)
+      out.push(
+        `        that state is not reached: the search reached every model its values make (${count(searched.states)}), and it is none of them`,
+      );
+    else if (searched !== undefined)
+      out.push(
+        `        not known to be reached: the search stopped ${
+          searched.depth === undefined
+            ? "at the most it holds"
+            : `${count(searched.depth)} commands deep`
+        }, at ${count(searched.states)} models`,
+      );
+    else if (why.state !== undefined)
+      out.push("        the rules proved allow that state: it need not be one that is reached");
+    if (why.seen !== undefined && Object.keys(why.seen).length > 0)
+      out.push(`        in the search, ${seenText(why.seen)}`);
+    const tried = why.tried ?? [];
+    const said = (kept: boolean) =>
+      tried
+        .filter((one) => one.kept === kept)
+        .map((one) => one.rule ?? one.name)
+        .join(", ");
+    if (tried.some((one) => one.kept))
+      out.push(`        no inferred rule rules it out: these hold, and allow it: ${said(true)}`);
+  } else if (why.reason === "unreached") {
+    const searched = why.searched;
+    if (searched !== undefined)
+      out.push(
+        searched.complete
+          ? `      the search reached every model its values make (${count(searched.states)}), and none makes it`
+          : `      the search stopped ${
+              searched.depth === undefined
+                ? "at the most it holds"
+                : `${count(searched.depth)} commands deep`
+            }, at ${count(searched.states)} models`,
+      );
+    // A model with many commands says the first few: all of them are in `why.sent`.
+    const sent = why.sent ?? [];
+    if (sent.length > SENT)
+      out.push(`      tried ${count(sent.length)} commands, of which the first ${count(SENT)}:`);
+    for (const command of sent.slice(0, SENT))
+      out.push(
+        `      tried ${command.name}${
+          Object.keys(command.fields).length === 0
+            ? ""
+            : ` with ${Object.entries(command.fields)
+                .map(
+                  ([field, values]) =>
+                    `${field} = ${values.map((value) => JSON.stringify(value)).join(" | ")}`,
+                )
+                .join(", ")}`
+        }`,
+      );
+  } else if (unproved !== undefined) {
+    out.push(...unproved.split("\n").map((line) => `      ${line}`));
+  }
+  const fixes = why.fixes
+    // With every model reached and the state among none of them, there is nothing further to search.
+    .filter((fix) => !(fix.fix === "search" && fix.option === "depth" && why.reached === false))
+    .map((fix) => fixText(fix, why));
+  if (fixes.length > 0)
+    out.push(
+      `        ${why.reason === "unreached" ? "to reach it" : "to prove it"}: ${fixes[0]}`,
+      ...fixes.slice(1).map((fix) => `        or: ${fix}`),
+    );
+  return out;
+};
+
 /** A model's report as text. */
 const renderModel = (report: Report): string => {
   const out: Array<string> = [`${report.model}: ${count(report.rules.length)} rules`, ""];
@@ -1670,11 +1928,18 @@ const renderModel = (report: Report): string => {
         : rule.standing === "unreached" || rule.standing === "skipped"
           ? "–"
           : "✓";
+    const inferred = rule.inferred ?? [];
     const said =
       rule.standing === "proved"
-        ? "proved, of every state and every input"
+        ? inferred.length === 0
+          ? "proved, of every state and every input"
+          : inferred.every((one) => one.from === "solver")
+            ? "proved, resting on a rule the solver found"
+            : `proved, assuming ${count(inferred.length)} inferred ${inferred.length === 1 ? "rule" : "rules"}`
         : rule.standing === "checked"
-          ? "checked: it held in every model the search reached"
+          ? rule.why === undefined
+            ? "checked: it held in every model the search reached"
+            : `checked, not proved: ${REASONS[rule.why.reason]}`
           : rule.standing === "broken"
             ? "broken by"
             : rule.standing === "reached"
@@ -1693,9 +1958,15 @@ const renderModel = (report: Report): string => {
             ? `      ${rule.real.why}`
             : `      not sent to the real model: ${rule.real.why}`,
       );
-    // A rule searched for and not broken says why no proof was had of it.
-    if (rule.standing === "checked" && rule.unproved !== undefined)
-      out.push(...rule.unproved.split("\n").map((line) => `      ${line}`));
+    // A rule proved with rules nobody declared names them, as source to declare.
+    if (rule.standing === "proved") out.push(...inferredLines(inferred));
+    // A rule searched for and not broken says why no proof was had of it, and one the
+    // model says can happen that was not reached says what was tried.
+    if (rule.standing === "checked" || rule.standing === "unreached") {
+      if (rule.why !== undefined) out.push(...whyLines(rule.why, rule.unproved));
+      else if (rule.unproved !== undefined)
+        out.push(...rule.unproved.split("\n").map((line) => `      ${line}`));
+    }
   }
   if (report.reached !== undefined) out.push(...reachLines(report.reached));
   if (report.changes.length > 0) {
@@ -1764,7 +2035,14 @@ const renderModel = (report: Report): string => {
       }`,
     );
   if (report.unread.length > 0)
-    out.push("", "It did not run", ...report.unread.map((what) => `  - ${what}`));
+    out.push(
+      "",
+      "It did not run",
+      ...report.unread.flatMap((what, at) => {
+        const instead = report.notRun[at]?.instead;
+        return [`  - ${what}`, ...(instead === undefined ? [] : [`      instead: ${instead}`])];
+      }),
+    );
   if (report.undone.length > 0)
     out.push("", "Not done", ...report.undone.map((reason) => `  ✗ ${reason}`));
   const relocked = relockedLines(report.relocked);

@@ -28,6 +28,12 @@ impl Names {
         if let Some(sym) = self.by_text.get(text) {
             return *sym;
         }
+        // A name met while the model runs has the number after the last one written: once
+        // there is one, a name read from code is met the same way, and none is renumbered.
+        // That is so of a rule a report writes out and reads back, long after the model's files.
+        if !self.late.read().unwrap().1.is_empty() {
+            return self.met(text);
+        }
         let sym = Sym(self.texts.len() as u32);
         let text: Arc<str> = Arc::from(text);
         self.texts.push(text.clone());
