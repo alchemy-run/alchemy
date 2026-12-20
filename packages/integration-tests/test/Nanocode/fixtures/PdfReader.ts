@@ -11,3 +11,4 @@ export const PdfReaderLive = PdfReader.toLayer({
 
 export class OpenAiPdf extends AI.Model<OpenAiPdf>()("pdf-openai") {}
 export class AnthropicPdf extends AI.Model<AnthropicPdf>()("pdf-anthropic") {}
+export class WorkersAiPdf extends AI.Model<WorkersAiPdf>()("pdf-workers-ai") {}

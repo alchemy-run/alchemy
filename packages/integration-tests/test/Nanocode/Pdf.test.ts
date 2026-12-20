@@ -11,7 +11,8 @@ import * as Schedule from "effect/Schedule";
 import { report, reportBase64 } from "./fixtures/Pdf.ts";
 import PdfAnthropic from "./fixtures/PdfAnthropic.ts";
 import PdfOpenAI from "./fixtures/PdfOpenAI.ts";
-import { AnthropicPdf, OpenAiPdf, token } from "./fixtures/PdfReader.ts";
+import { AnthropicPdf, OpenAiPdf, PdfReader, token, WorkersAiPdf } from "./fixtures/PdfReader.ts";
+import PdfWorkersAI from "./fixtures/PdfWorkersAI.ts";
 
 // NANOCODE_TEST_PDF_PHASE2=1 runs the cases that wait on Nanocode (nanocode-ts)
 // taking a PDF in the prompt. The pinned SDK closes a Claude runtime on a PDF
@@ -115,6 +116,16 @@ const rows: readonly Row[] = [
     waits: ["prompt"],
     agent: PdfAnthropic.agent,
   },
+  {
+    // Llama 3.3 takes neither PDFs nor images, so PdfPages sends it the text of each page.
+    name: "Effect route with a Workers AI model without PDF input",
+    id: "PdfWorkersAI",
+    provider: "claude",
+    model: WorkersAiPdf.modelName,
+    missing: undefined,
+    waits: ["prompt"],
+    agent: PdfWorkersAI.agent,
+  },
 ];
 
 const providers = Cloudflare.providers();
@@ -190,7 +201,9 @@ describe(
           `${row.name} reads a PDF ${mode === "prompt" ? "attached to the prompt" : "from /workspace/uploads"}`,
           Effect.gen(function* () {
             const urls: Record<string, string> = yield* deployed;
-            const session = row.id.toLowerCase() + "-" + mode;
+            // A process runner only opens sessions named after its process.
+            const session =
+              (row.agent ? PdfReader.processName + "/" : "") + row.id.toLowerCase() + "-" + mode;
             const turn = yield* (
               mode === "prompt"
                 ? ask(row, session, question, ["data:application/pdf;base64," + reportBase64])
