@@ -6,6 +6,7 @@ import { SecureRandom } from "effect/crypto";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { type ConvertPdf, PdfConversionError, type PdfPages } from "./pdfPages.ts";
 
 type Block =
   | { type: "text"; text: string }
@@ -35,77 +36,115 @@ interface Accepts {
   readonly pdfs: boolean;
 }
 
-const omitted = {
-  image: "[Image omitted. This model does not accept images.]",
-  document: "[PDF omitted. This model does not accept PDFs.]",
-};
+const noImages = "[Image omitted. This model does not accept images.]";
 
-function promptOf(request: RequestBody, accepts: Accepts) {
-  const messages: Prompt.MessageEncoded[] = [];
-  const names = new Map<string, string>();
-  if (request.system) messages.push({ role: "system", content: text(request.system) });
-  for (const { role, content } of request.messages) {
-    if (role === "system") {
-      messages.push({ role, content: text(content) });
-      continue;
-    }
-    if (typeof content === "string") {
-      messages.push({ role, content });
-      continue;
-    }
-    if (role === "assistant") {
-      const parts: Prompt.AssistantMessagePartEncoded[] = [];
+const unconverted: ConvertPdf = () =>
+  Effect.fail(new PdfConversionError({ message: "no PDF converter is bound to this agent" }));
+
+/** A PDF for a model without `pdfs`: each page's text, and its image when the model takes images. */
+const pdfParts = (
+  name: string,
+  { pageCount, pages }: PdfPages,
+): Prompt.UserMessagePartEncoded[] => [
+  {
+    type: "text",
+    text:
+      `[${name}: ${pageCount} pages. This model does not accept PDFs, so ` +
+      (pages.some((page) => page.image)
+        ? "each page follows as text and an image."
+        : "the text of each page follows.") +
+      "]",
+  },
+  ...pages.flatMap(({ text, image }, index): Prompt.UserMessagePartEncoded[] => [
+    { type: "text", text: `--- Page ${index + 1} ---\n${text.trim() || "(no text)"}` },
+    ...(image ? [{ type: "file" as const, mediaType: "image/png", data: image }] : []),
+  ]),
+  ...(pages.length < pageCount
+    ? [{ type: "text" as const, text: `[Pages ${pages.length + 1} to ${pageCount} omitted.]` }]
+    : []),
+];
+
+const promptOf = (request: RequestBody, accepts: Accepts, convert: ConvertPdf) =>
+  Effect.gen(function* () {
+    const messages: Prompt.MessageEncoded[] = [];
+    const names = new Map<string, string>();
+    if (request.system) messages.push({ role: "system", content: text(request.system) });
+    for (const { role, content } of request.messages) {
+      if (role === "system") {
+        messages.push({ role, content: text(content) });
+        continue;
+      }
+      if (typeof content === "string") {
+        messages.push({ role, content });
+        continue;
+      }
+      if (role === "assistant") {
+        const parts: Prompt.AssistantMessagePartEncoded[] = [];
+        for (const block of content) {
+          if (block.type === "text") parts.push(block);
+          if (block.type === "thinking") parts.push({ type: "reasoning", text: block.thinking });
+          if (block.type === "tool_use") {
+            names.set(block.id, block.name);
+            parts.push({ type: "tool-call", id: block.id, name: block.name, params: block.input });
+          }
+        }
+        if (parts.length) messages.push({ role, content: parts });
+        continue;
+      }
+      const parts: Prompt.UserMessagePartEncoded[] = [];
+      const attach = (block: Block) =>
+        Effect.gen(function* () {
+          if (block.type !== "image" && block.type !== "document") return;
+          const { media_type, data } = block.source;
+          if (block.type === "image" ? accepts.images : accepts.pdfs) {
+            const fileName = (block.type === "document" && block.title) || undefined;
+            parts.push({ type: "file", mediaType: media_type, data, fileName });
+          } else if (block.type === "image") parts.push({ type: "text", text: noImages });
+          else
+            parts.push(
+              ...(yield* convert(data, accepts.images).pipe(
+                Effect.map((pages) => pdfParts(block.title || "PDF", pages)),
+                Effect.catchTag("PdfConversionError", ({ message }) =>
+                  Effect.succeed<Prompt.UserMessagePartEncoded[]>([
+                    {
+                      type: "text",
+                      text: `[PDF omitted. This model does not accept PDFs: ${message}.]`,
+                    },
+                  ]),
+                ),
+              )),
+            );
+        });
       for (const block of content) {
         if (block.type === "text") parts.push(block);
-        if (block.type === "thinking") parts.push({ type: "reasoning", text: block.thinking });
-        if (block.type === "tool_use") {
-          names.set(block.id, block.name);
-          parts.push({ type: "tool-call", id: block.id, name: block.name, params: block.input });
+        yield* attach(block);
+        if (block.type === "tool_result") {
+          if (Array.isArray(block.content)) yield* Effect.forEach(block.content, attach);
+          messages.push({
+            role: "tool",
+            content: [
+              {
+                type: "tool-result",
+                id: block.tool_use_id,
+                name: names.get(block.tool_use_id) ?? "tool",
+                result: text(block.content),
+                isFailure: block.is_error ?? false,
+              },
+            ],
+          });
         }
       }
       if (parts.length) messages.push({ role, content: parts });
-      continue;
     }
-    const parts: Prompt.UserMessagePartEncoded[] = [];
-    const attach = (block: Block) => {
-      if (block.type !== "image" && block.type !== "document") return;
-      const { media_type, data } = block.source;
-      const fileName = (block.type === "document" && block.title) || undefined;
-      parts.push(
-        (block.type === "image" ? accepts.images : accepts.pdfs)
-          ? { type: "file", mediaType: media_type, data, fileName }
-          : { type: "text", text: omitted[block.type] },
-      );
-    };
-    for (const block of content) {
-      if (block.type === "text") parts.push(block);
-      attach(block);
-      if (block.type === "tool_result") {
-        if (Array.isArray(block.content)) block.content.forEach(attach);
-        messages.push({
-          role: "tool",
-          content: [
-            {
-              type: "tool-result",
-              id: block.tool_use_id,
-              name: names.get(block.tool_use_id) ?? "tool",
-              result: text(block.content),
-              isFailure: block.is_error ?? false,
-            },
-          ],
-        });
-      }
-    }
-    if (parts.length) messages.push({ role, content: parts });
-  }
-  return messages;
-}
+    return messages;
+  });
 
 export const messagesStream = (
   model: ModelService,
   acting: Stored | undefined,
   request: RequestBody,
   signal: AbortSignal,
+  convert: ConvertPdf = unconverted,
 ) =>
   Effect.gen(function* () {
     if (signal.aborted) return yield* Effect.interrupt;
@@ -125,7 +164,7 @@ export const messagesStream = (
             images: model.options.images === true,
             pdfs: model.options.pdfs === true,
           };
-          const finish = yield* writeMessages(emit, request, accepts).pipe(
+          const finish = yield* writeMessages(emit, request, accepts, convert).pipe(
             Effect.provide(model.languageModel),
             model.round(acting),
           );
@@ -144,8 +183,10 @@ const writeMessages = (
   emit: (type: string, data: object) => Effect.Effect<boolean>,
   request: RequestBody,
   accepts: Accepts,
+  convert: ConvertPdf,
 ) =>
   Effect.gen(function* () {
+    const prompt = yield* promptOf(request, accepts, convert);
     const lm = yield* LanguageModel.LanguageModel;
     const toolkit: Toolkit.WithHandler<Record<string, ReturnType<typeof Tool.dynamic>>> = {
       tools: Object.fromEntries(
@@ -179,7 +220,7 @@ const writeMessages = (
     });
     yield* lm
       .streamText({
-        prompt: promptOf(request, accepts),
+        prompt,
         toolkit,
         disableToolCallResolution: true,
         toolCallValidation: "deferred",

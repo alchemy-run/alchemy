@@ -294,6 +294,13 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
         ],
       });
     }
+    const pdfPages = Effect.isEffect(declaredTools) ? declaredTools.pdfPages : undefined;
+    if (tools && pdfPages) {
+      const converter = Effect.isEffect(pdfPages) ? yield* pdfPages : pdfPages;
+      yield* tools.worker.bind`NANOCODE_PDF`({
+        bindings: [{ type: "service", name: "NANOCODE_PDF", service: converter.workerName }],
+      });
+    }
     const servers = yield* Effect.forEach(Object.entries(mcp ?? {}), ([name, server]) =>
       Effect.map(
         Effect.isEffect(server) ? server : Effect.succeed(server),

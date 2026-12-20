@@ -3,6 +3,7 @@ import type { ModelService } from "@alchemy.run/ai/Model";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import { messagesStream } from "./model.ts";
+import type { ConvertPdf } from "./pdfPages.ts";
 
 const invalid = (status: number, message: string) =>
   Response.json({ error: { type: "invalid_request_error", message } }, { status });
@@ -68,6 +69,7 @@ export const effectModel = (
   model: ModelService,
   as: Stored | undefined,
   name: string,
+  convert?: ConvertPdf,
 ): Effect.Effect<Response, never, RuntimeContext> =>
   Effect.gen(function* () {
     const path = new URL(request.url).pathname;
@@ -77,5 +79,5 @@ export const effectModel = (
       Effect.orElseSucceed(() => undefined),
     );
     if (!isMessages(body, name)) return invalid(400, "invalid model request");
-    return yield* messagesStream(model, as, body, request.signal);
+    return yield* messagesStream(model, as, body, request.signal, convert);
   });

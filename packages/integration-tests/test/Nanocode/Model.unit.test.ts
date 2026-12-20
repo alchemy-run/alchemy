@@ -128,7 +128,9 @@ describe("Nanocode model", { tags: ["unit", "provider:nanocode"] }, () => {
             );
           else {
             expect(sent).toContainEqual(
-              expect.objectContaining({ text: "[PDF omitted. This model does not accept PDFs.]" }),
+              expect.objectContaining({
+                text: "[PDF omitted. This model does not accept PDFs: no PDF converter is bound to this agent.]",
+              }),
             );
             expect(sent.some((part) => part.type === "file")).toBe(false);
           }

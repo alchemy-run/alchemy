@@ -37,6 +37,7 @@ import { Actor, type DeclaredProcess, wireModel } from "../internal/declaredProc
 import { effectModel } from "../internal/effectModel.ts";
 import { geminiModel, httpsOnly } from "../internal/endpoints.ts";
 import { describe, hostTools, mixedTools, resolveHostTool } from "../internal/hostTools.ts";
+import { pdfPagesClient } from "../internal/pdfPages.ts";
 import { sessionSandbox } from "../internal/sessionSandbox.ts";
 import { sessionObject, stateStore } from "../internal/sessionState.ts";
 import {
@@ -50,6 +51,7 @@ export type ToolWorker = Effect.Effect<Worker, never, Providers> & {
   readonly declaration?: DeclaredProcess;
   readonly recover: boolean;
   readonly definitions: Contracts.HostTool[];
+  readonly pdfPages?: Worker | Effect.Effect<Worker, never, Providers>;
 };
 
 const noSandbox = Sandbox.of({
@@ -127,6 +129,8 @@ type Host = Worker | WorkerEnvironment | PlatformServices;
 
 interface ServiceOptions<R> {
   declaration?: DeclaredProcess;
+  /** The PdfPages Worker that converts PDFs for Effect models without `pdfs`. */
+  pdfPages?: Worker | Effect.Effect<Worker, never, Providers>;
   recover?: Recover<unknown>;
   sandboxes?: Layer.Layer<Sandboxes, never, R>;
 }
@@ -146,6 +150,7 @@ export function declareToolWorker(
     definitions,
     declaration: options.declaration,
     recover: !!options.recover,
+    pdfPages: options.pdfPages,
   });
 }
 
@@ -204,6 +209,9 @@ export function makeToolService<R>(
         handlers.set(tool.toolName, handler);
       }
       const catalog = Array.from(handlers, ([name, tool]) => describe(name, tool.spec));
+      const convertPdf = pdfPagesClient(
+        () => (env as { NANOCODE_PDF?: { fetch: typeof fetch } }).NANOCODE_PDF,
+      );
       const limits = declaration?.effectModels
         ? Object.fromEntries(
             declaration.models.map((model) => {
@@ -264,7 +272,9 @@ export function makeToolService<R>(
           if (!model) return Response.empty({ status: 403 });
           if (declaration.effectModels) {
             const service = Context.getUnsafe(context, model);
-            return Response.fromWeb(yield* effectModel(raw, service, as, wireModel(model, true)));
+            return Response.fromWeb(
+              yield* effectModel(raw, service, as, wireModel(model, true), convertPdf),
+            );
           }
           const egress = env.MODEL_EGRESS as App.PrivateBinding;
           return yield* Effect.tryPromise(() => egress.fetch(raw)).pipe(

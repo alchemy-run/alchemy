@@ -15,6 +15,7 @@ import {
 } from "@alchemy.run/ai/Process";
 import type { Sandboxes } from "@alchemy.run/ai/Sandbox";
 import { isTool, isToolTag, type ToolGroup } from "@alchemy.run/ai/Tool";
+import type { Providers } from "@alchemy.run/cloudflare/Providers";
 import type { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
 import type { PlatformServices } from "alchemy/Platform";
 import { sanitizeKey } from "alchemy/RuntimeContext";
@@ -77,13 +78,20 @@ export function AgentSessions<
     model: M & ([Exclude<Acts<M>, As>] extends [never] ? unknown : never);
     sandboxes?: Layer.Layer<Sandboxes, never, Host>;
     recover?: Recover<unknown>;
+    /**
+     * The `PdfPages` converter. With it, an Effect model without `pdfs`
+     * reads a PDF as page text and page images instead of a notice.
+     */
+    pdfPages?: Worker | Effect.Effect<Worker, never, Providers>;
   },
   live: Layer.Layer<Needed<Refs[number] | M, NoInfer<P>>, never, Host | Sandboxes>,
 ): AgentSessions<Service, As> {
-  const { main, model, provider, sandboxes, recover, ...props } = options;
+  const { main, model, provider, sandboxes, recover, pdfPages, ...props } = options;
   const effectModels = provider === "effect";
   if (effectModels && (props.egress || props.gateway))
     throw new ConfigurationError({ message: "Effect models supply their own egress" });
+  if (pdfPages && !effectModels)
+    throw new ConfigurationError({ message: "PdfPages converts PDFs for Effect models only" });
   const models = new Map<string, AnyModel>([[model.modelName, model]]);
   const refs = Array.from(processReferences(layer.definition), ({ ref }) => ref);
   const { listed, codeMode, mixed } = hostTools(refs);
@@ -153,7 +161,7 @@ export function AgentSessions<
   const worker = declareToolWorker(
     id + "Tools",
     [],
-    { main, declaration, sandboxes, recover },
+    { main, declaration, sandboxes, recover, pdfPages },
     Layer.merge(live, clients),
   );
   const agent: ReturnType<typeof Agent<As>> = Agent<As>(id, {
