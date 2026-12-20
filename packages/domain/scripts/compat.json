@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1195,
-    "missing": 1498,
-    "percent": 44.4
+    "runs": 1209,
+    "missing": 1484,
+    "percent": 44.9
   },
   "runs": {
     "Match": [
@@ -797,8 +797,15 @@
       "void"
     ],
     "Cause": [
+      "Done",
+      "ExceededCapacityError",
+      "IllegalArgumentError",
+      "NoSuchElementError",
+      "TimeoutError",
+      "UnknownError",
       "combine",
       "die",
+      "done",
       "empty",
       "fail",
       "findDefect",
@@ -813,11 +820,18 @@
       "hasInterrupts",
       "hasInterruptsOnly",
       "interrupt",
+      "isAsyncFiberError",
       "isCause",
       "isDieReason",
+      "isDone",
+      "isExceededCapacityError",
       "isFailReason",
+      "isIllegalArgumentError",
       "isInterruptReason",
+      "isNoSuchElementError",
       "isReason",
+      "isTimeoutError",
+      "isUnknownError",
       "makeDieReason",
       "makeFailReason",
       "makeInterruptReason",

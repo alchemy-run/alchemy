@@ -1623,6 +1623,16 @@ impl Lowering<'_> {
                 None if node["callee"]["object"]["name"] == "SchemaIssue" => {
                     Expr::Lit(Value::Lib(Arc::new(Lib::Issue)))
                 }
+                // `new Cause.TimeoutError(...)`: a class the library gives, made as the library
+                // makes one. What is no class of it says so where it is made.
+                None if node["callee"]["type"] == "MemberExpression"
+                    && node["callee"]["computed"] != true
+                    && node["callee"]["object"]["type"] == "Identifier" =>
+                {
+                    let mut args = vec![self.expr(&node["callee"])];
+                    args.extend(self.list(&node["arguments"]));
+                    self.native("construct", args, node)
+                }
                 None => self.no(node, "new of something that is not a class by name"),
             },
             Some("YieldExpression") => Expr::Yield(Box::new(self.expr(&node["argument"]))),

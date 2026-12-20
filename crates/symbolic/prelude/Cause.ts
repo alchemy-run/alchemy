@@ -89,3 +89,28 @@ export const findInterrupt = (self) => {
   const found = self.reasons.find(isInterruptReason);
   return found ? Result.succeed(found) : Result.fail(self);
 };
+
+// The errors the library itself fails with. Each is a class: made with `new`, and an
+// effect that fails with itself where it is yielded.
+const errorClass = (tag, make) =>
+  Internal.callable((...args) => Internal.make(tag, { _tag: tag, name: tag, ...make(...args) }), {
+    $class: true,
+  });
+export const NoSuchElementError = errorClass("NoSuchElementError", (message) => ({ message }));
+export const isNoSuchElementError = (u) => Internal.is(u, "NoSuchElementError");
+export const TimeoutError = errorClass("TimeoutError", (message) => ({ message }));
+export const isTimeoutError = (u) => Internal.is(u, "TimeoutError");
+export const IllegalArgumentError = errorClass("IllegalArgumentError", (message) => ({ message }));
+export const isIllegalArgumentError = (u) => Internal.is(u, "IllegalArgumentError");
+export const ExceededCapacityError = errorClass("ExceededCapacityError", (message) => ({
+  message,
+}));
+export const isExceededCapacityError = (u) => Internal.is(u, "ExceededCapacityError");
+export const UnknownError = errorClass("UnknownError", (cause, message) => ({ message, cause }));
+export const isUnknownError = (u) => Internal.is(u, "UnknownError");
+// What runs an effect that waits where it cannot wait fails with one: the engine runs none.
+export const isAsyncFiberError = (u) => Internal.is(u, "AsyncFiberError");
+// What ends something that gives values one after another, with the value it ends with.
+export const Done = (value) => Internal.make("Done", { _tag: "Done", value });
+export const isDone = (u) => Internal.is(u, "Done");
+export const done = (value) => Internal.ended(fail(Done(value)));

@@ -4265,8 +4265,20 @@
         "source": "0e145ff52420e000",
         "same": false
       },
+      "done": {
+        "source": "bf65eae4c0f7bfd4",
+        "same": false
+      },
+      "Done": {
+        "source": "006ab020966574c1",
+        "same": false
+      },
       "empty": {
         "source": "19c05e7759b2905b",
+        "same": false
+      },
+      "ExceededCapacityError": {
+        "source": "7004534a2531ff67",
         "same": false
       },
       "fail": {
@@ -4317,8 +4329,16 @@
         "source": "5bf8e0097f99ec74",
         "same": false
       },
+      "IllegalArgumentError": {
+        "source": "0431e0b7bee16c03",
+        "same": false
+      },
       "interrupt": {
         "source": "528853d01dba1d66",
+        "same": false
+      },
+      "isAsyncFiberError": {
+        "source": "262ff78d884d1980",
         "same": false
       },
       "isCause": {
@@ -4329,16 +4349,40 @@
         "source": "0e2ea66551eafa6a",
         "same": false
       },
+      "isDone": {
+        "source": "927b9171241a9d66",
+        "same": false
+      },
+      "isExceededCapacityError": {
+        "source": "6380062fc3669af5",
+        "same": false
+      },
       "isFailReason": {
         "source": "afe9e64d5cd89815",
+        "same": false
+      },
+      "isIllegalArgumentError": {
+        "source": "1a969c392f4bdcfd",
         "same": false
       },
       "isInterruptReason": {
         "source": "907001cf04646754",
         "same": false
       },
+      "isNoSuchElementError": {
+        "source": "8a686f8f7cfce34e",
+        "same": false
+      },
       "isReason": {
         "source": "e01b2b19577c6288",
+        "same": false
+      },
+      "isTimeoutError": {
+        "source": "1c3066af723d2252",
+        "same": false
+      },
+      "isUnknownError": {
+        "source": "ab2fd6532a960bb3",
         "same": false
       },
       "makeDieReason": {
@@ -4357,8 +4401,20 @@
         "source": "ce01a96c10f29c5a",
         "same": false
       },
+      "NoSuchElementError": {
+        "source": "0c50ec01a0737b34",
+        "same": false
+      },
       "squash": {
         "source": "ed06fb2ea2e576e7",
+        "same": false
+      },
+      "TimeoutError": {
+        "source": "756bcc5e61d79ea2",
+        "same": false
+      },
+      "UnknownError": {
+        "source": "9f33378477f71295",
         "same": false
       }
     },

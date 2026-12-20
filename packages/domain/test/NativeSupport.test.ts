@@ -431,6 +431,29 @@ const literal = (value: unknown): string | undefined => {
     const items = literal(held);
     return items && (held.length === 0 ? "Chunk.empty()" : `Chunk.fromIterable(${items})`);
   }
+  // An error the library fails with, and what ends a run of values.
+  if (Cause.isDone(value)) {
+    // A copy of one, with some of its fields gone or changed, is not one a model writes.
+    const copied = value as { readonly _tag?: unknown };
+    if (Object.keys(value).length !== 3 || !("value" in value) || copied._tag !== "Done") {
+      return undefined;
+    }
+    const held = literal((value as { readonly value: unknown }).value);
+    return held && `Cause.Done(${held})`;
+  }
+  for (const [name, is] of [
+    ["NoSuchElementError", Cause.isNoSuchElementError],
+    ["TimeoutError", Cause.isTimeoutError],
+    ["IllegalArgumentError", Cause.isIllegalArgumentError],
+    ["ExceededCapacityError", Cause.isExceededCapacityError],
+  ] as const) {
+    if (is(value)) {
+      if (!(value instanceof Error)) return undefined;
+      const message = literal(value.message);
+      return message && `new Cause.${name}(${message})`;
+    }
+  }
+  if (Cause.isUnknownError(value)) return undefined;
   // A length of time, as the library makes one that holds the same.
   if (Duration.isDuration(value)) {
     const held = value.value;

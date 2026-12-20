@@ -1183,6 +1183,15 @@ impl Program {
                     other => unread(line, format!("{other}(…), which the engine does not run")),
                 }
             }
+            // A class of the library is made with `new`: called without, it throws.
+            Lib::Callable(_, fields)
+                if self
+                    .names
+                    .find("\u{1}class")
+                    .is_some_and(|key| fields.get(key).is_some()) =>
+            {
+                unread(line, "a class of the library called without new, which throws")
+            }
             Lib::Callable(function, _) => self.call(function, args, line, host),
             // Written both ways: with all it takes it is called, and without the value it
             // works on it waits for it.
@@ -2295,6 +2304,13 @@ impl Program {
                     Kind::Rejection | Kind::DataError | Kind::DataTaggedError
                 )
             })
+        {
+            return Err(Stop::Reject(value.clone()));
+        }
+        // And so is an error the library makes: `yield* new Cause.NoSuchElementError()`.
+        if self
+            .kind_made(value)
+            .is_some_and(|kind| crate::native::ERRORS.contains(&kind))
         {
             return Err(Stop::Reject(value.clone()));
         }

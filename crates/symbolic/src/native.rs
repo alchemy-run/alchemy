@@ -52,6 +52,8 @@ pub const NAMES: &[&str] = &[
     "power",
     "bits",
     "root",
+    "construct",
+    "ended",
     "twoTo",
     "made",
 ];
@@ -259,6 +261,7 @@ impl Program {
                 | Lib::Curried(..)
                 | Lib::Op(_)
                 | Lib::StreamOp(..)
+                | Lib::Callable(..)
                 | Lib::Class(_) => "function",
                 _ => "object",
             },
@@ -753,9 +756,10 @@ impl Program {
                 other if self.iterated(&other).is_some() => Ok(Value::Bool(true)),
                 // Of what the library makes, how an effect ended is an effect, which a
                 // generator yields: the rest hold nothing to loop over.
-                other @ Value::Obj(_) if self.kind_made(&other).is_some() => {
-                    Ok(Value::Bool(self.kind_made(&other) == Some("Exit")))
-                }
+                other @ Value::Obj(_) if self.kind_made(&other).is_some() => Ok(Value::Bool(
+                    self.kind_made(&other)
+                        .is_some_and(|kind| kind == "Exit" || ERRORS.contains(&kind)),
+                )),
                 Value::Obj(obj) => Ok(Value::Bool(self.piped(&obj))),
                 Value::Lib(_) => unread(line, "whether something of the library can be looped over"),
                 _ => Ok(Value::Bool(false)),
@@ -822,6 +826,27 @@ impl Program {
                 Value::Str(name) => Ok(lib(Lib::Module(self.names.met(&name)))),
                 _ => unread(line, "a module with no name"),
             },
+            // `new Class(...)`, of a class the library gives: what makes one is called. A
+            // class is a function given the field that says it is one.
+            "construct" => match next() {
+                Value::Lib(inner) => match &*inner {
+                    Lib::Callable(function, fields)
+                        if self
+                            .names
+                            .find("\u{1}class")
+                            .is_some_and(|key| fields.get(key).is_some()) =>
+                    {
+                        self.call(function, args, line, host)
+                    }
+                    _ => unread(
+                        line,
+                        "new of something of the library that the engine makes none of",
+                    ),
+                },
+                _ => unread(line, "new of something that is no class"),
+            },
+            // How an effect ended that failed, with the cause it failed for.
+            "ended" => Ok(self.ended(next())),
             "callable" => match (next(), next()) {
                 (function, Value::Obj(fields)) => Ok(lib(Lib::Callable(function, fields))),
                 _ => unread(line, "a function given fields that are no object"),
@@ -1193,6 +1218,15 @@ fn root(whole: &crate::ir::Whole, degree: u32) -> crate::ir::Whole {
     low
 }
 
+/// The errors the library makes: each is an effect that fails with itself.
+pub const ERRORS: &[&str] = &[
+    "NoSuchElementError",
+    "TimeoutError",
+    "IllegalArgumentError",
+    "ExceededCapacityError",
+    "UnknownError",
+];
+
 /// Fields the library keeps on what it makes, which the engine holds another way: one
 /// read is there in the library, and is not here to answer.
 pub const KEPT: &[(&str, &[&str])] = &[
@@ -1201,6 +1235,11 @@ pub const KEPT: &[(&str, &[&str])] = &[
     ("HashMap", &["_root", "_size", "_editable", "_edit"]),
     ("HashSet", &["keyMap"]),
     ("Reason", &["annotations"]),
+    ("NoSuchElementError", &["stack"]),
+    ("TimeoutError", &["stack"]),
+    ("IllegalArgumentError", &["stack"]),
+    ("ExceededCapacityError", &["stack"]),
+    ("UnknownError", &["stack"]),
 ];
 
 /// The whole number a text writes, with the blanks around it gone, as `BigInt` reads one:

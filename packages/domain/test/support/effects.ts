@@ -203,6 +203,12 @@ const combinators: ReadonlyArray<string> = [
 
 /** How an effect ended, and what runs when it does. */
 const endings: ReadonlyArray<string> = [
+  // An error the library makes is an effect that fails with itself.
+  "caught(Effect.gen(function* () { return yield* new Cause.TimeoutError('late'); }))",
+  "caught(Effect.fail(new Cause.NoSuchElementError('gone')))",
+  'Effect.catchTag(Effect.fail(new Cause.TimeoutError("late")), "TimeoutError", (e) => Effect.succeed(e.message))',
+  'Effect.catchTag(Effect.gen(function* () { return yield* new Cause.IllegalArgumentError("bad"); }), "IllegalArgumentError", (e) => Effect.succeed(e._tag + ":" + e.message))',
+  "Effect.map(Effect.result(Effect.fail(new Cause.UnknownError('why', 'what'))), (r) => (Result.isFailure(r) ? r.failure.message + r.failure.cause : 'ok'))",
   ...["one", "nope", "boom"].flatMap((self) => [
     `Effect.map(Effect.exit(${self}), (ended) => [ended._tag, Exit.isSuccess(ended), Exit.hasFails(ended), Exit.hasDies(ended)])`,
     `Effect.map(${self}.pipe(Effect.exit), (ended) => ended._tag)`,

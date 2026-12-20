@@ -820,6 +820,12 @@ const classes: ReadonlyArray<string> = [
 
 /** How an effect ended, and why it failed. */
 const exits: ReadonlyArray<string> = [
+  // The errors the library fails with, and what ends a run of values.
+  "[new Cause.NoSuchElementError(), new Cause.NoSuchElementError('gone'), new Cause.TimeoutError('late'), new Cause.IllegalArgumentError('bad'), new Cause.ExceededCapacityError('full'), new Cause.UnknownError('why', 'what'), new Cause.UnknownError('why')].map((e) => [e._tag, e.name, e.message, e.cause])",
+  "[new Cause.NoSuchElementError('gone'), new Cause.TimeoutError('late'), new Cause.IllegalArgumentError('bad'), new Cause.ExceededCapacityError('full'), new Cause.UnknownError('why'), { _tag: 'TimeoutError' }, 'TimeoutError'].map((e) => [Cause.isNoSuchElementError(e), Cause.isTimeoutError(e), Cause.isIllegalArgumentError(e), Cause.isExceededCapacityError(e), Cause.isUnknownError(e), Cause.isAsyncFiberError(e), Cause.isDone(e)])",
+  "[Equal.equals(new Cause.TimeoutError('a'), new Cause.TimeoutError('a')), Equal.equals(new Cause.TimeoutError('a'), new Cause.TimeoutError('b')), Equal.equals(new Cause.TimeoutError('a'), new Cause.IllegalArgumentError('a')), typeof Cause.TimeoutError]",
+  "[Cause.Done()._tag, Cause.Done().value, Cause.Done(1).value, Cause.isDone(Cause.Done()), Cause.isDone(Cause.Done(1)), Cause.isDone({ _tag: 'Done' }), Equal.equals(Cause.Done(1), Cause.Done(1)), Equal.equals(Cause.Done(1), Cause.Done(2))]",
+  "[Cause.done(1), Cause.done()].map((ended) => [Exit.isFailure(ended), ended.cause.reasons.length, Cause.isDone(ended.cause.reasons[0].error), ended.cause.reasons[0].error.value])",
   ...["failed", "died", "both", "Cause.empty"].flatMap((cause) => [
     `[Cause.isCause(${cause}), Cause.hasFails(${cause}), Cause.hasDies(${cause}), Cause.hasInterrupts(${cause}), Cause.hasInterruptsOnly(${cause})]`,
     `[Cause.findFail(${cause}), Cause.findError(${cause}), Cause.findErrorOption(${cause}), Cause.findDie(${cause}), Cause.findDefect(${cause}), Cause.findInterrupt(${cause})]`,
@@ -1266,6 +1272,8 @@ export const pool: ReadonlyArray<string> = [
   "Duration.seconds(90)",
   "Duration.nanos(5n)",
   "Cause.fail(1)",
+  'new Cause.TimeoutError("late")',
+  "Cause.Done(1)",
   "Chunk.make(3, 1, 2)",
   'bd("12.50")',
   'q("3/4")',

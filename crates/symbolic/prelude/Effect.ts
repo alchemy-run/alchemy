@@ -347,7 +347,9 @@ const electDefects = (cause) =>
   Cause.hasDies(cause) && Cause.hasFails(cause)
     ? Cause.fromReasons(
         cause.reasons.map((reason) =>
-          reason._tag === "Fail" ? Cause.makeDieReason(reason.error) : reason,
+          reason._tag === "Fail" && !Cause.isDone(reason.error)
+            ? Cause.makeDieReason(reason.error)
+            : reason,
         ),
       )
     : cause;
