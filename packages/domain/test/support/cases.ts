@@ -771,7 +771,7 @@ export const cases: ReadonlyArray<Case> = [
   },
   {
     rows: ["library:Schema.*"],
-    js: "Schema.is(Schema.String.check(Schema.isPattern(/a/)))('ab')",
+    js: "!Schema.is(Schema.String.check(Schema.isULID()))('ab')",
     refused: true,
   },
   // A value the schema refuses fails with the schema's error, which is not made here, and

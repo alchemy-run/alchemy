@@ -286,8 +286,22 @@ pub enum Shape {
     List(Box<Shape>, usize, Option<usize>),
     /// A list of this many things, each its own kind.
     Tuple(Vec<Shape>),
-    /// An object of any text keys, each holding one kind of thing.
-    Record(Box<Shape>),
+    /// A list that starts with these things, and goes on with any number of one kind.
+    TupleRest(Vec<Shape>, Box<Shape>),
+    /// An object of any text keys, each holding one kind of thing, with a count of keys
+    /// between two.
+    Record(Box<Shape>, usize, Option<usize>),
+    /// An object with these fields, and any other keys holding one kind of thing.
+    StructRest(Vec<(Arc<str>, Shape)>, Box<Shape>),
+    /// Anything, kept as nothing: `Schema.Void`.
+    Void,
+    /// An object, a list or a function.
+    Object,
+    /// A whole number of any size.
+    Big,
+    /// What JSON writes: nothing, a text, a finite number, a truth, and lists and objects of
+    /// them.
+    Json,
     /// An object with these fields, in the order they are declared.
     Struct(Vec<(Arc<str>, Shape)>),
     Union(Vec<Shape>),
@@ -302,6 +316,10 @@ pub enum Shape {
 pub enum Check {
     /// A length between two.
     Len(usize, Option<usize>),
+    /// A count of keys between two.
+    Props(usize, Option<usize>),
+    /// A text a pattern matches.
+    Pattern(Arc<crate::regex::Regex>),
     StartsWith(Arc<str>),
     EndsWith(Arc<str>),
     Includes(Arc<str>),

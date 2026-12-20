@@ -1475,6 +1475,10 @@
         "source": "5284f9b12219fca3",
         "same": "native"
       },
+      "BigInt": {
+        "source": "3207c02d944fc6a9",
+        "same": "native"
+      },
       "Boolean": {
         "source": "5d3faba66d49e401",
         "same": "native"
@@ -1531,6 +1535,10 @@
         "source": "ed85f7eb943cc71c",
         "same": "native"
       },
+      "Enum": {
+        "source": "23fdb6567c1734c8",
+        "same": "native"
+      },
       "Finite": {
         "source": "1260765c629ce15f",
         "same": "native"
@@ -1549,6 +1557,10 @@
       },
       "isBetweenLength": {
         "source": "ed1fc7e3190dad55",
+        "same": "native"
+      },
+      "isBetweenProperties": {
+        "source": "8b6fe0287ffa94f2",
         "same": "native"
       },
       "isCapitalized": {
@@ -1599,12 +1611,24 @@
         "source": "f6c724c963452974",
         "same": "native"
       },
+      "isMaxProperties": {
+        "source": "910f8c780eaa74c6",
+        "same": "native"
+      },
       "isMinLength": {
         "source": "b5f91eaebd4ab34e",
         "same": "native"
       },
+      "isMinProperties": {
+        "source": "d2952fa4d7a314b6",
+        "same": "native"
+      },
       "isNonEmpty": {
         "source": "d747ea146a5f0186",
+        "same": "native"
+      },
+      "isPattern": {
+        "source": "5742e0b9ffa7b838",
         "same": "native"
       },
       "isSchema": {
@@ -1635,6 +1659,14 @@
         "source": "060e42489c7f4d01",
         "same": "native"
       },
+      "Json": {
+        "source": "b646f6de27dbb8b3",
+        "same": "native"
+      },
+      "JsonObject": {
+        "source": "3b1b9ead64db8744",
+        "same": "native"
+      },
       "Literal": {
         "source": "916f24ae010fefe8",
         "same": "native"
@@ -1643,8 +1675,24 @@
         "source": "1c3c6173676c0c04",
         "same": "native"
       },
+      "mutable": {
+        "source": "7d91bd6314f99c8b",
+        "same": "native"
+      },
+      "MutableJson": {
+        "source": "2ba30949b57a37ea",
+        "same": "native"
+      },
+      "mutableKey": {
+        "source": "700f7517f7e2da82",
+        "same": "native"
+      },
       "Natural": {
         "source": "b3592266a826d4bb",
+        "same": "native"
+      },
+      "Never": {
+        "source": "c33b9938624431b6",
         "same": "native"
       },
       "NonEmptyArray": {
@@ -1671,6 +1719,10 @@
         "source": "cdc9ea6bf2a7bff9",
         "same": "native"
       },
+      "ObjectKeyword": {
+        "source": "ce869d6328070a6e",
+        "same": "native"
+      },
       "optional": {
         "source": "44ab00c6aa951bd5",
         "same": "native"
@@ -1695,6 +1747,10 @@
         "source": "227c0656c044ab5f",
         "same": "native"
       },
+      "StructWithRest": {
+        "source": "66d1796b22330886",
+        "same": "native"
+      },
       "TaggedStruct": {
         "source": "5fa0418bcf43e6c8",
         "same": "native"
@@ -1703,12 +1759,24 @@
         "source": "245f9900e5fd928e",
         "same": "native"
       },
+      "toEncoded": {
+        "source": "987a9aeb0f2e62da",
+        "same": "native"
+      },
+      "toType": {
+        "source": "8a46db9d09469b3e",
+        "same": "native"
+      },
       "Trimmed": {
         "source": "f49dbf98484b005b",
         "same": "native"
       },
       "Tuple": {
         "source": "81e328db4a036548",
+        "same": "native"
+      },
+      "TupleWithRest": {
+        "source": "41ccf1e5b073a999",
         "same": "native"
       },
       "Undefined": {
@@ -1725,6 +1793,10 @@
       },
       "Unknown": {
         "source": "fd28124d2dd8c5d4",
+        "same": "native"
+      },
+      "Void": {
+        "source": "7a26485f84e34a45",
         "same": "native"
       }
     },

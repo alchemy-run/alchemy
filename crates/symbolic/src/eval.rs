@@ -2183,6 +2183,12 @@ impl Program {
                     "Char" => Some(Shape::Str(vec![Check::Len(1, Some(1))])),
                     "Trimmed" => Some(Shape::Str(vec![Check::Trimmed])),
                     "Unknown" | "Any" => Some(Shape::Unknown),
+                    "Void" => Some(Shape::Void),
+                    "Never" => Some(Shape::Union(Vec::new())),
+                    "ObjectKeyword" => Some(Shape::Object),
+                    "BigInt" => Some(Shape::Big),
+                    "Json" | "MutableJson" => Some(Shape::Json),
+                    "JsonObject" => Some(Shape::Record(Box::new(Shape::Json), 0, None)),
                     _ => typed(self.described(schema)),
                 }
             }
@@ -2267,16 +2273,83 @@ impl Program {
                 usize::from(member == "NonEmptyArray"),
                 None,
             )),
-            // An object of any keys: only where a key is any text.
-            "Record" if args.len() == 2 => match &args[0] {
-                Value::Lib(key)
-                    if matches!(&**key, Lib::Member(module, member)
-                        if self.names.text(*module) == "Schema" && self.names.text(*member) == "String") =>
-                {
-                    Some(Shape::Record(Box::new(self.shaped(&args[1])?)))
+            // An object of any keys, where a key is any text: and of the keys that are
+            // named, where a key is one of some texts.
+            "Record" if args.len() == 2 => {
+                let of = self.shaped(&args[1])?;
+                let named = |ty: &Type| match ty {
+                    Type::Lit {
+                        value: serde_json::Value::String(key),
+                    } => Some((Arc::from(key.as_str()), of.clone())),
+                    _ => None,
+                };
+                match self.shaped(&args[0])? {
+                    Shape::Ty(Type::String) => Some(Shape::Record(Box::new(of), 0, None)),
+                    Shape::Ty(key @ Type::Lit { .. }) => Some(Shape::Struct(vec![named(&key)?])),
+                    Shape::Ty(Type::Union { of: keys }) if !keys.is_empty() => {
+                        keys.iter().map(named).collect::<Option<_>>().map(Shape::Struct)
+                    }
+                    _ => None,
+                }
+            }
+            "TupleWithRest" if args.len() == 2 => match (self.shaped(&args[0])?, &args[1]) {
+                (Shape::Tuple(first), Value::Arr(rest)) if rest.len() == 1 => {
+                    Some(Shape::TupleRest(first, Box::new(self.shaped(&rest[0])?)))
                 }
                 _ => None,
             },
+            "StructWithRest" if args.len() == 2 => match (self.shaped(&args[0])?, &args[1]) {
+                (Shape::Struct(fields), Value::Arr(rest)) if rest.len() == 1 => {
+                    match self.shaped(&rest[0])? {
+                        Shape::Record(of, 0, None) => Some(Shape::StructRest(fields, of)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            // The values of an object, each a text or a number: a number's own name, which
+            // an enum of the language writes back, is no value of it.
+            "Enum" if args.len() == 1 => {
+                let Value::Obj(given) = &args[0] else {
+                    return None;
+                };
+                let mut of = Vec::new();
+                for (_, value) in &given.fields {
+                    let back = match value {
+                        Value::Str(text) => self.names.find(text),
+                        Value::Num(number) if number.fract() == 0.0 && number.abs() < 1e15 => {
+                            self.names.find(&format!("{}", *number as i64))
+                        }
+                        Value::Num(number) if number.is_finite() => None,
+                        _ => return None,
+                    };
+                    if matches!(back.and_then(|key| given.get(key)), Some(Value::Num(_))) {
+                        continue;
+                    }
+                    of.push(Shape::Ty(Type::Lit {
+                        value: match value {
+                            Value::Str(text) => serde_json::Value::String(text.to_string()),
+                            Value::Num(number) => serde_json::Number::from_f64(*number)?.into(),
+                            _ => return None,
+                        },
+                    }));
+                }
+                Some(Shape::Union(of))
+            }
+            // What changes nothing of what a schema takes.
+            "mutable" | "mutableKey" | "toType" | "toEncoded" if args.len() == 1 => self.shaped(&args[0]),
+            "isPattern" => match args {
+                [Value::Lib(inner)] => match &**inner {
+                    Lib::Regex(regex) => Some(Shape::Check(Check::Pattern(regex.clone()))),
+                    _ => None,
+                },
+                _ => None,
+            },
+            "isMinProperties" if args.len() == 1 => Some(Shape::Check(Check::Props(length(0)?, None))),
+            "isMaxProperties" if args.len() == 1 => Some(Shape::Check(Check::Props(0, Some(length(0)?)))),
+            "isBetweenProperties" if args.len() == 2 => {
+                Some(Shape::Check(Check::Props(length(0)?, Some(length(1)?))))
+            }
             "NullOr" => with(vec![Shape::Ty(Type::Null)]),
             "UndefinedOr" => with(vec![Shape::Ty(Type::Undef)]),
             "NullishOr" => with(vec![Shape::Ty(Type::Null), Shape::Ty(Type::Undef)]),
@@ -2325,7 +2398,21 @@ impl Program {
             if matches!(check, Check::Number) {
                 return None;
             }
+            let between = |min: usize, max: Option<usize>, least: usize, most: Option<usize>| {
+                (
+                    min.max(least),
+                    match (max, most) {
+                        (Some(held), Some(most)) => Some(held.min(most)),
+                        (held, most) => held.or(most),
+                    },
+                )
+            };
             shape = match (shape, check) {
+                (Shape::Record(of, min, max), Check::Props(least, most)) => {
+                    let (min, max) = between(min, max, *least, *most);
+                    Shape::Record(of, min, max)
+                }
+                (_, Check::Props(..)) => return None,
                 (Shape::Ty(Type::String), check) => Shape::Str(vec![check.clone()]),
                 (Shape::Str(mut checks), check) => {
                     checks.push(check.clone());
@@ -3736,7 +3823,11 @@ const SCHEMA_CODECS: &[&str] = &[
 fn passes(check: &Check, text: &str) -> Option<bool> {
     let blank = |c: char| matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ');
     Some(match check {
-        Check::Number => return None,
+        Check::Number | Check::Props(..) => return None,
+        Check::Pattern(pattern) => {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            pattern.exec(&units, 0, pattern.flags.sticky).ok()?.is_some()
+        }
         Check::Len(least, most) => {
             let length = text.encode_utf16().count();
             length >= *least && most.is_none_or(|most| length <= most)
@@ -3768,6 +3859,43 @@ fn passes(check: &Check, text: &str) -> Option<bool> {
                 _ => first.to_ascii_lowercase() == first,
             },
         },
+    })
+}
+
+/// Whether an object is one the library made, or a class did: it holds keys that are not
+/// followed here.
+fn library_made(obj: &Obj, names: &Names) -> bool {
+    names.find("_tag").and_then(|tag| obj.get(tag)).is_some_and(
+        |tag| matches!(tag, Value::Str(tag) if matches!(&**tag, "Some" | "None" | "Success" | "Failure")),
+    )
+}
+
+/// Whether a value is one JSON writes.
+fn json(value: &Value, names: &Names) -> Option<bool> {
+    Some(match value {
+        Value::Null | Value::Str(_) | Value::Bool(_) => true,
+        Value::Num(number) => number.is_finite(),
+        Value::Arr(items) => {
+            for item in items.iter() {
+                if !json(item, names)? {
+                    return Some(false);
+                }
+            }
+            true
+        }
+        Value::Obj(obj) => {
+            if obj.class.is_some() || library_made(obj, names) {
+                return None;
+            }
+            for (_, held) in &obj.fields {
+                if !json(held, names)? {
+                    return Some(false);
+                }
+            }
+            true
+        }
+        Value::Lib(_) => return None,
+        _ => false,
     })
 }
 
@@ -3817,14 +3945,69 @@ fn keep(shape: &Shape, value: &Value, names: &Names) -> Option<Option<Value>> {
             }
             Some((!refused).then(|| Value::Arr(Arc::new(made))))
         }
-        (Shape::List(..) | Shape::Tuple(_), _) => Some(None),
-        (Shape::Record(of), Value::Obj(obj)) => {
-            // What a class made, or the library, holds keys that are not followed here.
-            let made = names.find("_tag").and_then(|tag| obj.get(tag)).is_some_and(|tag| {
-                matches!(tag, Value::Str(tag) if matches!(&**tag, "Some" | "None" | "Success" | "Failure"))
-            });
-            if obj.class.is_some() || made {
+        (Shape::TupleRest(of, rest), Value::Arr(items)) => {
+            if items.len() < of.len() {
+                return Some(None);
+            }
+            let mut made = Vec::with_capacity(items.len());
+            let mut refused = false;
+            for (at, item) in items.iter().enumerate() {
+                match keep(of.get(at).unwrap_or(rest), item, names)? {
+                    Some(value) => made.push(value),
+                    None => refused = true,
+                }
+            }
+            Some((!refused).then(|| Value::Arr(Arc::new(made))))
+        }
+        (Shape::List(..) | Shape::Tuple(_) | Shape::TupleRest(..), _) => Some(None),
+        (Shape::Void, _) => Some(Some(Value::Undef)),
+        (Shape::Object, Value::Obj(_) | Value::Arr(_) | Value::Fn(_)) => Some(Some(value.clone())),
+        (Shape::Object, Value::Lib(_)) => None,
+        (Shape::Object, _) => Some(None),
+        (Shape::Big, value) => Some(matches!(value, Value::Big(_)).then(|| value.clone())),
+        (Shape::Json, value) => Some(json(value, names)?.then(|| value.clone())),
+        (Shape::StructRest(fields, rest), Value::Obj(obj)) => {
+            if obj.class.is_some() || library_made(obj, names) {
                 return None;
+            }
+            let mut made = Vec::with_capacity(obj.fields.len());
+            let mut refused = false;
+            for (name, inner) in fields {
+                let held = names
+                    .find(name)
+                    .and_then(|key| obj.get(key).map(|held| (key, held)));
+                match (held, inner) {
+                    (Some((key, held)), inner) => match keep(inner, held, names)? {
+                        Some(value) => made.push((key, value)),
+                        None => refused = true,
+                    },
+                    (None, Shape::Optional(_)) => {}
+                    (None, _) => refused = true,
+                }
+            }
+            for (key, held) in &obj.fields {
+                if fields.iter().any(|(name, _)| names.find(name) == Some(*key)) {
+                    continue;
+                }
+                match keep(rest, held, names)? {
+                    Some(value) => made.push((*key, value)),
+                    None => refused = true,
+                }
+            }
+            Some((!refused).then(|| {
+                Value::Obj(Arc::new(Obj {
+                    class: None,
+                    fields: made,
+                }))
+            }))
+        }
+        (Shape::StructRest(..), _) => Some(None),
+        (Shape::Record(of, least, most), Value::Obj(obj)) => {
+            if obj.class.is_some() || library_made(obj, names) {
+                return None;
+            }
+            if obj.fields.len() < *least || most.is_some_and(|most| obj.fields.len() > most) {
+                return Some(None);
             }
             let mut made = Vec::with_capacity(obj.fields.len());
             let mut refused = false;
@@ -3841,7 +4024,7 @@ fn keep(shape: &Shape, value: &Value, names: &Names) -> Option<Option<Value>> {
                 }))
             }))
         }
-        (Shape::Record(_), _) => Some(None),
+        (Shape::Record(..), _) => Some(None),
         // Anything that is not nothing is a struct that asks for no field, and is kept as
         // it is.
         (Shape::Struct(fields), value) if fields.is_empty() => Some((!nothing).then(|| value.clone())),
