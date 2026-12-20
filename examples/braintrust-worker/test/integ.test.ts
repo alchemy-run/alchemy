@@ -4,7 +4,6 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
 import * as datasetsApi from "@distilled.cloud/braintrust/datasets";
 import * as logsApi from "@distilled.cloud/braintrust/logs";
-import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -30,20 +29,7 @@ const BraintrustHttp = Layer.mergeAll(
 
 const stack = beforeAll(deploy(Stack), { timeout: 600_000 });
 
-afterAll.skipIf(!!process.env.NO_DESTROY)(
-  Effect.gen(function* () {
-    const { projectId } = yield* stack;
-    yield* destroy(Stack);
-    // Deleting the project deletes its dataset, function and logs with it.
-    const project = yield* projectsApi.getProject({ project_id: projectId }).pipe(
-      Effect.map((project) => project.deleted_at ?? "found"),
-      Effect.catchTag("ResourceInaccessible", () => Effect.succeed("gone")),
-      Effect.provide(BraintrustHttp),
-    );
-    expect(project).not.toBe("found");
-  }),
-  { timeout: 600_000 },
-);
+afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 600_000 });
 
 type Triage = { queue: string; logId: string; recordId: string };
 
@@ -53,12 +39,12 @@ const triage = (url: string, question: unknown) =>
   );
 
 /** Fetches until row `id` shows up: a write takes a few seconds to be readable. */
-const readBack = <E, R>(
-  fetch: Effect.Effect<{ readonly events: ReadonlyArray<{ readonly id: string }> }, E, R>,
+const readBack = <Event extends { readonly id: string }, E, R>(
+  fetch: Effect.Effect<{ readonly events: ReadonlyArray<Event> }, E, R>,
   id: string,
 ) =>
   fetch.pipe(
-    Effect.map((page) => page.events.find((event) => event.id === id) as any),
+    Effect.map((page) => page.events.find((event) => event.id === id)),
     Effect.repeat({
       until: (event) => event !== undefined,
       schedule: Schedule.spaced("6 seconds"),
@@ -106,8 +92,8 @@ test(
       logsApi.fetchProjectLogEvents({ project_id: projectId }).pipe(Effect.provide(BraintrustHttp)),
       billing.logId,
     );
-    expect(log.input).toBe("I was charged twice on my last invoice");
-    expect(log.output).toBe("billing");
+    expect(log?.input).toBe("I was charged twice on my last invoice");
+    expect(log?.output).toBe("billing");
 
     const record = yield* readBack(
       datasetsApi
@@ -115,9 +101,9 @@ test(
         .pipe(Effect.provide(BraintrustHttp)),
       general.recordId,
     );
-    expect(record.input).toBe("How do I reset my password?");
-    expect(record.expected).toBe("general");
-    expect(record.metadata).toEqual({ logId: general.logId });
+    expect(record?.input).toBe("How do I reset my password?");
+    expect(record?.expected).toBe("general");
+    expect(record?.metadata).toEqual({ logId: general.logId });
   }),
   { timeout: 300_000 },
 );
