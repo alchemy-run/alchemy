@@ -104,6 +104,9 @@ fn main() {
     let mut solver_of = None;
     let mut assumed = Vec::new();
     let mut inferred = Vec::new();
+    // The rules the proofs took of the state a command finds: those nobody declared among
+    // them are the ones kept.
+    let mut taken = Vec::new();
     if request.proofs {
         // What the program is given goes with it, each part after a tab.
         let solver = solver_of_request(&request);
@@ -138,6 +141,8 @@ fn main() {
         let found = prove::prove(&model, &solver, request.passes.as_deref());
         solver_of = Some(solver.clone());
         assumed = prove::assumed(&model, &solver, &found.0);
+        taken = prove::taken();
+        lap("proved what is declared");
         // Which rules nobody declared each proof needs: said with the rule, to declare.
         inferred = feedback::inferred(&mut model, &solver, request.passes.as_deref(), &found);
         lap("found what the proofs lean on");
@@ -171,6 +176,10 @@ fn main() {
         let found = prove::tried_by_proofs(&model, solver);
         try_what_proofs_found(&mut model, &mut tried, found);
         lap("examples had");
+    }
+    // The states the proofs failed from: the search says whether each is reached.
+    if let Some(solver) = &solver_of {
+        model.watch = prove::watches(&model, solver);
     }
     // What only a number past the exact ones breaks is not looked for among small ones.
     let settled: Vec<bool> = proved
@@ -234,6 +243,7 @@ fn main() {
                             whole.unread.push(text);
                         }
                     }
+                    feedback::watched(&mut whole.watched, found.watched);
                 }
                 // What says every model was reached is the search that sends everything.
                 whole.complete = complete;
@@ -245,6 +255,20 @@ fn main() {
         }
         _ => engine.check(&model),
     };
+    // What the search saw of the states the proofs failed from, and whether it reached every
+    // model there is: a state it did not meet is then one that is never reached.
+    let watch = std::mem::take(&mut model.watch);
+    let searched = model::Searched {
+        states: report.states,
+        complete: report.complete
+            && model.depth == u32::MAX
+            && request
+                .engine
+                .as_deref()
+                .is_none_or(|engine| engine == "explicit"),
+        depth: (model.depth != u32::MAX).then_some(model.depth),
+    };
+    let watched = std::mem::take(&mut report.watched);
     // What only a number past the exact ones breaks is searched for with such numbers: each
     // field of a command that takes a whole number is tried with the most JavaScript holds
     // exactly, for three commands. Two take a sum past it, and a third adds one more.
@@ -332,7 +356,16 @@ fn main() {
         if let Some(rule) = report.rules.get_mut(at)
             && rule.standing == "proved"
         {
-            rule.inferred.extend(suggested);
+            // A rule of the model proved of each instance is one rule, said once.
+            for one in suggested {
+                if !rule
+                    .inferred
+                    .iter()
+                    .any(|known| known.name == one.name && known.rule == one.rule && known.from == one.from)
+                {
+                    rule.inferred.push(one);
+                }
+            }
         }
     }
     // Why each rule an aggregate or a decision declares is left `checked`.
@@ -360,6 +393,7 @@ fn main() {
         }
     }
     // And why each of the model's own rules, and each relation, is.
+    let helpers = taken.clone();
     if let Some(solver) = solver_of {
         let checked = |report: &model::Report, at: usize| {
             report
@@ -385,6 +419,23 @@ fn main() {
                 rule.unproved = Some(why.text);
                 rule.why = Some(why.why);
             }
+        }
+    }
+    // With each state a proof failed from: whether the search reached it, what the fields
+    // of its aggregate held, and the rules nobody declared that were tried of it.
+    for rule in report.rules.iter_mut() {
+        // A rule of the model, or a relation, is of many instances: the state a proof of it
+        // failed from is one of them, and says nothing by being reached.
+        if !matches!(rule.kind, "aggregate" | "transition") {
+            if let Some(why) = rule.why.as_mut()
+                && why.reason == prove::Code::NotInductive.text()
+            {
+                why.searched = Some(searched.clone());
+            }
+            continue;
+        }
+        if let Some(why) = rule.why.as_mut() {
+            feedback::searched(&model, &watch, &watched, &searched, &helpers, why);
         }
     }
     report.tried = tried;
@@ -424,6 +475,7 @@ fn main() {
         ));
     }
     report.refuted = refuted;
+    report.not_run = report.unread.iter().map(|said| feedback::not_run(said)).collect();
     // The built-in search has a view catch up as a step of its own. One written out for a
     // model checker does not, and says what that takes for granted.
     if request.engine.as_deref() == Some("tla") {

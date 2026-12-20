@@ -9470,6 +9470,72 @@ pub fn tried_by_proofs(model: &Model, solver: &str) -> Vec<(Sym, Option<String>,
     found
 }
 
+/// The states the proofs failed from, for a search to say whether each is reached: one for
+/// each rule the solver did not say a command keeps, of the aggregate the command is of.
+pub fn watches(model: &Model, solver: &str) -> Vec<crate::model::Watch> {
+    let all = WHY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let open: Vec<(Sym, &str)> = all
+        .iter()
+        .filter_map(|(_, reason)| match reason {
+            Reason::Open {
+                by: Some(by),
+                text,
+                schema: false,
+                ..
+            } => Some((*by, text.as_str())),
+            _ => None,
+        })
+        .collect();
+    let texts: Vec<&str> = open.iter().map(|(_, text)| *text).collect();
+    let names = &model.program.names;
+    let mut found: Vec<crate::model::Watch> = Vec::new();
+    for ((by, text), given) in open.iter().zip(examples(solver, &texts)) {
+        let Some(given) = given else { continue };
+        let Some(aggregate) = model
+            .aggregates
+            .iter()
+            .find(|aggregate| aggregate.commands.iter().any(|command| command.class == *by))
+        else {
+            continue;
+        };
+        let (state, _) = example(text, &given);
+        if state.is_empty() {
+            continue;
+        }
+        let said = crate::feedback::fields(&state);
+        if found
+            .iter()
+            .any(|known| known.aggregate == aggregate.name && known.said == said)
+        {
+            continue;
+        }
+        let mut exact = true;
+        let mut fields = Vec::new();
+        for (field, value) in said.as_object().into_iter().flatten() {
+            let value = match value {
+                serde_json::Value::Number(number) => number.as_f64().map(Value::Num),
+                serde_json::Value::String(text) => Some(Value::str(text)),
+                serde_json::Value::Bool(truth) => Some(Value::Bool(*truth)),
+                _ => None,
+            };
+            match (names.find(field), value) {
+                (Some(field), Some(value)) => fields.push((field, value)),
+                _ => exact = false,
+            }
+        }
+        found.push(crate::model::Watch {
+            aggregate: aggregate.name,
+            state: fields,
+            exact,
+            said,
+        });
+    }
+    found
+}
+
 /// Why each of the model's checks is not proved, where a reason was found: one for each
 /// of `model.checks`, in order. Said of a rule that is left `checked`. Where the solver
 /// did not say a rule is kept, it is asked for a state and a command that would break it:
@@ -9746,6 +9812,36 @@ fn reported(model: &Model, solver: &str, found: Vec<Option<(&Reason, Option<Sym>
 
 /// For each question, a model the solver gave of it: none where it gave no answer.
 fn examples(solver: &str, questions: &[&str]) -> Vec<Option<String>> {
+    // A question is answered once: asked again beside other questions, a solver may give
+    // another example, and a report says one state of a rule wherever it speaks of it.
+    static GIVEN: std::sync::Mutex<Vec<(String, Option<String>)>> = std::sync::Mutex::new(Vec::new());
+    let known = |question: &str| {
+        let given = GIVEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        given
+            .iter()
+            .find(|(asked, _)| asked == question)
+            .map(|(_, model)| model.clone())
+    };
+    let mut asked: Vec<&str> = Vec::new();
+    for question in questions {
+        if known(question).is_none() && !asked.contains(question) {
+            asked.push(question);
+        }
+    }
+    let answered = examples_asked(solver, &asked);
+    {
+        let mut given = GIVEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        for (question, model) in asked.iter().zip(answered) {
+            given.push((question.to_string(), model));
+        }
+    }
+    questions
+        .iter()
+        .map(|question| known(question).flatten())
+        .collect()
+}
+
+fn examples_asked(solver: &str, questions: &[&str]) -> Vec<Option<String>> {
     let none = vec![None; questions.len()];
     if questions.is_empty() {
         return none;

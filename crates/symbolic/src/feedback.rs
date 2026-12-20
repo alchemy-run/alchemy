@@ -122,14 +122,47 @@ enum T {
     Coalesce(Box<T>, Box<T>),
     Not(Box<T>),
     Neg(Box<T>),
+    /// A value with some of its fields given anew, `{ ...value, field }`, and an object
+    /// written out: each is there only to have a field read of it.
+    Over(Box<T>, Vec<(String, T)>),
+    Record(Vec<(String, T)>),
 }
 
-/// What a name stands for where a rule is written out: the rule's own parameter, with the
-/// fields a caller gave it other values for.
+/// What a name stands for where a rule is written out: the rule's own parameter, or what a
+/// function called in it was given.
 struct Bound {
     name: Sym,
-    written: String,
-    fields: Vec<(Sym, T)>,
+    value: T,
+}
+
+/// A field of a piece: of a value some of whose fields were given anew, the one given.
+fn field(of: T, key: &str) -> T {
+    match of {
+        T::Over(base, given) => match given.into_iter().find(|(name, _)| name == key) {
+            Some((_, value)) => value,
+            None => field(*base, key),
+        },
+        T::Record(given) => match given.into_iter().find(|(name, _)| name == key) {
+            Some((_, value)) => value,
+            None => T::Undefined,
+        },
+        other => T::Member(Box::new(other), key.to_string()),
+    }
+}
+
+/// A function written where it is called, with one name for what it is given and one
+/// expression for what it gives: its parameter and its body.
+fn called(function: &crate::ir::Function) -> Option<(Sym, &Expr)> {
+    let [Pattern::Name(param)] = &function.params[..] else {
+        return None;
+    };
+    match &function.body {
+        Body::Expr(body) => Some((*param, body)),
+        Body::Block(statements) => match &statements[..] {
+            [crate::ir::Stmt::Return(Some(body))] => Some((*param, body)),
+            _ => None,
+        },
+    }
 }
 
 fn tree(expr: &Expr, names: &crate::ir::Names, bound: &[Bound]) -> Option<T> {
@@ -141,64 +174,59 @@ fn tree(expr: &Expr, names: &crate::ir::Names, bound: &[Bound]) -> Option<T> {
         Expr::Lit(Value::Null) => T::Null,
         Expr::Lit(Value::Undef) => T::Undefined,
         Expr::Var(name, _) => match bound.iter().rev().find(|one| one.name == *name) {
-            // The whole of a value some of whose fields were given anew has no one name.
-            Some(one) if one.fields.is_empty() => T::Name(one.written.clone()),
-            Some(_) => return None,
+            Some(one) => one.value.clone(),
             None => T::Name(names.text(*name).to_string()),
         },
-        Expr::Member(of_expr, key) => {
-            if let Expr::Var(name, _) = &**of_expr
-                && let Some(one) = bound.iter().rev().find(|one| one.name == *name)
-            {
-                return Some(match one.fields.iter().find(|(field, _)| field == key) {
-                    Some((_, given)) => given.clone(),
-                    None => T::Member(
-                        Box::new(T::Name(one.written.clone())),
-                        names.text(*key).to_string(),
-                    ),
-                });
-            }
-            T::Member(of(of_expr)?, names.text(*key).to_string())
-        }
+        Expr::Member(of_expr, key) => field(tree(of_expr, names, bound)?, names.text(*key)),
         Expr::Index(a, b) => T::Index(of(a)?, of(b)?),
-        // A rule called with a state some of whose fields are given anew is its body, of that.
-        Expr::Call(callee, args, _) => match (&**callee, &args[..]) {
-            (Expr::Lit(Value::Fn(closure)), [Expr::Object(fields)]) => {
-                let ([Pattern::Name(param)], Body::Expr(body)) =
-                    (&closure.function.params[..], &closure.function.body)
-                else {
-                    return None;
-                };
-                let mut from = None;
-                let mut given = Vec::new();
-                for field in fields {
-                    match field {
-                        Field::Spread(Expr::Var(name, _)) if from.is_none() && given.is_empty() => {
-                            from = bound.iter().rev().find(|one| one.name == *name);
-                        }
-                        Field::One(key, value) => given.push((*key, tree(value, names, bound)?)),
-                        _ => return None,
+        // An object written out: its fields, over the one it spreads first where it does.
+        Expr::Object(fields) => {
+            let mut base = None;
+            let mut given = Vec::new();
+            for one in fields {
+                match one {
+                    Field::Spread(spread) if base.is_none() && given.is_empty() => {
+                        base = Some(tree(spread, names, bound)?);
                     }
+                    Field::One(key, value) => {
+                        given.push((names.text(*key).to_string(), tree(value, names, bound)?))
+                    }
+                    _ => return None,
                 }
-                let from = from?;
-                if !from.fields.is_empty() {
-                    return None;
-                }
-                let inner = [Bound {
-                    name: *param,
-                    written: from.written.clone(),
-                    fields: given,
-                }];
-                tree(body, names, &inner)?
             }
-            _ => {
-                let mut all = Vec::new();
-                for arg in args {
-                    all.push(tree(arg, names, bound)?);
-                }
-                T::Call(of(callee)?, all)
+            match base {
+                Some(base) => T::Over(Box::new(base), given),
+                None => T::Record(given),
             }
-        },
+        }
+        Expr::Call(callee, args, _) => {
+            // A function written where it is called is its body, of what it is given.
+            let function = match &**callee {
+                Expr::Lit(Value::Fn(closure)) => Some(&closure.function),
+                Expr::Function(function) => Some(function),
+                _ => None,
+            };
+            if let (Some(function), [arg]) = (function, &args[..]) {
+                let (param, body) = called(function)?;
+                let mut inner: Vec<Bound> = bound
+                    .iter()
+                    .map(|one| Bound {
+                        name: one.name,
+                        value: one.value.clone(),
+                    })
+                    .collect();
+                inner.push(Bound {
+                    name: param,
+                    value: tree(arg, names, bound)?,
+                });
+                return tree(body, names, &inner);
+            }
+            let mut all = Vec::new();
+            for arg in args {
+                all.push(tree(arg, names, bound)?);
+            }
+            T::Call(of(callee)?, all)
+        }
         Expr::Cond(a, b, c) => T::Cond(of(a)?, of(b)?, of(c)?),
         Expr::Binary(op, a, b) => T::Bin(*op, of(a)?, of(b)?),
         Expr::And(a, b) => T::And(of(a)?, of(b)?),
@@ -208,6 +236,21 @@ fn tree(expr: &Expr, names: &crate::ir::Names, bound: &[Bound]) -> Option<T> {
         Expr::Neg(a) => T::Neg(of(a)?),
         _ => return None,
     })
+}
+
+/// Whether a piece is all something a rule is written with: an object made on the way, of
+/// which a field was to be read, is not.
+fn plain(tree: &T) -> bool {
+    match tree {
+        T::Over(..) | T::Record(_) => false,
+        T::Member(a, _) | T::Not(a) | T::Neg(a) => plain(a),
+        T::Index(a, b) | T::Bin(_, a, b) | T::And(a, b) | T::Or(a, b) | T::Coalesce(a, b) => {
+            plain(a) && plain(b)
+        }
+        T::Cond(a, b, c) => plain(a) && plain(b) && plain(c),
+        T::Call(callee, args) => plain(callee) && args.iter().all(plain),
+        _ => true,
+    }
 }
 
 /// The same, with what is known worked out: `"Done" !== "Done" || x` is `x`.
@@ -341,6 +384,8 @@ fn typed(tree: &T) -> String {
         T::Coalesce(a, b) => format!("{} ?? {}", within(a, 5), within(b, 5)),
         T::Not(a) => format!("!{}", within(a, 14)),
         T::Neg(a) => format!("-{}", within(a, 15)),
+        // Never written: a rule with one left in it is not written out at all.
+        T::Over(..) | T::Record(_) => "{}".to_string(),
     }
 }
 
@@ -378,11 +423,10 @@ fn written_rule(model: &Model, check: &Check) -> Option<String> {
     let written = parameter(names.text(check.of));
     let bound = [Bound {
         name: *param,
-        written: written.clone(),
-        fields: Vec::new(),
+        value: T::Name(written.clone()),
     }];
     let body = simpler(tree(body, names, &bound)?);
-    Some(format!("({written}) => {}", typed(&body)))
+    plain(&body).then(|| format!("({written}) => {}", typed(&body)))
 }
 
 /// A name for a rule nobody declared, made of what it is known by: `Wallet: held is not
@@ -762,24 +806,6 @@ fn inferred_of(
         .into_iter()
         .filter(|(at, ..)| first.0.get(*at).copied().unwrap_or(false))
         .collect();
-    if let Ok(path) = std::env::var("SYMBOLIC_FEEDBACK") {
-        use std::io::Write;
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(
-                file,
-                "taken {:?} helpers {:?} solved {}",
-                prove::taken()
-                    .iter()
-                    .map(|at| model.checks[*at].name.clone())
-                    .collect::<Vec<_>>(),
-                helpers(model)
-                    .iter()
-                    .map(|at| model.checks[*at].name.clone())
-                    .collect::<Vec<_>>(),
-                solved.len()
-            );
-        }
-    }
     if helpers(model).is_empty() && solved.is_empty() {
         return Vec::new();
     }
@@ -795,21 +821,8 @@ fn inferred_of(
     let run = |model: &Model, without: Vec<usize>| {
         tries.set(tries.get() + 1);
         prove::forget();
-        let said = format!("{without:?}");
         prove::without(without);
-        let got = proved(model, &prove::prove(model, solver, Some(&ways)));
-        if let Ok(path) = std::env::var("SYMBOLIC_FEEDBACK") {
-            use std::io::Write;
-            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-                let _ = writeln!(
-                    file,
-                    "  without {said} ways {ways:?}: {} proved, taken {:?}",
-                    got.len(),
-                    prove::taken()
-                );
-            }
-        }
-        got
+        proved(model, &prove::prove(model, solver, Some(&ways)))
     };
     // Each thing the solver found, declared: its place, and the rule it was found for.
     let mut written: Vec<(usize, String)> = Vec::new();
@@ -973,4 +986,339 @@ fn inferred_of(
     }
     out.extend(needs);
     out
+}
+
+// ── What a search saw of where a proof failed ──────────────────────────────────────────
+
+use crate::model::{Searched, Seen, Tried, Watch, Watched, Why};
+
+/// What one search saw, put with what the searches before it did.
+pub fn watched(into: &mut Vec<Watched>, from: Vec<Watched>) {
+    if into.len() < from.len() {
+        into.resize(from.len(), Watched::default());
+    }
+    for (into, from) in into.iter_mut().zip(from) {
+        if into.met.is_none() {
+            into.met = from.met;
+        }
+        for (field, seen) in from.seen {
+            match into.seen.iter_mut().find(|(known, _)| *known == field) {
+                Some((_, known)) => {
+                    for value in &seen.values {
+                        known.note(value);
+                    }
+                    known.more |= seen.more;
+                    for bound in [seen.least, seen.most].into_iter().flatten() {
+                        known.note(&Value::Num(bound));
+                    }
+                }
+                None => into.seen.push((field, seen)),
+            }
+        }
+    }
+}
+
+fn seen_json(model: &Model, seen: &[(Sym, Seen)]) -> serde_json::Value {
+    let names = &model.program.names;
+    let json = |value: &Value| match value {
+        Value::Num(number) => serde_json::Number::from_f64(*number)
+            .map(|number| match number.as_f64() {
+                Some(whole) if whole.fract() == 0.0 && whole.abs() < 9.0e15 => {
+                    serde_json::Value::from(whole as i64)
+                }
+                _ => serde_json::Value::Number(number),
+            })
+            .unwrap_or(serde_json::Value::Null),
+        Value::Str(text) => serde_json::Value::String(text.to_string()),
+        Value::Bool(truth) => serde_json::Value::Bool(*truth),
+        _ => serde_json::Value::Null,
+    };
+    let mut all = serde_json::Map::new();
+    for (field, seen) in seen {
+        let mut values = seen.values.clone();
+        // Numbers are said least first.
+        values.sort_by(|a, b| match (a, b) {
+            (Value::Num(a), Value::Num(b)) => a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal),
+            _ => std::cmp::Ordering::Equal,
+        });
+        let mut one = serde_json::Map::new();
+        one.insert("values".to_string(), values.iter().map(json).collect());
+        if seen.more {
+            one.insert("more".to_string(), serde_json::Value::Bool(true));
+            if let (Some(least), Some(most)) = (seen.least, seen.most) {
+                one.insert("least".to_string(), json(&Value::Num(least)));
+                one.insert("most".to_string(), json(&Value::Num(most)));
+            }
+        }
+        all.insert(names.text(*field).to_string(), serde_json::Value::Object(one));
+    }
+    serde_json::Value::Object(all)
+}
+
+/// Said with a rule one step does not keep: whether the search reached the state the proof
+/// failed from, what the fields of its aggregate held in the models reached, and the rules
+/// nobody declared that were tried of it. `helpers` are the rules the proofs took.
+pub fn searched(
+    model: &Model,
+    watch: &[Watch],
+    watched: &[Watched],
+    searched: &Searched,
+    helpers: &[usize],
+    why: &mut Why,
+) {
+    if why.reason != prove::Code::NotInductive.text() {
+        return;
+    }
+    let names = &model.program.names;
+    let Some(aggregate) = why.example.by.as_ref().and_then(|by| {
+        model.aggregates.iter().find(|aggregate| {
+            aggregate
+                .commands
+                .iter()
+                .any(|command| names.text(command.class) == by)
+        })
+    }) else {
+        return;
+    };
+    // The rules nobody declared that were tried of it: none of them rules the state out.
+    for (at, check) in model.checks.iter().enumerate() {
+        if check.helper && check.of == aggregate.name && !check.name.ends_with(" as written") {
+            if check.name.contains(": found for ") {
+                continue;
+            }
+            why.tried.push(Tried {
+                name: named(check),
+                rule: written_rule(model, check),
+                kept: helpers.contains(&at),
+            });
+        }
+    }
+    let Some(state) = &why.example.state else {
+        return;
+    };
+    let Some(at) = watch
+        .iter()
+        .position(|one| one.aggregate == aggregate.name && one.said == *state)
+    else {
+        return;
+    };
+    let Some(saw) = watched.get(at) else {
+        return;
+    };
+    why.searched = Some(searched.clone());
+    if !saw.seen.is_empty() {
+        why.seen = Some(seen_json(model, &saw.seen));
+    }
+    match &saw.met {
+        Some(steps) => {
+            why.reached = Some(true);
+            why.reached_by = steps.clone();
+        }
+        // A state some field of which no search holds a state against is not said to be
+        // reached or not.
+        None if searched.complete && watch[at].exact => why.reached = Some(false),
+        None => {}
+    }
+}
+
+/// Code the engine did not run, as data: `Shop.model.ts:12: the operator **` is the file,
+/// the line and the code, with what to write instead where the table of what is run says.
+pub fn not_run(said: &str) -> crate::model::NotRun {
+    let placed = said.split_once(": ").and_then(|(place, code)| {
+        let (file, line) = place.rsplit_once(':')?;
+        Some((file.to_string(), line.parse::<u32>().ok()?, code))
+    });
+    let (file, line, code) = match placed {
+        Some((file, line, code)) => (Some(file), Some(line), code),
+        None => (None, None, said),
+    };
+    let table = |kinds: &[&str], name: &str| {
+        kinds
+            .iter()
+            .find_map(|kind| crate::support::instead(kind, name))
+            .map(str::to_string)
+    };
+    let instead = if let Some(operator) = code.strip_prefix("the operator ") {
+        table(&["binary", "unary", "logical"], operator)
+    } else if let Some(form) = code
+        .strip_prefix("a statement the engine does not run: ")
+        .or_else(|| code.strip_prefix("an expression the engine does not run: "))
+    {
+        table(&["syntax"], form)
+    } else {
+        code.split_once(": write ")
+            .map(|(_, instead)| format!("write {instead}"))
+    };
+    crate::model::NotRun {
+        file,
+        line,
+        code: code.to_string(),
+        instead,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a solver's answer is written out as, said of one whole number named `at`.
+    fn written(said: &str) -> Option<String> {
+        let known = [(
+            "x!0".to_string(),
+            T::Member(Box::new(T::Name("s".to_string())), "at".to_string()),
+            true,
+        )];
+        let all = sexps(said);
+        let (body, _) = term(all.first()?, &known)?;
+        Some(typed(&simpler(body)))
+    }
+
+    #[test]
+    fn a_solvers_answer_is_written_as_typescript() {
+        // What z3 gives for a walker that steps in twos.
+        assert_eq!(
+            written("(and (not (= x!0 5)) (not (= x!0 3)) (not (<= x!0 (- 1))))").as_deref(),
+            Some("s.at !== 5 && s.at !== 3 && s.at > -1")
+        );
+        // What is left of a whole number divided is never below nothing to a solver.
+        assert_eq!(
+            written("(= (mod x!0 2) 0)").as_deref(),
+            Some("(s.at % 2 + 2) % 2 === 0")
+        );
+        assert_eq!(
+            written("(let ((a!1 (+ x!0 1))) (or (>= a!1 3) (= x!0 0)))").as_deref(),
+            Some("s.at + 1 >= 3 || s.at === 0")
+        );
+        assert_eq!(
+            written("(=> (> x!0 2) (< x!0 9))").as_deref(),
+            Some("!(s.at > 2) || s.at < 9")
+        );
+        assert_eq!(
+            written("(ite (= x!0 1) (= x!0 2) true)").as_deref(),
+            Some("s.at !== 1 || s.at === 2")
+        );
+        // What it has no way to write is not written.
+        assert_eq!(written("(forall ((y Int)) (> x!0 y))"), None);
+        assert_eq!(written("(= (div x!0 2) 1)"), None);
+        assert_eq!(written("(= (mod x!0 0) 1)"), None);
+    }
+
+    #[test]
+    fn a_piece_is_bracketed_where_it_binds_less() {
+        let name = |text: &str| Box::new(T::Name(text.to_string()));
+        let sum = T::Bin(Binary::Add, name("a"), name("b"));
+        assert_eq!(
+            typed(&T::Bin(Binary::Mul, Box::new(sum.clone()), name("c"))),
+            "(a + b) * c"
+        );
+        assert_eq!(
+            typed(&T::Bin(Binary::Sub, name("c"), Box::new(sum.clone()))),
+            "c - (a + b)"
+        );
+        assert_eq!(typed(&T::Bin(Binary::Sub, Box::new(sum), name("c"))), "a + b - c");
+        let either = T::Or(name("a"), name("b"));
+        assert_eq!(
+            typed(&T::And(Box::new(either.clone()), name("c"))),
+            "(a || b) && c"
+        );
+        assert_eq!(typed(&T::Coalesce(Box::new(either), name("c"))), "(a || b) ?? c");
+        assert_eq!(
+            typed(&T::Not(Box::new(T::Bin(Binary::Lt, name("a"), name("b"))))),
+            "!(a < b)"
+        );
+        assert_eq!(
+            typed(&T::Bin(Binary::Sub, name("a"), Box::new(T::Num(-1.0)))),
+            "a - -1"
+        );
+        assert_eq!(typed(&T::Str("a \"b\"".to_string())), r#""a \"b\"""#);
+    }
+
+    #[test]
+    fn what_is_known_is_worked_out() {
+        let tag = || Box::new(T::Str("Done".to_string()));
+        let rest = || Box::new(T::Name("rest".to_string()));
+        // `"Done" !== "Done" || rest` is `rest`, and `"Done" === "Done" && rest` is too.
+        assert!(simpler(T::Or(Box::new(T::Bin(Binary::Ne, tag(), tag())), rest())) == *rest());
+        assert!(simpler(T::And(Box::new(T::Bin(Binary::Eq, tag(), tag())), rest())) == *rest());
+        // `c ? true : rest` is `c || rest`.
+        let test = || Box::new(T::Name("c".to_string()));
+        assert_eq!(
+            typed(&simpler(T::Cond(test(), Box::new(T::Bool(true)), rest()))),
+            "c || rest"
+        );
+        assert_eq!(
+            typed(&simpler(T::Cond(test(), rest(), Box::new(T::Bool(true))))),
+            "!c || rest"
+        );
+        // A field of an object written out is the field it was given.
+        let over = T::Over(rest(), vec![("_tag".to_string(), T::Str("Done".to_string()))]);
+        assert!(field(over.clone(), "_tag") == T::Str("Done".to_string()));
+        assert_eq!(typed(&field(over.clone(), "pages")), "rest.pages");
+        assert!(!plain(&over));
+    }
+
+    #[test]
+    fn a_name_is_made_of_what_a_rule_says() {
+        let check = |name: &str| Check {
+            name: name.to_string(),
+            of: Sym(0),
+            transition: false,
+            rule: Value::Null,
+            lifted: None,
+            helper: true,
+            eventual: false,
+        };
+        assert_eq!(
+            named(&check("Wallet: held is not above balance")),
+            "HeldIsNotAboveBalance"
+        );
+        assert_eq!(
+            named(&check("Job: pages is not below nothing, of Asked")),
+            "PagesIsNotBelowNothingOfAsked"
+        );
+        assert_eq!(
+            named(&check("Job.ADoneJobHasPages of Asked")),
+            "ADoneJobHasPagesOfAsked"
+        );
+        assert_eq!(parameter("Wallet"), "wallet");
+        assert_eq!(parameter("UsernameClaim"), "usernameClaim");
+        assert_eq!(parameter("Class"), "class_");
+    }
+
+    #[test]
+    fn what_a_solver_named_and_what_was_not_run_are_data() {
+        let said = [
+            "held = 3".to_string(),
+            "id = \"a\"".to_string(),
+            "open = true".to_string(),
+            "rate = 0.5".to_string(),
+        ];
+        assert_eq!(
+            fields(&said),
+            serde_json::json!({ "held": 3, "id": "a", "open": true, "rate": 0.5 })
+        );
+        let one = not_run("Shop.model.ts:12: the operator **");
+        assert_eq!(
+            (
+                one.file.as_deref(),
+                one.line,
+                one.code.as_str(),
+                one.instead.as_deref()
+            ),
+            (
+                Some("Shop.model.ts"),
+                Some(12),
+                "the operator **",
+                Some("multiply it out, a * a")
+            )
+        );
+        let one = not_run("Shop.model.ts:3: a statement the engine does not run: ThrowStatement");
+        assert_eq!(one.instead.as_deref(), Some("fail with a rejection"));
+        let one = not_run("Shop.model.ts:4: var: write const");
+        assert_eq!(one.instead.as_deref(), Some("write const"));
+        // What has no place and no row is said as it is.
+        let one = not_run("what compacts Coffer is not run in a search");
+        assert_eq!((one.file, one.line, one.instead), (None, None, None));
+        assert_eq!(one.code, "what compacts Coffer is not run in a search");
+    }
 }

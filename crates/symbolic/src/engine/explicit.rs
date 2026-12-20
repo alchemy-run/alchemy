@@ -2480,6 +2480,19 @@ impl Search<'_> {
     }
 }
 
+/// Whether a state is one a proof failed from: every field the solver named holds what it said.
+fn holds(state: &Value, watch: &crate::model::Watch) -> bool {
+    let Value::Obj(state) = state else {
+        return false;
+    };
+    watch.exact
+        && !watch.state.is_empty()
+        && watch
+            .state
+            .iter()
+            .all(|(field, value)| state.get(*field) == Some(value))
+}
+
 impl Engine for Explicit {
     fn name(&self) -> &'static str {
         "explicit"
@@ -2499,6 +2512,28 @@ impl Engine for Explicit {
         // What each command came to, with the model it was first sent from and the step.
         let mut reached: Vec<(Came, u32, Arc<str>)> = Vec::new();
 
+        // What is seen of each state a proof failed from: where it is first met.
+        let mut watched: Vec<crate::model::Watched> =
+            model.watch.iter().map(|_| Default::default()).collect();
+        let mut met: Vec<Option<u32>> = model.watch.iter().map(|_| None).collect();
+        // An instance is where it starts before anything is sent it: a model with none.
+        for ((watch, at), saw) in model.watch.iter().zip(&mut met).zip(&mut watched) {
+            let Some(defined) = model.aggregates.iter().find(|one| one.name == watch.aggregate) else {
+                continue;
+            };
+            if holds(&defined.initial, watch) {
+                *at = Some(0);
+            }
+            if let Value::Obj(state) = &defined.initial {
+                for (field, value) in &state.fields {
+                    if matches!(value, Value::Num(_) | Value::Str(_) | Value::Bool(_)) {
+                        let mut seen = crate::model::Seen::default();
+                        seen.note(value);
+                        saw.seen.push((*field, seen));
+                    }
+                }
+            }
+        }
         let start = State::default();
         seen.insert(print_of(&start), 0);
         nodes.push(Node {
@@ -2587,6 +2622,36 @@ impl Engine for Explicit {
                                 continue;
                             }
                             seen.insert(print, index);
+                            for (at, watch) in model.watch.iter().enumerate() {
+                                for instance in next
+                                    .instances
+                                    .iter()
+                                    .filter(|one| one.aggregate == watch.aggregate)
+                                {
+                                    if let Value::Obj(state) = &instance.state {
+                                        for (field, value) in &state.fields {
+                                            if !matches!(
+                                                value,
+                                                Value::Num(_) | Value::Str(_) | Value::Bool(_)
+                                            ) {
+                                                continue;
+                                            }
+                                            let all = &mut watched[at].seen;
+                                            match all.iter_mut().find(|(known, _)| known == field) {
+                                                Some((_, seen)) => seen.note(value),
+                                                None => {
+                                                    let mut seen = crate::model::Seen::default();
+                                                    seen.note(value);
+                                                    all.push((*field, seen));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if met[at].is_none() && holds(&instance.state, watch) {
+                                        met[at] = Some(index);
+                                    }
+                                }
+                            }
                             if costs {
                                 deeper.push((next, index))
                             } else {
@@ -2643,8 +2708,17 @@ impl Engine for Explicit {
                 unread
             },
             left: model.left.clone(),
+            not_run: Vec::new(),
             assumed: Vec::new(),
             refuted: Vec::new(),
+            watched: watched
+                .into_iter()
+                .zip(met)
+                .map(|(mut one, at)| {
+                    one.met = at.map(trace);
+                    one
+                })
+                .collect(),
             questions: None,
             tried: serde_json::Value::Null,
             reach: None,
