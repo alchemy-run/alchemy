@@ -1745,6 +1745,9 @@ const inferredLines = (inferred: ReadonlyArray<Suggested>): ReadonlyArray<string
         ];
   });
 
+/** The most commands a rule that is not reached lists as tried. */
+const SENT = 8;
+
 /** How a rule left checked is headed, by why it is not proved. */
 const REASONS: Readonly<Record<Why["reason"], string>> = {
   "not-inductive": "one step does not keep it",
@@ -1851,7 +1854,11 @@ const whyLines = (why: Why, unproved: string | undefined): ReadonlyArray<string>
                 : `${count(searched.depth)} commands deep`
             }, at ${count(searched.states)} models`,
       );
-    for (const command of why.sent ?? [])
+    // A model with many commands says the first few: all of them are in `why.sent`.
+    const sent = why.sent ?? [];
+    if (sent.length > SENT)
+      out.push(`      tried ${count(sent.length)} commands, of which the first ${count(SENT)}:`);
+    for (const command of sent.slice(0, SENT))
       out.push(
         `      tried ${command.name}${
           Object.keys(command.fields).length === 0

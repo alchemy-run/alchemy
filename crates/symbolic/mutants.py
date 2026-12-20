@@ -49,6 +49,8 @@ QUICK = [
     "test/NativeNumbers.test.ts",
     "test/NativeLanguage.test.ts",
     "test/NativeUnproved.test.ts",
+    # What a report gives to act on, done: each rule it names is declared, and proved with.
+    "test/NativeFeedback.test.ts",
     "test/NativeMutants.test.ts",
     "test/NativeProofs.test.ts",
     # Rules written at random of a state every value of which is run: what is true is known.
