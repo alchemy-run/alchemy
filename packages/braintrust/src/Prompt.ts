@@ -321,8 +321,15 @@ const unassign = (promptId: string, environment: string) =>
       object_id: promptId,
       environment_slug: environment,
     })
-    // Already unassigned, or the environment was deleted.
-    .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.void));
+    // Braintrust refuses a delete with the same error it gives for an
+    // assignment that is gone, so only a fresh list tells them apart.
+    .pipe(
+      Effect.catchTag("ResourceInaccessible", (error) =>
+        Effect.flatMap(assignmentsOf(promptId), (assigned) =>
+          assigned.has(environment) ? Effect.fail(error) : Effect.void,
+        ),
+      ),
+    );
 
 const environmentsOf = (prompt: promptsApi.Prompt) =>
   assignmentsOf(prompt.id).pipe(
