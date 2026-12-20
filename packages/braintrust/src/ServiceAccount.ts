@@ -1,4 +1,5 @@
 import * as organizationsApi from "@distilled.cloud/braintrust/organizations";
+import * as Retry from "@distilled.cloud/braintrust/Retry";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -118,9 +119,10 @@ export const ServiceAccountProvider = () =>
           // Every create makes a new account, even for a name in use.
           const name = yield* braintrustName(id, news.name);
           yield* session.note(`Creating service account ${name}...`);
-          const result = yield* organizationsApi.updateOrganizationMembers({
-            invite_users: { service_accounts: [{ name }] },
-          });
+          // Never replayed: a retry would make a second account no call can find.
+          const result = yield* organizationsApi
+            .updateOrganizationMembers({ invite_users: { service_accounts: [{ name }] } })
+            .pipe(Retry.none);
           const added = result.added_users?.[0];
           if (!added) return yield* new ServiceAccountNotCreated({ accountName: name });
           return { serviceAccountId: added.id, name, email: added.email ?? undefined };
