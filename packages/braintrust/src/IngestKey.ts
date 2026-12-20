@@ -137,7 +137,20 @@ const find = (
 const findById = (projectId: string, ingestKeyId: string) =>
   find(projectId, (key) => key.id === ingestKeyId);
 
-const findByName = (projectId: string, name: string) => find(projectId, (key) => key.name === name);
+/** The keys under `name`, oldest first: every create issues a new key, even under a name in use. */
+const keysNamed = (projectId: string, name: string) =>
+  Stream.runCollect(
+    ingestKeysApi.listIngestKeys
+      .items({ project_id: projectId })
+      .pipe(Stream.filter((key) => key.name === name)),
+  ).pipe(
+    Effect.map((keys) =>
+      [...keys].sort((a, b) => Date.parse(a.created ?? "") - Date.parse(b.created ?? "")),
+    ),
+  );
+
+const findByName = (projectId: string, name: string) =>
+  keysNamed(projectId, name).pipe(Effect.map((keys) => keys[0]));
 
 const revoke = (ingestKeyId: string, projectId: string) =>
   ingestKeysApi
@@ -191,16 +204,6 @@ export const IngestKeyProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* braintrustName(id, news.name);
           const generated = news.name === undefined;
-          // Oldest first, so a recovered create keeps the key it made first.
-          const named = Stream.runCollect(
-            ingestKeysApi.listIngestKeys
-              .items({ project_id: news.projectId })
-              .pipe(Stream.filter((key) => key.name === name)),
-          ).pipe(
-            Effect.map((keys) =>
-              [...keys].sort((a, b) => Date.parse(a.created ?? "") - Date.parse(b.created ?? "")),
-            ),
-          );
 
           // Nothing about a key is mutable, so an observed key is already
           // converged. A generated name carries this instance's suffix, so every
@@ -210,22 +213,25 @@ export const IngestKeyProvider = () =>
             output && output.projectId === news.projectId
               ? yield* findById(news.projectId, output.ingestKeyId)
               : undefined;
-          const found = generated ? yield* named : [];
-          let key: IngestKeyObject | undefined = found[0] ?? existing;
+          let key: IngestKeyObject | undefined =
+            existing ?? (generated ? yield* findByName(news.projectId, name) : undefined);
           if (!key) {
             // Every POST issues a new key, even under a name in use.
             yield* session.note(`Creating ingest key ${name}...`);
             key = yield* ingestKeysApi.createIngestKey({ project_id: news.projectId, name });
           }
 
-          // A retried create whose reply was lost issues a second key; revoke
+          // A create retried after a lost reply issues a second key; revoke
           // every key under a generated name but the one kept.
-          const kept = key.id;
-          yield* Effect.forEach(
-            found.filter((stray) => stray.id !== kept),
-            (stray) => revoke(stray.id, news.projectId),
-            { discard: true },
-          );
+          if (generated) {
+            const kept = key.id;
+            const strays = (yield* keysNamed(news.projectId, name)).filter(
+              (stray) => stray.id !== kept,
+            );
+            yield* Effect.forEach(strays, (stray) => revoke(stray.id, news.projectId), {
+              discard: true,
+            });
+          }
           return toAttributes(key);
         }),
         delete: Effect.fn(function* ({ output }) {
