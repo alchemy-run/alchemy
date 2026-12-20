@@ -1,13 +1,11 @@
 import * as envVarsApi from "@distilled.cloud/braintrust/env_vars";
-import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import * as Stream from "effect/Stream";
-import { confirmDeleted, isGeneratedName, parentChange } from "./internal/Ownership.ts";
+import { confirmDeleted, parentChange } from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
 /** The kind of object an environment variable is scoped to. */
@@ -200,9 +198,6 @@ export const EnvVarProvider = () =>
     Effect.gen(function* () {
       return {
         stables: ["envVarId", "objectType", "objectId"],
-        // Project deletion leaves its variables behind, and they are only
-        // listed through a live project, so variables go first.
-        nuke: { dependsOn: ["Braintrust.Project"] },
         diff: Effect.fn(function* ({ news, olds }) {
           return parentChange(news, olds, ["objectType", "objectId"], "name");
         }),
@@ -285,36 +280,6 @@ export const EnvVarProvider = () =>
                 confirmDeleted("environment variable", output.envVarId, getById(output.envVarId)),
               ),
             );
-        }),
-        list: Effect.fn(function* () {
-          // Names are user-chosen, so only variables inside Alchemy-owned
-          // projects can be told apart from hand-made ones.
-          const projects = yield* Stream.runCollect(projectsApi.listProjects.items({}));
-          const owned = projects.filter(
-            (project) => !project.deleted_at && isGeneratedName(project.name),
-          );
-          const lists = yield* Effect.forEach(
-            owned,
-            (project) =>
-              envVarsApi.listEnvVars({ object_type: "project", object_id: project.id }).pipe(
-                // The same 403 means a denied scope or one that no longer
-                // exists. Only a project that is gone from the list was
-                // deleted since it was listed; anything else fails loudly.
-                Effect.catchTag("ResourceInaccessible", (error) =>
-                  projectsApi
-                    .listProjects({ ids: [project.id] })
-                    .pipe(
-                      Effect.flatMap(({ objects }) =>
-                        objects.some((found) => !found.deleted_at)
-                          ? Effect.fail(error)
-                          : Effect.succeed({ objects: [] }),
-                      ),
-                    ),
-                ),
-              ),
-            { concurrency: 4 },
-          );
-          return lists.flatMap(({ objects }) => objects.map(toAttributes));
         }),
       };
     }),
