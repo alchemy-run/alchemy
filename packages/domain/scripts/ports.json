@@ -36,7 +36,8 @@
     "internal/schemaError.js": "0abc583dd082930e",
     "internal/stackTraceLimit.js": "43f4e6d7e4810108",
     "internal/stream.js": "7da271be83159711",
-    "internal/tracer.js": "958c24773925d9ea"
+    "internal/tracer.js": "958c24773925d9ea",
+    "internal/trie.js": "7bb651c16c08930b"
   },
   "modules": {
     "Option": {
@@ -650,6 +651,14 @@
         "source": "f0a18a9661f35579",
         "same": false
       },
+      "context": {
+        "source": "e225bc37723dca76",
+        "same": false
+      },
+      "contextWith": {
+        "source": "236611a7b6cf0cb9",
+        "same": false
+      },
       "delay": {
         "source": "7f823b2e3b657362",
         "same": false
@@ -1002,6 +1011,10 @@
         "source": "dac5021ac7e762d6",
         "same": false
       },
+      "setContext": {
+        "source": "171d86f8d73768a2",
+        "same": false
+      },
       "sleep": {
         "source": "92f1c9e906d4e4a4",
         "same": "native"
@@ -1076,6 +1089,14 @@
       },
       "unwrapReason": {
         "source": "22aada219b27ec8b",
+        "same": false
+      },
+      "updateContext": {
+        "source": "3388a774b01edae3",
+        "same": false
+      },
+      "updateService": {
+        "source": "54815660371b5540",
         "same": false
       },
       "validate": {
@@ -1940,6 +1961,10 @@
       },
       "equals": {
         "source": "ec13ab73e65c6864",
+        "same": false
+      },
+      "isEqual": {
+        "source": "17b683951392ca79",
         "same": false
       },
       "symbol": {
@@ -4954,6 +4979,120 @@
       },
       "union": {
         "source": "d4d918ff1163664a",
+        "same": false
+      }
+    },
+    "Trie": {
+      "compact": {
+        "source": "fd352eac8e2ab003",
+        "same": false
+      },
+      "empty": {
+        "source": "c84377fe6dcb0d64",
+        "same": false
+      },
+      "entries": {
+        "source": "f264892e52bb4cce",
+        "same": false
+      },
+      "entriesWithPrefix": {
+        "source": "feb40d7ce90a2ee3",
+        "same": false
+      },
+      "filter": {
+        "source": "d104ddc9f46f35a9",
+        "same": false
+      },
+      "filterMap": {
+        "source": "99a641465a6e9339",
+        "same": false
+      },
+      "forEach": {
+        "source": "3bd78cee59c32f70",
+        "same": false
+      },
+      "fromIterable": {
+        "source": "d7a65fab809fcc53",
+        "same": false
+      },
+      "get": {
+        "source": "3feb8107a23db7a0",
+        "same": false
+      },
+      "getUnsafe": {
+        "source": "5639749ce3f5d1e3",
+        "same": false
+      },
+      "has": {
+        "source": "f2cbd2cc1961baff",
+        "same": false
+      },
+      "insert": {
+        "source": "b33f877e338e9381",
+        "same": false
+      },
+      "insertMany": {
+        "source": "5c98c379ef74d929",
+        "same": false
+      },
+      "isEmpty": {
+        "source": "1c812d5b2a570fb6",
+        "same": false
+      },
+      "keys": {
+        "source": "28409664e4199733",
+        "same": false
+      },
+      "keysWithPrefix": {
+        "source": "26c1abacfc49968b",
+        "same": false
+      },
+      "longestPrefixOf": {
+        "source": "e08f9660246af29e",
+        "same": false
+      },
+      "make": {
+        "source": "9c6b6e62605e4d2e",
+        "same": false
+      },
+      "map": {
+        "source": "52dadcddfbd59a31",
+        "same": false
+      },
+      "modify": {
+        "source": "5a34892c91ee8abc",
+        "same": false
+      },
+      "reduce": {
+        "source": "64e9fddb5c4b705e",
+        "same": false
+      },
+      "remove": {
+        "source": "c95618107cdccc73",
+        "same": false
+      },
+      "removeMany": {
+        "source": "7f225f218f92b447",
+        "same": false
+      },
+      "size": {
+        "source": "43a8b4ece89cb106",
+        "same": false
+      },
+      "toEntries": {
+        "source": "d699836b93afff3d",
+        "same": false
+      },
+      "toEntriesWithPrefix": {
+        "source": "3cc6afa2b2d94f27",
+        "same": false
+      },
+      "values": {
+        "source": "33916414b115ef4a",
+        "same": false
+      },
+      "valuesWithPrefix": {
+        "source": "94cea91b9a2bb673",
         "same": false
       }
     },

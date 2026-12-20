@@ -418,6 +418,20 @@ const literal = (value: unknown): string | undefined => {
       ? `Rational.makeUnsafe(${written(value.numerator)}, ${written(value.denominator)})`
       : undefined;
   }
+  // A trie, as the library makes one of the same pairs.
+  if (typeof value === "object" && "~effect/Trie" in value) {
+    if (Object.getPrototypeOf(value) === Object.prototype) return undefined;
+    let held: ReadonlyArray<unknown>;
+    try {
+      held = [...(value as Iterable<unknown>)];
+    } catch {
+      return undefined;
+    }
+    // One made of what is no trie holds a count that is not what it gives: no model writes it.
+    if ((value as { readonly _count?: unknown })._count !== held.length) return undefined;
+    const items = literal(held);
+    return items && `Trie.fromIterable(${items})`;
+  }
   // A chunk, as the library makes one of the same items.
   if (Chunk.isChunk(value)) {
     if (Object.getPrototypeOf(value) === Object.prototype) return undefined;

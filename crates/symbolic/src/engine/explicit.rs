@@ -153,6 +153,14 @@ impl Host for Sent<'_> {
             .map(|(_, value)| value.clone())
     }
 
+    fn provided(&mut self) -> Vec<(Sym, Value)> {
+        self.contexts
+            .iter()
+            .chain(self.provided.iter())
+            .cloned()
+            .collect()
+    }
+
     fn provide(&mut self, context: Sym, value: Option<Value>) -> Option<Value> {
         let before = self
             .provided
@@ -229,6 +237,10 @@ impl Host for Step<'_> {
             .rev()
             .find(|(name, _)| *name == context)
             .map(|(_, value)| value.clone())
+    }
+
+    fn provided(&mut self) -> Vec<(Sym, Value)> {
+        self.given.clone()
     }
 
     fn provide(&mut self, context: Sym, value: Option<Value>) -> Option<Value> {

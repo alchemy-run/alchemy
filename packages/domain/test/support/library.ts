@@ -46,6 +46,7 @@ export const modules = [
   "Result",
   "String",
   "Struct",
+  "Trie",
   "Tuple",
   "UndefinedOr",
 ];
@@ -110,6 +111,8 @@ class Named extends Context.Service()("Named") {}
 const Level = Context.Reference("Level", { defaultValue: () => 3 });
 const ctx = Context.make(Port, 80).pipe(Context.add(Named, "n"));
 const held = (c) => [Context.getOption(c, Port), Context.getOption(c, Named), Context.getOption(c, Level)];
+const t0 = Trie.empty();
+const t5 = Trie.make(["shells", 1], ["sells", 2], ["she", 3], ["", 0], ["sea", 4], ["shore", 5], ["a\u00e9", 6], ["Z", 7]);
 const shown = (d) => (Duration.isDuration(d) ? [d.value._tag, d.value.millis, d.value.nanos] : d);
 const lengths = [Duration.zero, Duration.millis(1500), Duration.millis(-90061001), Duration.nanos(1n), Duration.nanos(-1500000001n), Duration.millis(1.5), Duration.infinity, Duration.negativeInfinity, Duration.days(400)];
 `;
@@ -1292,7 +1295,41 @@ const contexts: ReadonlyArray<string> = [
   "[Equal.equals(ctx, Context.make(Named, 'n').pipe(Context.add(Port, 80))), Equal.equals(ctx, Context.make(Port, 80)), Equal.equals(Context.empty(), Context.empty()), Equal.equals(Context.make(Port, [1]), Context.make(Port, [1])), Equal.equals(Context.make(Port, 1), Context.make(Named, 1))]",
 ];
 
+/** Values under texts, in the order of the texts. */
+const tries: ReadonlyArray<string> = [
+  "[some1, none0, ok1, bad, failed, done, lost, c5, m3, h3, lengths[1], moments[1], zonedAt[0], bd('1'), q('1/2'), secret, ctx, t5, new Point({ a: 1 }), new Boom({}), new Cause.TimeoutError('x'), Cause.Done(1), Port, Iterable.range(1, 2), {}, [], 1, 'a', inc, null, undefined, 1n].map(Equal.isEqual)",
+  "[[...Trie.empty()], [...Trie.make()], [...Trie.make(['b', 1], ['a', 2], ['b', 3])], [...Trie.fromIterable([['x', 1], ['', 2]])], [...t5]]",
+  "[Trie.size(t0), Trie.size(t5), Trie.isEmpty(t0), Trie.isEmpty(t5), [...Trie.keys(t5)], [...Trie.values(t5)], [...Trie.entries(t5)], Trie.toEntries(t5), Trie.toEntries(t0)]",
+  ...["", "s", "sh", "she", "shells", "shellsx", "z", "a"].flatMap((key) => [
+    ...d("Trie.get", "t5", `"${key}"`),
+    ...d("Trie.has", "t5", `"${key}"`),
+    `[...Trie.keysWithPrefix(t5, "${key}")]`,
+    `[...pipe(t5, Trie.keysWithPrefix("${key}"))]`,
+    `[...Trie.valuesWithPrefix(t5, "${key}")]`,
+    `[...pipe(t5, Trie.valuesWithPrefix("${key}"))]`,
+    `[...Trie.entriesWithPrefix(t5, "${key}")]`,
+    `[...pipe(t5, Trie.entriesWithPrefix("${key}"))]`,
+    ...d("Trie.toEntriesWithPrefix", "t5", `"${key}"`),
+    ...d("Trie.longestPrefixOf", "t5", `"${key}"`),
+    ...d("Trie.longestPrefixOf", "Trie.make(['sh', 1])", `"${key}"`),
+    `[...Trie.insert(t5, "${key}", 99)]`,
+    `[...pipe(t5, Trie.insert("${key}", 99))]`,
+    `[...Trie.remove(t5, "${key}")]`,
+    `[...pipe(t5, Trie.remove("${key}"))]`,
+    `[...Trie.modify(t5, "${key}", double)]`,
+    `[...pipe(t5, Trie.modify("${key}", double))]`,
+  ]),
+  ...d("Trie.getUnsafe", "t5", '"she"'),
+  ...d("Trie.reduce", "t5", '""', "(acc, value, key) => acc + key + value"),
+  "[[...Trie.map(t5, (value, key) => key.length + value)], [...pipe(t5, Trie.map(inc))], [...Trie.filter(t5, (value, key) => value > 2 && key !== 'she')], [...pipe(t5, Trie.filter(big))]]",
+  "[[...Trie.filterMap(t5, (value, key) => (value > 2 ? Result.succeed(key) : Result.fail(value)))], [...pipe(t5, Trie.filterMap(halfOf))], [...Trie.compact(Trie.make(['a', some1], ['b', none0]))]]",
+  "[Trie.forEach(t5, (value, key) => key + value), pipe(t5, Trie.forEach(inc)), Trie.forEach(t0, inc)]",
+  "[[...Trie.removeMany(t5, ['she', 'nope', ''])], [...pipe(t5, Trie.removeMany(['sea']))], [...Trie.insertMany(t5, [['zz', 9], ['she', 8]])], [...pipe(t0, Trie.insertMany([['b', 1], ['a', 2]]))]]",
+  "[Equal.equals(t5, Trie.fromIterable(Array.reverse([...t5]))), Equal.equals(t5, t0), Equal.equals(t0, Trie.make()), Equal.equals(Trie.make(['a', 1]), Trie.make(['a', 2]))]",
+];
+
 export const library: ReadonlyArray<string> = [
+  ...tries,
   ...contexts,
   ...dateTimes,
   ...rationals,
@@ -1352,6 +1389,7 @@ export const pool: ReadonlyArray<string> = [
   "HashMap.make(['a', 1], ['b', 2])",
   "HashMap.make(['a', 1])",
   "HashSet.make(1, 2)",
+  "Trie.make(['ab', 1], ['a', 2])",
   "HashSet.empty()",
   "Chunk.empty()",
   "Exit.succeed(1)",

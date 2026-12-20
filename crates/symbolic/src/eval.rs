@@ -96,6 +96,10 @@ pub trait Host {
         None
     }
     /// Give a request context from here on, or take it back: what it was before.
+    /// Every service provided where the handler runs, each under its name: innermost last.
+    fn provided(&mut self) -> Vec<(Sym, Value)> {
+        Vec::new()
+    }
     /// The time a handler is run at, where it is one: what `DateTime.now` gives.
     fn now(&mut self) -> Option<f64> {
         None

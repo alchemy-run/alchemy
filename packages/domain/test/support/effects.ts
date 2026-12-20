@@ -228,6 +228,18 @@ const endings: ReadonlyArray<string> = [
   "ports.pipe(Effect.provide(Context.make(Port, 2).pipe(Context.add(Named, 'd'))))",
   "Effect.provideServiceEffect(ports, Port, Effect.succeed(7)).pipe(Effect.provideService(Named, 'e'))",
   "ports.pipe(Effect.provideServiceEffect(Named, Effect.sync(() => 'f')), Effect.provideService(Port, 8))",
+  // The whole of what a handler runs with, read and replaced.
+  "Effect.map(Effect.context(), (c) => [Context.isContext(c), Context.getOption(c, Port), Context.getOption(c, Level)])",
+  "Effect.map(Effect.context(), (c) => [Context.getOption(c, Port), Context.get(c, Named)]).pipe(Effect.provideService(Port, 80), Effect.provideService(Named, 'n'))",
+  "Effect.contextWith((c) => Effect.succeed(Context.getOrElse(c, Port, () => 'none')))",
+  "Effect.contextWith((c) => Effect.succeed(Context.getOrElse(c, Port, () => 'none'))).pipe(Effect.provideService(Port, 81))",
+  "Effect.setContext(ports, Context.make(Port, 1).pipe(Context.add(Named, 's')))",
+  "ports.pipe(Effect.setContext(Context.make(Port, 2).pipe(Context.add(Named, 't'), Context.add(Level, 5))), Effect.provideService(Level, 9))",
+  "Effect.serviceOption(Port).pipe(Effect.setContext(Context.empty()), Effect.provideService(Port, 80))",
+  "Effect.updateContext(ports, (c) => Context.add(c, Named, 'u')).pipe(Effect.provideService(Port, 3))",
+  "ports.pipe(Effect.updateContext((c) => Context.omit(Level)(Context.add(c, Port, 4))), Effect.provideService(Named, 'v'), Effect.provideService(Level, 7))",
+  "Effect.updateService(ports, Port, (n) => n + 1).pipe(Effect.provideService(Port, 5), Effect.provideService(Named, 'w'))",
+  "ports.pipe(Effect.updateService(Level, (n) => n * 2), Effect.provideService(Port, 6), Effect.provideService(Named, 'x'))",
   // An error the library makes is an effect that fails with itself.
   "caught(Effect.gen(function* () { return yield* new Cause.TimeoutError('late'); }))",
   "caught(Effect.fail(new Cause.NoSuchElementError('gone')))",

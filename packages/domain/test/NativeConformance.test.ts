@@ -186,6 +186,7 @@ const MODULES = [
   "Result",
   "String",
   "Struct",
+  "Trie",
   "Tuple",
   "UndefinedOr",
 ];

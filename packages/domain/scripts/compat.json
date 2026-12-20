@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1287,
-    "missing": 553,
-    "percent": 69.9
+    "runs": 1321,
+    "missing": 494,
+    "percent": 72.8
   },
   "runs": {
     "Match": [
@@ -533,7 +533,7 @@
       "min"
     ],
     "Ordering": ["Reducer", "match", "reverse"],
-    "Equal": ["asEquivalence", "equals", "symbol"],
+    "Equal": ["asEquivalence", "equals", "isEqual", "symbol"],
     "Equivalence": [
       "Array",
       "BigInt",
@@ -654,6 +654,8 @@
       "catchReasons",
       "catchTag",
       "catchTags",
+      "context",
+      "contextWith",
       "delay",
       "die",
       "ensuring",
@@ -741,6 +743,7 @@
       "satisfiesSuccessType",
       "service",
       "serviceOption",
+      "setContext",
       "sleep",
       "succeed",
       "succeedNone",
@@ -760,6 +763,8 @@
       "uninterruptible",
       "uninterruptibleMask",
       "unwrapReason",
+      "updateContext",
+      "updateService",
       "validate",
       "void",
       "when",
@@ -1345,7 +1350,36 @@
     "MutableHashSet": [],
     "MutableRef": [],
     "MutableList": [],
-    "Trie": [],
+    "Trie": [
+      "compact",
+      "empty",
+      "entries",
+      "entriesWithPrefix",
+      "filter",
+      "filterMap",
+      "forEach",
+      "fromIterable",
+      "get",
+      "getUnsafe",
+      "has",
+      "insert",
+      "insertMany",
+      "isEmpty",
+      "keys",
+      "keysWithPrefix",
+      "longestPrefixOf",
+      "make",
+      "map",
+      "modify",
+      "reduce",
+      "remove",
+      "removeMany",
+      "size",
+      "toEntries",
+      "toEntriesWithPrefix",
+      "values",
+      "valuesWithPrefix"
+    ],
     "Graph": []
   }
 }

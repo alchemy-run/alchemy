@@ -131,6 +131,10 @@
     "units": 42,
     "run": 36
   },
+  "Trie": {
+    "units": 99,
+    "run": 56
+  },
   "Tuple": {
     "units": 28,
     "run": 24

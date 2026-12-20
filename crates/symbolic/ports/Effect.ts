@@ -474,3 +474,23 @@ export const provide = dual(2, (self, source) => provideContext(self, source));
 export const provideServiceEffect = dual(3, (self, key, acquire) =>
   flatMap(acquire, (implementation) => Internal.providing(self, key.key, implementation)),
 );
+
+// Everything a handler runs with, as a context, and an effect run with another.
+const contextOf = (services) => {
+  let out = Context.empty();
+  for (const [key, held] of services) {
+    out = Context.addUnsafe(out, key, held);
+  }
+  return out;
+};
+export const context = () => sync(() => contextOf(Internal.services()));
+export const contextWith = (f) => flatMap(context(), f);
+export const updateContext = dual(2, (self, f) =>
+  flatMap(context(), (before) => sync(() => Internal.runWith(self, f(before).$services))),
+);
+export const setContext = dual(2, (self, context) => updateContext(self, () => context));
+export const updateService = dual(3, (self, key, f) =>
+  updateContext(self, (services) =>
+    Context.add(services, key, f(Context.getUnsafe(services, key))),
+  ),
+);

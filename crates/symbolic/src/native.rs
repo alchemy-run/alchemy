@@ -53,6 +53,8 @@ pub const NAMES: &[&str] = &[
     "bits",
     "clip",
     "serviceKey",
+    "services",
+    "runWith",
     "provided",
     "providing",
     "now",
@@ -636,6 +638,66 @@ impl Program {
                     }
                     (None, None) => Ok(self.tagged("None", "value", Value::Undef)),
                 }
+            }
+            // The services provided where the handler runs, each a pair of the text its key
+            // is named by and what is provided: the nearest of each name.
+            "services" => {
+                let mut pairs: Vec<(Arc<str>, Value)> = Vec::new();
+                for (name, value) in host.as_mut().map(|host| host.provided()).unwrap_or_default() {
+                    // Who sent a command is kept under the class of the model that names it,
+                    // and is in the context a real handler reads: it is not left out unsaid.
+                    let Some(key) = self.names.text(name).strip_prefix("service:") else {
+                        return unread(
+                            line,
+                            "the whole context where a request context is provided, which the engine keeps another way",
+                        );
+                    };
+                    pairs.retain(|(held, _)| &**held != key);
+                    pairs.push((Arc::from(key), value));
+                }
+                Ok(Value::Arr(Arc::new(
+                    pairs
+                        .into_iter()
+                        .map(|(key, value)| Value::Arr(Arc::new(vec![Value::Str(key), value])))
+                        .collect(),
+                )))
+            }
+            // An effect run with exactly the services given, each a pair as above: what was
+            // provided before is taken away while it runs, and given back after.
+            "runWith" => {
+                let effect = next();
+                let Value::Arr(pairs) = next() else {
+                    return unread(line, "an effect run with services that are no list");
+                };
+                let Some(host) = host.as_mut() else {
+                    return unread(line, "an effect given services where no handler is run");
+                };
+                let before: Vec<(Sym, Value)> = host
+                    .provided()
+                    .into_iter()
+                    .filter(|(name, _)| self.names.text(*name).starts_with("service:"))
+                    .collect();
+                for (name, _) in &before {
+                    host.provide(*name, None);
+                }
+                let mut given = Vec::new();
+                for pair in pairs.iter() {
+                    if let Value::Arr(pair) = pair
+                        && let [Value::Str(key), value] = pair.as_slice()
+                    {
+                        let name = self.names.met(&format!("service:{key}"));
+                        host.provide(name, Some(value.clone()));
+                        given.push(name);
+                    }
+                }
+                let ran = self.perform(&effect, line, &mut Some(&mut **host));
+                for name in given {
+                    host.provide(name, None);
+                }
+                for (name, value) in before {
+                    host.provide(name, Some(value));
+                }
+                ran
             }
             // An effect run with a service provided under the text a key is named by.
             "providing" => match (next(), next()) {
@@ -1396,6 +1458,7 @@ pub const KEPT: &[(&str, &[&str])] = &[
     ),
     ("HashMap", &["_root", "_size", "_editable", "_edit"]),
     ("HashSet", &["keyMap"]),
+    ("Trie", &["_root", "_empty", "_count"]),
     ("Reason", &["annotations"]),
     ("NoSuchElementError", &["stack"]),
     ("TimeoutError", &["stack"]),
