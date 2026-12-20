@@ -246,10 +246,15 @@ test.provider(
       expect(first.action.status).toEqual("built");
       expect(first.action.deployedVersionNumber).toEqual(1);
 
-      // Auth0 installs Effect for the bootstrap; the stack reaches the
-      // program as secrets beside the `env` entries.
+      // Auth0 installs Effect for the bootstrap, and distilled for the
+      // bindings; the stack reaches the program as secrets beside the `env`
+      // entries.
       const created = yield* auth0.getAction({ id: first.action.actionId });
-      expect((created.dependencies ?? []).map((dependency) => dependency.name)).toEqual(["effect"]);
+      expect((created.dependencies ?? []).map((dependency) => dependency.name).sort()).toEqual([
+        "@distilled.cloud/auth0",
+        "@distilled.cloud/core",
+        "effect",
+      ]);
       expect((created.secrets ?? []).map((secret) => secret.name).sort()).toEqual([
         "ALCHEMY_STACK_NAME",
         "ALCHEMY_STAGE",

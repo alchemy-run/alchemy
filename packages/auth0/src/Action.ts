@@ -101,7 +101,9 @@ export interface ActionProps<
    * (`"jose@5.9.6"`, `"@scope/pkg@1.0.0"`). A package without a version is
    * installed at `latest`. Imports of these packages stay out of the bundle.
    * An effectful Action also gets `effect`, at the version installed beside
-   * {@link main}, unless it is listed here.
+   * {@link main}, unless it is listed here, and `@distilled.cloud/core` and
+   * `@distilled.cloud/auth0` where they resolve beside {@link main} (the
+   * Management API bindings' protocol, most of their 100 KB otherwise).
    */
   dependencies?: string[];
   /**
@@ -766,6 +768,9 @@ const actionHandlerName = (triggerId: string): string =>
  */
 const EFFECTFUL_RUNTIME_PACKAGES = ["effect"] as const;
 
+/** distilled's packages, installed by Auth0 when they resolve beside `main`. */
+const DISTILLED_RUNTIME_PACKAGES = ["@distilled.cloud/core", "@distilled.cloud/auth0"] as const;
+
 /** The version of `name` installed where Node resolves it from `fromDir`. */
 const installedVersion = Effect.fn(function* (fromDir: string, name: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -832,7 +837,18 @@ const bundleAction = Effect.fn(function* (props: ActionProps) {
           ),
       )
     : [];
-  const dependencies = [...declared, ...runtimeDependencies];
+  // distilled's protocol is most of an Action that calls the Management
+  // API: have Auth0 install it too where it resolves beside `main`.
+  const sdkDependencies = effectful
+    ? (yield* Effect.forEach(
+        DISTILLED_RUNTIME_PACKAGES.filter((name) => !declared.some((dep) => dep.name === name)),
+        (name) =>
+          installedVersion(cwd, name).pipe(
+            Effect.map((version) => (version === undefined ? [] : [{ name, version }])),
+          ),
+      )).flat()
+    : [];
+  const dependencies = [...declared, ...runtimeDependencies, ...sdkDependencies];
   const installed = new Set(dependencies.map((dependency) => dependency.name));
   const configuredExternal = props.bundle?.input?.external;
   const entryPlugin = effectful
