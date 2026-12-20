@@ -9,8 +9,10 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import { vi } from "vitest";
 import * as Artifacts from "../../bindings/Artifacts.ts";
 import * as RuntimeServices from "../../RuntimeServices.ts";
+import * as Workerd from "../../workerd/Workerd.ts";
 import {
   configProvider,
   localRuntimeLayer,
@@ -116,6 +118,43 @@ const gitStatus = (remote: string, service: string, token: string) =>
   });
 
 describe("local Artifacts", () => {
+  it.live("reopens a stopped namespace on the next Worker bind", () =>
+    Effect.gen(function* () {
+      const workerd = yield* Workerd.Workerd;
+      const serve = workerd.serve;
+      let pid: number | undefined;
+      const exited = Promise.withResolvers<void>();
+      const observer = vi.spyOn(workerd, "serve").mockImplementation((config, args, options) => {
+        if (!config.sockets?.some((socket) => socket.name === "git"))
+          return serve(config, args, options);
+        return serve(config, args, {
+          ...options,
+          onStarted: (started) => {
+            pid = started;
+            options?.onStarted?.(started);
+          },
+          onExit: (exit) => {
+            options?.onExit?.(exit);
+            exited.resolve();
+          },
+        });
+      });
+      try {
+        const request = yield* start();
+        const repo = yield* request<{ id: string; remote: string }>("create");
+        const { plaintext } = yield* request<{ plaintext: string }>("token", { scope: "read" });
+        if (!pid) throw new Error("The namespace host did not start");
+        process.kill(pid, "SIGKILL");
+        yield* Effect.promise(() => exited.promise).pipe(Effect.timeout("5 seconds"));
+        const reopened = yield* start();
+        expect(yield* reopened("get")).toMatchObject({ id: repo.id, remote: repo.remote });
+        expect(yield* gitStatus(repo.remote, "git-upload-pack", plaintext)).toBe(200);
+      } finally {
+        observer.mockRestore();
+      }
+    }).pipe(Effect.scoped, Effect.provide(localRuntimeLayer)),
+  );
+
   it.live("refuses a second owner without interrupting the first", () =>
     Effect.gen(function* () {
       const directory = yield* makeTempDirectory();
