@@ -89,7 +89,7 @@
       },
       "filter": {
         "source": "3a47a775de74ab7f",
-        "same": true
+        "same": "contract"
       },
       "filterMap": {
         "source": "63598059951d97d5",
@@ -101,7 +101,7 @@
       },
       "flatMap": {
         "source": "c1a6281ccf6272e4",
-        "same": true
+        "same": "contract"
       },
       "flatMapNullishOr": {
         "source": "9cc845ce255d5725",
@@ -117,7 +117,7 @@
       },
       "fromNullishOr": {
         "source": "5aedbfc67a8c68a8",
-        "same": "native"
+        "same": "contract"
       },
       "fromNullOr": {
         "source": "a57444998931f045",
@@ -137,11 +137,11 @@
       },
       "getOrElse": {
         "source": "129e8b55c43504ae",
-        "same": "native"
+        "same": "contract"
       },
       "getOrNull": {
         "source": "ac1c63b6b6e41599",
-        "same": "native"
+        "same": "contract"
       },
       "getOrThrow": {
         "source": "d5700112730e3483",
@@ -153,7 +153,7 @@
       },
       "getOrUndefined": {
         "source": "b92fa6f34ee92dc6",
-        "same": "native"
+        "same": "contract"
       },
       "getSuccess": {
         "source": "0851138b89de73f0",
@@ -161,7 +161,7 @@
       },
       "isNone": {
         "source": "86cd3ff495d9ad81",
-        "same": "native"
+        "same": "contract"
       },
       "isOption": {
         "source": "85c247e507a60611",
@@ -169,7 +169,7 @@
       },
       "isSome": {
         "source": "d20ee6888a76dc71",
-        "same": "native"
+        "same": "contract"
       },
       "let": {
         "source": "fb2fc1dc660f90d7",
@@ -213,15 +213,15 @@
       },
       "map": {
         "source": "12c886dc20234a7c",
-        "same": true
+        "same": "contract"
       },
       "match": {
         "source": "a8c2831531d2a39d",
-        "same": true
+        "same": "contract"
       },
       "none": {
         "source": "2d2db45f88696703",
-        "same": "native"
+        "same": "contract"
       },
       "orElse": {
         "source": "8b717818531c5314",
@@ -253,7 +253,7 @@
       },
       "some": {
         "source": "52b5add6a2bd6cb8",
-        "same": "native"
+        "same": "contract"
       },
       "tap": {
         "source": "5832f901b7ad89f7",
@@ -2440,7 +2440,7 @@
       },
       "clamp": {
         "source": "a1a035fc5bebd7d3",
-        "same": true
+        "same": "contract"
       },
       "decrement": {
         "source": "bf3d49e610379e67",

@@ -87,6 +87,16 @@ pub fn exported(name: &str) -> &str {
     name.strip_suffix('_').unwrap_or(name)
 }
 
+include!(concat!(env!("OUT_DIR"), "/contracted.rs"));
+
+/// Whether a contract writes this function of the library: what the prover may run on
+/// what it knows only in part.
+pub fn contracted(module: &str, member: &str) -> bool {
+    CONTRACTED
+        .iter()
+        .any(|(of, name)| *of == module && *name == member)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

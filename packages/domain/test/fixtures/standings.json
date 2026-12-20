@@ -849,6 +849,14 @@
     "Coffer.CountsItsDeposits": "checked (unbounded-whole-number): Deposit is not shown to keep it",
     "models reached": 1
   },
+  "Volume.Volumes": {
+    "Volume.InRange": "proved",
+    "Volume.TurnedOrAtStart": "proved",
+    "Volume.BigTurnsKeepItInRange": "proved",
+    "Volume.AtMostFive": "broken",
+    "Volume.NeverTurned": "broken",
+    "Volume.BetweenBounds": "checked (not-followed): the proof is not followed through the rule: line 9000007, `.identical(…)` is something only a search runs"
+  },
   "Vote.Election": {
     "CastBallotsAreCounted": "proved",
     "WeightIsWhatWasCast": "proved",

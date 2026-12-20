@@ -1,0 +1,171 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, expect, it } from "@effect/vitest";
+import * as EffectNumber from "effect/Number";
+import * as EffectOption from "effect/Option";
+
+// The engine reads a few functions of `effect` from a contract (`crates/symbolic/contracts`):
+// what each one means, written for the prover. A contract is held to effect here: each of its
+// functions is called on every combination of a few values chosen for their edges, both ways a
+// function of two arguments can be called, and has to give what effect itself gives.
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const contracts = path.join(here, "../../../crates/symbolic/contracts");
+// A contract imports from `effect/<Module>`, which resolves from this package: it is read
+// from a copy here.
+const copies = path.join(here, ".contracts");
+
+beforeAll(() => {
+  fs.rmSync(copies, { recursive: true, force: true });
+  fs.mkdirSync(copies, { recursive: true });
+  for (const file of fs.readdirSync(contracts))
+    fs.copyFileSync(path.join(contracts, file), path.join(copies, file));
+});
+afterAll(() => fs.rmSync(copies, { recursive: true, force: true }));
+
+const load = (module: string) =>
+  import(path.join(copies, `${module}.ts`)) as Promise<Record<string, unknown>>;
+
+/** A value as two of them are compared: an option by its tag, and a number by `Object.is`. */
+const canon = (value: unknown): unknown => {
+  if (typeof value === "number")
+    return Object.is(value, -0) ? "-0" : Number.isNaN(value) ? "NaN" : value;
+  if (Array.isArray(value)) return value.map(canon);
+  if (value !== null && typeof value === "object") {
+    const tag = (value as { readonly _tag?: unknown })._tag;
+    if (tag === "None") return { _tag: "None" };
+    if (tag === "Some")
+      return { _tag: "Some", value: canon((value as { readonly value: unknown }).value) };
+    return Object.fromEntries(Object.entries(value).map(([key, held]) => [key, canon(held)]));
+  }
+  return value;
+};
+
+/** What a call came to: a value, or that it threw. */
+const ran = (call: () => unknown) => {
+  try {
+    return { value: canon(call()) };
+  } catch (error) {
+    return { threw: String(error) };
+  }
+};
+
+/** Every list of arguments, one from each pool. */
+const product = (
+  pools: ReadonlyArray<ReadonlyArray<unknown>>,
+): ReadonlyArray<ReadonlyArray<unknown>> =>
+  pools.reduce<ReadonlyArray<ReadonlyArray<unknown>>>(
+    (lists, pool) => lists.flatMap((list) => pool.map((value) => [...list, value])),
+    [[]],
+  );
+
+/**
+ * Hold each named function of a contract to effect's, on every list of arguments the pools
+ * make. A function of two arguments is called with both, and with the first last.
+ */
+const holds = async (
+  module: string,
+  theirs: Record<string, unknown>,
+  functions: Readonly<Record<string, ReadonlyArray<ReadonlyArray<unknown>>>>,
+) => {
+  const ours = await load(module);
+  const wrong: Array<string> = [];
+  for (const [name, pools] of Object.entries(functions)) {
+    const mine = ours[name] as (...args: ReadonlyArray<unknown>) => unknown;
+    const real = theirs[name] as (...args: ReadonlyArray<unknown>) => unknown;
+    expect(typeof mine, `contracts/${module}.ts writes ${name}`).toBe("function");
+    for (const args of product(pools)) {
+      const calls: Array<readonly [string, () => unknown, () => unknown]> = [
+        [`${name}(…)`, () => mine(...args), () => real(...args)],
+      ];
+      if (args.length === 2) {
+        calls.push([
+          `${name}(second)(first)`,
+          () => (mine(args[1]) as (first: unknown) => unknown)(args[0]),
+          () => (real(args[1]) as (first: unknown) => unknown)(args[0]),
+        ]);
+      }
+      for (const [form, ofMine, ofTheirs] of calls) {
+        const a = ran(ofMine);
+        const b = ran(ofTheirs);
+        if (JSON.stringify(a) !== JSON.stringify(b)) {
+          wrong.push(
+            `${module}.${form} on ${JSON.stringify(canon(args))}: ${JSON.stringify(a)}, effect ${JSON.stringify(b)}`,
+          );
+        }
+      }
+    }
+  }
+  return wrong;
+};
+
+const numbers = [
+  0,
+  -0,
+  1,
+  -1,
+  2.5,
+  10,
+  11,
+  Number.NaN,
+  Number.POSITIVE_INFINITY,
+  Number.NEGATIVE_INFINITY,
+];
+const values = [0, -0, 1, Number.NaN, "", "a", null, undefined, false, [1], { a: 1 }];
+const options = [
+  EffectOption.none(),
+  ...values.map((value) => EffectOption.some(value)),
+  EffectOption.some(EffectOption.some(1)),
+  EffectOption.some(EffectOption.none()),
+];
+
+it("each function of a contract gives what effect gives, on every value at an edge", async () => {
+  const wrong = [
+    ...(await holds("Option", EffectOption as unknown as Record<string, unknown>, {
+      none: [],
+      some: [values],
+      isNone: [options],
+      isSome: [options],
+      fromNullishOr: [values],
+      match: [options, [{ onNone: () => "none", onSome: (value: unknown) => [value] }]],
+      getOrElse: [options, [() => "else", () => undefined]],
+      getOrNull: [options],
+      getOrUndefined: [options],
+      map: [options, [(value: unknown) => value, (value: unknown) => [value], () => undefined]],
+      flatMap: [
+        options,
+        [
+          () => EffectOption.none(),
+          (value: unknown) => EffectOption.some(value),
+          (value: unknown) => EffectOption.some([value]),
+        ],
+      ],
+      filter: [options, [() => true, () => false, (value: unknown) => Boolean(value)]],
+    })),
+    ...(await holds("Number", EffectNumber as unknown as Record<string, unknown>, {
+      clamp: [
+        numbers,
+        [
+          { minimum: 0, maximum: 10 },
+          { minimum: -0, maximum: 0 },
+          { minimum: 10, maximum: 0 },
+          { minimum: Number.NaN, maximum: 10 },
+          { minimum: 0, maximum: Number.NaN },
+          { minimum: Number.NEGATIVE_INFINITY, maximum: Number.POSITIVE_INFINITY },
+        ],
+      ],
+    })),
+  ];
+  expect(wrong).toEqual([]);
+});
+
+it("every contract is held to effect here", () => {
+  // A contract no case above calls is not checked against effect: say so.
+  const held = new Set(["Option", "Number"]);
+  const written = fs
+    .readdirSync(contracts)
+    .filter((file) => file.endsWith(".ts"))
+    .map((file) => file.slice(0, -3));
+  expect(written.filter((module) => !held.has(module))).toEqual([]);
+});

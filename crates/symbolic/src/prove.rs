@@ -1621,6 +1621,20 @@ impl<'m> Run<'m> {
                                 _ => Err(gave_up()),
                             }
                         }
+                        // Any other function a contract writes: the contract, run on what is
+                        // known of what it is given, as the model's own code is. The rest of
+                        // the library is run only on what is known whole.
+                        Lib::Member(module, member)
+                            if crate::prelude::contracted(
+                                self.program.names.text(*module),
+                                self.program.names.text(*member),
+                            ) =>
+                        {
+                            match self.program.library_of(*module, *member) {
+                                Some(Ok(function)) => self.call(&S::Val(function), args, line),
+                                _ => Err(gave_up()),
+                            }
+                        }
                         _ => Err(gave_up()),
                     },
                     _ => Err(gave_up()),

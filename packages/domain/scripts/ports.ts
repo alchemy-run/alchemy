@@ -130,8 +130,11 @@ const print = (text: string): string =>
 interface Port {
   /** A print of the function as the library writes it. */
   readonly source: string;
-  /** Whether the prelude writes it as the library does: `native` where the engine answers it itself. */
-  readonly same: boolean | "native";
+  /**
+   * Whether the prelude writes it as the library does: `native` where the engine answers it
+   * itself, `contract` where a contract of `crates/symbolic/contracts` says what it means.
+   */
+  readonly same: boolean | "native" | "contract";
 }
 
 interface Ports {
@@ -139,6 +142,15 @@ interface Ports {
   readonly internals: Readonly<Record<string, string>>;
   readonly modules: Readonly<Record<string, Readonly<Record<string, Port>>>>;
 }
+
+/** The functions each module's contract writes. */
+const contracted = (module: string): ReadonlySet<string> => {
+  const file = path.join(here, "../../../crates/symbolic/contracts", `${module}.ts`);
+  if (!fs.existsSync(file)) return new Set();
+  return new Set(
+    [...fs.readFileSync(file, "utf8").matchAll(/^export const (\w+)/gm)].map(([, name]) => name!),
+  );
+};
 
 const ports = (): Ports => {
   const modules = [
@@ -176,6 +188,7 @@ const ports = (): Ports => {
   const out: Record<string, Record<string, Port>> = {};
   for (const module of modules) {
     const library = declared(theirs[module]!);
+    const contract = contracted(module);
     const written = declared(ours[module] ?? "");
     const names = table
       .filter((row) => row.kind === "library" && row.runs && row.name.startsWith(`${module}.`))
@@ -190,7 +203,7 @@ const ports = (): Ports => {
           name,
           {
             source: print(source),
-            same: port === undefined ? "native" : port === source,
+            same: contract.has(name) ? "contract" : port === undefined ? "native" : port === source,
           } satisfies Port,
         ];
       }),
@@ -265,6 +278,7 @@ if (flags.has("--write")) {
       same: all.filter((port) => port.same === true).length,
       edited: all.filter((port) => port.same === false).length,
       native: all.filter((port) => port.same === "native").length,
+      contract: all.filter((port) => port.same === "contract").length,
     };
   });
   const pad = (text: string | number, width: number) => String(text).padEnd(width);
@@ -275,27 +289,33 @@ if (flags.has("--write")) {
         console.error(`${module} is no module the engine runs any of`);
         process.exit(2);
       }
-      for (const kind of [false, "native", true] as const) {
+      for (const kind of [false, "native", "contract", true] as const) {
         const of = Object.entries(functions).filter(([, port]) => port.same === kind);
         const title =
           kind === true
             ? "the library's own code"
             : kind === false
               ? "changed by hand"
-              : "answered by the engine";
+              : kind === "contract"
+                ? "written by a contract"
+                : "answered by the engine";
         console.log(`\n${title} (${of.length})\n  ${of.map(([name]) => name).join("  ")}`);
       }
     }
   } else {
     console.log(`effect ${effectVersion}\n`);
-    console.log(`${pad("module", 16)}${pad("as written", 12)}${pad("by hand", 9)}engine`);
+    console.log(
+      `${pad("module", 16)}${pad("as written", 12)}${pad("by hand", 9)}${pad("engine", 8)}contract`,
+    );
     for (const row of rows) {
-      console.log(`${pad(row.module, 16)}${pad(row.same, 12)}${pad(row.edited, 9)}${row.native}`);
+      console.log(
+        `${pad(row.module, 16)}${pad(row.same, 12)}${pad(row.edited, 9)}${pad(row.native, 8)}${row.contract}`,
+      );
     }
-    const sum = (key: "same" | "edited" | "native") =>
+    const sum = (key: "same" | "edited" | "native" | "contract") =>
       rows.reduce((total, row) => total + row[key], 0);
     console.log(
-      `\n${sum("same")} are the library's own code, ${sum("edited")} were changed by hand, ${sum("native")} the engine answers itself`,
+      `\n${sum("same")} are the library's own code, ${sum("edited")} were changed by hand, ${sum("native")} the engine answers itself, ${sum("contract")} are written by a contract`,
     );
   }
 }

@@ -7,6 +7,7 @@ import { Baskets, BasketsApi } from "./fixtures/Basket.model.ts";
 import { Tallies, TalliesApi } from "./fixtures/Counted.model.ts";
 import { Faces, FacesApi } from "./fixtures/Face.model.ts";
 import { Stalls, StallsApi } from "./fixtures/Stalls.model.ts";
+import { Volumes, VolumesApi } from "./fixtures/Volume.model.ts";
 
 // What a proof follows, each with a rule beside it that is not so: one proved where the
 // other is broken is a proof that reads the code, and not one that says yes to anything.
@@ -296,4 +297,34 @@ it.effect(
       expect(said(report)).toEqual({ "Tally.ATallyIsNeverNegative": "proved" });
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
+);
+
+it.effect(
+  "a rule is proved through the library where a contract says what its functions do",
+  () =>
+    Effect.gen(function* () {
+      // `Number.clamp`, `Option.map`, `Option.filter` and `Option.getOrElse` are read from
+      // their contracts (`crates/symbolic/contracts`), which a test holds to effect itself.
+      const report = yield* Native.check(Volumes, {
+        source: fixture("Volume.model.ts"),
+        apis: [VolumesApi],
+        proofs: true,
+      });
+      expect(report.unread ?? []).toEqual([]);
+      const standing = said(report);
+      expect({
+        ...standing,
+        "Volume.BetweenBounds": standing["Volume.BetweenBounds"]?.split(":")[0],
+      }).toEqual({
+        "Volume.InRange": "proved",
+        "Volume.TurnedOrAtStart": "proved",
+        "Volume.BigTurnsKeepItInRange": "proved",
+        "Volume.AtMostFive": "broken",
+        "Volume.NeverTurned": "broken",
+        // A function of the library with no contract is run only on what is known whole: the
+        // rule is held by the search alone.
+        "Volume.BetweenBounds": "checked",
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
 );
