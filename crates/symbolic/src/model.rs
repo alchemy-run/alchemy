@@ -540,6 +540,148 @@ pub struct RuleReport {
     /// found: what is not shown to keep it, or what of the model the proof does not follow.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unproved: Option<String>,
+    /// The same as data: what kind of reason, what was being run, the state and the input
+    /// the solver gave, and what would change it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<Why>,
+    /// It is `proved`, and only with these taken of the state a command finds: rules nobody
+    /// declared, that the engine tried or the solver found. Each is one a proof needs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inferred: Vec<Suggested>,
+}
+
+/// Where in the model's files a piece of code is.
+#[derive(Serialize, Clone, PartialEq)]
+pub struct At {
+    pub file: String,
+    pub line: u32,
+    /// The code, in a few words: `.length`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub code: String,
+}
+
+/// A state and an input a rule is not kept from.
+#[derive(Serialize, Clone, Default)]
+pub struct Example {
+    /// The command, decision or rewrite that was being run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// The way through it: `records Paid`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub way: Option<String>,
+    /// Each field of the state the solver named, with its value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<serde_json::Value>,
+    /// Each field of the command it named.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<serde_json::Value>,
+}
+
+/// Why a rule left `checked` is not proved, as data.
+#[derive(Serialize, Clone, Default)]
+pub struct Why {
+    /// `not-inductive`, `schema-not-kept`, `starts-false`, `not-followed`,
+    /// `unbounded-whole-number`, `solver-gave-up`, or `unreached` for what the model says
+    /// can happen.
+    pub reason: &'static str,
+    #[serde(flatten)]
+    pub example: Example,
+    /// Whether a search reached the state: `true` with the commands that get there,
+    /// `false` where the search reached every model there is and it was none of them.
+    /// Nothing where the search stopped before that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reached: Option<bool>,
+    /// The values each field of the aggregate's state took in the search: the first few,
+    /// and for a number the least and the most.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen: Option<serde_json::Value>,
+    /// How many models the search that says so reached, and whether those are all there are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub searched: Option<Searched>,
+    /// The code a proof does not follow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<At>,
+    /// The rules nobody declared that were tried of the aggregate, and whether each is kept.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tried: Vec<Tried>,
+    /// What would change it, the likeliest first.
+    pub fixes: Vec<Fix>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Searched {
+    pub states: usize,
+    /// No sequence of any length leaves a model that was not reached.
+    pub complete: bool,
+    /// The most commands in a sequence, where the request named one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub depth: Option<u32>,
+}
+
+/// A rule nobody declared, that the engine tried.
+#[derive(Serialize, Clone)]
+pub struct Tried {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+    /// Every command keeps it, together with the rest that are kept.
+    pub kept: bool,
+}
+
+/// A rule to declare, as source.
+#[derive(Serialize, Clone)]
+pub struct Suggested {
+    /// The aggregate to declare it under, in its `invariants`.
+    pub aggregate: String,
+    /// A name for it, made from what it says. None for one the solver found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The rule as TypeScript: `(wallet) => wallet.held <= wallet.balance`. None where it
+    /// could not be written so, or where the rule written out did not carry the proof.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+    /// `guess`: a simple thing tried of whole numbers. `kind`: a declared rule said of
+    /// another kind of state. `solver`: what the solver found the rule rests on.
+    pub from: &'static str,
+    /// What breaks the rule where this is not taken.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub without: Option<Example>,
+}
+
+/// One thing that would change how a rule stands.
+#[derive(Serialize, Clone)]
+#[serde(tag = "fix", rename_all = "kebab-case")]
+pub enum Fix {
+    /// Declare a rule of the aggregate: the one given, or one that rules out `state`.
+    Declare {
+        aggregate: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rule: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        excludes: Option<serde_json::Value>,
+    },
+    /// Give a field of a command a most.
+    Bound {
+        command: String,
+        field: String,
+        /// `Schema.isLessThanOrEqualTo(4294967296)`.
+        check: String,
+    },
+    /// Write the code another way.
+    Rewrite {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        at: Option<At>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        instead: Option<String>,
+    },
+    /// Search further: the option of `Verify.model` to change.
+    Search { option: &'static str },
+    /// Start an instance where the rule holds.
+    Initial { aggregate: String },
+    /// Install a solver, or give it longer.
+    Solver,
 }
 
 /// How much a run's proofs asked.

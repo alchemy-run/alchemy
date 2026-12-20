@@ -329,6 +329,8 @@ struct Query {
     text: String,
     /// What was being run when it was asked: the command, where it is one.
     by: Option<Sym>,
+    /// The way through it the question is of, as a report says it: `records Paid`.
+    way: Option<String>,
 }
 
 /// The most a whole number is and is still held exactly: `Number.MAX_SAFE_INTEGER`.
@@ -2866,6 +2868,7 @@ impl<'m> Run<'m> {
             check,
             text,
             by: None,
+            way: None,
         });
     }
 
@@ -3297,6 +3300,14 @@ impl<'m> Run<'m> {
                 check.of == aggregate.name && (check.transition || assumed.contains(at))
             })
             .collect();
+        // The way taken, as a report says it: what it records.
+        let mut recorded: Vec<String> = Vec::new();
+        for event in &events {
+            if let Ok(S::Val(Value::Str(tag))) = self.member(event, program.tag) {
+                recorded.push(tag.to_string());
+            }
+        }
+        let first = queries.len();
         for at in asked {
             let check = &self.model.checks[at];
             let given = if check.transition {
@@ -3315,6 +3326,11 @@ impl<'m> Run<'m> {
             let held = self.held(&check.rule, vec![given])?;
             let held = self.truth(&held);
             self.ask(at, held, queries);
+        }
+        if !recorded.is_empty() {
+            for query in &mut queries[first..] {
+                query.way = Some(format!("records {}", recorded.join(", ")));
+            }
         }
         if self.given.related.iter().any(|at| {
             self.model.relations[*at]
@@ -7991,7 +8007,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
     // Why none of the rules still tried is proved: said of each.
     let none = |rules: &[usize], said: String| {
         for at in rules {
-            why(Whom::Rule(*at), Reason::Said(said.clone()));
+            why(Whom::Rule(*at), Reason::Said(Code::NotFollowed, said.clone()));
         }
         Vec::new()
     };
@@ -8055,7 +8071,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
             if !held {
                 why(
                     Whom::Rule(*at),
-                    Reason::Said("it does not hold of a model nothing has recorded in".to_string()),
+                    Reason::Said(Code::StartsFalse, "it does not hold of a model nothing has recorded in".to_string()),
                 );
             }
             held
@@ -8087,7 +8103,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
                         ));
                         why(
                             Whom::Rule(*at),
-                            Reason::Said(unstepped(program.names.text(command.class))),
+                            Reason::Said(Code::NotFollowed, unstepped(program.names.text(command.class))),
                         );
                     }
                     ran
@@ -8103,7 +8119,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
                 if !ran {
                     why(
                         Whom::Rule(*at),
-                        Reason::Said(unstepped(program.names.text(decision.name))),
+                        Reason::Said(Code::NotFollowed, unstepped(program.names.text(decision.name))),
                     );
                 }
                 ran
@@ -8230,6 +8246,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
                     Whom::Rule(*at),
                     Reason::Open {
                         by: query.by,
+                        way: query.way.clone(),
                         text: query.text.clone(),
                         schema: false,
                     },
@@ -9127,7 +9144,7 @@ static UNRUN: std::sync::Mutex<Option<Sym>> = std::sync::Mutex::new(None);
 /// Whose proof a reason is of: one rule's, by its place among the model's checks, or
 /// everything an aggregate declares, by the aggregate's place.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Whom {
+pub enum Whom {
     Check(usize),
     Aggregate(usize),
     /// One of the model's own rules, by its place among them.
@@ -9139,21 +9156,143 @@ enum Whom {
 /// Why a proof was not had.
 #[derive(Clone)]
 enum Reason {
-    /// Something of the model the proof does not follow, said as it is reported.
-    Said(String),
+    /// Something of the model the proof does not follow, said as it is reported, with what
+    /// kind of reason it is.
+    Said(Code, String),
     /// The solver did not say the rule is kept here: what was being run, and what it was
     /// asked. `schema` where what is not kept is what the state's schema says.
     Open {
         by: Option<Sym>,
         text: String,
         schema: bool,
+        way: Option<String>,
     },
+}
+
+/// What kind of reason a proof was not had for: what a report's `why.reason` says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Code {
+    /// One step does not keep the rule, from a state the rules proved allow.
+    NotInductive,
+    /// A step is not shown to leave a state the schema allows.
+    SchemaNotKept,
+    /// It is false of where an instance starts.
+    StartsFalse,
+    /// Code a proof does not follow: only a search runs it.
+    NotFollowed,
+    /// A whole number a step can take past the ones JavaScript holds exactly.
+    UnboundedWholeNumber,
+    /// The solver gave no answer.
+    SolverGaveUp,
+}
+
+impl Code {
+    pub fn text(self) -> &'static str {
+        match self {
+            Code::NotInductive => "not-inductive",
+            Code::SchemaNotKept => "schema-not-kept",
+            Code::StartsFalse => "starts-false",
+            Code::NotFollowed => "not-followed",
+            Code::UnboundedWholeNumber => "unbounded-whole-number",
+            Code::SolverGaveUp => "solver-gave-up",
+        }
+    }
 }
 
 /// Whether a proof may take whole numbers to stay ones held exactly where no step is shown
 /// to keep them so. It may not, unless the request says so: such a proof is of numbers the
 /// real code does not have.
 pub static LENIENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The rules nobody declared that are left untried, each by its place among the model's
+/// checks: how it is found out which of them a proof needs.
+static WITHOUT: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+/// Leave these rules nobody declared untried, in every proof from here on.
+pub fn without(helpers: Vec<usize>) {
+    *WITHOUT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = helpers;
+}
+
+/// The rules the last proofs took of the state a command finds, each by its place.
+static TAKEN: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+pub fn taken() -> Vec<usize> {
+    TAKEN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// What the solver found a rule rests on: the rule's place among the model's checks, the
+/// solver's own words for it, and each word of the state it is said of, as the fields that
+/// lead to it.
+type Found = (usize, String, Vec<Vec<Sym>>);
+static FOUND: std::sync::Mutex<Vec<Found>> = std::sync::Mutex::new(Vec::new());
+
+pub fn found() -> Vec<Found> {
+    FOUND
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// What the proofs have said so far of why, and of whole numbers: kept to be given back
+/// once proofs tried only to learn something have been.
+pub struct Kept {
+    why: Vec<(Whom, Reason)>,
+    loose: Vec<(usize, Option<Sym>, String)>,
+    grows: Vec<(usize, usize)>,
+    found: Vec<Found>,
+}
+
+pub fn hold() -> Kept {
+    Kept {
+        why: WHY
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone(),
+        loose: LOOSE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone(),
+        grows: GROWS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone(),
+        found: found(),
+    }
+}
+
+pub fn give_back(kept: &Kept) {
+    *WHY.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = kept.why.clone();
+    *LOOSE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = kept.loose.clone();
+    *GROWS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = kept.grows.clone();
+    *FOUND.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = kept.found.clone();
+}
+
+/// Forget why: the next proofs say it anew.
+pub fn forget() {
+    WHY.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+}
+
+/// Why the last proofs did not prove one rule, where they said.
+pub fn told(model: &Model, solver: &str, whom: Whom) -> Option<Told> {
+    let all = WHY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let reason = all
+        .iter()
+        .find(|(known, _)| *known == whom)
+        .map(|(_, reason)| reason)?;
+    let of = match whom {
+        Whom::Check(at) => Some(model.checks[at].of),
+        _ => None,
+    };
+    reported(model, solver, vec![Some((reason, of))]).pop().flatten()
+}
 
 /// The first reason found for each: what comes later was found with less assumed.
 static WHY: std::sync::Mutex<Vec<(Whom, Reason)>> = std::sync::Mutex::new(Vec::new());
@@ -9172,6 +9311,7 @@ fn open(model: &Model, query: &Query) {
         by: query.by,
         text: query.text.clone(),
         schema,
+        way: query.way.clone(),
     };
     if query.check < model.checks.len() {
         why(Whom::Check(query.check), reason(false));
@@ -9334,13 +9474,13 @@ pub fn tried_by_proofs(model: &Model, solver: &str) -> Vec<(Sym, Option<String>,
 /// of `model.checks`, in order. Said of a rule that is left `checked`. Where the solver
 /// did not say a rule is kept, it is asked for a state and a command that would break it:
 /// a state the rules proved allow, which need not be one that is ever reached.
-pub fn unproved(model: &Model, solver: &str, of: &[usize]) -> Vec<Option<String>> {
+pub fn unproved(model: &Model, solver: &str, of: &[usize]) -> Vec<Option<Told>> {
     let all = WHY
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
     let place = |name: Sym| model.aggregates.iter().position(|one| one.name == name);
-    let found: Vec<Option<&Reason>> = (0..model.checks.len())
+    let found: Vec<Option<(&Reason, Option<Sym>)>> = (0..model.checks.len())
         .map(|at| {
             if !of.contains(&at) {
                 return None;
@@ -9350,7 +9490,7 @@ pub fn unproved(model: &Model, solver: &str, of: &[usize]) -> Vec<Option<String>
             all.iter()
                 .find(|(whom, _)| Some(*whom) == whole)
                 .or_else(|| all.iter().find(|(whom, _)| *whom == Whom::Check(at)))
-                .map(|(_, reason)| reason)
+                .map(|(_, reason)| (reason, Some(model.checks[at].of)))
         })
         .collect();
     let mut all = reported(model, solver, found);
@@ -9368,12 +9508,60 @@ pub fn unproved(model: &Model, solver: &str, of: &[usize]) -> Vec<Option<String>
         };
         // The state the solver gave is of numbers that are any at all: it is no example of
         // what the real code does, and is not said.
-        if let Some((first, _)) = said.split_once('\n') {
-            *said = first.to_string();
+        if let Some((first, _)) = said.text.split_once('\n') {
+            said.text = first.to_string();
         }
-        said.push_str(&rounds(model, model.checks[at].of, *by));
+        said.text.push_str(&rounds(model, model.checks[at].of, *by));
+        said.why.reason = Code::UnboundedWholeNumber.text();
+        said.why.example.state = None;
+        said.why.example.input = None;
+        said.why.fixes = bounds(model, *by);
     }
     all
+}
+
+/// A reason as it is reported: in words, and as data.
+pub struct Told {
+    pub text: String,
+    pub why: crate::model::Why,
+}
+
+/// What to give a most, for whole numbers to stay exact: each whole number a command takes
+/// that its schema gives none.
+fn bounds(model: &Model, by: Option<Sym>) -> Vec<crate::model::Fix> {
+    let names = &model.program.names;
+    let (stride, _) = STRIDES[STRIDES.len() - 1];
+    let commands = model
+        .aggregates
+        .iter()
+        .flat_map(|aggregate| &aggregate.commands)
+        .chain(model.decisions.iter().map(|decision| &decision.command));
+    let mut fixes = Vec::new();
+    for command in commands.filter(|command| Some(command.class) == by) {
+        let Some(Type::Struct { fields, .. }) = &command.input else {
+            continue;
+        };
+        for (field, ty) in fields {
+            if let Type::Num {
+                int: true,
+                max: None,
+                xmax: None,
+                ..
+            } = ty
+            {
+                fixes.push(crate::model::Fix::Bound {
+                    command: names.text(command.class).to_string(),
+                    field: field.clone(),
+                    check: format!("Schema.isLessThanOrEqualTo({stride})"),
+                });
+            }
+        }
+    }
+    fixes.push(crate::model::Fix::Rewrite {
+        at: None,
+        instead: Some("refuse in `decide` what would take a whole number past a limit".to_string()),
+    });
+    fixes
 }
 
 /// What is said with a rule left unproved of an aggregate whose whole numbers a step can
@@ -9395,7 +9583,7 @@ pub fn unproved_whole(
     solver: &str,
     rules: &[usize],
     relations: &[usize],
-) -> (Vec<Option<String>>, Vec<Option<String>>) {
+) -> (Vec<Option<Told>>, Vec<Option<Told>>) {
     let all = WHY
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -9405,33 +9593,43 @@ pub fn unproved_whole(
             .find(|(known, _)| *known == whom)
             .map(|(_, reason)| reason)
     };
-    let mut found: Vec<Option<&Reason>> = (0..model.rules.len())
-        .map(|at| rules.contains(&at).then(|| of(Whom::Rule(at))).flatten())
+    let mut found: Vec<Option<(&Reason, Option<Sym>)>> = (0..model.rules.len())
+        .map(|at| {
+            rules
+                .contains(&at)
+                .then(|| of(Whom::Rule(at)))
+                .flatten()
+                .map(|reason| (reason, None))
+        })
         .collect();
     found.extend((0..model.relations.len()).map(|at| {
         if !relations.contains(&at) {
             return None;
         }
         // What stops every proof of an aggregate it is over stops this one too.
-        of(Whom::Relation(at)).or_else(|| {
-            model.relations[at].over.iter().find_map(|(_, over)| {
-                let place = model.aggregates.iter().position(|one| one.name == *over)?;
-                of(Whom::Aggregate(place))
+        of(Whom::Relation(at))
+            .or_else(|| {
+                model.relations[at].over.iter().find_map(|(_, over)| {
+                    let place = model.aggregates.iter().position(|one| one.name == *over)?;
+                    of(Whom::Aggregate(place))
+                })
             })
-        })
+            .map(|reason| (reason, None))
     }));
     let mut all = reported(model, solver, found);
     let related = all.split_off(model.rules.len());
     (all, related)
 }
 
-/// Each reason as it is reported: one the solver left open is asked for an example.
-fn reported(model: &Model, solver: &str, found: Vec<Option<&Reason>>) -> Vec<Option<String>> {
+/// Each reason as it is reported: one the solver left open is asked for an example. With
+/// each reason goes the aggregate the rule is of, where it is of one.
+fn reported(model: &Model, solver: &str, found: Vec<Option<(&Reason, Option<Sym>)>>) -> Vec<Option<Told>> {
+    use crate::model::{Example, Fix, Why};
     let names = &model.program.names;
     let texts: Vec<&str> = found
         .iter()
         .filter_map(|reason| match reason {
-            Some(Reason::Open { text, .. }) => Some(text.as_str()),
+            Some((Reason::Open { text, .. }, _)) => Some(text.as_str()),
             _ => None,
         })
         .collect();
@@ -9439,9 +9637,43 @@ fn reported(model: &Model, solver: &str, found: Vec<Option<&Reason>>) -> Vec<Opt
     found
         .into_iter()
         .map(|reason| {
-            Some(match reason? {
-                Reason::Said(said) => said.clone(),
-                Reason::Open { by, text, schema } => {
+            let (reason, of) = reason?;
+            let aggregate = of
+                .filter(|of| model.aggregates.iter().any(|one| one.name == *of))
+                .map(|of| names.text(of).to_string());
+            Some(match reason {
+                Reason::Said(code, said) => {
+                    let at = crate::feedback::at(model, said);
+                    let fixes = match code {
+                        Code::StartsFalse => aggregate
+                            .clone()
+                            .map(|aggregate| Fix::Initial { aggregate })
+                            .into_iter()
+                            .collect(),
+                        Code::SolverGaveUp => vec![Fix::Solver],
+                        Code::UnboundedWholeNumber => vec![Fix::Rewrite {
+                            at: None,
+                            instead: Some(
+                                "give the whole numbers the commands take a most, or refuse in `decide` what would take one past a limit"
+                                    .to_string(),
+                            ),
+                        }],
+                        _ => vec![Fix::Rewrite {
+                            instead: at.as_ref().and_then(|at| crate::feedback::instead(&at.code)),
+                            at: at.clone(),
+                        }],
+                    };
+                    Told {
+                        text: said.clone(),
+                        why: Why {
+                            reason: code.text(),
+                            at,
+                            fixes,
+                            ..Why::default()
+                        },
+                    }
+                }
+                Reason::Open { by, text, schema, way } => {
                     let by = by.map_or("a step".to_string(), |by| names.text(by).to_string());
                     let kept = if *schema {
                         "leave a state its schema allows"
@@ -9449,15 +9681,30 @@ fn reported(model: &Model, solver: &str, found: Vec<Option<&Reason>>) -> Vec<Opt
                         "keep it"
                     };
                     let mut said = format!("{by} is not shown to {kept}");
+                    let mut why = Why {
+                        reason: if *schema {
+                            Code::SchemaNotKept.text()
+                        } else {
+                            Code::NotInductive.text()
+                        },
+                        example: Example {
+                            by: Some(by.clone()),
+                            way: way.clone(),
+                            ..Example::default()
+                        },
+                        ..Why::default()
+                    };
                     match models.next().flatten() {
                         Some(model) => {
                             let (state, command) = example(text, &model);
                             let mut from = Vec::new();
                             if !state.is_empty() {
                                 from.push(format!("a state with {}", state.join(", ")));
+                                why.example.state = Some(crate::feedback::fields(&state));
                             }
                             if !command.is_empty() {
                                 from.push(format!("a command with {}", command.join(", ")));
+                                why.example.input = Some(crate::feedback::fields(&command));
                             }
                             if !from.is_empty() {
                                 said.push_str(&format!("\nfrom {}", from.join(", by ")));
@@ -9465,10 +9712,32 @@ fn reported(model: &Model, solver: &str, found: Vec<Option<&Reason>>) -> Vec<Opt
                                     "\nthe rules proved allow that state: it need not be one that is reached",
                                 );
                             }
+                            if *schema {
+                                why.fixes.push(Fix::Rewrite {
+                                    at: None,
+                                    instead: Some(format!(
+                                        "refuse in `decide` what would take the state outside what its schema allows, or say in the schema of what {by} is given what it can be"
+                                    )),
+                                });
+                            } else {
+                                if let Some(aggregate) = &aggregate {
+                                    why.fixes.push(Fix::Declare {
+                                        aggregate: aggregate.clone(),
+                                        name: None,
+                                        rule: None,
+                                        excludes: why.example.state.clone(),
+                                    });
+                                }
+                                why.fixes.push(Fix::Search { option: "depth" });
+                            }
                         }
-                        None => said.push_str(": the solver gave no answer in time"),
+                        None => {
+                            said.push_str(": the solver gave no answer in time");
+                            why.reason = Code::SolverGaveUp.text();
+                            why.fixes.push(Fix::Solver);
+                        }
                     }
-                    said
+                    Told { text: said, why }
                 }
             })
         })
@@ -9524,11 +9793,14 @@ fn proved_by(model: &Model, decision: &crate::model::Decision, solver: &str) -> 
         for at in &asked {
             why(
                 Whom::Check(*at),
-                Reason::Said(format!(
-                    "the proof is not followed through {}{}",
-                    model.program.names.text(decision.name),
-                    stopped_at
-                )),
+                Reason::Said(
+                    Code::NotFollowed,
+                    format!(
+                        "the proof is not followed through {}{}",
+                        model.program.names.text(decision.name),
+                        stopped_at
+                    ),
+                ),
             );
         }
     }
@@ -10091,7 +10363,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             };
             match stops {
                 Some(stops) => {
-                    why(Whom::Aggregate(at), Reason::Said(stops));
+                    why(Whom::Aggregate(at), Reason::Said(Code::NotFollowed, stops));
                     false
                 }
                 None => true,
@@ -10099,9 +10371,16 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         })
         .collect();
     let place = |name: Sym| model.aggregates.iter().position(|one| one.name == name);
+    let without = WITHOUT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     let mut assumed: Vec<usize> = (0..model.checks.len())
         .filter(|at| {
             let check = &model.checks[*at];
+            if check.helper && without.contains(at) {
+                return false;
+            }
             let Some(aggregate) = place(check.of).filter(|at| provable[*at]) else {
                 return false;
             };
@@ -10119,14 +10398,20 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 Ok(_) => {
                     why(
                         Whom::Check(*at),
-                        Reason::Said("it does not hold of where an instance starts".to_string()),
+                        Reason::Said(
+                            Code::StartsFalse,
+                            "it does not hold of where an instance starts".to_string(),
+                        ),
                     );
                     false
                 }
                 Err(_) => {
                     why(
                         Whom::Check(*at),
-                        Reason::Said("the rule has something only a search runs".to_string()),
+                        Reason::Said(
+                            Code::NotFollowed,
+                            "the rule has something only a search runs".to_string(),
+                        ),
                     );
                     false
                 }
@@ -10170,7 +10455,10 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         }
         why(
             Whom::Check(*at),
-            Reason::Said(format!("the proof is not followed through the rule{}", stopped())),
+            Reason::Said(
+                Code::NotFollowed,
+                format!("the proof is not followed through the rule{}", stopped()),
+            ),
         );
         false
     });
@@ -10185,10 +10473,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             ));
             why(
                 Whom::Aggregate(at),
-                Reason::Said(format!(
-                    "a rewrite of {} is not read, so no proof speaks for what it leaves",
-                    model.program.names.text(*unread)
-                )),
+                Reason::Said(
+                    Code::NotFollowed,
+                    format!(
+                        "a rewrite of {} is not read, so no proof speaks for what it leaves",
+                        model.program.names.text(*unread)
+                    ),
+                ),
             );
             provable[at] = false;
         }
@@ -10210,10 +10501,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 ));
                 why(
                     Whom::Aggregate(at),
-                    Reason::Said(format!(
-                        "the proof does not follow the rewrite {}",
-                        model.program.names.text(rewrite.name)
-                    )),
+                    Reason::Said(
+                        Code::NotFollowed,
+                        format!(
+                            "the proof does not follow the rewrite {}",
+                            model.program.names.text(rewrite.name)
+                        ),
+                    ),
                 );
                 provable[at] = false;
             }
@@ -10227,10 +10521,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             ));
             why(
                 Whom::Aggregate(at),
-                Reason::Said(format!(
-                    "a compaction of {} is not read, so no proof speaks for what it leaves",
-                    model.program.names.text(*of)
-                )),
+                Reason::Said(
+                    Code::NotFollowed,
+                    format!(
+                        "a compaction of {} is not read, so no proof speaks for what it leaves",
+                        model.program.names.text(*of)
+                    ),
+                ),
             );
             provable[at] = false;
         }
@@ -10244,7 +10541,10 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             if over.len() != 2 {
                 why(
                     Whom::Relation(*at),
-                    Reason::Said("a proof of a relation is had only of one over two instances".to_string()),
+                    Reason::Said(
+                        Code::NotFollowed,
+                        "a proof of a relation is had only of one over two instances".to_string(),
+                    ),
                 );
                 return false;
             }
@@ -10253,10 +10553,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 if !held {
                     why(
                         Whom::Relation(*at),
-                        Reason::Said(format!(
-                            "nothing is proved of {}, which it is over",
-                            model.program.names.text(*of)
-                        )),
+                        Reason::Said(
+                            Code::NotFollowed,
+                            format!(
+                                "nothing is proved of {}, which it is over",
+                                model.program.names.text(*of)
+                            ),
+                        ),
                     );
                 }
                 held
@@ -10284,10 +10587,10 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                     ));
                     why(
                         Whom::Relation(at),
-                        Reason::Said(format!(
-                            "the proof is not followed through the relation{}",
-                            stopped()
-                        )),
+                        Reason::Said(
+                            Code::NotFollowed,
+                            format!("the proof is not followed through the relation{}", stopped()),
+                        ),
                     );
                     related.retain(|one| *one != at);
                     changed = true;
@@ -10316,17 +10619,20 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                         .take();
                     why(
                         Whom::Aggregate(at),
-                        Reason::Said(match unrun {
-                            Some(command) => format!(
-                                "the proof is not followed through {}{}",
-                                model.program.names.text(command),
-                                stopped()
-                            ),
-                            None => format!(
-                                "the proof does not follow a command of {}",
-                                model.program.names.text(aggregate.name)
-                            ),
-                        }),
+                        Reason::Said(
+                            Code::NotFollowed,
+                            match unrun {
+                                Some(command) => format!(
+                                    "the proof is not followed through {}{}",
+                                    model.program.names.text(command),
+                                    stopped()
+                                ),
+                                None => format!(
+                                    "the proof does not follow a command of {}",
+                                    model.program.names.text(aggregate.name)
+                                ),
+                            },
+                        ),
                     );
                     provable[at] = false;
                     changed = true;
@@ -10352,10 +10658,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 Err(_) => {
                     why(
                         Whom::Aggregate(*at),
-                        Reason::Said(format!(
-                            "the proof does not follow a rewrite of {}",
-                            model.program.names.text(aggregate.name)
-                        )),
+                        Reason::Said(
+                            Code::NotFollowed,
+                            format!(
+                                "the proof does not follow a rewrite of {}",
+                                model.program.names.text(aggregate.name)
+                            ),
+                        ),
                     );
                     provable[*at] = false;
                     changed = true;
@@ -10385,10 +10694,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                     ));
                     why(
                         Whom::Aggregate(at),
-                        Reason::Said(format!(
-                            "the proof does not follow the compaction of {}",
-                            model.program.names.text(*of)
-                        )),
+                        Reason::Said(
+                            Code::NotFollowed,
+                            format!(
+                                "the proof does not follow the compaction of {}",
+                                model.program.names.text(*of)
+                            ),
+                        ),
                     );
                     provable[at] = false;
                     changed = true;
@@ -10417,11 +10729,14 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                     for at in reads {
                         why(
                             Whom::Aggregate(at),
-                            Reason::Said(format!(
-                                "the proof is not followed through {}, which records on it{}",
-                                model.program.names.text(decision.name),
-                                stopped_at
-                            )),
+                            Reason::Said(
+                                Code::NotFollowed,
+                                format!(
+                                    "the proof is not followed through {}, which records on it{}",
+                                    model.program.names.text(decision.name),
+                                    stopped_at
+                                ),
+                            ),
                         );
                         changed |= provable[at];
                         provable[at] = false;
@@ -10434,7 +10749,10 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 for at in 0..model.aggregates.len() {
                     why(
                         Whom::Aggregate(at),
-                        Reason::Said("the solver gave no answer: is z3 installed?".to_string()),
+                        Reason::Said(
+                            Code::SolverGaveUp,
+                            "the solver gave no answer: is z3 installed?".to_string(),
+                        ),
                     );
                 }
                 return (
@@ -10553,6 +10871,20 @@ fn words(state: &S) -> Option<Vec<(String, &'static str)>> {
     Some(out)
 }
 
+/// The fields that lead to each word of a state, in the order `words` gives them.
+fn paths(value: &Value, at: &mut Vec<Sym>, out: &mut Vec<Vec<Sym>>) {
+    match value {
+        Value::Obj(obj) => {
+            for (name, field) in &obj.fields {
+                at.push(*name);
+                paths(field, at, out);
+                at.pop();
+            }
+        }
+        _ => out.push(at.clone()),
+    }
+}
+
 /// A word as the kind another is: a whole number where a fraction is held is written as one.
 fn as_kind(word: &(String, &'static str), kind: &str) -> Option<String> {
     match (word.1, kind) {
@@ -10633,6 +10965,8 @@ fn kept_by_what_is_found(
         let Some(start) = words(&S::Val(aggregate.initial.clone())) else {
             continue;
         };
+        let mut named = Vec::new();
+        paths(&aggregate.initial, &mut Vec::new(), &mut named);
         // What is proved of the aggregate already is taken of the state a step finds.
         let mine: Vec<usize> = assumed
             .iter()
@@ -10753,14 +11087,20 @@ fn kept_by_what_is_found(
                 continue;
             }
             // Asked as clauses, and not under a logic of them: a logic of clauses has no texts.
-            script.push_str("(check-sat-using horn)\n");
+            // What it found is asked for too: a report says it, as a rule to declare.
+            script.push_str("(check-sat-using horn)\n(get-model)\n");
             // `sat` is the solver's word for having found what holds at the start, is kept
             // by every step, and leaves no state the rule is false of.
-            if solved(solver, script).is_some_and(|said| said.trim() == "sat") {
+            if let Some(said) = solved(solver, script)
+                && let Some(what) = said.trim_start().strip_prefix("sat")
+            {
                 note(&format!(
                     "{}: kept by what the solver found",
                     model.checks[at].name
                 ));
+                let mut all = FOUND.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                all.retain(|(known, _, _)| *known != at);
+                all.push((at, what.to_string(), named.clone()));
                 found.push(at);
             }
         }
@@ -10792,6 +11132,7 @@ pub fn prove(model: &Model, solver: &str, only: Option<&[String]>) -> (Vec<bool>
     let tried = |pass: &str| only.is_none_or(|only| only.iter().any(|one| one == pass));
     let mut proved = vec![false; model.checks.len()];
     let (held, mut related, provable, assumed) = proved_of(model, solver);
+    *TAKEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = assumed.clone();
     if !tried("relations") {
         related.clear();
     }
@@ -10899,11 +11240,14 @@ pub fn prove(model: &Model, solver: &str, only: Option<&[String]>) -> (Vec<bool>
                 .iter()
                 .find(|(at, _, _)| model.aggregates[*at].name == of)
                 .and_then(|(_, by, _)| *by);
-            Reason::Said(format!(
-                "it reads {}, and is proved only of whole numbers that are exact{}",
-                names.text(of),
-                rounds(model, of, by)
-            ))
+            Reason::Said(
+                Code::UnboundedWholeNumber,
+                format!(
+                    "it reads {}, and is proved only of whole numbers that are exact{}",
+                    names.text(of),
+                    rounds(model, of, by)
+                ),
+            )
         };
         let rules: Vec<&(String, Value)> = model
             .rules

@@ -5,6 +5,7 @@
 
 mod engine;
 mod eval;
+mod feedback;
 mod ir;
 #[cfg(feature = "linked")]
 mod linked;
@@ -102,6 +103,7 @@ fn main() {
     let mut rounds = vec![false; first + declared];
     let mut solver_of = None;
     let mut assumed = Vec::new();
+    let mut inferred = Vec::new();
     if request.proofs {
         // What the program is given goes with it, each part after a tab.
         let solver = solver_of_request(&request);
@@ -110,32 +112,36 @@ fn main() {
         }
         prove::LENIENT.store(request.exact, std::sync::atomic::Ordering::Relaxed);
         // Each rule proved, by its place in a report.
-        let placed = |found: (Vec<bool>, Vec<usize>, Vec<usize>), into: &mut Vec<bool>| {
-            let (checks, relations, whole) = found;
-            for at in whole {
-                into[at] = true;
-            }
-            for at in relations {
-                into[before + at] = true;
-            }
-            for (at, held) in checks.into_iter().enumerate() {
-                if model.checks[at].helper || !held {
-                    continue;
+        let placed =
+            |model: &model::Model, found: (Vec<bool>, Vec<usize>, Vec<usize>), into: &mut Vec<bool>| {
+                let (checks, relations, whole) = found;
+                for at in whole {
+                    into[at] = true;
                 }
-                // A rule of the model proved of each instance is the model's rule, proved.
-                let place = match model.checks[at].lifted {
-                    Some(of) => of,
-                    None => first + at,
-                };
-                if let Some(slot) = into.get_mut(place) {
-                    *slot = true;
+                for at in relations {
+                    into[before + at] = true;
                 }
-            }
-        };
+                for (at, held) in checks.into_iter().enumerate() {
+                    if model.checks[at].helper || !held {
+                        continue;
+                    }
+                    // A rule of the model proved of each instance is the model's rule, proved.
+                    let place = match model.checks[at].lifted {
+                        Some(of) => of,
+                        None => first + at,
+                    };
+                    if let Some(slot) = into.get_mut(place) {
+                        *slot = true;
+                    }
+                }
+            };
         let found = prove::prove(&model, &solver, request.passes.as_deref());
         solver_of = Some(solver.clone());
         assumed = prove::assumed(&model, &solver, &found.0);
-        placed(found, &mut proved);
+        // Which rules nobody declared each proof needs: said with the rule, to declare.
+        inferred = feedback::inferred(&mut model, &solver, request.passes.as_deref(), &found);
+        lap("found what the proofs lean on");
+        placed(&model, found, &mut proved);
         // A rule left unproved only because a step can take a whole number past the ones
         // JavaScript holds exactly is one nothing but such a number breaks. Which those are
         // is what is proved with whole numbers taken as exact, and not without.
@@ -143,7 +149,7 @@ fn main() {
             prove::LENIENT.store(true, std::sync::atomic::Ordering::Relaxed);
             let found = prove::prove(&model, &solver, request.passes.as_deref());
             prove::LENIENT.store(false, std::sync::atomic::Ordering::Relaxed);
-            placed(found, &mut rounds);
+            placed(&model, found, &mut rounds);
             for (at, held) in proved.iter().enumerate() {
                 rounds[at] &= !*held;
             }
@@ -313,6 +319,22 @@ fn main() {
             report.unread.retain(|note| !note.starts_with(&unran));
         }
     }
+    // What a rule that is proved leans on, where it leans on what nobody declared.
+    for (which, suggested) in inferred {
+        let at = match which {
+            feedback::Proved::Whole(at) => at,
+            feedback::Proved::Relation(at) => before + at,
+            feedback::Proved::Check(at) => match model.checks[at].lifted {
+                Some(of) => of,
+                None => first + at,
+            },
+        };
+        if let Some(rule) = report.rules.get_mut(at)
+            && rule.standing == "proved"
+        {
+            rule.inferred.extend(suggested);
+        }
+    }
     // Why each rule an aggregate or a decision declares is left `checked`.
     if let Some(solver) = &solver_of {
         let place = |at: usize| match model.checks[at].lifted {
@@ -332,7 +354,8 @@ fn main() {
             if let (Some(why), Some(rule)) = (why, report.rules.get_mut(place(at)))
                 && rule.unproved.is_none()
             {
-                rule.unproved = Some(why);
+                rule.unproved = Some(why.text);
+                rule.why = Some(why.why);
             }
         }
     }
@@ -359,7 +382,8 @@ fn main() {
         );
         for (at, why) in placed {
             if let (Some(why), Some(rule)) = (why, report.rules.get_mut(at)) {
-                rule.unproved = Some(why);
+                rule.unproved = Some(why.text);
+                rule.why = Some(why.why);
             }
         }
     }

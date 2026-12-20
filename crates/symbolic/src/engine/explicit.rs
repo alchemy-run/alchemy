@@ -2077,6 +2077,8 @@ impl<'m> Search<'m> {
                 },
                 trace: at.map(trace).unwrap_or_default(),
                 unproved: None,
+                why: None,
+                inferred: Vec::new(),
             })
             .chain(
                 self.model
@@ -2100,6 +2102,8 @@ impl<'m> Search<'m> {
                         },
                         trace: at.map(trace).unwrap_or_default(),
                         unproved: None,
+                        why: None,
+                        inferred: Vec::new(),
                     }),
             )
             .collect()
