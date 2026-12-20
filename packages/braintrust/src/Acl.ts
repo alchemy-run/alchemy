@@ -1,5 +1,4 @@
 import * as aclsApi from "@distilled.cloud/braintrust/acls";
-import * as groupsApi from "@distilled.cloud/braintrust/groups";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -7,7 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { confirmDeleted, isGeneratedName } from "./internal/Ownership.ts";
+import { confirmDeleted } from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface AclProps {
@@ -252,16 +251,6 @@ export const AclProvider = () =>
                 confirmDeleted("acl", output.aclId, getById(output.aclId)),
               ),
             );
-        }),
-        list: Effect.fn(function* () {
-          // ACLs have no name. Report the grants to groups Alchemy named, so
-          // `alchemy unsafe nuke` never revokes access people set up.
-          const groups = yield* Stream.runCollect(groupsApi.listGroups.items({}));
-          const owned = groups.filter((group) => !group.deleted_at && isGeneratedName(group.name));
-          const acls = yield* Effect.forEach(owned, (group) =>
-            Stream.runCollect(aclsApi.listOrgAcls.items({ group_id: group.id })),
-          );
-          return acls.flat().map(toAttributes);
         }),
       };
     }),

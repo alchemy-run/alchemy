@@ -14,8 +14,8 @@ export interface HostGrantsProps {
 
 export interface HostGrantsAttributes {
   serviceAccountId: string;
-  /** The account's direct-permission ACLs, as sorted grant keys. */
-  grants: string[];
+  /** The ACLs these grants created on the account, by grant key. */
+  acls: Record<string, string>;
 }
 
 /** One permission a binding needs on one object. */
@@ -34,15 +34,11 @@ export interface HostGrantsBinding {
 /**
  * The ACLs a host's bindings grant its service account, as one set.
  *
- * Bindings create the account for the host and own it, so the account's
- * direct-permission ACLs are this resource's state: every reconcile lists
- * them, creates what a binding asks for and revokes the rest, and `read`
- * reports the ones held. A deploy that fails between two ACLs converges on
- * the next one. A deploy whose bindings are unchanged plans nothing, so an
- * ACL deleted or added outside Alchemy shows up in `alchemy drift`, and its
- * repair restores the bindings' set (the host's account is not for
- * `Braintrust.Acl`). The account is its own resource, so a failed grant
- * never loses it.
+ * Every reconcile creates the ACLs a binding asks for and revokes the ones
+ * it created that no binding asks for any more; an ACL on the account that
+ * it didn't create is left alone. A deploy that fails between two ACLs
+ * converges on the next one. The account is its own resource, so a failed
+ * grant never loses it.
  */
 export type HostGrants = Resource<
   "Braintrust.HostGrants",
@@ -121,42 +117,58 @@ export const HostGrantsProvider = () =>
             return { action: "replace" } as const;
           }
         }),
-        read: Effect.fn(function* ({ olds, output }) {
-          const serviceAccountId = output?.serviceAccountId ?? olds?.serviceAccountId;
-          if (!serviceAccountId) return undefined;
-          const observed = yield* held(serviceAccountId);
-          return { serviceAccountId, grants: [...observed.keys()].sort() };
+        read: Effect.fn(function* ({ output }) {
+          if (!output) return undefined;
+          const observed = new Set((yield* held(output.serviceAccountId)).values());
+          const acls = Object.fromEntries(
+            Object.entries(output.acls).filter(([, aclId]) => observed.has(aclId)),
+          );
+          return { serviceAccountId: output.serviceAccountId, acls };
         }),
-        reconcile: Effect.fn(function* ({ news, bindings }) {
+        reconcile: Effect.fn(function* ({ news, output, bindings }) {
           const { serviceAccountId } = news;
           const desired = new Map<string, HostGrant>();
           for (const binding of bindings) {
             for (const grant of binding.data.grants) desired.set(grantKey(grant), grant);
           }
           const observed = yield* held(serviceAccountId);
+          const created =
+            output?.serviceAccountId === serviceAccountId
+              ? output.acls
+              : ({} as Record<string, string>);
+          const acls: Record<string, string> = {};
           for (const [key, grant] of desired) {
-            if (observed.has(key)) continue;
-            yield* aclsApi.createAcl({
+            const aclId = observed.get(key);
+            if (aclId !== undefined) {
+              // Ours only if we created it.
+              if (created[key] === aclId) acls[key] = aclId;
+              continue;
+            }
+            const acl = yield* aclsApi.createAcl({
               object_type: grant.objectType,
               object_id: grant.objectId,
               user_id: serviceAccountId,
               permission: grant.permission,
               restrict_object_type: grant.restrictObjectType,
             });
+            acls[key] = acl.id;
           }
+          const observedIds = new Set(observed.values());
           yield* revoke(
             serviceAccountId,
-            [...observed].filter(([key]) => !desired.has(key)).map(([, aclId]) => aclId),
+            Object.entries(created)
+              .filter(([key, aclId]) => !desired.has(key) && observedIds.has(aclId))
+              .map(([, aclId]) => aclId),
           );
-          return { serviceAccountId, grants: [...desired.keys()].sort() };
+          return { serviceAccountId, acls };
         }),
         delete: Effect.fn(function* ({ output }) {
-          const observed = yield* held(output.serviceAccountId);
-          yield* revoke(output.serviceAccountId, [...observed.values()]);
+          const observed = new Set((yield* held(output.serviceAccountId)).values());
+          yield* revoke(
+            output.serviceAccountId,
+            Object.values(output.acls).filter((aclId) => observed.has(aclId)),
+          );
         }),
-        // Removing a service account removes its ACLs, so
-        // `alchemy unsafe nuke` removes the grants with the account.
-        list: () => Effect.succeed([]),
       };
     }),
   );
