@@ -129,8 +129,10 @@ test.provider(
         expect(after.base_exp_id ?? undefined).toBeUndefined();
       });
 
-      yield* stack.destroy();
+      // Delete it while its project stays: a deleted project hides what was in it.
+      yield* stack.deploy(Braintrust.Project("Project", {}));
       yield* expectExperimentGone(experiment.experimentId);
+      yield* stack.destroy();
     }),
   { tags, timeout: 120_000 },
 );

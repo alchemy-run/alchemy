@@ -117,8 +117,10 @@ test.provider(
       });
       yield* expectStoredValue(envVar.envVarId, second);
 
-      yield* stack.destroy();
+      // Delete it while its project stays: a deleted project hides what was in it.
+      yield* stack.deploy(Braintrust.Project("Project", {}));
       yield* expectEnvVarGone(envVar.envVarId);
+      yield* stack.destroy();
     }),
   { tags, timeout: 120_000 },
 );
@@ -189,7 +191,7 @@ test.provider(
 );
 
 test.provider(
-  "a variable whose project was deleted elsewhere is still destroyed",
+  "a variable whose project was deleted elsewhere doesn't block destroy",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();

@@ -4,7 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as functionsApi from "@distilled.cloud/braintrust/functions";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
-import * as Provider from "alchemy/Provider";
+import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
@@ -107,8 +107,10 @@ test.provider(
         expect(after.function_schema ?? undefined).toBeUndefined();
       });
 
-      yield* stack.destroy();
+      // Delete it while its project stays: a deleted project hides what was in it.
+      yield* stack.deploy(Braintrust.Project("Project", {}));
       yield* expectFunctionGone(fn.functionId);
+      yield* stack.destroy();
     }),
   { tags },
 );
@@ -271,39 +273,16 @@ test.provider(
 );
 
 test.provider(
-  "a function that doesn't exist reads as gone, deletes cleanly, and fails a lookup",
+  "a function deleted outside Alchemy reads as missing, destroys cleanly, and fails a lookup",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const project = yield* stack.deploy(Braintrust.Project("Project", {}));
-      const missing = "00000000-0000-4000-8000-000000000000";
-
-      const provider = yield* Provider.findProvider(Braintrust.Function);
-      const slug = "alchemy-test-bt-missing-fn";
-      const input = {
-        id: "Missing",
-        fqn: "Missing",
-        instanceId: "00000000000000000000000000000000",
-        olds: { projectId: project.projectId, slug, functionData: exactMatch },
-      };
-      const output: Braintrust.FunctionAttributes = {
-        functionId: missing,
-        projectId: project.projectId,
-        slug,
-        name: slug,
-        description: undefined,
-        functionData: exactMatch,
-        functionType: undefined,
-        functionSchema: undefined,
-        tags: [],
-        version: "0",
-        created: undefined,
-      };
-      const byId = yield* provider.read!({ ...input, output });
-      expect(byId).toBeUndefined();
-      const bySlug = yield* provider.read!({ ...input, output: undefined });
-      expect(bySlug).toBeUndefined();
-      yield* provider.delete({ ...input, output, session: undefined as never, bindings: [] });
+      const fn = yield* stack.deploy(inProject({ functionData: exactMatch }));
+      const project = { projectId: fn.projectId };
+      yield* functionsApi.deleteFunction({ function_id: fn.functionId });
+      yield* eventually(Drift.detect(stack).pipe(Effect.provide(stack.state)), (drift) => {
+        expect(drift.resources.Function?.action).toBe("missing");
+      });
 
       const lookup = Braintrust.Function.lookup({
         projectId: project.projectId,

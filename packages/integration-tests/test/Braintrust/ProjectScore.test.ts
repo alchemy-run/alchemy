@@ -97,8 +97,10 @@ test.provider(
       const replan = yield* stack.plan(inProject({ scoreType: "slider" }));
       expect(replan.resources.Score.action).toBe("noop");
 
-      yield* stack.destroy();
+      // Delete it while its project stays: a deleted project hides what was in it.
+      yield* stack.deploy(Braintrust.Project("Project", {}));
       yield* expectScoreGone(score.projectScoreId);
+      yield* stack.destroy();
     }),
   { tags, timeout: 120_000 },
 );
