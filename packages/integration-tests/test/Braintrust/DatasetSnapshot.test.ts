@@ -79,8 +79,15 @@ test.provider(
         expect(observed.description).toBeNull();
       });
 
-      yield* stack.destroy();
+      // Delete it while its project stays: a deleted project hides what was in it.
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          const project = yield* Braintrust.Project("Project", {});
+          yield* Braintrust.Dataset("Dataset", { projectId: project.projectId });
+        }),
+      );
       yield* expectSnapshotGone(snapshot.datasetSnapshotId);
+      yield* stack.destroy();
     }),
   { tags, timeout: 120_000 },
 );

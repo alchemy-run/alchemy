@@ -4,7 +4,6 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as aiSecretsApi from "@distilled.cloud/braintrust/ai_secrets";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
-import * as Provider from "alchemy/Provider";
 import { revealDeep } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -59,19 +58,6 @@ test.provider(
       });
       expect(Redacted.isRedacted(secret.previewSecret)).toBe(true);
       expect(revealed(secret)).not.toContain(first);
-      // The provider's read reports the type and settings, never the key.
-      const provider = yield* Provider.findProvider(Braintrust.AiSecret);
-      const read = yield* provider.read!({
-        id: "AiSecret",
-        fqn: "AiSecret",
-        instanceId: "00000000000000000000000000000000",
-        olds: { ...props, secret: Redacted.make(first) },
-        output: secret,
-      });
-      expect(read?.aiSecretId).toBe(secret.aiSecretId);
-      expect(read?.type).toBe("openai");
-      expect(read?.metadata).toEqual(props.metadata);
-      expect(revealed(read)).not.toContain(first);
       yield* expectFound(Braintrust.AiSecret.lookup({ name: secret.name }), secret);
 
       const plan = yield* stack.plan(

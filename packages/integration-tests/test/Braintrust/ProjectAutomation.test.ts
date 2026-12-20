@@ -97,8 +97,10 @@ test.provider(
       const replan = yield* stack.plan(inProject({ config: webhook }));
       expect(replan.resources.Automation.action).toBe("noop");
 
-      yield* stack.destroy();
+      // Delete it while its project stays: a deleted project hides what was in it.
+      yield* stack.deploy(Braintrust.Project("Project", {}));
       yield* expectAutomationGone(automation.projectAutomationId);
+      yield* stack.destroy();
     }),
   { tags, timeout: 120_000 },
 );

@@ -74,8 +74,10 @@ test.provider(
         expect(moved.description).toBeUndefined();
       });
 
-      yield* stack.destroy();
+      // Delete it while its project stays: a deleted project hides what was in it.
+      yield* stack.deploy(Braintrust.Project("Project", {}));
       yield* expectMcpServerGone(server.mcpServerId);
+      yield* stack.destroy();
     }),
   { tags, timeout: 120_000 },
 );

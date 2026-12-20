@@ -5,6 +5,7 @@ import * as Core from "@alchemy.run/test/Core";
 import * as environmentsApi from "@distilled.cloud/braintrust/environments";
 import * as promptsApi from "@distilled.cloud/braintrust/prompts";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
+import * as Drift from "alchemy/Drift";
 import type { Input } from "alchemy/Input";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
@@ -100,8 +101,10 @@ test.provider(
         expect(after.tags ?? []).toEqual([]);
       });
 
-      yield* stack.destroy();
+      // Delete it while its project stays: a deleted project hides what was in it.
+      yield* stack.deploy(Braintrust.Project("Project", {}));
       yield* expectPromptGone(prompt.promptId);
+      yield* stack.destroy();
     }),
   { tags },
 );
@@ -441,18 +444,16 @@ test.provider(
 );
 
 test.provider(
-  "a prompt that doesn't exist reads as gone, deletes cleanly, and fails a lookup",
+  "a prompt deleted outside Alchemy reads as missing, destroys cleanly, and fails a lookup",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const project = yield* stack.deploy(Braintrust.Project("Project", {}));
-      const missing = "00000000-0000-4000-8000-000000000000";
-
-      // The tag the provider's read and delete treat as gone.
-      const read = yield* getPrompt(missing).pipe(Effect.flip);
-      expect(read._tag).toBe("ResourceInaccessible");
-      const deleted = yield* promptsApi.deletePrompt({ prompt_id: missing }).pipe(Effect.flip);
-      expect(deleted._tag).toBe("ResourceInaccessible");
+      const prompt = yield* stack.deploy(inProject({ promptData: chat("missing") }));
+      const project = { projectId: prompt.projectId };
+      yield* promptsApi.deletePrompt({ prompt_id: prompt.promptId });
+      yield* eventually(Drift.detect(stack).pipe(Effect.provide(stack.state)), (drift) => {
+        expect(drift.resources.Prompt?.action).toBe("missing");
+      });
 
       const lookup = Braintrust.Prompt.lookup({
         projectId: project.projectId,

@@ -77,8 +77,10 @@ test.provider(
         expect(after.post_message ?? false).toBe(false);
       });
 
-      yield* stack.destroy();
+      // Delete it while its project stays: a deleted project hides what was in it.
+      yield* stack.deploy(Braintrust.Project("Project", {}));
       yield* expectIframeGone(iframe.spanIframeId);
+      yield* stack.destroy();
     }),
   { tags, timeout: 120_000 },
 );
