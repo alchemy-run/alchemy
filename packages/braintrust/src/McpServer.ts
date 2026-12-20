@@ -148,13 +148,13 @@ const toAttributes = (server: mcpServersApi.MCPServer, redact: boolean): McpServ
 });
 
 const getById = (mcpServerId: string) =>
-  mcpServersApi.getMcpServerByMcpServerId({ mcp_server_id: mcpServerId }).pipe(
+  mcpServersApi.getMcpServer({ mcp_server_id: mcpServerId }).pipe(
     Effect.map(unlessDeleted),
     Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 const findByName = (projectId: string, name: string) =>
-  mcpServersApi.getMcpServer.items({ project_id: projectId, mcp_server_name: name }).pipe(
+  mcpServersApi.listMcpServers.items({ project_id: projectId, mcp_server_name: name }).pipe(
     Stream.filter(
       (server) => server.project_id === projectId && server.name === name && !server.deleted_at,
     ),
@@ -259,7 +259,7 @@ export const McpServerProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const servers = yield* Stream.runCollect(mcpServersApi.getMcpServer.items({}));
+          const servers = yield* Stream.runCollect(mcpServersApi.listMcpServers.items({}));
           return (
             servers
               .filter((server) => !server.deleted_at && isGeneratedName(server.name))

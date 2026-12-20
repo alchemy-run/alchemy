@@ -17,8 +17,7 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:function", "live"];
 
-const getFunction = (functionId: string) =>
-  functionsApi.getFunctionByFunctionId({ function_id: functionId });
+const getFunction = (functionId: string) => functionsApi.getFunction({ function_id: functionId });
 
 const expectFunctionGone = (functionId: string) =>
   Effect.gen(function* () {
@@ -227,7 +226,7 @@ test.provider(
         expect(observed.slug).toBe(after);
       });
       const underOldSlug = yield* Stream.runCollect(
-        functionsApi.getFunction.items({ project_id: fn.projectId, slug: before }),
+        functionsApi.listFunctions.items({ project_id: fn.projectId, slug: before }),
       );
       expect(underOldSlug.length).toBe(0);
 

@@ -17,7 +17,7 @@ const tags = ["provider:braintrust", "provider:braintrust:mcp-server", "live"];
 
 // Registration never contacts the server, so example.com URLs are enough.
 const getMcpServer = (mcpServerId: string) =>
-  mcpServersApi.getMcpServerByMcpServerId({ mcp_server_id: mcpServerId });
+  mcpServersApi.getMcpServer({ mcp_server_id: mcpServerId });
 
 const expectMcpServerGone = (mcpServerId: string) =>
   Effect.gen(function* () {

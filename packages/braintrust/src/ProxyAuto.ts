@@ -15,7 +15,7 @@ export interface ProxyAutoRequest {
 /** Call any model through Braintrust's AI proxy, which sends the body as a chat completion or a completion depending on the model. Returns the provider's response body. */
 export type ProxyAutoClient = (
   request: ProxyAutoRequest,
-) => Effect.Effect<unknown, proxyApi.ProxyAutoError, RuntimeContext>;
+) => Effect.Effect<unknown, proxyApi.CreateProxyAutoError, RuntimeContext>;
 
 /**
  * Call any model through Braintrust's AI proxy, which sends the body as a

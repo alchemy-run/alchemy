@@ -142,11 +142,11 @@ const toAttributes = (
 
 const getById = (projectAutomationId: string) =>
   projectAutomationsApi
-    .getProjectAutomationByProjectAutomationId({ project_automation_id: projectAutomationId })
+    .getProjectAutomation({ project_automation_id: projectAutomationId })
     .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const findByName = (projectId: string, name: string) =>
-  projectAutomationsApi.getProjectAutomation
+  projectAutomationsApi.listProjectAutomations
     .items({ project_id: projectId, project_automation_name: name })
     .pipe(
       Stream.filter(
@@ -252,7 +252,7 @@ export const ProjectAutomationProvider = () =>
         }),
         list: Effect.fn(function* () {
           const automations = yield* Stream.runCollect(
-            projectAutomationsApi.getProjectAutomation.items({}),
+            projectAutomationsApi.listProjectAutomations.items({}),
           );
           return automations
             .filter((automation) => isGeneratedName(automation.name))

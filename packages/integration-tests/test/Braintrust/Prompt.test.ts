@@ -18,7 +18,7 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:prompt", "live"];
 
-const getPrompt = (promptId: string) => promptsApi.getPromptByPromptId({ prompt_id: promptId });
+const getPrompt = (promptId: string) => promptsApi.getPrompt({ prompt_id: promptId });
 
 const expectPromptGone = (promptId: string) =>
   Effect.gen(function* () {
@@ -186,7 +186,7 @@ test.provider(
 
 /** The version of the prompt an environment serves, if any. */
 const servedVersion = (projectId: string, promptId: string, environment: string) =>
-  Stream.runCollect(promptsApi.getPrompt.items({ project_id: projectId, environment })).pipe(
+  Stream.runCollect(promptsApi.listPrompts.items({ project_id: projectId, environment })).pipe(
     Effect.map((prompts) => prompts.find((prompt) => prompt.id === promptId)?._xact_id),
   );
 
@@ -257,7 +257,7 @@ test.provider(
       expect(yield* servedVersion(prompt.projectId, prompt.promptId, a)).toBeUndefined();
 
       // Unset, an assignment made elsewhere is left as it is.
-      const assigned = yield* promptsApi.putPrompt({
+      const assigned = yield* promptsApi.replacePrompt({
         project_id: prompt.projectId,
         slug: prompt.slug,
         name: prompt.slug,
@@ -391,7 +391,7 @@ test.provider(
         expect(observed.slug).toBe(after);
       });
       const underOldSlug = yield* Stream.runCollect(
-        promptsApi.getPrompt.items({ project_id: prompt.projectId, slug: before }),
+        promptsApi.listPrompts.items({ project_id: prompt.projectId, slug: before }),
       );
       expect(underOldSlug.length).toBe(0);
 

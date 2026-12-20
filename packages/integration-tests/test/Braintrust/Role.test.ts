@@ -15,7 +15,7 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:role", "live"];
 
-const getRole = (roleId: string) => rolesApi.getRoleByRoleId({ role_id: roleId });
+const getRole = (roleId: string) => rolesApi.getRole({ role_id: roleId });
 
 const expectRoleGone = (roleId: string) =>
   Effect.gen(function* () {
@@ -34,7 +34,7 @@ const permissionsOf = (role: rolesApi.Role) =>
 
 /** Id of a system role, read straight from Braintrust. */
 const systemRoleId = (name: string) =>
-  rolesApi.getRole.items({ role_name: name }).pipe(
+  rolesApi.listRoles.items({ role_name: name }).pipe(
     Stream.filter((role) => role.name === name && !role.org_id),
     Stream.runHead,
     Effect.map((role) => Option.getOrUndefined(role)?.id),

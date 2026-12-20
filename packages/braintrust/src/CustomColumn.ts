@@ -186,7 +186,7 @@ interface Table {
 // returns every column in one response.
 const listTable = (table: Table) =>
   customColumnsApi
-    .getCustomColumn({
+    .listColumns({
       object_type: table.objectType,
       object_id: table.objectId,
       subtype: table.subtype,
@@ -274,7 +274,7 @@ export const CustomColumnProvider = () =>
           // table unchanged, so a concurrent create converges on one column.
           if (!column) {
             yield* session.note(`Creating custom column ${name}...`);
-            column = yield* customColumnsApi.postCustomColumn({
+            column = yield* customColumnsApi.createColumn({
               object_type: news.objectType,
               object_id: news.objectId,
               subtype: news.subtype,
@@ -285,12 +285,12 @@ export const CustomColumnProvider = () =>
           }
 
           // Sync — PATCH only the fields that differ from what is deployed.
-          const update: Omit<customColumnsApi.PatchCustomColumnIdRequest, "column_id"> = {};
+          const update: Omit<customColumnsApi.UpdateColumnRequest, "column_id"> = {};
           if (column.name !== name) update.name = name;
           if (column.expr !== news.expr) update.expr = news.expr;
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating custom column ${name}...`);
-            column = yield* customColumnsApi.patchCustomColumnId({
+            column = yield* customColumnsApi.updateColumn({
               column_id: column.id,
               ...update,
             });
@@ -300,7 +300,7 @@ export const CustomColumnProvider = () =>
         }),
         delete: Effect.fn(function* ({ output }) {
           yield* customColumnsApi
-            .deleteCustomColumnId({ column_id: output.customColumnId })
+            .deleteColumn({ column_id: output.customColumnId })
             .pipe(
               Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted(

@@ -334,11 +334,11 @@ const versionAfter = (
 const grantsOf = (env: Env) =>
   Effect.gen(function* () {
     const key = Redacted.value(keyOf(env));
-    const tokens = yield* Stream.runCollect(serviceTokensApi.getServiceToken.items({}));
+    const tokens = yield* Stream.runCollect(serviceTokensApi.listServiceTokens.items({}));
     const token = Array.from(tokens).find((t) => t.preview_name.slice(-4) === key.slice(-4));
     expect(token?.service_account_id).toBeTypeOf("string");
     const acls = yield* Stream.runCollect(
-      aclsApi.aclListOrg.items({ user_id: token!.service_account_id! }),
+      aclsApi.listOrgAcls.items({ user_id: token!.service_account_id! }),
     );
     return {
       serviceAccountId: token!.service_account_id!,
@@ -474,7 +474,7 @@ describe("Braintrust bindings", { tags }, () => {
         Effect.gen(function* () {
           const { ids, reader } = deployed;
           // The reader can't write, so the deployer logs the row it reads back.
-          yield* logsApi.createProjectLogInsert({
+          yield* logsApi.insertProjectLogEvents({
             project_id: ids.projectId,
             events: [{ id: "read-logs", input: "q" }],
           });
@@ -486,13 +486,13 @@ describe("Braintrust bindings", { tags }, () => {
           expect(
             yield* refusal(
               reader,
-              logsApi.createProjectLogFetch({ project_id: ids.otherProjectId }),
+              logsApi.fetchProjectLogEvents({ project_id: ids.otherProjectId }),
             ),
           ).toBe("ResourceInaccessible");
           expect(
             yield* refusal(
               reader,
-              logsApi.createProjectLogInsert({
+              logsApi.insertProjectLogEvents({
                 project_id: ids.projectId,
                 events: [{ input: "x" }],
               }),
@@ -509,7 +509,7 @@ describe("Braintrust bindings", { tags }, () => {
       (_stack) =>
         Effect.gen(function* () {
           const { ids, reader } = deployed;
-          yield* experimentsApi.createExperimentInsert({
+          yield* experimentsApi.insertExperimentEvents({
             experiment_id: ids.experimentId,
             events: [{ id: "read-experiment", input: "q" }],
           });
@@ -528,13 +528,13 @@ describe("Braintrust bindings", { tags }, () => {
           expect(
             yield* refusal(
               reader,
-              experimentsApi.createExperimentFetch({ experiment_id: ids.otherExperimentId }),
+              experimentsApi.fetchExperimentEvents({ experiment_id: ids.otherExperimentId }),
             ),
           ).toBe("ResourceInaccessible");
           expect(
             yield* refusal(
               reader,
-              experimentsApi.createExperimentInsert({
+              experimentsApi.insertExperimentEvents({
                 experiment_id: ids.experimentId,
                 events: [{ input: "x" }],
               }),
@@ -551,7 +551,7 @@ describe("Braintrust bindings", { tags }, () => {
       (_stack) =>
         Effect.gen(function* () {
           const { ids, reader } = deployed;
-          yield* datasetsApi.createDatasetInsert({
+          yield* datasetsApi.insertDatasetEvents({
             dataset_id: ids.datasetId,
             events: [{ id: "read-dataset", input: "q" }],
           });
@@ -589,13 +589,13 @@ describe("Braintrust bindings", { tags }, () => {
           expect(
             yield* refusal(
               reader,
-              datasetsApi.createDatasetFetch({ dataset_id: ids.otherDatasetId }),
+              datasetsApi.fetchDatasetEvents({ dataset_id: ids.otherDatasetId }),
             ),
           ).toBe("ResourceInaccessible");
           expect(
             yield* refusal(
               reader,
-              datasetsApi.createDatasetRestore({
+              datasetsApi.restoreDataset({
                 dataset_id: ids.datasetId,
                 version: "1000192345678901",
               }),
@@ -616,7 +616,7 @@ describe("Braintrust bindings", { tags }, () => {
           settled(dataset.insert({ events: [{ id: "refused-read", input: "q" }] })),
         );
         expect(
-          yield* refusal(writer, datasetsApi.createDatasetFetch({ dataset_id: ids.datasetId })),
+          yield* refusal(writer, datasetsApi.fetchDatasetEvents({ dataset_id: ids.datasetId })),
         ).toBe("ResourceInaccessible");
       }),
       { tags, timeout: 120_000, exclusive: true },
@@ -654,7 +654,7 @@ describe("Braintrust bindings", { tags }, () => {
           settled(logs.insert({ events: [{ id: "refused-read", input: "q" }] })),
         );
         expect(
-          yield* refusal(writer, logsApi.createProjectLogFetch({ project_id: ids.projectId })),
+          yield* refusal(writer, logsApi.fetchProjectLogEvents({ project_id: ids.projectId })),
         ).toBe("ResourceInaccessible");
       }),
       { tags, timeout: 120_000, exclusive: true },
@@ -694,7 +694,7 @@ describe("Braintrust bindings", { tags }, () => {
         expect(
           yield* refusal(
             writer,
-            experimentsApi.createExperimentFetch({ experiment_id: ids.experimentId }),
+            experimentsApi.fetchExperimentEvents({ experiment_id: ids.experimentId }),
           ),
         ).toBe("ResourceInaccessible");
       }),
@@ -1157,7 +1157,7 @@ describe("Braintrust bindings", { tags }, () => {
             model: "claude-haiku-4-5",
             messages: [{ role: "user", content: "hi" }],
           };
-          const deployer = yield* proxyApi.proxyChatCompletions({ body: claude }).pipe(
+          const deployer = yield* proxyApi.createProxyChatCompletion({ body: claude }).pipe(
             Effect.flip,
             Effect.map((error) => ({ tag: error._tag, message: String(error.message ?? "") })),
           );
@@ -1271,13 +1271,13 @@ describe("Host lifecycle", { tags }, () => {
 
         const owned = Effect.all({
           acls: Stream.runCollect(
-            aclsApi.getAcl.items({ object_type: "project_log", object_id: first.projectId }),
+            aclsApi.listAcls.items({ object_type: "project_log", object_id: first.projectId }),
           ).pipe(
             Effect.map((acls) => acls.filter((acl) => acl.user_id === before.serviceAccountId)),
           ),
           // Besides the host's token, the account holds the expired token
           // that marks it as Alchemy's (see `Braintrust.ServiceAccount`).
-          tokens: Stream.runCollect(serviceTokensApi.getServiceToken.items({})).pipe(
+          tokens: Stream.runCollect(serviceTokensApi.listServiceTokens.items({})).pipe(
             Effect.map((tokens) =>
               tokens.filter(
                 (token) =>
@@ -1298,7 +1298,7 @@ describe("Host lifecycle", { tags }, () => {
         const fqn = grantsFqn(clean.resources);
         expect(clean.resources[fqn]?.action).toBe("unchanged");
         const update = deployed.acls.find((acl) => acl.permission === "update");
-        yield* aclsApi.deleteAclByAclId({ acl_id: update!.id });
+        yield* aclsApi.deleteAcl({ acl_id: update!.id });
         const drifted = yield* detect.pipe(
           Effect.repeat({
             until: (result) => result.resources[fqn]?.action === "drifted",
@@ -1412,7 +1412,7 @@ describe("Partial failure", { tags }, () => {
         const serviceAccountId: unknown = account?.state?.attr?.serviceAccountId;
         expect(serviceAccountId).toBeTypeOf("string");
         const logsAcls = yield* Stream.runCollect(
-          aclsApi.getAcl.items({
+          aclsApi.listAcls.items({
             object_type: "project_log",
             object_id: ids.project.projectId,
           }),

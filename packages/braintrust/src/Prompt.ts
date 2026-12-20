@@ -281,11 +281,11 @@ const toAttributes = (prompt: promptsApi.Prompt, environments?: string[]): Promp
 
 const getById = (promptId: string) =>
   promptsApi
-    .getPromptByPromptId({ prompt_id: promptId })
+    .getPrompt({ prompt_id: promptId })
     .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const findBySlug = (projectId: string, slug: string) =>
-  promptsApi.getPrompt.items({ project_id: projectId, slug }).pipe(
+  promptsApi.listPrompts.items({ project_id: projectId, slug }).pipe(
     Stream.filter((prompt) => prompt.project_id === projectId && prompt.slug === slug),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -422,7 +422,7 @@ export const PromptProvider = () =>
             observed.functionType === news.functionType;
           if (!unchanged) {
             yield* session.note(`Writing a new version of prompt ${slug}...`);
-            prompt = yield* promptsApi.putPrompt(body);
+            prompt = yield* promptsApi.replacePrompt(body);
           }
 
           // A new version leaves every environment on the one before, so
@@ -433,7 +433,7 @@ export const PromptProvider = () =>
             for (const environment of environments ?? []) {
               if (assigned.get(environment) === current._xact_id) continue;
               yield* session.note(`Assigning prompt ${slug} to ${environment}...`);
-              yield* environmentsApi.putEnvironmentObject({
+              yield* environmentsApi.replaceEnvironmentObject({
                 object_type: "prompt",
                 object_id: current.id,
                 environment_slug: environment,
@@ -468,7 +468,7 @@ export const PromptProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const prompts = yield* Stream.runCollect(promptsApi.getPrompt.items({}));
+          const prompts = yield* Stream.runCollect(promptsApi.listPrompts.items({}));
           return prompts
             .filter((prompt) => isGeneratedName(prompt.slug))
             .map((prompt) => toAttributes(prompt));

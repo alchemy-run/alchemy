@@ -34,7 +34,7 @@ export const ProxyRequestHttp = Layer.succeed(
     (auth, endpointName): ProxyRequestClient =>
       ({ path, ...body }) =>
         Effect.flatMap(endpointName, (endpoint_name) =>
-          auth.authorize(proxyApi.proxyPath({ path_: path, body, endpoint_name })),
+          auth.authorize(proxyApi.createProxyByPath({ path_: path, body, endpoint_name })),
         ),
   ),
 );

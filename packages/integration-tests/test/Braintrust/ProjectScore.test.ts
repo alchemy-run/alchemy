@@ -14,7 +14,7 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 const tags = ["provider:braintrust", "provider:braintrust:project-score", "live"];
 
 const getScore = (projectScoreId: string) =>
-  projectScoresApi.getProjectScoreByProjectScoreId({ project_score_id: projectScoreId });
+  projectScoresApi.getProjectScore({ project_score_id: projectScoreId });
 
 const expectScoreGone = (projectScoreId: string) =>
   Effect.gen(function* () {

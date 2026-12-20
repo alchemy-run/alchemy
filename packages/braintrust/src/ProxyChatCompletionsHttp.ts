@@ -34,7 +34,7 @@ export const ProxyChatCompletionsHttp = Layer.succeed(
     (auth, endpointName): ProxyChatCompletionsClient =>
       (request) =>
         Effect.flatMap(endpointName, (endpoint_name) =>
-          auth.authorize(proxyApi.proxyChatCompletions({ body: request, endpoint_name })),
+          auth.authorize(proxyApi.createProxyChatCompletion({ body: request, endpoint_name })),
         ),
   ),
 );

@@ -19,7 +19,7 @@ const V1 = "1000196022104685824";
 const V2 = "1000196022104685900";
 
 const getSnapshot = (datasetSnapshotId: string) =>
-  datasetSnapshotsApi.getDatasetSnapshotByDatasetSnapshotId({
+  datasetSnapshotsApi.getDatasetSnapshot({
     dataset_snapshot_id: datasetSnapshotId,
   });
 

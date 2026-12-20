@@ -14,7 +14,7 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 const tags = ["provider:braintrust", "provider:braintrust:view", "live"];
 
 const getView = (view: { viewId: string; objectId: string }) =>
-  viewsApi.getViewByViewId({
+  viewsApi.getView({
     view_id: view.viewId,
     object_type: "project",
     object_id: view.objectId,

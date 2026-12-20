@@ -235,7 +235,7 @@ export const IngestKeyProvider = () =>
         }),
         list: Effect.fn(function* () {
           // Keys are listed per project; only Alchemy-owned projects are walked.
-          const projects = yield* Stream.runCollect(projectsApi.getProject.items({}));
+          const projects = yield* Stream.runCollect(projectsApi.listProjects.items({}));
           const owned = projects.filter(
             (project) => !project.deleted_at && isGeneratedName(project.name),
           );

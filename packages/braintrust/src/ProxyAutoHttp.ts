@@ -34,7 +34,7 @@ export const ProxyAutoHttp = Layer.succeed(
     (auth, endpointName): ProxyAutoClient =>
       (request) =>
         Effect.flatMap(endpointName, (endpoint_name) =>
-          auth.authorize(proxyApi.proxyAuto({ body: request, endpoint_name })),
+          auth.authorize(proxyApi.createProxyAuto({ body: request, endpoint_name })),
         ),
   ),
 );

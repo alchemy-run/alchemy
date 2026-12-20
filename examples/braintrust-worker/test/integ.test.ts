@@ -35,7 +35,7 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
     const { projectId } = yield* stack;
     yield* destroy(Stack);
     // Deleting the project deletes its dataset, function and logs with it.
-    const project = yield* projectsApi.getProjectByProjectId({ project_id: projectId }).pipe(
+    const project = yield* projectsApi.getProject({ project_id: projectId }).pipe(
       Effect.map((project) => project.deleted_at ?? "found"),
       Effect.catchTag("ResourceInaccessible", () => Effect.succeed("gone")),
       Effect.provide(BraintrustHttp),
@@ -103,7 +103,7 @@ test(
 
     // Both writes are real Braintrust rows, read back with the deployer's key.
     const log = yield* readBack(
-      logsApi.createProjectLogFetch({ project_id: projectId }).pipe(Effect.provide(BraintrustHttp)),
+      logsApi.fetchProjectLogEvents({ project_id: projectId }).pipe(Effect.provide(BraintrustHttp)),
       billing.logId,
     );
     expect(log.input).toBe("I was charged twice on my last invoice");
@@ -111,7 +111,7 @@ test(
 
     const record = yield* readBack(
       datasetsApi
-        .createDatasetFetch({ dataset_id: datasetId })
+        .fetchDatasetEvents({ dataset_id: datasetId })
         .pipe(Effect.provide(BraintrustHttp)),
       general.recordId,
     );

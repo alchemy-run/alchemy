@@ -17,7 +17,7 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 const tags = ["provider:braintrust", "provider:braintrust:experiment", "live"];
 
 const getExperiment = (experimentId: string) =>
-  experimentsApi.getExperimentByExperimentId({ experiment_id: experimentId });
+  experimentsApi.getExperiment({ experiment_id: experimentId });
 
 const expectExperimentGone = (experimentId: string) =>
   Effect.gen(function* () {
@@ -267,7 +267,7 @@ test.provider(
 
       const linked = yield* stack.deploy(program("A", true));
       // The linked dataset is project A's, and Braintrust runs the experiment against it.
-      const dataset = yield* datasetsApi.getDatasetByDatasetId({ dataset_id: linked.datasetId! });
+      const dataset = yield* datasetsApi.getDataset({ dataset_id: linked.datasetId! });
       expect(dataset.project_id).toBe(linked.projectId);
       yield* eventually(getExperiment(linked.experimentId), (observed) => {
         expect(observed.dataset_id).toBe(linked.datasetId);

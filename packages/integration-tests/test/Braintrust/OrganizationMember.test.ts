@@ -21,7 +21,7 @@ const tags = ["provider:braintrust", "provider:braintrust:organization-member", 
 const email = (base: string) => `${testName(base)}@example.com`;
 
 const membersWithEmail = (address: string) =>
-  Stream.runCollect(usersApi.getUser.items({ email: address })).pipe(
+  Stream.runCollect(usersApi.listUsers.items({ email: address })).pipe(
     Effect.map((users) => users.map((user) => user.id)),
   );
 
@@ -48,7 +48,7 @@ test.provider(
       const member = yield* stack.deploy(Braintrust.OrganizationMember("Member", { email: first }));
       expect(member.email).toBe(first);
       expect(yield* membersWithEmail(first)).toEqual([member.userId]);
-      expect((yield* usersApi.getUserByUserId({ user_id: member.userId })).email).toBe(first);
+      expect((yield* usersApi.getUser({ user_id: member.userId })).email).toBe(first);
       yield* expectFound(Braintrust.OrganizationMember.lookup({ email: first }), member);
 
       const plan = yield* stack.plan(Braintrust.OrganizationMember("Member", { email: first }));

@@ -113,15 +113,15 @@ const toAttributes = (user: usersApi.User, email: string): OrganizationMemberAtt
   familyName: user.family_name ?? undefined,
 });
 
-// Users are global accounts, so `getUserByUserId` and `getUser` answer only for
+// Users are global accounts, so `getUser` and `listUsers` answer only for
 // members of the credentials' organization: a removed member reads as missing.
 const getById = (userId: string) =>
   usersApi
-    .getUserByUserId({ user_id: userId })
+    .getUser({ user_id: userId })
     .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const findByEmail = (email: string) =>
-  usersApi.getUser.items({ email }).pipe(
+  usersApi.listUsers.items({ email }).pipe(
     Stream.filter((user) => user.email?.toLowerCase() === email.toLowerCase()),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),

@@ -14,7 +14,7 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 const tags = ["provider:braintrust", "provider:braintrust:project-tag", "live"];
 
 const getTag = (projectTagId: string) =>
-  projectTagsApi.getProjectTagByProjectTagId({ project_tag_id: projectTagId });
+  projectTagsApi.getProjectTag({ project_tag_id: projectTagId });
 
 const expectTagGone = (projectTagId: string) =>
   Effect.gen(function* () {

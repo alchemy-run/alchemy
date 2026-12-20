@@ -22,7 +22,7 @@ const tags = ["provider:braintrust", "provider:braintrust:env-var", "live"];
 const first = "sk-test-alchemy-first-11111";
 const second = "sk-test-alchemy-second-22222";
 
-const getEnvVar = (envVarId: string) => envVarsApi.getEnvVarByEnvVarId({ env_var_id: envVarId });
+const getEnvVar = (envVarId: string) => envVarsApi.getEnvVar({ env_var_id: envVarId });
 
 const expectEnvVarGone = (envVarId: string) =>
   Effect.gen(function* () {

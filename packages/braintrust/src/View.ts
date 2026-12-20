@@ -167,7 +167,7 @@ interface Scope {
 
 const getById = (scope: Scope, viewId: string) =>
   viewsApi
-    .getViewByViewId({ view_id: viewId, object_type: scope.objectType, object_id: scope.objectId })
+    .getView({ view_id: viewId, object_type: scope.objectType, object_id: scope.objectId })
     .pipe(
       Effect.map(unlessDeleted),
       Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
@@ -175,7 +175,7 @@ const getById = (scope: Scope, viewId: string) =>
 
 // Names are unique per object and view type, not per object.
 const findByName = (scope: Scope, viewType: viewsApi.ViewViewType, name: string) =>
-  viewsApi.getView
+  viewsApi.listViews
     .items({
       object_type: scope.objectType,
       object_id: scope.objectId,
@@ -294,13 +294,13 @@ export const ViewProvider = () =>
         // Views can only be listed per object, so list those saved on
         // projects Alchemy generated.
         list: Effect.fn(function* () {
-          const projects = yield* Stream.runCollect(projectsApi.getProject.items({}));
+          const projects = yield* Stream.runCollect(projectsApi.listProjects.items({}));
           const views = yield* Stream.runCollect(
             Stream.fromIterable(
               projects.filter((project) => !project.deleted_at && isGeneratedName(project.name)),
             ).pipe(
               Stream.flatMap((project) =>
-                viewsApi.getView.items({ object_type: "project", object_id: project.id }),
+                viewsApi.listViews.items({ object_type: "project", object_id: project.id }),
               ),
             ),
           );

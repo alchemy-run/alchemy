@@ -272,11 +272,11 @@ const toAttributes = (fn: functionsApi.Function): FunctionAttributes => ({
 
 const getById = (functionId: string) =>
   functionsApi
-    .getFunctionByFunctionId({ function_id: functionId })
+    .getFunction({ function_id: functionId })
     .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const findBySlug = (projectId: string, slug: string) =>
-  functionsApi.getFunction.items({ project_id: projectId, slug }).pipe(
+  functionsApi.listFunctions.items({ project_id: projectId, slug }).pipe(
     Stream.filter((fn) => fn.project_id === projectId && fn.slug === slug),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -372,7 +372,7 @@ export const FunctionProvider = () =>
             deepEqual(observed.functionSchema, news.functionSchema);
           if (!unchanged) {
             yield* session.note(`Writing a new version of function ${slug}...`);
-            fn = yield* functionsApi.putFunction(body);
+            fn = yield* functionsApi.replaceFunction(body);
           }
 
           return toAttributes(fn);
@@ -387,7 +387,7 @@ export const FunctionProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const fns = yield* Stream.runCollect(functionsApi.getFunction.items({}));
+          const fns = yield* Stream.runCollect(functionsApi.listFunctions.items({}));
           // Prompt-backed functions belong to Braintrust.Prompt.
           return fns
             .filter(

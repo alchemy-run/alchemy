@@ -116,11 +116,11 @@ const toAttributes = (tag: projectTagsApi.ProjectTag): ProjectTagAttributes => (
 
 const getById = (projectTagId: string) =>
   projectTagsApi
-    .getProjectTagByProjectTagId({ project_tag_id: projectTagId })
+    .getProjectTag({ project_tag_id: projectTagId })
     .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const findByName = (projectId: string, name: string) =>
-  projectTagsApi.getProjectTag.items({ project_id: projectId, project_tag_name: name }).pipe(
+  projectTagsApi.listProjectTags.items({ project_id: projectId, project_tag_name: name }).pipe(
     Stream.filter((tag) => tag.project_id === projectId && tag.name === name),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -212,7 +212,7 @@ export const ProjectTagProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const tags = yield* Stream.runCollect(projectTagsApi.getProjectTag.items({}));
+          const tags = yield* Stream.runCollect(projectTagsApi.listProjectTags.items({}));
           return tags.filter((tag) => isGeneratedName(tag.name)).map(toAttributes);
         }),
       };

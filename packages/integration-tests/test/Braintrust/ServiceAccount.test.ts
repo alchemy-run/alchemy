@@ -37,7 +37,7 @@ const watch = (groupId: string, serviceAccountId: string) =>
 
 /** Ids of the accounts named `name` that carry Alchemy's marker token. */
 const markedAccounts = (name: string) =>
-  Stream.runCollect(serviceTokensApi.getServiceToken.items({})).pipe(
+  Stream.runCollect(serviceTokensApi.listServiceTokens.items({})).pipe(
     Effect.map((tokens) =>
       tokens
         .filter((t) => t.name === "created-by-alchemy" && t.service_account_name === name)
@@ -47,7 +47,7 @@ const markedAccounts = (name: string) =>
 
 const expectRemoved = (groupId: string, serviceAccountId: string) =>
   Effect.gen(function* () {
-    const listed = yield* groupsApi.getGroupByGroupId({ group_id: groupId }).pipe(
+    const listed = yield* groupsApi.getGroup({ group_id: groupId }).pipe(
       Effect.map((group) => (group.member_users ?? []).includes(serviceAccountId)),
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );

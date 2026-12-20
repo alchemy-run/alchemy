@@ -13,8 +13,7 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:dataset", "live"];
 
-const getDataset = (datasetId: string) =>
-  datasetsApi.getDatasetByDatasetId({ dataset_id: datasetId });
+const getDataset = (datasetId: string) => datasetsApi.getDataset({ dataset_id: datasetId });
 
 const expectDatasetGone = (datasetId: string) =>
   Effect.gen(function* () {

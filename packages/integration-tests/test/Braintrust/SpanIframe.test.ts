@@ -14,7 +14,7 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 const tags = ["provider:braintrust", "provider:braintrust:span-iframe", "live"];
 
 const getIframe = (spanIframeId: string) =>
-  spanIframesApi.getSpanIframeBySpanIframeId({ span_iframe_id: spanIframeId });
+  spanIframesApi.getSpanIframe({ span_iframe_id: spanIframeId });
 
 const expectIframeGone = (spanIframeId: string) =>
   Effect.gen(function* () {

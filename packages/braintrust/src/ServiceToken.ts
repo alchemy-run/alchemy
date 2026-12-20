@@ -129,12 +129,12 @@ const callerExpiryLimit = (error: serviceTokensApi.ServiceTokenOutlivesCaller) =
 
 const getById = (serviceTokenId: string) =>
   serviceTokensApi
-    .getServiceTokenByServiceTokenId({ service_token_id: serviceTokenId })
+    .getServiceToken({ service_token_id: serviceTokenId })
     .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const revoke = (serviceTokenId: string) =>
   serviceTokensApi
-    .deleteServiceTokenByServiceTokenId({ service_token_id: serviceTokenId })
+    .deleteServiceToken({ service_token_id: serviceTokenId })
     .pipe(
       Effect.catchTag("ResourceInaccessible", () =>
         confirmDeleted("service token", serviceTokenId, getById(serviceTokenId)),
@@ -199,7 +199,7 @@ export const ServiceTokenProvider = () =>
 
           // Every create mints a token, so a retried one whose reply was lost,
           // or an earlier deploy's, leaves a live key no state holds. Revoke it.
-          const tokens = yield* Stream.runCollect(serviceTokensApi.getServiceToken.items({}));
+          const tokens = yield* Stream.runCollect(serviceTokensApi.listServiceTokens.items({}));
           const extra = strays(
             tokens.filter(
               (token) => token.name === name && token.service_account_id === news.serviceAccountId,
@@ -216,7 +216,7 @@ export const ServiceTokenProvider = () =>
         list: Effect.fn(function* () {
           // Only generated names: the token the deployer signs in with is
           // never in the list.
-          const tokens = yield* Stream.runCollect(serviceTokensApi.getServiceToken.items({}));
+          const tokens = yield* Stream.runCollect(serviceTokensApi.listServiceTokens.items({}));
           return tokens
             .filter((token) => isGeneratedName(token.name))
             .map((token) => toAttributes(token, Redacted.make("")));

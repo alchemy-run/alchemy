@@ -137,13 +137,13 @@ const toAttributes = (group: groupsApi.Group): GroupAttributes => ({
 });
 
 const getById = (groupId: string) =>
-  groupsApi.getGroupByGroupId({ group_id: groupId }).pipe(
+  groupsApi.getGroup({ group_id: groupId }).pipe(
     Effect.map(unlessDeleted),
     Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 const findByName = (name: string) =>
-  groupsApi.getGroup.items({ group_name: name }).pipe(
+  groupsApi.listGroups.items({ group_name: name }).pipe(
     Stream.filter((group) => group.name === name && !group.deleted_at),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -233,7 +233,7 @@ export const GroupProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const groups = yield* Stream.runCollect(groupsApi.getGroup.items({}));
+          const groups = yield* Stream.runCollect(groupsApi.listGroups.items({}));
           return groups
             .filter((group) => !group.deleted_at && isGeneratedName(group.name))
             .map(toAttributes);

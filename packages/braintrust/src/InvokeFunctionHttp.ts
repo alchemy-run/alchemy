@@ -47,14 +47,14 @@ export const InvokeFunctionHttp = Layer.succeed(
       Object.assign(
         (request = {}) =>
           Effect.flatMap(id, (function_id) =>
-            auth.authorize(functionsApi.createFunctionInvoke({ ...request, function_id })),
+            auth.authorize(functionsApi.invokeFunction({ ...request, function_id })),
           ),
         {
           stream: (request = {}) =>
             Stream.unwrap(
               Effect.map(id, (function_id) =>
                 auth.authorizeStream(
-                  functionsApi.createFunctionInvoke.stream({ ...request, function_id }),
+                  functionsApi.invokeFunction.stream({ ...request, function_id }),
                 ),
               ),
             ),

@@ -15,7 +15,7 @@ export interface ProxyChatCompletionsRequest {
 /** Call a chat model through Braintrust's AI proxy, in OpenAI's chat completions format. Returns the provider's response body. */
 export type ProxyChatCompletionsClient = (
   request: ProxyChatCompletionsRequest,
-) => Effect.Effect<unknown, proxyApi.ProxyChatCompletionsError, RuntimeContext>;
+) => Effect.Effect<unknown, proxyApi.CreateProxyChatCompletionError, RuntimeContext>;
 
 /**
  * Call a chat model through Braintrust's AI proxy, in OpenAI's chat
