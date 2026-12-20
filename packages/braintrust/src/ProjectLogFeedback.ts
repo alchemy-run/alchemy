@@ -21,7 +21,7 @@ export type ProjectLogFeedbackClient = (
 
 /**
  * Add scores, comments and corrections to log events of a Braintrust
- * project. Calls take no `project_id`: the project's logs is fixed by
+ * project. Calls take no `project_id`: the project is fixed by
  * `ProjectLogFeedback(project)`.
  *
  * The host gets its own Braintrust service account and token, with `update`

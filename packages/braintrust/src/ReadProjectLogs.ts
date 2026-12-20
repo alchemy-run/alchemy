@@ -10,7 +10,7 @@ export interface ReadProjectLogsClient {
 
 /**
  * Read the project's logs from a Worker, Function or any other host:
- * `fetch`. Calls take no `project_id`: the project's logs is fixed by
+ * `fetch`. Calls take no `project_id`: the project is fixed by
  * `ReadProjectLogs(project)`.
  *
  * The host gets its own Braintrust service account and token, with `read` on
