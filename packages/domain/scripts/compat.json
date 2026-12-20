@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1390,
-    "missing": 417,
-    "percent": 76.9
+    "runs": 1396,
+    "missing": 410,
+    "percent": 77.3
   },
   "runs": {
     "Match": [
@@ -1396,10 +1396,12 @@
       "biconnectedComponents",
       "bridges",
       "complement",
+      "compose",
       "connectedComponents",
       "degree",
       "dfs",
       "dfsPostOrder",
+      "difference",
       "dijkstra",
       "edgeCount",
       "edges",
@@ -1422,6 +1424,7 @@
       "incomingEdges",
       "indices",
       "inducedSubgraph",
+      "intersection",
       "isAcyclic",
       "isBipartite",
       "isConnected",
@@ -1429,6 +1432,8 @@
       "isStronglyConnected",
       "isTree",
       "isWeaklyConnected",
+      "maximumBipartiteMatching",
+      "minimumCut",
       "minimumSpanningForest",
       "neighborhood",
       "neighbors",
@@ -1442,6 +1447,7 @@
       "stronglyConnectedComponents",
       "successors",
       "sum",
+      "symmetricDifference",
       "toGraphViz",
       "toMermaid",
       "toSnapshot",

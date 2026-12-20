@@ -165,7 +165,7 @@ export const BESIDE: ReadonlyMap<string, string> = new Map([
   ),
   ...each("Record", ["assignProperty"], IN_PLACE),
   // A graph is built by changing one in place, inside the function `directed` or `mutate`
-  // is given. What only reads a graph is not judged: it is not run yet.
+  // is given.
   ...each(
     "Graph",
     [
@@ -195,7 +195,7 @@ export const BESIDE: ReadonlyMap<string, string> = new Map([
   ),
   ...each(
     "Graph",
-    ["unweightedDistances", "floydWarshall"],
+    ["unweightedDistances", "floydWarshall", "maximumFlow"],
     "gives a `Map` of the language, which is changed in place",
   ),
   ...each("Effect", ["acquireRelease"], SCOPE),

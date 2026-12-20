@@ -5,6 +5,7 @@
 // that is not followed. What is read here is a graph made of a snapshot, and what such a
 // graph is asked. It is kept as its nodes and its edges, in the order they were given,
 // and which edges leave and reach a node is worked out from those as the library lists them.
+import * as Equal from "./Equal.ts";
 import { dual } from "./Function.ts";
 import * as Option from "./Option.ts";
 
@@ -1550,3 +1551,401 @@ export const transitiveReduction = (graph) => {
     edgesOf(graph).filter(([index]) => retained.includes(index)),
   );
 };
+
+// Graphs put together. The library keeps what it has met in maps that are read back in
+// the order a key was first put in, and that is the order kept here: a list of pairs,
+// where a key met again takes the place of the first one like it.
+const simpleKey = (u) => typeof u !== "object" && typeof u !== "function";
+const sameKey = (a, b) =>
+  simpleKey(a)
+    ? simpleKey(b) && (a === b || (a !== a && b !== b))
+    : !simpleKey(b) && Equal.equals(a, b);
+const hasBy = (same, held, key) => held.some((pair) => same(pair[0], key));
+const getBy = (same, held, key) => {
+  const found = held.filter((pair) => same(pair[0], key));
+  return found.length === 0 ? undefined : found[0][1];
+};
+const setBy = (same, held, key, value) =>
+  hasBy(same, held, key)
+    ? held.map((pair) => (same(pair[0], key) ? [pair[0], value] : pair))
+    : [...held, [key, value]];
+// An edge is known by its ends and what it holds: of a graph with no direction, by its
+// ends either way round.
+const sameEdge = (type) => (a, b) =>
+  sameKey(a[2], b[2]) &&
+  ((sameKey(a[0], b[0]) && sameKey(a[1], b[1])) ||
+    (type === "undirected" && sameKey(a[0], b[1]) && sameKey(a[1], b[0])));
+const nodeMapsOf = (graph, identity) => {
+  let byIdentity = [];
+  let byIndex = [];
+  for (const [index, data] of nodesOf(graph)) {
+    const known = identity(data);
+    byIdentity = setBy(sameKey, byIdentity, known, data);
+    byIndex = [...byIndex, [index, known]];
+  }
+  return { byIdentity, byIndex };
+};
+const edgeIdentityOf = (maps, edge, identity) => [
+  got(maps.byIndex, edge.source, undefined),
+  got(maps.byIndex, edge.target, undefined),
+  identity(edge.data),
+];
+const edgeMapOf = (graph, maps, identity) => {
+  let held = [];
+  for (const [, edge] of edgesOf(graph)) {
+    held = setBy(sameEdge(graph.type), held, edgeIdentityOf(maps, edge, identity), edge.data);
+  }
+  return held;
+};
+// The graph of some nodes and edges known this way: an edge with an end that is no node
+// of it is left out.
+const byIdentity = (type, nodes, edges) => {
+  const at = (key) => {
+    const place = nodes.findIndex((pair) => sameKey(pair[0], key));
+    return place === -1 ? undefined : place;
+  };
+  return built(
+    type,
+    nodes.map((pair) => pair[1]),
+    edges
+      .map(([known, data]) => [at(known[0]), at(known[1]), data])
+      .filter(([source, target]) => source !== undefined && target !== undefined),
+  );
+};
+const identities = (options) => [
+  orElse(
+    options === undefined || options === null ? undefined : options.nodeIdentity,
+    (node) => node,
+  ),
+  orElse(
+    options === undefined || options === null ? undefined : options.edgeIdentity,
+    (edge) => edge,
+  ),
+];
+export const compose = dual(
+  (args) => isGraph(args[0]) && isGraph(args[1]),
+  (self, that, options) => {
+    sameKind(self, that);
+    const [nodeIdentity, edgeIdentity] = identities(options);
+    const selfMaps = nodeMapsOf(self, nodeIdentity);
+    const thatMaps = nodeMapsOf(that, nodeIdentity);
+    let nodes = [];
+    let edges = edgeMapOf(self, selfMaps, edgeIdentity);
+    for (const [known, data] of [...selfMaps.byIdentity, ...thatMaps.byIdentity]) {
+      nodes = setBy(sameKey, nodes, known, data);
+    }
+    for (const [known, data] of edgeMapOf(that, thatMaps, edgeIdentity)) {
+      edges = setBy(sameEdge(self.type), edges, known, data);
+    }
+    return byIdentity(self.type, nodes, edges);
+  },
+);
+export const intersection = dual(
+  (args) => isGraph(args[0]) && isGraph(args[1]),
+  (self, that, options) => {
+    sameKind(self, that);
+    const [nodeIdentity, edgeIdentity] = identities(options);
+    const selfMaps = nodeMapsOf(self, nodeIdentity);
+    const thatMaps = nodeMapsOf(that, nodeIdentity);
+    const same = sameEdge(self.type);
+    const nodes = selfMaps.byIdentity.filter((pair) =>
+      hasBy(sameKey, thatMaps.byIdentity, pair[0]),
+    );
+    const selfEdges = edgeMapOf(self, selfMaps, edgeIdentity);
+    let thatEdges = [];
+    for (const [, edge] of edgesOf(that)) {
+      const known = edgeIdentityOf(thatMaps, edge, edgeIdentity);
+      if (hasBy(sameKey, nodes, known[0]) && hasBy(sameKey, nodes, known[1])) {
+        thatEdges = setBy(same, thatEdges, known, edge.data);
+      }
+    }
+    return byIdentity(
+      self.type,
+      nodes,
+      thatEdges.filter((pair) => hasBy(same, selfEdges, pair[0])),
+    );
+  },
+);
+export const difference = dual(
+  (args) => isGraph(args[0]) && isGraph(args[1]),
+  (self, that, options) => {
+    sameKind(self, that);
+    const [nodeIdentity, edgeIdentity] = identities(options);
+    const selfMaps = nodeMapsOf(self, nodeIdentity);
+    const thatMaps = nodeMapsOf(that, nodeIdentity);
+    const thatEdges = edgeMapOf(that, thatMaps, edgeIdentity);
+    return byIdentity(
+      self.type,
+      selfMaps.byIdentity,
+      edgesOf(self)
+        .map(([, edge]) => [edgeIdentityOf(selfMaps, edge, edgeIdentity), edge.data])
+        .filter((pair) => !hasBy(sameEdge(self.type), thatEdges, pair[0])),
+    );
+  },
+);
+export const symmetricDifference = dual(
+  (args) => isGraph(args[0]) && isGraph(args[1]),
+  (self, that, options) => {
+    sameKind(self, that);
+    const [nodeIdentity, edgeIdentity] = identities(options);
+    const selfMaps = nodeMapsOf(self, nodeIdentity);
+    const thatMaps = nodeMapsOf(that, nodeIdentity);
+    const same = sameEdge(self.type);
+    let nodes = [];
+    for (const [known, data] of [...selfMaps.byIdentity, ...thatMaps.byIdentity]) {
+      nodes = setBy(sameKey, nodes, known, data);
+    }
+    const selfEdges = edgeMapOf(self, selfMaps, edgeIdentity);
+    const thatEdges = edgeMapOf(that, thatMaps, edgeIdentity);
+    return byIdentity(self.type, nodes, [
+      ...selfEdges.filter((pair) => !hasBy(same, thatEdges, pair[0])),
+      ...thatEdges.filter((pair) => !hasBy(same, selfEdges, pair[0])),
+    ]);
+  },
+);
+// The most pairs of nodes joined by an edge, no node in two of them, of a graph whose
+// nodes fall on two sides: found the library's way, so that of two as large the one
+// given is the library's.
+export const maximumBipartiteMatching = (graph) => {
+  if (graph.type === "directed") {
+    throw graphError({ message: "Cannot find bipartite matching of directed graph" });
+  }
+  const ids = idsOf(graph);
+  let sides = [];
+  for (const start of ids) {
+    if (got(sides, start, -1) !== -1) {
+      continue;
+    }
+    sides = [...sides, [start, 0]];
+    let queue = [start];
+    let head = 0;
+    while (head < queue.length) {
+      const current = queue[head];
+      head++;
+      const side = got(sides, current, -1);
+      for (const neighbor of beside(graph, current, "outgoing")) {
+        const other = got(sides, neighbor, -1);
+        if (other === -1) {
+          sides = [...sides, [neighbor, side === 0 ? 1 : 0]];
+          queue = [...queue, neighbor];
+        } else if (other === side) {
+          throw graphError({ message: "Cannot find bipartite matching of non-bipartite graph" });
+        }
+      }
+    }
+  }
+  let arcs = [];
+  for (const [index, edge] of edgesOf(graph)) {
+    const left = got(sides, edge.source, -1) === 0 ? edge.source : edge.target;
+    const right = got(sides, edge.source, -1) === 0 ? edge.target : edge.source;
+    const known = got(arcs, left, []);
+    if (!known.some((arc) => arc[0] === right)) {
+      arcs = put(arcs, left, [...known, [right, index]]);
+    }
+  }
+  const unmatched = -1;
+  const infinity = 0x7fffffff;
+  let matchLeft = [];
+  let matchRight = [];
+  let matchEdge = [];
+  let going = true;
+  while (going) {
+    let distance = [];
+    let queue = [];
+    let shortest = infinity;
+    for (const left of ids) {
+      if (got(sides, left, -1) !== 0) {
+        continue;
+      }
+      if (got(matchLeft, left, unmatched) === unmatched) {
+        distance = put(distance, left, 0);
+        queue = [...queue, left];
+      } else {
+        distance = put(distance, left, infinity);
+      }
+    }
+    let head = 0;
+    while (head < queue.length) {
+      const left = queue[head];
+      head++;
+      if (got(distance, left, infinity) >= shortest) {
+        continue;
+      }
+      for (const [right] of got(arcs, left, [])) {
+        const next = got(matchRight, right, unmatched);
+        if (next === unmatched) {
+          shortest = got(distance, left, infinity) + 1;
+        } else if (got(distance, next, infinity) === infinity) {
+          distance = put(distance, next, got(distance, left, infinity) + 1);
+          queue = [...queue, next];
+        }
+      }
+    }
+    if (shortest === infinity) {
+      going = false;
+      continue;
+    }
+    for (const start of ids) {
+      if (got(sides, start, -1) !== 0 || got(matchLeft, start, unmatched) !== unmatched) {
+        continue;
+      }
+      let stack = [[start, 0, unmatched, unmatched]];
+      while (stack.length > 0) {
+        const frame = stack[stack.length - 1];
+        const left = frame[0];
+        const list = got(arcs, left, []);
+        if (frame[1] >= list.length) {
+          distance = put(distance, left, infinity);
+          stack = stack.slice(0, -1);
+          continue;
+        }
+        const right = list[frame[1]][0];
+        const edge = list[frame[1]][1];
+        stack = [...stack.slice(0, -1), [left, frame[1] + 1, frame[2], frame[3]]];
+        const next = got(matchRight, right, unmatched);
+        if (next === unmatched && got(distance, left, infinity) + 1 === shortest) {
+          matchLeft = put(matchLeft, left, right);
+          matchRight = put(matchRight, right, left);
+          matchEdge = put(matchEdge, left, edge);
+          let at = stack.length - 1;
+          while (at > 0) {
+            const child = stack[at];
+            const parent = stack[at - 1];
+            matchLeft = put(matchLeft, parent[0], child[2]);
+            matchRight = put(matchRight, child[2], parent[0]);
+            matchEdge = put(matchEdge, parent[0], child[3]);
+            at--;
+          }
+          stack = [];
+          continue;
+        }
+        if (next === unmatched) {
+          continue;
+        }
+        if (got(distance, next, infinity) === got(distance, left, infinity) + 1) {
+          stack = [...stack, [next, 0, right, edge]];
+        }
+      }
+    }
+  }
+  return ids
+    .filter((left) => got(matchLeft, left, unmatched) !== unmatched)
+    .map((left) => ({
+      left,
+      right: got(matchLeft, left, unmatched),
+      edge: got(matchEdge, left, unmatched),
+    }));
+};
+// The fewest edges, by what each can carry, that part one node from another: found by
+// sending as much as will go from the one to the other, a shortest way at a time.
+export const minimumCut = dual(2, (graph, config) => {
+  if (graph.type === "undirected") {
+    throw graphError({ message: "Cannot compute flow of undirected graph" });
+  }
+  if (!holds(graph, config.source)) {
+    throw missingNode(config.source);
+  }
+  if (!holds(graph, config.target)) {
+    throw missingNode(config.target);
+  }
+  if (config.source === config.target) {
+    throw graphError({ message: "Flow source and target must be different nodes" });
+  }
+  // Each edge is two arcs, one after the other: the edge, and the way back along it.
+  let arcs = [];
+  let adjacency = [];
+  for (const [index, edge] of edgesOf(graph)) {
+    const capacity = config.capacity(edge.data);
+    if (!Internal.isFinite(capacity) || capacity < 0) {
+      throw graphError({ message: `Edge ${index} capacity must be a finite non-negative number` });
+    }
+    if (edge.source === edge.target) {
+      continue;
+    }
+    const place = arcs.length;
+    adjacency = put(adjacency, edge.source, [...got(adjacency, edge.source, []), place]);
+    adjacency = put(adjacency, edge.target, [...got(adjacency, edge.target, []), place + 1]);
+    arcs = [...arcs, [edge.source, edge.target, capacity, 0], [edge.target, edge.source, 0, 0]];
+  }
+  let value = 0;
+  let going = true;
+  while (going) {
+    let parent = [];
+    let visited = [config.source];
+    let queue = [config.source];
+    let head = 0;
+    while (head < queue.length && !visited.includes(config.target)) {
+      const node = queue[head];
+      head++;
+      let found = false;
+      for (const arcIndex of got(adjacency, node, [])) {
+        const arc = arcs[arcIndex];
+        if (!found && arc[2] - arc[3] > 0 && !visited.includes(arc[1])) {
+          visited = [...visited, arc[1]];
+          parent = put(parent, arc[1], arcIndex);
+          queue = [...queue, arc[1]];
+          if (arc[1] === config.target) {
+            found = true;
+          }
+        }
+      }
+    }
+    if (!visited.includes(config.target)) {
+      going = false;
+      continue;
+    }
+    let amount = Infinity;
+    let node = config.target;
+    let way = [];
+    while (node !== config.source) {
+      const arcIndex = got(parent, node, -1);
+      const arc = arcs[arcIndex];
+      const room = arc[2] - arc[3];
+      amount = amount < room ? amount : room;
+      way = [...way, arcIndex];
+      node = arc[0];
+    }
+    if (!Internal.isFinite(value + amount)) {
+      throw graphError({ message: "Maximum flow exceeds the finite number range" });
+    }
+    const sent = amount;
+    for (const arcIndex of way) {
+      const back = arcIndex % 2 === 0 ? arcIndex + 1 : arcIndex - 1;
+      arcs = arcs.map((arc, at) =>
+        at === arcIndex
+          ? [arc[0], arc[1], arc[2], arc[3] + sent]
+          : at === back
+            ? [arc[0], arc[1], arc[2], arc[3] - sent]
+            : arc,
+      );
+    }
+    value = value + amount;
+  }
+  let visited = [config.source];
+  let head = 0;
+  while (head < visited.length) {
+    const node = visited[head];
+    head++;
+    for (const arcIndex of got(adjacency, node, [])) {
+      const arc = arcs[arcIndex];
+      if (arc[2] - arc[3] > 0 && !visited.includes(arc[1])) {
+        visited = [...visited, arc[1]];
+      }
+    }
+  }
+  const reached = visited;
+  const ids = idsOf(graph);
+  return {
+    value,
+    edges: edgesOf(graph)
+      .filter(
+        ([, edge]) =>
+          edge.source !== edge.target &&
+          reached.includes(edge.source) &&
+          !reached.includes(edge.target),
+      )
+      .map(([index]) => index),
+    source: ids.filter((id) => reached.includes(id)),
+    target: ids.filter((id) => !reached.includes(id)),
+  };
+});

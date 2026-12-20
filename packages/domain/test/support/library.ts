@@ -1386,6 +1386,40 @@ const graphs: ReadonlyArray<string> = [
   "[new Graph.GraphError({ message: 'm' })._tag, new Graph.GraphError({ message: 'm' }).message, typeof Graph.GraphError]",
   "[gd, gu, g0, dag, web, tree].map(Graph.isAcyclic)",
   "[gd, gu, g0, dag, web, tree].map(Graph.findCycle)",
+  ...["compose", "intersection", "difference", "symmetricDifference"].flatMap((name) => [
+    `((mk) => ['directed', 'undirected'].map((type) => [[mk([[0, 1, 'x'], [1, 2, 'y'], [0, 1, 'x'], [2, 2, 'z']], type, ['a', 'b', 'c']), mk([[1, 0, 'x'], [0, 2, 'y'], [2, 1, 'w'], [1, 1, 'z']], type, ['c', 'b', 'd', 'a'])], [mk([], type, []), mk([[0, 0, 1]], type, [1])], [mk([[0, 1, { k: 1 }], [1, 0, { k: 1 }]], type, [{ id: 1 }, { id: 2 }, { id: 1 }]), mk([[0, 1, { k: 1 }]], type, [{ id: 2 }, { id: 1 }, 0, -0, NaN, NaN])]].map(([self, that]) => [Graph.${name}(self, that), pipe(that, Graph.${name}(self)), Graph.${name}(self, self)].map(Graph.toSnapshot))))((pairs, type, datas) => Graph.fromSnapshot({ type, nodes: datas.map((data, index) => ({ index, data })), edges: pairs.map(([source, target, data], index) => ({ index, source, target, data })) }))`,
+    `((mk) => ['directed', 'undirected'].map((type) => [mk([[0, 1, 5], [1, 2, 6], [2, 3, 7]], type, ['aa', 'ab', 'ba', 'bb']), mk([[0, 1, 15], [1, 2, 8], [0, 2, 26]], type, ['bz', 'az', 'cz'])]).map(([self, that]) => [Graph.${name}(self, that, { nodeIdentity: (node) => node[0] }), Graph.${name}(self, that, { edgeIdentity: (edge) => edge % 10 }), pipe(self, Graph.${name}(that, { nodeIdentity: (node) => node[0], edgeIdentity: (edge) => edge % 10 }))].map(Graph.toSnapshot)))((pairs, type, datas) => Graph.fromSnapshot({ type, nodes: datas.map((data, index) => ({ index, data })), edges: pairs.map(([source, target, data], index) => ({ index, source, target, data })) }))`,
+  ]),
+  "[web, tree].map(Graph.maximumBipartiteMatching)",
+  "[[[0, 4], [0, 5], [1, 4], [2, 5], [2, 6], [3, 6], [1, 4]], [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6]], [[0, 3], [1, 3], [2, 3], [0, 4], [1, 5], [2, 4], [6, 5], [6, 4]], [[1, 0], [2, 0], [3, 1], [3, 2], [4, 3], [5, 3], [6, 4], [6, 5]], []].map((pairs) => Graph.maximumBipartiteMatching(Graph.fromSnapshot({ type: 'undirected', nodes: spots, edges: pairs.map(([source, target], index) => ({ index, source, target, data: index })) })))",
+  ...[
+    [
+      "dag",
+      [
+        [0, 4],
+        [4, 0],
+        [0, 6],
+        [1, 2],
+        [5, 6],
+      ],
+    ],
+    [
+      "gd",
+      [
+        [0, 2],
+        [2, 0],
+        [5, 2],
+        [1, 5],
+      ],
+    ],
+  ].flatMap((given) => {
+    const g = given[0] as string;
+    return (given[1] as ReadonlyArray<ReadonlyArray<number>>).map(
+      ([source, target]) =>
+        `[(n) => n + 1, () => 1, (n) => (n % 2 === 0 ? 3 : 0.5), () => 0].map((capacity) => [Graph.minimumCut(${g}, { source: ${source}, target: ${target}, capacity }), pipe(${g}, Graph.minimumCut({ source: ${target}, target: ${source}, capacity }))])`,
+    );
+  }),
+  "[[[0, 1, 3], [0, 2, 2], [1, 2, 1], [1, 3, 2], [2, 4, 3], [3, 5, 2], [4, 3, 1], [4, 5, 2], [2, 2, 9], [5, 0, 4]], [[0, 1, 8e307], [0, 2, 8e307], [1, 3, 8e307], [2, 3, 8e307]], [[0, 1, 0.1], [0, 1, 0.2], [1, 2, 0.3], [2, 1, 5], [1, 0, 7]]].map((triples) => Graph.fromSnapshot({ type: 'directed', nodes: spots, edges: triples.map(([source, target, data], index) => ({ index, source, target, data })) })).flatMap((g) => [[0, 5], [0, 3], [0, 2], [5, 0], [3, 6]].map(([source, target]) => Graph.minimumCut(g, { source, target, capacity: (n) => n })))",
   ...[
     [0, 4],
     [4, 0],

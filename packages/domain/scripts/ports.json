@@ -5154,6 +5154,10 @@
         "source": "d881b462169d3d57",
         "same": false
       },
+      "compose": {
+        "source": "56283f2039b2b8ed",
+        "same": false
+      },
       "connectedComponents": {
         "source": "3142cad5e04fc441",
         "same": false
@@ -5168,6 +5172,10 @@
       },
       "dfsPostOrder": {
         "source": "192890954a910549",
+        "same": false
+      },
+      "difference": {
+        "source": "e71b2573d2151386",
         "same": false
       },
       "dijkstra": {
@@ -5262,6 +5270,10 @@
         "source": "942c24ec6814852c",
         "same": false
       },
+      "intersection": {
+        "source": "068dda1bee4da2a7",
+        "same": false
+      },
       "isAcyclic": {
         "source": "d47cc25885658819",
         "same": false
@@ -5288,6 +5300,14 @@
       },
       "isWeaklyConnected": {
         "source": "cb0aa5e8da19d620",
+        "same": false
+      },
+      "maximumBipartiteMatching": {
+        "source": "a0524a23b53743a9",
+        "same": false
+      },
+      "minimumCut": {
+        "source": "2ffd18497c7af818",
         "same": false
       },
       "minimumSpanningForest": {
@@ -5340,6 +5360,10 @@
       },
       "sum": {
         "source": "3ec958d2b58686db",
+        "same": false
+      },
+      "symmetricDifference": {
+        "source": "47ab0e94cacf9068",
         "same": false
       },
       "toGraphViz": {
