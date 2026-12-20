@@ -896,6 +896,7 @@
   "Vote.model.ts Election (line 38: false made true, line 79: 2 made 3)": ".p.p....p | whole .p.p..... | each .p.p.....",
   "Vote.model.ts Election (line 74: 2 made 1)": "pp.p....p | whole pp.p..... | each pp.p.....",
   "Vote.model.ts Election (line 79: <= made <)": "pp.p....p | whole pp.p..... | each pp.p.....",
+  "Wallet.decimal.ts Purse (as written)": "c",
   "Wary.model.ts Wary (as written)": "c",
   "Wary.model.ts Wary (line 19: 2 made 3)": "c",
   "Wary.model.ts Wary (line 34: !== made ===)": "c",

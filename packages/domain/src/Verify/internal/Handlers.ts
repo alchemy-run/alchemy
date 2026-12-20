@@ -3,6 +3,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Aggregate from "../../Aggregate.ts";
+import { revived } from "../../internal/Wire.ts";
 
 // What the engine says of a model rests on its reading the model's code as JavaScript runs
 // it. This holds that reading to the code itself: each call of a `decide` and of a rule the
@@ -66,15 +67,6 @@ interface AnAggregate {
 }
 
 /** A value the engine wrote, as it was: the numbers JSON has no way to write are named. */
-const revived = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(revived);
-  if (value !== null && typeof value === "object") {
-    const fields = Object.entries(value);
-    if (fields.length === 1 && fields[0]![0] === "$number") return Number(fields[0]![1]);
-    return Object.fromEntries(fields.map(([name, held]) => [name, revived(held)]));
-  }
-  return value;
-};
 
 /** Why a call is not held to the code: said once for each kind of call. */
 type Held<A> = Result.Result<A, string>;
@@ -96,6 +88,7 @@ const canon = (value: unknown): Held<unknown> => {
     return Result.succeed(value === 0 ? 0 : value);
   }
   if (typeof value === "string" || typeof value === "boolean") return Result.succeed(value);
+  if (typeof value === "bigint") return Result.succeed({ $bigint: value.toString() });
   if (typeof value !== "object") return no(typeof value);
   if (Array.isArray(value)) return Result.all(value.map(canon));
   if (Option.isOption(value)) {
@@ -143,6 +136,14 @@ const canon = (value: unknown): Held<unknown> => {
 const written = (value: unknown): Held<string> =>
   Result.map(canon(value), (held) => JSON.stringify(held));
 
+/** Whether a value the engine wrote holds something the library makes, or a bigint. */
+const made = (held: unknown): boolean => {
+  if (Array.isArray(held)) return held.some(made);
+  if (held === null || typeof held !== "object") return false;
+  if ("$library" in held || "$bigint" in held) return true;
+  return Object.values(held).some(made);
+};
+
 /** What a sample is, in a few words: for telling its kind, and for saying it. */
 const named = (sample: Sample): string =>
   sample.kind === "decide" ? `${sample.aggregate}.decide ${sample.command._tag}` : `${sample.rule}`;
@@ -161,11 +162,16 @@ const ran = <A>(what: string, run: () => A): Held<A> =>
 const again = (aggregate: AnAggregate, sample: Sample): Held<string | undefined> => {
   const codec = Schema.toCodecJson(aggregate.definition.state as never) as never;
   const refused = (what: string) => () => `${what} is not what its schema allows`;
-  const read = (what: string, held: unknown): Held<unknown> =>
-    Result.mapError(
-      Schema.decodeUnknownResult(codec)(revived(held)) as Result.Result<unknown, unknown>,
-      refused(what),
-    );
+  const is = Schema.is(aggregate.definition.state as never) as (value: unknown) => boolean;
+  // The engine holds what the library makes (a decimal, a duration) as the code does, which
+  // a store writes down another way (a decimal as its text): a state holding one is read as
+  // it is, and its schema still says whether it is one.
+  const read = (what: string, held: unknown): Held<unknown> => {
+    const given = revived(held);
+    const decoded = Schema.decodeUnknownResult(codec)(given) as Result.Result<unknown, unknown>;
+    if (Result.isSuccess(decoded)) return Result.succeed(decoded.success);
+    return made(held) && is(given) ? Result.succeed(given) : Result.fail(refused(what)());
+  };
   const commandOf = (command: { readonly _tag: string }): Held<{ readonly _tag: string }> => {
     const cls = aggregate.definition.commands.find((one) => one.tag === command._tag);
     if (cls === undefined) return Result.fail(`the aggregate has no command ${command._tag}`);

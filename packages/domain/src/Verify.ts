@@ -1009,6 +1009,19 @@ export const send = Confirm.send;
 export const walk = Confirm.walks;
 
 /**
+ * A step of a trace as a person reads it: a bigint and what the library makes, which a
+ * step writes as the request does so that it can be sent again, as JavaScript writes them.
+ */
+const shownStep = (step: string): string =>
+  step
+    .replace(/\{"\$bigint":"(-?\d+)"\}/g, "$1n")
+    .replace(
+      /\{"\$library":\["(\w+)","(\w+)"\],"args":\[([^[\]{}]*)\]\}/g,
+      (_, module, member, args) => `${module}.${member}(${String(args).split(",").join(", ")})`,
+    )
+    .replace(/\{"\$library":\["(\w+)","(\w+)"\]\}/g, "$1.$2");
+
+/**
  * Make each call of a handler the engine wrote down again of the code itself: see
  * `Report.handlers`.
  *
@@ -1949,7 +1962,7 @@ const renderModel = (report: Report): string => {
                 : "not looked at by this engine";
     out.push(`  ${mark} ${rule.name}: ${said}`);
     if (rule.standing === "broken" || rule.standing === "reached")
-      out.push(...rule.trace.map((step) => `      ${step}`));
+      out.push(...rule.trace.map((step) => `      ${shownStep(step)}`));
     if (rule.real !== undefined)
       out.push(
         rule.real.outcome === "confirmed"

@@ -53,6 +53,11 @@ pub const MODULES: &[(&str, &str)] = &[
     ("Context", include_str!("../prelude/Context.ts")),
     ("Effect", include_str!("../prelude/Effect.ts")),
     ("DateTime", include_str!("../prelude/DateTime.ts")),
+    ("SchemaGetter", include_str!("../prelude/SchemaGetter.ts")),
+    (
+        "SchemaTransformation",
+        include_str!("../prelude/SchemaTransformation.ts"),
+    ),
 ];
 
 /// Whether a module of the prelude is one the library gives code to call: one whose name

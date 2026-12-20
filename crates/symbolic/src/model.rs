@@ -1042,15 +1042,15 @@ fn command_of(program: &Program, command: &CommandRequest, source: &str) -> Resu
             .fields
             .iter()
             .map(|(name, values)| {
-                (
+                Ok((
                     program.names.find(name).unwrap(),
                     values
                         .iter()
-                        .map(|value| value_of(value, &program.names))
-                        .collect(),
-                )
+                        .map(|value| value_of(value, program))
+                        .collect::<Result<_, _>>()?,
+                ))
             })
-            .collect(),
+            .collect::<Result<_, String>>()?,
     })
 }
 
@@ -1144,29 +1144,76 @@ pub fn unwritable(json: &serde_json::Value) -> Option<f64> {
     }
 }
 
-fn value_of(json: &serde_json::Value, names: &Names) -> Value {
-    match json {
+/// A value of the request: a whole number of any size is written `{"$bigint": "12"}`, and
+/// something the library makes as the call that makes it, `{"$library": ["BigDecimal",
+/// "make"], "args": [...]}`, which the library's own code is run for.
+fn value_of(json: &serde_json::Value, program: &Program) -> Result<Value, String> {
+    let names = &program.names;
+    Ok(match json {
         serde_json::Value::String(text) => Value::str(text),
         serde_json::Value::Bool(value) => Value::Bool(*value),
         serde_json::Value::Number(number) => Value::Num(number.as_f64().unwrap_or(f64::NAN)),
-        serde_json::Value::Array(items) => {
-            Value::Arr(Arc::new(items.iter().map(|item| value_of(item, names)).collect()))
-        }
-        serde_json::Value::Object(fields) if unwritable(json).is_some() => {
-            let _ = fields;
+        serde_json::Value::Array(items) => Value::Arr(Arc::new(
+            items
+                .iter()
+                .map(|item| value_of(item, program))
+                .collect::<Result<_, _>>()?,
+        )),
+        serde_json::Value::Object(_) if unwritable(json).is_some() => {
             Value::Num(unwritable(json).unwrap_or(f64::NAN))
         }
+        serde_json::Value::Object(fields)
+            if fields.len() == 1 && fields.get("$bigint").is_some_and(|digits| digits.is_string()) =>
+        {
+            let digits = fields["$bigint"].as_str().unwrap_or_default();
+            Value::big(
+                digits
+                    .parse()
+                    .map_err(|_| format!("{digits} is no whole number"))?,
+            )
+        }
+        serde_json::Value::Object(fields) if fields.contains_key("$library") => {
+            let call = fields["$library"]
+                .as_array()
+                .and_then(|call| match call.as_slice() {
+                    [module, member] => Some((module.as_str()?, member.as_str()?)),
+                    _ => None,
+                })
+                .ok_or("a value made by the library names no module and function")?;
+            let function = program
+                .library_of(names.met(call.0), names.met(call.1))
+                .and_then(Result::ok)
+                .ok_or_else(|| format!("the engine has no {}.{}", call.0, call.1))?;
+            match fields.get("args") {
+                None => function,
+                Some(serde_json::Value::Array(args)) => {
+                    let args = args
+                        .iter()
+                        .map(|arg| value_of(arg, program))
+                        .collect::<Result<_, _>>()?;
+                    program
+                        .call(&function, args, 0, &mut None)
+                        .map_err(|_| format!("{}.{} of what it was given does not run", call.0, call.1))?
+                }
+                Some(_) => return Err(format!("{}.{} is given no list", call.0, call.1)),
+            }
+        }
         serde_json::Value::Object(fields) => {
-            let mut fields: Vec<(Sym, Value)> = fields
-                .iter()
-                .filter_map(|(name, value)| names.find(name).map(|name| (name, value_of(value, names))))
-                .collect();
+            let mut made: Vec<(Sym, Value)> = Vec::with_capacity(fields.len());
+            for (name, value) in fields {
+                if let Some(name) = names.find(name) {
+                    made.push((name, value_of(value, program)?));
+                }
+            }
             // In the order it was written in, as the request gives it.
-            fields.dedup_by_key(|(name, _)| *name);
-            Value::Obj(Arc::new(Obj { class: None, fields }))
+            made.dedup_by_key(|(name, _)| *name);
+            Value::Obj(Arc::new(Obj {
+                class: None,
+                fields: made,
+            }))
         }
         serde_json::Value::Null => Value::Null,
-    }
+    })
 }
 
 /// Every name a value of the request holds is one the program can look up.
@@ -1649,17 +1696,14 @@ impl Model {
         let mut externals = Vec::new();
         for (system, operations) in &request.externals {
             for (operation, answers) in operations {
-                let read = |values: &[serde_json::Value]| -> Vec<Value> {
-                    values
-                        .iter()
-                        .map(|value| value_of(value, &program.names))
-                        .collect()
+                let read = |values: &[serde_json::Value]| -> Result<Vec<Value>, String> {
+                    values.iter().map(|value| value_of(value, &program)).collect()
                 };
                 externals.push((
                     sym(system)?,
                     program.names.find(operation).unwrap(),
-                    read(&answers.success),
-                    read(&answers.errors),
+                    read(&answers.success)?,
+                    read(&answers.errors)?,
                 ));
             }
         }
@@ -1743,16 +1787,14 @@ impl Model {
             .iter()
             .filter_map(|(name, values)| {
                 program.names.find(name).map(|sym| {
-                    (
-                        sym,
-                        values
-                            .iter()
-                            .map(|value| value_of(value, &program.names))
-                            .collect(),
-                    )
+                    values
+                        .iter()
+                        .map(|value| value_of(value, &program))
+                        .collect::<Result<Vec<_>, _>>()
+                        .map(|values| (sym, values))
                 })
             })
-            .collect();
+            .collect::<Result<_, String>>()?;
         // Time passing changes nothing where nothing reads it: it is not searched then.
         let reads = |handlers: &Obj, from: usize| {
             handlers
@@ -2013,11 +2055,14 @@ impl Model {
                         .filter_map(|(name, values)| {
                             let values = values
                                 .iter()
-                                .map(|value| value_of(value, &program.names))
-                                .collect();
-                            program.names.find(name).map(|name| (name, values))
+                                .map(|value| value_of(value, &program))
+                                .collect::<Result<Vec<_>, _>>();
+                            program
+                                .names
+                                .find(name)
+                                .map(|name| values.map(|values| (name, values)))
                         })
-                        .collect(),
+                        .collect::<Result<_, String>>()?,
                     handlers: match field(&program, &defined, "events") {
                         Value::Obj(handlers) => handlers,
                         _ => Arc::new(Obj {

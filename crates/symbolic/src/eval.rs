@@ -1228,24 +1228,71 @@ impl Program {
                     }
                     // A schema held to a guard, and one read after another: given alone, each
                     // waits for the schema it is put on.
-                    ("Schema", "refine" | "decodeTo" | "encodeTo") => {
-                        let shape = match (member, args.as_slice(), &**callee) {
-                            (_, [_], Lib::Member(module, member)) => {
-                                return Ok(lib(Lib::Partial(*module, *member, args)));
-                            }
-                            ("refine", [schema, guard @ Value::Fn(_)], _) => {
-                                self.shaped(schema).map(|shape| {
-                                    Shape::Checked(Box::new(shape), vec![Check::Call(guard.clone(), true)])
-                                })
-                            }
-                            ("decodeTo", [from, to], _) => self
-                                .shaped(from)
+                    ("Schema", "refine" | "decodeTo" | "encodeTo" | "decode" | "encode") => {
+                        // What a transformation reads with, and writes back with: each a
+                        // function of the value.
+                        let turns = |given: &Value| {
+                            let Value::Obj(given) = given else {
+                                return None;
+                            };
+                            let run = |name: &str| {
+                                let getter = given.get(self.names.find(name)?)?;
+                                if self.kind_made(getter) != Some("Getter") {
+                                    return None;
+                                }
+                                match getter {
+                                    Value::Obj(getter) => match getter.get(self.names.find("run")?)? {
+                                        run @ Value::Fn(_) => Some(run.clone()),
+                                        _ => None,
+                                    },
+                                    _ => None,
+                                }
+                            };
+                            Some((run("decode")?, run("encode")?))
+                        };
+                        let waits = match args.as_slice() {
+                            [_] => true,
+                            [_, Value::Obj(_)] => matches!(member, "decodeTo" | "encodeTo"),
+                            _ => false,
+                        };
+                        if waits {
+                            return match &**callee {
+                                Lib::Member(module, member) => Ok(lib(Lib::Partial(*module, *member, args))),
+                                _ => unread(line, format!("Schema.{member} of something that is no schema")),
+                            };
+                        }
+                        let both = |from: &Value, to: &Value| {
+                            self.shaped(from)
                                 .zip(self.shaped(to))
-                                .map(|(from, to)| Shape::Compose(Box::new(from), Box::new(to))),
-                            ("encodeTo", [to, from], _) => self
-                                .shaped(from)
-                                .zip(self.shaped(to))
-                                .map(|(from, to)| Shape::Compose(Box::new(from), Box::new(to))),
+                                .map(|(from, to)| (Box::new(from), Box::new(to)))
+                        };
+                        let turned = |from: Shape, to: Shape, with: &Value| {
+                            turns(with).map(|(decode, encode)| {
+                                Shape::Transform(Box::new(from), Box::new(to), decode, encode)
+                            })
+                        };
+                        let shape = match (member, args.as_slice()) {
+                            ("refine", [schema, guard @ Value::Fn(_)]) => self.shaped(schema).map(|shape| {
+                                Shape::Checked(Box::new(shape), vec![Check::Call(guard.clone(), true)])
+                            }),
+                            ("decodeTo", [from, to]) => {
+                                both(from, to).map(|(from, to)| Shape::Compose(from, to))
+                            }
+                            ("encodeTo", [to, from]) => {
+                                both(from, to).map(|(from, to)| Shape::Compose(from, to))
+                            }
+                            ("decodeTo", [from, to, with]) => {
+                                both(from, to).and_then(|(from, to)| turned(*from, *to, with))
+                            }
+                            ("encodeTo", [to, from, with]) => {
+                                both(from, to).and_then(|(from, to)| turned(*from, *to, with))
+                            }
+                            ("decode", [schema, with]) => self.shaped(schema).and_then(|shape| {
+                                turned(shape.clone(), Shape::TypeOf(Box::new(shape)), with)
+                            }),
+                            ("encode", [schema, with]) => self.shaped(schema).and_then(|shape| {
+                                turned(Shape::EncodedOf(Box::new(shape.clone())), shape, with)
+                            }),
                             _ => None,
                         };
                         Ok(lib(Lib::Schema(Arc::new(Described {
@@ -2319,6 +2366,11 @@ impl Program {
                     "BigDecimal" => Some(Shape::Made(Made::Is("BigDecimal", "isBigDecimal"))),
                     "DateTimeUtc" => Some(Shape::Made(Made::Is("DateTime", "isUtc"))),
                     "Rational" => Some(Shape::Made(Made::Is("Rational", "isRational"))),
+                    "DateTimeZoned" => Some(Shape::Made(Made::Is("DateTime", "isZoned"))),
+                    "TimeZone" => Some(Shape::Made(Made::Is("DateTime", "isTimeZone"))),
+                    "TimeZoneOffset" => Some(Shape::Made(Made::Is("DateTime", "isTimeZoneOffset"))),
+                    // No value a model holds is a symbol.
+                    "Symbol" => Some(Shape::Union(Vec::new())),
                     "DurationFromMillis" => Some(Shape::Made(Made::From(
                         "Duration",
                         "isDuration",
@@ -4488,6 +4540,7 @@ fn changes(shape: &Shape) -> bool {
         | Shape::OptionField(..)
         | Shape::TagOmit(_)
         | Shape::Suspend(_)
+        | Shape::Transform(..)
         | Shape::Compose(..) => true,
     }
 }
@@ -4523,7 +4576,7 @@ fn made_kept(made: &Made, value: &Value, names: &Names, way: Way, cx: &mut Cx) -
     };
     // Whether a moment is of one kind is asked only of a moment.
     let is = |module: &str, guard: &str, cx: &mut Cx| {
-        if module == "DateTime" && guard != "isDateTime" && !asked(module, "isDateTime", cx)? {
+        if module == "DateTime" && matches!(guard, "isUtc" | "isZoned") && !asked(module, "isDateTime", cx)? {
             return Some(false);
         }
         asked(module, guard, cx)
@@ -4829,6 +4882,24 @@ fn keep(shape: &Shape, value: &Value, names: &Names, way: Way, cx: &mut Cx) -> O
             cx.depth -= 1;
             kept
         }
+        (Shape::Transform(from, to, decode, encode), value) => match way {
+            Way::Is => keep(to, value, names, way, cx),
+            Way::Encoded => keep(from, value, names, way, cx),
+            Way::Decode => match keep(from, value, names, way, cx)? {
+                Some(read) => {
+                    let turned = cx.program.call(decode, vec![read], cx.line, cx.host).ok()?;
+                    keep(to, &turned, names, way, cx)
+                }
+                None => Some(None),
+            },
+            Way::Encode => match keep(to, value, names, way, cx)? {
+                Some(written) => {
+                    let turned = cx.program.call(encode, vec![written], cx.line, cx.host).ok()?;
+                    keep(from, &turned, names, way, cx)
+                }
+                None => Some(None),
+            },
+        },
         (Shape::Compose(from, to), value) => match way {
             Way::Is => keep(to, value, names, way, cx),
             Way::Encoded => keep(from, value, names, way, cx),

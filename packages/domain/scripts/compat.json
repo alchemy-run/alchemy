@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1560,
-    "missing": 229,
-    "percent": 87.2
+    "runs": 1566,
+    "missing": 223,
+    "percent": 87.5
   },
   "runs": {
     "Match": [
@@ -1329,6 +1329,7 @@
       "Class",
       "DateTimeUtc",
       "DateTimeUtcFromMillis",
+      "DateTimeZoned",
       "Duration",
       "DurationFromMillis",
       "DurationFromNanos",
@@ -1372,9 +1373,12 @@
       "StringForLiteralAutocomplete",
       "Struct",
       "StructWithRest",
+      "Symbol",
       "TaggedClass",
       "TaggedStruct",
       "TaggedUnion",
+      "TimeZone",
+      "TimeZoneOffset",
       "Trim",
       "Trimmed",
       "TrueLiterals",
@@ -1391,6 +1395,7 @@
       "annotateKey",
       "brand",
       "check",
+      "decode",
       "decodeEffect",
       "decodeExit",
       "decodeOption",
@@ -1402,6 +1407,7 @@
       "decodeUnknownOption",
       "decodeUnknownResult",
       "decodeUnknownSync",
+      "encode",
       "encodeEffect",
       "encodeExit",
       "encodeOption",

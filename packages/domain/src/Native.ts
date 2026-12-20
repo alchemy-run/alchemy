@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
 import type * as Api from "./Api.ts";
+import { replacer } from "./internal/Wire.ts";
 import type * as Model from "./Model.ts";
 
 /** The values a search tries for the fields of the commands it sends. */
@@ -1451,11 +1452,7 @@ const run = (
           : Effect.succeed(parsed.depth === ANY ? { ...parsed, depth: "any" as const } : parsed),
       );
     });
-    // JSON has no way to write `NaN` or an infinity: a value given to try is named instead.
-    child.stdin.end(
-      JSON.stringify(request(model, options, kept), (_, value: unknown) =>
-        typeof value === "number" && !Number.isFinite(value) ? { $number: String(value) } : value,
-      ),
-    );
+    // JSON has no way to write `NaN`, a bigint or what the library makes: each is named.
+    child.stdin.end(JSON.stringify(request(model, options, kept), replacer));
     return Effect.sync(() => void child.kill());
   });

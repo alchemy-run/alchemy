@@ -312,6 +312,9 @@ pub enum Shape {
     Checked(Box<Shape>, Vec<Check>),
     /// A schema a function gives when it is asked: `Schema.suspend`.
     Suspend(Value),
+    /// One schema read, a function of the model called with what it gave, and another schema
+    /// read of that: with the function that takes it back.
+    Transform(Box<Shape>, Box<Shape>, Value, Value),
     /// One schema read, and then another of what it gave: `from.pipe(Schema.decodeTo(to))`.
     Compose(Box<Shape>, Box<Shape>),
     /// Something the library makes.
@@ -819,7 +822,8 @@ pub fn before(left: &str, right: &str) -> std::cmp::Ordering {
 
 impl Value {
     /// As a step of a trace reads: JSON, with the numbers JSON cannot write as JavaScript
-    /// writes them.
+    /// writes them. A bigint and what the library makes are written as the request writes
+    /// them, so that a step is read back: a report shows them as JavaScript writes them.
     pub fn shown(&self, names: &Names) -> String {
         let mut shown = self.json(names).to_string();
         for name in ["NaN", "Infinity", "-Infinity"] {
@@ -943,6 +947,20 @@ impl Value {
             Value::Arr(items) => {
                 serde_json::Value::Array(items.iter().map(|item| item.json(names)).collect())
             }
+            // Something the library makes is written as the call that makes it again, which
+            // either side runs with its own library.
+            Value::Obj(obj) if library_call(obj, names).is_some() => {
+                let (call, args) = library_call(obj, names).unwrap_or_default();
+                let mut written = serde_json::Map::new();
+                written.insert("$library".into(), serde_json::json!(call));
+                if let Some(args) = args {
+                    written.insert(
+                        "args".into(),
+                        serde_json::Value::Array(args.iter().map(|arg| arg.json(names)).collect()),
+                    );
+                }
+                serde_json::Value::Object(written)
+            }
             // A report writes fields by name, so that one value is always written one way.
             Value::Obj(obj) => serde_json::Value::Object(
                 obj.fields
@@ -955,6 +973,46 @@ impl Value {
             Value::Fn(_) => serde_json::Value::String("<function>".into()),
             Value::Lib(_) => serde_json::Value::String("<library>".into()),
         }
+    }
+}
+
+/// The call that makes something of the library again: the module and the function, and
+/// what it is given, or nothing where the member is the value itself. Only the kinds both
+/// sides make the same way are written so.
+type LibraryCall = ([&'static str; 2], Option<Vec<Value>>);
+
+fn library_call(obj: &Obj, names: &Names) -> Option<LibraryCall> {
+    let kind = names.text(obj.class?).strip_prefix('#')?;
+    let field = |name: &str| names.find(name).and_then(|key| obj.get(key)).cloned();
+    match kind {
+        "BigDecimal" => Some((
+            ["BigDecimal", "make"],
+            Some(vec![field("value")?, field("scale")?]),
+        )),
+        "Rational" => Some((
+            ["Rational", "makeUnsafe"],
+            Some(vec![field("numerator")?, field("denominator")?]),
+        )),
+        "Duration" => {
+            let Value::Obj(value) = field("value")? else {
+                return None;
+            };
+            let inside = |name: &str| names.find(name).and_then(|key| value.get(key)).cloned();
+            match inside("_tag")? {
+                Value::Str(tag) if &*tag == "Millis" => {
+                    Some((["Duration", "millis"], Some(vec![inside("millis")?])))
+                }
+                Value::Str(tag) if &*tag == "Nanos" => {
+                    Some((["Duration", "nanos"], Some(vec![inside("nanos")?])))
+                }
+                Value::Str(tag) if &*tag == "Infinity" => Some((["Duration", "infinity"], None)),
+                Value::Str(tag) if &*tag == "NegativeInfinity" => {
+                    Some((["Duration", "negativeInfinity"], None))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 

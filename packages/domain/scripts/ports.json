@@ -24,6 +24,7 @@
     "internal/result.js": "4c3ecfdeb2dac642",
     "internal/schedule.js": "7c8507c6323bab15",
     "internal/schema/annotations.js": "b3ea2ba4f4645f52",
+    "internal/schema/content.js": "4bba87661e747fc7",
     "internal/schema/make.js": "0846d5f1fa8aed3c",
     "internal/schema/standardSchema.js": "8d82e2399cf62538",
     "internal/schema/toCodec.js": "fe0f972da20696a6",
@@ -1547,6 +1548,14 @@
         "source": "b95683ee3c64bf4c",
         "same": "native"
       },
+      "DateTimeZoned": {
+        "source": "13d8322705ea6282",
+        "same": "native"
+      },
+      "decode": {
+        "source": "98897f96796a8cfa",
+        "same": "native"
+      },
       "decodeEffect": {
         "source": "0d990f13c252a4c0",
         "same": "native"
@@ -1601,6 +1610,10 @@
       },
       "DurationFromNanos": {
         "source": "d2e373d5010b1649",
+        "same": "native"
+      },
+      "encode": {
+        "source": "ab3b4c38b6aa2e10",
         "same": "native"
       },
       "encodeEffect": {
@@ -2047,6 +2060,10 @@
         "source": "68e14e1dad293698",
         "same": "native"
       },
+      "Symbol": {
+        "source": "cd6a07f134520465",
+        "same": "native"
+      },
       "tag": {
         "source": "ec2e763b4fbd05a6",
         "same": "native"
@@ -2065,6 +2082,14 @@
       },
       "TaggedUnion": {
         "source": "245f9900e5fd928e",
+        "same": "native"
+      },
+      "TimeZone": {
+        "source": "860fda48d1a3575f",
+        "same": "native"
+      },
+      "TimeZoneOffset": {
+        "source": "f8528615944e3475",
         "same": "native"
       },
       "toEncoded": {
@@ -6361,6 +6386,50 @@
       },
       "zoneToString": {
         "source": "d66e2afbd5e0fce0",
+        "same": false
+      }
+    },
+    "SchemaGetter": {
+      "passthrough": {
+        "source": "6c7066634f13d173",
+        "same": false
+      },
+      "passthroughSubtype": {
+        "source": "e6fea6fe390ab7b5",
+        "same": false
+      },
+      "passthroughSupertype": {
+        "source": "a01173dbfe14a14d",
+        "same": false
+      },
+      "transform": {
+        "source": "0222f017966d3236",
+        "same": false
+      }
+    },
+    "SchemaTransformation": {
+      "isTransformation": {
+        "source": "855dd8a7c23d7093",
+        "same": false
+      },
+      "makeTransformation": {
+        "source": "f1dd538bafb3a757",
+        "same": false
+      },
+      "passthrough": {
+        "source": "6c7066634f13d173",
+        "same": false
+      },
+      "passthroughSubtype": {
+        "source": "e6fea6fe390ab7b5",
+        "same": false
+      },
+      "passthroughSupertype": {
+        "source": "a01173dbfe14a14d",
+        "same": false
+      },
+      "transform": {
+        "source": "f74c457a9d906af4",
         "same": false
       }
     }
