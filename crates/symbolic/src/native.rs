@@ -1495,6 +1495,7 @@ pub const KEPT: &[(&str, &[&str])] = &[
         ],
     ),
     ("GraphError", &["stack"]),
+    ("Walker", &[]),
     ("Trie", &["_root", "_empty", "_count"]),
     ("Reason", &["annotations"]),
     ("NoSuchElementError", &["stack"]),

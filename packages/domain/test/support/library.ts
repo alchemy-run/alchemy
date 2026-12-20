@@ -118,6 +118,12 @@ const wires = { nodes: [{ index: 0, data: "a" }, { index: 1, data: "b" }, { inde
 const gd = Graph.fromSnapshot({ type: "directed", ...wires });
 const gu = Graph.fromSnapshot({ type: "undirected", ...wires });
 const g0 = Graph.fromSnapshot({ type: "directed", nodes: [], edges: [] });
+const links = [[0, 1], [0, 2], [1, 3], [2, 3], [3, 4], [5, 6]].map(([source, target], index) => ({ index, source, target, data: index }));
+const spots = [0, 1, 2, 3, 4, 5, 6].map((index) => ({ index, data: "n" + index }));
+const dag = Graph.fromSnapshot({ type: "directed", nodes: spots, edges: links });
+const web = Graph.fromSnapshot({ type: "undirected", nodes: spots, edges: links });
+const tree = Graph.fromSnapshot({ type: "undirected", nodes: spots, edges: links.filter((link) => link.index !== 3) });
+const walked = (walker) => [...Graph.indices(walker)];
 const shown = (d) => (Duration.isDuration(d) ? [d.value._tag, d.value.millis, d.value.nanos] : d);
 const lengths = [Duration.zero, Duration.millis(1500), Duration.millis(-90061001), Duration.nanos(1n), Duration.nanos(-1500000001n), Duration.millis(1.5), Duration.infinity, Duration.negativeInfinity, Duration.days(400)];
 `;
@@ -1378,6 +1384,35 @@ const graphs: ReadonlyArray<string> = [
   "[Graph.findNode(gd, (data) => data > 'a'), pipe(gd, Graph.findNode((data) => data === 'z')), Graph.findNodes(gd, (data) => data !== 'b'), pipe(gd, Graph.findNodes((data) => data === 'z'))]",
   "[Graph.findEdge(gd, (data, source, target) => data > 1 && source === target), pipe(gd, Graph.findEdge((data) => data > 9)), Graph.findEdges(gd, (data, source, target) => source < target), pipe(gu, Graph.findEdges((data) => data % 2 === 1))]",
   "[new Graph.GraphError({ message: 'm' })._tag, new Graph.GraphError({ message: 'm' }).message, typeof Graph.GraphError]",
+  "[gd, gu, g0, dag, web, tree].map(Graph.isAcyclic)",
+  "[gd, gu, dag, web].map((g) => [walked(Graph.nodes(g)), [...Graph.values(Graph.nodes(g))], [...Graph.entries(Graph.nodes(g))], [...Graph.nodes(g)], [...Graph.entries(Graph.edges(g))], [...Graph.indices(Graph.edges(g))]])",
+  "[gd, dag].map((g) => [walked(Graph.externals(g)), walked(Graph.externals(g, { direction: 'incoming' })), walked(pipe(g, Graph.externals({ direction: 'outgoing' })))])",
+  "[walked(Graph.externals(gu)), walked(Graph.externals(web)), walked(Graph.externals(Graph.fromSnapshot({ type: 'undirected', nodes: spots, edges: [] })))]",
+  ...["dfs", "bfs", "dfsPostOrder"].flatMap((walk) => [
+    ...["[0]", "[5]", "[2, 0]", "[3, 3]", "[]", "[4, 0, 5]"].flatMap((start) => [
+      `[dag, web].map((g) => walked(Graph.${walk}(g, { start: ${start} })))`,
+      ...["outgoing", "incoming", "undirected"].map(
+        (direction) =>
+          `[dag, web].map((g) => walked(Graph.${walk}(g, { start: ${start}, direction: "${direction}" })))`,
+      ),
+      ...[0, 1, 2].map(
+        (radius) =>
+          `[dag, web].map((g) => [walked(Graph.${walk}(g, { start: ${start}, radius: ${radius} })), walked(Graph.${walk}(g, { start: ${start}, radius: ${radius}, direction: "undirected" })), walked(pipe(g, Graph.${walk}({ start: ${start}, radius: ${radius}, direction: "incoming" })))])`,
+      ),
+    ]),
+    `[gd, gu].flatMap((g) => [[0], [5], [2], [1, 5]].map((start) => [walked(Graph.${walk}(g, { start })), walked(Graph.${walk}(g, { start, direction: "incoming" })), walked(Graph.${walk}(g, { start, radius: 1 }))]))`,
+    `[walked(Graph.${walk}(dag)), walked(Graph.${walk}(dag, {})), [...Graph.values(Graph.${walk}(dag, { start: [0] }))], [...Graph.entries(Graph.${walk}(dag, { start: [3] }))], [...Graph.${walk}(dag, { start: [3] })]]`,
+  ]),
+  "[walked(Graph.topo(dag)), walked(Graph.topo(dag, { initials: [5] })), walked(Graph.topo(dag, { initials: [5, 0] })), walked(pipe(dag, Graph.topo({ initials: [0] }))), walked(Graph.topo(g0)), walked(Graph.topo(Graph.fromSnapshot({ type: 'directed', nodes: spots, edges: Array.reverse(links).map((link, index) => ({ ...link, index })) })))]",
+  "[Graph.inducedSubgraph(gd, [0, 1]), Graph.inducedSubgraph(gu, [2, 5, 0]), pipe(dag, Graph.inducedSubgraph([])), Graph.inducedSubgraph(dag, HashSet.make(3))].map(Graph.toSnapshot)",
+  "[Graph.sum(gd, dag), Graph.sum(gu, web), pipe(g0, Graph.sum(gd)), Graph.sum(gd, g0)].map(Graph.toSnapshot)",
+  "[Graph.complement(gd, (a, b) => a + b), Graph.complement(gu, (a, b) => a + b), pipe(dag, Graph.complement(() => 1)), Graph.complement(g0, () => 1)].map(Graph.toSnapshot)",
+  ...[0, 3, 5].flatMap((node) => [
+    `[dag, web].map((g) => Graph.toSnapshot(Graph.neighborhood(g, ${node})))`,
+    `[gd, gu].map((g) => Graph.toSnapshot(Graph.neighborhood(g, ${node === 3 ? 2 : node})))`,
+    `[dag, web].map((g) => [Graph.neighborhood(g, ${node}, { radius: 2 }), Graph.neighborhood(g, ${node}, { radius: 0 }), Graph.neighborhood(g, ${node}, { direction: "incoming" }), pipe(g, Graph.neighborhood(${node}, { radius: 1 / 0, direction: "undirected" }))].map(Graph.toSnapshot))`,
+  ]),
+  "[...Graph.indices(new Graph.Walker((f) => [f(1, 'a'), f(2, 'b')])), ...Graph.values(new Graph.Walker((f) => [f(1, 'a'), f(2, 'b')]))]",
 ];
 
 export const library: ReadonlyArray<string> = [

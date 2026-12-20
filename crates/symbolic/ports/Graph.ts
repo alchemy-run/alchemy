@@ -309,3 +309,324 @@ export const neighborsDirected = dual(3, (graph, nodeIndex, direction) => {
   }
   return directedNeighbors(graph, nodeIndex, direction);
 });
+
+// A graph made of nodes and edges in the order given, each numbered from nought as the
+// library numbers what is added to one.
+const built = (type, datas, ends) =>
+  wrap(
+    type,
+    datas.map((data, index) => [index, data]),
+    ends.map(([source, target, data], index) => [index, { source, target, data }]),
+  );
+const sameKind = (self, that) => {
+  if (self.type !== that.type) {
+    throw graphError({ message: `Cannot combine ${self.type} and ${that.type} graphs` });
+  }
+};
+// The nodes next to one, by the edges that leave it and then, where both ways are asked
+// of a graph with a direction, by the ones that reach it: one for each edge.
+const beside = (graph, nodeIndex, direction) => {
+  const others = (edgeIndexes, end) =>
+    edgeIndexes.map((edgeIndex) => end(edgeAt(graph, edgeIndex)));
+  if (graph.type === "undirected") {
+    return others(leaving(graph, nodeIndex), (edge) =>
+      edge.source === nodeIndex ? edge.target : edge.source,
+    );
+  }
+  const out = () => others(leaving(graph, nodeIndex), (edge) => edge.target);
+  const into = () => others(reaching(graph, nodeIndex), (edge) => edge.source);
+  return direction === "incoming"
+    ? into()
+    : direction === "undirected"
+      ? [...out(), ...into()]
+      : out();
+};
+const traversalRadius = (radius, defaultRadius) => {
+  const value = radius ?? defaultRadius;
+  if (value !== Infinity && (!Internal.isInteger(value) || value < 0)) {
+    throw graphError({ message: "Traversal radius must be a non-negative integer or Infinity" });
+  }
+  return value;
+};
+const traversalStarts = (graph, start) => {
+  if (start === undefined) {
+    return [];
+  }
+  const starts = Internal.list(start);
+  for (const nodeIndex of starts) {
+    if (!holds(graph, nodeIndex)) {
+      throw missingNode(nodeIndex);
+    }
+  }
+  return starts;
+};
+// Every node within so many edges of where a walk starts.
+const within = (graph, starts, direction, radius) => {
+  let queue = firsts(starts);
+  let depths = queue.map(() => 0);
+  let head = 0;
+  while (head < queue.length) {
+    const current = queue[head];
+    const depth = depths[head];
+    head++;
+    if (depth < radius) {
+      for (const neighbor of beside(graph, current, direction)) {
+        if (!queue.includes(neighbor)) {
+          queue = [...queue, neighbor];
+          depths = [...depths, depth + 1];
+        }
+      }
+    }
+  }
+  return queue;
+};
+// What walks a graph: the nodes it comes to, in order, each with what it holds.
+const walkerOf = (pairs) =>
+  Internal.make("Walker", {
+    visit: (f) =>
+      Internal.make("Iterable", { $iterate: pairs.map(([index, data]) => f(index, data)) }),
+    $iterate: pairs,
+  });
+const walking = (graph, indexes) =>
+  walkerOf(
+    indexes.map((index) => [index, nodesOf(graph).filter((node) => node[0] === index)[0][1]]),
+  );
+export const Walker = Internal.callable(
+  (visit) => walkerOf(Internal.list(visit((index, data) => [index, data]))),
+  { $class: true },
+);
+export const indices = (walker) => walker.visit((index, _) => index);
+export const values = (walker) => walker.visit((_, data) => data);
+export const entries = (walker) => walker.visit((index, data) => [index, data]);
+export const dfs = dual(
+  (args) => isGraph(args[0]),
+  (graph, config = {}) => {
+    const radius = traversalRadius(config.radius, Infinity);
+    const start = traversalStarts(graph, config.start);
+    const direction = config.direction ?? "outgoing";
+    const reached = radius === Infinity ? undefined : within(graph, start, direction, radius);
+    let stack = [];
+    for (let i = start.length - 1; i >= 0; i--) {
+      stack = [...stack, start[i]];
+    }
+    let yielded = [];
+    while (stack.length > 0) {
+      const current = stack[stack.length - 1];
+      stack = stack.slice(0, stack.length - 1);
+      if (yielded.includes(current)) {
+        continue;
+      }
+      const next = beside(graph, current, direction);
+      for (let i = next.length - 1; i >= 0; i--) {
+        const neighbor = next[i];
+        if ((reached === undefined || reached.includes(neighbor)) && !yielded.includes(neighbor)) {
+          stack = [...stack, neighbor];
+        }
+      }
+      yielded = [...yielded, current];
+    }
+    return walking(graph, yielded);
+  },
+);
+export const bfs = dual(
+  (args) => isGraph(args[0]),
+  (graph, config = {}) => {
+    const radius = traversalRadius(config.radius, Infinity);
+    const start = traversalStarts(graph, config.start);
+    const direction = config.direction ?? "outgoing";
+    return walking(graph, within(graph, start, direction, radius));
+  },
+);
+// The nodes below one, then it: each once, those reached first by the edges that leave it.
+const after = (graph, node, direction, reached, found) => {
+  if ((reached !== undefined && !reached.includes(node)) || found.discovered.includes(node)) {
+    return found;
+  }
+  let state = { discovered: [...found.discovered, node], out: found.out };
+  for (const neighbor of beside(graph, node, direction)) {
+    state = after(graph, neighbor, direction, reached, state);
+  }
+  return { discovered: state.discovered, out: [...state.out, node] };
+};
+export const dfsPostOrder = dual(
+  (args) => isGraph(args[0]),
+  (graph, config = {}) => {
+    const radius = traversalRadius(config.radius, Infinity);
+    const start = traversalStarts(graph, config.start);
+    const direction = config.direction ?? "outgoing";
+    const reached = radius === Infinity ? undefined : within(graph, start, direction, radius);
+    let found = { discovered: [], out: [] };
+    for (const node of start) {
+      found = after(graph, node, direction, reached, found);
+    }
+    return walking(graph, found.out);
+  },
+);
+// The nodes in an order where each comes after every node with an edge to it: those
+// asked for first, then the rest that nothing reaches, and each other once nothing left
+// reaches it. All of them, where no edges go round.
+const ordered = (graph, initials) => {
+  const all = nodesOf(graph).map((node) => node[0]);
+  let degrees = all.map((node) => reaching(graph, node).length);
+  let queue = [...initials];
+  for (let at = 0; at < all.length; at++) {
+    if (degrees[at] === 0 && !initials.includes(all[at])) {
+      queue = [...queue, all[at]];
+    }
+  }
+  let out = [];
+  let head = 0;
+  while (head < queue.length) {
+    const current = queue[head];
+    head++;
+    if (out.includes(current)) {
+      continue;
+    }
+    out = [...out, current];
+    for (const neighbor of beside(graph, current, "outgoing")) {
+      if (!out.includes(neighbor)) {
+        const at = all.indexOf(neighbor);
+        const degree = degrees[at] - 1;
+        degrees = degrees.map((held, i) => (i === at ? degree : held));
+        if (degree === 0) {
+          queue = [...queue, neighbor];
+        }
+      }
+    }
+  }
+  return out;
+};
+// Whether no edges of a graph go round: with a direction, where every node can be put
+// after what reaches it; without one, where no edge joins two nodes already joined.
+export const isAcyclic = (graph) => {
+  if (graph.type === "directed") {
+    return ordered(graph, []).length === nodesOf(graph).length;
+  }
+  let groups = nodesOf(graph).map((node) => [node[0]]);
+  for (const [, edge] of edgesOf(graph)) {
+    const from = groups.filter((group) => group.includes(edge.source))[0];
+    const to = groups.filter((group) => group.includes(edge.target))[0];
+    if (from[0] === to[0]) {
+      return false;
+    }
+    groups = [
+      ...groups.filter((group) => group[0] !== from[0] && group[0] !== to[0]),
+      [...from, ...to],
+    ];
+  }
+  return true;
+};
+export const topo = dual(
+  (args) => isGraph(args[0]),
+  (graph, config = {}) => {
+    if (graph.type === "undirected") {
+      throw graphError({ message: "Cannot perform topological sort on undirected graph" });
+    }
+    if (!isAcyclic(graph)) {
+      throw graphError({ message: "Cannot perform topological sort on cyclic graph" });
+    }
+    const initials = Internal.list(config.initials ?? []);
+    for (const nodeIndex of initials) {
+      if (!holds(graph, nodeIndex)) {
+        throw missingNode(nodeIndex);
+      }
+    }
+    for (const initial of initials) {
+      if (reaching(graph, initial).length !== 0) {
+        throw graphError({ message: `Initial node ${initial} has incoming edges` });
+      }
+    }
+    return walking(graph, ordered(graph, initials));
+  },
+);
+export const nodes = (graph) => walkerOf(nodesOf(graph));
+export const edges = (graph) =>
+  walkerOf(
+    edgesOf(graph).map(([index, edge]) => [
+      index,
+      { source: edge.source, target: edge.target, data: edge.data },
+    ]),
+  );
+export const externals = dual(
+  (args) => isGraph(args[0]),
+  (graph, config = {}) => {
+    const direction = config.direction ?? "outgoing";
+    return walkerOf(
+      nodesOf(graph).filter(
+        ([index]) =>
+          (direction === "incoming" ? reaching(graph, index) : leaving(graph, index)).length === 0,
+      ),
+    );
+  },
+);
+export const inducedSubgraph = dual(2, (self, nodeIndices) => {
+  const selected = Internal.list(nodeIndices);
+  for (const nodeIndex of selected) {
+    if (!holds(self, nodeIndex)) {
+      throw missingNode(nodeIndex);
+    }
+  }
+  return wrap(
+    self.type,
+    nodesOf(self).filter(([index]) => selected.includes(index)),
+    edgesOf(self).filter(
+      ([, edge]) => selected.includes(edge.source) && selected.includes(edge.target),
+    ),
+  );
+});
+export const sum = dual(2, (self, that) => {
+  sameKind(self, that);
+  const before = nodesOf(self).length;
+  const place = (graph, by) => (index) =>
+    by +
+    nodesOf(graph)
+      .map((node) => node[0])
+      .indexOf(index);
+  const ends = (graph, by) =>
+    edgesOf(graph).map(([, edge]) => [
+      place(graph, by)(edge.source),
+      place(graph, by)(edge.target),
+      edge.data,
+    ]);
+  return built(
+    self.type,
+    [...nodesOf(self), ...nodesOf(that)].map((node) => node[1]),
+    [...ends(self, 0), ...ends(that, before)],
+  );
+});
+export const complement = dual(2, (self, createEdge) => {
+  const all = nodesOf(self);
+  let ends = [];
+  for (let i = 0; i < all.length; i++) {
+    const next = beside(self, all[i][0], "outgoing");
+    for (let j = self.type === "undirected" ? i + 1 : 0; j < all.length; j++) {
+      if (i === j || next.includes(all[j][0])) {
+        continue;
+      }
+      ends = [...ends, [i, j, createEdge(all[i][1], all[j][1])]];
+    }
+  }
+  return built(
+    self.type,
+    all.map((node) => node[1]),
+    ends,
+  );
+});
+export const neighborhood = dual(
+  (args) => isGraph(args[0]),
+  (self, nodeIndex, options) => {
+    const radius = traversalRadius(options?.radius, 1);
+    const direction = options?.direction ?? "outgoing";
+    if (!holds(self, nodeIndex)) {
+      throw missingNode(nodeIndex);
+    }
+    const reached = within(self, [nodeIndex], direction, radius);
+    return built(
+      self.type,
+      reached.map((index) => nodesOf(self).filter((node) => node[0] === index)[0][1]),
+      edgesOf(self)
+        .filter(([, edge]) => reached.includes(edge.source) && reached.includes(edge.target))
+        .map(([, edge]) => [reached.indexOf(edge.source), reached.indexOf(edge.target), edge.data]),
+    );
+  },
+);

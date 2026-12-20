@@ -5122,16 +5122,44 @@
       }
     },
     "Graph": {
+      "bfs": {
+        "source": "b18cf1cee622cc6a",
+        "same": false
+      },
+      "complement": {
+        "source": "d881b462169d3d57",
+        "same": false
+      },
       "degree": {
         "source": "ea68f3e41504c6cf",
+        "same": false
+      },
+      "dfs": {
+        "source": "f0333d1c81d28b40",
+        "same": false
+      },
+      "dfsPostOrder": {
+        "source": "192890954a910549",
         "same": false
       },
       "edgeCount": {
         "source": "775b3bce028219e3",
         "same": false
       },
+      "edges": {
+        "source": "3672e2b7a1f2b66a",
+        "same": false
+      },
       "edgesBetween": {
         "source": "d5b46b10f816b7d0",
+        "same": false
+      },
+      "entries": {
+        "source": "f96efd38fccfbb95",
+        "same": true
+      },
+      "externals": {
+        "source": "8f056101812152f8",
         "same": false
       },
       "findEdge": {
@@ -5186,8 +5214,24 @@
         "source": "05fe5032db8842c9",
         "same": false
       },
+      "indices": {
+        "source": "db1505e346421e13",
+        "same": true
+      },
+      "inducedSubgraph": {
+        "source": "942c24ec6814852c",
+        "same": false
+      },
+      "isAcyclic": {
+        "source": "d47cc25885658819",
+        "same": false
+      },
       "isGraph": {
         "source": "0b79d7da3c2db1e6",
+        "same": false
+      },
+      "neighborhood": {
+        "source": "d06a986d32c3c88e",
         "same": false
       },
       "neighbors": {
@@ -5200,6 +5244,10 @@
       },
       "nodeCount": {
         "source": "46636215869aa78e",
+        "same": false
+      },
+      "nodes": {
+        "source": "12de6d626021eb5c",
         "same": false
       },
       "outDegree": {
@@ -5218,8 +5266,24 @@
         "source": "d4d07831a29712be",
         "same": false
       },
+      "sum": {
+        "source": "3ec958d2b58686db",
+        "same": false
+      },
+      "topo": {
+        "source": "3363fa9bc1f52c88",
+        "same": false
+      },
       "toSnapshot": {
         "source": "444e70c3872039e6",
+        "same": false
+      },
+      "values": {
+        "source": "45ca0771fd1d9557",
+        "same": true
+      },
+      "Walker": {
+        "source": "08628536748d8ca6",
         "same": false
       }
     },
