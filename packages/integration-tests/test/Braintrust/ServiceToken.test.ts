@@ -127,14 +127,22 @@ test.provider(
           });
         }),
       );
-      // The testing profile signs in with an expiring service token.
-      const key = Redacted.value((yield* yield* Credentials).apiKey);
+      const credentials = yield* Credentials;
+      const key = Redacted.value((yield* credentials).apiKey);
       const tokens = yield* Stream.runCollect(serviceTokensApi.listServiceTokens.items({}));
       const deployer = tokens.find((t) => t.preview_name === `${key.slice(0, 6)}…${key.slice(-4)}`);
-      const limit = Date.parse(deployer?.expires_at ?? "");
-      const expires = Date.parse(token.expiresAt ?? "");
-      expect(limit - expires).toBeGreaterThan(55_000);
-      expect(limit - expires).toBeLessThan(5 * 60_000);
+      expect(deployer).toBeDefined();
+      // With a deployer token that never expires, neither does this one.
+      const limit = deployer?.expires_at ? Date.parse(deployer.expires_at) : undefined;
+      const expires = token.expiresAt ? Date.parse(token.expiresAt) : undefined;
+      const gap = limit === undefined || expires === undefined ? undefined : limit - expires;
+      expect({
+        expires: expires !== undefined,
+        gapInRange: gap === undefined || (gap > 55_000 && gap < 5 * 60_000),
+      }).toEqual({
+        expires: limit !== undefined,
+        gapInRange: true,
+      });
       yield* expectAccepted(token.key);
 
       yield* stack.destroy();

@@ -1,7 +1,6 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as Core from "@alchemy.run/test/Core";
 import * as envVarsApi from "@distilled.cloud/braintrust/env_vars";
 import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
@@ -9,11 +8,10 @@ import * as Drift from "alchemy/Drift";
 import type { InputProps } from "alchemy/Input";
 import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
-import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
-import { eventually, expectFound } from "./lookup.ts";
+import { eventually, expectFound, expectLookupMissing } from "./lookup.ts";
 
 const { test } = Test.make({ providers: Braintrust.providers() });
 
@@ -249,29 +247,13 @@ test.provider(
   () =>
     Effect.gen(function* () {
       // Braintrust answers a list scoped to a missing project with 403.
-      const lookup = Braintrust.EnvVar.lookup({
-        objectType: "project",
-        objectId: "00000000-0000-4000-8000-000000000000",
-        name: "ALCHEMY_TEST_MISSING",
-      });
-      const probe = Core.scratchStack(
-        { providers: Braintrust.providers() },
-        "BraintrustLookupProbe",
+      yield* expectLookupMissing(
+        Braintrust.EnvVar.lookup({
+          objectType: "project",
+          objectId: "00000000-0000-4000-8000-000000000000",
+          name: "ALCHEMY_TEST_MISSING",
+        }).envVarId,
       );
-      const lookupMissed = yield* probe
-        .plan(
-          // Resolving the attribute runs the lookup.
-          Braintrust.Project("lookup-probe", { description: lookup.envVarId }),
-        )
-        .pipe(
-          Effect.map(() => false),
-          Effect.catchDefect((defect) =>
-            Predicate.isTagged(defect, "LookupNotFoundError")
-              ? Effect.succeed(true)
-              : Effect.die(defect),
-          ),
-        );
-      expect(lookupMissed).toBe(true);
     }),
   { tags, timeout: 60_000 },
 );

@@ -1,19 +1,17 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as Core from "@alchemy.run/test/Core";
 import * as environmentsApi from "@distilled.cloud/braintrust/environments";
 import * as promptsApi from "@distilled.cloud/braintrust/prompts";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
 import type { Input } from "alchemy/Input";
 import * as Effect from "effect/Effect";
-import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { testName } from "../names.ts";
-import { eventually, expectFound } from "./lookup.ts";
+import { eventually, expectFound, expectLookupMissing } from "./lookup.ts";
 
 const { test } = Test.make({ providers: Braintrust.providers() });
 
@@ -455,30 +453,12 @@ test.provider(
         expect(drift.resources.Prompt?.action).toBe("missing");
       });
 
-      const lookup = Braintrust.Prompt.lookup({
-        projectId: project.projectId,
-        slug: "alchemy-test-bt-missing-prompt",
-      });
-      const probe = Core.scratchStack(
-        { providers: Braintrust.providers() },
-        "BraintrustLookupProbe",
+      yield* expectLookupMissing(
+        Braintrust.Prompt.lookup({
+          projectId: project.projectId,
+          slug: prompt.slug,
+        }).promptId,
       );
-      const lookupMissed = yield* probe
-        .plan(
-          Braintrust.Project("lookup-probe", {
-            // Resolving the attribute runs the lookup.
-            description: lookup.promptId,
-          }),
-        )
-        .pipe(
-          Effect.map(() => false),
-          Effect.catchDefect((defect) =>
-            Predicate.isTagged(defect, "LookupNotFoundError")
-              ? Effect.succeed(true)
-              : Effect.die(defect),
-          ),
-        );
-      expect(lookupMissed).toBe(true);
 
       yield* stack.destroy();
     }),

@@ -122,7 +122,8 @@ const toAttributes = (
  * picks out the deployer's.
  */
 const deployerExpiry = Effect.gen(function* () {
-  const key = reveal((yield* yield* Credentials).apiKey);
+  const credentials = yield* Credentials;
+  const key = reveal((yield* credentials).apiKey);
   const preview = `${key.slice(0, 6)}…${key.slice(-4)}`;
   const tokens = yield* Stream.runCollect(serviceTokensApi.listServiceTokens.items({}));
   const expiries = tokens.flatMap((token) =>

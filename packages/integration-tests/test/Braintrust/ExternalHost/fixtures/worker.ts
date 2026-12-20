@@ -193,10 +193,7 @@ export default class BraintrustWorker extends Cloudflare.Worker<BraintrustWorker
             );
           case "/proxy":
             return yield* respond(
-              chat({ model: "gpt-4.1-mini", messages: [{ role: "user", content: "hi" }] }).pipe(
-                Effect.flip,
-                Effect.map((error) => ({ tag: error._tag, message: String(error.message ?? "") })),
-              ),
+              reached(chat({ model: "gpt-4.1-mini", messages: [{ role: "user", content: "hi" }] })),
             );
           case "/InsertProjectLogs":
             return yield* respond(insertLogs({ events: [{ id, input: "q" }] }));
