@@ -32,10 +32,12 @@ const call = (route: string, until: (result: any) => boolean = () => true) =>
     Effect.timeout("15 seconds"),
     Effect.map((body) => body as Body),
     Effect.flatMap((body) =>
-      body?.ok && until(body.result) ? Effect.succeed(body) : Effect.fail(body),
+      body?.ok && until(body.result)
+        ? Effect.succeed(body)
+        : Effect.fail({ _tag: "NotYet" as const, body }),
     ),
     Effect.retry({ schedule: Schedule.spaced("6 seconds"), times: 10 }),
-    Effect.catch((body) => Effect.succeed(body as Body)),
+    Effect.catchTag("NotYet", ({ body }) => Effect.succeed(body)),
   );
 
 const hasEvent = (id: string) => (page: { events: { id: string }[] }) =>
@@ -186,7 +188,12 @@ describe.sequential(
         );
         expectOk(restored);
         expect(restored.result).toMatchObject({ rows_restored: 0, rows_deleted: 1 });
-        const after = yield* call("/dataset");
+        // A read lags the restore for a while.
+        const after = yield* call(
+          "/dataset",
+          (result) => !hasEvent("restore-dropped")(result.page),
+        );
+        expectOk(after);
         const ids = after.result.page.events.map((event: any) => event.id);
         expect(ids).toContain("restore-kept");
         expect(ids).not.toContain("restore-dropped");

@@ -42,6 +42,28 @@ export const expectFound = Effect.fn(function* (
 });
 
 /**
+ * Plan a probe that reads a lookup's attribute, and check the lookup finds
+ * nothing (`LookupNotFoundError`).
+ */
+export const expectLookupMissing = Effect.fn(function* (attribute: Output.Output<string>) {
+  const probe = Core.scratchStack({ providers: Braintrust.providers() }, "BraintrustLookupProbe");
+  const missed = yield* (
+    probe
+      // Resolving the attribute runs the lookup.
+      .plan(Braintrust.Project("lookup-probe", { description: attribute }))
+      .pipe(
+        Effect.map(() => false),
+        Effect.catchDefect((defect) =>
+          Predicate.isTagged(defect, "LookupNotFoundError")
+            ? Effect.succeed(true)
+            : Effect.die(defect),
+        ),
+      )
+  );
+  expect(missed).toBe(true);
+});
+
+/**
  * Read until `check` passes, up to 20 times 1 s apart, and return the
  * last read. A Braintrust read can return an object as it was before the
  * latest write: in CI, a GET 200 ms after the PATCH that cleared a project's
@@ -76,7 +98,8 @@ const passes = <A>(check: (value: A) => void, value: A) => {
  */
 export const loseCreateReply = (stack: Core.ScratchStack, fqn: string) =>
   Effect.gen(function* () {
-    const state = yield* yield* State;
+    const makeState = yield* State;
+    const state = yield* makeState;
     const key = { stack: stack.name, stage: stack.stage, fqn };
     const row = yield* state.get(key);
     if (!row || isActionState(row) || !row.props) return yield* Effect.die(`no row for ${fqn}`);
