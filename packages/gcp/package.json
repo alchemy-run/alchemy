@@ -61,7 +61,6 @@
     "./Bigtable": "./src/Bigtable/index.ts",
     "./BillingBudgets": "./src/BillingBudgets/index.ts",
     "./BinaryAuthorization": "./src/BinaryAuthorization/index.ts",
-    "./BlockchainNodeEngine": "./src/BlockchainNodeEngine/index.ts",
     "./CertificateManager": "./src/CertificateManager/index.ts",
     "./CES": "./src/CES/index.ts",
     "./ChromeManagement": "./src/ChromeManagement/index.ts",
@@ -363,11 +362,6 @@
         "types": "./lib/BinaryAuthorization/index.d.ts",
         "bun": "./src/BinaryAuthorization/index.ts",
         "default": "./lib/BinaryAuthorization/index.js"
-      },
-      "./BlockchainNodeEngine": {
-        "types": "./lib/BlockchainNodeEngine/index.d.ts",
-        "bun": "./src/BlockchainNodeEngine/index.ts",
-        "default": "./lib/BlockchainNodeEngine/index.js"
       },
       "./CertificateManager": {
         "types": "./lib/CertificateManager/index.d.ts",
