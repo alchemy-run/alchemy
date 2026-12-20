@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import AlternateLive from "./fixtures/server/Alternate.ts";
 import PressLive, { Press } from "./fixtures/server/Backend.ts";
+import HttpOnlyLive, { HttpOnly } from "./fixtures/server/HttpOnly.ts";
 import LibraryLive, { Library } from "./fixtures/server/Library.ts";
 import TablesLive, { TablesOnly } from "./fixtures/server/TablesOnly.ts";
 import { containerFor, makeSiteBackend, options, startBackend } from "./selfhosted.ts";
@@ -117,7 +118,13 @@ test.provider(
               adminKey: backend.adminKey,
             },
           });
-        }).pipe(Effect.provide(LibraryLive)),
+        }).pipe(
+          Effect.provide(LibraryLive),
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown({ SERVER_HEALTH: "available" }),
+          ),
+        ),
       );
       const client = new ConvexHttpClient(server.url);
       const api = Convex.api<typeof Library>();
@@ -129,8 +136,47 @@ test.provider(
         Effect.tryPromise(async (): Promise<unknown> =>
           (await fetch(backend.siteUrl + prefix + "/items")).json(),
         );
+      expect(
+        yield* Effect.tryPromise(async () =>
+          (await fetch(backend.siteUrl + "/diagnostics/health")).json(),
+        ),
+      ).toBe("available");
       expect(yield* read("/am")).toEqual({ label: "Breakfast", items: ["Sunrise"] });
       expect(yield* read("/pm")).toEqual({ label: "Dinner", items: ["Sunset"] });
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "an HTTP-only server registers all groups without a separate router module",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "http-only", backend);
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          const container = yield* containerFor("Backend-http-only", backend);
+          return yield* HttpOnly.deploy({
+            backend: {
+              url: Output.map(container.id, () => backend.url),
+              adminKey: backend.adminKey,
+            },
+          });
+        }).pipe(
+          Effect.provide(HttpOnlyLive),
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown({ SERVER_HEALTH: "ok" }),
+          ),
+        ),
+      );
+      yield* Effect.tryPromise(async () => {
+        expect(await (await fetch(backend.siteUrl + "/health")).json()).toBe("ok");
+        expect(await (await fetch(backend.siteUrl + "/app-version")).json()).toBe(1);
+        expect((await fetch(backend.siteUrl + "/missing")).status).toBe(404);
+      });
       yield* stack.destroy();
     }),
   options,

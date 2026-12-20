@@ -18,7 +18,7 @@ import type {
 } from "../../Component.ts";
 import { type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
 import type { FunctionKind } from "../../Function.ts";
-import type { ServedHttp } from "../../Http.ts";
+import type { HttpSource } from "../../Http.ts";
 import {
   type FunctionEntry,
   FunctionSource,
@@ -140,11 +140,11 @@ const variablesFor = (components: ReadonlyArray<ComponentSpec> = []): ReadonlyAr
 
 /**
  * Check paths and implementations, locate their exports, and keep only plain
- * data in state. `boundTo` names the variables that a function's Layer read at deploy.
+ * data in state. `boundTo` names the variables a handler Layer read at deploy.
  */
 export const describeModules = Effect.fn(function* (
   app: AppInput,
-  boundTo: (served: ServedFunction) => ReadonlyArray<string> = () => [],
+  boundTo: (served: ServedFunction | HttpSource) => ReadonlyArray<string> = () => [],
 ) {
   const invalid = (path: string, message: string) => new InvalidConvexProject({ path, message });
   if (
@@ -193,7 +193,7 @@ export const describeModules = Effect.fn(function* (
     main: string,
     label: string,
     node: boolean,
-    target: ServedFunction | ServedHttp,
+    target: ServedFunction | HttpSource,
   ) {
     const entry = yield* source(main, label);
     const { real } = entry;
@@ -206,7 +206,11 @@ export const describeModules = Effect.fn(function* (
     }
     placed.set(real, { label, node });
     // A module that Alchemy generated names its export: importing it would make a second copy of the app.
-    const named = isServedFunction(target) ? target[FunctionSource].exportName : undefined;
+    const named = isServedFunction(target)
+      ? target[FunctionSource].exportName
+      : "exportName" in target
+        ? target.exportName
+        : undefined;
     if (named !== undefined) return { main: real, name: named };
     if (!entry.names) {
       const exports: Readonly<Record<string, unknown>> = yield* Effect.tryPromise({
@@ -428,7 +432,11 @@ export const describeModules = Effect.fn(function* (
         }
         const part = yield* describePart(input, mount);
         // Its own variables, and the ones that it hands to the components inside it.
-        const passed = [...input.functions.flatMap(boundTo), ...variablesFor(part.components)];
+        const passed = [
+          ...input.functions.flatMap(boundTo),
+          ...(input.http ? boundTo(input.http) : []),
+          ...variablesFor(part.components),
+        ];
         const env = {
           ...Object.fromEntries(passed.map((variable) => [variable, variable])),
           ...input.env,

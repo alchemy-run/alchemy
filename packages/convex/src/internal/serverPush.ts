@@ -35,7 +35,7 @@ import type * as Scope from "effect/Scope";
 import type { AnyComponent } from "../Component.ts";
 import { fromDeployment } from "../Credentials.ts";
 import type { CronJob } from "../CronJob.ts";
-import type { ServedHttp } from "../Http.ts";
+import type { HttpSource } from "../Http.ts";
 import type { Providers } from "../Providers.ts";
 import {
   type DeclarationServices,
@@ -302,7 +302,7 @@ export type PushSource<Fns extends ReadonlyArray<ServedFunction> = ReadonlyArray
       Direct<Fns> &
       (
         | { functions: Fns }
-        | { http: ServedHttp }
+        | { http: HttpSource }
         | { schema: NonNullable<Direct<Fns>["schema"]> }
         | { auth: DeclarationInput<AuthConfig> }
         | { components: ReadonlyArray<AnyComponent> }
@@ -334,7 +334,7 @@ type Direct<Fns extends ReadonlyArray<ServedFunction>> = {
    */
   crons?: ReadonlyArray<CronJob<DeclarationsOf<Fns>["path"]>>;
   /** `http.ts` of an app without a `convex/` folder: Effect routes or a Convex router, through `Convex.http`. */
-  http?: ServedHttp;
+  http?: HttpSource;
   /**
    * `auth.config.ts` of an app without a `convex/` folder: the providers
    * whose tokens the deployment takes. Use public values or outputs from
@@ -433,7 +433,11 @@ const describeFunctions = (
     const app = yield* describeModules(
       { functions, schema, crons, http, auth, components, node, bundler },
       (served) => {
-        const { layer } = served[FunctionSource];
+        const layer = isServedFunction(served)
+          ? served[FunctionSource].layer
+          : "layer" in served
+            ? served.layer
+            : undefined;
         return layer ? (bindings.get(layer) ?? []) : [];
       },
     );

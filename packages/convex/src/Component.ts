@@ -10,7 +10,7 @@ import {
   type RunnerOf,
   type Success,
 } from "./Function.ts";
-import type { ServedHttp } from "./Http.ts";
+import type { HttpSource } from "./Http.ts";
 import { splitPath } from "./internal/layers/glue.ts";
 import {
   definition,
@@ -19,6 +19,7 @@ import {
   type Installation,
   type FunctionOf,
   type ServerFunction,
+  type ServerHttp,
 } from "./internal/server/definition.ts";
 import {
   type DeclarationsOf,
@@ -83,7 +84,7 @@ export interface LocalComponentProps<Fns extends ReadonlyArray<ServedFunction>> 
   /** A scheduled job calls a mutation or action in this component. */
   readonly crons?: ReadonlyArray<CronJob<DeclarationsOf<Fns>["path"]>> | undefined;
   /** The routes of the component, made with `Convex.http`. They are served under `httpPrefix`. */
-  readonly http?: ServedHttp | undefined;
+  readonly http?: HttpSource | undefined;
   /** The components inside this one. Only this component can call them. */
   readonly components?: ReadonlyArray<AnyComponent> | undefined;
 }
@@ -165,14 +166,15 @@ export type ComponentDeclaration<
   Name extends string,
   Fns extends readonly ServerFunction[],
   Children extends readonly Child[],
-> = ReturnType<typeof definition<Name, Fns, Children>> &
+  H extends ServerHttp = never,
+> = ReturnType<typeof definition<Name, Fns, Children, H>> &
   MountProps & {
     readonly kind: "component";
     /** Install this definition under a parent. All mounts share its implementation Layer. */
     readonly mount: (options: MountOptions) => Installation<
-      ComponentDeclaration<Name, Fns, Children>
+      ComponentDeclaration<Name, Fns, Children, H>
     > &
-      DefinitionProps<Fns, Children> & {
+      DefinitionProps<Fns, Children, H> & {
         readonly run: ComponentRun<Fns>;
       };
     readonly run: ComponentRun<Fns>;
@@ -182,16 +184,17 @@ const declared = <
   const Name extends string,
   const Fns extends readonly ServerFunction[],
   const Children extends readonly Child[],
+  H extends ServerHttp,
 >(
   name: Name,
-  props: DefinitionProps<Fns, Children> & MountProps,
-): ComponentDeclaration<Name, Fns, Children> => {
+  props: DefinitionProps<Fns, Children, H> & MountProps,
+): ComponentDeclaration<Name, Fns, Children, H> => {
   const entries = props.functions.map((fn) => (isServedFunction(fn) ? fn[FunctionSource].fn : fn));
   const run = (mount: string) =>
     componentRun<
       Extract<FunctionOf<Fns[number]>, FunctionDeclaration & { readonly internal: false }>
     >(mount, entries);
-  const component: ComponentDeclaration<Name, Fns, Children> = {
+  const component: ComponentDeclaration<Name, Fns, Children, H> = {
     ...definition(name, props),
     kind: "component",
     run: run(name),
@@ -303,18 +306,23 @@ const declared = <
  * ```
  */
 export function Component<Api>(name: string, props: ComponentProps): Mountable<Component<Api>>;
-export function Component<const Name extends string, const Fns extends readonly ServerFunction[]>(
+export function Component<
+  const Name extends string,
+  const Fns extends readonly ServerFunction[],
+  H extends ServerHttp = never,
+>(
   name: Name,
-  props: DefinitionProps<Fns, readonly []> & MountProps,
-): ComponentDeclaration<Name, Fns, readonly []>;
+  props: DefinitionProps<Fns, readonly [], H> & MountProps,
+): ComponentDeclaration<Name, Fns, readonly [], H>;
 export function Component<
   const Name extends string,
   const Fns extends readonly ServerFunction[],
   const Children extends readonly Child[] = readonly [],
+  H extends ServerHttp = never,
 >(
   name: Name,
-  props: DefinitionProps<Fns, Children> & MountProps,
-): ComponentDeclaration<Name, Fns, Children>;
+  props: DefinitionProps<Fns, Children, H> & MountProps,
+): ComponentDeclaration<Name, Fns, Children, H>;
 export function Component(
   name: string,
   props: ComponentProps | (DefinitionProps & MountProps),

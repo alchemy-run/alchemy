@@ -1,5 +1,7 @@
 import type { ConfigError } from "effect/Config";
 import * as Context from "effect/Context";
+import type * as HttpApi from "effect/http-api/HttpApi";
+import type * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as Layer from "effect/Layer";
 import type { Component, MountProps } from "../../Component.ts";
 import type { CronJob } from "../../CronJob.ts";
@@ -18,16 +20,22 @@ export interface ServerFunctions<Fns extends readonly ServerFunction[]> {
   readonly functions: Fns;
 }
 
+export type ServerHttp = HttpApi.Constraint | ServedHttp;
+type HttpHandlers<H> =
+  H extends HttpApi.HttpApi<infer Id, infer Groups> ? HttpApiGroup.ToService<Id, Groups> : never;
+
 export interface DefinitionProps<
   Fns extends readonly ServerFunction[] = readonly ServerFunction[],
   Children extends readonly Child[] = readonly Child[],
+  H extends ServerHttp = ServerHttp,
 > {
   /** Declarations need implementations in make(). Already registered functions carry their own. */
   readonly functions: Fns;
   readonly schema?: SchemaInput | undefined;
   /** Jobs can target only functions from this declaration. */
   readonly crons?: readonly CronJob<FunctionOf<Fns[number]>["path"]>[] | undefined;
-  readonly http?: ServedHttp | undefined;
+  /** Each HttpApi group needs a handler Layer in make(). */
+  readonly http?: H | undefined;
   /** Mount a package or a local component whose registration the parent provides. */
   readonly components?: Children | undefined;
 }
@@ -76,9 +84,10 @@ export const definition = <
   const Name extends string,
   const Fns extends readonly ServerFunction[],
   const Children extends readonly Child[],
+  H extends ServerHttp,
 >(
   name: Name,
-  props: DefinitionProps<Fns, Children>,
+  props: DefinitionProps<Fns, Children, H>,
 ) => {
   type Handlers = Extract<Fns[number], DeclaredFunction>["Identifier"];
   type Requires = ChildRequirements<Children[number]>;
@@ -95,7 +104,7 @@ export const definition = <
   /** Export this Layer as the default of `main`. Include all handlers and local components. */
   const make = (
     source: ServerSource,
-    handlers: Layer.Layer<Handlers | Requires, ConfigError, DeclarationServices>,
+    handlers: Layer.Layer<Handlers | Requires | HttpHandlers<H>, ConfigError, DeclarationServices>,
   ) => Layer.succeed(registration, { source, handlers });
 
   return { name, ...props, registration, make };

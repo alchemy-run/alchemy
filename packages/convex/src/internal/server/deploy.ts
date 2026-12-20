@@ -13,6 +13,7 @@ import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import type * as rolldown from "rolldown";
 import type { AnyComponent } from "../../Component.ts";
+import type { HttpSource } from "../../Http.ts";
 import { FunctionSource, isServedFunction, type ServedFunction } from "../../Serve.ts";
 import { type Server, type ServerProps, ServerTarget } from "../../ServerResource.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
@@ -88,7 +89,9 @@ const bundleOwner = Effect.fn(function* (
   const path = yield* Path.Path;
   const functions = owner.functions.filter(isServedFunction);
   const declarations = owner.functions.filter(isDeclaration);
-  if (!declarations.length) return functions;
+  let http: HttpSource | undefined = owner.http && "main" in owner.http ? owner.http : undefined;
+  const generateHttp = owner.http !== undefined && http === undefined;
+  if (!declarations.length && !generateHttp) return { functions, http };
   const { source } = live;
   if (!source.main)
     return yield* Effect.die(new Error("A Convex component needs main: import.meta.url."));
@@ -106,11 +109,13 @@ const bundleOwner = Effect.fn(function* (
     );
   for (const { name, node } of RUNTIMES) {
     const fns = declarations.filter((fn) => (fn.runtime === "node") === node);
-    if (!fns.length) continue;
+    const includeHttp = !node && generateHttp;
+    if (!fns.length && !includeHttp) continue;
     const lines = [
       `import live, { ${JSON.stringify(declaration)} as owner } from ${JSON.stringify(fileName)};`,
-      'import { serverFunctions } from "@alchemy.run/convex/ServerRuntime";',
-      "const register = serverFunctions(owner, live);",
+      'import { serverFunctions, serverHttp } from "@alchemy.run/convex/ServerRuntime";',
+      ...(includeHttp ? ["export const http = serverHttp(owner, live);"] : []),
+      ...(fns.length ? ["const register = serverFunctions(owner, live);"] : []),
       ...fns.map((fn, i) => `export const f${i} = register(${JSON.stringify(fn.path)});`),
     ];
     const entry = path.join(dir, `${prefix}-${name}.entry.ts`);
@@ -132,6 +137,7 @@ const bundleOwner = Effect.fn(function* (
     );
     const file = path.resolve(dir, output.files[0].path);
 
+    if (includeHttp) http = { main: file, exportName: "http", layer: live.handlers };
     for (const [i, fn] of fns.entries()) {
       functions.push({
         [FunctionSource]: {
@@ -145,7 +151,7 @@ const bundleOwner = Effect.fn(function* (
     }
   }
 
-  return functions;
+  return { functions, http };
 });
 
 /**
@@ -181,7 +187,11 @@ export const deploy = (
 
     const pushed = yield* push(`${id}Push`, (build) =>
       Effect.gen(function* () {
-        type Part = { functions: ServedFunction[]; components: AnyComponent[] };
+        type Part = {
+          functions: ServedFunction[];
+          http: HttpSource | undefined;
+          components: AnyComponent[];
+        };
         // The module and its children are fixed by make(). The parent supplies
         // the mount name, route prefix and env separately for each installation.
         const prepared = new Map<Registration, Part>();
@@ -201,7 +211,7 @@ export const deploy = (
             const prefix = mount
               ? createHash("sha256").update(mount).digest("hex").slice(0, 16)
               : "app";
-            const functions = yield* bundleOwner(
+            const { functions, http } = yield* bundleOwner(
               dir,
               prefix,
               owner,
@@ -227,17 +237,16 @@ export const deploy = (
                 name: child.name,
                 schema: declaration.schema,
                 crons: declaration.crons,
-                http: declaration.http,
                 httpPrefix: child.httpPrefix,
                 env: child.env,
                 ...part,
               });
             }
-            const part = { functions, components };
+            const part = { functions, http, components };
             prepared.set(live, part);
             return part;
           });
-        const { functions, components } = yield* collect(props, registration);
+        const { functions, http, components } = yield* collect(props, registration);
         return {
           ...target.value,
           functions,
@@ -254,7 +263,7 @@ export const deploy = (
           }),
           ...(props.schema === undefined ? {} : { schema: props.schema }),
           ...(props.crons === undefined ? {} : { crons: props.crons }),
-          ...(props.http === undefined ? {} : { http: props.http }),
+          ...(http === undefined ? {} : { http }),
           components,
           env: { ...props.env, ...target.value.env, ...env },
         };

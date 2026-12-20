@@ -4,6 +4,8 @@ import { type FunctionArgs } from "convex/server";
 import * as Layer from "effect/Layer";
 import ArchiveLive, { Archive, Copy, CopyLive } from "./archive.ts";
 import { Press, handlers } from "./Backend.ts";
+import { Diagnostics, HealthLive } from "./Diagnostics.ts";
+import { HttpOnly } from "./HttpOnly.ts";
 import { Library as MixedLibrary } from "./Library.ts";
 import { Publish } from "./publish.ts";
 import { ReadLive } from "./read.ts";
@@ -25,6 +27,10 @@ export const typeChecks = () => {
   const invalid: FunctionArgs<typeof library.existing.greet> = { name: 123 };
   void invalid;
   const source = { main: import.meta.url };
+  // @ts-expect-error the info group is missing
+  HttpOnly.make(source, HealthLive);
+  // @ts-expect-error local components require both groups too
+  Diagnostics.make(source, HealthLive);
   // @ts-expect-error a single handler cannot implement the whole server
   Press.make(source, Layer.mergeAll(ReadLive, ArchiveLive));
   // @ts-expect-error the archive needs its nested component

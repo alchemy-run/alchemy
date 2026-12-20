@@ -34,6 +34,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import type * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -75,7 +76,12 @@ const deterministic = new EffectScheduler.MixedScheduler("sync");
  * What a constructor may require beyond its own Layers: the providers of the
  * resources it declares, which only deploy uses, and the stack.
  */
-export type DeclarationServices = ProviderCollectionLike | Stack | Stage;
+export type DeclarationServices =
+  | ProviderCollectionLike
+  | Stack
+  | Stage
+  // HttpApiBuilder marks requirements resolved on each request, not at Layer construction.
+  | HttpRouter.Request.From<"Requires", ServicesOf<"action">>;
 
 /**
  * The services a constructor resolves resources and bindings with: the
@@ -96,10 +102,12 @@ const runtimeServices = (): Layer.Layer<RuntimeContext | Stack | Stage, ConfigEr
     }),
   );
 
-/**
- * The services a function of `kind` runs with. The handler's type only lets
- * it ask for these, so the context covers what it needs.
- */
+/** Bindings use providers only during deployment. The runtime supplies the stack and stage. */
+export const provideRuntime = <A>(layer: Layer.Layer<A, ConfigError, DeclarationServices>) =>
+  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- provider lookups are deploy-only and HTTP request services arrive in actionServices(ctx).
+  Layer.provide(layer as Layer.Layer<A, ConfigError, Stack | Stage>, runtimeServices());
+
+/** Services available for this kind of Convex function. */
 const servicesOf = (
   kind: FunctionDeclaration["kind"],
   ctx: AnyCtx,
@@ -331,10 +339,7 @@ export function serve<F extends Declaration>(
     Effect.gen(function* () {
       // A binding's constructor reads what it bound at deploy from these.
       // Declaring a resource needs its provider only at deploy.
-      provided ??= Layer.provide(
-        layer as Layer.Layer<F["Identifier"], ConfigError, Stack | Stage>,
-        runtimeServices(),
-      );
+      provided ??= provideRuntime(layer as Implementation<F>);
       const context = yield* Layer.buildWithMemoMap(provided, memoMap, isolateScope);
       const handler = Context.get(context, fn) as Handler<any, any, any, any>;
       const args = yield* Schema.decodeUnknownEffect(fn.args)(rawArgs).pipe(Effect.orDie);

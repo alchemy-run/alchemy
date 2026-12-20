@@ -1,8 +1,10 @@
 import * as Convex from "@alchemy.run/convex/Server";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as HttpRouter from "effect/http/HttpRouter";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
+import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { Headline, Headlines } from "./headlines.ts";
@@ -29,21 +31,25 @@ const ListLive = Layer.succeed(
   }),
 );
 
-export const http = Convex.http(
-  { main: import.meta.url },
-  HttpRouter.add(
-    "GET",
-    "/items",
+const Items = HttpApiEndpoint.get("list", "/items", {
+  success: Schema.Struct({ label: Schema.String, items: Schema.Array(Schema.String) }),
+});
+export const ShelfHttp = HttpApi.make("Shelf").add(HttpApiGroup.make("items").add(Items));
+const ShelfHttpLive = HttpApiBuilder.group(ShelfHttp, "items", (handlers) =>
+  handlers.handle("list", () =>
     Effect.gen(function* () {
       const label = yield* Config.String("LABEL");
-      return yield* HttpServerResponse.json({ label, items: yield* Convex.run(List, {}) });
-    }),
+      return { label, items: yield* Convex.run(List, {}) };
+    }).pipe(Effect.orDie),
   ),
 );
 
 export const Shelf = Convex.Component("shelf", {
   schema: [Headlines],
   functions: [Save, List],
-  http,
+  http: ShelfHttp,
 });
-export default Shelf.make({ main: import.meta.url }, Layer.mergeAll(SaveLive, ListLive));
+export default Shelf.make(
+  { main: import.meta.url },
+  Layer.mergeAll(SaveLive, ListLive, ShelfHttpLive),
+);

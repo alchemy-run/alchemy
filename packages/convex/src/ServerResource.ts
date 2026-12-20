@@ -14,6 +14,7 @@ import {
   type DefinitionProps,
   type Registration,
   type ServerFunction,
+  type ServerHttp,
 } from "./internal/server/definition.ts";
 import type {
   DirectoryProps,
@@ -32,8 +33,9 @@ export type {
 export interface ServerProps<
   Fns extends readonly ServerFunction[] = readonly ServerFunction[],
   Children extends readonly Child[] = readonly Child[],
+  H extends ServerHttp = ServerHttp,
 >
-  extends DefinitionProps<Fns, Children>, ServerOptions {
+  extends DefinitionProps<Fns, Children, H>, ServerOptions {
   /** Extra deployment variables, separate from those read by Layer constructors. */
   readonly env?: Record<string, string | Redacted.Redacted<string>>;
 }
@@ -127,7 +129,8 @@ export type ServerDeclaration<
   Name extends string,
   Fns extends readonly ServerFunction[],
   Children extends readonly Child[],
-> = ReturnType<typeof definition<Name, Fns, Children>> & {
+  H extends ServerHttp = never,
+> = ReturnType<typeof definition<Name, Fns, Children, H>> & {
   readonly kind: "server";
   [Symbol.iterator](): Effect.EffectIterator<
     Effect.Effect<Server, never, Owner<Name, Fns> | Providers | ServerTarget>
@@ -152,9 +155,9 @@ const fromDirectory = (id: string, props: DirectoryProps) => ({
 /**
  * Declare the server separately from the Layer that implements it. Export the
  * declaration by name and the registration Layer as the default export of main.
- * Merge the handlers and local component implementations into one Layer.
+ * Merge function handlers, HttpApiBuilder.group Layers and local component implementations.
  * For a single implementation pass its Layer directly. Use `Layer.empty`
- * for a server with no functions or local components.
+ * for a server with no handlers or local components.
  *
  * ```typescript
  * export const Press = Convex.Server("Press", {
@@ -186,10 +189,11 @@ export const Server = Object.assign(
     const Name extends string,
     const Fns extends readonly ServerFunction[],
     const Children extends readonly Child[] = readonly [],
+    H extends ServerHttp = never,
   >(
     id: Name,
-    props: ServerProps<Fns, Children>,
-  ): ServerDeclaration<Name, Fns, Children> => {
+    props: ServerProps<Fns, Children, H>,
+  ): ServerDeclaration<Name, Fns, Children, H> => {
     const declared = definition(id, props);
     const program: Effect.Effect<
       Server,

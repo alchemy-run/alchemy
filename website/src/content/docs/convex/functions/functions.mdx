@@ -105,7 +105,7 @@ import BackendLive, { Backend } from "./src/Backend.ts";
 yield* Backend.deploy({ deployment }).pipe(Effect.provide(BackendLive));
 ```
 
-For a self-hosted target pass `{ backend }` to `deploy`. When migrating a served list, keep already registered exports in `functions`. They supply their own implementations. For a server with no additional handlers or local components use `Layer.empty` in `make`. Review the plan before switching a live deployment. A declared server owns a separate push resource and the migration can change ownership of variables.
+For a self-hosted target pass `{ backend }` to `deploy`. When migrating a served list, keep already registered exports in `functions`. They supply their own implementations. For a server with no additional handlers, HTTP groups or local components use `Layer.empty` in `make`. Review the plan before switching a live deployment. A declared server owns a separate push resource and the migration can change ownership of variables.
 
 For Node.js actions set `runtime: "node"` on the action declaration and put its implementation in a separate file ending in `.node.ts` that exports only Layers.
 
@@ -189,29 +189,54 @@ test("adds a message", async () => {
 
 ## HTTP routes and authentication
 
-Effect matches each route inside a Convex HTTP action. Convex registers one catch-all path per method, so the dashboard shows `/*`. The request supplies the Convex context. Here `Convex.run` uses its `runQuery` to call `messages:list` with the declared argument and result types.
+Declare the HTTP API on the server or component. Each group in the API needs an implementation in `.make()`. Effect checks the endpoint names, parameters and results, and Alchemy builds the router using the same module URL as the functions.
 
 ```typescript title="src/http.ts"
 import * as Convex from "@alchemy.run/convex/Server";
 import * as Effect from "effect/Effect";
-import * as HttpRouter from "effect/http/HttpRouter";
-import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
+import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
+import * as Schema from "effect/Schema";
 import { ListMessages } from "./messages.ts";
 
-const routes = HttpRouter.add(
-  "GET",
-  "/channels/:channel/messages",
-  Effect.gen(function* () {
-    const { channel = "" } = yield* HttpRouter.params;
-    const messages = yield* Convex.run(ListMessages, { channel });
-    return yield* HttpServerResponse.json(messages.map((message) => message.body));
-  }),
-);
+const List = HttpApiEndpoint.get("list", "/channels/:channel/messages", {
+  params: { channel: Schema.String },
+  success: Schema.Array(Schema.String),
+});
+const Channels = HttpApiGroup.make("channels").add(List);
+export const AppHttp = HttpApi.make("Messages").add(Channels);
 
-export const AppHttp = Convex.http({ main: import.meta.url }, routes);
+export const AppHttpLive = HttpApiBuilder.group(AppHttp, "channels", (handlers) =>
+  handlers.handle("list", ({ params }) =>
+    Convex.run(ListMessages, { channel: params.channel }).pipe(
+      Effect.map((messages) => messages.map((message) => message.body)),
+      Effect.orDie,
+    ),
+  ),
+);
 ```
 
-For a direct push, `main` tells Alchemy where to find each exported function or router. In a conventional folder, use `export default Convex.http(routes)` in `convex/http.ts` and `Convex.serve(fn, layer)` for the functions. Omit `import.meta.url` in both files because Convex isolates reject it.
+Add the API and its implementation to the backend.
+
+```typescript title="src/Backend.ts"
+import { AppHttp, AppHttpLive } from "./http.ts";
+
+export const Backend = Convex.Server("Backend", {
+  functions: [AddMessage, ListMessages],
+  schema: [Messages],
+  http: AppHttp,
+});
+export default Backend.make(
+  { main: import.meta.url },
+  Layer.mergeAll(AddMessageLive, ListMessagesLive, AppHttpLive),
+);
+```
+
+Convex registers a catch-all path for each method, so the dashboard shows `/*`. Effect matches each endpoint inside a Convex HTTP action. The handler above calls a query using the current request’s Convex context. Use `functions: []` for a server that serves only HTTP. For a local component, the parent supplies the URL prefix with `.mount({ httpPrefix: "/shop" })`.
+
+For existing Effect routers, pass `Convex.http({ main: import.meta.url }, routes)` as the server's `http` value. In a conventional project folder, use `export default Convex.http(routes)` in `convex/http.ts`.
 
 `Convex.http` also takes a router made with Convex's own `httpRouter`. Use it for a library that adds routes to one:
 
@@ -286,11 +311,15 @@ A component can hold everything an app can, except `auth` and Node.js actions, w
 
 ```typescript title="src/shop/component.ts"
 export const Shop = Convex.Component("shop", {
-  functions: [order, listOrders],
+  functions: [Order, ListOrders],
   schema: [Orders],
   http: ShopHttp,
   components: [Audit, Counter],
 });
+export default Shop.make(
+  { main: import.meta.url },
+  Layer.mergeAll(OrderLive, ListOrdersLive, ShopHttpLive, AuditLive),
+);
 
 // In the parent
 const Store = Shop.mount({ httpPrefix: "/shop" });

@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import type { ServicesOf } from "./Function.ts";
 import { actionServices, deploymentVariables } from "./internal/runtime.ts";
+import type { Registration } from "./internal/server/definition.ts";
 
 /**
  * The routes of {@link http}: a Layer that adds routes to Effect's
@@ -58,8 +59,19 @@ const atRoutedPath = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 /** A Convex router exported from a source file for a direct push. */
 export type ServedHttp = ConvexHttpRouter & { readonly main: string };
 
+/** The bundler knows the export name of generated HTTP routers. @internal */
+export type HttpSource =
+  | ServedHttp
+  | {
+      readonly main: string;
+      readonly exportName: "http";
+      readonly layer: Registration["handlers"];
+    };
+
 /**
- * Adapt Effect routes to a Convex router. Convex registers a catch-all for
+ * For typed routes, pass the HttpApi to Server or Component and the group Layers to make().
+ * Use this adapter for an existing router or a conventional project folder.
+ * Convex registers a catch-all for
  * each method. Effect matches the path and returns 404 for unknown routes.
  * In a conventional `convex/http.ts`, export
  * `http(routes)` as the default. For a direct push, name the source file.
