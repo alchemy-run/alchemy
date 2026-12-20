@@ -5,7 +5,6 @@
  */
 import * as Anthropic from "@alchemy.run/anthropic";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { LanguageModel } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -20,8 +19,6 @@ import {
   type ManagedAgentsEvent,
   type ManagedAgentsPlatform,
 } from "../internal/ManagedAgents.ts";
-import type { List } from "../Middleware.ts";
-import type { ModelClass, ModelOptions as BaseModelOptions } from "../Model.ts";
 import type { ToolTagClass } from "../Tool.ts";
 
 const PLATFORM: ManagedAgentsPlatform = {
@@ -29,7 +26,7 @@ const PLATFORM: ManagedAgentsPlatform = {
   codingTools: "AIAnthropic.CodingTools",
   where: "in the session's container",
   model:
-    "has no id at Anthropic. Claude Managed Agents calls the model itself: provide it with AIAnthropic.HarnessModel or AIAnthropic.Model.",
+    "has no id at Anthropic. Claude Managed Agents calls the model itself: provide it with AIAnthropic.Model.",
   noSandbox:
     "Claude Managed Agents runs each session in a container of Anthropic's, which your tools cannot reach. Provide an AI.Sandboxes Layer for the tools that need files or a shell of their own.",
 };
@@ -62,47 +59,6 @@ export const CodingTools = Layer.mergeAll(
   native(CodingToolTags.Grep),
   native(CodingToolTags.Glob),
 );
-
-/** Which of Claude's models runs a session. */
-export interface HarnessModelOptions extends Omit<BaseModelOptions, "id"> {
-  /** The model's id at Anthropic, e.g. `"claude-opus-5-5"`. */
-  readonly model: string;
-}
-
-/**
- * Back a model with one of Claude's, for processes that run on Claude
- * Managed Agents. Anthropic calls the model itself, so there is no key to
- * give and no `LanguageModel` behind it. A model that another harness runs
- * too is `AIAnthropic.Model`, which works on both.
- *
- * **Example:** A model for Managed Agents
- * ```typescript
- * import * as AI from "@alchemy.run/ai";
- * import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
- *
- * export class Smart extends AI.Model<Smart>()("smart") {}
- *
- * export const SmartLive = AIAnthropic.HarnessModel(Smart, { model: "claude-opus-5-5" });
- * ```
- *
- * @layer
- * @provides AI.Model
- */
-export const HarnessModel = <Self, const Ms extends List = List>(
-  model: ModelClass<Self, string, Ms>,
-  { model: id, ...options }: HarnessModelOptions,
-) =>
-  model.layer(
-    Layer.effect(
-      LanguageModel.LanguageModel,
-      Effect.die(
-        new HarnessError({
-          message: `The model ${model.modelName} was given to AIAnthropic.HarnessModel, which only runs on Claude Managed Agents. Use AIAnthropic.Model to run it on another harness.`,
-        }),
-      ),
-    ),
-    { contextWindow: 200_000, ...options, id },
-  );
 
 const failed = (cause: { readonly message?: unknown }) =>
   new HarnessError({ message: String(cause.message), cause });
@@ -229,8 +185,7 @@ const BaseEnvironment = Anthropic.Environment("HarnessEnvironment", {});
  * else a process mentions runs in your program, with its bindings, when the
  * model calls it: your own tools (`AI.Tool`), the tools of an MCP server
  * (`AI.McpServer`), and the programs of `AI.CodeMode(...)`. Every model must
- * have an id at Anthropic (`AIAnthropic.HarnessModel`,
- * `AIAnthropic.Model`).
+ * have an id at Anthropic (`AIAnthropic.Model`).
  *
  * The container is Anthropic's: your tools cannot run a command in it, so
  * this Layer provides no `AI.Sandboxes`. A tool that uses `AI.Sandbox` gets
@@ -257,7 +212,7 @@ const BaseEnvironment = Anthropic.Environment("HarnessEnvironment", {});
  *       Layer.provideMerge(
  *         Layer.mergeAll(
  *           AIAnthropic.Harness(),
- *           AIAnthropic.HarnessModel(Smart, { model: "claude-opus-5-5" }),
+ *           AIAnthropic.Model(Smart, { model: "claude-opus-5-5" }),
  *         ),
  *       ),
  *     ),

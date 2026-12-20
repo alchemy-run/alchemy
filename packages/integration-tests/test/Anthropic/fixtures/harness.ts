@@ -28,7 +28,7 @@ import HarnessMcpWorker from "./mcp-worker.ts";
 
 class Fast extends AI.Model<Fast>()("fast") {}
 
-const FastLive = AIAnthropic.HarnessModel(Fast, { model: "claude-haiku-4-5" });
+const FastLive = AIAnthropic.Model(Fast, { model: "claude-haiku-4-5" });
 
 /** Answered by the session's object: the model cannot know what it returns. */
 export class Passphrase extends AI.Tool<Passphrase>()("passphrase", {

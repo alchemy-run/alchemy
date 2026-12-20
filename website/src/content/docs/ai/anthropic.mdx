@@ -33,7 +33,7 @@ export const Sessions = AICloudflare.DurableObjectSessions(
         AICloudflare.DurableObjectStorage,
         // the model: one of Claude's, named by its id
         AI.DefaultModel(Smart).pipe(
-          Layer.provideMerge(AIAnthropic.HarnessModel(Smart, { model: "claude-opus-5-5" })),
+          Layer.provideMerge(AIAnthropic.Model(Smart, { model: "claude-opus-5-5" })),
         ),
       ),
     ),
@@ -45,13 +45,13 @@ Your Worker provides `Sessions` and reaches a session by its key: `engineer.get(
 
 ## The Model
 
-Anthropic calls the model itself, so the harness only needs the model's id. `AIAnthropic.HarnessModel` gives a model class that id, with no key:
+Anthropic calls the model itself, so the harness only needs the model's id. `AIAnthropic.Model` gives a model class that id:
 
 ```typescript
-export const SmartLive = AIAnthropic.HarnessModel(Smart, { model: "claude-opus-5-5" });
+export const SmartLive = AIAnthropic.Model(Smart, { model: "claude-opus-5-5" });
 ```
 
-A model that another harness runs too, such as Pi, takes `AIAnthropic.Model`, which reads `ANTHROPIC_API_KEY` and works on both. A session keeps the model it started on. See [Models](/ai/models).
+It reads `ANTHROPIC_API_KEY` when that is set, and the same Layer then runs on a harness that calls the model itself, such as Pi. Without a key it runs on this harness only. A session keeps the model it started on. See [Models](/ai/models).
 
 ## The Harness
 

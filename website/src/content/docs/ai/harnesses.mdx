@@ -54,7 +54,7 @@ import { EngineerLive } from "./Engineer.process.ts";
 
 export class Smart extends AI.Model<Smart>()("smart") {}
 
-const SmartLive = AIAnthropic.HarnessModel(Smart, { model: "claude-opus-5-5" });
+const SmartLive = AIAnthropic.Model(Smart, { model: "claude-opus-5-5" });
 
 export const Live = EngineerLive.pipe(
   Layer.provide(
