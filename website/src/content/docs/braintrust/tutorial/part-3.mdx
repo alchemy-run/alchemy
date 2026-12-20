@@ -16,16 +16,16 @@ The Worker answers, but Braintrust doesn't see the traffic. Log each call to the
 -import { Classify } from "./resources.ts";
 +import { Classify, Support } from "./resources.ts";
 
-  Effect.gen(function* () {
-    const classify = yield* Braintrust.InvokeFunction(Classify);
-+   const logs = yield* Braintrust.WriteProjectLogs(Support);
-    return { fetch };
-- }).pipe(Effect.provide(Braintrust.InvokeFunctionHttp)),
-+ }).pipe(
-+   Effect.provide(
-+     Layer.mergeAll(Braintrust.InvokeFunctionHttp, Braintrust.WriteProjectLogsHttp),
-+   ),
-+ ),
+Effect.gen(function* () {
+  const classify = yield* Braintrust.InvokeFunction(Classify);
++  const logs = yield* Braintrust.WriteProjectLogs(Support);
+  return { fetch };
+-}).pipe(Effect.provide(Braintrust.InvokeFunctionHttp)),
++}).pipe(
++  Effect.provide(
++    Layer.mergeAll(Braintrust.InvokeFunctionHttp, Braintrust.WriteProjectLogsHttp),
++  ),
++),
 ```
 
 `WriteProjectLogs` adds `update` on the project's logs to the Worker's grants. It shares the account and token the first binding created.
@@ -33,14 +33,14 @@ The Worker answers, but Braintrust doesn't see the traffic. Log each call to the
 ## Log the call
 
 ```diff lang="typescript"
-  const queue = yield* classify({ input: question });
-+ const logged = yield* logs.insert({
-+   events: [{ input: question, output: queue, metadata: { route: "/tickets" } }],
-+ });
-+ const logId = logged.row_ids[0];
+const queue = yield* classify({ input: question });
++const logged = yield* logs.insert({
++  events: [{ input: question, output: queue, metadata: { route: "/tickets" } }],
++});
++const logId = logged.row_ids[0];
 
-- return yield* HttpServerResponse.json({ queue });
-+ return yield* HttpServerResponse.json({ queue, logId });
+-return yield* HttpServerResponse.json({ queue });
++return yield* HttpServerResponse.json({ queue, logId });
 ```
 
 Each row records the question as `input` and the queue as `output`. The Worker returns the row's id so the next part can link to it.
