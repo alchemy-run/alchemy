@@ -1,6 +1,6 @@
 // A resource makes a file from the deployed functions, and the functions import it.
 import * as Convex from "@alchemy.run/convex";
-import { push as pushSource } from "@alchemy.run/convex/internal/functions";
+import { push as pushSource } from "@alchemy.run/convex/internal/serverPush";
 import * as Docker from "@alchemy.run/docker";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";

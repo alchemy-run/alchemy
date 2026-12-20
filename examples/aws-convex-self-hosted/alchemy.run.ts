@@ -33,7 +33,7 @@ export default Alchemy.Stack(
       memory: 1024,
     });
 
-    yield* Convex.Server.fromDirectory("Functions", { rootDir: "." }).deploy({ backend });
+    yield* Convex.Server.fromDirectory("Server", { rootDir: "." }).deploy({ backend });
 
     const website = yield* AWS.Website.TanStackStart("Website", {
       // `<stage>.<domain>` for a preview, the bare domain for prod.

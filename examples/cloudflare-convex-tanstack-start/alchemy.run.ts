@@ -26,7 +26,7 @@ export default Alchemy.Stack(
       type: isProd ? "prod" : "preview",
     });
 
-    yield* Convex.Server.fromDirectory("Functions", { rootDir: "./packages/backend" }).deploy({
+    yield* Convex.Server.fromDirectory("Server", { rootDir: "./packages/backend" }).deploy({
       deployment,
     });
 

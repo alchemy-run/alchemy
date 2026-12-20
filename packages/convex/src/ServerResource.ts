@@ -6,12 +6,6 @@ import { type BaseRuntimeContext, packEnvValueKeepRedacted } from "alchemy/Runti
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
-import type {
-  DirectoryProps,
-  FunctionsTargetInput,
-  ServerOptions,
-  Functions as PushResult,
-} from "./internal/functions.ts";
 import { runtimeContext } from "./internal/runtime.ts";
 import {
   definition,
@@ -21,6 +15,12 @@ import {
   type Registration,
   type ServerFunction,
 } from "./internal/server/definition.ts";
+import type {
+  DirectoryProps,
+  PushTargetInput,
+  ServerOptions,
+  ServerPush,
+} from "./internal/serverPush.ts";
 import type { Providers } from "./Providers.ts";
 
 export type {
@@ -59,7 +59,7 @@ export interface Server extends Resource<
 > {}
 
 /** Values supplied by the stack override the declared server's environment defaults. */
-export type ServerTargetInput = FunctionsTargetInput & Pick<ServerProps, "env">;
+export type ServerTargetInput = PushTargetInput & Pick<ServerProps, "env">;
 
 /** Where a server's functions go: a Convex deployment or a self-hosted backend. */
 export class ServerTarget extends Context.Service<ServerTarget, ServerTargetInput>()(
@@ -137,13 +137,13 @@ export type ServerDeclaration<
 
 /** A conventional Convex project supplies its own implementations and generated API. */
 const fromDirectory = (id: string, props: DirectoryProps) => ({
-  deploy: (target: FunctionsTargetInput): Effect.Effect<PushResult, never, Providers> => {
+  deploy: (target: PushTargetInput): Effect.Effect<ServerPush, never, Providers> => {
     // Alchemy folds this branch at bundle time. The directory builder uses Node APIs.
     if (globalThis.__ALCHEMY_RUNTIME__)
       return Effect.die(new Error("Deploy a Convex project from the stack."));
     if (props.rootDir === undefined)
       return Effect.die(new Error("Convex.Server.fromDirectory requires rootDir."));
-    return Effect.promise(() => import("./internal/functions.ts")).pipe(
+    return Effect.promise(() => import("./internal/serverPush.ts")).pipe(
       Effect.flatMap(({ push }) => push(id, { ...props, ...target })),
     );
   },
@@ -172,10 +172,10 @@ const fromDirectory = (id: string, props: DirectoryProps) => ({
  * Keep Node.js code in files named `*.node.ts` that export only Layers.
  * The default runtime's bundle leaves them out.
  *
- * For an existing project, keep its generated types and the original resource ID.
+ * A conventional Convex project keeps its generated client types.
  * No handler Layer is required.
  * ```typescript
- * const backend = Convex.Server.fromDirectory("Functions", { rootDir: "." });
+ * const backend = Convex.Server.fromDirectory("Server", { rootDir: "." });
  * yield* backend.deploy({ deployment });
  * ```
  *

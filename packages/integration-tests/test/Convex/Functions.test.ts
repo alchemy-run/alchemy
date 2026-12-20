@@ -60,7 +60,8 @@ const client = (url: string) => new ConvexHttpClient(url);
 const hello = (url: string) => Effect.tryPromise(() => client(url).query(anyApi.hello!.get!, {}));
 
 const pushAction = (plan: { resources: Record<string, any> }) =>
-  Object.values(plan.resources).find((entry) => entry.resource.Type === "Convex.Functions")?.action;
+  Object.values(plan.resources).find((entry) => entry.resource.Type === "Convex.ServerPush")
+    ?.action;
 
 test.provider(
   "pushes functions and a query returns data",

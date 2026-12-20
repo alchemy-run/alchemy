@@ -98,7 +98,7 @@ See [Queries, mutations and actions](/convex/functions/queries-mutations-actions
 Your functions live in a `convex/` folder. Convex's CLI bundles the folder and **pushes** it to a deployment, along with its schema. Convex checks the existing documents against a new schema before accepting it.
 
 ```typescript
-yield* Convex.Server.fromDirectory("Functions", { rootDir: "." }).deploy({ deployment });
+yield* Convex.Server.fromDirectory("Server", { rootDir: "." }).deploy({ deployment });
 ```
 
 See [Push functions](/convex/functions/functions).

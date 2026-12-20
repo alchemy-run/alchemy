@@ -4,12 +4,12 @@ import {
   buildPushRequest,
   type PushRequest,
 } from "@alchemy.run/convex/internal/bundle/pushRequest";
-import { push as pushSource } from "@alchemy.run/convex/internal/functions";
 import {
   type AppInput,
   type AppSpec,
   describeModules,
 } from "@alchemy.run/convex/internal/layers/modules";
+import { push as pushSource, ServerPush } from "@alchemy.run/convex/internal/serverPush";
 import { expect, layer } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Output from "alchemy/Output";
@@ -125,7 +125,8 @@ test.provider(
           });
         }),
       );
-      expect(plan.resources.Folder?.resource.Type).toBe("Convex.Functions");
+      expect(plan.resources.Folder?.resource.Type).toBe("Convex.ServerPush");
+      expect(ServerPush.Aliases ?? []).toEqual([]);
       const resolved = { allowUnstagingSchema: false, skipLargeIndexesCheck: false };
       expect(plan.resources).toMatchObject({
         Folder: { props: { ...resolved, deployment, rootDir: ".", memo: { include: ["src/**"] } } },

@@ -16,7 +16,7 @@ export {
   StagedValidatorDeletion,
   UnsupportedConvexVersion,
   VariablesOwnedBySomeoneElse,
-} from "../internal/functions.ts";
+} from "../internal/serverPush.ts";
 export { Server, type ServerTargetInput, deployTo } from "../ServerResource.ts";
 export { type HostTemplate, stageHosts } from "../internal/selfhosted.ts";
 export * from "./AdminKey.ts";

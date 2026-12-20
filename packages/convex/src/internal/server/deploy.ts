@@ -17,8 +17,8 @@ import { FunctionSource, isServedFunction, type ServedFunction } from "../../Ser
 import { type Server, type ServerProps, ServerTarget } from "../../ServerResource.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
 import { siteUrlOf } from "../deployment.ts";
-import { functionsFromServer } from "../functions.ts";
 import { mountPath } from "../layers/modules.ts";
+import { push } from "../serverPush.ts";
 import type {
   DefinitionProps,
   Registration,
@@ -179,7 +179,7 @@ export const deploy = (
     yield* fs.remove(dir, { recursive: true, force: true });
     yield* fs.makeDirectory(dir, { recursive: true });
 
-    const pushed = yield* functionsFromServer(`${id}Functions`, (build) =>
+    const pushed = yield* push(`${id}Push`, (build) =>
       Effect.gen(function* () {
         type Part = { functions: ServedFunction[]; components: AnyComponent[] };
         // The module and its children are fixed by make(). The parent supplies

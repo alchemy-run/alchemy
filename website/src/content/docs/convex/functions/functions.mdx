@@ -26,14 +26,16 @@ Use `Convex.Server` to declare a backend in TypeScript or `Convex.Server.fromDir
 ## Push an existing project
 
 ```typescript title="alchemy.run.ts"
-yield* Convex.Server.fromDirectory("Functions", {
+yield* Convex.Server.fromDirectory("Server", {
   rootDir: "./packages/backend",
 }).deploy({ deployment });
 ```
 
 `rootDir` holds `convex/` and a `package.json` that lists `convex`. In a monorepo, point it at the package that declares `convex` in `dependencies`, `devDependencies` or `peerDependencies`. A hoisted installation alone doesn't identify a project. Alchemy rejects a functions folder with no entry points so that a misplaced `rootDir` cannot replace a live app with an empty one. A schema, auth config or component definition counts as an entry point.
 
-When migrating from `Convex.Functions`, keep the same resource ID and move the deployment or backend to `.deploy()`. A directory deployment keeps the same state key, generated client types, push hash and file bindings. It needs no `.make()`.
+The project already supplies its implementations and generated client types. There is no `.make()` step. The result of `.deploy()` supplies the deployment URL, push hash and generated file bindings.
+
+This is a breaking change for stacks with `Convex.Functions` in saved state. The new provider does not recognize that resource type. Plan the transition with the old provider before upgrading an existing stage.
 
 A folder can use `Convex.serve(fn, layer)` and pass a Layer in `functions` to capture bindings and configuration. The folder supplies the exports. A function list and `rootDir` are mutually exclusive.
 
@@ -371,7 +373,7 @@ With an explicit list of functions, your stack imports the files that hold them.
 Passing a `memo` object selects file tracking in both styles. Patterns start at `rootDir`, or at the folder Alchemy runs from for an explicit list. Include every directory that can affect the build, including shared packages outside the project. Set `lockfile: true` to watch the nearest lockfile when using explicit patterns.
 
 ```typescript
-yield* Convex.Server.fromDirectory("Functions", {
+yield* Convex.Server.fromDirectory("Server", {
   rootDir: ".",
   memo: { include: ["convex/**", "src/**", "package.json"] },
 }).deploy({ deployment });
@@ -382,7 +384,7 @@ yield* Convex.Server.fromDirectory("Functions", {
 Some resources need the deployed functions and also make a file that the functions import. An upload that goes through the app's own functions and returns a manifest is one example. Pass an output of the functions to that resource, and bind its file to the functions:
 
 ```typescript
-const functions = yield* Convex.Server.fromDirectory("Functions", { rootDir: "." }).deploy({ deployment });
+const functions = yield* Convex.Server.fromDirectory("Server", { rootDir: "." }).deploy({ deployment });
 const upload = yield* Upload("Upload", {
   url: functions.url,
   pushed: functions.hash,
@@ -431,7 +433,7 @@ When [renaming the resource](/infrastructure-as-code/renaming), use `.pipe(Alche
 
 If two proxy URLs reach the **same** self-hosted backend, keep the URL stable or use `.pipe(Alchemy.RemovalPolicy.retain())` for the switch. This skips cleanup of the old resource, including variables you dropped. Remove the policy after the switch if you want normal cleanup on destroy.
 
-If a switch to another backend fails, you can return to the original backend. Alchemy keeps the variables still listed in `env` and removes dropped names after the push. Finish any interrupted switch before upgrading from a version that stored only the URL origin.
+If a switch to another backend fails, you can return to the original backend. Alchemy keeps the variables still listed in `env` and removes dropped names after the push.
 
 ## Handle a failed push
 
@@ -461,7 +463,7 @@ Like `convex deploy` without a terminal, the deploy stops before the push when t
 Each error lists the indexes or tables. Allow the first two with `skipLargeIndexesCheck`, and the third with `allowUnstagingSchema`:
 
 ```typescript
-yield* Convex.Server.fromDirectory("Functions", {
+yield* Convex.Server.fromDirectory("Server", {
   rootDir: ".",
   skipLargeIndexesCheck: true,
 }).deploy({ deployment });

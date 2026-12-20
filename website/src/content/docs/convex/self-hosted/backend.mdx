@@ -51,7 +51,7 @@ export default Alchemy.Stack(
       db: { engine: "postgres", instanceClass: "db.t4g.micro", storage: 20 },
     });
 
-    yield* Convex.Server.fromDirectory("Functions", { rootDir: "." }).deploy({ backend });
+    yield* Convex.Server.fromDirectory("Server", { rootDir: "." }).deploy({ backend });
 
     return { url: backend.url, siteUrl: backend.siteUrl };
   }),
@@ -99,7 +99,7 @@ There's always one task, because the backend holds an exclusive lease on its dat
 ## Push functions
 
 ```typescript
-yield* Convex.Server.fromDirectory("Functions", { rootDir: "." }).deploy({ backend });
+yield* Convex.Server.fromDirectory("Server", { rootDir: "." }).deploy({ backend });
 ```
 
 `Functions` takes the backend's URL and admin key, and pushes the same way it does on [Convex Cloud](/convex/functions/functions).

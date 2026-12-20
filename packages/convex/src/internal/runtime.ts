@@ -54,8 +54,8 @@ export const deploymentVariables = ConfigProvider.make((path) =>
  * set on the deployment when it ran the constructors at deploy.
  */
 export const runtimeContext: BaseRuntimeContext = {
-  Type: "Convex.Functions",
-  id: "Convex.Functions",
+  Type: "Convex.Server",
+  id: "Convex.Server",
   env: {},
   get: <T>(key: string) => readEnvValue<T>(key, deploymentEnvironment),
   // `yield* output` sets, then gets. The value was set at deploy, so setting

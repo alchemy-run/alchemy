@@ -22,7 +22,7 @@ Each Convex deployment has its own **environment variables**. Functions read the
 
 ```typescript title="alchemy.run.ts"
 const secret = yield* Config.Redacted("RESEND_API_KEY");
-yield* Convex.Server.fromDirectory("Functions", {
+yield* Convex.Server.fromDirectory("Server", {
   rootDir: ".",
   env: { RESEND_API_KEY: secret },
 }).deploy({ deployment });
@@ -54,7 +54,7 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const project = yield* Convex.Project("App");
     const deployment = yield* Convex.Deployment("Backend", { project, type: "prod" });
-    yield* Convex.Server.fromDirectory("Functions", {
+    yield* Convex.Server.fromDirectory("Server", {
       rootDir: ".",
       env: { RESEND_API_KEY: yield* Config.Redacted("RESEND_API_KEY") },
     }).deploy({ deployment });
@@ -74,14 +74,12 @@ If you change a variable in the dashboard and remove it from `env`, Alchemy warn
 
 An edit during a push or between pushes can stop the deploy with `ConcurrentPush`. Check the edit and retry. If Alchemy first sees the edit during cleanup, the code is already live. It warns and leaves the edited variable under dashboard control.
 
-When upgrading from the CLI provider, complete one successful deploy before removing the push resource. Older state lacks per-variable hashes. If you remove the resource first, Alchemy lists the variables it cannot verify and leaves them on the deployment.
-
 ## Take over a variable set by hand
 
 A name in `env` that already holds a different value, set in the dashboard or by another tool, fails the deploy with `VariablesOwnedBySomeoneElse`. A value the deployment took from the project defaults doesn't count. Adopt it to overwrite it:
 
 ```typescript
-yield* Convex.Server.fromDirectory("Functions", {
+yield* Convex.Server.fromDirectory("Server", {
   rootDir: ".",
   env: { AUTH_DOMAIN: "https://accounts.google.com" },
 }).deploy({ deployment }).pipe(adopt(true));

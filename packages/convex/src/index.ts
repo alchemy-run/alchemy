@@ -38,7 +38,7 @@ export {
   StagedValidatorDeletion,
   UnsupportedConvexVersion,
   VariablesOwnedBySomeoneElse,
-} from "./internal/functions.ts";
+} from "./internal/serverPush.ts";
 export * from "./GetCurrentUsage.ts";
 export * from "./ListAuditLogEvents.ts";
 export * from "./LogStream.ts";

@@ -16,7 +16,6 @@ import {
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { State } from "alchemy/State/State";
-import { unwrapRedacted } from "alchemy/Util/data";
 import { isPathWithin } from "alchemy/Util/isPathWithin";
 import { initialCwd } from "alchemy/Util/Node";
 import { hashInput } from "alchemy/Util/sha256";
@@ -99,7 +98,7 @@ export class VariablesOwnedBySomeoneElse extends Data.TaggedError("VariablesOwne
   readonly names: ReadonlyArray<string>;
 }> {}
 
-export type FunctionsTarget =
+export type DeploymentTarget =
   | {
       /** The Convex Cloud deployment to push to. */
       deployment: { deploymentName: string; url: string };
@@ -153,7 +152,7 @@ type PushOptions = {
 };
 
 // Normalize both declaration styles to plain resource props.
-type ProviderProps = FunctionsTarget &
+type ProviderProps = DeploymentTarget &
   PushOptions &
   (
     | { rootDir: string; app?: never; authKit?: never }
@@ -162,7 +161,7 @@ type ProviderProps = FunctionsTarget &
     boundEnv?: PushOptions["env"];
   };
 
-export interface FunctionsAttributes {
+export interface PushAttributes {
   /** The URL the functions were pushed to. */
   url: string;
   /** The variables this resource set, which are the only ones it deletes. */
@@ -171,15 +170,12 @@ export interface FunctionsAttributes {
   hash: string;
   /** Keys the variable part of `hash`, so the hash reveals no value. */
   salt: Redacted.Redacted<string>;
-}
-
-interface FunctionsState extends FunctionsAttributes {
-  /** Null means no revision. Older state recorded only the URL origin. */
-  dataRevision?: string | null;
+  /** Null when the backend does not specify a data revision. */
+  dataRevision: string | null;
   /** Per-name checks survive deferred cleanup and destroy after an interrupted update. */
-  envHashes?: Record<string, string>;
-  /** The last successful declaration's mounts, null for a folder, absent in older state. */
-  componentNames?: string[] | null;
+  envHashes: Record<string, string>;
+  /** The last successful declaration's mounts, null for a project folder. */
+  componentNames: string[] | null;
 }
 
 /**
@@ -202,10 +198,10 @@ export interface GeneratedFile {
   made?: { revision: string; contents: string };
 }
 
-export type Functions = Resource<
-  "Convex.Functions",
+export type ServerPush = Resource<
+  "Convex.ServerPush",
   ProviderProps,
-  FunctionsAttributes,
+  PushAttributes,
   GeneratedFile,
   Providers
 >;
@@ -223,26 +219,41 @@ const generatedFiles = (bindings: Bound) =>
 const waitsForFile = (bindings: Bound) =>
   bindings.some(({ data: { revision, made } }) => made && made.revision !== revision);
 
-// Keep the historical resource type and user-supplied ID for existing state.
-export const FunctionsResource = Resource<Functions>("Convex.Functions");
+/** The internal resource that pushes a server to a deployment. */
+export const ServerPush = Resource<ServerPush>("Convex.ServerPush");
 
-/** Compile a project directory or already registered Convex exports into a push. */
-export function push<const Fns extends readonly ServedFunction[], R>(
-  id: string,
-  input: Effect.Effect<FunctionsDeclaration<Fns>, never, R>,
-): Effect.Effect<Functions, never, Providers | R>;
-export function push<const Fns extends readonly ServedFunction[] = readonly []>(
-  id: string,
-  input: FunctionsDeclaration<Fns>,
-): Effect.Effect<Functions, never, Providers>;
+/** A declared server discovers mounted components while building its handler Layers. */
+type PrepareServer<R> = (
+  build: (layer: HandlerLayer, uses: Uses) => Effect.Effect<Context.Context<unknown>>,
+) => Effect.Effect<DirectDeclaration, never, R>;
+
+/** Both server sources resolve to a single push resource. */
 export function push<R>(
   id: string,
-  input: FunctionsDeclaration | Effect.Effect<FunctionsDeclaration, never, R>,
+  input: PrepareServer<R>,
+): Effect.Effect<ServerPush, never, Providers | R>;
+export function push<const Fns extends readonly ServedFunction[], R>(
+  id: string,
+  input: Effect.Effect<PushSource<Fns>, never, R>,
+): Effect.Effect<ServerPush, never, Providers | R>;
+export function push<const Fns extends readonly ServedFunction[] = readonly []>(
+  id: string,
+  input: PushSource<Fns>,
+): Effect.Effect<ServerPush, never, Providers>;
+export function push<R>(
+  id: string,
+  input: PushSource | Effect.Effect<PushSource, never, R> | PrepareServer<R>,
 ) {
-  return FunctionsResource(
+  return ServerPush(
     id,
     Effect.gen(function* () {
-      const props: FunctionsDeclaration = Effect.isEffect(input) ? yield* input : input;
+      const builder = yield* makeLayerBuilder(id);
+      const props: PushSource =
+        typeof input === "function"
+          ? yield* input(builder.build)
+          : Effect.isEffect(input)
+            ? yield* input
+            : input;
       if ("app" in props || "boundEnv" in props)
         return yield* Effect.die(
           new InvalidConvexProject({
@@ -251,16 +262,16 @@ export function push<R>(
           }),
         );
       const prepared = yield* props.rootDir === undefined
-        ? fromFunctions(id, props)
-        : fromFolder(id, props);
+        ? fromFunctions(props, builder)
+        : fromFolder(props, builder);
       // Resolve declaration Effects only after removing live handlers and Layers.
       return (yield* resolveDeclarations(prepared)) as InputProps<ProviderProps>;
     }),
   );
 }
 
-/** The Layer of declared functions whose constructors bind resources. See {@link FunctionsDeclaration}. */
-export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
+/** The Layer of declared functions whose constructors bind resources. See {@link PushSource}. */
+export type HandlerLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
 
 // Keep ordinary inputs (including Config) and allow declarations where we
 // call resolveDeclarations. Mapping over T preserves the two exclusive targets.
@@ -268,15 +279,15 @@ type DeclarationInput<T> = Input<T> | Declared<Input<T>, Providers>;
 type DeclarationProps<T> = { [K in keyof T]: DeclarationInput<T[K]> };
 
 /** A Convex Cloud deployment or a self-hosted backend, as `Server.deploy` takes it. */
-export type FunctionsTargetInput = DeclarationProps<FunctionsTarget>;
+export type PushTargetInput = DeclarationProps<DeploymentTarget>;
 
 /** A folder supplies the exports. A Layer here only captures config and bindings. */
 export type DirectoryProps = DeclarationProps<DirectoryOptions> & {
   /** Optional Layer for binding discovery. The project files provide the actual exports. */
-  functions?: FunctionsLayer;
+  functions?: HandlerLayer;
 } & { [K in Exclude<keyof Direct<[]>, "rootDir" | "functions" | "memo">]?: never };
 
-type Folder = DirectoryProps & FunctionsTargetInput;
+type Folder = DirectoryProps & PushTargetInput;
 
 export type ServerOptions = Pick<
   Direct<readonly ServedFunction[]>,
@@ -285,11 +296,9 @@ export type ServerOptions = Pick<
   DeclarationProps<Omit<PushOptions, "env" | "memo">>;
 
 /** Deploy either a conventional project or an explicit list of served functions. */
-export type FunctionsDeclaration<
-  Fns extends ReadonlyArray<ServedFunction> = ReadonlyArray<ServedFunction>,
-> =
+export type PushSource<Fns extends ReadonlyArray<ServedFunction> = ReadonlyArray<ServedFunction>> =
   | Folder
-  | (DeclarationProps<FunctionsTarget & PushOptions> &
+  | (DeclarationProps<DeploymentTarget & PushOptions> &
       Direct<Fns> &
       (
         | { functions: Fns }
@@ -368,31 +377,13 @@ const localParts = (
   });
 
 type Uses = Array<{ fn: FunctionEntry; owner: string | undefined }>;
-type LayerUses = Map<FunctionsLayer, Uses>;
-type DirectDeclaration = Exclude<FunctionsDeclaration, Folder>;
-
-/** @internal Discover local components while capturing the bindings of each handler Layer. */
-export const functionsFromServer = <R>(
-  id: string,
-  prepare: (
-    build: (layer: FunctionsLayer, uses: Uses) => Effect.Effect<Context.Context<unknown>>,
-  ) => Effect.Effect<DirectDeclaration, never, R>,
-) =>
-  FunctionsResource(
-    id,
-    Effect.gen(function* () {
-      const builder = yield* makeLayerBuilder(id);
-      const props = yield* prepare(builder.build);
-      const prepared = yield* fromFunctions(id, props, builder);
-      return (yield* resolveDeclarations(prepared)) as InputProps<ProviderProps>;
-    }),
-  );
+type LayerUses = Map<HandlerLayer, Uses>;
+type DirectDeclaration = Exclude<PushSource, Folder>;
 
 /** Build shared Layers once. Only the explicit list determines what Convex exports. */
 const fromFunctions = (
-  id: string,
   props: DirectDeclaration,
-  prepared?: Effect.Success<ReturnType<typeof makeLayerBuilder>>,
+  builder: Effect.Success<ReturnType<typeof makeLayerBuilder>>,
 ) =>
   Effect.gen(function* () {
     const { functions = [], components } = props;
@@ -420,7 +411,6 @@ const fromFunctions = (
         layers.set(layer, uses);
       }
     }
-    const builder = prepared ?? (yield* makeLayerBuilder(id));
     for (const [layer, uses] of layers) yield* builder.build(layer, uses);
     return yield* describeFunctions(props, builder);
   }).pipe(Effect.orDie);
@@ -456,20 +446,13 @@ const describeFunctions = (
   }).pipe(Effect.orDie);
 
 // Keep bindings separate until Alchemy resolves the user's entire env input.
-const constructed = (id: string, layers: LayerUses) =>
-  Effect.gen(function* () {
-    const builder = yield* makeLayerBuilder(id);
-    for (const [layer, uses] of layers) yield* builder.build(layer, uses);
-    return builder;
-  });
-
 const makeLayerBuilder = (id: string) =>
   Effect.gen(function* () {
     const env: Record<string, Output.Output<string | Redacted.Redacted<string>>> = {};
     // Names captured while building the current Layer.
     let bound: Array<string> = [];
     const runtime: BaseRuntimeContext = {
-      Type: "Convex.Functions",
+      Type: "Convex.Server",
       id,
       env,
       get: () => Effect.succeed(undefined),
@@ -499,8 +482,8 @@ const makeLayerBuilder = (id: string) =>
     yield* runtime.set("ALCHEMY_STACK_NAME", Output.literal(stack.name));
     yield* runtime.set("ALCHEMY_STAGE", Output.literal(stack.stage));
     // One Layer at a time, so that `bound` holds the names of that Layer.
-    const bindings = new Map<FunctionsLayer, string[]>();
-    const construct = (layer: FunctionsLayer, uses: Uses) =>
+    const bindings = new Map<HandlerLayer, string[]>();
+    const construct = (layer: HandlerLayer, uses: Uses) =>
       Effect.gen(function* () {
         // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the stack in context provides the providers and Stack the constructors name
         const build = Layer.build(layer) as Effect.Effect<
@@ -528,8 +511,8 @@ const makeLayerBuilder = (id: string) =>
         return context;
       });
     // A component can be mounted under several parents. Capture its bindings once.
-    const built = new Map<FunctionsLayer, Context.Context<unknown>>();
-    const build = (layer: FunctionsLayer, uses: Uses) =>
+    const built = new Map<HandlerLayer, Context.Context<unknown>>();
+    const build = (layer: HandlerLayer, uses: Uses) =>
       Effect.gen(function* () {
         const context = built.get(layer) ?? (yield* construct(layer, uses));
         built.set(layer, context);
@@ -551,7 +534,10 @@ const makeLayerBuilder = (id: string) =>
   });
 
 /** The props for an app with a hand-written `convex/` folder, which `rootDir` names. */
-const fromFolder = (id: string, props: Folder) => {
+const fromFolder = (
+  props: Folder,
+  builder: Effect.Success<ReturnType<typeof makeLayerBuilder>>,
+) => {
   const { functions, ...folder } = props;
   const { schema, crons, http, auth, authKit, components, node, bundler } = folder;
   if (
@@ -570,12 +556,12 @@ const fromFolder = (id: string, props: Folder) => {
   }
   return functions === undefined
     ? Effect.succeed(folder)
-    : constructed(id, new Map([[functions, []]])).pipe(
-        Effect.map(({ boundEnv }) => ({ ...folder, boundEnv })),
-      );
+    : builder
+        .build(functions, [])
+        .pipe(Effect.map(() => ({ ...folder, boundEnv: builder.boundEnv })));
 };
 
-const urlOf = (props: FunctionsTarget) => (props.deployment ?? props.backend).url;
+const urlOf = (props: DeploymentTarget) => (props.deployment ?? props.backend).url;
 
 /** What to add to WorkOS before a push. A folder says so in `convex.json`, per deployment type. */
 const authKitOf = Effect.fn(function* (props: ProviderProps, json: ProjectJson) {
@@ -655,21 +641,13 @@ const deploymentUrl = (url: string) => {
   return target ? target.origin + target.pathname.replace(/\/+$/, "") : url;
 };
 
-// Older state only stored the origin. Recover the path and revision from its props.
-const previousState = (saved: FunctionsState, olds: ProviderProps | undefined) => {
-  if (saved.dataRevision !== undefined || !olds?.backend) return saved;
-  const { url, dataRevision } = olds.backend;
-  if (URL.parse(url)?.origin !== saved.url) return saved;
-  return { ...saved, url: deploymentUrl(url), dataRevision: dataRevision ?? null };
-};
-
-const sameTarget = (saved: FunctionsState, props: FunctionsTarget) =>
+const sameTarget = (saved: PushAttributes, props: DeploymentTarget) =>
   deploymentUrl(urlOf(props)) === saved.url &&
-  (props.backend?.dataRevision ?? null) === (saved.dataRevision ?? null);
+  (props.backend?.dataRevision ?? null) === saved.dataRevision;
 
-// Replacement cleanup runs after the new Functions are live. Like Route 53,
+// Replacement cleanup runs after the new server is live. Like Route 53,
 // check who owns the target before deleting anything from the old generation.
-const namesToDelete = Effect.fn(function* (fqn: string, instanceId: string, saved: FunctionsState) {
+const namesToDelete = Effect.fn(function* (fqn: string, instanceId: string, saved: PushAttributes) {
   const stack = yield* Stack;
   const state = yield* yield* State;
   const current = yield* state.get({ stack: stack.name, stage: stack.stage, fqn });
@@ -684,7 +662,7 @@ const namesToDelete = Effect.fn(function* (fqn: string, instanceId: string, save
     current.attr.url !== saved.url
   )
     return saved.envNames;
-  if ((current.attr.dataRevision ?? null) !== (saved.dataRevision ?? null)) return [];
+  if (current.attr.dataRevision !== saved.dataRevision) return [];
   // A refused A → B switch can return to A. Keep even unchanged values that A still needs.
   const active = new Set<string>(current.attr.envNames);
   return saved.envNames.filter((name) => !active.has(name));
@@ -710,21 +688,15 @@ const inheritedOf = Effect.fn(function* (deploymentName: string) {
   return Object.fromEntries(items.map((item) => [item.name, item.value]));
 });
 
-// After an interrupted update, destroy can receive the attempted props.
-// Keep the hashes with the last successful output. Only older state needs olds.
-const managedHashes = (output: FunctionsState, olds: ProviderProps | undefined) =>
-  output.envHashes ??
-  hashEnvValues(unwrapRedacted({ ...olds?.env, ...olds?.boundEnv }), output.salt);
-
-export const FunctionsProvider = () =>
+export const ServerPushProvider = () =>
   Provider.effect(
-    FunctionsResource,
+    ServerPush,
     Effect.gen(function* () {
       const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
 
       /** A key for one push, deleted afterwards whatever happens. */
       const withTarget = <A, E, R>(
-        { deployment: target, backend }: FunctionsTarget,
+        { deployment: target, backend }: DeploymentTarget,
         use: (target: PushTarget) => Effect.Effect<A, E, R>,
       ) => {
         if (!target) return use({ url: backend.url, token: backend.adminKey });
@@ -758,17 +730,15 @@ export const FunctionsProvider = () =>
       const reconcile = Effect.fn(function* ({
         fqn,
         news,
-        olds,
         output,
         session,
         bindings,
       }: {
         fqn: string;
         news: ProviderProps;
-        olds: ProviderProps | undefined;
-        output: FunctionsAttributes | undefined;
+        output: PushAttributes | undefined;
         session: { note: (note: string) => Effect.Effect<void> };
-        bindings: ReadonlyArray<{ data: Functions["Binding"] }>;
+        bindings: ReadonlyArray<{ data: ServerPush["Binding"] }>;
       }) {
         // The file of an earlier deploy: push when this deploy's file is made.
         if (output && waitsForFile(bindings)) {
@@ -776,7 +746,6 @@ export const FunctionsProvider = () =>
           return output;
         }
         const generated = generatedFiles(bindings);
-        const saved = output && previousState(output, olds);
         const salt =
           output?.salt ?? Redacted.make(yield* Effect.sync(() => randomBytes(32).toString("hex")));
         const desired = yield* resolveEnv(news.env, news.boundEnv);
@@ -791,10 +760,10 @@ export const FunctionsProvider = () =>
 
         const url = deploymentUrl(urlOf(news));
         const dataRevision = news.backend?.dataRevision ?? null;
-        const previous = saved && sameTarget(saved, news) ? saved : undefined;
+        const previous = output && sameTarget(output, news) ? output : undefined;
         const managed = previous?.envNames ?? [];
         let after: ReadonlyArray<EnvChange> = [];
-        const expected = previous ? managedHashes(previous, olds) : {};
+        const expected = previous?.envHashes ?? {};
         const envHashes = hashEnvValues(desired, salt);
         const remove = Effect.fn(function* (target: PushTarget) {
           const on = Effect.provide(fromDeployment(target));
@@ -876,7 +845,7 @@ export const FunctionsProvider = () =>
           componentNames: news.app ? componentNames(news.app.components) : null,
           hash,
           salt,
-        } satisfies FunctionsState;
+        } satisfies PushAttributes;
       });
 
       return {
@@ -884,18 +853,13 @@ export const FunctionsProvider = () =>
           if (!output || !("rootDir" in news || "app" in news)) return;
           const target = news.deployment ?? news.backend;
           const url = target && "url" in target ? target.url : undefined;
-          const savedState = previousState(output, olds);
-          if (typeof url !== "string" || deploymentUrl(url) !== savedState.url)
+          if (typeof url !== "string" || deploymentUrl(url) !== output.url)
             return { action: "replace" } as const;
 
-          // A reset at the same URL leaves no old database to clean up. Older
-          // records only identify it through their props. Retire that record
-          // before the push so a retry cannot delete from the new database.
+          // A fresh database at the same URL has no previous variables to clean up.
           const revision =
             news.backend && "dataRevision" in news.backend ? news.backend.dataRevision : undefined;
-          if (!isResolved(revision) || revision !== (savedState.dataRevision ?? undefined)) {
-            if (!("dataRevision" in output) && olds?.backend)
-              return { action: "replace", deleteFirst: true } as const;
+          if (!isResolved(revision) || revision !== (output.dataRevision ?? undefined)) {
             return { action: "update" } as const;
           }
 
@@ -912,11 +876,11 @@ export const FunctionsProvider = () =>
             name: "environment variable " + name,
             type: "Convex.EnvironmentVariable",
           }));
-          const previous = savedState.componentNames;
+          const previous = output.componentNames;
           if (Boolean(previous) !== Boolean(app)) {
             deletes.push({
               name: "previous function set (switching between folder and declarations)",
-              type: "Convex.Functions",
+              type: "Convex.ServerPush",
             });
           }
           if (previous && app && "modules" in app && isResolved(app.components)) {
@@ -936,7 +900,7 @@ export const FunctionsProvider = () =>
           )
             return update;
           const desired = yield* resolveEnv(news.env, news.boundEnv);
-          if (!savedState.envHashes || news.memo === false || deletes.length) return update;
+          if (news.memo === false || deletes.length) return update;
           if (waitsForFile(newBindings)) return update;
           const { hash } = yield* prepareDeployment(
             news,
@@ -949,8 +913,7 @@ export const FunctionsProvider = () =>
         read: Effect.fn(function* ({ output, previous, olds }) {
           // Replacement admission passes the new target and the last successful
           // output. A return to the original backend keeps its ownership.
-          const prior: FunctionsState | undefined = previous;
-          if (prior?.envHashes && sameTarget(prior, olds)) return prior;
+          if (previous && sameTarget(previous, olds)) return previous;
           return output;
         }),
         reconcile,
@@ -966,7 +929,15 @@ export const FunctionsProvider = () =>
             });
           return {
             url: deploymentUrl(url),
+            dataRevision:
+              news.backend &&
+              "dataRevision" in news.backend &&
+              typeof news.backend.dataRevision === "string"
+                ? news.backend.dataRevision
+                : null,
             envNames: [],
+            envHashes: {},
+            componentNames: news.app ? [] : null,
             hash: "",
             salt: Redacted.make(randomBytes(32).toString("hex")),
           };
@@ -976,23 +947,16 @@ export const FunctionsProvider = () =>
         delete: Effect.fn(function* ({ fqn, instanceId, olds, output, session }) {
           if (!output.envNames.length) return;
           // After an interrupted update, olds can be the attempted inputs.
-          const saved: FunctionsState = output;
-          const { envHashes } = saved;
-          if (!envHashes)
-            return yield* session.note(
-              "Left environment variables in place because older state cannot verify their values: " +
-                saved.envNames.join(", "),
-            );
-          if (!sameTarget(saved, olds)) return;
+          if (!sameTarget(output, olds)) return;
 
-          const names = yield* namesToDelete(fqn, instanceId, saved);
+          const names = yield* namesToDelete(fqn, instanceId, output);
           if (!names.length) return;
           const changes = names.map((name) => ({ name, value: null }));
           const update = Effect.gen(function* () {
             const safe = yield* checkedRemovals(
               changes,
               yield* readEnv(),
-              envHashes,
+              output.envHashes,
               output.salt,
               (message) => session.note(message),
             );

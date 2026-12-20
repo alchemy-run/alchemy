@@ -171,7 +171,7 @@ export const OutboxLive = Layer.effect(
 Pass the Layer to `Convex.Server.fromDirectory` as `functions`. Alchemy runs the constructors at deploy, creates what each binding needs, and sets the variables it reads on the deployment:
 
 ```typescript
-yield* Convex.Server.fromDirectory("Functions", { rootDir: ".", functions: OutboxLive }).deploy({ deployment });
+yield* Convex.Server.fromDirectory("Server", { rootDir: ".", functions: OutboxLive }).deploy({ deployment });
 ```
 
 An AWS binding gets an IAM user that may only assume a role allowed to send to `Outbox`. A `Config` the constructor reads at deploy becomes a variable of the same name on the deployment. A file whose actions import a cloud SDK starts with `"use node";`, so Convex runs it on Node.js.

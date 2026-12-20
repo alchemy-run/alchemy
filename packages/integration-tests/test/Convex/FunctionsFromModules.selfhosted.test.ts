@@ -1,10 +1,7 @@
 // Deploy served functions, routes, schedules and components to a local Convex backend.
 import { pathToFileURL } from "node:url";
 import * as Convex from "@alchemy.run/convex";
-import {
-  push as pushSource,
-  type FunctionsDeclaration,
-} from "@alchemy.run/convex/internal/functions";
+import { push as pushSource, type PushSource } from "@alchemy.run/convex/internal/serverPush";
 import * as Docker from "@alchemy.run/docker";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -63,7 +60,7 @@ const { test } = Test.make({
 const MODULES_DIR = `${import.meta.dirname}/fixtures/effect-modules`;
 
 type WithoutTarget<T> = T extends unknown ? Omit<T, "backend" | "deployment"> : never;
-type Push = WithoutTarget<FunctionsDeclaration>;
+type Push = WithoutTarget<PushSource>;
 
 /** A default-runtime module, a Node.js module, a module in a folder, and the table. */
 const APP = {
@@ -350,11 +347,11 @@ test.provider(
       const folder = app("schema", backend, yield* handWrittenSchema);
       const plan = yield* stack.plan(folder);
       const change = Object.values(plan.resources).find(
-        (entry) => entry.resource.Type === "Convex.Functions",
+        (entry) => entry.resource.Type === "Convex.ServerPush",
       );
       expect(change?.action === "update" ? change.deletes : []).toContainEqual({
         name: "previous function set (switching between folder and declarations)",
-        type: "Convex.Functions",
+        type: "Convex.ServerPush",
       });
       yield* stack.deploy(folder);
       const fromCode = yield* activeSchema(backend);
@@ -797,7 +794,7 @@ test.provider(
       expect((yield* calls.recent).map((entry) => entry.action)).toEqual(["mixed"]);
       const plan = yield* stack.plan(removal);
       expect(
-        Object.values(plan.resources).find((entry) => entry.resource.Type === "Convex.Functions"),
+        Object.values(plan.resources).find((entry) => entry.resource.Type === "Convex.ServerPush"),
       ).toMatchObject({
         action: "update",
         deletes: [

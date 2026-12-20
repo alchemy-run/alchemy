@@ -25,25 +25,26 @@ test.provider(
       yield* stack.destroy();
       const backend = yield* makeSiteBackend;
       yield* startBackend(stack, "server", backend);
-      const deploy = (live: typeof PressLive) =>
-        stack.deploy(
-          Effect.gen(function* () {
-            const container = yield* containerFor("Backend-server", backend);
-            return yield* Press.deploy({
-              backend: {
-                url: Output.map(container.id, () => backend.url),
-                adminKey: backend.adminKey,
-              },
-            });
-          }).pipe(
-            Effect.provide(live),
-            Effect.provideService(
-              ConfigProvider.ConfigProvider,
-              ConfigProvider.fromUnknown({ PRESS_TITLE: "Morning", VAULT_SUFFIX: "!" }),
-            ),
+      const program = (live: typeof PressLive) =>
+        Effect.gen(function* () {
+          const container = yield* containerFor("Backend-server", backend);
+          return yield* Press.deploy({
+            backend: {
+              url: Output.map(container.id, () => backend.url),
+              adminKey: backend.adminKey,
+            },
+          });
+        }).pipe(
+          Effect.provide(live),
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown({ PRESS_TITLE: "Morning", VAULT_SUFFIX: "!" }),
           ),
         );
-
+      const deploy = (live: typeof PressLive) => stack.deploy(program(live));
+      const plan = yield* stack.plan(program(PressLive));
+      expect(plan.resources.Press?.resource.Type).toBe("Convex.Server");
+      expect(plan.resources.PressPush?.resource.Type).toBe("Convex.ServerPush");
       const server = yield* deploy(PressLive);
       const api = Convex.api<typeof Press>();
       // The server's own output, set by the push.

@@ -268,7 +268,7 @@ const hostsOn = (
  *   domain: { cloud: "cloud.example.com", site: "site.example.com" },
  *   db: { engine: "postgres", instanceClass: "db.t4g.medium", storage: 50 },
  * });
- * yield* Convex.Server.fromDirectory("Functions", { rootDir: "." }).deploy({ backend });
+ * yield* Convex.Server.fromDirectory("Server", { rootDir: "." }).deploy({ backend });
  * ```
  *
  * ### Choosing a database
@@ -713,7 +713,7 @@ export const Backend = (id: string, props: BackendProps) =>
         // Known before the backend runs, so a site build can start right away.
         endpoints: { url: cloudUrl, siteUrl },
         // A SQLite backend's data lives with its task, and a new task definition
-        // means a new task. Functions pushes again when this changes.
+        // means a new task. The server pushes again when this changes.
         dataRevision: onSqlite ? service.taskDefinitionArn : undefined,
         adminKey: adminKey.value,
         instanceName,
