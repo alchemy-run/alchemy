@@ -14,9 +14,14 @@
 /** Every module the cases name, each imported under its own name. */
 export const modules = [
   "Array",
+  "BigInt",
   "Boolean",
   "Brand",
+  "Cause",
   "Data",
+  "Exit",
+  "Iterable",
+  "Redacted",
   "Combiner",
   "Equal",
   "Equivalence",
@@ -65,6 +70,13 @@ const Positive = Brand.check(Schema.isGreaterThan(0));
 const Even = Brand.make((n) => n % 2 === 0);
 const Any = Brand.nominal();
 const Both = Brand.all(Positive, Even);
+const failed = Cause.fail("e");
+const died = Cause.die("d");
+const both = Cause.fromReasons([Cause.makeFailReason("e"), Cause.makeDieReason("d")]);
+const done = Exit.succeed(1);
+const lost = Exit.fail("e");
+const dead = Exit.die("d");
+const secret = Redacted.make("s3cret");
 `;
 
 /** A function written both ways: `f(self, ...args)` and `pipe(self, f(...args))`. */
@@ -782,7 +794,151 @@ const classes: ReadonlyArray<string> = [
   ]),
 ];
 
+/** How an effect ended, and why it failed. */
+const exits: ReadonlyArray<string> = [
+  ...["failed", "died", "both", "Cause.empty"].flatMap((cause) => [
+    `[Cause.isCause(${cause}), Cause.hasFails(${cause}), Cause.hasDies(${cause}), Cause.hasInterrupts(${cause}), Cause.hasInterruptsOnly(${cause})]`,
+    `[Cause.findFail(${cause}), Cause.findError(${cause}), Cause.findErrorOption(${cause}), Cause.findDie(${cause}), Cause.findDefect(${cause}), Cause.findInterrupt(${cause})]`,
+    ...d("Cause.map", cause, "(e) => e + '!'"),
+    ...d("Cause.combine", cause, "failed"),
+    ...d("Cause.combine", cause, "died"),
+    `${cause}.reasons.map((reason) => [Cause.isReason(reason), Cause.isFailReason(reason), Cause.isDieReason(reason), Cause.isInterruptReason(reason)])`,
+  ]),
+  "[Cause.fail(1), Cause.die(2), Cause.fromReasons([]), Cause.makeFailReason(1), Cause.makeDieReason(2), Cause.empty]",
+  "[Cause.squash(failed), Cause.squash(died), Cause.squash(both)]",
+  "[Cause.hasInterrupts(Cause.interrupt(1)), Cause.hasInterruptsOnly(Cause.interrupt(1)), Cause.isInterruptReason(Cause.makeInterruptReason(1)), Cause.hasFails(Cause.interrupt(1)), Exit.hasInterrupts(Exit.interrupt(1)), Exit.isFailure(Exit.interrupt(1))]",
+  "[Cause.isCause(s.pair), Cause.isCause(done), Cause.isReason(failed), Cause.isReason(s.one)]",
+  ...["done", "lost", "dead", "Exit.void", "Exit.failCause(both)"].flatMap((exit) => [
+    `[Exit.isExit(${exit}), Exit.isSuccess(${exit}), Exit.isFailure(${exit}), Exit.hasFails(${exit}), Exit.hasDies(${exit}), Exit.hasInterrupts(${exit})]`,
+    `[Exit.filterSuccess(${exit}), Exit.filterValue(${exit}), Exit.filterFailure(${exit}), Exit.filterCause(${exit}), Exit.findError(${exit}), Exit.findDefect(${exit})]`,
+    `[Exit.getSuccess(${exit}), Exit.getCause(${exit}), Exit.findErrorOption(${exit}), Exit.asVoid(${exit})]`,
+    ...d(
+      "Exit.match",
+      exit,
+      "{ onSuccess: (value) => 'ok', onFailure: (cause) => cause.reasons.length }",
+    ),
+    ...d("Exit.map", exit, "(value) => [value]"),
+    ...d("Exit.mapError", exit, "(e) => e + '!'"),
+    ...d("Exit.mapBoth", exit, "{ onSuccess: (value) => [value], onFailure: (e) => e + '!' }"),
+  ]),
+  "[Exit.succeed(1), Exit.fail('e'), Exit.die('d'), Exit.failCause(failed), Exit.isExit(s.pair), Exit.isExit(ok1)]",
+  "[Exit.asVoidAll([done, done]), Exit.asVoidAll([done, lost, dead]), Exit.asVoidAll([])]",
+  "[Redacted.isRedacted(secret), Redacted.isRedacted(s.text), Redacted.value(secret), Redacted.value(Redacted.make(1, { label: 'x' }))]",
+  "[Redacted.makeEquivalence(Equivalence.String)(secret, Redacted.make('s3cret')), Redacted.makeEquivalence(Equivalence.String)(secret, Redacted.make('x')), Equal.equals(secret, Redacted.make('s3cret'))]",
+];
+
+/** Each list a function of a list is tried on. */
+const some = ["s.list", "s.none", "[1, 2, 3, 4, 5]", "[2, 2, 1, 1, 2]"];
+
+/** What is given one item at a time: each is read as the list it gives. */
+const lazily: ReadonlyArray<string> = [
+  // What the engine keeps of these to itself is no field of theirs.
+  "[secret.$held, secret['$held'], Iterable.range(1, 2).$iterate, Iterable.range(1, 2)['$iterate']]",
+  "Iterable.makeBy((i) => i * 2, { length: 3 })",
+  "[Iterable.range(1, 4), Iterable.range(3, 3), Iterable.range(4, 1)].map((each) => [...each])",
+  ...d("Iterable.replicate", '"a"', "3"),
+  ...d("Iterable.repeat", "[1, 2]", "2"),
+  "[...Iterable.fromRecord(s.pair)]",
+  "[Iterable.of(1), [...Iterable.empty()]]",
+  ...some.flatMap((list) => [
+    ...d("Iterable.prepend", list, "9"),
+    ...d("Iterable.prependAll", list, "[8, 9]"),
+    ...d("Iterable.append", list, "9"),
+    ...d("Iterable.appendAll", list, "[8, 9]"),
+    ...d("Iterable.scan", list, "0", "(b, a) => b + a"),
+    `[Iterable.isEmpty(${list}), Iterable.size(${list}), Iterable.head(${list})]`,
+    ...[-1, 0, 2, 2.5, 9].flatMap((n) => [
+      ...d("Iterable.take", list, `(${n})`),
+      ...d("Iterable.drop", list, `(${n})`),
+      ...d("Iterable.chunksOf", list, `(${n})`),
+    ]),
+    ...d("Iterable.takeWhile", list, "(a, i) => a > 1 && i < 3"),
+    ...d("Iterable.findFirst", list, "(a, i) => a < 3 && i > 0"),
+    ...d("Iterable.findFirst", list, "(a) => (a < 3 ? Option.some(a * 10) : Option.none())"),
+    ...d("Iterable.findLast", list, "(a, i) => a < 3 && i < 4"),
+    ...d("Iterable.findLast", list, "(a) => (a < 3 ? Option.some(a * 10) : Option.none())"),
+    ...d("Iterable.zip", list, '["a", "b"]'),
+    ...d("Iterable.zipWith", list, "[10, 20, 30, 40]", "(a, b) => a + b"),
+    ...d("Iterable.intersperse", list, "0"),
+    ...d("Iterable.contains", list, "2"),
+    `Iterable.containsWith(Equivalence.Number)(${list}, 2)`,
+    ...d("Iterable.groupWith", list, "(a, b) => a === b"),
+    `Iterable.group(${list})`,
+    ...d("Iterable.groupBy", list, '(a) => (a > 1 ? "big" : "small")'),
+    ...d("Iterable.map", list, "(a, i) => a * i"),
+    ...d("Iterable.flatMap", list, "(a, i) => [a, i]"),
+    ...d("Iterable.filterMap", list, "halfOf"),
+    ...d("Iterable.filterMapWhile", list, "halfOf"),
+    ...d("Iterable.filter", list, "(a, i) => a > 1 && i > 0"),
+    ...d("Iterable.flatMapNullishOr", list, "(a) => (a > 1 ? a : null)"),
+    ...d("Iterable.some", list, "(a, i) => a > 1 && i > 0"),
+    ...d("Iterable.reduce", list, '""', "(b, a, i) => b + a + i"),
+    ...d("Iterable.dedupeAdjacentWith", list, "(a, b) => a === b"),
+    `Iterable.dedupeAdjacent(${list})`,
+    ...d("Iterable.cartesianWith", list, '["a", "b"]', "(a, b) => a + b"),
+    ...d("Iterable.cartesian", list, '["a"]'),
+    ...d("Iterable.countBy", list, "(a, i) => a > 1 && i > 0"),
+    `Iterable.take(Iterable.map(Iterable.filter(${list}, big), double), 2)`,
+  ]),
+  "Iterable.headUnsafe(s.list)",
+  "Iterable.flatten([[1], [], [2, 3]])",
+  "[Iterable.getSomes([some1, none0, some2]), Iterable.getFailures([ok1, bad]), Iterable.getSuccesses([ok1, bad])].map((each) => [...each])",
+  "Iterable.unfold(1, (n) => (n < 20 ? Option.some([n, n * 3]) : Option.none()))",
+  "[Iterable.forEach(s.list, inc), pipe(s.list, Iterable.forEach(inc))]",
+  "[Predicate.isIterable(Iterable.map(s.list, inc)), Array.isArray(Iterable.map(s.list, inc)), Array.fromIterable(Iterable.map(s.list, inc)), typeof Iterable.map(s.list, inc)]",
+];
+
+/** Whole numbers of any size. */
+const wholes: ReadonlyArray<string> = [
+  "[BigInt.BigInt(3), BigInt.BigInt('12'), BigInt.BigInt(true), BigInt.BigInt(' 0x1f '), BigInt.BigInt('')]",
+  "[BigInt.isBigInt(2n), BigInt.isBigInt(2), BigInt.isBigInt('2')]",
+  ...d("BigInt.sum", "2n", "3n"),
+  ...d("BigInt.multiply", "(-2n)", "3n"),
+  ...d("BigInt.subtract", "2n", "3n"),
+  ...d("BigInt.divide", "7n", "2n"),
+  ...d("BigInt.divide", "(-7n)", "2n"),
+  ...d("BigInt.divide", "7n", "0n"),
+  ...d("BigInt.divideUnsafe", "(-7n)", "2n"),
+  ...d("BigInt.remainder", "(-7n)", "3n"),
+  "[BigInt.increment(2n), BigInt.decrement(0n)]",
+  "[BigInt.Order(1n, 2n), BigInt.Order(2n, 1n), BigInt.Order(1n, 1n), BigInt.Equivalence(1n, 1n), BigInt.Equivalence(1n, 2n)]",
+  ...d("BigInt.isLessThan", "2n", "3n"),
+  ...d("BigInt.isLessThanOrEqualTo", "3n", "3n"),
+  ...d("BigInt.isGreaterThan", "2n", "3n"),
+  ...d("BigInt.isGreaterThanOrEqualTo", "3n", "3n"),
+  ...d("BigInt.between", "1n", "{ minimum: 0n, maximum: 2n }"),
+  ...d("BigInt.between", "5n", "{ minimum: 0n, maximum: 2n }"),
+  ...d("BigInt.clamp", "5n", "{ minimum: 0n, maximum: 2n }"),
+  ...d("BigInt.clamp", "(-5n)", "{ minimum: 0n, maximum: 2n }"),
+  ...d("BigInt.min", "2n", "3n"),
+  ...d("BigInt.max", "2n", "3n"),
+  "[BigInt.sign(-5n), BigInt.sign(0n), BigInt.sign(5n), BigInt.abs(-5n), BigInt.abs(5n)]",
+  ...d("BigInt.gcd", "12n", "18n"),
+  ...d("BigInt.gcd", "(-12n)", "0n"),
+  ...d("BigInt.lcm", "4n", "6n"),
+  ...d("BigInt.lcm", "0n", "6n"),
+  "[0n, 1n, 2n, 3n, 4n, 15n, 16n, 17n, 99n, 100n, 1000000n, 12345678987654321n, 1000000000000000000000000000000000001n].map(BigInt.sqrtUnsafe)",
+  "[BigInt.sqrt(16n), BigInt.sqrt(17n), BigInt.sqrt(-1n)]",
+  ...[1, 2, 3, 4, 7, 64, 200].flatMap((degree) => [
+    ...d("BigInt.nthRoot", "1000000000000000000000000000000n", `${degree}`),
+    ...d("BigInt.nthRoot", "(-27n)", `${degree}`),
+    ...d("BigInt.nthRoot", "26n", `${degree}`),
+  ]),
+  ...d("BigInt.nthRootUnsafe", "27n", "3"),
+  ...d("BigInt.nthRootUnsafe", "(-28n)", "3"),
+  "[BigInt.sumAll([1n, 2n, 3n]), BigInt.sumAll([]), BigInt.multiplyAll([2n, 3n]), BigInt.multiplyAll([2n, 0n, 3n]), BigInt.multiplyAll([])]",
+  "[BigInt.toNumber(42n), BigInt.toNumber(-9007199254740991n), BigInt.toNumber(9007199254740992n), BigInt.toNumber(-9007199254740992n)]",
+  '[BigInt.fromString("42"), BigInt.fromString(" -7 "), BigInt.fromString(""), BigInt.fromString("  "), BigInt.fromString("1.5"), BigInt.fromString("x"), BigInt.fromString("0b101"), BigInt.fromString("+5"), BigInt.fromString("-0x10"), BigInt.fromString("1_0"), BigInt.fromString("1e3")]',
+  "[BigInt.fromNumber(42), BigInt.fromNumber(-7), BigInt.fromNumber(2.5), BigInt.fromNumber(0 / 0), BigInt.fromNumber(1 / 0), BigInt.fromNumber(9007199254740992), BigInt.fromNumber(0 * -1)]",
+  "[BigInt.ReducerSum.combine(1n, 2n), BigInt.ReducerSum.initialValue, BigInt.ReducerSum.combineAll([1n, 2n, 3n])]",
+  "[BigInt.ReducerMultiply.combine(2n, 3n), BigInt.ReducerMultiply.initialValue, BigInt.ReducerMultiply.combineAll([2n, 3n]), BigInt.ReducerMultiply.combineAll([2n, 0n])]",
+  "[BigInt.CombinerMax.combine(1n, 2n), BigInt.CombinerMin.combine(1n, 2n)]",
+];
+
 export const library: ReadonlyArray<string> = [
+  ...wholes,
+  ...exits,
+  ...lazily,
   ...classes,
   ...functions,
   ...predicates,
@@ -813,6 +969,9 @@ export const pool: ReadonlyArray<string> = [
   "(-1)",
   "2.5",
   "(0 / 0)",
+  "0n",
+  "2n",
+  "(-3n)",
   '""',
   '"ab"',
   '"a_b C"',
@@ -837,3 +996,6 @@ export const pool: ReadonlyArray<string> = [
 
 /** Modules whose functions give effects or classes: they are held to the real model elsewhere. */
 export const unfuzzed: ReadonlyArray<string> = ["Effect", "Data", "Brand"];
+
+/** Functions the real library never comes back from, given what they are not written for. */
+export const endless: ReadonlyArray<string> = ["BigInt.gcd", "BigInt.lcm"];

@@ -1801,11 +1801,6 @@ impl<'m> Run<'m> {
             Err(no) => Err(no),
         };
         let finals = std::mem::replace(&mut self.finals, outer).unwrap_or_default();
-        let object = |fields: Vec<(Sym, Value)>| {
-            let mut fields = fields;
-            fields.sort_by_key(|(name, _)| *name);
-            Value::Obj(Arc::new(Obj { class: None, fields }))
-        };
         let failed = match &ran {
             Ok(_) => None,
             Err(No::Refused(class)) => Some(*class),
@@ -1814,25 +1809,13 @@ impl<'m> Run<'m> {
             Err(No::Stop) => return Err(No::Stop),
             Err(No::Unproved) => return Err(gave_up()),
         };
-        let cause = match failed {
-            Some(class) => object(vec![(
-                names.met("reasons"),
-                Value::Arr(Arc::new(vec![object(vec![
-                    (program.tag, Value::str("Fail")),
-                    (names.met("error"), program.make(class, None)),
-                ])])),
-            )]),
-            None => Value::Undef,
-        };
         let exit = match failed {
-            Some(_) => object(vec![
-                (program.tag, Value::str("Failure")),
-                (names.met("cause"), cause.clone()),
-            ]),
-            None => object(vec![
-                (program.tag, Value::str("Success")),
-                (names.met("value"), Value::Undef),
-            ]),
+            Some(class) => program.exit(Err(("Fail", "error", program.make(class, None)))),
+            None => program.exit(Ok(Value::Undef)),
+        };
+        let cause = match (&exit, failed) {
+            (Value::Obj(held), Some(_)) => held.get(names.met("cause")).cloned().unwrap_or(Value::Undef),
+            _ => Value::Undef,
         };
         // What runs at the end registers nothing more, and waits for nothing.
         let awaits = std::mem::replace(&mut self.awaits, Awaits::Never);

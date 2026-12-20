@@ -620,6 +620,11 @@ fn decided(
             _ => Ok(made),
         }) {
         Ok(value) => Ok(Ok(value)),
+        // A handler that dies records nothing and answers with no rejection: it is not run.
+        Err(Stop::Die(_)) => Err(no("a handler that dies: its defect is not followed")),
+        Err(Stop::Cause(_)) => Err(no(
+            "a handler that ends for more than one reason: they are not followed",
+        )),
         Err(Stop::Reject(rejection)) => Ok(Err(rejection)),
         Err(stop) => Err(stop),
     }
@@ -1831,23 +1836,8 @@ fn stepping(model: &Model, state: &State, index: usize, choices: &[u32]) -> Step
     // given how it ended. What undoes a step runs only where the saga failed.
     if matches!(ran, Ok(_) | Err(Stop::Reject(_))) {
         let exit = match &ran {
-            Ok(value) => object(vec![
-                (program.tag, Value::str("Success")),
-                (names.met("value"), value.clone()),
-            ]),
-            Err(Stop::Reject(error)) => object(vec![
-                (program.tag, Value::str("Failure")),
-                (
-                    names.met("cause"),
-                    object(vec![(
-                        names.met("reasons"),
-                        Value::Arr(Arc::new(vec![object(vec![
-                            (program.tag, Value::str("Fail")),
-                            (names.met("error"), error.clone()),
-                        ])])),
-                    )]),
-                ),
-            ]),
+            Ok(value) => program.exit(Ok(value.clone())),
+            Err(Stop::Reject(error)) => program.exit(Err(("Fail", "error", error.clone()))),
             Err(_) => Value::Undef,
         };
         let failed = ran.is_err();

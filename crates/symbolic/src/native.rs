@@ -42,6 +42,13 @@ pub const NAMES: &[&str] = &[
     "isFinite",
     "isNaN",
     "isSafeInteger",
+    "make",
+    "is",
+    "run",
+    "ordered",
+    "bigint",
+    "failWith",
+    "whole",
 ];
 
 thread_local! {
@@ -75,7 +82,7 @@ pub const LIST: &[&str] = &[
 ];
 
 /// The names the language has of its own that the library has a module under too.
-pub const GLOBALS: &[&str] = &["Array", "String", "Number", "Boolean", "Function"];
+pub const GLOBALS: &[&str] = &["Array", "String", "Number", "Boolean", "Function", "BigInt"];
 
 /// What the language gives every object.
 pub const OBJECT: &[&str] = &[
@@ -226,6 +233,7 @@ impl Program {
             Value::Null => "null",
             Value::Bool(_) => "boolean",
             Value::Num(_) => "number",
+            Value::Big(_) => "bigint",
             Value::Str(_) => "string",
             Value::Arr(_) => "array",
             Value::Obj(_) => "object",
@@ -292,7 +300,17 @@ impl Program {
             },
             "equal" => {
                 let left = next();
-                Ok(Value::Bool(equal(&left, &next())))
+                let right = next();
+                // What is only to loop over is the same as nothing but itself, and whether
+                // two made apart are one is not followed.
+                if self.kind_made(&left) == Some("Iterable") || self.kind_made(&right) == Some("Iterable") {
+                    return match (&left, &right) {
+                        (Value::Obj(a), Value::Obj(b)) if Arc::ptr_eq(a, b) => Ok(Value::Bool(true)),
+                        _ if self.kind_made(&left) != self.kind_made(&right) => Ok(Value::Bool(false)),
+                        _ => unread(line, "whether two things to loop over are one and the same"),
+                    };
+                }
+                Ok(Value::Bool(equal(&left, &right, self.names.met("\u{1}equal"))))
             }
             // A list in the order a function gives: two it calls the same stay as they were.
             "sort" => {
@@ -329,7 +347,7 @@ impl Program {
                     let Value::Arr(pair) = pair else {
                         return unread(line, "an object made of something that is no list of pairs");
                     };
-                    let key = match pair.first() {
+                    let key = match pair.first().cloned().map(Value::keyed).as_ref() {
                         Some(Value::Str(key)) => self.names.met(key),
                         Some(Value::Num(key)) => self.names.met(&written(*key)),
                         _ => return unread(line, "a key that is no text and no number"),
@@ -344,7 +362,7 @@ impl Program {
             }
             "has" => {
                 let of = next();
-                let key = match next() {
+                let key = match next().keyed() {
                     Value::Str(key) => self.names.find(&key),
                     Value::Num(key) => self.names.find(&written(key)),
                     _ => None,
@@ -387,6 +405,7 @@ impl Program {
             // `Number(value)`: a text is the number written in it.
             "number" => match next() {
                 Value::Str(text) => Ok(Value::Num(number_of(&text))),
+                Value::Big(value) => Ok(Value::Num(value as f64)),
                 Value::Arr(_) | Value::Obj(_) | Value::Fn(_) | Value::Lib(_) => {
                     unread(line, "something made, turned into a number")
                 }
@@ -435,7 +454,7 @@ impl Program {
                 ),
             },
             // A list or an object with something put in it: `out[key] = value`.
-            "set" => match (next(), next()) {
+            "set" => match (next(), next().keyed()) {
                 (Value::Arr(items), Value::Num(at))
                     if at >= 0.0 && at.fract() == 0.0 && at <= items.len() as f64 =>
                 {
@@ -469,7 +488,7 @@ impl Program {
                 _ => unread(line, "a field given a value, of something that is no object"),
             },
             // An object without one of its fields.
-            "omit" => match (next(), next()) {
+            "omit" => match (next(), next().keyed()) {
                 (Value::Obj(obj), key) => {
                     let key = match key {
                         Value::Str(key) => self.names.find(&key),
@@ -497,7 +516,64 @@ impl Program {
                 }))
             }
             // Something a loop reads, as a list: a text is its letters.
+            // Something of a kind the library makes, with the fields given.
+            "make" => match (next(), next()) {
+                (Value::Str(kind), Value::Obj(fields)) => Ok(self.made_of(&kind, fields.fields.clone())),
+                _ => unread(line, "something of the library made of no fields"),
+            },
+            "is" => {
+                let value = next();
+                Ok(Value::Bool(match next() {
+                    Value::Str(kind) => self.kind_made(&value) == Some(&*kind),
+                    _ => false,
+                }))
+            }
+            // An effect that ends for the reasons a cause holds, more than one of them.
+            "failWith" => Ok(Value::Lib(Arc::new(Lib::Effect(
+                crate::ir::Effect::Cause(next()),
+            )))),
+            // The whole number a text writes, as `BigInt(text)` reads one: nothing where it
+            // writes none, which is where `BigInt` throws.
+            "whole" => match next() {
+                Value::Str(text) => match whole(text.trim_matches(blank)) {
+                    Some(Some(value)) => Ok(Value::Big(value)),
+                    Some(None) => unread(line, "a text that writes a whole number too big to hold"),
+                    None => Ok(Value::Undef),
+                },
+                _ => unread(line, "the whole number of something that is no text"),
+            },
+            // An effect run where it stands: what it gives, where it neither fails nor dies.
+            "run" => {
+                let effect = next();
+                match self.perform(&effect, line, host) {
+                    Err(
+                        crate::eval::Stop::Reject(_)
+                        | crate::eval::Stop::Die(_)
+                        | crate::eval::Stop::Cause(_),
+                    ) => unread(line, "an effect run that fails, which throws"),
+                    ran => ran,
+                }
+            }
+            // A list in one order whatever order it was made in: for holding what has no
+            // order of its own, so that two that hold the same are the same.
+            "ordered" => match next() {
+                Value::Arr(items) => {
+                    let mut keyed: Vec<(String, Value)> = items
+                        .iter()
+                        .map(|item| (item.shown(&self.names), item.clone()))
+                        .collect();
+                    keyed.sort_by(|left, right| left.0.cmp(&right.0));
+                    Ok(Value::Arr(Arc::new(
+                        keyed.into_iter().map(|(_, item)| item).collect(),
+                    )))
+                }
+                _ => unread(line, "something put in order that is no list"),
+            },
             "list" => match next() {
+                other if self.iterated(&other).is_some() => match self.iterated(&other) {
+                    Some(items) => Ok(Value::Arr(items?)),
+                    None => unread(line, "a list made of something that is no list and no text"),
+                },
                 Value::Arr(items) => Ok(Value::Arr(items)),
                 Value::Str(text) => Ok(Value::Arr(Arc::new(
                     text.chars()
@@ -524,7 +600,7 @@ impl Program {
             // `of[key]`, where `of` may be anything: what is no object holds nothing.
             "read" => {
                 let of = next();
-                let key = next();
+                let key = next().keyed();
                 match (&of, &key) {
                     (Value::Obj(obj), _) if obj.class == Some(self.given) => unread(
                         line,
@@ -555,7 +631,7 @@ impl Program {
             // `key in of`, of what something made holds itself.
             "in" => {
                 let of = next();
-                let key = next();
+                let key = next().keyed();
                 match (&of, &key) {
                     (Value::Obj(obj), _) if obj.class == Some(self.given) => unread(
                         line,
@@ -583,6 +659,7 @@ impl Program {
             // Whether a loop can read it: a list, a text, and what the library makes.
             "iterable" => match next() {
                 Value::Arr(_) | Value::Str(_) => Ok(Value::Bool(true)),
+                other if self.iterated(&other).is_some() => Ok(Value::Bool(true)),
                 Value::Obj(obj) => Ok(Value::Bool(self.piped(&obj))),
                 Value::Lib(_) => unread(line, "whether something of the library can be looped over"),
                 _ => Ok(Value::Bool(false)),
@@ -619,7 +696,7 @@ impl Program {
                 Ok(match left.same(&right) {
                     _ if one => Value::Bool(true),
                     Some(same) if !matches!(left, Value::Lib(_) | Value::Fn(_)) => Value::Bool(same),
-                    None if !equal(&left, &right) => Value::Bool(false),
+                    None if !equal(&left, &right, self.names.met("\u{1}equal")) => Value::Bool(false),
                     _ => Value::Undef,
                 })
             }
@@ -707,6 +784,28 @@ impl Program {
                 Value::Num(number)
                     if number.is_finite() && number.fract() == 0.0 && number.abs() <= 9_007_199_254_740_991.0
             ))),
+            // `BigInt(value)`: a whole number, a text of digits or a truth, as a whole number
+            // of any size. Anything else throws.
+            "bigint" => match next() {
+                Value::Big(value) => Ok(Value::Big(value)),
+                Value::Num(number)
+                    if number.is_finite()
+                        && number.fract() == 0.0
+                        && number.abs() < 9.007_199_254_740_992e15 =>
+                {
+                    Ok(Value::Big(number as i128))
+                }
+                Value::Bool(value) => Ok(Value::Big(i128::from(value))),
+                Value::Str(text) => match whole(text.trim_matches(blank)) {
+                    Some(Some(value)) => Ok(Value::Big(value)),
+                    Some(None) => unread(
+                        line,
+                        "BigInt of a text that writes a whole number too big to hold",
+                    ),
+                    None => unread(line, "BigInt of a text that is no whole number, which throws"),
+                },
+                _ => unread(line, "BigInt of something that is no whole number, which throws"),
+            },
             "isInteger" => Ok(Value::Bool(
                 matches!(next(), Value::Num(number) if number.is_finite() && number.fract() == 0.0),
             )),
@@ -969,4 +1068,39 @@ impl Program {
             }
         })
     }
+}
+
+/// The whole number a text writes, with the blanks around it gone, as `BigInt` reads one:
+/// digits with a sign before them or none, or digits of another base after `0x`, `0o` or
+/// `0b`, and nought for no text at all. Nothing for a text that writes none, and nothing
+/// held for one too big to hold here.
+fn whole(text: &str) -> Option<Option<i128>> {
+    if text.is_empty() {
+        return Some(Some(0));
+    }
+    let lower = text.get(..2).map(str::to_ascii_lowercase);
+    let (digits, radix, negative) = match lower.as_deref() {
+        Some("0x") => (&text[2..], 16, false),
+        Some("0o") => (&text[2..], 8, false),
+        Some("0b") => (&text[2..], 2, false),
+        _ => match text.strip_prefix('-') {
+            Some(rest) => (rest, 10, true),
+            None => (text.strip_prefix('+').unwrap_or(text), 10, false),
+        },
+    };
+    if digits.is_empty() || !digits.chars().all(|digit| digit.is_digit(radix)) {
+        return None;
+    }
+    let mut value: i128 = 0;
+    for digit in digits.chars() {
+        let digit = i128::from(digit.to_digit(radix)?);
+        value = match value
+            .checked_mul(i128::from(radix))
+            .and_then(|value| value.checked_add(digit))
+        {
+            Some(value) if value < (1i128 << 120) => value,
+            _ => return Some(None),
+        };
+    }
+    Some(Some(if negative { -value } else { value }))
 }

@@ -140,7 +140,11 @@ pub const ROWS: &[Row] = &[
     runs("literal", "boolean", "true"),
     runs("literal", "null", "null"),
     runs("literal", "undefined", "undefined"),
-    refused("literal", "bigint", "1n"),
+    runs(
+        "literal",
+        "bigint",
+        "1n: a whole number of any size, up to what a hundred and twenty bits hold",
+    ),
     refused("literal", "regex", "/a/"),
     // Operators.
     runs(
@@ -271,6 +275,12 @@ pub const ROWS: &[Row] = &[
     runs("library", "Effect.fnUntraced", ""),
     runs("library", "Effect.succeed", ""),
     runs("library", "Effect.fail", ""),
+    runs(
+        "library",
+        "Effect.die",
+        "an effect that dies: only what asks how it ended sees the defect",
+    ),
+    runs("library", "Effect.exit", "how an effect ended, as an Exit"),
     runs("library", "Effect.sync", ""),
     runs("library", "Effect.all", ""),
     runs("library", "Effect.forEach", ""),

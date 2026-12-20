@@ -35,6 +35,11 @@ pub const MODULES: &[(&str, &str)] = &[
     ("Data", include_str!("../prelude/Data.ts")),
     ("taggedEnum", include_str!("../prelude/taggedEnum.ts")),
     ("Brand", include_str!("../prelude/Brand.ts")),
+    ("BigInt", include_str!("../prelude/BigInt.ts")),
+    ("Iterable", include_str!("../prelude/Iterable.ts")),
+    ("Cause", include_str!("../prelude/Cause.ts")),
+    ("Exit", include_str!("../prelude/Exit.ts")),
+    ("Redacted", include_str!("../prelude/Redacted.ts")),
     ("Effect", include_str!("../prelude/Effect.ts")),
 ];
 

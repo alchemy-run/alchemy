@@ -943,6 +943,17 @@ impl Lowering<'_> {
             }
         });
         self.versioned |= text == "version";
+        // A field the library keeps to itself is written `$name` in the prelude, and is held
+        // under a name no model writes: what a model calls `$name` is another field.
+        let text = match (
+            self.prelude.is_some(),
+            text.strip_prefix('$'),
+            text.starts_with('\u{1}'),
+        ) {
+            (true, Some(rest), _) => format!("\u{1}{rest}"),
+            (false, _, true) => format!("\u{2}{text}"),
+            _ => text,
+        };
         self.names.of(&text)
     }
 
@@ -1339,6 +1350,14 @@ impl Lowering<'_> {
                         .is_some_and(|raw| raw.parse::<f64>().is_ok_and(f64::is_infinite)) =>
                 {
                     Expr::Lit(Value::Num(f64::INFINITY))
+                }
+                // A whole number of any size, where it is one the engine holds.
+                _ if node["bigint"].is_string() => {
+                    let digits = node["bigint"].as_str().unwrap_or("").replace('_', "");
+                    match digits.parse::<i128>() {
+                        Ok(value) if value.unsigned_abs() < (1u128 << 120) => Expr::Lit(Value::Big(value)),
+                        _ => self.no(node, "a whole number too big for the engine to hold"),
+                    }
                 }
                 _ => self.no(node, "a literal that is no text, number, boolean or null"),
             },

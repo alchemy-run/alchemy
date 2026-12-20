@@ -29,8 +29,13 @@ const show = (v) =>
           ? "{" + Object.keys(v).map((k) => k + ":" + show(v[k])).join(",") + "}"
           : \`\${v}\`;
 const shown = (effect) => Effect.map(effect, show);
-const caught = (effect) => Effect.catch(shown(effect), (e) => Effect.succeed("failed:" + (e?._tag ?? show(e))));
+const caught = (effect) =>
+  Effect.catch(shown(effect), (e) => Effect.succeed("failed:" + (e?._tag ?? show(e)))).pipe(
+    Effect.catchDefect((defect) => Effect.succeed("died:" + defect)),
+  );
 const two = Effect.succeed(2);
+const boom = Effect.die("boom");
+const reasoned = Effect.fail({ _tag: "Wrapped", reason: { _tag: "Why", n: 1 } });
 const halfOf = (a) => (a % 2 === 0 ? Result.succeed(a / 2) : Result.fail(a));
 const orNope = { onFailure: (e) => "failed:" + e._tag, onSuccess: (n) => "ok:" + n };
 const orNopeEffect = { onFailure: (e) => Effect.succeed("failed:" + e._tag), onSuccess: (n) => Effect.succeed("ok:" + n) };
@@ -196,8 +201,116 @@ const combinators: ReadonlyArray<string> = [
   "one.pipe(Effect.map((n) => n + 1), (effect) => Effect.zip(effect, two), Effect.map(([a, b]) => a * b))",
 ];
 
+/** How an effect ended, and what runs when it does. */
+const endings: ReadonlyArray<string> = [
+  ...["one", "nope", "boom"].flatMap((self) => [
+    `Effect.map(Effect.exit(${self}), (ended) => [ended._tag, Exit.isSuccess(ended), Exit.hasFails(ended), Exit.hasDies(ended)])`,
+    `Effect.map(${self}.pipe(Effect.exit), (ended) => ended._tag)`,
+    `Effect.map(Effect.sandbox(${self}), (n) => n + 1).pipe(Effect.catch((cause) => Effect.succeed([Cause.isCause(cause), Cause.hasFails(cause), Cause.hasDies(cause)])))`,
+    ...both(
+      "Effect.catchCause",
+      self,
+      "(cause) => Effect.succeed('cause:' + cause.reasons.length)",
+    ),
+    ...both("Effect.catchCauseIf", self, "Cause.hasDies", "() => Effect.succeed('died')"),
+    ...both(
+      "Effect.catchCauseFilter",
+      self,
+      "Cause.findError",
+      "(error) => Effect.succeed('error:' + error._tag)",
+    ),
+    ...both("Effect.catchDefect", self, "(defect) => Effect.succeed('defect:' + defect)"),
+    ...both(
+      "Effect.matchCause",
+      self,
+      "{ onFailure: (cause) => 'failed:' + cause.reasons[0]._tag, onSuccess: (n) => 'ok:' + n }",
+    ),
+    ...both(
+      "Effect.matchCauseEager",
+      self,
+      "{ onFailure: (cause) => 'failed:' + cause.reasons[0]._tag, onSuccess: (n) => 'ok:' + n }",
+    ),
+    ...both(
+      "Effect.matchCauseEffect",
+      self,
+      "{ onFailure: (cause) => Effect.succeed('failed:' + cause.reasons[0]._tag), onSuccess: (n) => Effect.succeed('ok:' + n) }",
+    ),
+    ...both(
+      "Effect.matchCauseEffectEager",
+      self,
+      "{ onFailure: (cause) => Effect.succeed('failed:' + cause.reasons[0]._tag), onSuccess: (n) => Effect.succeed('ok:' + n) }",
+    ),
+    ...both("Effect.tapCause", self, "() => Effect.succeed(1)"),
+    ...both("Effect.tapCauseIf", self, "Cause.hasFails", "() => other"),
+    ...both("Effect.tapCauseFilter", self, "Cause.findDefect", "() => other"),
+    ...both("Effect.tapDefect", self, "() => other"),
+    ...both("Effect.onExit", self, "() => Effect.succeed(1)"),
+    ...both("Effect.onExit", self, "(ended) => (Exit.isSuccess(ended) ? other : Effect.void)"),
+    `Effect.onExitPrimitive(${self}, () => Effect.succeed(1))`,
+    ...both("Effect.onExitIf", self, "Exit.isSuccess", "() => other"),
+    ...both("Effect.onExitFilter", self, "Exit.filterCause", "() => other"),
+    ...both("Effect.onError", self, "() => other"),
+    ...both("Effect.onErrorIf", self, "Cause.hasDies", "() => other"),
+    ...both("Effect.onErrorFilter", self, "Cause.findError", "() => other"),
+    ...both("Effect.ensuring", self, "Effect.succeed(1)"),
+    ...both("Effect.ensuring", self, "other"),
+    `Effect.acquireUseRelease(Effect.succeed(5), (n) => Effect.map(${self}, (m) => [n, m]), () => Effect.void)`,
+    `Effect.acquireUseRelease(Effect.succeed(5), () => ${self}, (n, ended) => (Exit.isSuccess(ended) ? other : Effect.void))`,
+    `Effect.uninterruptibleMask((restore) => restore(${self}))`,
+    `Effect.interruptibleMask((restore) => restore(${self}))`,
+  ]),
+  "Effect.failCause(Cause.fail(new Nope({})))",
+  "Effect.catchDefect(Effect.failCause(Cause.die('d')), (defect) => Effect.succeed('defect:' + defect))",
+  "Effect.failCauseSync(() => Cause.fail(new Other({})))",
+  "Effect.catchDefect(Effect.die('d'), (defect) => Effect.succeed(defect))",
+  "Effect.try(() => 1)",
+  "Effect.try({ try: () => 2, catch: () => new Nope({}) })",
+  "Effect.fnUntracedEager(function* (n) { return n + 1; })(1)",
+  "Effect.succeed([Effect.runSync(one), Effect.runSync(Effect.map(two, (n) => n * 2))])",
+  "Effect.succeed(Exit.isSuccess(Effect.runSyncExit(one)))",
+  "Effect.succeed(Effect.runSyncExit(nope)._tag)",
+  ...both(
+    "Effect.catchReason",
+    "reasoned",
+    '"Wrapped"',
+    '"Why"',
+    "(reason) => Effect.succeed('why:' + reason.n)",
+  ),
+  ...both(
+    "Effect.catchReason",
+    "reasoned",
+    '"Wrapped"',
+    '"Other"',
+    "() => Effect.succeed('other')",
+  ),
+  ...both(
+    "Effect.catchReason",
+    "reasoned",
+    '"Wrapped"',
+    '"Other"',
+    "() => Effect.succeed('other')",
+    "(reason) => Effect.succeed('else:' + reason._tag)",
+  ),
+  ...both(
+    "Effect.catchReasons",
+    "reasoned",
+    '"Wrapped"',
+    "{ Why: (reason) => Effect.succeed('why:' + reason.n) }",
+  ),
+  ...both(
+    "Effect.catchReasons",
+    "reasoned",
+    '"Wrapped"',
+    "{ Other: () => Effect.succeed('other') }",
+    "(reason) => Effect.succeed('else:' + reason._tag)",
+  ),
+  "Effect.unwrapReason(reasoned, 'Wrapped').pipe(Effect.catch((reason) => Effect.succeed('reason:' + reason._tag)))",
+  "Effect.unwrapReason(nope, 'Wrapped')",
+];
+
 export const effectCases: ReadonlyArray<EffectCase> = [
   ...combinators.map(written),
+  ...endings.map(written),
   { rows: ["library:Effect.succeed", "syntax:YieldExpression"], effect: 'Effect.succeed("made")' },
   { rows: ["library:Effect.sync"], effect: 'Effect.sync(() => "synced")' },
   { rows: ["library:Effect.void"], effect: "Effect.void" },

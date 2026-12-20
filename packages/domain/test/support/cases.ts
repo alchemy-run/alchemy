@@ -362,7 +362,32 @@ export const cases: ReadonlyArray<Case> = [
   { rows: ["literal:boolean", "syntax:Literal"], js: "true !== false" },
   { rows: ["literal:null", "syntax:Literal"], js: "null === s.nothing" },
   { rows: ["literal:undefined"], js: "undefined === s.list[9] && undefined !== null" },
-  { rows: ["literal:bigint"], js: "1n === 1n", refused: true },
+  { rows: ["literal:bigint"], js: "1n === 1n && 1n !== 2n && 0x10n === 16n && 1_000n === 1000n" },
+  { rows: ["literal:bigint"], js: "2n + 3n === 5n && 2n - 3n === -1n && 4n * 5n === 20n" },
+  {
+    rows: ["literal:bigint"],
+    js: "7n / 2n === 3n && -7n / 2n === -3n && 7n % 3n === 1n && -7n % 3n === -1n",
+  },
+  {
+    rows: ["literal:bigint"],
+    js: "1n < 2n && 2n >= 2n && 1n < 1.5 && 2n > 1.5 && 1 <= 1n && !(1n < NaN)",
+  },
+  {
+    rows: ["literal:bigint"],
+    js: "typeof 1n === 'bigint' && `${12n}` === '12' && String(-3n) === '-3'",
+  },
+  {
+    rows: ["literal:bigint"],
+    js: "BigInt(3) === 3n && BigInt('12') === 12n && BigInt(true) === 1n",
+  },
+  {
+    rows: ["literal:bigint"],
+    js: "Number(9n) === 9 && Number(-9n) === -9 && (0n ? 1 : 2) === 2 && (1n ? 1 : 2) === 1",
+  },
+  {
+    rows: ["literal:bigint"],
+    js: "9007199254740993n * 9007199254740993n === 81129638414606699710187514626049n",
+  },
   { rows: ["literal:regex"], js: "/a/.test('a')", refused: true },
 
   // Operators: one of each here, and every pairing of kinds in the matrix the test makes.

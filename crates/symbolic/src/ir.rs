@@ -85,6 +85,8 @@ pub enum Value {
     Null,
     Bool(bool),
     Num(f64),
+    /// A whole number of any size the engine holds: `12n`. One too big for it is not followed.
+    Big(i128),
     Str(Arc<str>),
     Arr(Arc<Vec<Value>>),
     Obj(Arc<Obj>),
@@ -266,6 +268,10 @@ pub struct Described {
 pub enum Effect {
     Succeed(Value),
     Fail(Value),
+    /// `Effect.die(defect)`: it ends with a defect, which no handler of failures catches.
+    Die(Value),
+    /// An effect that ends for more than one reason: with the cause that holds them.
+    Cause(Value),
     /// A command sent to an aggregate.
     Send {
         aggregate: Sym,
@@ -389,6 +395,8 @@ pub enum Op {
     CatchAll(Value),
     /// `Effect.result`: how it ended, as a value.
     Result,
+    /// `Effect.exit`: how it ended, as an exit: with a value, a failure or a defect.
+    Exit,
     /// `Effect.tap(f)`: run what `f` makes of the value, and keep the value.
     Tap(Value),
     /// `Effect.filterOrFail(keep, orFail)`.
@@ -521,6 +529,7 @@ impl PartialEq for Value {
             (Value::Undef, Value::Undef) | (Value::Null, Value::Null) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Num(a), Value::Num(b)) => bits(*a) == bits(*b),
+            (Value::Big(a), Value::Big(b)) => a == b,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Arr(a), Value::Arr(b)) => a == b,
             (Value::Obj(a), Value::Obj(b)) => a.class == b.class && a.fields == b.fields,
@@ -540,6 +549,7 @@ impl Hash for Value {
             Value::Null => 1u8.hash(state),
             Value::Bool(value) => (2u8, value).hash(state),
             Value::Num(value) => (3u8, bits(*value)).hash(state),
+            Value::Big(value) => (9u8, value).hash(state),
             Value::Str(value) => (4u8, value).hash(state),
             Value::Arr(items) => {
                 5u8.hash(state);
@@ -628,11 +638,23 @@ impl Value {
             (a, b) => a == b,
         })
     }
+    /// A value as the key it is where it names a field or a place: a whole number of any
+    /// size names what its digits write, as the number of the same digits does.
+    pub fn keyed(self) -> Value {
+        match self {
+            Value::Big(whole) if whole.unsigned_abs() < (1u128 << 53) => Value::Num(whole as f64),
+            Value::Big(whole) => Value::Str(Arc::from(whole.to_string())),
+            other => other,
+        }
+    }
     /// The number a value is where a number is asked for: nothing is zero, a truth is one or
     /// zero, and what is not there is no number. A text or something made is not turned into one.
     pub fn number(&self) -> Option<f64> {
         match self {
             Value::Num(value) => Some(*value),
+            // A whole number of any size is not turned into a number without being asked:
+            // JavaScript throws.
+            Value::Big(_) => None,
             Value::Null => Some(0.0),
             Value::Bool(value) => Some(f64::from(u8::from(*value))),
             Value::Undef => Some(f64::NAN),
@@ -644,6 +666,7 @@ impl Value {
         match self {
             Value::Str(value) => Some(value.to_string()),
             Value::Num(value) => Some(written(*value)),
+            Value::Big(value) => Some(value.to_string()),
             Value::Bool(value) => Some(if *value { "true" } else { "false" }.to_string()),
             Value::Null => Some("null".to_string()),
             Value::Undef => Some("undefined".to_string()),
@@ -687,6 +710,7 @@ impl Value {
             Value::Undef | Value::Null => false,
             Value::Bool(value) => *value,
             Value::Num(value) => *value != 0.0 && !value.is_nan(),
+            Value::Big(value) => *value != 0,
             Value::Str(value) => !value.is_empty(),
             _ => true,
         }
@@ -707,6 +731,7 @@ impl Value {
                     serde_json::json!({ "$number": written(*value) })
                 }
             }
+            Value::Big(value) => serde_json::json!({ "$bigint": value.to_string() }),
             Value::Str(value) => serde_json::Value::String(value.to_string()),
             Value::Arr(items) => {
                 serde_json::Value::Array(items.iter().map(|item| item.json(names)).collect())

@@ -4,12 +4,14 @@ import { fileURLToPath } from "node:url";
 import * as Native from "@alchemy.run/domain/Native";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, beforeAll, expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { cases, helpers, state } from "./support/cases.ts";
 import { effectCases, effectHelpers } from "./support/effects.ts";
-import { library, libraryHelpers, modules, pool, unfuzzed } from "./support/library.ts";
+import { endless, library, libraryHelpers, modules, pool, unfuzzed } from "./support/library.ts";
 import { states } from "./support/real.ts";
 
 // What the engine runs is one table (`symbolic --support`). These tests hold every row
@@ -325,6 +327,31 @@ it.effect(
  * A value JavaScript came to, as a model writes it: what the engine has to come to as well.
  * Nothing for a value a model cannot write: a function, a class of the library.
  */
+/** Whether a value is only something to loop over: what the library gives lazily. */
+const lazy = (value: unknown): value is Iterable<unknown> =>
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  Symbol.iterator in value &&
+  !Option.isOption(value) &&
+  !Result.isResult(value) &&
+  !Exit.isExit(value) &&
+  Object.getPrototypeOf(value) === Object.prototype;
+
+/** What something to loop over gives, where it ends before long: nothing where it does not. */
+const itemsOf = (value: Iterable<unknown>): ReadonlyArray<unknown> | undefined => {
+  const out: Array<unknown> = [];
+  try {
+    for (const item of value) {
+      if (out.length >= 1_000) return undefined;
+      out.push(item);
+    }
+  } catch {
+    return undefined;
+  }
+  return out;
+};
+
 const literal = (value: unknown): string | undefined => {
   const plain = written(value);
   if (plain !== undefined) return plain;
@@ -345,6 +372,28 @@ const literal = (value: unknown): string | undefined => {
   if (Result.isResult(value)) {
     const held = literal(Result.isSuccess(value) ? value.success : value.failure);
     return held && `Result.${Result.isSuccess(value) ? "succeed" : "fail"}(${held})`;
+  }
+  // How an effect ended, and why it failed: each reason as the library makes it.
+  if (Cause.isCause(value)) {
+    // One made of something that is no list of reasons is not one a model writes.
+    if (!Array.isArray(value.reasons) || !value.reasons.every(Cause.isReason)) return undefined;
+    const reasons = all(
+      value.reasons.map((reason) => {
+        if (reason._tag === "Interrupt") return undefined;
+        const held = literal(reason._tag === "Fail" ? reason.error : reason.defect);
+        return held && `Cause.make${reason._tag}Reason(${held})`;
+      }),
+    );
+    return reasons && `Cause.fromReasons([${reasons.join(", ")}])`;
+  }
+  if (Exit.isExit(value)) {
+    const held = literal(Exit.isSuccess(value) ? value.value : value.cause);
+    return held && `Exit.${Exit.isSuccess(value) ? "succeed" : "failCause"}(${held})`;
+  }
+  if (Cause.isReason(value)) {
+    if (value._tag === "Interrupt") return undefined;
+    const held = literal(value._tag === "Fail" ? value.error : value.defect);
+    return held && `Cause.make${value._tag}Reason(${held})`;
   }
   const proto = Object.getPrototypeOf(value);
   if (proto !== Object.prototype && proto !== null) return undefined;
@@ -380,6 +429,14 @@ it.effect(
           value = real.asked[at]!();
         } catch (error) {
           return { one, rule: undefined, why: `threw ${String(error)}` };
+        }
+        // What is only to loop over is held to the list it gives.
+        if (lazy(value)) {
+          const given = itemsOf(value);
+          const items = given && literal(given);
+          return items === undefined
+            ? { one, rule: undefined, why: "came to what no model writes" }
+            : { one, rule: `Equal.equals([...(${one})], ${items})`, why: "" };
         }
         const made = literal(value);
         if (made === undefined)
@@ -450,7 +507,12 @@ it.effect(
         .map((row) => row.name)
         .filter((name) => {
           const [module, member] = name.split(".");
-          return modules.includes(module!) && !unfuzzed.includes(module!) && member !== "*";
+          return (
+            modules.includes(module!) &&
+            !unfuzzed.includes(module!) &&
+            !endless.includes(name) &&
+            member !== "*"
+          );
         });
       expect(functions.length).toBeGreaterThan(400);
       const calls = functions.flatMap((name) => [
@@ -480,6 +542,12 @@ it.effect(
         } catch {
           return [];
         }
+        let asked = one;
+        if (lazy(value)) {
+          value = itemsOf(value);
+          if (value === undefined) return [];
+          asked = `[...(${one})]`;
+        }
         const made = literal(value);
         // A function written out as text is its source, which is not the same text twice.
         if (made === undefined || made.includes("=>")) return [];
@@ -488,8 +556,8 @@ it.effect(
             one,
             rule:
               written(value) === undefined
-                ? `Equal.equals(${one}, ${made})`
-                : `same(${one}, ${made})`,
+                ? `Equal.equals(${asked}, ${made})`
+                : `same(${asked}, ${made})`,
           },
         ];
       });
@@ -565,19 +633,23 @@ const written = (value: unknown): string | undefined =>
         ? String(value)
         : typeof value === "string"
           ? JSON.stringify(value)
-          : typeof value !== "number"
-            ? undefined
-            : Number.isNaN(value)
-              ? "(0 / 0)"
-              : value === Number.POSITIVE_INFINITY
-                ? "(1 / 0)"
-                : value === Number.NEGATIVE_INFINITY
-                  ? "(-1 / 0)"
-                  : Object.is(value, -0)
-                    ? "(0 * -1)"
-                    : value < 0
-                      ? `(${value})`
-                      : String(value);
+          : typeof value === "bigint"
+            ? value < 0n
+              ? `(${value}n)`
+              : `${value}n`
+            : typeof value !== "number"
+              ? undefined
+              : Number.isNaN(value)
+                ? "(0 / 0)"
+                : value === Number.POSITIVE_INFINITY
+                  ? "(1 / 0)"
+                  : value === Number.NEGATIVE_INFINITY
+                    ? "(-1 / 0)"
+                    : Object.is(value, -0)
+                      ? "(0 * -1)"
+                      : value < 0
+                        ? `(${value})`
+                        : String(value);
 
 interface Asked {
   readonly rule: string;
@@ -924,6 +996,8 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Cause from "effect/Cause";
+import * as Exit from "effect/Exit";
 import { pipe } from "effect/Function";
 export class Nope extends Domain.Rejection("Nope", {}) {}
 export class Other extends Domain.Rejection("Other", {}) {}

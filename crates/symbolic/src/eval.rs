@@ -17,6 +17,12 @@ use std::sync::Arc;
 pub enum Stop {
     /// A command was refused, or an effect failed: with what.
     Reject(Value),
+    /// An effect died: with the defect. Only what asks how an effect ended sees it:
+    /// anywhere else it is code that is not run, since a handler that dies records nothing.
+    Die(Value),
+    /// An effect ended for more than one reason, all failures or all defects: with the
+    /// cause that holds them, as the library makes one.
+    Cause(Value),
     /// The host stopped it before a command, to go on later.
     Suspend,
     /// A saga waits for something to be given it under this name.
@@ -372,6 +378,7 @@ impl Program {
         match key {
             Value::Str(text) => Ok(self.names.met(text)),
             Value::Num(number) => Ok(self.names.met(&written(*number))),
+            Value::Big(whole) => Ok(self.names.met(&whole.to_string())),
             _ => unread(line, "a computed key that is no text and no number"),
         }
     }
@@ -604,7 +611,10 @@ impl Program {
                                 .map(|letter| Value::str(&letter.to_string()))
                                 .collect(),
                         ),
-                        _ => return unread(0, "a loop over something that is no list"),
+                        other => match self.iterated(&other) {
+                            Some(items) => items?,
+                            None => return unread(0, "a loop over something that is no list"),
+                        },
                     };
                     let depth = env.depth();
                     for item in items.iter() {
@@ -680,6 +690,7 @@ impl Program {
                 Lib::Member(_, member) => match self.names.text(*member) {
                     "asVoid" => return Ok(Arc::new(Lib::Op(Op::AsVoid))),
                     "result" => return Ok(Arc::new(Lib::Op(Op::Result))),
+                    "exit" => return Ok(Arc::new(Lib::Op(Op::Exit))),
                     "orDie" => return Ok(Arc::new(Lib::Op(Op::Same))),
                     "ignore" => return Ok(Arc::new(Lib::Op(Op::Ignore))),
                     _ => {}
@@ -724,6 +735,7 @@ impl Program {
                     | "orElseSucceed"
                     | "orDie"
                     | "ignore"
+                    | "exit"
             );
             let effect = matches!(&**base, Lib::Effect(_))
                 || matches!(&**base, Lib::Member(of, void)
@@ -731,11 +743,14 @@ impl Program {
             // Called with the effect first there is something more with it, but for the ones
             // that take nothing more: `Effect.andThen(effect)` alone is a step of a pipe that
             // goes on to that effect.
-            let alone = matches!(self.names.text(*member), "asVoid" | "result" | "orDie" | "ignore");
+            let alone = matches!(
+                self.names.text(*member),
+                "asVoid" | "result" | "orDie" | "ignore" | "exit"
+            );
             if dual && effect && (alone || args.len() >= 2) && self.names.text(*module) == "Effect" {
                 let base = args.remove(0);
                 let op = match self.names.text(*member) {
-                    "asVoid" | "result" | "orDie" | "ignore" => {
+                    "asVoid" | "result" | "orDie" | "ignore" | "exit" => {
                         self.op_of(&Value::Lib(callee.clone()), line)?
                     }
                     _ => {
@@ -885,6 +900,7 @@ impl Program {
                     // Both give what the generator function gives when called: the effect of its body.
                     ("Effect", "gen") => self.call(&first(&mut args), Vec::new(), line, host),
                     ("Effect", "fn" | "fnUntraced") => Ok(first(&mut args)),
+                    ("Effect", "die") => Ok(lib(Lib::Effect(Effect::Die(first(&mut args))))),
                     ("Effect", "succeed") => Ok(lib(Lib::Effect(Effect::Succeed(first(&mut args))))),
                     ("DurableDeferred", "make") => match first(&mut args) {
                         Value::Str(name) => Ok(lib(Lib::Deferred(name))),
@@ -961,6 +977,16 @@ impl Program {
                             line,
                             "the fields of an option or a result, which the library holds another way",
                         ),
+                        Value::Obj(obj)
+                            if obj
+                                .class
+                                .is_some_and(|class| self.names.text(class).starts_with('#')) =>
+                        {
+                            unread(
+                                line,
+                                "the fields of something the library makes, which it holds another way",
+                            )
+                        }
                         Value::Obj(obj) => Ok(Value::Arr(Arc::new(
                             self.listed(&obj)
                                 .into_iter()
@@ -1152,6 +1178,7 @@ impl Program {
                     "Number" if args.is_empty() => Ok(Value::Num(0.0)),
                     "String" => self.native("string", args, line, host),
                     "Number" => self.native("number", args, line, host),
+                    "BigInt" => self.native("bigint", args, line, host),
                     "Boolean" => Ok(Value::Bool(first(&mut args).truthy())),
                     other => unread(line, format!("{other}(…), which the engine does not run")),
                 }
@@ -1730,6 +1757,143 @@ impl Program {
         }
     }
 
+    /// What a loop reads of something the library makes, where it can be looped over: its
+    /// items. One whose items are in an order the engine does not follow is not read past
+    /// the first.
+    pub(crate) fn iterated(&self, value: &Value) -> Option<Res<Arc<Vec<Value>>>> {
+        let Value::Obj(obj) = value else { return None };
+        self.kind_made(value)?;
+        let items = match obj.get(self.names.find("\u{1}iterate")?)? {
+            Value::Arr(items) => items.clone(),
+            _ => return None,
+        };
+        let unordered = self
+            .names
+            .find("\u{1}unordered")
+            .and_then(|key| obj.get(key))
+            .is_some_and(Value::truthy);
+        Some(if unordered && items.len() > 1 {
+            unread(
+                0,
+                "the order a hash map or a hash set gives what it holds in, which the engine does not follow",
+            )
+        } else {
+            Ok(items)
+        })
+    }
+
+    /// Something the library makes that is of a kind of its own: an exit, a cause, a chunk.
+    /// Its fields are the ones given, and code reads them as it reads an object's.
+    pub(crate) fn made_of(&self, kind: &str, fields: Vec<(Sym, Value)>) -> Value {
+        Value::Obj(Arc::new(Obj {
+            class: Some(self.names.met(&format!("#{kind}"))),
+            fields,
+        }))
+    }
+
+    /// Whether something is of a kind the library makes: `#Exit`.
+    pub(crate) fn kind_made(&self, value: &Value) -> Option<&str> {
+        match value {
+            Value::Obj(obj) => obj
+                .class
+                .map(|class| self.names.text(class))
+                .and_then(|name| name.strip_prefix('#')),
+            _ => None,
+        }
+    }
+
+    /// How an effect ended, as an exit: with a value, or with the one reason it failed for.
+    pub(crate) fn exit(&self, ended: Result<Value, (&str, &str, Value)>) -> Value {
+        let names = &self.names;
+        match ended {
+            Ok(value) => self.made_of(
+                "Exit",
+                vec![(self.tag, Value::str("Success")), (names.met("value"), value)],
+            ),
+            Err((tag, key, held)) => {
+                let reason = self.made_of(
+                    "Reason",
+                    vec![(self.tag, Value::str(tag)), (names.met(key), held)],
+                );
+                let cause = self.made_of(
+                    "Cause",
+                    vec![(names.met("reasons"), Value::Arr(Arc::new(vec![reason])))],
+                );
+                self.made_of(
+                    "Exit",
+                    vec![(self.tag, Value::str("Failure")), (names.met("cause"), cause)],
+                )
+            }
+        }
+    }
+
+    /// How an effect ended that failed, with the cause it failed for.
+    pub(crate) fn ended(&self, cause: Value) -> Value {
+        self.made_of(
+            "Exit",
+            vec![
+                (self.tag, Value::str("Failure")),
+                (self.names.met("cause"), cause),
+            ],
+        )
+    }
+
+    /// The reasons a cause holds.
+    fn reasons(&self, cause: &Value) -> Option<Arc<Vec<Value>>> {
+        match cause {
+            Value::Obj(cause) => match cause.get(self.names.find("reasons")?) {
+                Some(Value::Arr(reasons)) => Some(reasons.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The first failure of a cause that holds only failures: nothing for one of defects.
+    pub(crate) fn first_failure(&self, cause: &Value) -> Option<Value> {
+        match self.reasons(cause)?.first()? {
+            Value::Obj(reason) if matches!(reason.get(self.tag), Some(Value::Str(tag)) if &**tag == "Fail") => {
+                reason.get(self.names.find("error")?).cloned()
+            }
+            _ => None,
+        }
+    }
+
+    /// A cause with each failure it holds changed.
+    fn failures_mapped(
+        &self,
+        cause: &Value,
+        function: &Value,
+        line: u32,
+        host: &mut Option<&mut dyn Host>,
+    ) -> Res<Value> {
+        let Some(reasons) = self.reasons(cause) else {
+            return unread(line, "a cause that holds no reasons");
+        };
+        if self.first_failure(cause).is_none() {
+            return Ok(cause.clone());
+        }
+        let mut out = Vec::with_capacity(reasons.len());
+        for reason in reasons.iter() {
+            let error = match reason {
+                Value::Obj(reason) => self.names.find("error").and_then(|key| reason.get(key).cloned()),
+                _ => None,
+            };
+            let Some(error) = error else {
+                return unread(line, "a cause of failures and of something else");
+            };
+            let error = self.call(function, vec![error], line, host)?;
+            out.push(self.made_of(
+                "Reason",
+                vec![(self.tag, Value::str("Fail")), (self.names.met("error"), error)],
+            ));
+        }
+        Ok(self.made_of(
+            "Cause",
+            vec![(self.names.met("reasons"), Value::Arr(Arc::new(out)))],
+        ))
+    }
+
     /// Whether an object is an option or a result, as far as can be told: the library
     /// holds the tag of one where a plain object does not, so its own fields are not these.
     pub(crate) fn optional(&self, obj: &Obj) -> bool {
@@ -1741,13 +1905,15 @@ impl Program {
     }
 
     pub(crate) fn piped(&self, obj: &Obj) -> bool {
-        matches!(
-            obj.get(self.tag),
-            Some(Value::Str(tag)) if matches!(
-                &**tag,
-                "Some" | "None" | "Success" | "Failure" | "TypeMatcher" | "ValueMatcher"
+        obj.class
+            .is_some_and(|class| self.names.text(class).starts_with('#'))
+            || matches!(
+                obj.get(self.tag),
+                Some(Value::Str(tag)) if matches!(
+                    &**tag,
+                    "Some" | "None" | "Success" | "Failure" | "TypeMatcher" | "ValueMatcher"
+                )
             )
-        )
     }
 
     /// `Option.some(value)`: it holds its value even where that is not there.
@@ -2172,6 +2338,8 @@ impl Program {
             Lib::Effect(effect) => match effect {
                 Effect::Succeed(value) => Ok(value.clone()),
                 Effect::Fail(value) => Err(Stop::Reject(value.clone())),
+                Effect::Die(value) => Err(Stop::Die(value.clone())),
+                Effect::Cause(cause) => Err(Stop::Cause(cause.clone())),
                 Effect::Send { aggregate, command } => match host {
                     Some(host) => host.send(*aggregate, command),
                     None => unread(line, "a command sent where nothing can be"),
@@ -2275,7 +2443,7 @@ impl Program {
                             given.push((*context, host.provide(*context, Some(value.clone()))));
                         }
                     }
-                    let mut result = self.perform(base, line, host);
+                    let mut ended = self.perform(base, line, host);
                     if let Some(host) = host.as_mut() {
                         for (context, before) in given.into_iter().rev() {
                             host.provide(context, before);
@@ -2283,7 +2451,20 @@ impl Program {
                     }
                     for op in ops {
                         let Lib::Op(op) = &**op else { continue };
-                        result = match (op, result) {
+                        let result = ended;
+                        // More than one reason, to what handles a failure: where they are
+                        // failures it is given the first, as the library gives it.
+                        let result = match (op, result) {
+                            (
+                                Op::Result | Op::OrElseSucceed(_) | Op::CatchAll(_) | Op::Ignore,
+                                Err(Stop::Cause(cause)),
+                            ) => Err(match self.first_failure(&cause) {
+                                Some(error) => Stop::Reject(error),
+                                None => Stop::Cause(cause),
+                            }),
+                            (_, result) => result,
+                        };
+                        let result = match (op, result) {
                             // Being stopped, or code not run, is no outcome a step can handle.
                             (
                                 _,
@@ -2314,6 +2495,40 @@ impl Program {
                                 }
                                 Ok(value)
                             }
+                            (Op::Exit, Ok(value)) => Ok(self.exit(Ok(value))),
+                            (Op::Exit, Err(Stop::Reject(error))) => {
+                                Ok(self.exit(Err(("Fail", "error", error))))
+                            }
+                            (Op::Exit, Err(Stop::Die(defect))) => {
+                                Ok(self.exit(Err(("Die", "defect", defect))))
+                            }
+                            (Op::Exit, Err(Stop::Cause(cause))) => Ok(self.ended(cause)),
+                            // More than one reason, none of them a failure: defects, which
+                            // nothing here handles.
+                            (Op::Ignore, Err(Stop::Cause(cause))) => Err(Stop::Cause(cause)),
+                            // A failure of more than one reason, handled by its tag: by the
+                            // tag of the first, and the whole cause where that is not handled.
+                            (Op::CatchTag(tags, handler), Err(Stop::Cause(cause))) => {
+                                match self.first_failure(&cause) {
+                                    Some(rejection) => {
+                                        let tag =
+                                            self.tag_of(&rejection).and_then(|tag| self.names.find(&tag));
+                                        if tag.is_some_and(|tag| tags.contains(&tag)) {
+                                            let made = self.call(handler, vec![rejection], line, host)?;
+                                            self.perform(&made, line, host)
+                                        } else {
+                                            Err(Stop::Cause(cause))
+                                        }
+                                    }
+                                    None => Err(Stop::Cause(cause)),
+                                }
+                            }
+                            // And changed: each failure of it is.
+                            (Op::MapError(function), Err(Stop::Cause(cause))) => {
+                                Err(Stop::Cause(self.failures_mapped(&cause, function, line, host)?))
+                            }
+                            // A defect is no failure: `ignore` lets it by.
+                            (Op::Ignore, Err(Stop::Die(defect))) => Err(Stop::Die(defect)),
                             (Op::Result, Ok(value)) => Ok(self.tagged("Success", "success", value)),
                             (Op::Result, Err(Stop::Reject(error))) => {
                                 Ok(self.tagged("Failure", "failure", error))
@@ -2359,8 +2574,9 @@ impl Program {
                             }
                             (_, other) => other,
                         };
+                        ended = result;
                     }
-                    result
+                    ended
                 }
             },
             Lib::Member(module, member)
@@ -2421,7 +2637,10 @@ impl Program {
                             Value::Str(text) => {
                                 out.extend(text.chars().map(|letter| Value::str(&letter.to_string())));
                             }
-                            _ => return unread(0, "... of something that is no list, which throws"),
+                            other => match self.iterated(&other) {
+                                Some(items) => out.extend(items?.iter().cloned()),
+                                None => return unread(0, "... of something that is no list, which throws"),
+                            },
                         },
                     }
                 }
@@ -2450,10 +2669,14 @@ impl Program {
                         }
                         Field::Spread(expr) => match self.eval(expr, env, host)? {
                             Value::Obj(obj) => {
-                                if self.optional(&obj) {
+                                if self.optional(&obj)
+                                    || obj
+                                        .class
+                                        .is_some_and(|class| self.names.text(class).starts_with('#'))
+                                {
                                     return unread(
                                         0,
-                                        "the fields of an option or a result, which the library holds another way",
+                                        "the fields of something the library makes, which it holds another way",
                                     );
                                 }
                                 for (key, value) in &obj.fields {
@@ -2692,7 +2915,7 @@ impl Program {
             }
             Expr::Index(object, index) => {
                 let object = self.eval(object, env, host)?;
-                let index = self.eval(index, env, host)?;
+                let index = self.eval(index, env, host)?.keyed();
                 // A place is a whole number from zero up: anything else names nothing there.
                 let place = |at: f64, most: usize| {
                     (at >= 0.0 && at.fract() == 0.0 && at < most as f64).then_some(at as usize)
@@ -2712,6 +2935,10 @@ impl Program {
                                 Err(_) => unread(0, "half a letter read out of a text"),
                             },
                         }
+                    }
+                    // A field the library keeps to itself has no name a model can make.
+                    (Value::Obj(_), Value::Str(key)) if key.starts_with('\u{1}') => {
+                        unread(0, "a field read by a name no code writes")
                     }
                     (Value::Obj(obj), Value::Str(key)) => Ok(self
                         .names
@@ -2820,9 +3047,17 @@ impl Program {
                 value => Ok(value),
             },
             Expr::Not(inner) => Ok(Value::Bool(!self.eval(inner, env, host)?.truthy())),
-            Expr::Neg(inner) => match self.eval(inner, env, host)?.number() {
-                Some(value) => Ok(Value::Num(-value)),
-                None => unread(0, "a text or something made, turned into a number"),
+            Expr::Neg(inner) => match self.eval(inner, env, host)? {
+                // `+big` throws, and is read as a number negated twice: that is not followed.
+                Value::Big(_) if matches!(**inner, Expr::Neg(_)) => unread(
+                    0,
+                    "a whole number of any size negated twice, or made a number of with +",
+                ),
+                Value::Big(value) => Ok(Value::Big(-value)),
+                value => match value.number() {
+                    Some(value) => Ok(Value::Num(-value)),
+                    None => unread(0, "a text or something made, turned into a number"),
+                },
             },
             Expr::Binary(operator, left, right) => {
                 let left = self.eval(left, env, host)?;
@@ -2863,6 +3098,29 @@ impl Program {
     }
 }
 
+/// A whole number of any size against a number, as the numbers they are: neither is rounded
+/// to the other. What is no number is neither before nor after anything.
+fn against(whole: i128, number: f64) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering;
+    if number.is_nan() {
+        return None;
+    }
+    // Past what is held here a number is before or after every whole number that is.
+    if number.abs() >= 1.0e37 {
+        return Some(if number > 0.0 {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        });
+    }
+    let floor = number.floor();
+    Some(match whole.cmp(&(floor as i128)) {
+        // The same as far as the whole of it: what is left of the number puts it after.
+        Ordering::Equal if number > floor => Ordering::Less,
+        order => order,
+    })
+}
+
 /// What an operator makes of two values, as JavaScript does. `None` where it is not followed:
 /// whether two things made are one and the same, and a text turned into a number.
 pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Option<Value> {
@@ -2877,8 +3135,36 @@ pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Option<Va
         Binary::Add if matches!(left, Value::Str(_)) || matches!(right, Value::Str(_)) => Some(Value::Str(
             Arc::from(format!("{}{}", left.text()?, right.text()?)),
         )),
+        // Whole numbers of any size, between themselves: one too big to hold here is not
+        // followed, and neither is a division by nought, which throws.
+        Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem
+            if matches!((left, right), (Value::Big(_), Value::Big(_))) =>
+        {
+            let (Value::Big(a), Value::Big(b)) = (left, right) else {
+                return None;
+            };
+            let made = match operator {
+                Binary::Add => a.checked_add(*b),
+                Binary::Sub => a.checked_sub(*b),
+                Binary::Mul => a.checked_mul(*b),
+                Binary::Div => a.checked_div(*b),
+                _ => a.checked_rem(*b),
+            }?;
+            // What is held is what a hundred and twenty bits can: past that it is not followed.
+            (made.unsigned_abs() < (1u128 << 120)).then_some(Value::Big(made))
+        }
+        // And one of any size with one that is not: JavaScript throws.
+        Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem
+            if matches!(left, Value::Big(_)) || matches!(right, Value::Big(_)) =>
+        {
+            None
+        }
         Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge => {
             let order = match (left, right) {
+                (Value::Big(a), Value::Big(b)) => Some(a.cmp(b)),
+                // A whole number of any size is held against a number as the number it is.
+                (Value::Big(a), b) => against(*a, b.number()?),
+                (a, Value::Big(b)) => against(*b, a.number()?).map(Ordering::reverse),
                 (Value::Str(a), Value::Str(b)) => Some(before(a, b)),
                 (Value::Str(_), _) | (_, Value::Str(_)) => return None,
                 (a, b) => {
@@ -3014,18 +3300,26 @@ pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
 
 /// Whether two values are the same as `Equal.equals` has it: by what they hold, whatever
 /// order an object's fields were written in. `NaN` is itself, and `-0` is `0`.
-pub fn equal(left: &Value, right: &Value) -> bool {
+///
+/// Something the library makes may say what it is the same by, under `by`: two of a kind
+/// are the same where that is, whatever else they hold.
+pub fn equal(left: &Value, right: &Value, by: Sym) -> bool {
     match (left, right) {
         (Value::Num(a), Value::Num(b)) => a == b || (a.is_nan() && b.is_nan()),
         (Value::Arr(a), Value::Arr(b)) => {
-            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| equal(a, b))
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| equal(a, b, by))
         }
         (Value::Obj(a), Value::Obj(b)) => {
-            a.class == b.class
-                && a.fields.len() == b.fields.len()
+            if a.class != b.class {
+                return false;
+            }
+            if let (Some(a), Some(b)) = (a.get(by), b.get(by)) {
+                return equal(a, b, by);
+            }
+            a.fields.len() == b.fields.len()
                 && a.fields
                     .iter()
-                    .all(|(name, held)| b.get(*name).is_some_and(|other| equal(held, other)))
+                    .all(|(name, held)| b.get(*name).is_some_and(|other| equal(held, other, by)))
         }
         _ => left == right,
     }

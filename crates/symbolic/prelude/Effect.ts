@@ -1,4 +1,5 @@
 import * as Arr from "./Array.ts";
+import * as Cause from "./Cause.ts";
 import * as doNotation from "./doNotation.ts";
 import {
   map,
@@ -11,6 +12,9 @@ import {
   forEach,
   catch as catch_,
   void as void_,
+  die,
+  exit,
+  fnUntraced,
 } from "./Effect.ts";
 // effect/Effect
 //
@@ -260,3 +264,190 @@ export const uninterruptible = identity;
 export const satisfiesSuccessType = () => identity;
 export const satisfiesErrorType = () => identity;
 export const satisfiesServicesType = () => identity;
+// How an effect ended, and what to do of it. A cause the engine makes holds the one reason
+// the effect ended for: a failure, or a defect.
+const fromExit = (exit) => (exit._tag === "Success" ? succeed(exit.value) : failCause(exit.cause));
+export const failCause = (cause) => {
+  if (cause.reasons.length === 0) {
+    return Internal.unread("an effect that fails with a cause of no reason");
+  }
+  if (cause.reasons.length > 1) {
+    // More than one: failures, or defects. A failure beside a defect is one too once it is
+    // handled, and what is interrupted is not followed.
+    if (cause.reasons.some((reason) => reason._tag === "Interrupt")) {
+      return Internal.unread("an effect that is interrupted");
+    }
+    if (Cause.hasDies(cause) && Cause.hasFails(cause)) {
+      return Internal.unread("an effect that ends with a failure and a defect at once");
+    }
+    return Internal.failWith(cause);
+  }
+  const one = cause.reasons[0];
+  if (one._tag === "Fail") return fail(one.error);
+  if (one._tag === "Die") return die(one.defect);
+  return Internal.unread("an effect that is interrupted");
+};
+export const failCauseSync = (evaluate) => suspend(() => failCause(evaluate()));
+const catchCauseUnary = (self, f) =>
+  flatMap(exit(self), (ended) =>
+    ended._tag === "Success" ? succeed(ended.value) : f(ended.cause),
+  );
+export const sandbox = (self) => catchCauseUnary(self, fail);
+export const catchCause = dual(2, (self, f) => catchCauseUnary(self, (cause) => f(cause)));
+export const catchCauseIf = dual(3, (self, predicate, f) =>
+  catchCauseUnary(self, (cause) => {
+    if (!predicate(cause)) {
+      return failCause(cause);
+    }
+    return f(cause);
+  }),
+);
+export const catchCauseFilter = dual(3, (self, filter, f) =>
+  catchCauseUnary(self, (cause) => {
+    const eb = filter(cause);
+    return Result.isFailure(eb) ? failCause(eb.failure) : f(eb.success, cause);
+  }),
+);
+export const catchDefect = dual(2, (self, f) => catchCauseFilter(self, Cause.findDefect, f));
+export const matchCause = dual(2, (self, options) =>
+  map(exit(self), (ended) =>
+    ended._tag === "Success" ? options.onSuccess(ended.value) : options.onFailure(ended.cause),
+  ),
+);
+export const matchCauseEager = matchCause;
+export const matchCauseEffect = dual(2, (self, options) =>
+  flatMap(exit(self), (ended) =>
+    ended._tag === "Success" ? options.onSuccess(ended.value) : options.onFailure(ended.cause),
+  ),
+);
+export const matchCauseEffectEager = matchCauseEffect;
+export const tapCause = dual(2, (self, f) =>
+  catchCauseUnary(self, (cause) => flatMap(f(cause), () => failCause(cause))),
+);
+export const tapCauseIf = dual(3, (self, predicate, f) =>
+  catchCauseIf(self, predicate, (cause) => flatMap(f(cause), () => failCause(cause))),
+);
+export const tapCauseFilter = dual(3, (self, filter, f) =>
+  catchCauseUnary(self, (cause) => {
+    const kept = filter(cause);
+    if (Result.isFailure(kept)) {
+      return failCause(cause);
+    }
+    return flatMap(f(kept.success, cause), () => failCause(cause));
+  }),
+);
+export const tapDefect = dual(2, (self, f) =>
+  tapCauseFilter(self, Cause.findDefect, (defect) => f(defect)),
+);
+// What runs when an effect ends, whichever way it ends: the effect then ends as it did,
+// unless what ran failed.
+// What is done as an effect ends. Where the effect failed and what is done fails too, both
+// reasons are the cause, and a failure beside a defect is a defect itself.
+const electDefects = (cause) =>
+  Cause.hasDies(cause) && Cause.hasFails(cause)
+    ? Cause.fromReasons(
+        cause.reasons.map((reason) =>
+          reason._tag === "Fail" ? Cause.makeDieReason(reason.error) : reason,
+        ),
+      )
+    : cause;
+export const onExit = dual(2, (self, f) =>
+  flatMap(exit(self), (ended) =>
+    flatMap(
+      ended._tag === "Success"
+        ? f(ended)
+        : catchCauseUnary(f(ended), (cause) =>
+            failCause(electDefects(Cause.combine(ended.cause, cause))),
+          ),
+      () => fromExit(ended),
+    ),
+  ),
+);
+export const onExitPrimitive = (self, f) => onExit(self, f);
+export const onExitIf = dual(3, (self, predicate, f) =>
+  onExit(self, (ended) => {
+    if (!predicate(ended)) {
+      return void_;
+    }
+    return f(ended);
+  }),
+);
+export const onExitFilter = dual(3, (self, filter, f) =>
+  onExit(self, (ended) => {
+    const b = filter(ended);
+    return Result.isFailure(b) ? void_ : f(b.success, ended);
+  }),
+);
+export const onError = dual(2, (self, f) => onExitFilter(self, Exit.filterCause, f));
+export const onErrorIf = dual(3, (self, predicate, f) =>
+  onExit(self, (ended) =>
+    ended._tag === "Failure" && predicate(ended.cause) ? f(ended.cause) : void_,
+  ),
+);
+export const onErrorFilter = dual(3, (self, filter, f) =>
+  onExit(self, (ended) => {
+    if (ended._tag !== "Failure") {
+      return void_;
+    }
+    const kept = filter(ended.cause);
+    return Result.isFailure(kept) ? void_ : f(kept.success, ended.cause);
+  }),
+);
+export const ensuring = dual(2, (self, finalizer) => onExit(self, () => finalizer));
+export const acquireUseRelease = (acquire, use, release) =>
+  flatMap(acquire, (a) =>
+    onExit(
+      suspend(() => use(a)),
+      (ended) => release(a, ended),
+    ),
+  );
+// What may throw is run: where it does throw, that is said, and nothing is caught.
+export const try_ = (options) => sync(typeof options === "function" ? options : options.try);
+export const uninterruptibleMask = (f) => suspend(() => f(identity));
+export const interruptibleMask = (f) => suspend(() => f(identity));
+export const fnUntracedEager = fnUntraced;
+// An effect run to its end where it stands, as code that is no effect runs one.
+export const runSync = (effect) => Internal.run(effect);
+export const runSyncExit = (effect) => Internal.run(exit(effect));
+export const catchReason = dual(first, (self, errorTag, reasonTag, f, orElse) =>
+  catchIf(
+    self,
+    (e) =>
+      Predicate.isTagged(e, errorTag) &&
+      Predicate.hasProperty(e, "reason") &&
+      (orElse !== undefined || Predicate.isTagged(e.reason, reasonTag)),
+    (e) => {
+      const reason = e.reason;
+      if (Predicate.isTagged(reason, reasonTag)) return f(reason, e);
+      return orElse ? orElse(reason, e) : fail(e);
+    },
+  ),
+);
+export const catchReasons = dual(first, (self, errorTag, cases, orElse) =>
+  catchIf(
+    self,
+    (e) =>
+      Predicate.isTagged(e, errorTag) &&
+      Predicate.hasProperty(e, "reason") &&
+      Predicate.hasProperty(e.reason, "_tag") &&
+      Predicate.isString(e.reason._tag) &&
+      (orElse !== undefined || Object.keys(cases).includes(e.reason._tag)),
+    (e) => {
+      const reason = e.reason;
+      if (Object.keys(cases).includes(reason._tag)) {
+        return cases[reason._tag](reason, e);
+      }
+      return orElse ? orElse(reason, e) : fail(e);
+    },
+  ),
+);
+export const unwrapReason = dual(2, (self, errorTag) =>
+  catchFilter(
+    self,
+    (e) =>
+      Predicate.isTagged(e, errorTag) && Predicate.hasProperty(e, "reason")
+        ? Result.succeed(e.reason)
+        : Result.fail(e),
+    fail,
+  ),
+);

@@ -1,47 +1,47 @@
 {
   "language/expressions/addition": {
     "units": 490,
-    "run": 51
+    "run": 367
   },
   "language/expressions/subtraction": {
     "units": 438,
-    "run": 34
+    "run": 323
   },
   "language/expressions/multiplication": {
     "units": 327,
-    "run": 43
+    "run": 186
   },
   "language/expressions/division": {
     "units": 427,
-    "run": 38
+    "run": 294
   },
   "language/expressions/modulus": {
     "units": 444,
-    "run": 26
+    "run": 282
   },
   "language/expressions/strict-equals": {
     "units": 290,
-    "run": 69
+    "run": 224
   },
   "language/expressions/strict-does-not-equals": {
     "units": 290,
-    "run": 69
+    "run": 224
   },
   "language/expressions/less-than": {
     "units": 320,
-    "run": 112
+    "run": 193
   },
   "language/expressions/less-than-or-equal": {
     "units": 301,
-    "run": 112
+    "run": 179
   },
   "language/expressions/greater-than": {
     "units": 324,
-    "run": 112
+    "run": 193
   },
   "language/expressions/greater-than-or-equal": {
     "units": 297,
-    "run": 112
+    "run": 179
   },
   "language/expressions/logical-and": {
     "units": 37,
@@ -53,7 +53,7 @@
   },
   "language/expressions/logical-not": {
     "units": 77,
-    "run": 35
+    "run": 38
   },
   "language/expressions/coalesce": {
     "units": 126,
@@ -65,7 +65,7 @@
   },
   "language/expressions/unary-minus": {
     "units": 49,
-    "run": 6
+    "run": 14
   },
   "language/expressions/unary-plus": {
     "units": 53,
@@ -77,7 +77,7 @@
   },
   "language/expressions/typeof": {
     "units": 64,
-    "run": 14
+    "run": 17
   },
   "language/expressions/grouping": {
     "units": 24,
@@ -153,11 +153,11 @@
   },
   "language/expressions/equals": {
     "units": 323,
-    "run": 21
+    "run": 29
   },
   "language/expressions/does-not-equals": {
     "units": 302,
-    "run": 21
+    "run": 29
   },
   "language/statements/if": {
     "units": 72,

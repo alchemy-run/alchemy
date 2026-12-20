@@ -3,6 +3,10 @@
     "units": 643,
     "run": 466
   },
+  "BigInt": {
+    "units": 73,
+    "run": 69
+  },
   "Boolean": {
     "units": 82,
     "run": 79
@@ -10,6 +14,10 @@
   "Brand": {
     "units": 34,
     "run": 17
+  },
+  "Cause": {
+    "units": 164,
+    "run": 88
   },
   "Combiner": {
     "units": 9,
@@ -25,7 +33,11 @@
   },
   "Equivalence": {
     "units": 55,
-    "run": 38
+    "run": 40
+  },
+  "Exit": {
+    "units": 9,
+    "run": 0
   },
   "Filter": {
     "units": 2,
@@ -34,6 +46,10 @@
   "Function": {
     "units": 54,
     "run": 40
+  },
+  "Iterable": {
+    "units": 192,
+    "run": 30
   },
   "Match": {
     "units": 39,
@@ -62,6 +78,10 @@
   "Record": {
     "units": 108,
     "run": 32
+  },
+  "Redacted": {
+    "units": 14,
+    "run": 3
   },
   "Reducer": {
     "units": 3,

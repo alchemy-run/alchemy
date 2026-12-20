@@ -15,6 +15,7 @@
     "internal/option.js": "b18540ef47acb0c7",
     "internal/predicate.js": "c4340db5b9cd13ab",
     "internal/record.js": "812740308d04ddd6",
+    "internal/redacted.js": "d1517195ce4d8dca",
     "internal/request.js": "cc57c70ec7c30103",
     "internal/result.js": "4c3ecfdeb2dac642",
     "internal/schedule.js": "7c8507c6323bab15",
@@ -440,6 +441,82 @@
       }
     },
     "Exit": {
+      "asVoid": {
+        "source": "96dd302be1e91e56",
+        "same": false
+      },
+      "asVoidAll": {
+        "source": "b704a7679189dd6d",
+        "same": false
+      },
+      "die": {
+        "source": "297828b1c14600fa",
+        "same": false
+      },
+      "fail": {
+        "source": "59ec64df897059f1",
+        "same": false
+      },
+      "failCause": {
+        "source": "37e152d2a1b54f7b",
+        "same": false
+      },
+      "filterCause": {
+        "source": "244a71d05c7ac8fe",
+        "same": false
+      },
+      "filterFailure": {
+        "source": "170c3b1504ea659c",
+        "same": false
+      },
+      "filterSuccess": {
+        "source": "0dd2c0efd9744d24",
+        "same": false
+      },
+      "filterValue": {
+        "source": "777f4d67c869b6ca",
+        "same": false
+      },
+      "findDefect": {
+        "source": "f0a7afd279bd7cbd",
+        "same": false
+      },
+      "findError": {
+        "source": "753b8f270e04c885",
+        "same": false
+      },
+      "findErrorOption": {
+        "source": "da9b7223ab986ff3",
+        "same": false
+      },
+      "getCause": {
+        "source": "c4f9c2961c7ea3c1",
+        "same": false
+      },
+      "getSuccess": {
+        "source": "0600bde596100159",
+        "same": false
+      },
+      "hasDies": {
+        "source": "7afd2c8ed750a070",
+        "same": false
+      },
+      "hasFails": {
+        "source": "1b5a76c1b660730c",
+        "same": false
+      },
+      "hasInterrupts": {
+        "source": "3d631cc892f79608",
+        "same": false
+      },
+      "interrupt": {
+        "source": "73520779d302e107",
+        "same": false
+      },
+      "isExit": {
+        "source": "7f760c14431ec2e9",
+        "same": false
+      },
       "isFailure": {
         "source": "0192779c27844a20",
         "same": "native"
@@ -447,9 +524,37 @@
       "isSuccess": {
         "source": "1f386b4cce0c2503",
         "same": "native"
+      },
+      "map": {
+        "source": "5d313e76a45fdbba",
+        "same": false
+      },
+      "mapBoth": {
+        "source": "ebf19ae8bb65c407",
+        "same": false
+      },
+      "mapError": {
+        "source": "09dd5a8c47de36c3",
+        "same": false
+      },
+      "match": {
+        "source": "cf829e986fbc4379",
+        "same": false
+      },
+      "succeed": {
+        "source": "2bf5e68d98e01162",
+        "same": false
+      },
+      "void": {
+        "source": "cda4404cc89f7aea",
+        "same": false
       }
     },
     "Effect": {
+      "acquireUseRelease": {
+        "source": "48789ad4a744fc68",
+        "same": false
+      },
       "all": {
         "source": "d5e229c6cf67d4a7",
         "same": "native"
@@ -494,6 +599,22 @@
         "source": "540e6524472ab1d5",
         "same": "native"
       },
+      "catchCause": {
+        "source": "5f8802b79709a1ab",
+        "same": false
+      },
+      "catchCauseFilter": {
+        "source": "4359f5bb3bec83e8",
+        "same": false
+      },
+      "catchCauseIf": {
+        "source": "65bd56a27715e1d0",
+        "same": false
+      },
+      "catchDefect": {
+        "source": "a586c0231630b50f",
+        "same": false
+      },
       "catchEager": {
         "source": "33077adb491ae745",
         "same": false
@@ -510,6 +631,14 @@
         "source": "f419a428c44b24ca",
         "same": false
       },
+      "catchReason": {
+        "source": "4d720bbc9cc31c92",
+        "same": false
+      },
+      "catchReasons": {
+        "source": "df0ce1bc4bacee63",
+        "same": false
+      },
       "catchTag": {
         "source": "9309ab7ded5c50f2",
         "same": "native"
@@ -522,13 +651,33 @@
         "source": "7f823b2e3b657362",
         "same": false
       },
+      "die": {
+        "source": "8eba9fc36b65475d",
+        "same": "native"
+      },
       "Do": {
         "source": "468f9e8e2aaddf23",
         "same": false
       },
+      "ensuring": {
+        "source": "817263fa944f4889",
+        "same": false
+      },
+      "exit": {
+        "source": "d07b1f604c023117",
+        "same": "native"
+      },
       "fail": {
         "source": "2f58315ecd2b2b4e",
         "same": "native"
+      },
+      "failCause": {
+        "source": "b1d2cc44807d5586",
+        "same": false
+      },
+      "failCauseSync": {
+        "source": "147ccbcc1c83d12b",
+        "same": false
       },
       "failSync": {
         "source": "5a844e95791b5ebb",
@@ -598,6 +747,10 @@
         "source": "1d02f83c633ec6fa",
         "same": "native"
       },
+      "fnUntracedEager": {
+        "source": "0c1e422c9fea11c8",
+        "same": false
+      },
       "forEach": {
         "source": "1e76647d440a2b78",
         "same": "native"
@@ -632,6 +785,10 @@
       },
       "interruptible": {
         "source": "1233bf05c6921aa4",
+        "same": false
+      },
+      "interruptibleMask": {
+        "source": "f79ae9b398069fb6",
         "same": false
       },
       "isEffect": {
@@ -710,12 +867,56 @@
         "source": "44a403c3084f16b0",
         "same": false
       },
+      "matchCause": {
+        "source": "59fc359f628f4bb0",
+        "same": false
+      },
+      "matchCauseEager": {
+        "source": "4922ee23f0f87c72",
+        "same": false
+      },
+      "matchCauseEffect": {
+        "source": "7584fdf0dc2ed442",
+        "same": false
+      },
+      "matchCauseEffectEager": {
+        "source": "7c1ccf5fb7fbfbc4",
+        "same": false
+      },
       "matchEager": {
         "source": "6d18fe5c06963507",
         "same": false
       },
       "matchEffect": {
         "source": "1ee767b0575f7cce",
+        "same": false
+      },
+      "onError": {
+        "source": "41bfb1494628913f",
+        "same": false
+      },
+      "onErrorFilter": {
+        "source": "c2892667d6635ca5",
+        "same": false
+      },
+      "onErrorIf": {
+        "source": "0b57b0de0f51e0c2",
+        "same": false
+      },
+      "onExit": {
+        "source": "b5f30beb0bb8b3f2",
+        "same": false
+      },
+      "onExitFilter": {
+        "source": "7ceaf5db1887f897",
+        "same": false
+      },
+      "onExitIf": {
+        "source": "e433ae12e57426c3",
+        "same": false
+      },
+      "onExitPrimitive": {
+        "source": "d10a1c7db1eeaa65",
         "same": false
       },
       "option": {
@@ -753,6 +954,18 @@
       "result": {
         "source": "54d62bfd16d14bf8",
         "same": "native"
+      },
+      "runSync": {
+        "source": "29ffa11a8272fb63",
+        "same": false
+      },
+      "runSyncExit": {
+        "source": "ffaf917386c2c1f7",
+        "same": false
+      },
+      "sandbox": {
+        "source": "2f7cc9649fcaa9cb",
+        "same": false
       },
       "satisfiesErrorType": {
         "source": "26431279dbc5f55d",
@@ -794,6 +1007,22 @@
         "source": "95d4c78ff0b170e1",
         "same": "native"
       },
+      "tapCause": {
+        "source": "66b2f8f170001847",
+        "same": false
+      },
+      "tapCauseFilter": {
+        "source": "8e5295c5e93230dc",
+        "same": false
+      },
+      "tapCauseIf": {
+        "source": "d16a666abcb7ba1e",
+        "same": false
+      },
+      "tapDefect": {
+        "source": "6950f4d144ab647f",
+        "same": false
+      },
       "tapError": {
         "source": "be2402423a67093f",
         "same": false
@@ -806,12 +1035,24 @@
         "source": "50947762f42f7c84",
         "same": false
       },
+      "try": {
+        "source": "5bc9addbc6674c70",
+        "same": false
+      },
       "undefined": {
         "source": "21bcfcb9e4609802",
         "same": false
       },
       "uninterruptible": {
         "source": "52e1e632db118c1f",
+        "same": false
+      },
+      "uninterruptibleMask": {
+        "source": "16d2bff3bb21cd87",
+        "same": false
+      },
+      "unwrapReason": {
+        "source": "22aada219b27ec8b",
         "same": false
       },
       "validate": {
@@ -3088,6 +3329,478 @@
       },
       "nominal": {
         "source": "29af3fb8f5e6af09",
+        "same": false
+      }
+    },
+    "BigInt": {
+      "abs": {
+        "source": "10748ea4662543a4",
+        "same": false
+      },
+      "between": {
+        "source": "a566ec7c8c53bd62",
+        "same": true
+      },
+      "BigInt": {
+        "source": "d6d92fea7eed327e",
+        "same": false
+      },
+      "clamp": {
+        "source": "a1a035fc5bebd7d3",
+        "same": true
+      },
+      "CombinerMax": {
+        "source": "84a19209827e7f98",
+        "same": true
+      },
+      "CombinerMin": {
+        "source": "722acf177a3f8b52",
+        "same": true
+      },
+      "decrement": {
+        "source": "5338c10edd713b29",
+        "same": false
+      },
+      "divide": {
+        "source": "5aa039c6218c084c",
+        "same": false
+      },
+      "divideUnsafe": {
+        "source": "896cb371aa4da07c",
+        "same": true
+      },
+      "Equivalence": {
+        "source": "e66706a060dc96b3",
+        "same": true
+      },
+      "fromNumber": {
+        "source": "ac2268824920ae20",
+        "same": false
+      },
+      "fromString": {
+        "source": "38cffc4634b7109e",
+        "same": false
+      },
+      "gcd": {
+        "source": "af0535c9fbe90c4f",
+        "same": false
+      },
+      "increment": {
+        "source": "d05caa4e18fef8e7",
+        "same": false
+      },
+      "isBigInt": {
+        "source": "ca017b5e47b9e2cd",
+        "same": false
+      },
+      "isGreaterThan": {
+        "source": "6b5e4d54ffeaad3e",
+        "same": true
+      },
+      "isGreaterThanOrEqualTo": {
+        "source": "169296a1d6ddd0f7",
+        "same": true
+      },
+      "isLessThan": {
+        "source": "d4293faa77fe08ee",
+        "same": true
+      },
+      "isLessThanOrEqualTo": {
+        "source": "ff0a9df1fe36dd26",
+        "same": true
+      },
+      "lcm": {
+        "source": "d40fed36ad8b1706",
+        "same": false
+      },
+      "max": {
+        "source": "3a2fae86f78f67d1",
+        "same": true
+      },
+      "min": {
+        "source": "68e3b6740633140c",
+        "same": true
+      },
+      "multiply": {
+        "source": "edf02dbf87684d0f",
+        "same": true
+      },
+      "multiplyAll": {
+        "source": "3e6736fd7eb543e1",
+        "same": false
+      },
+      "nthRoot": {
+        "source": "aa4cb94d12a5c325",
+        "same": false
+      },
+      "nthRootUnsafe": {
+        "source": "3873422fa89e4de2",
+        "same": true
+      },
+      "Order": {
+        "source": "36cab3d7d95e49f4",
+        "same": true
+      },
+      "ReducerMultiply": {
+        "source": "7fd810a3408264b6",
+        "same": false
+      },
+      "ReducerSum": {
+        "source": "94ac35564aca8e82",
+        "same": false
+      },
+      "remainder": {
+        "source": "44161f52574bb9c4",
+        "same": true
+      },
+      "sign": {
+        "source": "8b1cb17a48ab010d",
+        "same": false
+      },
+      "sqrt": {
+        "source": "1d92d9119ca1c879",
+        "same": false
+      },
+      "sqrtUnsafe": {
+        "source": "6f7fd263d308661d",
+        "same": false
+      },
+      "subtract": {
+        "source": "837cb33a9467904d",
+        "same": true
+      },
+      "sum": {
+        "source": "49a5f38308a8a84c",
+        "same": true
+      },
+      "sumAll": {
+        "source": "699fc9628bfd91b0",
+        "same": false
+      },
+      "toNumber": {
+        "source": "d6b22abb73bfeb9f",
+        "same": false
+      }
+    },
+    "Iterable": {
+      "append": {
+        "source": "02dfa16ce533f725",
+        "same": true
+      },
+      "appendAll": {
+        "source": "2dc7a293c3dc7370",
+        "same": false
+      },
+      "cartesian": {
+        "source": "690655e776899876",
+        "same": true
+      },
+      "cartesianWith": {
+        "source": "5c1fa7a6cd119980",
+        "same": false
+      },
+      "chunksOf": {
+        "source": "704883c00d206a62",
+        "same": false
+      },
+      "contains": {
+        "source": "d9055a3be7de6098",
+        "same": true
+      },
+      "containsWith": {
+        "source": "b5d9db459ccd9468",
+        "same": false
+      },
+      "countBy": {
+        "source": "397f242d37f22996",
+        "same": false
+      },
+      "dedupeAdjacent": {
+        "source": "59356ab6b44b3eb5",
+        "same": true
+      },
+      "dedupeAdjacentWith": {
+        "source": "6ea02bc12ea3ef66",
+        "same": false
+      },
+      "drop": {
+        "source": "23831ec499967e58",
+        "same": false
+      },
+      "empty": {
+        "source": "aaf6b735cecd9d6b",
+        "same": false
+      },
+      "filter": {
+        "source": "d67a05458ba7a481",
+        "same": false
+      },
+      "filterMap": {
+        "source": "ee74220f5aecff92",
+        "same": false
+      },
+      "filterMapWhile": {
+        "source": "acb2572d62e0a1a9",
+        "same": false
+      },
+      "findFirst": {
+        "source": "69cc0e2a588c5086",
+        "same": false
+      },
+      "findLast": {
+        "source": "71c477e0a6d456f2",
+        "same": false
+      },
+      "flatMap": {
+        "source": "ae1019e14a6b9ef2",
+        "same": true
+      },
+      "flatMapNullishOr": {
+        "source": "d8e3c066df4024fc",
+        "same": true
+      },
+      "flatten": {
+        "source": "e7749d43886cd1be",
+        "same": false
+      },
+      "forEach": {
+        "source": "00247c72810c5574",
+        "same": false
+      },
+      "fromRecord": {
+        "source": "2210530fc0ff9109",
+        "same": false
+      },
+      "getFailures": {
+        "source": "235c719336360036",
+        "same": false
+      },
+      "getSomes": {
+        "source": "cbc6dfeaf806598c",
+        "same": false
+      },
+      "getSuccesses": {
+        "source": "1e5fe27d36173910",
+        "same": false
+      },
+      "group": {
+        "source": "0be247afa766e371",
+        "same": true
+      },
+      "groupBy": {
+        "source": "9b4cef8d26e1acf4",
+        "same": false
+      },
+      "groupWith": {
+        "source": "38538f45425b2a23",
+        "same": false
+      },
+      "head": {
+        "source": "ef590351e69cb075",
+        "same": false
+      },
+      "headUnsafe": {
+        "source": "f12ba00083050563",
+        "same": false
+      },
+      "intersperse": {
+        "source": "8aef543fc5bb794c",
+        "same": false
+      },
+      "isEmpty": {
+        "source": "14d49c811603e3f5",
+        "same": false
+      },
+      "makeBy": {
+        "source": "82f5ce1c37fb899c",
+        "same": false
+      },
+      "map": {
+        "source": "ba009637730656ff",
+        "same": false
+      },
+      "of": {
+        "source": "f74d82d334398d34",
+        "same": true
+      },
+      "prepend": {
+        "source": "32cd1203786115bf",
+        "same": true
+      },
+      "prependAll": {
+        "source": "c6e1ef05d44e0898",
+        "same": true
+      },
+      "range": {
+        "source": "e65bf2add1f12829",
+        "same": false
+      },
+      "reduce": {
+        "source": "457dc275bec9d3cf",
+        "same": false
+      },
+      "repeat": {
+        "source": "c17385e478395baa",
+        "same": false
+      },
+      "replicate": {
+        "source": "04447dde30f42c5f",
+        "same": false
+      },
+      "scan": {
+        "source": "0cc2705338f6d164",
+        "same": false
+      },
+      "size": {
+        "source": "c5312ddc7bacde6a",
+        "same": false
+      },
+      "some": {
+        "source": "e8b9bca9c92f1b86",
+        "same": false
+      },
+      "take": {
+        "source": "8a95d30a34d432f1",
+        "same": false
+      },
+      "takeWhile": {
+        "source": "850d0d15db65091c",
+        "same": false
+      },
+      "unfold": {
+        "source": "17ec76202bf019a8",
+        "same": false
+      },
+      "zip": {
+        "source": "98811498bfd73c0e",
+        "same": false
+      },
+      "zipWith": {
+        "source": "e0f7750245270647",
+        "same": false
+      }
+    },
+    "Cause": {
+      "combine": {
+        "source": "bf5258abd9c7e81f",
+        "same": false
+      },
+      "die": {
+        "source": "0e145ff52420e000",
+        "same": false
+      },
+      "empty": {
+        "source": "19c05e7759b2905b",
+        "same": false
+      },
+      "fail": {
+        "source": "51aa341b75feb725",
+        "same": false
+      },
+      "findDefect": {
+        "source": "fe647bf4583070d1",
+        "same": false
+      },
+      "findDie": {
+        "source": "6aa9d014f6bfc68c",
+        "same": false
+      },
+      "findError": {
+        "source": "12939cd313f220b5",
+        "same": false
+      },
+      "findErrorOption": {
+        "source": "81c51e09d67ac284",
+        "same": false
+      },
+      "findFail": {
+        "source": "ce4c2dcefbcf6d57",
+        "same": false
+      },
+      "findInterrupt": {
+        "source": "3d717dbab9de6f67",
+        "same": false
+      },
+      "fromReasons": {
+        "source": "9b3f27aa4f33e8b2",
+        "same": false
+      },
+      "hasDies": {
+        "source": "21d130538538f33b",
+        "same": false
+      },
+      "hasFails": {
+        "source": "4ec92a93652a773a",
+        "same": false
+      },
+      "hasInterrupts": {
+        "source": "662f97cce11d306f",
+        "same": false
+      },
+      "hasInterruptsOnly": {
+        "source": "5bf8e0097f99ec74",
+        "same": false
+      },
+      "interrupt": {
+        "source": "528853d01dba1d66",
+        "same": false
+      },
+      "isCause": {
+        "source": "53f9514a27e265d0",
+        "same": false
+      },
+      "isDieReason": {
+        "source": "0e2ea66551eafa6a",
+        "same": false
+      },
+      "isFailReason": {
+        "source": "afe9e64d5cd89815",
+        "same": false
+      },
+      "isInterruptReason": {
+        "source": "907001cf04646754",
+        "same": false
+      },
+      "isReason": {
+        "source": "e01b2b19577c6288",
+        "same": false
+      },
+      "makeDieReason": {
+        "source": "e248be969c98f323",
+        "same": false
+      },
+      "makeFailReason": {
+        "source": "6ef3d62f5107a098",
+        "same": false
+      },
+      "makeInterruptReason": {
+        "source": "3336ba9e6e8f089d",
+        "same": false
+      },
+      "map": {
+        "source": "ce01a96c10f29c5a",
+        "same": false
+      },
+      "squash": {
+        "source": "ed06fb2ea2e576e7",
+        "same": false
+      }
+    },
+    "Redacted": {
+      "isRedacted": {
+        "source": "e0809a16e1af82c9",
+        "same": false
+      },
+      "make": {
+        "source": "58a9f57222185419",
+        "same": false
+      },
+      "makeEquivalence": {
+        "source": "85cec6924702d2ba",
+        "same": true
+      },
+      "value": {
+        "source": "c72de3976221b0a5",
         "same": false
       }
     }
