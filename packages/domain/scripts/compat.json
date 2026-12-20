@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1479,
-    "missing": 327,
-    "percent": 81.9
+    "runs": 1487,
+    "missing": 319,
+    "percent": 82.3
   },
   "runs": {
     "Match": [
@@ -1317,10 +1317,13 @@
       "Any",
       "Array",
       "BigInt",
+      "BigIntFromString",
       "Boolean",
+      "BooleanFromBit",
       "Char",
       "Enum",
       "Finite",
+      "FiniteFromString",
       "Int",
       "Json",
       "JsonObject",
@@ -1335,7 +1338,11 @@
       "NullOr",
       "NullishOr",
       "Number",
+      "NumberFromString",
       "ObjectKeyword",
+      "Option",
+      "OptionFromNullOr",
+      "OptionFromUndefinedOr",
       "Port",
       "Record",
       "String",
@@ -1343,6 +1350,7 @@
       "StructWithRest",
       "TaggedStruct",
       "TaggedUnion",
+      "Trim",
       "Trimmed",
       "Tuple",
       "TupleWithRest",

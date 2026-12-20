@@ -293,6 +293,16 @@ pub enum Shape {
     Record(Box<Shape>, usize, Option<usize>),
     /// An object with these fields, and any other keys holding one kind of thing.
     StructRest(Vec<(Arc<str>, Shape)>, Box<Shape>),
+    /// What is read one way and written another: a number from its text.
+    Codec(Codec),
+    /// An option, read from what is nothing or the thing itself: nothing is `null` where
+    /// the flag is set, and `undefined` where it is not.
+    OptionFrom(bool, Box<Shape>),
+    /// An option of one kind of thing.
+    OptionOf(Box<Shape>),
+    /// A schema as what it reads to, and as what it reads from.
+    TypeOf(Box<Shape>),
+    EncodedOf(Box<Shape>),
     /// Anything, kept as nothing: `Schema.Void`.
     Void,
     /// An object, a list or a function.
@@ -309,6 +319,29 @@ pub enum Shape {
     Optional(Box<Shape>),
     /// No schema: a check one is held to.
     Check(Check),
+}
+
+/// A value read one way and written another.
+#[derive(Clone, Copy)]
+pub enum Codec {
+    /// A number from its text: a finite one where the flag is set.
+    NumberFromString(bool),
+    /// A text without the blanks at its ends.
+    Trim,
+    /// A truth from one or nought.
+    BooleanFromBit,
+    /// A whole number of any size from its digits.
+    BigIntFromString,
+}
+
+/// What a schema is asked of a value: whether it is one, whether it is what one is read
+/// from, and what it reads to and writes back as.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Way {
+    Is,
+    Encoded,
+    Decode,
+    Encode,
 }
 
 /// What a text or a list is held to.

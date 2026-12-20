@@ -1266,7 +1266,16 @@ impl Program {
                 let member = self.names.text(*member);
                 let value = first(&mut args);
                 let read = match &described.shape {
-                    Some(shape) => keep(shape, &value, &self.names),
+                    Some(shape) => keep(
+                        shape,
+                        &value,
+                        &self.names,
+                        match member {
+                            "is" => Way::Is,
+                            member if member.starts_with("decode") => Way::Decode,
+                            _ => Way::Encode,
+                        },
+                    ),
                     None => kept(&described.ty, &value, &self.names),
                 };
                 match (read, member) {
@@ -2184,6 +2193,11 @@ impl Program {
                     "Trimmed" => Some(Shape::Str(vec![Check::Trimmed])),
                     "Unknown" | "Any" => Some(Shape::Unknown),
                     "Void" => Some(Shape::Void),
+                    "NumberFromString" => Some(Shape::Codec(Codec::NumberFromString(false))),
+                    "FiniteFromString" => Some(Shape::Codec(Codec::NumberFromString(true))),
+                    "Trim" => Some(Shape::Codec(Codec::Trim)),
+                    "BooleanFromBit" => Some(Shape::Codec(Codec::BooleanFromBit)),
+                    "BigIntFromString" => Some(Shape::Codec(Codec::BigIntFromString)),
                     "Never" => Some(Shape::Union(Vec::new())),
                     "ObjectKeyword" => Some(Shape::Object),
                     "BigInt" => Some(Shape::Big),
@@ -2337,7 +2351,14 @@ impl Program {
                 Some(Shape::Union(of))
             }
             // What changes nothing of what a schema takes.
-            "mutable" | "mutableKey" | "toType" | "toEncoded" if args.len() == 1 => self.shaped(&args[0]),
+            "mutable" | "mutableKey" if args.len() == 1 => self.shaped(&args[0]),
+            "toType" if args.len() == 1 => Some(Shape::TypeOf(Box::new(self.shaped(&args[0])?))),
+            "toEncoded" if args.len() == 1 => Some(Shape::EncodedOf(Box::new(self.shaped(&args[0])?))),
+            "Option" if args.len() == 1 => Some(Shape::OptionOf(Box::new(self.shaped(&args[0])?))),
+            "OptionFromNullOr" | "OptionFromUndefinedOr" if args.len() == 1 => Some(Shape::OptionFrom(
+                member == "OptionFromNullOr",
+                Box::new(self.shaped(&args[0])?),
+            )),
             "isPattern" => match args {
                 [Value::Lib(inner)] => match &**inner {
                     Lib::Regex(regex) => Some(Shape::Check(Check::Pattern(regex.clone()))),
@@ -3862,6 +3883,106 @@ fn passes(check: &Check, text: &str) -> Option<bool> {
     })
 }
 
+/// An option, as the library makes one.
+fn option(of: Option<Value>, names: &Names) -> Value {
+    let mut fields = vec![(
+        names.met("_tag"),
+        Value::str(if of.is_some() { "Some" } else { "None" }),
+    )];
+    if let Some(value) = of {
+        fields.push((names.met("value"), value));
+    }
+    fields.sort_by_key(|(name, _)| *name);
+    Value::Obj(Arc::new(Obj { class: None, fields }))
+}
+
+/// What an option holds: nothing where the value is no option.
+fn inside_of<'a>(value: &'a Value, names: &Names) -> Option<Option<&'a Value>> {
+    let Value::Obj(obj) = value else {
+        return None;
+    };
+    if obj.class.is_some() {
+        return None;
+    }
+    match names.find("_tag").and_then(|tag| obj.get(tag)) {
+        Some(Value::Str(tag)) if &**tag == "None" && obj.fields.len() == 1 => Some(None),
+        Some(Value::Str(tag)) if &**tag == "Some" && obj.fields.len() == 2 => {
+            names.find("value").and_then(|key| obj.get(key)).map(Some)
+        }
+        _ => None,
+    }
+}
+
+/// A value read or written by a schema that changes it: nothing where the schema refuses
+/// it, and nothing at all where what it comes to is not followed.
+fn coded(codec: Codec, value: &Value, way: Way) -> Option<Option<Value>> {
+    let blank = |c: char| matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ');
+    let reads = matches!(way, Way::Decode | Way::Encoded);
+    Some(match (codec, value) {
+        (Codec::NumberFromString(finite), Value::Str(text)) if reads => {
+            if way == Way::Encoded {
+                return Some(Some(value.clone()));
+            }
+            let number = crate::native::number_of(text);
+            (!finite || number.is_finite()).then_some(Value::Num(number))
+        }
+        (Codec::NumberFromString(finite), Value::Num(number)) if !reads => {
+            (!finite || number.is_finite()).then(|| match way {
+                // Nought with a sign is written with it, which the language does not do.
+                Way::Encode if *number == 0.0 && number.is_sign_negative() => Value::str("-0"),
+                Way::Encode => Value::str(&written(*number)),
+                _ => value.clone(),
+            })
+        }
+        (Codec::Trim, Value::Str(text)) => {
+            let trimmed = text.trim_matches(blank);
+            // A blank outside ASCII is one too, and which those are is not followed.
+            if [trimmed.chars().next(), trimmed.chars().next_back()]
+                .iter()
+                .flatten()
+                .any(|c| !c.is_ascii())
+            {
+                return None;
+            }
+            match way {
+                Way::Decode => Some(Value::str(trimmed)),
+                Way::Encoded => Some(value.clone()),
+                Way::Is | Way::Encode => (trimmed.len() == text.len()).then(|| value.clone()),
+            }
+        }
+        (Codec::BooleanFromBit, Value::Num(bit)) if reads => {
+            (*bit == 0.0 || *bit == 1.0).then(|| match way {
+                Way::Decode => Value::Bool(*bit == 1.0),
+                _ => value.clone(),
+            })
+        }
+        (Codec::BooleanFromBit, Value::Bool(truth)) if !reads => Some(match way {
+            Way::Encode => Value::Num(if *truth { 1.0 } else { 0.0 }),
+            _ => value.clone(),
+        }),
+        (Codec::BigIntFromString, Value::Str(text)) if reads => {
+            if way == Way::Encoded {
+                return Some(Some(value.clone()));
+            }
+            let digits = text.strip_prefix('-').unwrap_or(text);
+            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                // A sign written out, and digits of other kinds, are not followed.
+                return if text.is_ascii() && !text.starts_with('+') {
+                    Some(None)
+                } else {
+                    None
+                };
+            }
+            text.parse::<Whole>().ok().map(Value::big)
+        }
+        (Codec::BigIntFromString, Value::Big(whole)) if !reads => Some(match way {
+            Way::Encode => Value::str(&whole.to_string()),
+            _ => value.clone(),
+        }),
+        _ => None,
+    })
+}
+
 /// Whether an object is one the library made, or a class did: it holds keys that are not
 /// followed here.
 fn library_made(obj: &Obj, names: &Names) -> bool {
@@ -3901,12 +4022,12 @@ fn json(value: &Value, names: &Names) -> Option<bool> {
 
 /// A value as a schema keeps it, where the schema is read as `Schema.is` and decoding read
 /// one: nothing where the schema refuses it, and nothing at all where that is not followed.
-fn keep(shape: &Shape, value: &Value, names: &Names) -> Option<Option<Value>> {
+fn keep(shape: &Shape, value: &Value, names: &Names, way: Way) -> Option<Option<Value>> {
     let nothing = matches!(value, Value::Null | Value::Undef);
     match (shape, value) {
         (Shape::Ty(ty), value) => kept(ty, value, names),
         (Shape::Unknown, value) => Some(Some(value.clone())),
-        (Shape::Optional(inner), value) => keep(inner, value, names),
+        (Shape::Optional(inner), value) => keep(inner, value, names, way),
         (Shape::Check(_), _) => None,
         (Shape::Str(checks), Value::Str(text)) => {
             for check in checks {
@@ -3924,7 +4045,7 @@ fn keep(shape: &Shape, value: &Value, names: &Names) -> Option<Option<Value>> {
             let mut made = Vec::with_capacity(items.len());
             let mut refused = false;
             for item in items.iter() {
-                match keep(of, item, names)? {
+                match keep(of, item, names, way)? {
                     Some(value) => made.push(value),
                     None => refused = true,
                 }
@@ -3938,7 +4059,7 @@ fn keep(shape: &Shape, value: &Value, names: &Names) -> Option<Option<Value>> {
             let mut made = Vec::with_capacity(items.len());
             let mut refused = false;
             for (of, item) in of.iter().zip(items.iter()) {
-                match keep(of, item, names)? {
+                match keep(of, item, names, way)? {
                     Some(value) => made.push(value),
                     None => refused = true,
                 }
@@ -3952,7 +4073,7 @@ fn keep(shape: &Shape, value: &Value, names: &Names) -> Option<Option<Value>> {
             let mut made = Vec::with_capacity(items.len());
             let mut refused = false;
             for (at, item) in items.iter().enumerate() {
-                match keep(of.get(at).unwrap_or(rest), item, names)? {
+                match keep(of.get(at).unwrap_or(rest), item, names, way)? {
                     Some(value) => made.push(value),
                     None => refused = true,
                 }
@@ -3961,6 +4082,32 @@ fn keep(shape: &Shape, value: &Value, names: &Names) -> Option<Option<Value>> {
         }
         (Shape::List(..) | Shape::Tuple(_) | Shape::TupleRest(..), _) => Some(None),
         (Shape::Void, _) => Some(Some(Value::Undef)),
+        (Shape::TypeOf(inner), value) => keep(inner, value, names, Way::Is),
+        (Shape::EncodedOf(inner), value) => keep(inner, value, names, Way::Encoded),
+        (Shape::Codec(codec), value) => coded(*codec, value, way),
+        (Shape::OptionOf(inner), value) => match inside_of(value, names) {
+            Some(None) => Some(Some(value.clone())),
+            Some(Some(inside)) => {
+                Some(keep(inner, inside, names, way)?.map(|kept| option(Some(kept), names)))
+            }
+            None => Some(None),
+        },
+        (Shape::OptionFrom(null, inner), value) => {
+            let nothing = if *null { Value::Null } else { Value::Undef };
+            let is_nothing = matches!((null, value), (true, Value::Null) | (false, Value::Undef));
+            match way {
+                Way::Is => keep(&Shape::OptionOf(inner.clone()), value, names, way),
+                Way::Encoded if is_nothing => Some(Some(value.clone())),
+                Way::Encoded => keep(inner, value, names, way),
+                Way::Decode if is_nothing => Some(Some(option(None, names))),
+                Way::Decode => Some(keep(inner, value, names, way)?.map(|kept| option(Some(kept), names))),
+                Way::Encode => match inside_of(value, names) {
+                    Some(None) => Some(Some(nothing)),
+                    Some(Some(inside)) => keep(inner, inside, names, way),
+                    None => Some(None),
+                },
+            }
+        }
         (Shape::Object, Value::Obj(_) | Value::Arr(_) | Value::Fn(_)) => Some(Some(value.clone())),
         (Shape::Object, Value::Lib(_)) => None,
         (Shape::Object, _) => Some(None),
@@ -3977,7 +4124,7 @@ fn keep(shape: &Shape, value: &Value, names: &Names) -> Option<Option<Value>> {
                     .find(name)
                     .and_then(|key| obj.get(key).map(|held| (key, held)));
                 match (held, inner) {
-                    (Some((key, held)), inner) => match keep(inner, held, names)? {
+                    (Some((key, held)), inner) => match keep(inner, held, names, way)? {
                         Some(value) => made.push((key, value)),
                         None => refused = true,
                     },
@@ -3989,7 +4136,7 @@ fn keep(shape: &Shape, value: &Value, names: &Names) -> Option<Option<Value>> {
                 if fields.iter().any(|(name, _)| names.find(name) == Some(*key)) {
                     continue;
                 }
-                match keep(rest, held, names)? {
+                match keep(rest, held, names, way)? {
                     Some(value) => made.push((*key, value)),
                     None => refused = true,
                 }
@@ -4012,7 +4159,7 @@ fn keep(shape: &Shape, value: &Value, names: &Names) -> Option<Option<Value>> {
             let mut made = Vec::with_capacity(obj.fields.len());
             let mut refused = false;
             for (key, held) in &obj.fields {
-                match keep(of, held, names)? {
+                match keep(of, held, names, way)? {
                     Some(value) => made.push((*key, value)),
                     None => refused = true,
                 }
@@ -4040,7 +4187,7 @@ fn keep(shape: &Shape, value: &Value, names: &Names) -> Option<Option<Value>> {
                     .find(name)
                     .and_then(|key| obj.get(key).map(|held| (key, held)));
                 match (held, inner) {
-                    (Some((key, held)), inner) => match keep(inner, held, names)? {
+                    (Some((key, held)), inner) => match keep(inner, held, names, way)? {
                         Some(value) => made.push((key, value)),
                         None => refused = true,
                     },
@@ -4058,7 +4205,7 @@ fn keep(shape: &Shape, value: &Value, names: &Names) -> Option<Option<Value>> {
         (Shape::Struct(_), _) => Some(None),
         (Shape::Union(of), value) => {
             for inner in of {
-                if let Some(value) = keep(inner, value, names)? {
+                if let Some(value) = keep(inner, value, names, way)? {
                     return Some(Some(value));
                 }
             }

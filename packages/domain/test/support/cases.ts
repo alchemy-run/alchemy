@@ -761,7 +761,7 @@ export const cases: ReadonlyArray<Case> = [
   // the function that was called.
   {
     rows: ["library:Schema.*"],
-    js: "Schema.decodeUnknownSync(Schema.NumberFromString)('1') === 1",
+    js: "Schema.decodeUnknownSync(Schema.NumberFromString.check(Schema.isGreaterThan(0)))('1') === 1",
     refused: true,
   },
   {

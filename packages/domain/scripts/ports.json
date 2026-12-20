@@ -1479,8 +1479,16 @@
         "source": "3207c02d944fc6a9",
         "same": "native"
       },
+      "BigIntFromString": {
+        "source": "9dbcc1f4e957e13a",
+        "same": "native"
+      },
       "Boolean": {
         "source": "5d3faba66d49e401",
+        "same": "native"
+      },
+      "BooleanFromBit": {
+        "source": "4ae3c7e3972ac9bc",
         "same": "native"
       },
       "Char": {
@@ -1541,6 +1549,10 @@
       },
       "Finite": {
         "source": "1260765c629ce15f",
+        "same": "native"
+      },
+      "FiniteFromString": {
+        "source": "2e45eaa8d1ba69ce",
         "same": "native"
       },
       "Int": {
@@ -1719,8 +1731,16 @@
         "source": "cdc9ea6bf2a7bff9",
         "same": "native"
       },
+      "NumberFromString": {
+        "source": "ec81475a6315cfb2",
+        "same": "native"
+      },
       "ObjectKeyword": {
         "source": "ce869d6328070a6e",
+        "same": "native"
+      },
+      "Option": {
+        "source": "5b63e137de140d9e",
         "same": "native"
       },
       "optional": {
@@ -1729,6 +1749,14 @@
       },
       "optionalKey": {
         "source": "2c28ebf83658c89f",
+        "same": "native"
+      },
+      "OptionFromNullOr": {
+        "source": "f71645c57b8f5ec7",
+        "same": "native"
+      },
+      "OptionFromUndefinedOr": {
+        "source": "eaec0fbbf8693779",
         "same": "native"
       },
       "Port": {
@@ -1765,6 +1793,10 @@
       },
       "toType": {
         "source": "8a46db9d09469b3e",
+        "same": "native"
+      },
+      "Trim": {
+        "source": "a3b196fe9552f802",
         "same": "native"
       },
       "Trimmed": {
