@@ -3,9 +3,13 @@
     "units": 643,
     "run": 466
   },
+  "BigDecimal": {
+    "units": 264,
+    "run": 257
+  },
   "BigInt": {
     "units": 73,
-    "run": 69
+    "run": 72
   },
   "Boolean": {
     "units": 82,
@@ -33,7 +37,7 @@
   },
   "Duration": {
     "units": 404,
-    "run": 383
+    "run": 384
   },
   "Equal": {
     "units": 35,
@@ -90,6 +94,10 @@
   "Predicate": {
     "units": 0,
     "run": 0
+  },
+  "Rational": {
+    "units": 73,
+    "run": 62
   },
   "Record": {
     "units": 108,

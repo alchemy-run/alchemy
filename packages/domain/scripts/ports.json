@@ -3484,6 +3484,358 @@
         "same": false
       }
     },
+    "BigDecimal": {
+      "abs": {
+        "source": "780b1aafc57f1a95",
+        "same": true
+      },
+      "between": {
+        "source": "a566ec7c8c53bd62",
+        "same": true
+      },
+      "ceil": {
+        "source": "74112c1804c92a11",
+        "same": true
+      },
+      "clamp": {
+        "source": "a1a035fc5bebd7d3",
+        "same": true
+      },
+      "digitAt": {
+        "source": "ab71747c33c724c7",
+        "same": true
+      },
+      "divide": {
+        "source": "77ac13ae73061636",
+        "same": true
+      },
+      "divideUnsafe": {
+        "source": "0cc557269e714575",
+        "same": true
+      },
+      "equals": {
+        "source": "2bcb10b726ee014b",
+        "same": true
+      },
+      "Equivalence": {
+        "source": "d92a67600f96dbc5",
+        "same": true
+      },
+      "floor": {
+        "source": "1fa6ab7a9b74a83e",
+        "same": true
+      },
+      "format": {
+        "source": "dcb6b71dfa28cda3",
+        "same": true
+      },
+      "fromBigInt": {
+        "source": "22152e473c87d9fc",
+        "same": true
+      },
+      "fromNumber": {
+        "source": "e176181501b8db83",
+        "same": false
+      },
+      "fromNumberUnsafe": {
+        "source": "6261877b479842b8",
+        "same": true
+      },
+      "fromString": {
+        "source": "f62c34ae3096b6a0",
+        "same": false
+      },
+      "fromStringUnsafe": {
+        "source": "6db0db649563ae2b",
+        "same": true
+      },
+      "isBigDecimal": {
+        "source": "69e2e82f35373478",
+        "same": false
+      },
+      "isGreaterThan": {
+        "source": "6b5e4d54ffeaad3e",
+        "same": true
+      },
+      "isGreaterThanOrEqualTo": {
+        "source": "169296a1d6ddd0f7",
+        "same": true
+      },
+      "isInteger": {
+        "source": "2076d17227320d2c",
+        "same": true
+      },
+      "isLessThan": {
+        "source": "d4293faa77fe08ee",
+        "same": true
+      },
+      "isLessThanOrEqualTo": {
+        "source": "ff0a9df1fe36dd26",
+        "same": true
+      },
+      "isNegative": {
+        "source": "32d0631d5762aaf4",
+        "same": true
+      },
+      "isPositive": {
+        "source": "e459642671f3b2d3",
+        "same": true
+      },
+      "isZero": {
+        "source": "1da6f95b50027748",
+        "same": true
+      },
+      "make": {
+        "source": "1a153e91a0b4578d",
+        "same": false
+      },
+      "makeNormalizedUnsafe": {
+        "source": "9bb94ca7cb250ed9",
+        "same": true
+      },
+      "max": {
+        "source": "3a2fae86f78f67d1",
+        "same": true
+      },
+      "min": {
+        "source": "68e3b6740633140c",
+        "same": true
+      },
+      "multiply": {
+        "source": "8674bf05a7f167b8",
+        "same": true
+      },
+      "multiplyAll": {
+        "source": "2ab70586bc4f1ca2",
+        "same": true
+      },
+      "negate": {
+        "source": "db82cfd6c8f18973",
+        "same": true
+      },
+      "normalize": {
+        "source": "903516ce2ceb1774",
+        "same": false
+      },
+      "Order": {
+        "source": "347a09641ddefd4a",
+        "same": true
+      },
+      "remainder": {
+        "source": "fac8bf1b55a3a898",
+        "same": true
+      },
+      "remainderUnsafe": {
+        "source": "aaeab947b9534bfc",
+        "same": true
+      },
+      "round": {
+        "source": "dbd0d0b73ef27e5e",
+        "same": true
+      },
+      "roundTerminal": {
+        "source": "ecf75c9f6eb92e3d",
+        "same": false
+      },
+      "scale": {
+        "source": "6c4f198cd216581a",
+        "same": true
+      },
+      "sign": {
+        "source": "da822ae2728b03c2",
+        "same": true
+      },
+      "subtract": {
+        "source": "5f36cc786d5404b6",
+        "same": true
+      },
+      "sum": {
+        "source": "a2a49252b41ee32a",
+        "same": true
+      },
+      "sumAll": {
+        "source": "c8aa388db1dc9962",
+        "same": true
+      },
+      "toExponential": {
+        "source": "7e15d31ce9eb6fed",
+        "same": true
+      },
+      "toNumberUnsafe": {
+        "source": "3bff6dd5e207862c",
+        "same": false
+      },
+      "truncate": {
+        "source": "ed21eb71eaebd087",
+        "same": false
+      }
+    },
+    "Rational": {
+      "abs": {
+        "source": "1098ddec028867a4",
+        "same": true
+      },
+      "between": {
+        "source": "a566ec7c8c53bd62",
+        "same": true
+      },
+      "clamp": {
+        "source": "a1a035fc5bebd7d3",
+        "same": true
+      },
+      "divide": {
+        "source": "58468c7156e9fc39",
+        "same": true
+      },
+      "divideUnsafe": {
+        "source": "cc90b2fcbfcf6dd2",
+        "same": true
+      },
+      "equals": {
+        "source": "2bcb10b726ee014b",
+        "same": true
+      },
+      "Equivalence": {
+        "source": "f969420cd7f4a61a",
+        "same": true
+      },
+      "format": {
+        "source": "6b0c0b8dad28e8a8",
+        "same": true
+      },
+      "fromBigDecimal": {
+        "source": "85fccace3bae78fd",
+        "same": false
+      },
+      "fromBigInt": {
+        "source": "26cf32e5f99899be",
+        "same": true
+      },
+      "fromNumber": {
+        "source": "95b61b66eaae345a",
+        "same": false
+      },
+      "fromNumberUnsafe": {
+        "source": "4a988250e071fb5c",
+        "same": true
+      },
+      "fromString": {
+        "source": "eb948fce1b18e5b8",
+        "same": false
+      },
+      "fromStringUnsafe": {
+        "source": "39a1fc5ccfdbf517",
+        "same": true
+      },
+      "isGreaterThan": {
+        "source": "6b5e4d54ffeaad3e",
+        "same": true
+      },
+      "isGreaterThanOrEqualTo": {
+        "source": "169296a1d6ddd0f7",
+        "same": true
+      },
+      "isInteger": {
+        "source": "53dc9c1d3b67c47e",
+        "same": true
+      },
+      "isLessThan": {
+        "source": "d4293faa77fe08ee",
+        "same": true
+      },
+      "isLessThanOrEqualTo": {
+        "source": "ff0a9df1fe36dd26",
+        "same": true
+      },
+      "isNegative": {
+        "source": "5dcbcf04e9ca382e",
+        "same": true
+      },
+      "isPositive": {
+        "source": "c9a026100a839f5f",
+        "same": true
+      },
+      "isRational": {
+        "source": "834aec5c6421d8b6",
+        "same": false
+      },
+      "isZero": {
+        "source": "4e4e36312aa5324b",
+        "same": true
+      },
+      "make": {
+        "source": "2617f65c22c90929",
+        "same": true
+      },
+      "makeUnsafe": {
+        "source": "c266484ee862a402",
+        "same": true
+      },
+      "max": {
+        "source": "3a2fae86f78f67d1",
+        "same": true
+      },
+      "min": {
+        "source": "68e3b6740633140c",
+        "same": true
+      },
+      "multiply": {
+        "source": "eb26d6713e6fecc0",
+        "same": true
+      },
+      "multiplyAll": {
+        "source": "ef740c633f35e3d2",
+        "same": true
+      },
+      "negate": {
+        "source": "a9ae765ae421421d",
+        "same": true
+      },
+      "nthRoot": {
+        "source": "80f5d7a2ebd67e0b",
+        "same": true
+      },
+      "nthRootUnsafe": {
+        "source": "7928ef05cb3b7afc",
+        "same": true
+      },
+      "Order": {
+        "source": "347a09641ddefd4a",
+        "same": true
+      },
+      "pow": {
+        "source": "0197b6b51b16ede0",
+        "same": false
+      },
+      "powUnsafe": {
+        "source": "52e18c84f9e3f4fb",
+        "same": true
+      },
+      "sign": {
+        "source": "6ca8b92715529a92",
+        "same": true
+      },
+      "subtract": {
+        "source": "9e5f4695a3586831",
+        "same": true
+      },
+      "sum": {
+        "source": "b79e733392802948",
+        "same": true
+      },
+      "sumAll": {
+        "source": "c8aa388db1dc9962",
+        "same": true
+      },
+      "toBigDecimal": {
+        "source": "8f68bb1532591b8f",
+        "same": false
+      },
+      "toNumberUnsafe": {
+        "source": "364746b10b49a81d",
+        "same": false
+      }
+    },
     "Duration": {
       "abs": {
         "source": "3ee70582763302a4",

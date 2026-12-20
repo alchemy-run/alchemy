@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import * as Native from "@alchemy.run/domain/Native";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, beforeAll, expect, it } from "@effect/vitest";
+import * as BigDecimal from "effect/BigDecimal";
 import * as Cause from "effect/Cause";
 import * as Chunk from "effect/Chunk";
 import * as Duration from "effect/Duration";
@@ -12,6 +13,7 @@ import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
+import * as Rational from "effect/Rational";
 import * as Result from "effect/Result";
 import { cases, helpers, state } from "./support/cases.ts";
 import { effectCases, effectHelpers } from "./support/effects.ts";
@@ -398,6 +400,22 @@ const literal = (value: unknown): string | undefined => {
     }
     const items = literal(held);
     return items && `${HashMap.isHashMap(value) ? "HashMap" : "HashSet"}.fromIterable(${items})`;
+  }
+  // A decimal, as the library makes one of the same digits and scale.
+  if (BigDecimal.isBigDecimal(value)) {
+    if (Object.getPrototypeOf(value) === Object.prototype) return undefined;
+    return typeof value.value === "bigint" && Number.isSafeInteger(value.scale)
+      ? `BigDecimal.make(${written(value.value)}, ${written(value.scale)})`
+      : undefined;
+  }
+  // A fraction, as the library makes one of the same two whole numbers.
+  if (Rational.isRational(value)) {
+    if (Object.getPrototypeOf(value) === Object.prototype) return undefined;
+    return typeof value.numerator === "bigint" &&
+      typeof value.denominator === "bigint" &&
+      value.denominator !== 0n
+      ? `Rational.makeUnsafe(${written(value.numerator)}, ${written(value.denominator)})`
+      : undefined;
   }
   // A chunk, as the library makes one of the same items.
   if (Chunk.isChunk(value)) {

@@ -9,7 +9,7 @@
   },
   "language/expressions/multiplication": {
     "units": 327,
-    "run": 186
+    "run": 196
   },
   "language/expressions/division": {
     "units": 427,
@@ -21,27 +21,27 @@
   },
   "language/expressions/strict-equals": {
     "units": 290,
-    "run": 224
+    "run": 230
   },
   "language/expressions/strict-does-not-equals": {
     "units": 290,
-    "run": 224
+    "run": 230
   },
   "language/expressions/less-than": {
     "units": 320,
-    "run": 193
+    "run": 197
   },
   "language/expressions/less-than-or-equal": {
     "units": 301,
-    "run": 179
+    "run": 183
   },
   "language/expressions/greater-than": {
     "units": 324,
-    "run": 193
+    "run": 197
   },
   "language/expressions/greater-than-or-equal": {
     "units": 297,
-    "run": 179
+    "run": 183
   },
   "language/expressions/logical-and": {
     "units": 37,

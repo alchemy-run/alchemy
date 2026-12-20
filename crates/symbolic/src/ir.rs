@@ -86,7 +86,7 @@ pub enum Value {
     Bool(bool),
     Num(f64),
     /// A whole number of any size the engine holds: `12n`. One too big for it is not followed.
-    Big(i128),
+    Big(Arc<Whole>),
     Str(Arc<str>),
     Arr(Arc<Vec<Value>>),
     Obj(Arc<Obj>),
@@ -523,6 +523,46 @@ fn bits(value: f64) -> u64 {
     }
 }
 
+/// A whole number of any size.
+pub type Whole = num_bigint::BigInt;
+
+/// The most bits a whole number is let grow to: past it, what makes one is not followed.
+pub const MOST_BITS: u64 = 1 << 20;
+
+/// The number nearest a whole number of any size, as `Number(big)` gives it: without end
+/// where it is past every number.
+pub fn number_of_whole(whole: &Whole) -> f64 {
+    use num_traits::ToPrimitive;
+    whole.to_f64().unwrap_or(f64::NAN)
+}
+
+/// The whole number a number is, where it is one: every bit of it, not rounded.
+pub fn whole_of(number: f64) -> Whole {
+    let bits = number.abs().to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i64;
+    let fraction = bits & ((1u64 << 52) - 1);
+    let (mantissa, shift) = if exponent == 0 {
+        (fraction, -1074)
+    } else {
+        (fraction | (1u64 << 52), exponent - 1075)
+    };
+    let magnitude = if shift >= 0 {
+        Whole::from(mantissa) << (shift as usize)
+    } else if shift > -64 {
+        Whole::from(mantissa >> (-shift))
+    } else {
+        Whole::from(0u8)
+    };
+    if number < 0.0 { -magnitude } else { magnitude }
+}
+
+impl Value {
+    /// A whole number of any size, as a value.
+    pub fn big(whole: Whole) -> Value {
+        Value::Big(Arc::new(whole))
+    }
+}
+
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -642,7 +682,7 @@ impl Value {
     /// size names what its digits write, as the number of the same digits does.
     pub fn keyed(self) -> Value {
         match self {
-            Value::Big(whole) if whole.unsigned_abs() < (1u128 << 53) => Value::Num(whole as f64),
+            Value::Big(whole) if whole.bits() <= 53 => Value::Num(number_of_whole(&whole)),
             Value::Big(whole) => Value::Str(Arc::from(whole.to_string())),
             other => other,
         }
@@ -710,7 +750,7 @@ impl Value {
             Value::Undef | Value::Null => false,
             Value::Bool(value) => *value,
             Value::Num(value) => *value != 0.0 && !value.is_nan(),
-            Value::Big(value) => *value != 0,
+            Value::Big(value) => value.sign() != num_bigint::Sign::NoSign,
             Value::Str(value) => !value.is_empty(),
             _ => true,
         }

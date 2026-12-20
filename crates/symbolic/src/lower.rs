@@ -1354,9 +1354,9 @@ impl Lowering<'_> {
                 // A whole number of any size, where it is one the engine holds.
                 _ if node["bigint"].is_string() => {
                     let digits = node["bigint"].as_str().unwrap_or("").replace('_', "");
-                    match digits.parse::<i128>() {
-                        Ok(value) if value.unsigned_abs() < (1u128 << 120) => Expr::Lit(Value::Big(value)),
-                        _ => self.no(node, "a whole number too big for the engine to hold"),
+                    match digits.parse::<Whole>() {
+                        Ok(value) => Expr::Lit(Value::big(value)),
+                        Err(_) => self.no(node, "a whole number the engine does not read"),
                     }
                 }
                 _ => self.no(node, "a literal that is no text, number, boolean or null"),
@@ -1523,6 +1523,12 @@ impl Lowering<'_> {
                     Some("*") => Binary::Mul,
                     Some("/") => Binary::Div,
                     Some("%") => Binary::Rem,
+                    // A power: of whole numbers of any size it is multiplied out, and of
+                    // numbers it is not followed.
+                    Some("**") => {
+                        let args = vec![self.expr(&node["left"]), self.expr(&node["right"])];
+                        return self.native("power", args, node);
+                    }
                     other => {
                         let what = format!("the operator {}", other.unwrap_or("?"));
                         return self.no(node, &what);

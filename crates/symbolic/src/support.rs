@@ -140,11 +140,7 @@ pub const ROWS: &[Row] = &[
     runs("literal", "boolean", "true"),
     runs("literal", "null", "null"),
     runs("literal", "undefined", "undefined"),
-    runs(
-        "literal",
-        "bigint",
-        "1n: a whole number of any size, up to what a hundred and twenty bits hold",
-    ),
+    runs("literal", "bigint", "1n: a whole number of any size"),
     refused("literal", "regex", "/a/"),
     // Operators.
     runs(
@@ -178,7 +174,11 @@ pub const ROWS: &[Row] = &[
         "!=",
         "between two things that are not nothing: write !==",
     ),
-    refused("binary", "**", "a power: multiply it out, a * a"),
+    refused(
+        "binary",
+        "**",
+        "a power of numbers, where whole numbers of any size have one: multiply it out, a * a",
+    ),
     refused("binary", "&", "bits"),
     refused("binary", "|", "bits"),
     refused("binary", "^", "bits"),

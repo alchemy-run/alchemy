@@ -14,6 +14,7 @@
 /** Every module the cases name, each imported under its own name. */
 export const modules = [
   "Array",
+  "BigDecimal",
   "BigInt",
   "Boolean",
   "Brand",
@@ -37,6 +38,7 @@ export const modules = [
   "Order",
   "Ordering",
   "Predicate",
+  "Rational",
   "Record",
   "Reducer",
   "Result",
@@ -92,6 +94,11 @@ const mKeys = HashMap.make([{ id: 1 }, "one"], [[1, 2], "pair"], [Option.some(1)
 const h0 = HashSet.empty();
 const h1 = HashSet.make(7);
 const h3 = HashSet.make(1, 2, 3);
+const bd = (text) => BigDecimal.fromStringUnsafe(text);
+const exact = (d) => (BigDecimal.isBigDecimal(d) ? [d.value, d.scale] : Option.isOption(d) ? Option.map(d, exact) : d);
+const decimals = ["0", "1", "-1", "1.50", "0.001", "-123.456", "1e3", "12345678901234567890.123456789", "-0.5", "2.5", "3.14159", "100", "0.0000000000000000001", "1e25"].map(bd);
+const q = (text) => Rational.fromStringUnsafe(text);
+const fractions = ["0", "1", "-1", "1/2", "-3/4", "22/7", "6/4", "5/-10", "123456789012345678901234567890/7", "1/1000000000000000000000", "-7"].map(q);
 const shown = (d) => (Duration.isDuration(d) ? [d.value._tag, d.value.millis, d.value.nanos] : d);
 const lengths = [Duration.zero, Duration.millis(1500), Duration.millis(-90061001), Duration.nanos(1n), Duration.nanos(-1500000001n), Duration.millis(1.5), Duration.infinity, Duration.negativeInfinity, Duration.days(400)];
 `;
@@ -1127,7 +1134,97 @@ const hashes: ReadonlyArray<string> = [
   ...d("HashSet.reduce", "h0", "1", "(zero, value) => zero * 10 + value"),
 ];
 
+/** Decimal numbers of any size. Each is shown by its digits and its scale. */
+const bigDecimals: ReadonlyArray<string> = [
+  "[BigDecimal.isBigDecimal(bd('1')), BigDecimal.isBigDecimal(1), BigDecimal.isBigDecimal({ value: 1n, scale: 0 })]",
+  "[BigDecimal.make(123n, 2), BigDecimal.make(0n, 5), BigDecimal.make(-5n, -3), BigDecimal.makeNormalizedUnsafe(12n, 1), BigDecimal.fromBigInt(42n)].map(exact)",
+  "decimals.map((d) => [exact(d), exact(BigDecimal.normalize(d)), BigDecimal.format(d), BigDecimal.toExponential(d), BigDecimal.toNumberUnsafe(d)])",
+  "decimals.map((d) => [BigDecimal.sign(d), exact(BigDecimal.abs(d)), exact(BigDecimal.negate(d)), BigDecimal.isInteger(d), BigDecimal.isZero(d), BigDecimal.isNegative(d), BigDecimal.isPositive(d)])",
+  `["", "0", "-0", "+5", "1.5", ".5", "5.", "1e2", "1E-2", "1.5e+3", "-1.25e-3", "abc", "1.2.3", "1e", "e5", "1e1.5", "--1", "1_000", " 1", "1 ", "0x10", "1e10001", "1e-10001", "00012.3400", "Infinity", "NaN", "1e9007199254740993"].map((text) => exact(BigDecimal.fromString(text)))`,
+  "[0, 1, -1, 1.5, 0.1, 123.456, 1e21, 1e-7, -2.5e-10, 9007199254740991, 0 / 0, 1 / 0, -1 / 0, 0 * -1, 5e-324, 1.7976931348623157e308].map((n) => exact(BigDecimal.fromNumber(n)))",
+  "[exact(BigDecimal.fromNumberUnsafe(1.25)), exact(BigDecimal.fromStringUnsafe('1.25'))]",
+  ...[-2, 0, 1, 3, 30].flatMap((n) => [
+    `decimals.map((d) => exact(BigDecimal.scale(d, ${n})))`,
+    `decimals.map((d) => exact(pipe(d, BigDecimal.scale(${n}))))`,
+    `decimals.map((d) => [exact(BigDecimal.truncate(d, ${n})), exact(BigDecimal.ceil(d, ${n})), exact(BigDecimal.floor(d, ${n})), BigDecimal.digitAt(d, ${n}), pipe(d, BigDecimal.digitAt(${n}))])`,
+    `decimals.map((d) => [exact(pipe(d, BigDecimal.truncate(${n}))), exact(pipe(d, BigDecimal.ceil(${n}))), exact(pipe(d, BigDecimal.floor(${n})))])`,
+    ...[
+      "ceil",
+      "floor",
+      "to-zero",
+      "from-zero",
+      "half-ceil",
+      "half-floor",
+      "half-to-zero",
+      "half-from-zero",
+      "half-even",
+      "half-odd",
+    ].flatMap((mode) => [
+      `decimals.map((d) => exact(BigDecimal.round(d, { scale: ${n}, mode: "${mode}" })))`,
+      `decimals.map((d) => exact(pipe(d, BigDecimal.round({ scale: ${n}, mode: "${mode}" }))))`,
+    ]),
+  ]),
+  "decimals.map((d) => [exact(BigDecimal.truncate(d)), exact(BigDecimal.ceil(d)), exact(BigDecimal.floor(d)), exact(BigDecimal.round(d)), exact(BigDecimal.round(d, { mode: 'half-even' })), exact(BigDecimal.round(d, { scale: 1 }))])",
+  "['0.5', '1.5', '2.5', '-0.5', '-1.5', '-2.5', '0.25', '0.35'].map(bd).map((d) => ['half-even', 'half-odd', 'half-ceil', 'half-floor', 'half-to-zero', 'half-from-zero'].map((mode) => exact(BigDecimal.round(d, { mode, scale: d.scale - 1 }))))",
+  "decimals.flatMap((a) => decimals.map((b) => [exact(BigDecimal.sum(a, b)), exact(BigDecimal.subtract(a, b)), exact(BigDecimal.multiply(a, b)), exact(BigDecimal.divide(a, b)), exact(BigDecimal.remainder(a, b))]))",
+  "decimals.flatMap((a) => decimals.map((b) => [exact(pipe(a, BigDecimal.sum(b))), exact(pipe(a, BigDecimal.subtract(b))), exact(pipe(a, BigDecimal.multiply(b))), exact(pipe(a, BigDecimal.divide(b))), exact(pipe(a, BigDecimal.remainder(b)))]))",
+  "decimals.flatMap((a) => decimals.map((b) => [BigDecimal.Order(a, b), BigDecimal.Equivalence(a, b), BigDecimal.equals(a, b), BigDecimal.equals(b)(a), Equal.equals(a, b), BigDecimal.isLessThan(a, b), BigDecimal.isLessThanOrEqualTo(a, b), BigDecimal.isGreaterThan(a, b), BigDecimal.isGreaterThanOrEqualTo(a, b)]))",
+  "decimals.flatMap((a) => decimals.map((b) => [exact(BigDecimal.min(a, b)), exact(BigDecimal.max(a, b)), pipe(a, BigDecimal.isLessThan(b))]))",
+  "[BigDecimal.Order(bd('1e200'), bd('1e-200')), BigDecimal.Order(bd('-1e200'), bd('-1e-200')), BigDecimal.Order(bd('1e-200'), bd('1.5e-200')), BigDecimal.Order(BigDecimal.make(15n, 300), BigDecimal.make(15n, 1)), Equal.equals(BigDecimal.make(1500n, 3), bd('1.5')), Equal.equals(BigDecimal.make(1500n, 3), bd('1.6'))]",
+  "decimals.map((d) => [BigDecimal.between(d, { minimum: bd('0'), maximum: bd('2.5') }), pipe(d, BigDecimal.between({ minimum: bd('0'), maximum: bd('2.5') })), exact(BigDecimal.clamp(d, { minimum: bd('0'), maximum: bd('2.5') })), exact(pipe(d, BigDecimal.clamp({ minimum: bd('0'), maximum: bd('2.5') })))])",
+  "[exact(BigDecimal.divideUnsafe(bd('1'), bd('3'))), exact(BigDecimal.divideUnsafe(bd('0'), bd('3'))), exact(BigDecimal.divideUnsafe(bd('2'), bd('2.0'))), exact(pipe(bd('10'), BigDecimal.divideUnsafe(bd('4')))), exact(BigDecimal.divideUnsafe(bd('-22'), bd('7'))), exact(BigDecimal.divideUnsafe(bd('2'), bd('3')))]",
+  "[exact(BigDecimal.remainderUnsafe(bd('10.5'), bd('3'))), exact(pipe(bd('-10.5'), BigDecimal.remainderUnsafe(bd('0.4'))))]",
+  "[exact(BigDecimal.sumAll(decimals)), exact(BigDecimal.sumAll([])), exact(BigDecimal.multiplyAll([bd('1.5'), bd('-2'), bd('0.25')])), exact(BigDecimal.multiplyAll([bd('1.5'), bd('0'), bd('2')])), exact(BigDecimal.multiplyAll([]))]",
+  "[1n, 4n, 5n, 9n, -4n, -5n, 49n, 51n, 0n].map(BigDecimal.roundTerminal)",
+];
+
+/** Fractions of whole numbers of any size. */
+const rationals: ReadonlyArray<string> = [
+  "[Rational.isRational(q('1/2')), Rational.isRational(0.5), Rational.isRational({ numerator: 1n, denominator: 2n })]",
+  "[Rational.make(6n, 4n), Rational.make(1n, 0n), Rational.make(-3n, -9n), Rational.make(3n, -9n), Rational.make(0n, 5n), Rational.makeUnsafe(10n, 4n), Rational.fromBigInt(7n)]",
+  "fractions.map((f) => [f.numerator, f.denominator, Rational.format(f), Rational.sign(f), Rational.negate(f), Rational.abs(f), Rational.isZero(f), Rational.isNegative(f), Rational.isPositive(f), Rational.isInteger(f), Rational.toNumberUnsafe(f)])",
+  `["1/2", "-3/4", "+5", "7", "1/0", "0/5", "", "/", "1/", "/2", "1/2/3", "1.5", " 1/2", "1 /2", "a/b", "-6/-4", "+6/+4", "1/2\\n", "0x10"].map(Rational.fromString)`,
+  "[0, 1, -1, 0.5, 0.1, -2.75, 1e21, 1e-60, 1.7976931348623157e308, 0 / 0, 1 / 0, -1 / 0, 0 * -1, 123.456].map(Rational.fromNumber)",
+  "[Rational.fromNumberUnsafe(0.75), Rational.fromStringUnsafe('3/9')]",
+  "['0', '1.5', '-0.125', '1e3', '2.50', '1e-3', '123.456'].map((text) => Rational.fromBigDecimal(bd(text)))",
+  "[0.1, 1 / 3, 2 / 3, 1e21, 1e-60, 1.7976931348623157e308, 123.456, 0.30000000000000004, 9007199254740993].map((n) => Rational.toNumberUnsafe(Rational.fromNumberUnsafe(n)))",
+  "[Rational.toNumberUnsafe(q('1/3')), Rational.toNumberUnsafe(q('2/3')), Rational.toNumberUnsafe(q('-1/7')), Rational.toNumberUnsafe(Rational.makeUnsafe(10n ** 400n, 1n)), Rational.toNumberUnsafe(Rational.makeUnsafe(1n, 10n ** 400n)), Rational.toNumberUnsafe(Rational.makeUnsafe(1n, 2n ** 1074n)), Rational.toNumberUnsafe(Rational.makeUnsafe(3n, 2n ** 1075n)), Rational.toNumberUnsafe(Rational.makeUnsafe(1n, 2n ** 1075n)), Rational.toNumberUnsafe(Rational.makeUnsafe(2n ** 1024n, 1n)), Rational.toNumberUnsafe(Rational.makeUnsafe(2n ** 1024n - 2n ** 970n, 1n)), Rational.toNumberUnsafe(Rational.makeUnsafe(7n, 2n ** 1030n)), Rational.toNumberUnsafe(Rational.makeUnsafe(10n ** 400n + 1n, 10n ** 399n)), Rational.toNumberUnsafe(Rational.makeUnsafe(9007199254740993n, 1n)), Rational.toNumberUnsafe(Rational.makeUnsafe(9007199254740995n, 2n))]",
+  "fractions.flatMap((a) => fractions.map((b) => [Rational.sum(a, b), Rational.subtract(a, b), Rational.multiply(a, b), Rational.divide(a, b), pipe(a, Rational.sum(b)), pipe(a, Rational.subtract(b)), pipe(a, Rational.multiply(b)), pipe(a, Rational.divide(b))]))",
+  "fractions.flatMap((a) => fractions.map((b) => [Rational.Order(a, b), Rational.Equivalence(a, b), Rational.equals(a, b), Rational.equals(b)(a), Equal.equals(a, b), Rational.isLessThan(a, b), Rational.isLessThanOrEqualTo(a, b), Rational.isGreaterThan(a, b), Rational.isGreaterThanOrEqualTo(a, b), Rational.min(a, b), Rational.max(a, b)]))",
+  "fractions.map((f) => [Rational.between(f, { minimum: q('0'), maximum: q('3/2') }), pipe(f, Rational.between({ minimum: q('0'), maximum: q('3/2') })), Rational.clamp(f, { minimum: q('0'), maximum: q('3/2') }), pipe(f, Rational.clamp({ minimum: q('0'), maximum: q('3/2') }))])",
+  "[Rational.divideUnsafe(q('1/2'), q('-3/4')), pipe(q('1/2'), Rational.divideUnsafe(q('5')))]",
+  "[Rational.sumAll(fractions), Rational.sumAll([]), Rational.multiplyAll([q('1/2'), q('-2/3'), q('9')]), Rational.multiplyAll([q('1/2'), q('0'), q('9')]), Rational.multiplyAll([])]",
+  ...[-3, -1, 0, 1, 2, 5].flatMap((power) => [
+    `fractions.map((f) => Rational.pow(f, ${power}))`,
+    `fractions.map((f) => pipe(f, Rational.pow(${power})))`,
+  ]),
+  "[Rational.powUnsafe(q('2/3'), 3), pipe(q('2/3'), Rational.powUnsafe(-2))]",
+  ...[1, 2, 3, 4].flatMap((degree) => [
+    `["0", "1", "-1", "4/9", "-8/27", "16/81", "2", "1/2", "-4/9", "1000000/1"].map(q).map((f) => Rational.nthRoot(f, ${degree}))`,
+    `["4/9", "-8/27", "2"].map(q).map((f) => pipe(f, Rational.nthRoot(${degree})))`,
+  ]),
+  "[Rational.nthRootUnsafe(q('4/9'), 2), pipe(q('-8/27'), Rational.nthRootUnsafe(3))]",
+  ...[
+    "to-zero",
+    "from-zero",
+    "ceil",
+    "floor",
+    "half-ceil",
+    "half-floor",
+    "half-to-zero",
+    "half-from-zero",
+    "half-even",
+    "half-odd",
+  ].flatMap((mode) => [
+    `["1/3", "-1/3", "1/2", "-1/2", "3/2", "-3/2", "5/2", "22/7", "1/8", "-5/8", "7"].map(q).flatMap((f) => [0, 1, 2, -1].map((scale) => exact(Rational.toBigDecimal(f, { scale, mode: "${mode}" }))))`,
+    `exact(pipe(q("2/3"), Rational.toBigDecimal({ scale: 3, mode: "${mode}" })))`,
+  ]),
+  "[exact(Rational.toBigDecimal(q('2/3'), { scale: 5 })), exact(Rational.toBigDecimal(q('-2/3'), { scale: 0 }))]",
+];
+
 export const library: ReadonlyArray<string> = [
+  ...rationals,
+  ...bigDecimals,
   ...hashes,
   ...chunks,
   ...durations,
@@ -1170,6 +1267,10 @@ export const pool: ReadonlyArray<string> = [
   "Duration.nanos(5n)",
   "Cause.fail(1)",
   "Chunk.make(3, 1, 2)",
+  'bd("12.50")',
+  'q("3/4")',
+  'q("-5")',
+  'bd("-0.003")',
   "HashMap.make(['a', 1], ['b', 2])",
   "HashMap.make(['a', 1])",
   "HashSet.make(1, 2)",
@@ -1206,4 +1307,18 @@ export const pool: ReadonlyArray<string> = [
 export const unfuzzed: ReadonlyArray<string> = ["Effect", "Data", "Brand"];
 
 /** Functions the real library never comes back from, given what they are not written for. */
-export const endless: ReadonlyArray<string> = ["BigInt.gcd", "BigInt.lcm"];
+export const endless: ReadonlyArray<string> = [
+  "BigInt.gcd",
+  "BigInt.lcm",
+  // Each of these brings a fraction to its lowest terms with the same loop.
+  "Rational.make",
+  "Rational.makeUnsafe",
+  "Rational.sum",
+  "Rational.subtract",
+  "Rational.multiply",
+  "Rational.divide",
+  "Rational.divideUnsafe",
+  "Rational.sumAll",
+  "Rational.multiplyAll",
+  "Rational.fromBigDecimal",
+];

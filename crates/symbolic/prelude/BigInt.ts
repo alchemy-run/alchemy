@@ -53,44 +53,16 @@ export const sqrtUnsafe = (n) => {
 };
 export const sqrt = (n) =>
   isGreaterThanOrEqualTo(n, 0n) ? Option.some(sqrtUnsafe(n)) : Option.none();
-// Whether a whole number above nought, to a power, is past another: multiplied out one
-// step at a time, and asked before each step, so nothing bigger than the other is made.
-const pastPower = (x, degree, most) => {
-  let made = 1n;
-  for (let i = 0; i < degree; i++) {
-    if (made > most / x) return true;
-    made = made * x;
-  }
-  return false;
-};
 // The biggest whole number whose power is not past the one given. The library comes to
-// it by steps from a guess: there is one such number, and here it is found between two.
+// it by steps from a guess: there is one such number, and the engine finds it itself.
 const rootFloor = (self, degree) => {
   if (self < 2n || degree === 1) {
     return self;
   }
-  let bits = 0;
-  for (let rest = self; rest > 0n; rest = rest / 2n) {
-    bits++;
-  }
-  if (degree >= bits) {
+  if (degree >= Internal.bits(self)) {
     return 1n;
   }
-  let low = 1n;
-  let high = 2n;
-  while (!pastPower(high, degree, self)) {
-    low = high;
-    high = high * 2n;
-  }
-  while (high - low > 1n) {
-    const middle = (low + high) / 2n;
-    if (pastPower(middle, degree, self)) {
-      high = middle;
-    } else {
-      low = middle;
-    }
-  }
-  return low;
+  return Internal.root(self, degree);
 };
 export const nthRoot = dual(2, (self, degree) => {
   if (!Internal.isSafeInteger(degree) || degree < 1) {

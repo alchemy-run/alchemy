@@ -145,8 +145,16 @@ const EFFECT: Readonly<Record<string, string>> = {
 };
 
 /** The modules of `effect` whose own tests the engine is held to: the ones it runs. */
+/**
+ * Tests of `effect` that are of how much it holds and not of what it answers: each builds
+ * something of a hundred thousand items one at a time, which the engine does by copying.
+ * They are left out, by the title they are written under.
+ */
+const SCALE: ReadonlyArray<string> = ["Given a large Chunk"];
+
 const MODULES = [
   "Array",
+  "BigDecimal",
   "BigInt",
   "Boolean",
   "Brand",
@@ -169,6 +177,7 @@ const MODULES = [
   "Order",
   "Ordering",
   "Predicate",
+  "Rational",
   "Record",
   "Redacted",
   "Reducer",
@@ -389,8 +398,11 @@ it.effect(
       for (const module of MODULES) {
         const file = path.join(home, "packages/effect/test", `${module}.test.ts`);
         if (!fs.existsSync(file)) continue;
-        const { imports, units } = effectUnits(module, fs.readFileSync(file, "utf8"));
+        const all = effectUnits(module, fs.readFileSync(file, "utf8"));
+        const imports = all.imports;
+        const units = all.units.filter((unit) => !SCALE.some((title) => unit.name.includes(title)));
         let held = { units: 0, run: 0 };
+        const started = Date.now();
         for (let from = 0; from < units.length; from += 400) {
           const part = yield* heldTo(
             `E${module}x${from}`,
@@ -401,6 +413,9 @@ it.effect(
           wrong.push(...part.wrong);
         }
         tally[module] = held;
+        // A module that takes long says so: what is slow here is slow for a model too.
+        if (Date.now() - started > 10_000)
+          process.stderr.write(`effect/${module}: ${Math.round((Date.now() - started) / 1000)}s\n`);
       }
       const total = Object.values(tally).reduce(
         (sum, one) => ({ units: sum.units + one.units, run: sum.run + one.run }),

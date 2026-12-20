@@ -49,6 +49,10 @@ pub const NAMES: &[&str] = &[
     "bigint",
     "failWith",
     "whole",
+    "power",
+    "bits",
+    "root",
+    "twoTo",
     "made",
 ];
 
@@ -419,7 +423,7 @@ impl Program {
             // `Number(value)`: a text is the number written in it.
             "number" => match next() {
                 Value::Str(text) => Ok(Value::Num(number_of(&text))),
-                Value::Big(value) => Ok(Value::Num(value as f64)),
+                Value::Big(value) => Ok(Value::Num(crate::ir::number_of_whole(&value))),
                 Value::Arr(_) | Value::Obj(_) | Value::Fn(_) | Value::Lib(_) => {
                     unread(line, "something made, turned into a number")
                 }
@@ -551,11 +555,63 @@ impl Program {
             "failWith" => Ok(Value::Lib(Arc::new(Lib::Effect(
                 crate::ir::Effect::Cause(next()),
             )))),
+            // `left ** right`: of whole numbers of any size, multiplied out. A power below
+            // nought throws, and of numbers it is not followed: the last digit of one is
+            // not the same on every machine.
+            "power" => match (next(), next()) {
+                (Value::Big(base), Value::Big(power)) => {
+                    use num_traits::ToPrimitive;
+                    let Some(power) = power.to_u32() else {
+                        return unread(
+                            line,
+                            "a whole number to a power below nought, which throws, or one too big",
+                        );
+                    };
+                    if base.bits().saturating_mul(u64::from(power)) > crate::ir::MOST_BITS {
+                        return unread(line, "a whole number to a power too big to hold");
+                    }
+                    Ok(Value::big(num_traits::Pow::pow(&*base, power)))
+                }
+                _ => unread(line, "the operator **"),
+            },
+            // Two to a whole power, as a number: every one there is is written exactly, the
+            // ones past the biggest are without end, and the ones below the smallest nought.
+            "twoTo" => match next() {
+                Value::Num(power) if power.fract() == 0.0 => Ok(Value::Num(if power > 1023.0 {
+                    f64::INFINITY
+                } else if power < -1074.0 {
+                    0.0
+                } else if power >= -1022.0 {
+                    f64::from_bits(((power as i64 + 1023) as u64) << 52)
+                } else {
+                    f64::from_bits(1u64 << (power as i64 + 1074))
+                })),
+                _ => unread(line, "two to a power that is no whole number"),
+            },
+            // The biggest whole number whose power of a degree is not past one above nought.
+            "root" => match (next(), next()) {
+                (Value::Big(whole), Value::Num(degree))
+                    if whole.sign() == num_bigint::Sign::Plus
+                        && degree.fract() == 0.0
+                        && (1.0..4_294_967_296.0).contains(&degree) =>
+                {
+                    Ok(Value::big(root(&whole, degree as u32)))
+                }
+                _ => unread(
+                    line,
+                    "a root of what is no whole number above nought, or of no whole degree",
+                ),
+            },
+            // How many bits a whole number is written in, without its sign: one for nought.
+            "bits" => match next() {
+                Value::Big(whole) => Ok(Value::Num(whole.bits().max(1) as f64)),
+                _ => unread(line, "the bits of something that is no whole number of any size"),
+            },
             // The whole number a text writes, as `BigInt(text)` reads one: nothing where it
             // writes none, which is where `BigInt` throws.
             "whole" => match next() {
                 Value::Str(text) => match whole(text.trim_matches(blank)) {
-                    Some(Some(value)) => Ok(Value::Big(value)),
+                    Some(Some(value)) => Ok(Value::big(value)),
                     Some(None) => unread(line, "a text that writes a whole number too big to hold"),
                     None => Ok(Value::Undef),
                 },
@@ -828,18 +884,13 @@ impl Program {
             // of any size. Anything else throws.
             "bigint" => match next() {
                 Value::Big(value) => Ok(Value::Big(value)),
-                Value::Num(number)
-                    if number.is_finite()
-                        && number.fract() == 0.0
-                        // A whole number is held as it is: every one this size is one a
-                        // number writes without rounding.
-                        && number.abs() < 1.329e36 =>
-                {
-                    Ok(Value::Big(number as i128))
+                // A whole number is held as it is, every bit of it.
+                Value::Num(number) if number.is_finite() && number.fract() == 0.0 => {
+                    Ok(Value::big(crate::ir::whole_of(number)))
                 }
-                Value::Bool(value) => Ok(Value::Big(i128::from(value))),
+                Value::Bool(value) => Ok(Value::big(crate::ir::Whole::from(u8::from(value)))),
                 Value::Str(text) => match whole(text.trim_matches(blank)) {
-                    Some(Some(value)) => Ok(Value::Big(value)),
+                    Some(Some(value)) => Ok(Value::big(value)),
                     Some(None) => unread(
                         line,
                         "BigInt of a text that writes a whole number too big to hold",
@@ -1112,9 +1163,40 @@ impl Program {
     }
 }
 
+/// The biggest whole number whose power of a degree is not past one above nought.
+fn root(whole: &crate::ir::Whole, degree: u32) -> crate::ir::Whole {
+    use crate::ir::Whole;
+    if degree == 1 {
+        return whole.clone();
+    }
+    if degree == 2 {
+        return whole.sqrt();
+    }
+    // It is written in no more bits than this: found between nought and the first number
+    // past them, by halves. A number to the degree is past the one given where it is
+    // written in more bits than that one has, which is asked before it is multiplied out.
+    let most = whole.bits() / u64::from(degree) + 1;
+    if most > 4_096 {
+        return whole.nth_root(degree);
+    }
+    let (mut low, mut high) = (Whole::from(0u8), Whole::from(1u8) << (most as usize));
+    while &high - &low > Whole::from(1u8) {
+        let middle: Whole = (&low + &high) >> 1usize;
+        let past = (middle.bits() - 1) * u64::from(degree) >= whole.bits()
+            || num_traits::Pow::pow(&middle, degree) > *whole;
+        if past {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    low
+}
+
 /// Fields the library keeps on what it makes, which the engine holds another way: one
 /// read is there in the library, and is not here to answer.
 pub const KEPT: &[(&str, &[&str])] = &[
+    ("BigDecimal", &["normalized"]),
     ("Chunk", &["depth", "left", "right", "backing"]),
     ("HashMap", &["_root", "_size", "_editable", "_edit"]),
     ("HashSet", &["keyMap"]),
@@ -1125,9 +1207,10 @@ pub const KEPT: &[(&str, &[&str])] = &[
 /// digits with a sign before them or none, or digits of another base after `0x`, `0o` or
 /// `0b`, and nought for no text at all. Nothing for a text that writes none, and nothing
 /// held for one too big to hold here.
-fn whole(text: &str) -> Option<Option<i128>> {
+fn whole(text: &str) -> Option<Option<crate::ir::Whole>> {
+    use crate::ir::Whole;
     if text.is_empty() {
-        return Some(Some(0));
+        return Some(Some(Whole::from(0u8)));
     }
     let lower = text.get(..2).map(str::to_ascii_lowercase);
     let (digits, radix, negative) = match lower.as_deref() {
@@ -1142,16 +1225,10 @@ fn whole(text: &str) -> Option<Option<i128>> {
     if digits.is_empty() || !digits.chars().all(|digit| digit.is_digit(radix)) {
         return None;
     }
-    let mut value: i128 = 0;
-    for digit in digits.chars() {
-        let digit = i128::from(digit.to_digit(radix)?);
-        value = match value
-            .checked_mul(i128::from(radix))
-            .and_then(|value| value.checked_add(digit))
-        {
-            Some(value) if value < (1i128 << 120) => value,
-            _ => return Some(None),
-        };
+    // One of more digits than are worth holding is not read.
+    if digits.len() as u64 > crate::ir::MOST_BITS / 4 {
+        return Some(None);
     }
+    let value = Whole::parse_bytes(digits.as_bytes(), radix)?;
     Some(Some(if negative { -value } else { value }))
 }

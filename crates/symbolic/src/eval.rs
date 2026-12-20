@@ -3080,7 +3080,7 @@ impl Program {
                     0,
                     "a whole number of any size negated twice, or made a number of with +",
                 ),
-                Value::Big(value) => Ok(Value::Big(-value)),
+                Value::Big(value) => Ok(Value::big(-(*value).clone())),
                 value => match value.number() {
                     Some(value) => Ok(Value::Num(-value)),
                     None => unread(0, "a text or something made, turned into a number"),
@@ -3127,13 +3127,13 @@ impl Program {
 
 /// A whole number of any size against a number, as the numbers they are: neither is rounded
 /// to the other. What is no number is neither before nor after anything.
-fn against(whole: i128, number: f64) -> Option<std::cmp::Ordering> {
+fn against(whole: &Whole, number: f64) -> Option<std::cmp::Ordering> {
     use std::cmp::Ordering;
     if number.is_nan() {
         return None;
     }
-    // Past what is held here a number is before or after every whole number that is.
-    if number.abs() >= 1.0e37 {
+    // A number without end is before or after every whole number.
+    if number.is_infinite() {
         return Some(if number > 0.0 {
             Ordering::Less
         } else {
@@ -3141,7 +3141,7 @@ fn against(whole: i128, number: f64) -> Option<std::cmp::Ordering> {
         });
     }
     let floor = number.floor();
-    Some(match whole.cmp(&(floor as i128)) {
+    Some(match whole.cmp(&whole_of(floor)) {
         // The same as far as the whole of it: what is left of the number puts it after.
         Ordering::Equal if number > floor => Ordering::Less,
         order => order,
@@ -3170,15 +3170,20 @@ pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Option<Va
             let (Value::Big(a), Value::Big(b)) = (left, right) else {
                 return None;
             };
+            let nought = b.sign() == num_bigint::Sign::NoSign;
             let made = match operator {
-                Binary::Add => a.checked_add(*b),
-                Binary::Sub => a.checked_sub(*b),
-                Binary::Mul => a.checked_mul(*b),
-                Binary::Div => a.checked_div(*b),
-                _ => a.checked_rem(*b),
-            }?;
-            // What is held is what a hundred and twenty bits can: past that it is not followed.
-            (made.unsigned_abs() < (1u128 << 120)).then_some(Value::Big(made))
+                Binary::Add => &**a + &**b,
+                Binary::Sub => &**a - &**b,
+                // One that would be past any size worth holding is not made.
+                Binary::Mul if a.bits() + b.bits() > MOST_BITS => return None,
+                Binary::Mul => &**a * &**b,
+                // By nought it throws. What is left over is dropped, and what is left has
+                // the sign of what was divided, as JavaScript has it.
+                Binary::Div | Binary::Rem if nought => return None,
+                Binary::Div => &**a / &**b,
+                _ => &**a % &**b,
+            };
+            Some(Value::big(made))
         }
         // And one of any size with one that is not: JavaScript throws.
         Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem
@@ -3190,8 +3195,8 @@ pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Option<Va
             let order = match (left, right) {
                 (Value::Big(a), Value::Big(b)) => Some(a.cmp(b)),
                 // A whole number of any size is held against a number as the number it is.
-                (Value::Big(a), b) => against(*a, b.number()?),
-                (a, Value::Big(b)) => against(*b, a.number()?).map(Ordering::reverse),
+                (Value::Big(a), b) => against(a, b.number()?),
+                (a, Value::Big(b)) => against(b, a.number()?).map(Ordering::reverse),
                 (Value::Str(a), Value::Str(b)) => Some(before(a, b)),
                 (Value::Str(_), _) | (_, Value::Str(_)) => return None,
                 (a, b) => {
