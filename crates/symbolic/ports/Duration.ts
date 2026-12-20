@@ -243,8 +243,7 @@ const make = (input) => {
   return Internal.unread("a length of time made of what is no number");
 };
 export const isDuration = (u) => Internal.is(u, "Duration");
-export const isFinite = (self) =>
-  self.value._tag !== "Infinity" && self.value._tag !== "NegativeInfinity";
+//= export isFinite
 export const isZero = (self) => {
   switch (self.value._tag) {
     case "Millis":
@@ -303,123 +302,32 @@ export const negate = (self) => {
       return self.value.nanos === 0n ? self : make(-self.value.nanos);
   }
 };
-export const zero = make(0);
-export const infinity = make(Infinity);
-export const negativeInfinity = make(-Infinity);
-export const nanos = (nanos) => make(nanos);
+//= export zero
+//= export infinity
+//= export negativeInfinity
+//= export nanos
 export const micros = (micros) => make(micros * 1000n);
-export const millis = (millis) => make(millis);
-export const seconds = (seconds) => make(seconds * 1000);
-export const minutes = (minutes) => make(minutes * 60_000);
-export const hours = (hours) => make(hours * 3_600_000);
-export const days = (days) => make(days * 86_400_000);
-export const weeks = (weeks) => make(weeks * 604_800_000);
-export const toMicros = (self) =>
-  match(fromInputUnsafe(self), {
-    onMillis: (millis) => millis * 1_000,
-    onNanos: (nanos) => nanosToUnit(nanos, 1_000),
-    onInfinity: () => Infinity,
-    onNegativeInfinity: () => -Infinity,
-  });
-export const toMillis = (self) =>
-  match(fromInputUnsafe(self), {
-    onMillis: identity,
-    onNanos: (nanos) => nanosToUnit(nanos, 1_000_000),
-    onInfinity: () => Infinity,
-    onNegativeInfinity: () => -Infinity,
-  });
-export const toSeconds = (self) =>
-  match(fromInputUnsafe(self), {
-    onMillis: (millis) => millis / 1_000,
-    onNanos: (nanos) => nanosToUnit(nanos, 1_000_000_000),
-    onInfinity: () => Infinity,
-    onNegativeInfinity: () => -Infinity,
-  });
-export const toMinutes = (self) =>
-  match(fromInputUnsafe(self), {
-    onMillis: (millis) => millis / 60_000,
-    onNanos: (nanos) => nanosToUnit(nanos, 60_000_000_000),
-    onInfinity: () => Infinity,
-    onNegativeInfinity: () => -Infinity,
-  });
-export const toHours = (self) =>
-  match(fromInputUnsafe(self), {
-    onMillis: (millis) => millis / 3_600_000,
-    onNanos: (nanos) => nanosToUnit(nanos, 3_600_000_000_000),
-    onInfinity: () => Infinity,
-    onNegativeInfinity: () => -Infinity,
-  });
-export const toDays = (self) =>
-  match(fromInputUnsafe(self), {
-    onMillis: (millis) => millis / 86_400_000,
-    onNanos: (nanos) => nanosToUnit(nanos, 86_400_000_000_000),
-    onInfinity: () => Infinity,
-    onNegativeInfinity: () => -Infinity,
-  });
-export const toWeeks = (self) =>
-  match(fromInputUnsafe(self), {
-    onMillis: (millis) => millis / 604_800_000,
-    onNanos: (nanos) => nanosToUnit(nanos, 604_800_000_000_000),
-    onInfinity: () => Infinity,
-    onNegativeInfinity: () => -Infinity,
-  });
-export const toNanosUnsafe = (input) => {
-  const self = fromInputUnsafe(input);
-  switch (self.value._tag) {
-    case "Infinity":
-    case "NegativeInfinity":
-      throw new Error("Cannot convert infinite duration to nanos");
-    case "Nanos":
-      return self.value.nanos;
-    case "Millis":
-      return roundMillisToNanos(self.value.millis);
-  }
-};
+//= export millis
+//= export seconds
+//= export minutes
+//= export hours
+//= export days
+//= export weeks
+//= export toMicros
+//= export toMillis
+//= export toSeconds
+//= export toMinutes
+//= export toHours
+//= export toDays
+//= export toWeeks
+//= export toNanosUnsafe
 export const toNanos = (input) => {
   const self = read(input);
   return self === undefined || !isFinite(self) ? Option.none() : Option.some(toNanosUnsafe(self));
 };
-export const toHrTime = (input) => {
-  const self = fromInputUnsafe(input);
-  switch (self.value._tag) {
-    case "Infinity":
-      return [Infinity, 0];
-    case "NegativeInfinity":
-      return [-Infinity, 0];
-    case "Nanos":
-      return nanosToHrTime(self.value.nanos);
-    case "Millis":
-      return nanosToHrTime(roundMillisToNanos(self.value.millis));
-  }
-};
-export const match = dual(2, (self, options) => {
-  switch (self.value._tag) {
-    case "Millis":
-      return options.onMillis(self.value.millis);
-    case "Nanos":
-      return options.onNanos(self.value.nanos);
-    case "Infinity":
-      return options.onInfinity();
-    case "NegativeInfinity":
-      return (options.onNegativeInfinity ?? options.onInfinity)();
-  }
-});
-export const matchPair = dual(3, (self, that, options) => {
-  if (
-    self.value._tag === "Infinity" ||
-    self.value._tag === "NegativeInfinity" ||
-    that.value._tag === "Infinity" ||
-    that.value._tag === "NegativeInfinity"
-  )
-    return options.onInfinity(self, that);
-  if (self.value._tag === "Millis") {
-    return that.value._tag === "Millis"
-      ? options.onMillis(self.value.millis, that.value.millis)
-      : options.onNanos(toNanosUnsafe(self), that.value.nanos);
-  } else {
-    return options.onNanos(self.value.nanos, toNanosUnsafe(that));
-  }
-});
+//= export toHrTime
+//= export match
+//= export matchPair
 export const Order = order.make((self, that) =>
   matchPair(self, that, {
     onMillis: (self, that) => (self < that ? -1 : self > that ? 1 : 0),
@@ -433,16 +341,11 @@ export const Order = order.make((self, that) =>
     },
   }),
 );
-export const between = order.isBetween(Order);
-export const Equivalence = (self, that) =>
-  matchPair(self, that, {
-    onMillis: (self, that) => self === that,
-    onNanos: (self, that) => self === that,
-    onInfinity: (self, that) => self.value._tag === that.value._tag,
-  });
-export const min = order.min(Order);
-export const max = order.max(Order);
-export const clamp = order.clamp(Order);
+//= export between
+//= export Equivalence
+//= export min
+//= export max
+//= export clamp
 export const divide = dual(2, (self, by) => {
   if (!Internal.isFinite(by)) return Option.none();
   if (by === 0) return Option.none();
@@ -497,19 +400,7 @@ export const times = dual(2, (self, times) =>
     onNegativeInfinity: () => (times > 0 ? negativeInfinity : times < 0 ? infinity : zero),
   }),
 );
-export const subtract = dual(2, (self, that) =>
-  matchPair(self, that, {
-    onMillis: (self, that) => make(self - that),
-    onNanos: (self, that) => make(self - that),
-    onInfinity: (self, that) => {
-      const s = self.value._tag;
-      const t = that.value._tag;
-      if (s === "Infinity") return t === "Infinity" ? zero : infinity;
-      if (s === "NegativeInfinity") return t === "NegativeInfinity" ? zero : negativeInfinity;
-      return t === "Infinity" ? negativeInfinity : infinity;
-    },
-  }),
-);
+//= export subtract
 export const sum = dual(2, (self, that) =>
   matchPair(self, that, {
     onMillis: (self, that) => make(self + that),
@@ -525,11 +416,11 @@ export const sum = dual(2, (self, that) =>
     },
   }),
 );
-export const isLessThan = order.isLessThan(Order);
-export const isLessThanOrEqualTo = order.isLessThanOrEqualTo(Order);
-export const isGreaterThan = order.isGreaterThan(Order);
-export const isGreaterThanOrEqualTo = order.isGreaterThanOrEqualTo(Order);
-export const equals = dual(2, (self, that) => Equivalence(self, that));
+//= export isLessThan
+//= export isLessThanOrEqualTo
+//= export isGreaterThan
+//= export isGreaterThanOrEqualTo
+//= export equals
 export const parts = (self) => {
   if (self.value._tag === "Infinity") {
     return {
@@ -569,41 +460,7 @@ export const parts = (self) => {
     nanos: sign * Internal.number(a % 1000000n),
   };
 };
-export const format = (self) => {
-  if (self.value._tag === "Infinity") {
-    return "Infinity";
-  }
-  if (self.value._tag === "NegativeInfinity") {
-    return "-Infinity";
-  }
-  if (isZero(self)) {
-    return "0";
-  }
-  if (isNegative(self)) {
-    return "-" + format(abs(self));
-  }
-  const fragments = parts(self);
-  const pieces = [];
-  if (fragments.days !== 0) {
-    pieces.push(`${fragments.days}d`);
-  }
-  if (fragments.hours !== 0) {
-    pieces.push(`${fragments.hours}h`);
-  }
-  if (fragments.minutes !== 0) {
-    pieces.push(`${fragments.minutes}m`);
-  }
-  if (fragments.seconds !== 0) {
-    pieces.push(`${fragments.seconds}s`);
-  }
-  if (fragments.millis !== 0) {
-    pieces.push(`${fragments.millis}ms`);
-  }
-  if (fragments.nanos !== 0) {
-    pieces.push(`${fragments.nanos}ns`);
-  }
-  return pieces.join(" ");
-};
+//= export format
 // A text with the noughts at its end gone.
 const noughtsOff = (text) => {
   let end = text.length;
@@ -699,6 +556,6 @@ export const fromIso = (input) => {
     signed % 1000000n === 0n && Internal.isSafeInteger(ms) ? millis(ms) : nanos(signed),
   );
 };
-export const ReducerSum = Reducer.make(sum, zero);
-export const CombinerMax = Combiner.max(Order);
-export const CombinerMin = Combiner.min(Order);
+//= export ReducerSum
+//= export CombinerMax
+//= export CombinerMin

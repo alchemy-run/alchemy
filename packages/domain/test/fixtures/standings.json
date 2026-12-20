@@ -226,13 +226,8 @@
     "CrateFilledNoMoreThanPurseDrawn": "checked (not-inductive): FillCrate is not shown to keep it"
   },
   "Gate.Gates": {
-    "NoGateFires": "checked (not-followed): the proof is not followed through Arm: line 34, `LATE` is something only a search runs",
-    "models reached": 4,
-    "not run": ["Gate.model.ts:34: DateTime.isGreaterThan, which the engine has no model for"]
-  },
-  "Guestbook.Visits": {
-    "SignedTheDayItOpened": "reached",
-    "models reached": 14
+    "NoGateFires": "checked (not-followed): the proof is not followed through Arm: line 9000007, `.identical(…)` is something only a search runs",
+    "models reached": 16
   },
   "Guestbook.Visits": {
     "SignedTheDayItOpened": "reached",

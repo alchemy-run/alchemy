@@ -1,9 +1,11 @@
 /**
  * Where each function of `effect` the engine runs came from, and whether it still does.
  *
- * The engine runs the library from `crates/symbolic/prelude/<Module>.ts`: effect's own
- * code, in the TypeScript the engine runs. This script holds each of those to the source
- * it was written from, so that a port cannot go stale unseen:
+ * The engine runs the library from what `crates/symbolic/build.rs` writes of two things:
+ * effect's own code, taken from the `effect` that is installed, and
+ * `crates/symbolic/ports/<Module>.ts`, where what had to be written otherwise is. This
+ * script holds each function to the source it was written from, so that a port cannot go
+ * stale unseen, and holds the ports to keeping none of the library's own code:
  *
  * - `source`: a print of the function as the installed `effect` writes it (and of the
  *   internal files its module is built on). `--check` fails where one changed: the library
@@ -30,7 +32,7 @@ import { binary } from "../src/Native.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, "../../..");
-const prelude = path.join(root, "crates/symbolic/prelude");
+const portsHome = path.join(root, "crates/symbolic/ports");
 const require = createRequire(import.meta.url);
 const effectHome = path.dirname(require.resolve("effect/package.json"));
 const effectVersion = (
@@ -45,6 +47,20 @@ if (program === undefined || !fs.existsSync(program)) {
 const table: ReadonlyArray<{ kind: string; name: string; runs: boolean }> = JSON.parse(
   execFileSync(program, ["--support"], { encoding: "utf8" }),
 );
+/** Each module of the library as the engine runs it: the source it was built with. */
+const prelude: Readonly<Record<string, string>> = JSON.parse(
+  execFileSync(program, ["--prelude"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }),
+);
+/** The names a port leaves to `effect`: each stands where the library's own function goes. */
+const left = (module: string): ReadonlySet<string> => {
+  const file = path.join(portsHome, `${module}.ts`);
+  if (!fs.existsSync(file)) return new Set();
+  return new Set(
+    [...fs.readFileSync(file, "utf8").matchAll(/^\/\/= (?:export )?([\w$]+)$/gm)].map(([, name]) =>
+      name!.replace(/^_|_$/, ""),
+    ),
+  );
+};
 
 /** Code without its comments: what it says is the same however it is explained. */
 const bare = (source: string): string =>
@@ -143,11 +159,8 @@ const ports = (): Ports => {
   const ours = printed(
     Object.fromEntries(
       modules
-        .filter((module) => fs.existsSync(path.join(prelude, `${module}.ts`)))
-        .map((module) => [
-          module,
-          bare(fs.readFileSync(path.join(prelude, `${module}.ts`), "utf8")),
-        ]),
+        .filter((module) => prelude[module] !== undefined)
+        .map((module) => [module, bare(prelude[module]!)]),
     ),
   );
   // What a module is built on that is not its own: a change there is a change to it.
@@ -222,6 +235,20 @@ if (flags.has("--write")) {
       if (now.modules[module]?.[name] === undefined)
         moved.push(`${module}.${name}: no longer runs`);
     }
+  }
+  // None of the library's own code is kept in this repository: a function a port writes
+  // exactly as the library does is left to the library.
+  const copied = Object.entries(now.modules).flatMap(([module, functions]) => {
+    const taken = left(module);
+    return Object.entries(functions)
+      .filter(([name, port]) => port.same === true && !taken.has(name))
+      .map(([name]) => `${module}.${name}`);
+  });
+  if (copied.length > 0) {
+    console.error(
+      `These are written in crates/symbolic/ports exactly as effect writes them. Put \`//= export name\` in the place of each, and the engine takes it from effect when it is built:\n  ${copied.join("\n  ")}`,
+    );
+    process.exit(1);
   }
   if (moved.length > 0) {
     console.error(

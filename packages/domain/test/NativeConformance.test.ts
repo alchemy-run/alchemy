@@ -162,6 +162,7 @@ const MODULES = [
   "Chunk",
   "Combiner",
   "Data",
+  "DateTime",
   "Duration",
   "Equal",
   "Equivalence",

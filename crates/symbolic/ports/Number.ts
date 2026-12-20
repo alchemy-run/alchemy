@@ -10,48 +10,31 @@ const isFinite = (n) => typeof n === "number" && n - n === 0;
 
 export const Number = Internal.number;
 export const isNumber = Predicate.isNumber;
-export const sum = dual(2, (self, that) => self + that);
-export const multiply = dual(2, (self, that) => self * that);
-export const subtract = dual(2, (self, that) => self - that);
-export const divide = dual(2, (self, that) =>
-  that === 0 ? Option.none() : Option.some(self / that),
-);
+//= export sum
+//= export multiply
+//= export subtract
+//= export divide
 export const divideUnsafe = dual(2, (self, that) => {
   if (that === 0) {
     throw new RangeError("Division by zero");
   }
   return self / that;
 });
-export const increment = (n) => n + 1;
-export const decrement = (n) => n - 1;
-export const Order = order.Number;
-export const Equivalence = Equ.Number;
-export const isLessThan = order.isLessThan(Order);
-export const isLessThanOrEqualTo = order.isLessThanOrEqualTo(Order);
-export const isGreaterThan = order.isGreaterThan(Order);
-export const isGreaterThanOrEqualTo = order.isGreaterThanOrEqualTo(Order);
-export const between = order.isBetween(Order);
-export const clamp = order.clamp(Order);
-export const min = order.min(Order);
-export const max = order.max(Order);
-export const sign = (n) => Order(n, 0);
-export const sumAll = (collection) => {
-  let out = 0;
-  for (const n of collection) {
-    out += n;
-  }
-  return out;
-};
-export const multiplyAll = (collection) => {
-  let out = 1;
-  for (const n of collection) {
-    if (n === 0) {
-      return 0;
-    }
-    out *= n;
-  }
-  return out;
-};
+//= export increment
+//= export decrement
+//= export Order
+//= export Equivalence
+//= export isLessThan
+//= export isLessThanOrEqualTo
+//= export isGreaterThan
+//= export isGreaterThanOrEqualTo
+//= export between
+//= export clamp
+//= export min
+//= export max
+//= export sign
+//= export sumAll
+//= export multiplyAll
 export const remainder = dual(2, (self, divisor) => {
   if (!isFinite(self) || !isFinite(divisor) || divisor === 0) {
     return NaN;
@@ -99,18 +82,7 @@ export const round = dual(2, (self, precision) => {
   }
   return Math.round(self * factor) / factor;
 });
-export const ReducerSum = Reducer.make((a, b) => a + b, 0);
-export const ReducerMultiply = Reducer.make(
-  (a, b) => a * b,
-  1,
-  (collection) => {
-    let acc = 1;
-    for (const n of collection) {
-      if (n === 0) return 0;
-      acc *= n;
-    }
-    return acc;
-  },
-);
-export const ReducerMax = Reducer.make((a, b) => Math.max(a, b), -Infinity);
-export const ReducerMin = Reducer.make((a, b) => Math.min(a, b), Infinity);
+//= export ReducerSum
+//= export ReducerMultiply
+//= export ReducerMax
+//= export ReducerMin

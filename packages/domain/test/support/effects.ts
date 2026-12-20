@@ -203,6 +203,12 @@ const combinators: ReadonlyArray<string> = [
 
 /** How an effect ended, and what runs when it does. */
 const endings: ReadonlyArray<string> = [
+  // The time now is a moment in UTC, after 1970 and before the last day there is.
+  "Effect.map(DateTime.now, (now) => [DateTime.isDateTime(now), DateTime.isUtc(now)])",
+  "Effect.gen(function* () { const now = yield* DateTime.now; return DateTime.isGreaterThan(now, DateTime.makeUnsafe(0)); })",
+  "DateTime.isFuture(DateTime.makeUnsafe(8.6e15))",
+  "DateTime.isPast(DateTime.makeUnsafe(8.6e15))",
+  "DateTime.isPast(DateTime.makeUnsafe(0))",
   // An error the library makes is an effect that fails with itself.
   "caught(Effect.gen(function* () { return yield* new Cause.TimeoutError('late'); }))",
   "caught(Effect.fail(new Cause.NoSuchElementError('gone')))",

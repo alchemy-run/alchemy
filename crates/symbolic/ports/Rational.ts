@@ -49,15 +49,9 @@ const multiplyCoprime = (n1, d1, n2, d2) => {
 const zero = canonical(bigint0, bigint1);
 const one = canonical(bigint1, bigint1);
 export const isRational = (u) => Internal.is(u, "Rational");
-export const make = (numerator, denominator) =>
-  denominator === bigint0 ? Option.none() : Option.some(reduce(numerator, denominator));
-export const makeUnsafe = (numerator, denominator) => {
-  if (denominator === bigint0) {
-    throw new RangeError("Denominator must be non-zero");
-  }
-  return reduce(numerator, denominator);
-};
-export const fromBigInt = (n) => canonical(n, bigint1);
+//= export make
+//= export makeUnsafe
+//= export fromBigInt
 export const fromBigDecimal = (n) => {
   const normalized = BigDecimal.normalize(n);
   return normalized.scale >= 0
@@ -79,8 +73,7 @@ export const fromNumber = (n) => {
   }
   return Option.some(reduce(Internal.bigint(scaled), bigint2 ** Internal.bigint(exponent)));
 };
-export const fromNumberUnsafe = (n) =>
-  Option.getOrThrowWith(fromNumber(n), () => new RangeError(`Number must be finite, got ${n}`));
+//= export fromNumberUnsafe
 export const fromString = (s) => {
   // Digits with a sign before them or none, and the same again after a `/` or nothing.
   const parts = s.split("/");
@@ -89,46 +82,14 @@ export const fromString = (s) => {
   }
   return make(Internal.bigint(parts[0]), parts.length === 1 ? bigint1 : Internal.bigint(parts[1]));
 };
-export const fromStringUnsafe = (s) =>
-  Option.getOrThrowWith(fromString(s), () => new Error(`Invalid rational string: ${s}`));
-export const sum = dual(2, (self, that) =>
-  sumCoprime(self.numerator, self.denominator, that.numerator, that.denominator),
-);
-export const sumAll = (collection) => {
-  let out = zero;
-  for (const n of collection) {
-    out = sum(out, n);
-  }
-  return out;
-};
-export const subtract = dual(2, (self, that) =>
-  sumCoprime(self.numerator, self.denominator, -that.numerator, that.denominator),
-);
-export const multiply = dual(2, (self, that) =>
-  multiplyCoprime(self.numerator, self.denominator, that.numerator, that.denominator),
-);
-export const multiplyAll = (collection) => {
-  let out = one;
-  for (const n of collection) {
-    if (n.numerator === bigint0) {
-      return zero;
-    }
-    out = multiply(out, n);
-  }
-  return out;
-};
-export const divide = dual(2, (self, that) =>
-  that.numerator === bigint0
-    ? Option.none()
-    : Option.some(
-        that.numerator < bigint0
-          ? multiplyCoprime(self.numerator, self.denominator, -that.denominator, -that.numerator)
-          : multiplyCoprime(self.numerator, self.denominator, that.denominator, that.numerator),
-      ),
-);
-export const divideUnsafe = dual(2, (self, that) =>
-  Option.getOrThrowWith(divide(self, that), divisionByZero),
-);
+//= export fromStringUnsafe
+//= export sum
+//= export sumAll
+//= export subtract
+//= export multiply
+//= export multiplyAll
+//= export divide
+//= export divideUnsafe
 const divisionByZero = () => new RangeError("Division by zero");
 export const pow = dual(2, (self, exponent) => {
   if (!Internal.isSafeInteger(exponent)) {
@@ -151,53 +112,38 @@ export const pow = dual(2, (self, exponent) => {
     numerator < bigint0 ? canonical(-denominator, -numerator) : canonical(denominator, numerator),
   );
 });
-export const powUnsafe = dual(2, (self, exponent) =>
-  Option.getOrThrowWith(pow(self, exponent), divisionByZero),
-);
+//= export powUnsafe
 const exactRoot = (n, degree) =>
   Option.filter(
     BI.nthRoot(n, degree),
     (r) => (BI.abs(r) <= bigint1 ? r : r ** Internal.bigint(degree)) === n,
   );
-export const nthRoot = dual(2, (self, degree) =>
-  Option.flatMap(exactRoot(self.numerator, degree), (numerator) =>
-    Option.map(exactRoot(self.denominator, degree), (denominator) =>
-      canonical(numerator, denominator),
-    ),
-  ),
-);
-export const nthRootUnsafe = dual(2, (self, degree) =>
-  Option.getOrThrowWith(
-    nthRoot(self, degree),
-    () => new RangeError(`Cannot take a rational root of degree ${degree} of ${format(self)}`),
-  ),
-);
-export const negate = (n) => canonical(-n.numerator, n.denominator);
-export const abs = (n) => (n.numerator < bigint0 ? negate(n) : n);
-export const sign = (n) => (n.numerator === bigint0 ? 0 : n.numerator < bigint0 ? -1 : 1);
+//= export nthRoot
+//= export nthRootUnsafe
+//= export negate
+//= export abs
+//= export sign
 const compare = (self, that) => {
   const left = self.numerator * that.denominator;
   const right = that.numerator * self.denominator;
   return left < right ? -1 : left > right ? 1 : 0;
 };
-export const Order = order.make(compare);
-export const Equivalence = Equ.make(
-  (self, that) => self.numerator === that.numerator && self.denominator === that.denominator,
-);
-export const equals = dual(2, (self, that) => Equivalence(self, that));
-export const isLessThan = order.isLessThan(Order);
-export const isLessThanOrEqualTo = order.isLessThanOrEqualTo(Order);
-export const isGreaterThan = order.isGreaterThan(Order);
-export const isGreaterThanOrEqualTo = order.isGreaterThanOrEqualTo(Order);
-export const between = order.isBetween(Order);
-export const clamp = order.clamp(Order);
-export const min = order.min(Order);
-export const max = order.max(Order);
-export const isZero = (n) => n.numerator === bigint0;
-export const isNegative = (n) => n.numerator < bigint0;
-export const isPositive = (n) => n.numerator > bigint0;
-export const isInteger = (n) => n.denominator === bigint1;
-export const format = (n) => `${n.numerator}/${n.denominator}`;
+//= export Order
+//= export Equivalence
+//= export equals
+//= export isLessThan
+//= export isLessThanOrEqualTo
+//= export isGreaterThan
+//= export isGreaterThanOrEqualTo
+//= export between
+//= export clamp
+//= export min
+//= export max
+//= export isZero
+//= export isNegative
+//= export isPositive
+//= export isInteger
+//= export format
 const bitLength = (n) => Internal.bits(n);
 export const toNumberUnsafe = (n) => {
   if (n.numerator === bigint0) {

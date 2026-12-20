@@ -7,6 +7,7 @@ import { afterAll, beforeAll, expect, it } from "@effect/vitest";
 import * as BigDecimal from "effect/BigDecimal";
 import * as Cause from "effect/Cause";
 import * as Chunk from "effect/Chunk";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -454,6 +455,30 @@ const literal = (value: unknown): string | undefined => {
     }
   }
   if (Cause.isUnknownError(value)) return undefined;
+  // A moment, as the library makes one at the same time, in UTC or a fixed time from it.
+  if (DateTime.isDateTime(value)) {
+    if (Object.getPrototypeOf(value) === Object.prototype) return undefined;
+    // One at no time is the same as nothing but itself: no model writes it again.
+    if (typeof value.epochMilliseconds !== "number" || Number.isNaN(value.epochMilliseconds)) {
+      return undefined;
+    }
+    const at = written(value.epochMilliseconds);
+    if (value._tag === "Utc") return `DateTime.mapEpochMillis(DateTime.makeUnsafe(0), () => ${at})`;
+    const zone = value.zone;
+    return DateTime.isTimeZoneOffset(zone) &&
+      typeof zone.offset === "number" &&
+      !Number.isNaN(zone.offset)
+      ? `DateTime.mapEpochMillis(DateTime.makeZonedUnsafe(0, { timeZone: DateTime.zoneMakeOffset(${written(zone.offset)}) }), () => ${at})`
+      : undefined;
+  }
+  if (DateTime.isTimeZone(value)) {
+    if (Object.getPrototypeOf(value) === Object.prototype) return undefined;
+    return DateTime.isTimeZoneOffset(value) &&
+      typeof value.offset === "number" &&
+      !Number.isNaN(value.offset)
+      ? `DateTime.zoneMakeOffset(${written(value.offset)})`
+      : undefined;
+  }
   // A length of time, as the library makes one that holds the same.
   if (Duration.isDuration(value)) {
     const held = value.value;
@@ -1092,6 +1117,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
 import { pipe } from "effect/Function";
 export class Nope extends Domain.Rejection("Nope", {}) {}

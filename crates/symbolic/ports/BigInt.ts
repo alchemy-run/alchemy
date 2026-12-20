@@ -11,25 +11,25 @@ import * as Reducer from "./Reducer.ts";
 
 export const BigInt = Internal.bigint;
 export const isBigInt = Predicate.isBigInt;
-export const sum = dual(2, (self, that) => self + that);
-export const multiply = dual(2, (self, that) => self * that);
-export const subtract = dual(2, (self, that) => self - that);
+//= export sum
+//= export multiply
+//= export subtract
 export const divide = dual(2, (self, that) =>
   that === 0n ? Option.none() : Option.some(self / that),
 );
-export const divideUnsafe = dual(2, (self, that) => self / that);
+//= export divideUnsafe
 export const increment = (n) => n + 1n;
 export const decrement = (n) => n - 1n;
-export const Order = order.BigInt;
-export const Equivalence = Equ.BigInt;
-export const isLessThan = order.isLessThan(Order);
-export const isLessThanOrEqualTo = order.isLessThanOrEqualTo(Order);
-export const isGreaterThan = order.isGreaterThan(Order);
-export const isGreaterThanOrEqualTo = order.isGreaterThanOrEqualTo(Order);
-export const between = order.isBetween(Order);
-export const clamp = order.clamp(Order);
-export const min = order.min(Order);
-export const max = order.max(Order);
+//= export Order
+//= export Equivalence
+//= export isLessThan
+//= export isLessThanOrEqualTo
+//= export isGreaterThan
+//= export isGreaterThanOrEqualTo
+//= export between
+//= export clamp
+//= export min
+//= export max
 export const sign = (n) => order.BigInt(n, 0n);
 export const abs = (n) => (n < 0n ? -n : n);
 export const gcd = dual(2, (self, that) => {
@@ -73,12 +73,7 @@ export const nthRoot = dual(2, (self, degree) => {
   }
   return degree % 2 === 0 ? Option.none() : Option.some(-rootFloor(-self, degree));
 });
-export const nthRootUnsafe = dual(2, (self, degree) =>
-  Option.getOrThrowWith(
-    nthRoot(self, degree),
-    () => new RangeError(`Cannot take an integer root of degree ${degree} of ${self}`),
-  ),
-);
+//= export nthRootUnsafe
 export const sumAll = (collection) => {
   let out = 0n;
   for (const n of collection) {
@@ -129,7 +124,7 @@ export function fromNumber(n) {
   }
   return Internal.unread("BigInt of something made");
 }
-export const remainder = dual(2, (self, divisor) => self % divisor);
+//= export remainder
 export const ReducerSum = Reducer.make((a, b) => a + b, 0n);
 export const ReducerMultiply = Reducer.make(
   (a, b) => a * b,
@@ -143,5 +138,5 @@ export const ReducerMultiply = Reducer.make(
     return acc;
   },
 );
-export const CombinerMax = Combiner.max(Order);
-export const CombinerMin = Combiner.min(Order);
+//= export CombinerMax
+//= export CombinerMin

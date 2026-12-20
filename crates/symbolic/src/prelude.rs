@@ -1,10 +1,12 @@
 //! The library, written in the TypeScript the engine runs.
 //!
 //! Most of `effect` a handler calls is plain code over values: `Array.zip`, `Option.map`,
-//! `Order.mapInput`. Each such function is written once, in `prelude/<Module>.ts`, in the
-//! same subset of TypeScript a model is written in, and is lowered and run as a model's own
-//! functions are. What the subset cannot say (what kind of value something is, a list put
-//! in order) is asked of `Internal`, which the engine answers itself (`native.rs`).
+//! `Order.mapInput`. Each such function is lowered and run as a model's own functions are.
+//! What is `effect`'s own code is taken from the `effect` that is installed when the engine
+//! is built, and what had to be written otherwise is in `ports/<Module>.ts`: `build.rs`
+//! writes `prelude/<Module>.ts` of the two, which is what is read here and is not kept in
+//! the repository. What that TypeScript cannot say (what kind of value something is, a list
+//! put in order) is asked of `Internal`, which the engine answers itself (`native.rs`).
 //!
 //! A name a file exports is a row of the support table: nothing here runs without a case
 //! that holds it to the real library (`packages/domain/test/NativeSupport.test.ts`).
@@ -47,6 +49,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("HashMap", include_str!("../prelude/HashMap.ts")),
     ("HashSet", include_str!("../prelude/HashSet.ts")),
     ("Effect", include_str!("../prelude/Effect.ts")),
+    ("DateTime", include_str!("../prelude/DateTime.ts")),
 ];
 
 /// Whether a module of the prelude is one the library gives code to call: one whose name

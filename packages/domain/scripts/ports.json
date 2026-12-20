@@ -1400,20 +1400,6 @@
         "same": "native"
       }
     },
-    "DateTime": {
-      "formatIsoDate": {
-        "source": "4ae88d8859fe6d63",
-        "same": "native"
-      },
-      "formatIsoDateUtc": {
-        "source": "60e7f8246cad9169",
-        "same": "native"
-      },
-      "toEpochMillis": {
-        "source": "f9e35efb0583cc95",
-        "same": "native"
-      }
-    },
     "Data": {
       "Class": {
         "source": "1226f769c05f1306",
@@ -4947,6 +4933,236 @@
       },
       "union": {
         "source": "d4d918ff1163664a",
+        "same": false
+      }
+    },
+    "DateTime": {
+      "add": {
+        "source": "11c30e3b5cbcbd9b",
+        "same": false
+      },
+      "addDuration": {
+        "source": "d847f36bc5e2e1fb",
+        "same": false
+      },
+      "between": {
+        "source": "6962b7e82bf34903",
+        "same": false
+      },
+      "clamp": {
+        "source": "2a6014eb86dbd0f6",
+        "same": false
+      },
+      "distance": {
+        "source": "87c61d75a6cc4e01",
+        "same": false
+      },
+      "endOf": {
+        "source": "44bf50a9e29ab086",
+        "same": false
+      },
+      "Equivalence": {
+        "source": "a2910978009b391c",
+        "same": false
+      },
+      "formatIso": {
+        "source": "03caf9cd93b23303",
+        "same": false
+      },
+      "formatIsoDate": {
+        "source": "4ae88d8859fe6d63",
+        "same": false
+      },
+      "formatIsoDateUtc": {
+        "source": "60e7f8246cad9169",
+        "same": false
+      },
+      "formatIsoOffset": {
+        "source": "a7c8648e5e6c638b",
+        "same": false
+      },
+      "formatIsoZoned": {
+        "source": "b6ba9489817b36a6",
+        "same": false
+      },
+      "fromEpochSeconds": {
+        "source": "b56751c93c10c0c9",
+        "same": false
+      },
+      "getPart": {
+        "source": "de7907c915b6dff5",
+        "same": false
+      },
+      "getPartUtc": {
+        "source": "28e5db7ec1f8321b",
+        "same": false
+      },
+      "isDateTime": {
+        "source": "93f9b6835987bda3",
+        "same": false
+      },
+      "isFuture": {
+        "source": "4fdc8f8183c644fe",
+        "same": false
+      },
+      "isGreaterThan": {
+        "source": "2e7f568a4e5c4a34",
+        "same": false
+      },
+      "isGreaterThanOrEqualTo": {
+        "source": "d8eedd5e82e76daa",
+        "same": false
+      },
+      "isLessThan": {
+        "source": "ec485e3bb93cca5c",
+        "same": false
+      },
+      "isLessThanOrEqualTo": {
+        "source": "d11fc7e2413951a4",
+        "same": false
+      },
+      "isPast": {
+        "source": "1a167700ed30db2b",
+        "same": false
+      },
+      "isTimeZone": {
+        "source": "000bd40a2ef91db8",
+        "same": false
+      },
+      "isTimeZoneNamed": {
+        "source": "8753c5665daaba55",
+        "same": false
+      },
+      "isTimeZoneOffset": {
+        "source": "c92427168b9469e1",
+        "same": false
+      },
+      "isUtc": {
+        "source": "befec2a6ef5c6704",
+        "same": false
+      },
+      "isZoned": {
+        "source": "9368c70cd25972ff",
+        "same": false
+      },
+      "make": {
+        "source": "194c4e41015a8c8f",
+        "same": false
+      },
+      "makeUnsafe": {
+        "source": "c281b8f406c0b3c7",
+        "same": false
+      },
+      "makeZoned": {
+        "source": "8b28909a50402787",
+        "same": false
+      },
+      "makeZonedFromString": {
+        "source": "121862ffbc3d6d0d",
+        "same": false
+      },
+      "makeZonedUnsafe": {
+        "source": "eca3fdcef093dcea",
+        "same": false
+      },
+      "mapEpochMillis": {
+        "source": "d24958aa57db1252",
+        "same": false
+      },
+      "match": {
+        "source": "cb3ff8788d1da9be",
+        "same": false
+      },
+      "max": {
+        "source": "d6b258fabb172d57",
+        "same": false
+      },
+      "min": {
+        "source": "94f85e740ce6f9be",
+        "same": false
+      },
+      "nearest": {
+        "source": "2234120a9679998c",
+        "same": false
+      },
+      "now": {
+        "source": "730cf02766fe8438",
+        "same": false
+      },
+      "Order": {
+        "source": "774a55eda8feb391",
+        "same": false
+      },
+      "removeTime": {
+        "source": "d2195c5ed93ffa3e",
+        "same": false
+      },
+      "setParts": {
+        "source": "98607aca4356603b",
+        "same": false
+      },
+      "setPartsUtc": {
+        "source": "45f617bbb5374505",
+        "same": false
+      },
+      "setZone": {
+        "source": "10222eecd30c5c65",
+        "same": false
+      },
+      "setZoneOffset": {
+        "source": "7115c3704b250a41",
+        "same": false
+      },
+      "startOf": {
+        "source": "dd5e361119e6fd14",
+        "same": false
+      },
+      "subtract": {
+        "source": "2616e3ee5f7fa6fd",
+        "same": false
+      },
+      "subtractDuration": {
+        "source": "899969b59c8a9779",
+        "same": false
+      },
+      "toEpochMillis": {
+        "source": "f9e35efb0583cc95",
+        "same": false
+      },
+      "toEpochSeconds": {
+        "source": "4d968dc71251afa2",
+        "same": false
+      },
+      "toParts": {
+        "source": "6c5b069a3ac58829",
+        "same": false
+      },
+      "toPartsUtc": {
+        "source": "361fba54cb5457af",
+        "same": false
+      },
+      "toUtc": {
+        "source": "fa589d12d2590045",
+        "same": false
+      },
+      "zonedOffset": {
+        "source": "c84a6caadc979e73",
+        "same": false
+      },
+      "zonedOffsetIso": {
+        "source": "f76eb4c44f3fceda",
+        "same": false
+      },
+      "zoneFromString": {
+        "source": "ac3be3099ee45bb1",
+        "same": false
+      },
+      "zoneMakeOffset": {
+        "source": "91a64514948d9a41",
+        "same": false
+      },
+      "zoneToString": {
+        "source": "d66e2afbd5e0fce0",
         "same": false
       }
     }

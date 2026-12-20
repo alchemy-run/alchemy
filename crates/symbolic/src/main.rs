@@ -32,6 +32,15 @@ fn main() {
         println!("{}", support::json());
         return;
     }
+    // The library as it is run: each module's source, for what holds it to `effect`.
+    if std::env::args().any(|arg| arg == "--prelude") {
+        let modules: serde_json::Map<String, serde_json::Value> = prelude::MODULES
+            .iter()
+            .map(|(module, source)| ((*module).to_string(), serde_json::Value::from(*source)))
+            .collect();
+        println!("{}", serde_json::Value::Object(modules));
+        return;
+    }
     let mut input = String::new();
     if let Err(error) = std::io::stdin().read_to_string(&mut input) {
         fail(&format!("the request could not be read: {error}"));

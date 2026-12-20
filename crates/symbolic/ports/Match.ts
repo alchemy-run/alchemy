@@ -163,17 +163,17 @@ export const is =
   (...literals) =>
   (u) =>
     literals.some((literal) => Internal.strict(u, literal));
-export const string = Predicate.isString;
-export const number = Predicate.isNumber;
+//= export string
+//= export number
 export const any = () => true;
 export const defined = (u) => u !== undefined && u !== null;
-export const boolean = Predicate.isBoolean;
-export const undefined_ = Predicate.isUndefined;
-export const null_ = Predicate.isNull;
-export const bigint = Predicate.isBigInt;
-export const symbol = Predicate.isSymbol;
-export const date = Predicate.isDate;
-export const record = Predicate.isObject;
+//= export boolean
+//= export undefined_
+//= export null_
+//= export bigint
+//= export symbol
+//= export date
+//= export record
 export const instanceOf = (constructor) => (u) => Internal.instanceOf(u, constructor);
 export const instanceOfUnsafe = instanceOf;
 export const orElse = (f) => (self) => {

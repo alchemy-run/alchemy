@@ -20,6 +20,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The engine carries effect's own code, which the repository does not keep.
+      - name: Fetch effect
+        shell: bash
+        run: echo "EFFECT_DIST=$(crates/symbolic/fetch-effect.sh "$RUNNER_TEMP/effect")" >> "$GITHUB_ENV"
+
       # `crates/rust-toolchain.toml` names the Rust, with rustfmt and clippy.
       - name: Format
         working-directory: crates
@@ -64,6 +69,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The engine carries effect's own code, which the repository does not keep.
+      - name: Fetch effect
+        shell: bash
+        run: echo "EFFECT_DIST=$(crates/symbolic/fetch-effect.sh "$RUNNER_TEMP/effect")" >> "$GITHUB_ENV"
 
       # The program is what its source makes it: where neither it nor this file has changed,
       # the one built last time is taken, and nothing is compiled.
@@ -148,6 +158,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The engine carries effect's own code, which the repository does not keep.
+      - name: Fetch effect
+        shell: bash
+        run: echo "EFFECT_DIST=$(crates/symbolic/fetch-effect.sh "$RUNNER_TEMP/effect")" >> "$GITHUB_ENV"
 
       # The program is what its source makes it: where neither it nor this file has changed,
       # the one built last time is taken, and nothing is compiled.

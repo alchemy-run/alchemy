@@ -5,9 +5,9 @@ import * as Option from "./Option.ts";
 import * as Reducer from "./Reducer.ts";
 import * as R from "./Result.ts";
 
-export const empty = () => ({});
-export const isEmptyRecord = (self) => Object.keys(self).length === 0;
-export const isEmptyReadonlyRecord = isEmptyRecord;
+//= export empty
+//= export isEmptyRecord
+//= export isEmptyReadonlyRecord
 export const fromIterableWith = dual(2, (self, f) => {
   let out = {};
   for (const a of self) {
@@ -16,17 +16,11 @@ export const fromIterableWith = dual(2, (self, f) => {
   }
   return out;
 });
-export const fromIterableBy = dual(2, (items, f) => fromIterableWith(items, (a) => [f(a), a]));
+//= export fromIterableBy
 export const fromEntries = (entries) => Internal.fromEntries([...entries]);
-export const collect = dual(2, (self, f) => {
-  const out = [];
-  for (const key of keys(self)) {
-    out.push(f(key, self[key]));
-  }
-  return out;
-});
-export const toEntries = collect((key, value) => [key, value]);
-export const size = (self) => keys(self).length;
+//= export collect
+//= export toEntries
+//= export size
 export const has = dual(2, (self, key) => Internal.has(self, key));
 export const get = dual(2, (self, key) =>
   Internal.has(self, key) ? Option.some(self[key]) : Option.none(),
@@ -35,16 +29,14 @@ export const modify = dual(3, (self, key, f) => {
   if (!has(self, key)) return Option.none();
   return Option.some({ ...self, [key]: f(self[key]) });
 });
-export const replace = dual(3, (self, key, b) => modify(self, key, () => b));
+//= export replace
 export const remove = dual(2, (self, key) => {
   if (!has(self, key)) {
     return { ...self };
   }
   return Internal.omit({ ...self }, key);
 });
-export const pop = dual(2, (self, key) =>
-  has(self, key) ? Option.some([self[key], remove(self, key)]) : Option.none(),
-);
+//= export pop
 export const map = dual(2, (self, f) => {
   let out = { ...self };
   for (const key of keys(self)) {
@@ -130,43 +122,15 @@ export const partition = dual(2, (self, f) => {
   }
   return [passes, fails];
 });
-export const separate = partition(identity);
-export const keys = (self) => Object.keys(self);
-export const values = (self) => collect(self, (_, a) => a);
+//= export separate
+//= export keys
+//= export values
 export const set = dual(3, (self, key, value) => ({ ...self, [key]: value }));
-export const isSubrecordBy = (equivalence) =>
-  dual(2, (self, that) => {
-    for (const key of keys(self)) {
-      if (!has(that, key) || !equivalence(self[key], that[key])) {
-        return false;
-      }
-    }
-    return true;
-  });
-export const isSubrecord = isSubrecordBy(Equal.asEquivalence());
-export const reduce = dual(3, (self, zero, f) => {
-  let out = zero;
-  for (const key of keys(self)) {
-    out = f(out, self[key], key);
-  }
-  return out;
-});
-export const every = dual(2, (self, refinement) => {
-  for (const key of keys(self)) {
-    if (!refinement(self[key], key)) {
-      return false;
-    }
-  }
-  return true;
-});
-export const some = dual(2, (self, predicate) => {
-  for (const key of keys(self)) {
-    if (predicate(self[key], key)) {
-      return true;
-    }
-  }
-  return false;
-});
+//= export isSubrecordBy
+//= export isSubrecord
+//= export reduce
+//= export every
+//= export some
 export const union = dual(3, (self, that, combine) => {
   if (isEmptyRecord(self)) {
     return { ...that };
@@ -221,24 +185,8 @@ export const difference = dual(2, (self, that) => {
   }
   return out;
 });
-export const makeEquivalence = (equivalence) => {
-  const is = isSubrecordBy(equivalence);
-  return (self, that) => is(self, that) && is(that, self);
-};
+//= export makeEquivalence
 export const singleton = (key, value) => ({ [key]: value });
-export function makeReducerUnion(combiner) {
-  return Reducer.make((self, that) => union(self, that, combiner.combine), {});
-}
-export function makeReducerIntersection(combiner) {
-  return Reducer.make((self, that) => intersection(self, that, combiner.combine), {});
-}
-export const findFirst = dual(2, (self, f) => {
-  const k = keys(self);
-  for (let i = 0; i < k.length; i++) {
-    const key = k[i];
-    if (f(self[key], key)) {
-      return Option.some([key, self[key]]);
-    }
-  }
-  return Option.none();
-});
+//= export makeReducerUnion
+//= export makeReducerIntersection
+//= export findFirst

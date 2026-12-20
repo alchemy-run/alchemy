@@ -15,5 +15,4 @@ export const value = (self) => {
   }
   return self.$held;
 };
-export const makeEquivalence = (isEquivalent) =>
-  Equivalence.make((x, y) => isEquivalent(value(x), value(y)));
+//= export makeEquivalence

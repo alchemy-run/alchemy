@@ -21,8 +21,8 @@ function buildStruct(source, f) {
   }
   return out;
 }
-export const get = dual(2, (self, key) => self[key]);
-export const keys = (self) => Object.keys(self);
+//= export get
+//= export keys
 export const pick = dual(2, (self, keys) =>
   buildStruct(self, (k, v) => (hasPropertyKey(keys, k) ? [k, v] : undefined)),
 );
@@ -42,9 +42,9 @@ export const evolveEntries = dual(2, (self, e) =>
 export const renameKeys = dual(2, (self, mapping) =>
   buildStruct(self, (k, v) => [Internal.has(mapping, k) ? mapping[k] : k, v]),
 );
-export const makeEquivalence = Equivalence.Struct;
-export const makeOrder = order.Struct;
-export const lambda = (f) => f;
+//= export makeEquivalence
+//= export makeOrder
+//= export lambda
 export const map = dual(2, (self, lambda) => buildStruct(self, (k, v) => [k, lambda(v)]));
 export const mapPick = dual(3, (self, keys, lambda) =>
   buildStruct(self, (k, v) => [k, hasPropertyKey(keys, k) ? lambda(v) : v]),

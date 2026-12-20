@@ -20,6 +20,7 @@ export default defineConfig({
     // The library as the engine runs it: written in the engine's own dialect, with names
     // the engine supplies. `cargo test` holds it to what the engine reads.
     "crates/symbolic/prelude/**",
+    "crates/symbolic/ports/**",
     "**/*.test.ts",
   ],
   rules: {

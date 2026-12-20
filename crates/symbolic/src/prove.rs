@@ -228,6 +228,16 @@ struct SList {
     rests: Vec<String>,
 }
 
+/// A time the solver knows as a number, as the moment the library makes of it: what a
+/// handler is given as `now`, and an event as the time it was recorded at.
+fn moment(program: &Program, time: String) -> S {
+    let [kind, at, _] = program.moment;
+    S::Obj(Arc::new(SObj {
+        class: Some(kind),
+        fields: vec![(program.tag, S::Val(Value::str("Utc"))), (at, S::Num(time, true))],
+    }))
+}
+
 struct SObj {
     class: Option<Sym>,
     fields: Vec<(Sym, S)>,
@@ -733,7 +743,7 @@ impl<'m> Run<'m> {
     /// platform hands it more: a field of it that is not here is not followed.
     fn deciding(&mut self, aggregate: &Aggregate, sent: &S, now: &str) -> S {
         let program = self.program;
-        let mut fields = vec![(program.names.met("now"), S::Num(now.to_string(), true))];
+        let mut fields = vec![(program.names.met("now"), moment(program, now.to_string()))];
         if let Ok(id @ (S::Str(_) | S::Val(Value::Str(_)))) =
             self.call(&S::Val(aggregate.key_of.clone()), vec![sent.clone()], 0)
         {
@@ -1021,7 +1031,30 @@ impl<'m> Run<'m> {
         }
     }
 
+    /// A function of the library called with values known whole: its own code, run.
+    fn library(&self, module: Sym, member: Sym, args: Vec<Value>) -> P<S> {
+        let Some(Ok(function)) = self.program.library_of(module, member) else {
+            return Err(gave_up());
+        };
+        self.program
+            .call(&function, args, 0, &mut None)
+            .map(S::Val)
+            .map_err(|_| No::Unproved)
+    }
+
     fn member(&self, object: &S, key: Sym) -> P<S> {
+        // What is asked of a time the solver knows only as a number is answered here, and
+        // not by running the library's code on it.
+        if let S::Val(Value::Lib(of)) = object
+            && let Lib::Module(module) = &**of
+            && self.program.names.text(*module) == "DateTime"
+            && matches!(
+                self.program.names.text(key),
+                "formatIsoDate" | "formatIsoDateUtc" | "toEpochMillis"
+            )
+        {
+            return Ok(S::Val(Value::Lib(Arc::new(Lib::Member(*module, key)))));
+        }
         match object {
             S::Obj(obj) => match obj.get(key) {
                 Some(held) => Ok(held.clone()),
@@ -1433,14 +1466,34 @@ impl<'m> Run<'m> {
                                     "formatIsoDate" | "formatIsoDateUtc"
                                 ) =>
                         {
+                            let member = *member;
+                            let utc = |obj: &SObj| matches!(obj.get(self.program.tag), Some(S::Val(Value::Str(tag))) if &**tag == "Utc");
+                            let millis = self.program.names.met("epochMilliseconds");
                             match args.as_slice() {
-                                [S::Num(time, true)] => {
-                                    let declared = "(declare-fun day!of (Int) String)".to_string();
-                                    if !self.declared.contains(&declared) {
-                                        self.declared.push(declared);
+                                [S::Obj(obj)] if utc(obj) => match obj.get(millis) {
+                                    Some(S::Num(time, true)) => {
+                                        let declared = "(declare-fun day!of (Int) String)".to_string();
+                                        if !self.declared.contains(&declared) {
+                                            self.declared.push(declared);
+                                        }
+                                        Ok(S::Str(format!("(day!of {time})")))
                                     }
-                                    Ok(S::Str(format!("(day!of {time})")))
-                                }
+                                    _ => Err(gave_up()),
+                                },
+                                // A moment known whole: the library's own code is run on it.
+                                [S::Val(moment)] => self.library(*module, member, vec![moment.clone()]),
+                                _ => Err(gave_up()),
+                            }
+                        }
+                        // The milliseconds a moment is at: the number the solver knows it as.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "DateTime"
+                                && self.program.names.text(*member) == "toEpochMillis" =>
+                        {
+                            let millis = self.program.names.met("epochMilliseconds");
+                            match args.as_slice() {
+                                [S::Obj(obj)] => obj.get(millis).cloned().ok_or_else(gave_up),
+                                [S::Val(moment)] => self.library(*module, *member, vec![moment.clone()]),
                                 _ => Err(gave_up()),
                             }
                         }
@@ -2222,7 +2275,7 @@ impl<'m> Run<'m> {
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+                fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
         // Deciding sends nothing: a reaction's sends are not what is being run here.
@@ -3265,7 +3318,7 @@ impl<'m> Run<'m> {
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+                fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
         let given = self.deciding(aggregate, &sent.clone(), &now);
@@ -4603,7 +4656,7 @@ impl Run<'_> {
                     };
                     let at = self.name("at");
                     self.declared.push(format!("(declare-const {at} Int)"));
-                    let at = S::Num(at, true);
+                    let at = moment(program, at);
                     let envelope = S::Obj(Arc::new(SObj {
                         class: None,
                         fields: vec![(program.id, id.clone()), (names.met("at"), at.clone())],
@@ -4819,7 +4872,7 @@ impl Run<'_> {
                                         class: None,
                                         fields: vec![
                                             (program.id, own.clone()),
-                                            (names.met("at"), S::Num(at, true)),
+                                            (names.met("at"), moment(program, at)),
                                         ],
                                     })),
                                 ),
@@ -5020,7 +5073,7 @@ impl Run<'_> {
                     if let Some(evolve) = aggregate.evolve.get(tag) {
                         let clock = S::Obj(Arc::new(SObj {
                             class: Some(program.given),
-                            fields: vec![(names.met("at"), S::Num(now.clone(), true))],
+                            fields: vec![(names.met("at"), moment(program, now.clone()))],
                         }));
                         after = self
                             .call(&S::Val(evolve.clone()), vec![after, event.clone(), clock], 0)
@@ -5124,7 +5177,7 @@ impl Run<'_> {
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+                fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
         let reads = S::Obj(Arc::new(SObj {
@@ -5280,7 +5333,7 @@ impl Run<'_> {
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+                fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
         let given = self.deciding(aggregate, &sent.clone(), &now);
@@ -5437,7 +5490,7 @@ impl Run<'_> {
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+                fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
         // Deciding sends nothing, and is no part of what reacts.
@@ -7665,7 +7718,7 @@ impl Run<'_> {
         self.declared.push(format!("(declare-const {now} Int)"));
         let clock = S::Obj(Arc::new(SObj {
             class: Some(program.given),
-            fields: vec![(names.met("now"), S::Num(now, true))],
+            fields: vec![(names.met("now"), moment(program, now))],
         }));
         let sends = self.sends.take();
         let decided = self.call(
@@ -7802,7 +7855,7 @@ impl Run<'_> {
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+                fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
         let given = self.deciding(aggregate, &sent.clone(), &now);
@@ -8518,7 +8571,7 @@ impl Run<'_> {
         let clock = || {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met("at"), S::Num(now.clone(), true))],
+                fields: vec![(names.met("at"), moment(program, now.clone()))],
             }))
         };
         let is = match rewrite.handlers.get(*tag) {
@@ -8612,7 +8665,7 @@ impl Run<'_> {
             if let Some(evolve) = aggregate.evolve.get(tag) {
                 let clock = S::Obj(Arc::new(SObj {
                     class: Some(program.given),
-                    fields: vec![(names.met("at"), S::Num(now.clone(), true))],
+                    fields: vec![(names.met("at"), moment(program, now.clone()))],
                 }));
                 after = self
                     .call(&S::Val(evolve.clone()), vec![after, event.clone(), clock], 0)
@@ -8847,7 +8900,7 @@ impl Run<'_> {
         let clock = |key: &str| {
             S::Obj(Arc::new(SObj {
                 class: Some(program.given),
-                fields: vec![(names.met(key), S::Num(now.clone(), true))],
+                fields: vec![(names.met(key), moment(program, now.clone()))],
             }))
         };
         let reads = S::Obj(Arc::new(SObj {

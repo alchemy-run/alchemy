@@ -21,6 +21,7 @@ export const modules = [
   "Cause",
   "Chunk",
   "Data",
+  "DateTime",
   "Duration",
   "Exit",
   "Iterable",
@@ -99,6 +100,10 @@ const exact = (d) => (BigDecimal.isBigDecimal(d) ? [d.value, d.scale] : Option.i
 const decimals = ["0", "1", "-1", "1.50", "0.001", "-123.456", "1e3", "12345678901234567890.123456789", "-0.5", "2.5", "3.14159", "100", "0.0000000000000000001", "1e25"].map(bd);
 const q = (text) => Rational.fromStringUnsafe(text);
 const fractions = ["0", "1", "-1", "1/2", "-3/4", "22/7", "6/4", "5/-10", "123456789012345678901234567890/7", "1/1000000000000000000000", "-7"].map(q);
+const seen = (d) => (DateTime.isDateTime(d) ? [d._tag, d.epochMilliseconds, d._tag === "Zoned" ? DateTime.zoneToString(d.zone) : null] : Option.isOption(d) ? Option.map(d, seen) : d);
+const moments = [0, 1, -1, 86399999, 951782400000, 1709164800000, 1709251199999, 1735689599999, -62135596800000, 253402300799999, 1711846800000, 1.5, -0.5].map((n) => DateTime.makeUnsafe(n));
+const zonedAt = [DateTime.makeZonedUnsafe(1709164800000, { timeZone: 3600000 }), DateTime.makeZonedUnsafe(951782400000, { timeZone: "-05:30" }), DateTime.makeZonedUnsafe(1735689599999, { timeZone: 0 }), DateTime.makeZonedUnsafe(0, { timeZone: "+14:00" })];
+const whens = [...moments, ...zonedAt];
 const shown = (d) => (Duration.isDuration(d) ? [d.value._tag, d.value.millis, d.value.nanos] : d);
 const lengths = [Duration.zero, Duration.millis(1500), Duration.millis(-90061001), Duration.nanos(1n), Duration.nanos(-1500000001n), Duration.millis(1.5), Duration.infinity, Duration.negativeInfinity, Duration.days(400)];
 `;
@@ -1231,7 +1236,43 @@ const rationals: ReadonlyArray<string> = [
   "[exact(Rational.toBigDecimal(q('2/3'), { scale: 5 })), exact(Rational.toBigDecimal(q('-2/3'), { scale: 0 }))]",
 ];
 
+/** Moments in time, in UTC and in zones a fixed time from it. */
+const dateTimes: ReadonlyArray<string> = [
+  "[DateTime.isDateTime(moments[0]), DateTime.isDateTime(0), DateTime.isDateTime({ _tag: 'Utc', epochMilliseconds: 0 }), DateTime.isTimeZone(DateTime.zoneMakeOffset(0)), DateTime.isTimeZone('UTC'), DateTime.isTimeZoneOffset(DateTime.zoneMakeOffset(1)), DateTime.isTimeZoneNamed(DateTime.zoneMakeOffset(1))]",
+  "whens.map((d) => [seen(d), DateTime.isUtc(d), DateTime.isZoned(d), DateTime.toEpochMillis(d), DateTime.toEpochSeconds(d), seen(DateTime.toUtc(d)), seen(DateTime.removeTime(d)), DateTime.zonedOffset(d), DateTime.zonedOffsetIso(d)])",
+  "whens.map((d) => [DateTime.toParts(d), DateTime.toPartsUtc(d), DateTime.formatIso(d), DateTime.formatIsoDate(d), DateTime.formatIsoDateUtc(d), DateTime.formatIsoOffset(d)])",
+  "zonedAt.map(DateTime.formatIsoZoned)",
+  // A moment at no time, and a zone no time from UTC, are the same as nothing but themselves.
+  "[Equal.equals(DateTime.zoneMakeOffset(0 / 0), DateTime.zoneMakeOffset(0 / 0)), Equal.equals(DateTime.fromEpochSeconds(0 / 0), DateTime.fromEpochSeconds(0 / 0)), Equal.equals([DateTime.zoneMakeOffset(0 / 0)], [DateTime.zoneMakeOffset(0 / 0)])]",
+  `[0, 1.9, -1.9, 8.64e15, 8.64e15 + 1, -8.64e15, 0 / 0, 1 / 0, "2024-02-29", "2024-02-29T12:30", "2024-02-29T12:30:45", "2024-02-29T12:30:45.123", "2024-02-29T12:30:45Z", "2024-02-29T12:30:45.123+05:30", "2024-02-29T12:30-08:00", "2024", "2024-03", "0001-01-01", "9999-12-31T23:59:59.999Z", { epochMilliseconds: 5 }, { epochMilliseconds: 0 / 0 }, { year: 2024, month: 2, day: 29 }, { year: 2024, month: 14, day: 35, hour: 25, minute: 61, second: 61, millisecond: 1001 }, { year: 2024, weekDay: 3 }, { hour: 5 }, { month: 0 }, { day: -1 }, { year: 1 / 0 }, {}, null].map((input) => seen(DateTime.make(input)))`,
+  "[seen(DateTime.makeUnsafe(5)), seen(DateTime.makeUnsafe(moments[1])), seen(DateTime.makeUnsafe('2024-02-29T00:00:00Z')), seen(DateTime.makeUnsafe({ year: 2000, month: 1, day: 1 })), seen(DateTime.fromEpochSeconds(10)), seen(DateTime.fromEpochSeconds(1.5))]",
+  `[[5, { timeZone: 0 }], [5, { timeZone: 3600000 }], [5, { timeZone: "+02:00" }], [5, { timeZone: "-0330" }], [5, { timeZone: "GMT+0100" }], [5, { timeZone: "+2" }], [5, { timeZone: "GMT+" }], [5, { timeZone: DateTime.zoneMakeOffset(60000) }], [5, { timeZone: 3600000, adjustForTimeZone: true }], [0 / 0, { timeZone: 0 }], [8.64e15, { timeZone: 0 }], [-8.64e15 + 1, { timeZone: 0 }], [zonedAt[0], undefined], [zonedAt[0], { timeZone: 0 }], ["2024-02-29T12:00", { timeZone: "+01:00", adjustForTimeZone: true }], [{ epochMilliseconds: 7, timeZoneId: "+03:00" }, undefined]].map(([input, options]) => seen(DateTime.makeZoned(input, options)))`,
+  "[seen(DateTime.makeZonedUnsafe(5, { timeZone: 60000 })), seen(DateTime.makeZonedUnsafe('2024-01-01', { timeZone: '-01:00' }))]",
+  `["2024-02-29T12:30:45+05:30", "2024-02-29T12:30:45.123-08:00", "2024-02-29T12:30:45Z", "2024-02-29T12:30:45", "2024-02-29T12:30:45.123+01:00[+01:00]", "2024-02-29T12:30:45+01:00[+02:00]", "2024-02-29T12:30[+02:00]", "x"].map((text) => seen(DateTime.makeZonedFromString(text)))`,
+  `["+01:00", "-0530", "GMT+02:00", "GMT-0100", "+1", "+", "GMT+", "+25:99", "-00:00"].map((text) => Option.map(DateTime.zoneFromString(text), (zone) => [zone._tag, zone.offset, DateTime.zoneToString(zone)]))`,
+  "[0, 60000, -60000, 3600000, 19800000, -34200000, 29999, 30000, 3599999, -1].map((offset) => DateTime.zoneToString(DateTime.zoneMakeOffset(offset)))",
+  "[Equal.equals(DateTime.zoneMakeOffset(1), DateTime.zoneMakeOffset(1)), Equal.equals(DateTime.zoneMakeOffset(1), DateTime.zoneMakeOffset(2)), Equal.equals(moments[0], DateTime.makeUnsafe(0)), Equal.equals(moments[0], moments[1]), Equal.equals(zonedAt[2], DateTime.makeUnsafe(1735689599999)), Equal.equals(zonedAt[0], DateTime.makeZonedUnsafe(1709164800000, { timeZone: 3600000 })), Equal.equals(zonedAt[0], DateTime.makeZonedUnsafe(1709164800000, { timeZone: 7200000 }))]",
+  "whens.map((d) => [seen(DateTime.setZone(d, DateTime.zoneMakeOffset(7200000))), seen(pipe(d, DateTime.setZone(DateTime.zoneMakeOffset(-3600000), { adjustForTimeZone: true }))), seen(DateTime.setZoneOffset(d, 5400000)), seen(pipe(d, DateTime.setZoneOffset(5400000, { adjustForTimeZone: true })))])",
+  "whens.flatMap((a) => whens.map((b) => [DateTime.Order(a, b), DateTime.Equivalence(a, b), DateTime.isLessThan(a, b), DateTime.isLessThanOrEqualTo(a, b), DateTime.isGreaterThan(a, b), DateTime.isGreaterThanOrEqualTo(a, b), pipe(a, DateTime.isLessThan(b)), seen(DateTime.min(a, b)), seen(DateTime.max(a, b)), Duration.toMillis(DateTime.distance(a, b)), Duration.toMillis(pipe(a, DateTime.distance(b)))]))",
+  "whens.map((d) => [DateTime.between(d, { minimum: moments[0], maximum: moments[5] }), pipe(d, DateTime.between({ minimum: moments[0], maximum: moments[5] })), seen(DateTime.clamp(d, { minimum: moments[0], maximum: moments[5] })), seen(pipe(d, DateTime.clamp({ minimum: moments[0], maximum: moments[5] })))])",
+  "whens.map((d) => [seen(DateTime.mapEpochMillis(d, inc)), seen(pipe(d, DateTime.mapEpochMillis(double))), DateTime.match(d, { onUtc: () => 'utc', onZoned: (z) => DateTime.zoneToString(z.zone) }), pipe(d, DateTime.match({ onUtc: (u) => u.epochMilliseconds, onZoned: () => 'zoned' }))])",
+  `whens.flatMap((d) => [1500, "2 hours", Duration.days(1), { minutes: 90 }, 0.5].map((duration) => [seen(DateTime.addDuration(d, duration)), seen(DateTime.subtractDuration(d, duration)), seen(pipe(d, DateTime.addDuration(duration))), seen(pipe(d, DateTime.subtractDuration(duration)))]))`,
+  `whens.flatMap((d) => [{ milliseconds: 1 }, { seconds: 90 }, { minutes: -5 }, { hours: 25 }, { days: 1 }, { days: -31 }, { weeks: 2 }, { months: 1 }, { months: -1 }, { months: 13 }, { years: 1 }, { years: -4 }, { years: 1, months: 1, days: 1, hours: 1, minutes: 1, seconds: 1, milliseconds: 1 }, { days: 0.5 }, {}].map((parts) => [seen(DateTime.add(d, parts)), seen(DateTime.subtract(d, parts)), seen(pipe(d, DateTime.add(parts))), seen(pipe(d, DateTime.subtract(parts)))]))`,
+  `[seen(DateTime.add(DateTime.makeUnsafe("2024-01-31"), { months: 1 })), seen(DateTime.add(DateTime.makeUnsafe("2024-02-29"), { years: 1 })), seen(DateTime.subtract(DateTime.makeUnsafe("2024-03-31"), { months: 1 })), seen(DateTime.add(DateTime.makeUnsafe("2023-12-31T23:59:59.999Z"), { milliseconds: 1 }))]`,
+  `whens.map((d) => [seen(DateTime.startOf(d, "millisecond")), seen(DateTime.endOf(d, "millisecond")), seen(DateTime.nearest(d, "millisecond")), seen(pipe(d, DateTime.startOf("millisecond"))), seen(pipe(d, DateTime.endOf("millisecond"))), seen(pipe(d, DateTime.nearest("millisecond"))), DateTime.getPart(d, "millisecond"), DateTime.getPartUtc(d, "millisecond"), pipe(d, DateTime.getPart("millisecond")), pipe(d, DateTime.getPartUtc("millisecond"))])`,
+  `whens.map((d) => [seen(DateTime.startOf(d, "second")), seen(DateTime.endOf(d, "second")), seen(DateTime.nearest(d, "second")), seen(pipe(d, DateTime.startOf("second"))), seen(pipe(d, DateTime.endOf("second"))), seen(pipe(d, DateTime.nearest("second"))), DateTime.getPart(d, "second"), DateTime.getPartUtc(d, "second"), pipe(d, DateTime.getPart("second")), pipe(d, DateTime.getPartUtc("second"))])`,
+  `whens.map((d) => [seen(DateTime.startOf(d, "minute")), seen(DateTime.endOf(d, "minute")), seen(DateTime.nearest(d, "minute")), seen(pipe(d, DateTime.startOf("minute"))), seen(pipe(d, DateTime.endOf("minute"))), seen(pipe(d, DateTime.nearest("minute"))), DateTime.getPart(d, "minute"), DateTime.getPartUtc(d, "minute"), pipe(d, DateTime.getPart("minute")), pipe(d, DateTime.getPartUtc("minute"))])`,
+  `whens.map((d) => [seen(DateTime.startOf(d, "hour")), seen(DateTime.endOf(d, "hour")), seen(DateTime.nearest(d, "hour")), seen(pipe(d, DateTime.startOf("hour"))), seen(pipe(d, DateTime.endOf("hour"))), seen(pipe(d, DateTime.nearest("hour"))), DateTime.getPart(d, "hour"), DateTime.getPartUtc(d, "hour"), pipe(d, DateTime.getPart("hour")), pipe(d, DateTime.getPartUtc("hour"))])`,
+  `whens.map((d) => [seen(DateTime.startOf(d, "day")), seen(DateTime.endOf(d, "day")), seen(DateTime.nearest(d, "day")), seen(pipe(d, DateTime.startOf("day"))), seen(pipe(d, DateTime.endOf("day"))), seen(pipe(d, DateTime.nearest("day"))), DateTime.getPart(d, "day"), DateTime.getPartUtc(d, "day"), pipe(d, DateTime.getPart("day")), pipe(d, DateTime.getPartUtc("day"))])`,
+  `whens.map((d) => [seen(DateTime.startOf(d, "week")), seen(DateTime.endOf(d, "week")), seen(DateTime.nearest(d, "week")), seen(pipe(d, DateTime.startOf("week"))), seen(pipe(d, DateTime.endOf("week"))), seen(pipe(d, DateTime.nearest("week"))), DateTime.getPart(d, "weekDay"), DateTime.getPartUtc(d, "weekDay"), pipe(d, DateTime.getPart("weekDay")), pipe(d, DateTime.getPartUtc("weekDay"))])`,
+  `whens.map((d) => [seen(DateTime.startOf(d, "month")), seen(DateTime.endOf(d, "month")), seen(DateTime.nearest(d, "month")), seen(pipe(d, DateTime.startOf("month"))), seen(pipe(d, DateTime.endOf("month"))), seen(pipe(d, DateTime.nearest("month"))), DateTime.getPart(d, "month"), DateTime.getPartUtc(d, "month"), pipe(d, DateTime.getPart("month")), pipe(d, DateTime.getPartUtc("month"))])`,
+  `whens.map((d) => [seen(DateTime.startOf(d, "year")), seen(DateTime.endOf(d, "year")), seen(DateTime.nearest(d, "year")), seen(pipe(d, DateTime.startOf("year"))), seen(pipe(d, DateTime.endOf("year"))), seen(pipe(d, DateTime.nearest("year"))), DateTime.getPart(d, "year"), DateTime.getPartUtc(d, "year"), pipe(d, DateTime.getPart("year")), pipe(d, DateTime.getPartUtc("year"))])`,
+  "whens.flatMap((d) => [0, 1, 6].map((weekStartsOn) => [seen(DateTime.startOf(d, 'week', { weekStartsOn })), seen(DateTime.endOf(d, 'week', { weekStartsOn })), seen(DateTime.nearest(d, 'week', { weekStartsOn }))]))",
+  `whens.flatMap((d) => [{ year: 2000 }, { month: 2, day: 30 }, { day: 31 }, { weekDay: 0 }, { weekDay: 6 }, { hour: 23, minute: 59 }, { second: 61 }, { millisecond: -1 }, { year: 2024, month: 2, day: 29, hour: 1, minute: 2, second: 3, millisecond: 4 }, {}].map((parts) => [seen(DateTime.setParts(d, parts)), seen(DateTime.setPartsUtc(d, parts)), seen(pipe(d, DateTime.setParts(parts))), seen(pipe(d, DateTime.setPartsUtc(parts)))]))`,
+];
+
 export const library: ReadonlyArray<string> = [
+  ...dateTimes,
   ...rationals,
   ...bigDecimals,
   ...hashes,
@@ -1275,6 +1316,10 @@ export const pool: ReadonlyArray<string> = [
   "Duration.seconds(90)",
   "Duration.nanos(5n)",
   "Cause.fail(1)",
+  "DateTime.makeUnsafe(951782400000)",
+  "DateTime.makeZonedUnsafe(5, { timeZone: 3600000 })",
+  "DateTime.zoneMakeOffset(60000)",
+  '"2024-02-29T12:30:45Z"',
   'new Cause.TimeoutError("late")',
   "Cause.Done(1)",
   "Chunk.make(3, 1, 2)",
@@ -1317,7 +1362,7 @@ export const pool: ReadonlyArray<string> = [
 /** Modules whose functions give effects or classes: they are held to the real model elsewhere. */
 export const unfuzzed: ReadonlyArray<string> = ["Effect", "Data", "Brand"];
 
-/** Functions the real library never comes back from, given what they are not written for. */
+/** Functions the real library is not safe to call with what they are not written for. */
 export const endless: ReadonlyArray<string> = [
   "BigInt.gcd",
   "BigInt.lcm",
@@ -1332,4 +1377,8 @@ export const endless: ReadonlyArray<string> = [
   "Rational.sumAll",
   "Rational.multiplyAll",
   "Rational.fromBigDecimal",
+  // These keep what they came to on what they were given, whatever that is: given
+  // `Option.none()`, they change it for every call after.
+  "DateTime.toPartsUtc",
+  "DateTime.getPartUtc",
 ];

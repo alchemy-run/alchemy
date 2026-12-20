@@ -96,6 +96,10 @@ pub trait Host {
         None
     }
     /// Give a request context from here on, or take it back: what it was before.
+    /// The time a handler is run at, where it is one: what `DateTime.now` gives.
+    fn now(&mut self) -> Option<f64> {
+        None
+    }
     fn provide(&mut self, _context: Sym, _value: Option<Value>) -> Option<Value> {
         None
     }
@@ -107,6 +111,8 @@ pub struct Program {
     pub module: Module,
     globals: FxHashMap<Sym, Value>,
     pub tag: Sym,
+    /// What a moment is made of: its kind, the time it is at, and what it is the same by.
+    pub moment: [Sym; 3],
     pub id: Sym,
     length: Sym,
     pipe: Sym,
@@ -221,6 +227,11 @@ impl Program {
             globals.insert(*sym, lib(Lib::Class(*sym)));
         }
         let tag = names.of("_tag");
+        let moment = [
+            names.of("#DateTime"),
+            names.of("epochMilliseconds"),
+            names.of("\u{1}equal"),
+        ];
         let id = names.of("id");
         let length = names.of("length");
         let pipe = names.of("pipe");
@@ -250,6 +261,7 @@ impl Program {
             module,
             globals,
             tag,
+            moment,
             id,
             length,
             pipe,
@@ -1039,12 +1051,6 @@ impl Program {
                         }
                     }
                     ("Effect", "mapError") => Ok(lib(Lib::Op(Op::MapError(first(&mut args))))),
-                    // A time is the milliseconds it is at: a day is the day those fall on.
-                    ("DateTime", "formatIsoDate" | "formatIsoDateUtc") => match first(&mut args) {
-                        Value::Num(millis) => Ok(Value::Str(Arc::from(day_of(millis)))),
-                        _ => unread(line, "the day of something that is no time"),
-                    },
-                    ("DateTime", "toEpochMillis") => Ok(first(&mut args)),
                     ("Effect", "fail") => Ok(lib(Lib::Effect(Effect::Fail(first(&mut args))))),
                     ("Effect", "map") => Ok(lib(Lib::Op(Op::Map(first(&mut args))))),
                     ("Effect", "flatMap" | "andThen") => Ok(lib(Lib::Op(Op::FlatMap(first(&mut args))))),
@@ -1848,6 +1854,22 @@ impl Program {
                 )
             }
         }
+    }
+
+    /// A time in UTC, as `DateTime` makes a moment of it.
+    pub(crate) fn moment(&self, time: f64) -> Value {
+        let [kind, at, same] = self.moment;
+        Value::Obj(Arc::new(Obj {
+            class: Some(kind),
+            fields: vec![
+                (self.tag, Value::str("Utc")),
+                (at, Value::Num(time)),
+                (
+                    same,
+                    Value::Arr(Arc::new(vec![Value::str("Utc"), Value::Num(time)])),
+                ),
+            ],
+        }))
     }
 
     /// How an effect ended that failed, with the cause it failed for.
@@ -3244,22 +3266,6 @@ pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Option<Va
             }))
         }
     }
-}
-
-/// The day a time falls on, as `2026-01-31`: the time is in milliseconds since 1970.
-fn day_of(millis: f64) -> String {
-    let days = (millis / 86_400_000.0).floor() as i64;
-    // Days to a date, by the calendar every year since 1970 follows.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
 }
 
 /// Whether a value is what a schema says, where the schema is read whole: nothing where a

@@ -352,9 +352,6 @@ pub const ROWS: &[Row] = &[
     runs("library", "Optic.modify", ""),
     runs("library", "Optic.getAll", ""),
     runs("library", "Optic.modifyAll", ""),
-    runs("library", "DateTime.formatIsoDate", ""),
-    runs("library", "DateTime.formatIsoDateUtc", ""),
-    runs("library", "DateTime.toEpochMillis", ""),
     runs("library", "Data.Class", "class A extends Data.Class<Fields> {}"),
     runs(
         "library",

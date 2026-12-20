@@ -28,10 +28,13 @@ it("what the engine runs of effect is what is written down", () => {
   expect(said("compat")).toBe("");
 }, 60_000);
 
-// The engine runs the library from a copy of its code (`crates/symbolic/prelude`). Each
-// function is held to the source it was written from (`scripts/ports.json`): when `effect`
-// is upgraded and writes one otherwise, this fails and names it, so that it is read again
-// and held to the tests before `pnpm ports --write` writes the new source down.
+// The engine runs the library's own code, taken from the `effect` that is installed when
+// it is built, and what had to be written otherwise (`crates/symbolic/ports`). Each function
+// is held to the source it was written from (`scripts/ports.json`): when `effect` is
+// upgraded and writes one otherwise, this fails and names it, so that it is read again and
+// held to the tests before `pnpm ports --write` writes the new source down. And it fails
+// where a port writes a function exactly as the library does: none of the library's own
+// code is kept in this repository.
 it("each function the engine runs is still written as the library writes it", () => {
   expect(said("ports")).toBe("");
 }, 60_000);

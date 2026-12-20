@@ -51,6 +51,10 @@ pub const NAMES: &[&str] = &[
     "whole",
     "power",
     "bits",
+    "clip",
+    "now",
+    "civil",
+    "epoch",
     "root",
     "construct",
     "ended",
@@ -605,6 +609,71 @@ impl Program {
                     "a root of what is no whole number above nought, or of no whole degree",
                 ),
             },
+            // The time now: the one the handler is run at, which whatever runs it knows.
+            "now" => match host.as_mut().and_then(|host| host.now()) {
+                Some(time) => Ok(Value::Num(time)),
+                None => unread(line, "the time now, read where no handler is run"),
+            },
+            // The time a `Date` holds of a number, as `new Date(number).getTime()` gives it:
+            // whole, and no number where it is past the days a date can be.
+            "clip" => match next() {
+                Value::Num(time) => Ok(Value::Num(clipped(time))),
+                _ => unread(line, "a date made of something that is no number"),
+            },
+            // What a `Date` at a time reads of itself in UTC: its year, month from nought,
+            // day, hour, minute, second, millisecond and day of the week. Each is no number
+            // where the time is none.
+            "civil" => match next() {
+                Value::Num(time) => {
+                    let time = clipped(time);
+                    let parts: [f64; 8] = if time.is_nan() {
+                        [f64::NAN; 8]
+                    } else {
+                        let day = (time / 86_400_000.0).floor();
+                        let within = time - day * 86_400_000.0;
+                        let (year, month, date) = civil_of(day as i64);
+                        [
+                            year as f64,
+                            (month - 1) as f64,
+                            date as f64,
+                            (within / 3_600_000.0).floor(),
+                            (within / 60_000.0).floor() % 60.0,
+                            (within / 1_000.0).floor() % 60.0,
+                            within % 1_000.0,
+                            (day as i64 + 4).rem_euclid(7) as f64,
+                        ]
+                    };
+                    Ok(Value::Arr(Arc::new(
+                        parts.iter().map(|part| Value::Num(*part)).collect(),
+                    )))
+                }
+                _ => unread(line, "the parts of a date that is no number"),
+            },
+            // The time of a year, a month from nought, a day, an hour, a minute, a second
+            // and a millisecond in UTC, as `Date.UTC` and a date's setters make one: each
+            // is taken whole, and one past its range carries into the next.
+            "epoch" => {
+                let mut parts = [0.0f64; 7];
+                for part in &mut parts {
+                    *part = match next() {
+                        Value::Num(number) => number,
+                        _ => return unread(line, "a date made of a part that is no number"),
+                    };
+                }
+                if parts.iter().any(|part| !part.is_finite()) {
+                    return Ok(Value::Num(f64::NAN));
+                }
+                let [year, month, date, hour, minute, second, milli] = parts.map(f64::trunc);
+                let years = year + (month / 12.0).floor();
+                // No date is this far from now: the days to one are not counted.
+                if years.abs() > 400_000.0 || date.abs() > 1.0e9 {
+                    return Ok(Value::Num(f64::NAN));
+                }
+                let of_year = month.rem_euclid(12.0) as i64 + 1;
+                let day = days_to(years as i64, of_year, 1) as f64 + date - 1.0;
+                let within = hour * 3_600_000.0 + minute * 60_000.0 + second * 1_000.0 + milli;
+                Ok(Value::Num(clipped(day * 86_400_000.0 + within)))
+            }
             // How many bits a whole number is written in, without its sign: one for nought.
             "bits" => match next() {
                 Value::Big(whole) => Ok(Value::Num(whole.bits().max(1) as f64)),
@@ -1188,6 +1257,40 @@ impl Program {
     }
 }
 
+/// The time a date holds of a number: whole, towards nought, and none past what a date
+/// can be, a hundred million days either side of 1970.
+fn clipped(time: f64) -> f64 {
+    if !time.is_finite() || time.abs() > 8.64e15 {
+        f64::NAN
+    } else {
+        time.trunc() + 0.0
+    }
+}
+
+/// The year, the month from one and the day of a count of days since 1970, by the calendar
+/// every year follows.
+fn civil_of(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(month <= 2), month, day)
+}
+
+/// The count of days since 1970 of a year, a month from one and a day.
+fn days_to(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let yoe = year.rem_euclid(400);
+    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 /// The biggest whole number whose power of a degree is not past one above nought.
 fn root(whole: &crate::ir::Whole, degree: u32) -> crate::ir::Whole {
     use crate::ir::Whole;
@@ -1232,6 +1335,10 @@ pub const ERRORS: &[&str] = &[
 pub const KEPT: &[(&str, &[&str])] = &[
     ("BigDecimal", &["normalized"]),
     ("Chunk", &["depth", "left", "right", "backing"]),
+    (
+        "DateTime",
+        &["partsUtc", "adjustedEpochMilliseconds", "partsAdjusted"],
+    ),
     ("HashMap", &["_root", "_size", "_editable", "_edit"]),
     ("HashSet", &["keyMap"]),
     ("Reason", &["annotations"]),

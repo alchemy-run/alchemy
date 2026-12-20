@@ -128,9 +128,14 @@ fn object(mut fields: Vec<(Sym, Value)>) -> Value {
 /// What a command is decided with: who sent it.
 struct Sent<'a> {
     contexts: &'a [(Sym, Value)],
+    /// The time it is decided at.
+    now: f64,
 }
 
 impl Host for Sent<'_> {
+    fn now(&mut self) -> Option<f64> {
+        Some(self.now)
+    }
     fn send(&mut self, _aggregate: Sym, _command: &Value) -> Res<Value> {
         Err(no("a command sent from decide"))
     }
@@ -198,6 +203,9 @@ impl Step<'_> {
 }
 
 impl Host for Step<'_> {
+    fn now(&mut self) -> Option<f64> {
+        Some(time(self.model, self.state))
+    }
     fn context(&mut self, context: Sym) -> Option<Value> {
         self.given
             .iter()
@@ -557,11 +565,16 @@ fn addressed(model: &Model, aggregate: Sym, command: &Value) -> Option<(Sym, Arc
     }
 }
 
+/// A time, as the moment the library makes of it: what a handler is given as `now`.
+fn moment(model: &Model, time: f64) -> Value {
+    model.program.moment(time)
+}
+
 /// `{ now }` and `{ at }`: the time a command is handled at. One, so that a model that reads it runs.
 fn clock(model: &Model, state: &State, key: &str) -> Value {
     given(
         model,
-        vec![(model.program.names.met(key), Value::Num(time(model, state)))],
+        vec![(model.program.names.met(key), moment(model, time(model, state)))],
     )
 }
 
@@ -580,7 +593,7 @@ fn given(model: &Model, fields: Vec<(Sym, Value)>) -> Value {
 fn deciding(model: &Model, state: &State, aggregate: Sym, id: &Arc<str>) -> Value {
     let names = &model.program.names;
     let mut fields = vec![
-        (names.met("now"), Value::Num(time(model, state))),
+        (names.met("now"), moment(model, time(model, state))),
         (model.program.id, Value::Str(id.clone())),
         (
             names.met("stream"),
@@ -609,9 +622,10 @@ fn decided(
     handler: &Value,
     args: Vec<Value>,
     contexts: &[(Sym, Value)],
+    now: f64,
 ) -> Res<Result<Value, Value>> {
     let program = &model.program;
-    let mut sent = Sent { contexts };
+    let mut sent = Sent { contexts, now };
     let mut host: Option<&mut dyn Host> = Some(&mut sent);
     match program
         .call(handler, args, 0, &mut host)
@@ -1181,6 +1195,7 @@ fn apply(
             deciding(model, state, aggregate, &id),
         ],
         contexts,
+        time(model, state),
     )? {
         Err(rejection) => {
             came(model, Some(aggregate), tag, Kind::Rejects, &rejection);
@@ -1230,7 +1245,15 @@ fn apply(
                 .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &*id)))
         {
             let after = state.instances[at].state.clone();
-            look(model, aggregate, &current, &after, command, &events, contexts);
+            look(
+                model,
+                aggregate,
+                &current,
+                &after,
+                command,
+                &events,
+                (contexts, time(model, state)),
+            );
         }
     }
     Ok(Outcome::Accepted)
@@ -1285,7 +1308,7 @@ fn apply_decision(
         ids.push(id.clone());
     }
     let args = vec![object(read), command.clone(), clock(model, state, "now")];
-    let recorded = match decided(model, &decision.decide, args, contexts)? {
+    let recorded = match decided(model, &decision.decide, args, contexts, time(model, state))? {
         Err(rejection) => {
             came(model, None, decision.command.tag, Kind::Rejects, &rejection);
             return Ok(Outcome::Rejected(rejection));
@@ -1374,7 +1397,7 @@ fn apply_decision(
                 } else {
                     held.clone()
                 };
-                match decided(model, &check.rule, vec![given], contexts) {
+                match decided(model, &check.rule, vec![given], contexts, time(model, state)) {
                     Ok(Ok(kept)) if !kept.truthy() => BROKE.with(|broke| broke.borrow_mut().push(at)),
                     Err(stop) => unran(model, &check.name, &stop),
                     _ => {}
@@ -1389,7 +1412,7 @@ fn apply_decision(
             &object(after),
             command,
             &all,
-            contexts,
+            (contexts, time(model, state)),
         );
     }
     Ok(Outcome::Accepted)
@@ -1676,7 +1699,7 @@ fn look(
     after: &Value,
     command: &Value,
     events: &[Value],
-    contexts: &[(Sym, Value)],
+    (contexts, now): (&[(Sym, Value)], f64),
 ) {
     let names = &model.program.names;
     for (at, check) in model
@@ -1696,7 +1719,7 @@ fn look(
             after.clone()
         };
         // A rule the engine does not run is not passed off as broken, nor as checked.
-        let ran = decided(model, &check.rule, vec![given], contexts);
+        let ran = decided(model, &check.rule, vec![given], contexts, now);
         if let Ok(Ok(held)) = &ran {
             sample(model, format!("rule {} {}", check.name, held.truthy()), || {
                 serde_json::json!({
@@ -2545,7 +2568,8 @@ impl Search<'_> {
                                 {
                                     continue;
                                 }
-                                match decided(model, &check.rule, vec![held.clone()], &[]) {
+                                match decided(model, &check.rule, vec![held.clone()], &[], time(model, state))
+                                {
                                     Ok(Ok(kept)) if !kept.truthy() => {
                                         BROKE.with(|broke| broke.borrow_mut().push(rule))
                                     }

@@ -14,13 +14,13 @@ const first = (self) => {
 };
 
 export const String = Internal.string;
-export const isString = predicate.isString;
-export const Order = order.String;
-export const Equivalence = Equ.String;
-export const empty = "";
-export const concat = dual(2, (self, that) => self + that);
-export const toUpperCase = (self) => self.toUpperCase();
-export const toLowerCase = (self) => self.toLowerCase();
+//= export isString
+//= export Order
+//= export Equivalence
+//= export empty
+//= export concat
+//= export toUpperCase
+//= export toLowerCase
 export const capitalize = (self) => {
   const head = first(self);
   return toUpperCase(head) + self.slice(head.length);
@@ -29,16 +29,13 @@ export const uncapitalize = (self) => {
   const head = first(self);
   return toLowerCase(head) + self.slice(head.length);
 };
-export const replace = dual(3, (self, searchValue, replaceValue) =>
-  self.replace(searchValue, replaceValue),
-);
-export const trim = (self) => self.trim();
-export const trimStart = (self) => self.trimStart();
-export const trimEnd = (self) => self.trimEnd();
-export const slice = (a, b, c) =>
-  typeof a === "string" ? a.slice(b, c) : (self) => self.slice(a, b);
-export const isEmpty = (self) => self.length === 0;
-export const isNonEmpty = (self) => self.length > 0;
+//= export replace
+//= export trim
+//= export trimStart
+//= export trimEnd
+//= export slice
+//= export isEmpty
+//= export isNonEmpty
 // A text the engine holds is whole: half a letter is never one.
 const text = (self) => {
   if (typeof self !== "string") {
@@ -49,42 +46,28 @@ const text = (self) => {
 export const isWellFormed = (self) => text(self).length >= 0;
 export const toWellFormed = (self) => text(self);
 export const hasNonWhitespace = (self) => self.trim().length > 0;
-export const length = (self) => self.length;
+//= export length
 export const split = dual(2, (self, separator) => {
   const out = self.split(separator);
   return out.length > 0 ? out : [self];
 });
-export const includes = (a, b, c) =>
-  typeof b === "string" ? a.includes(b, c) : (self) => self.includes(a, b);
-export const startsWith = (a, b, c) =>
-  typeof b === "string" ? a.startsWith(b, c) : (self) => self.startsWith(a, b);
-export const endsWith = (a, b, c) =>
-  typeof b === "string" ? a.endsWith(b, c) : (self) => self.endsWith(a, b);
+//= export includes
+//= export startsWith
+//= export endsWith
 export const charCodeAt = dual(2, (self, index) =>
   Option.filter(Option.some(self.charCodeAt(index)), (charCode) => charCode === charCode),
 );
-export const substring = (a, b, c) =>
-  typeof a === "string" ? a.substring(b, c) : (self) => self.substring(a, b);
-export const at = dual(2, (self, index) => Option.fromUndefinedOr(self.at(index)));
-export const charAt = dual(2, (self, index) =>
-  Option.filter(Option.some(self.charAt(index)), isNonEmpty),
-);
-export const codePointAt = dual(2, (self, index) =>
-  Option.fromUndefinedOr(self.codePointAt(index)),
-);
+//= export substring
+//= export at
+//= export charAt
+//= export codePointAt
 const toIndex = (i) => (i >= 0 ? Option.some(i) : Option.none());
-export const indexOf = (a, b, c) =>
-  typeof b === "string" ? toIndex(a.indexOf(b, c)) : (self) => toIndex(self.indexOf(a, b));
-export const lastIndexOf = (a, b, c) =>
-  typeof b === "string" ? toIndex(a.lastIndexOf(b, c)) : (self) => toIndex(self.lastIndexOf(a, b));
-export const padEnd = (a, b, c) =>
-  typeof a === "string" ? a.padEnd(b, c) : (self) => self.padEnd(a, b);
-export const padStart = (a, b, c) =>
-  typeof a === "string" ? a.padStart(b, c) : (self) => self.padStart(a, b);
+//= export indexOf
+//= export lastIndexOf
+//= export padEnd
+//= export padStart
 export const repeat = dual(2, (self, count) => self.repeat(normalize(count)));
-export const replaceAll = dual(3, (self, searchValue, replaceValue) =>
-  self.replaceAll(searchValue, replaceValue),
-);
+//= export replaceAll
 export const takeLeft = dual(2, (self, n) => self.slice(0, normalize(n)));
 export const takeRight = dual(2, (self, n) =>
   self.slice(self.length - Math.min(normalize(n), self.length), Infinity),
@@ -115,22 +98,10 @@ const linesSeparated = (self, stripped) => {
   }
   return out;
 };
-export const linesIterator = (self) => linesSeparated(self, true);
-export const linesWithSeparators = (s) => linesSeparated(s, false);
-export const stripMarginWith = dual(2, (self, marginChar) => {
-  let out = "";
-  for (const line of linesWithSeparators(self)) {
-    let index = 0;
-    while (index < line.length && line.charAt(index) <= " ") {
-      index = index + 1;
-    }
-    const stripped =
-      index < line.length && line.charAt(index) === marginChar ? line.substring(index + 1) : line;
-    out = out + stripped;
-  }
-  return out;
-});
-export const stripMargin = (self) => stripMarginWith(self, "|");
+//= export linesIterator
+//= export linesWithSeparators
+//= export stripMarginWith
+//= export stripMargin
 const underscores = (self) => self.replaceAll("_", "").length === 0;
 export const snakeToCamel = (self) => {
   if (self.length === 0 || (self.length % 2 === 0 && self.charAt(0) === "_" && underscores(self)))
@@ -280,4 +251,4 @@ export const constantCase = noCase({ delimiter: "_", transform: toUpperCase });
 export const configCase = (self) => normalizeCase(self, [lowerUpper, upperUpper], "_", toUpperCase);
 export const kebabCase = noCase({ delimiter: "-" });
 export const snakeCase = noCase({ delimiter: "_" });
-export const ReducerConcat = Reducer.make((a, b) => a + b, "");
+//= export ReducerConcat

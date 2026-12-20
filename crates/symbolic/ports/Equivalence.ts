@@ -23,12 +23,12 @@ const isStrictEquivalent = (x, y) => {
   }
   return one;
 };
-export const strictEqual = () => isStrictEquivalent;
-export const String = isStrictEquivalent;
+//= export strictEqual
+//= export String
 export const Number = make((self, that) => self !== self && that !== that);
-export const Boolean = isStrictEquivalent;
-export const BigInt = isStrictEquivalent;
-export const combine = dual(2, (self, that) => make((x, y) => self(x, y) && that(x, y)));
+//= export Boolean
+//= export BigInt
+//= export combine
 export const combineAll = (collection) => {
   const equivalences = [...collection];
   return make((x, y) => {
@@ -40,29 +40,9 @@ export const combineAll = (collection) => {
     return true;
   });
 };
-export const mapInput = dual(2, (self, f) => make((x, y) => self(f(x), f(y))));
-export function Tuple(elements) {
-  return make((self, that) => {
-    if (self.length !== that.length) {
-      return false;
-    }
-    for (let i = 0; i < self.length; i++) {
-      if (!elements[i](self[i], that[i])) {
-        return false;
-      }
-    }
-    return true;
-  });
-}
-export function Array(item) {
-  return make((self, that) => {
-    if (self.length !== that.length) return false;
-    for (let i = 0; i < self.length; i++) {
-      if (!item(self[i], that[i])) return false;
-    }
-    return true;
-  });
-}
+//= export mapInput
+//= export Tuple
+//= export Array
 export function Struct(fields) {
   const keys = Object.keys(fields);
   return make((self, that) => {
@@ -85,6 +65,4 @@ export function Record(value) {
     return true;
   });
 }
-export function makeReducer() {
-  return Reducer.make(combine, () => true, combineAll);
-}
+//= export makeReducer

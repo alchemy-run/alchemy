@@ -39,9 +39,9 @@ export const range = (start, end) => {
 export const replicate = dual(2, (a, n) => makeBy(() => a, { length: n }));
 export const repeat = dual(2, (self, n) => flatten(makeBy(() => self, { length: n })));
 export const fromRecord = (self) => lazy(Object.keys(self).map((key) => [key, self[key]]));
-export const prepend = dual(2, (self, head) => prependAll(self, [head]));
-export const prependAll = dual(2, (self, that) => appendAll(that, self));
-export const append = dual(2, (self, last) => appendAll(self, [last]));
+//= export prepend
+//= export prependAll
+//= export append
 export const appendAll = dual(2, (self, that) => lazy([...list(self), ...list(that)]));
 export const scan = dual(3, (self, b, f) => {
   const out = [b];
@@ -141,7 +141,7 @@ export const containsWith = (isEquivalent) =>
     }
     return false;
   });
-export const contains = containsWith(Equal.asEquivalence());
+//= export contains
 export const chunksOf = dual(2, (self, n) => {
   const safeN = normalizeNonEmpty(n);
   const items = list(self);
@@ -167,7 +167,7 @@ export const groupWith = dual(2, (self, isEquivalent) => {
   }
   return lazy(out);
 });
-export const group = groupWith(Equal.asEquivalence());
+//= export group
 export const groupBy = dual(2, (self, f) => {
   let out = {};
   for (const a of list(self)) {
@@ -181,9 +181,9 @@ export const groupBy = dual(2, (self, f) => {
   return out;
 });
 export const empty = () => lazy([]);
-export const of = (a) => [a];
+//= export of
 export const map = dual(2, (self, f) => lazy(list(self).map((a, i) => f(a, i))));
-export const flatMap = dual(2, (self, f) => flatten(map(self, f)));
+//= export flatMap
 export const flatten = (self) => {
   const out = [];
   for (const inner of list(self)) {
@@ -239,12 +239,7 @@ export const getSuccesses = (self) =>
 export const filter = dual(2, (self, predicate) =>
   lazy(list(self).filter((a, i) => predicate(a, i))),
 );
-export const flatMapNullishOr = dual(2, (self, f) =>
-  filterMap(self, (a) => {
-    const b = f(a);
-    return b == null ? R.failVoid : R.succeed(b);
-  }),
-);
+//= export flatMapNullishOr
 export const some = dual(2, (self, predicate) => {
   let i = 0;
   for (const a of list(self)) {
@@ -296,7 +291,7 @@ export const dedupeAdjacentWith = dual(2, (self, isEquivalent) => {
   }
   return lazy(out);
 });
-export const dedupeAdjacent = dedupeAdjacentWith(Equal.asEquivalence());
+//= export dedupeAdjacent
 export const cartesianWith = dual(3, (self, that, f) => {
   const bs = list(that);
   const out = [];
@@ -307,7 +302,7 @@ export const cartesianWith = dual(3, (self, that, f) => {
   }
   return lazy(out);
 });
-export const cartesian = dual(2, (self, that) => cartesianWith(self, that, (a, b) => [a, b]));
+//= export cartesian
 export const countBy = dual(2, (self, f) => {
   let count = 0;
   let i = 0;
