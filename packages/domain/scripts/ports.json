@@ -1487,6 +1487,14 @@
         "source": "5284f9b12219fca3",
         "same": "native"
       },
+      "BigDecimal": {
+        "source": "c3a72db26f29df58",
+        "same": "native"
+      },
+      "BigDecimalFromString": {
+        "source": "b8e04bc1c758095f",
+        "same": "native"
+      },
       "BigInt": {
         "source": "3207c02d944fc6a9",
         "same": "native"
@@ -1511,8 +1519,20 @@
         "source": "0434986eef653e89",
         "same": "native"
       },
+      "Chunk": {
+        "source": "da7648d29266834d",
+        "same": "native"
+      },
       "Class": {
         "source": "aa29d0b949447064",
+        "same": "native"
+      },
+      "DateTimeUtc": {
+        "source": "c183cca12746eb9b",
+        "same": "native"
+      },
+      "DateTimeUtcFromMillis": {
+        "source": "b95683ee3c64bf4c",
         "same": "native"
       },
       "decodeEffect": {
@@ -1557,6 +1577,18 @@
       },
       "decodeUnknownSync": {
         "source": "526e7a70bb97d4f7",
+        "same": "native"
+      },
+      "Duration": {
+        "source": "83f42393c409f467",
+        "same": "native"
+      },
+      "DurationFromMillis": {
+        "source": "6f823298768be20a",
+        "same": "native"
+      },
+      "DurationFromNanos": {
+        "source": "d2e373d5010b1649",
         "same": "native"
       },
       "encodeEffect": {
@@ -1617,6 +1649,14 @@
       },
       "FiniteFromString": {
         "source": "2e45eaa8d1ba69ce",
+        "same": "native"
+      },
+      "HashMap": {
+        "source": "d840542517f5c578",
+        "same": "native"
+      },
+      "HashSet": {
+        "source": "526b0e0aede7a067",
         "same": "native"
       },
       "Int": {
@@ -1923,12 +1963,24 @@
         "source": "39d2e72021346d7d",
         "same": "native"
       },
+      "Rational": {
+        "source": "fe99037c50256342",
+        "same": "native"
+      },
       "readonlyKey": {
         "source": "2aa5e3ed8eec2155",
         "same": "native"
       },
       "Record": {
         "source": "92f7c72046980d2e",
+        "same": "native"
+      },
+      "Redacted": {
+        "source": "92a0de2c8eae2b1c",
+        "same": "native"
+      },
+      "RedactedFromValue": {
+        "source": "d01c7087b93e88ec",
         "same": "native"
       },
       "refine": {

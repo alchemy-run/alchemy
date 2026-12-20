@@ -2239,6 +2239,22 @@ impl Program {
         }
     }
 
+    /// What one of the schemas of numbers says a value is.
+    fn described_member(&self, member: &str) -> Type {
+        let number = |int, finite| Type::Num {
+            int,
+            finite,
+            min: None,
+            max: None,
+            xmin: None,
+            xmax: None,
+        };
+        match member {
+            "Int" => number(true, true),
+            _ => number(false, false),
+        }
+    }
+
     /// What a schema is to `Schema.is` and to decoding, where it is read.
     pub(crate) fn shaped(&self, schema: &Value) -> Option<Shape> {
         let Value::Lib(inner) = schema else {
@@ -2258,6 +2274,38 @@ impl Program {
                     "Trimmed" => Some(Shape::Str(vec![Check::Trimmed])),
                     "Unknown" | "Any" => Some(Shape::Unknown),
                     "Void" => Some(Shape::Void),
+                    "Duration" => Some(Shape::Made(Made::Is("Duration", "isDuration"))),
+                    "BigDecimal" => Some(Shape::Made(Made::Is("BigDecimal", "isBigDecimal"))),
+                    "DateTimeUtc" => Some(Shape::Made(Made::Is("DateTime", "isUtc"))),
+                    "Rational" => Some(Shape::Made(Made::Is("Rational", "isRational"))),
+                    "DurationFromMillis" => Some(Shape::Made(Made::From(
+                        "Duration",
+                        "isDuration",
+                        Box::new(Shape::Ty(self.described_member("Number"))),
+                        ("millis", false),
+                        ("toMillis", false),
+                    ))),
+                    "DurationFromNanos" => Some(Shape::Made(Made::From(
+                        "Duration",
+                        "isDuration",
+                        Box::new(Shape::Big(Vec::new())),
+                        ("nanos", false),
+                        ("toNanos", true),
+                    ))),
+                    "DateTimeUtcFromMillis" => Some(Shape::Made(Made::From(
+                        "DateTime",
+                        "isUtc",
+                        Box::new(Shape::Ty(self.described_member("Int"))),
+                        ("make", true),
+                        ("toEpochMillis", false),
+                    ))),
+                    "BigDecimalFromString" => Some(Shape::Made(Made::From(
+                        "BigDecimal",
+                        "isBigDecimal",
+                        Box::new(Shape::Ty(Type::String)),
+                        ("fromString", true),
+                        ("format", false),
+                    ))),
                     "StringForLiteralAutocomplete" => Some(Shape::Ty(Type::String)),
                     "TrueLiterals" | "FalseLiterals" => Some(Shape::Union(
                         if self.names.text(*member) == "TrueLiterals" {
@@ -2451,6 +2499,31 @@ impl Program {
                 Box::new(self.shaped(&args[0])?),
             )),
             "revealCodec" | "revealBottom" if args.len() == 1 => self.shaped(&args[0]),
+            "Chunk" if args.len() == 1 => Some(Shape::Made(Made::Each(
+                "Chunk",
+                "isChunk",
+                "toArray",
+                "fromIterable",
+                Box::new(self.shaped(&args[0])?),
+            ))),
+            "HashSet" if args.len() == 1 => Some(Shape::Made(Made::Each(
+                "HashSet",
+                "isHashSet",
+                "",
+                "fromIterable",
+                Box::new(self.shaped(&args[0])?),
+            ))),
+            "HashMap" if args.len() == 2 => Some(Shape::Made(Made::Each(
+                "HashMap",
+                "isHashMap",
+                "toEntries",
+                "fromIterable",
+                Box::new(Shape::Tuple(vec![self.shaped(&args[0])?, self.shaped(&args[1])?])),
+            ))),
+            "Redacted" | "RedactedFromValue" if args.len() == 1 => Some(Shape::Made(Made::Redacted(
+                Box::new(self.shaped(&args[0])?),
+                member == "RedactedFromValue",
+            ))),
             "makeFilter" => match args {
                 [filter @ Value::Fn(_)] => Some(Shape::Check(Check::Call(filter.clone(), false))),
                 _ => None,
@@ -4322,13 +4395,128 @@ fn changes(shape: &Shape) -> bool {
         Shape::Struct(fields) => fields.iter().any(|(_, of)| changes(of)),
         Shape::StructRest(fields, rest) => fields.iter().any(|(_, of)| changes(of)) || changes(rest),
         Shape::ResultOf(success, failure) => changes(success) || changes(failure),
-        Shape::Codec(_)
+        Shape::Made(Made::Is(..)) => false,
+        Shape::Made(Made::Each(.., of)) | Shape::Made(Made::Redacted(of, false)) => changes(of),
+        Shape::Made(_)
+        | Shape::Codec(_)
         | Shape::OptionFrom(..)
         | Shape::OptionNullish(_)
         | Shape::OptionField(..)
         | Shape::TagOmit(_)
         | Shape::Suspend(_)
         | Shape::Compose(..) => true,
+    }
+}
+
+/// A function of the library, called.
+fn library(module: &str, member: &str, args: Vec<Value>, names: &Names, cx: &mut Cx) -> Option<Value> {
+    let function = cx
+        .program
+        .library_of(names.find(module)?, names.find(member)?)?
+        .ok()?;
+    cx.program.call(&function, args, cx.line, cx.host).ok()
+}
+
+/// What a function of the library gave, where it may give an option: none is a refusal.
+fn handed(value: Value, optional: bool, names: &Names) -> Option<Option<Value>> {
+    if !optional {
+        return Some(Some(value));
+    }
+    Some(inside_of(&value, names)?.cloned())
+}
+
+/// A value as a schema of something the library makes keeps it.
+fn made_kept(made: &Made, value: &Value, names: &Names, way: Way, cx: &mut Cx) -> Option<Option<Value>> {
+    let asked = |module: &str, guard: &str, cx: &mut Cx| match library(
+        module,
+        guard,
+        vec![value.clone()],
+        names,
+        cx,
+    )? {
+        Value::Bool(is) => Some(is),
+        _ => None,
+    };
+    // Whether a moment is of one kind is asked only of a moment.
+    let is = |module: &str, guard: &str, cx: &mut Cx| {
+        if module == "DateTime" && guard != "isDateTime" && !asked(module, "isDateTime", cx)? {
+            return Some(false);
+        }
+        asked(module, guard, cx)
+    };
+    match made {
+        Made::Is(module, guard) => Some(is(module, guard, cx)?.then(|| value.clone())),
+        Made::From(module, guard, from, (decode, decodes), (encode, encodes)) => match way {
+            Way::Is => Some(is(module, guard, cx)?.then(|| value.clone())),
+            Way::Encoded => keep(from, value, names, way, cx),
+            Way::Decode => match keep(from, value, names, way, cx)? {
+                Some(read) => handed(library(module, decode, vec![read], names, cx)?, *decodes, names),
+                None => Some(None),
+            },
+            Way::Encode => {
+                if !is(module, guard, cx)? {
+                    return Some(None);
+                }
+                let written = library(module, encode, vec![value.clone()], names, cx)?;
+                match handed(written, *encodes, names)? {
+                    Some(written) => keep(from, &written, names, way, cx),
+                    None => Some(None),
+                }
+            }
+        },
+        Made::Each(module, guard, apart, together, of) => {
+            if !is(module, guard, cx)? {
+                return Some(None);
+            }
+            let held = if apart.is_empty() {
+                match value {
+                    Value::Obj(obj) => obj.get(names.find("\u{1}iterate")?)?.clone(),
+                    _ => return None,
+                }
+            } else {
+                library(module, apart, vec![value.clone()], names, cx)?
+            };
+            let Value::Arr(items) = held else {
+                return None;
+            };
+            let mut kept = Vec::with_capacity(items.len());
+            let mut refused = false;
+            for item in items.iter() {
+                match keep(of, item, names, way, cx)? {
+                    Some(value) => kept.push(value),
+                    None => refused = true,
+                }
+            }
+            if refused {
+                return Some(None);
+            }
+            Some(Some(library(
+                module,
+                together,
+                vec![Value::Arr(Arc::new(kept))],
+                names,
+                cx,
+            )?))
+        }
+        Made::Redacted(of, from) => {
+            let wrapped = |value: Value, cx: &mut Cx| library("Redacted", "make", vec![value], names, cx);
+            let reads = *from && matches!(way, Way::Decode | Way::Encoded);
+            if reads {
+                return match (keep(of, value, names, way, cx)?, way) {
+                    (Some(read), Way::Decode) => Some(Some(wrapped(read, cx)?)),
+                    (read, _) => Some(read),
+                };
+            }
+            if !is("Redacted", "isRedacted", cx)? {
+                return Some(None);
+            }
+            let inside = library("Redacted", "value", vec![value.clone()], names, cx)?;
+            match (keep(of, &inside, names, way, cx)?, *from && way == Way::Encode) {
+                (Some(kept), true) => Some(Some(kept)),
+                (Some(kept), false) => Some(Some(wrapped(kept, cx)?)),
+                (None, _) => Some(None),
+            }
+        }
     }
 }
 
@@ -4506,6 +4694,7 @@ fn keep(shape: &Shape, value: &Value, names: &Names, way: Way, cx: &mut Cx) -> O
         }
         (Shape::List(..) | Shape::Tuple(_) | Shape::TupleRest(..), _) => Some(None),
         (Shape::Void, _) => Some(Some(Value::Undef)),
+        (Shape::Made(made), value) => made_kept(made, value, names, way, cx),
         (Shape::Checked(base, checks), value) => {
             let held = |value: &Value, cx: &mut Cx| {
                 for check in checks {

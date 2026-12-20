@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1542,
-    "missing": 264,
-    "percent": 85.4
+    "runs": 1555,
+    "missing": 251,
+    "percent": 86.1
   },
   "runs": {
     "Match": [
@@ -1316,16 +1316,26 @@
     "Schema": [
       "Any",
       "Array",
+      "BigDecimal",
+      "BigDecimalFromString",
       "BigInt",
       "BigIntFromString",
       "Boolean",
       "BooleanFromBit",
       "Char",
+      "Chunk",
       "Class",
+      "DateTimeUtc",
+      "DateTimeUtcFromMillis",
+      "Duration",
+      "DurationFromMillis",
+      "DurationFromNanos",
       "Enum",
       "FalseLiterals",
       "Finite",
       "FiniteFromString",
+      "HashMap",
+      "HashSet",
       "Int",
       "Json",
       "JsonObject",
@@ -1351,7 +1361,10 @@
       "OptionFromUndefinedOr",
       "Port",
       "PropertyKey",
+      "Rational",
       "Record",
+      "Redacted",
+      "RedactedFromValue",
       "Result",
       "String",
       "StringForLiteralAutocomplete",

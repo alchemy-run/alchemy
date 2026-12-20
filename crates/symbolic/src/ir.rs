@@ -314,6 +314,8 @@ pub enum Shape {
     Suspend(Value),
     /// One schema read, and then another of what it gave: `from.pipe(Schema.decodeTo(to))`.
     Compose(Box<Shape>, Box<Shape>),
+    /// Something the library makes.
+    Made(Made),
     /// A whole number of any size, held to checks.
     Big(Vec<Check>),
     /// A result of one kind of thing, or a failure of another.
@@ -335,6 +337,30 @@ pub enum Shape {
     Optional(Box<Shape>),
     /// No schema: a check one is held to.
     Check(Check),
+}
+
+/// A schema of something the library makes, by the functions of the library that say what
+/// one is, make one, and take one apart.
+#[derive(Clone)]
+pub enum Made {
+    /// One of a kind, as it is: the module, and what says a value is one.
+    Is(&'static str, &'static str),
+    /// One read from something else: the module, what says a value is one, what it is read
+    /// from, what makes it, and what writes it back. A flag says the function gives an
+    /// option, and none is a refusal.
+    From(
+        &'static str,
+        &'static str,
+        Box<Shape>,
+        (&'static str, bool),
+        (&'static str, bool),
+    ),
+    /// Something that holds things of one kind: the module, what says a value is one, what
+    /// gives the things it holds (its own list of them, where none is named), and what
+    /// makes one of them.
+    Each(&'static str, &'static str, &'static str, &'static str, Box<Shape>),
+    /// A value kept from being shown: read from the value itself where the flag is set.
+    Redacted(Box<Shape>, bool),
 }
 
 /// A value read one way and written another.
