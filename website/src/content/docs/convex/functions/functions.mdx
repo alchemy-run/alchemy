@@ -23,6 +23,12 @@ Use `Convex.Server` to declare a backend in TypeScript or `Convex.Server.fromDir
   caption="New and changed variables are set first, so the pushed code can read them. A deploy key is created for the push and deleted when it ends. Variables you stopped listing are removed only after the push succeeds."
 />
 
+## Upgrading an existing stage
+
+Check each stage for a `Convex.Functions` resource before upgrading. Earlier versions of `Convex.Server` also created one internally. For example, a server named `Press` used to create `PressFunctions`. It now creates `PressPush` of type `Convex.ServerPush`. Alchemy stops planning if the old resource is still in state.
+
+Use the previous provider to review the plan for removing the old push. Keep the project and deployment in the stack. Removing the push leaves the deployed code and tables in place, but can remove environment variables that the running code needs. Check those variables and any generated file bindings before applying the plan. Once the old push is gone, upgrade the provider and deploy the server.
+
 ## Push an existing project
 
 ```typescript title="alchemy.run.ts"
@@ -34,8 +40,6 @@ yield* Convex.Server.fromDirectory("Server", {
 `rootDir` holds `convex/` and a `package.json` that lists `convex`. In a monorepo, point it at the package that declares `convex` in `dependencies`, `devDependencies` or `peerDependencies`. A hoisted installation alone doesn't identify a project. Alchemy rejects a functions folder with no entry points so that a misplaced `rootDir` cannot replace a live app with an empty one. A schema, auth config or component definition counts as an entry point.
 
 The project already supplies its implementations and generated client types. There is no `.make()` step. The result of `.deploy()` supplies the deployment URL, push hash and generated file bindings.
-
-This is a breaking change for stacks with `Convex.Functions` in saved state. The new provider does not recognize that resource type. Plan the transition with the old provider before upgrading an existing stage.
 
 A folder can use `Convex.serve(fn, layer)` and pass a Layer in `functions` to capture bindings and configuration. The folder supplies the exports. A function list and `rootDir` are mutually exclusive.
 

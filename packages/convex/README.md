@@ -28,4 +28,6 @@ export default Alchemy.Stack(
 
 For a TypeScript backend, declare functions and components with `Convex.Server`, supply their implementations with `.make()`, and deploy it with the same `.deploy({ deployment })` call. Existing Convex projects keep their generated API and need no implementation Layer.
 
+Before upgrading an existing stage, [check its saved push resource](https://alchemy.run/convex/functions/functions#upgrading-an-existing-stage). Earlier versions of `Convex.Server` also recorded a `Convex.Functions` resource.
+
 See the [Convex docs](https://alchemy.run/convex) to get started.
