@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import { isEmpty } from "./internal/Objects.ts";
 import { braintrustName, confirmDeleted, isGeneratedName, sameName } from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -137,9 +138,6 @@ export interface ProjectScoreLookup {
  * @product Project Score
  */
 export const ProjectScore = Resource<ProjectScore>("Braintrust.ProjectScore");
-
-const isEmpty = (value: object | null | undefined) =>
-  value == null || Object.keys(value).length === 0;
 
 const toAttributes = (score: projectScoresApi.ProjectScore): ProjectScoreAttributes => ({
   projectScoreId: score.id,

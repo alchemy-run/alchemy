@@ -7,6 +7,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import { isEmpty } from "./internal/Objects.ts";
 import {
   braintrustName,
   confirmDeleted,
@@ -143,9 +144,6 @@ export interface ViewLookup {
  * @product View
  */
 export const View = Resource<View>("Braintrust.View");
-
-const isEmpty = (value: object | null | undefined) =>
-  value == null || Object.keys(value).length === 0;
 
 const toAttributes = (view: viewsApi.View): ViewAttributes => ({
   viewId: view.id,
