@@ -2110,6 +2110,14 @@ impl Program {
                     "Number" => number(false, false),
                     "Finite" => number(false, true),
                     "Int" => number(true, true),
+                    "Natural" | "Port" => Type::Num {
+                        int: true,
+                        finite: true,
+                        min: Some(0.0),
+                        max: (self.names.text(*member) == "Port").then_some(65535.0),
+                        xmin: None,
+                        xmax: None,
+                    },
                     _ => Type::Any,
                 }
             }
@@ -2226,6 +2234,55 @@ impl Program {
             "optional" => Some(plain(Type::Union {
                 of: vec![self.described(args.first()?), Type::Undef],
             })),
+            "UndefinedOr" => Some(plain(Type::Union {
+                of: vec![self.described(args.first()?), Type::Undef],
+            })),
+            "NullishOr" => Some(plain(Type::Union {
+                of: vec![self.described(args.first()?), Type::Null, Type::Undef],
+            })),
+            // A number between two others: each end is one of them, unless it is said not.
+            "isBetween" if args.len() == 1 => {
+                let Value::Obj(options) = &args[0] else {
+                    return None;
+                };
+                let held = |name: &str| self.names.find(name).and_then(|key| options.get(key));
+                let end = |name: &str| match held(name) {
+                    Some(Value::Num(limit)) if limit.is_finite() => Some(*limit),
+                    _ => None,
+                };
+                let open = |name: &str| match held(name) {
+                    None | Some(Value::Undef) => Some(false),
+                    Some(Value::Bool(open)) => Some(*open),
+                    _ => None,
+                };
+                let (least, most) = (end("minimum")?, end("maximum")?);
+                let (above, below) = (open("exclusiveMinimum")?, open("exclusiveMaximum")?);
+                Some(plain(Type::Num {
+                    int: false,
+                    finite: false,
+                    min: (!above).then_some(least),
+                    max: (!below).then_some(most),
+                    xmin: above.then_some(least),
+                    xmax: below.then_some(most),
+                }))
+            }
+            // A whole number, a finite one, and a whole number of thirty-two bits.
+            "isInt" | "isFinite" | "isInt32" | "isUint32" if args.is_empty() => {
+                let bits = |least: f64, most: f64| (Some(least), Some(most));
+                let (min, max) = match member {
+                    "isInt32" => bits(-2147483648.0, 2147483647.0),
+                    "isUint32" => bits(0.0, 4294967295.0),
+                    _ => (None, None),
+                };
+                Some(plain(Type::Num {
+                    int: member != "isFinite",
+                    finite: true,
+                    min,
+                    max,
+                    xmin: None,
+                    xmax: None,
+                }))
+            }
             // A check on a number: what `schema.check(...)` holds its values to.
             "isGreaterThan" => bound(|limit| (None, None, Some(limit), None)),
             "isGreaterThanOrEqualTo" => bound(|limit| (Some(limit), None, None, None)),
@@ -2239,8 +2296,8 @@ impl Program {
     /// no number or a check is not one of those: what its values are is then not said.
     fn checked(&self, schema: &Value, checks: &[Value]) -> Option<Described> {
         let Type::Num {
-            int,
-            finite,
+            mut int,
+            mut finite,
             mut min,
             mut max,
             mut xmin,
@@ -2262,15 +2319,18 @@ impl Program {
                 return None;
             };
             let Type::Num {
+                int: whole,
+                finite: ended,
                 min: least,
                 max: most,
                 xmin: above,
                 xmax: below,
-                ..
             } = check.ty
             else {
                 return None;
             };
+            int |= whole;
+            finite |= ended;
             tighter(&mut min, least, f64::max);
             tighter(&mut xmin, above, f64::max);
             tighter(&mut max, most, f64::min);

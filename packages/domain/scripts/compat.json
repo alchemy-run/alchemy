@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1429,
-    "missing": 377,
-    "percent": 79.1
+    "runs": 1439,
+    "missing": 367,
+    "percent": 79.7
   },
   "runs": {
     "Match": [
@@ -1320,13 +1320,17 @@
       "Int",
       "Literal",
       "Literals",
+      "Natural",
       "Null",
       "NullOr",
+      "NullishOr",
       "Number",
+      "Port",
       "String",
       "Struct",
       "TaggedStruct",
       "Undefined",
+      "UndefinedOr",
       "Union",
       "decodeOption",
       "decodeResult",
@@ -1341,12 +1345,18 @@
       "encodeUnknownResult",
       "encodeUnknownSync",
       "is",
+      "isBetween",
+      "isFinite",
       "isGreaterThan",
       "isGreaterThanOrEqualTo",
+      "isInt",
+      "isInt32",
       "isLessThan",
       "isLessThanOrEqualTo",
       "isSchema",
-      "isSchemaError"
+      "isSchemaError",
+      "isUint32",
+      "optional"
     ],
     "Context": [
       "Reference",

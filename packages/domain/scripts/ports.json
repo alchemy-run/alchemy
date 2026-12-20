@@ -1535,12 +1535,28 @@
         "source": "560be53b3cf9286c",
         "same": "native"
       },
+      "isBetween": {
+        "source": "0e4be44ab19336c5",
+        "same": "native"
+      },
+      "isFinite": {
+        "source": "f578c5a561675a68",
+        "same": "native"
+      },
       "isGreaterThan": {
         "source": "084f81212b32e3a2",
         "same": "native"
       },
       "isGreaterThanOrEqualTo": {
         "source": "d0a65cacbacfd8da",
+        "same": "native"
+      },
+      "isInt": {
+        "source": "cdaba9f90b265de2",
+        "same": "native"
+      },
+      "isInt32": {
+        "source": "17f01a3134b2998c",
         "same": "native"
       },
       "isLessThan": {
@@ -1559,6 +1575,10 @@
         "source": "262b9bcd8f1b71d8",
         "same": "native"
       },
+      "isUint32": {
+        "source": "8ce42e2aa06f8e99",
+        "same": "native"
+      },
       "Literal": {
         "source": "916f24ae010fefe8",
         "same": "native"
@@ -1567,8 +1587,16 @@
         "source": "1c3c6173676c0c04",
         "same": "native"
       },
+      "Natural": {
+        "source": "b3592266a826d4bb",
+        "same": "native"
+      },
       "Null": {
         "source": "00569d5af111a46c",
+        "same": "native"
+      },
+      "NullishOr": {
+        "source": "58a00491f517e2cd",
         "same": "native"
       },
       "NullOr": {
@@ -1577,6 +1605,14 @@
       },
       "Number": {
         "source": "cdc9ea6bf2a7bff9",
+        "same": "native"
+      },
+      "optional": {
+        "source": "44ab00c6aa951bd5",
+        "same": "native"
+      },
+      "Port": {
+        "source": "a5dc775b0256e1e2",
         "same": "native"
       },
       "String": {
@@ -1593,6 +1629,10 @@
       },
       "Undefined": {
         "source": "011fa79f31d5cc83",
+        "same": "native"
+      },
+      "UndefinedOr": {
+        "source": "9effce2c6d668426",
         "same": "native"
       },
       "Union": {
