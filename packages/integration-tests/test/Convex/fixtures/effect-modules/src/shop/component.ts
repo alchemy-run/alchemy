@@ -76,7 +76,5 @@ export const Shop = Convex.Component("shop", {
   functions: [order, list],
   schema: [Orders],
   http: ShopHttp,
-  httpPrefix: "/shop",
-  env: { MOTTO: "SHOP_MOTTO" },
   components: [Vault, Counter],
-});
+}).mount({ httpPrefix: "/shop", env: { MOTTO: "SHOP_MOTTO" } });

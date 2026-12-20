@@ -13,7 +13,7 @@ import { expect, layer } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Output from "alchemy/Output";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
-import { type FunctionReturnType, httpActionGeneric } from "convex/server";
+import { type FunctionReturnType, getFunctionAddress, httpActionGeneric } from "convex/server";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -712,7 +712,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
     () =>
       Effect.gen(function* () {
         const functions = messageFunctions;
-        const sameName = Convex.Component("audit", { from: Counter.from, main: Counter.main });
+        const sameName = Counter.mount({ name: "audit" });
         expect(yield* refusal(specOf({ components: [Audit, sameName] }))).toContain(
           'Two components have the mount name "audit"',
         );
@@ -806,8 +806,17 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
           .split(path.sep)
           .join("/");
         expect(schema.appDefinition.definition.sourceMap).not.toContain(checkout + "/");
+        const alias = Counter.mount({ name: "secondCounter" });
+        expect(getFunctionAddress(alias.api.public.add)).toEqual(
+          getFunctionAddress(
+            Convex.Component<typeof Counter.api>("secondCounter", {
+              from: Counter.from,
+              main: Counter.main,
+            }).api.public.add,
+          ),
+        );
         const npm = yield* buildPushRequest({
-          spec: yield* specOf({ components: [Counter, SecondCounter] }),
+          spec: yield* specOf({ components: [Counter, alias] }),
         });
         expect(npm.componentDefinitions.length).toBe(1);
         expect(npm.appDefinition.changedModules).toEqual([]);

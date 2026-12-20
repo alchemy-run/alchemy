@@ -16,6 +16,7 @@ import {
   definition,
   type Child,
   type DefinitionProps,
+  type Installation,
   type ServerFunction,
 } from "./internal/server/definition.ts";
 import { type DeclarationsOf, FunctionSource, type ServedFunction } from "./Serve.ts";
@@ -38,11 +39,18 @@ export interface MountProps {
   readonly httpPrefix?: string | undefined;
   /**
    * The component's variables, each with the **name** of the variable that it
-   * reads from the app or component that mounts it. Set the value in `env` of
-   * `Convex.Functions`.
+   * reads from the parent. Set the value in the root server's `env`.
    */
   readonly env?: Readonly<Record<string, string>> | undefined;
 }
+
+/** Parent-specific options for one installation. The name selects its data and functions. */
+export interface MountOptions extends MountProps {
+  /** Defaults to the name passed to Convex.Component. Changing it selects a different data namespace. */
+  readonly name?: string | undefined;
+}
+
+type Mountable<T> = T & { readonly mount: (options: MountOptions) => T };
 
 /** What {@link Component} takes for a component from a package. */
 export interface ComponentProps extends MountProps {
@@ -141,6 +149,10 @@ const componentRun =
     return runAt(fn, referenceIn(name, fn.path), args);
   };
 
+type ComponentRun<Fns extends readonly ServerFunction[]> = ReturnType<
+  typeof componentRun<Extract<Fns[number], { readonly internal: false }>>
+>;
+
 export type ComponentDeclaration<
   Name extends string,
   Fns extends readonly ServerFunction[],
@@ -148,10 +160,14 @@ export type ComponentDeclaration<
 > = ReturnType<typeof definition<Name, Fns, Children>> &
   MountProps & {
     readonly kind: "component";
-    readonly run: <F extends Extract<Fns[number], { readonly internal: false }>>(
-      fn: F,
-      args: Args<F>,
-    ) => Effect.Effect<Success<F>, Failure<F> | Schema.SchemaError, RunnerOf<F["kind"]>>;
+    /** Install this definition under a parent. All mounts share its implementation Layer. */
+    readonly mount: (options: MountOptions) => Installation<
+      ComponentDeclaration<Name, Fns, Children>
+    > &
+      DefinitionProps<Fns, Children> & {
+        readonly run: ComponentRun<Fns>;
+      };
+    readonly run: ComponentRun<Fns>;
   };
 
 const declared = <
@@ -162,12 +178,22 @@ const declared = <
   name: Name,
   props: DefinitionProps<Fns, Children> & MountProps,
 ): ComponentDeclaration<Name, Fns, Children> => {
-  const declared = definition(name, props);
-  return {
-    ...declared,
+  const run = (mount: string) =>
+    componentRun<Extract<Fns[number], { readonly internal: false }>>(mount, props.functions);
+  const component: ComponentDeclaration<Name, Fns, Children> = {
+    ...definition(name, props),
     kind: "component",
-    run: componentRun<Extract<Fns[number], { readonly internal: false }>>(name, props.functions),
+    run: run(name),
+    mount: ({ name: alias = name, env = props.env, httpPrefix = props.httpPrefix }) => ({
+      ...props,
+      name: alias,
+      env,
+      httpPrefix,
+      definition: component,
+      run: run(alias),
+    }),
   };
+  return component;
 };
 
 /**
@@ -179,7 +205,20 @@ const declared = <
  * export default Archive.make({ main: import.meta.url }, Layer.mergeAll(SaveLive, RecentLive));
  * ```
  *
- * A component of the app, with the name that the app mounts it under.
+ * List `Archive` directly in `components` to use its default name. Call `mount`
+ * in the parent to choose a name, HTTP prefix or environment bindings. Each
+ * name gets its own data. Supply `ArchiveLive` once, even with multiple mounts.
+ *
+ * ```typescript
+ * const Morning = Archive.mount({ name: "morning" });
+ * const Evening = Archive.mount({ name: "evening" });
+ * export const Press = Convex.Server("Press", { functions: [Publish], components: [Morning, Evening] });
+ * export default Press.make({ main: import.meta.url }, Layer.mergeAll(PublishLive, ArchiveLive));
+ *
+ * // In a handler, call the chosen installation:
+ * yield* Morning.run(Recent, {});
+ * ```
+ *
  * `Convex.Functions` takes the value in `components`. There are two kinds.
  *
  * A component from a package has `from`: the import specifier of its
@@ -215,6 +254,7 @@ const declared = <
  * const GitHub = Convex.Component<GitHubApi>("authGithub", {
  *   main: import.meta.url,
  *   from: "@convex-dev/auth/components/github/convex.config",
+ * }).mount({
  *   httpPrefix: "/oauth/github",
  *   env: { CLIENT_ID: "AUTH_GITHUB_CLIENT_ID", CLIENT_SECRET: "AUTH_GITHUB_CLIENT_SECRET" },
  * });
@@ -243,12 +283,11 @@ const declared = <
  * export const Shop = Convex.Component("shop", {
  *   functions: [order],
  *   http: ShopHttp,
- *   httpPrefix: "/shop",
  *   components: [Audit],
- * });
+ * }).mount({ httpPrefix: "/shop" });
  * ```
  */
-export function Component<Api>(name: string, props: ComponentProps): Component<Api>;
+export function Component<Api>(name: string, props: ComponentProps): Mountable<Component<Api>>;
 export function Component<const Name extends string>(
   name: Name,
   props: DefinitionProps<readonly [], readonly []> & MountProps,
@@ -264,7 +303,7 @@ export function Component<
 export function Component<const Fns extends ReadonlyArray<ServedFunction>>(
   name: string,
   props: LocalComponentProps<Fns>,
-): LocalComponent<Fns>;
+): Mountable<LocalComponent<Fns>>;
 export function Component(
   name: string,
   props:
@@ -272,19 +311,37 @@ export function Component(
     | LocalComponentProps<readonly ServedFunction[]>
     | (DefinitionProps & MountProps),
 ): Component<unknown> | LocalComponent | Child {
-  if ("from" in props) return { name, ...props, api: componentsGeneric()[name] };
+  if ("from" in props) {
+    return mountable(name, props, (alias) => ({ api: componentsGeneric()[alias] }));
+  }
   if (isServed(props)) {
-    return {
-      name,
-      ...props,
-      run: componentRun(
-        name,
-        props.functions.map((served) => served[FunctionSource].fn),
-      ),
-    };
+    const functions = props.functions.map((served) => served[FunctionSource].fn);
+    return mountable(name, props, (alias) => ({ run: componentRun(alias, functions) }));
   }
   return declared(name, props);
 }
+
+// Direct pushes already combine the definition and its default installation.
+const mountable = <P extends ComponentProps | LocalComponentProps<readonly ServedFunction[]>, T>(
+  name: string,
+  props: P,
+  calls: (alias: string) => T,
+) => ({
+  ...props,
+  name,
+  ...calls(name),
+  mount: ({
+    name: alias = name,
+    env = props.env,
+    httpPrefix = props.httpPrefix,
+  }: MountOptions) => ({
+    ...props,
+    env,
+    httpPrefix,
+    name: alias,
+    ...calls(alias),
+  }),
+});
 
 const isServed = (
   props: LocalComponentProps<readonly ServedFunction[]> | (DefinitionProps & MountProps),

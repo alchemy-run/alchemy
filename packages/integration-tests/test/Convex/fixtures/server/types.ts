@@ -18,12 +18,32 @@ export const typeChecks = () => {
     source,
     Layer.mergeAll(handlers, ArchiveLive),
   );
+  const first = Archive.mount({ name: "first" });
+  const second = Archive.mount({ name: "second" });
+  const Library = Convex.Server("Library", { functions: [], components: [first, second] });
+  Library.make(source, ArchiveLive);
+  // @ts-expect-error installed aliases still require the original component Layer
+  Library.make(source, Layer.empty);
+  // @ts-expect-error a mounted component still checks its arguments
+  first.run(Copy, { headline: 123 });
+  // @ts-expect-error a mounted component can call only its declared public functions
+  second.run(Publish, {});
+  // @ts-expect-error only the definition owns the implementation
+  first.make(source, CopyLive);
   // @ts-expect-error a component can only call functions in its public API
   Archive.run(Publish, {});
   // @ts-expect-error the archive expects a string headline
   Archive.run(Copy, { headline: 123 });
   // @ts-expect-error a deployment root cannot be mounted as a child
   Convex.Server("Other", { functions: [], components: [Press] });
+  // @ts-expect-error the deployment root has no mount operation
+  Press.mount({ name: "nested" });
+  const routes = Convex.Component("routes", { functions: [], httpPrefix: "/routes" });
+  const Mounted = Convex.Server("Mounted", {
+    functions: [],
+    components: [routes.mount({ name: "copy" })],
+  });
+  Mounted.make(source, routes.make(source, Layer.empty));
   // @ts-expect-error component public functions are callable only by their parent
   Convex.api<typeof Archive>();
   const api = Convex.api<typeof Press>();

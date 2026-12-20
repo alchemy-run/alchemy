@@ -14,6 +14,7 @@ export type { AuthConfig, AuthProvider } from "convex/server";
 export {
   Component,
   type ComponentDeclaration,
+  type MountOptions,
   type LocalComponent,
   type ComponentProps,
   type LocalComponentProps,

@@ -30,7 +30,14 @@ export interface DefinitionProps<
   readonly components?: Children | undefined;
 }
 
-export type Child = Component<unknown> | (Definition & MountProps & { readonly kind: "component" });
+type LocalChild = Definition & MountProps & { readonly kind: "component" };
+
+export interface Installation<D extends LocalChild = LocalChild> extends MountProps {
+  readonly name: string;
+  readonly definition: D;
+}
+
+export type Child = Component<unknown> | LocalChild | Installation;
 
 /** The declaration is available synchronously, before Convex runs any handler. */
 export interface Definition<R = Owner<string, readonly ServerFunction[]>> extends DefinitionProps {
@@ -56,9 +63,12 @@ export interface Owner<Name extends string, Fns extends readonly ServerFunction[
   readonly functions: Fns;
 }
 
-type ChildRequirements<C> = C extends { registration: Context.Key<infer R, Registration> }
-  ? R
-  : never;
+type ChildRequirements<C> =
+  C extends Installation<infer D>
+    ? D["registration"]["Identifier"]
+    : C extends LocalChild
+      ? C["registration"]["Identifier"]
+      : never;
 
 export const definition = <
   const Name extends string,

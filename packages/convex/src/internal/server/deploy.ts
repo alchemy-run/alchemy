@@ -8,6 +8,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import type * as rolldown from "rolldown";
@@ -173,12 +174,17 @@ export const deploy = (
     const pushed = yield* functionsFromServer(`${id}Functions`, (build) =>
       Effect.gen(function* () {
         type Part = { functions: ServedFunction[]; components: AnyComponent[] };
+        // The module and its children are fixed by make(). The parent supplies
+        // the mount name, route prefix and env separately for each installation.
+        const prepared = new Map<Registration, Part>();
         const collect = (
           owner: DefinitionProps,
           live: Registration,
           mount?: string,
         ): Effect.Effect<Part, never, FileSystem.FileSystem | Path.Path> =>
           Effect.gen(function* () {
+            const cached = prepared.get(live);
+            if (cached) return cached;
             const components: AnyComponent[] = [];
             const context = yield* build(
               live.handlers,
@@ -194,27 +200,34 @@ export const deploy = (
               live,
               mount === undefined ? id : undefined,
             ).pipe(Effect.orDie);
-            for (const child of owner.components ?? []) {
+            // Select a stable bundle path when several names use the same implementation.
+            const children = (owner.components ?? []).toSorted((a, b) =>
+              Order.String(a.name, b.name),
+            );
+            for (const child of children) {
               if ("from" in child) {
                 components.push(child);
                 continue;
               }
               const name = mountPath(mount, child.name);
-              const implementation = Context.getOrUndefined(context, child.registration);
+              const declaration = "definition" in child ? child.definition : child;
+              const implementation = Context.getOrUndefined(context, declaration.registration);
               if (!implementation)
                 return yield* Effect.die(new Error(`Missing Layer for component "${name}".`));
-              const part = yield* collect(child, implementation, name);
+              const part = yield* collect(declaration, implementation, name);
               components.push({
                 name: child.name,
-                schema: child.schema,
-                crons: child.crons,
-                http: child.http,
+                schema: declaration.schema,
+                crons: declaration.crons,
+                http: declaration.http,
                 httpPrefix: child.httpPrefix,
                 env: child.env,
                 ...part,
               });
             }
-            return { functions, components };
+            const part = { functions, components };
+            prepared.set(live, part);
+            return part;
           });
         const { functions, components } = yield* collect(props, registration);
         return {

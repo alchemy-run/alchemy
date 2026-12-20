@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import AlternateLive from "./fixtures/server/Alternate.ts";
 import PressLive, { Press } from "./fixtures/server/Backend.ts";
+import LibraryLive, { Library } from "./fixtures/server/Library.ts";
 import TablesLive, { TablesOnly } from "./fixtures/server/TablesOnly.ts";
 import { containerFor, makeSiteBackend, options, startBackend } from "./selfhosted.ts";
 
@@ -93,6 +94,38 @@ test.provider(
       );
       // The URL is bound only by a push that succeeded.
       expect(server.url).toBe(backend.url);
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "two mounts of one implementation have separate tables, HTTP routes and environment variables",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeSiteBackend;
+      yield* startBackend(stack, "mounts", backend);
+      const server = yield* stack.deploy(
+        Effect.gen(function* () {
+          const container = yield* containerFor("Backend-mounts", backend);
+          return yield* Library.deploy({
+            backend: {
+              url: Output.map(container.id, () => backend.url),
+              adminKey: backend.adminKey,
+            },
+          });
+        }).pipe(Effect.provide(LibraryLive)),
+      );
+      const client = new ConvexHttpClient(server.url);
+      const api = Convex.api<typeof Library>();
+      yield* Effect.tryPromise(() => client.mutation(api.library.publish, {}));
+      const read = (prefix: string) =>
+        Effect.tryPromise(async (): Promise<unknown> =>
+          (await fetch(backend.siteUrl + prefix + "/items")).json(),
+        );
+      expect(yield* read("/am")).toEqual({ label: "Breakfast", items: ["Sunrise"] });
+      expect(yield* read("/pm")).toEqual({ label: "Dinner", items: ["Sunset"] });
       yield* stack.destroy();
     }),
   options,
