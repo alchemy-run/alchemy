@@ -56,12 +56,14 @@ export const parentChange = <P extends object>(
 
 /**
  * Whether a name ends in the instance suffix `braintrustName` generates,
- * after a delimiter or, when it cut a long name to 128 characters, after
- * the 8-character hash it keeps. `list` reports only these, so
- * `alchemy unsafe nuke` skips objects people named by hand.
+ * after a dash, as Archil's `isAlchemyName` checks. A name cut to the
+ * 128-character limit keeps an 8-character hash before the suffix instead.
+ * `list` reports only these, so `alchemy unsafe nuke` skips objects people
+ * named by hand.
  */
 export const isGeneratedName = (name: string | null | undefined): boolean =>
-  typeof name === "string" && /(-|[a-z2-7]{8})[a-z2-7]{16}$/.test(name);
+  typeof name === "string" &&
+  (/-[a-z2-7]{16}$/.test(name) || (name.length === 128 && /[a-z2-7]{24}$/.test(name)));
 
 /**
  * `undefined` for an object Braintrust has soft-deleted. Reads by id of a
