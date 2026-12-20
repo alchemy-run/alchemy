@@ -395,9 +395,9 @@ export const Walker = Internal.callable(
   (visit) => walkerOf(Internal.list(visit((index, data) => [index, data]))),
   { $class: true },
 );
-export const indices = (walker) => walker.visit((index, _) => index);
-export const values = (walker) => walker.visit((_, data) => data);
-export const entries = (walker) => walker.visit((index, data) => [index, data]);
+//= export indices
+//= export values
+//= export entries
 export const dfs = dual(
   (args) => isGraph(args[0]),
   (graph, config = {}) => {
