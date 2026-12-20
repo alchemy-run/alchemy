@@ -78,6 +78,11 @@ pub struct Request {
     /// The ways of proving to try, each by its name in `prove::PASSES`: all of them, left
     /// out. For holding each to what it proves by itself.
     pub passes: Option<Vec<String>>,
+    /// How it is found which rules nobody declared a proof leans on. Left out, the solver
+    /// says with each answer which it used, and nothing is proved again unless it named
+    /// one. `proved` proves everything again with them left out, whatever the solver
+    /// named: for holding the first to the second.
+    pub leans: Option<String>,
     /// Take whole numbers to stay ones JavaScript holds exactly where no step is shown to
     /// keep them so. Left out, a rule of an aggregate whose numbers are not shown to stay
     /// exact is not proved: the proof would be of numbers the real code does not have.

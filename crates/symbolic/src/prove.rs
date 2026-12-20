@@ -331,6 +331,9 @@ struct Query {
     by: Option<Sym>,
     /// The way through it the question is of, as a report says it: `records Paid`.
     way: Option<String>,
+    /// The rules nobody declared it leans on in a way the solver is not asked to name: one
+    /// said inside something else that is asserted.
+    leans: Vec<usize>,
 }
 
 /// The most a whole number is and is still held exactly: `Number.MAX_SAFE_INTEGER`.
@@ -434,6 +437,9 @@ struct Run<'m> {
     /// Where a step is being written out for `kept_by_what_is_found`: each way through a
     /// command that records, as what the instance held and what it was left holding.
     steps: Option<Vec<Stepped>>,
+    /// How many times a rule nobody declared was said on this way: each is said under a
+    /// name of its own, for the solver to say which it used.
+    named: u32,
 }
 
 /// One way through a command, as a step from one state to another: what was named on the
@@ -1867,6 +1873,33 @@ impl<'m> Run<'m> {
     /// a name has to be said whichever way is taken, and a choice among kinds has to hold
     /// of every one.
     fn held(&mut self, rule: &Value, args: Vec<S>) -> P<S> {
+        let made = self.held_folded(rule, args)?;
+        // A rule nobody declared is said under a name: where the solver is asked whether
+        // something follows, it says which names it used, and a report says which such
+        // rules a proof leans on without proving anything a second time.
+        let helper = self.model.checks.iter().position(|check| {
+            check.helper
+                && match (&check.rule, rule) {
+                    (Value::Fn(one), Value::Fn(other)) => Arc::ptr_eq(one, other),
+                    _ => false,
+                }
+        });
+        let Some(at) = helper else { return Ok(made) };
+        Ok(match made {
+            S::Bool(term) => {
+                self.named += 1;
+                S::Bool(format!("(! {term} :named h{at}_{})", self.named))
+            }
+            // False of a state that is known: a way is left out for it, and no solver is asked.
+            S::Val(Value::Bool(false)) => {
+                leans_on(usize::MAX, &[at]);
+                made
+            }
+            other => other,
+        })
+    }
+
+    fn held_folded(&mut self, rule: &Value, args: Vec<S>) -> P<S> {
         // Already being put together as one value: it is run as it is. So is a rule of the
         // model, which is run for more than what it comes to: what it counts and adds up
         // is noted way by way, and each way is one of the step's.
@@ -2860,15 +2893,32 @@ impl<'m> Run<'m> {
             text.push_str(line);
             text.push('\n');
         }
-        for assumed in &self.path {
-            text.push_str(&format!("(assert {assumed})\n"));
+        // A rule nobody declared that is asserted by itself is asserted under a name, one
+        // to a question: the solver says which it used. One said inside something else is
+        // said plainly, and the question is taken to lean on it.
+        let mut leans = Vec::new();
+        for (count, assumed) in self.path.iter().enumerate() {
+            match named(assumed) {
+                Some((inner, at)) => {
+                    text.push_str(&format!("(assert (! {} :named h{at}_{count}))\n", unnamed(inner)));
+                }
+                None => {
+                    names_in(assumed, &mut leans);
+                    text.push_str(&format!("(assert {})\n", unnamed(assumed)));
+                }
+            }
         }
-        text.push_str(&format!("(assert (not {goal}))\n"));
+        // What is asked is no assumption: one inside what is asked may be.
+        if named(&goal).is_none() {
+            names_in(&goal, &mut leans);
+        }
+        text.push_str(&format!("(assert (not {}))\n", unnamed(&goal)));
         queries.push(Query {
             check,
             text,
             by: None,
             way: None,
+            leans,
         });
     }
 
@@ -9027,6 +9077,7 @@ fn every(
         mapped: Vec::new(),
         typed: Vec::new(),
         steps: None,
+        named: 0,
     };
     let mut taken = 0usize;
     loop {
@@ -9982,17 +10033,141 @@ fn answers(solver: &str, queries: &[Query]) -> Option<Vec<bool>> {
     let said = asked(solver, &fresh)?;
     let mut known = ANSWERED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let known = known.get_or_insert_with(Default::default);
+    let mut used = USED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let used = used.get_or_insert_with(Default::default);
     let mut kept = String::new();
-    for (query, (no, sure)) in fresh.iter().zip(said) {
+    for (query, (no, sure, core)) in fresh.iter().zip(said) {
         let print = print_of(&query.text);
         known.insert(print, no);
         // An answer is kept for another run where it is one: giving up in time is not.
         if sure {
-            kept.push_str(&format!("{print:032x} {}\n", u8::from(no)));
+            let names: Vec<String> = core.iter().map(usize::to_string).collect();
+            let with = if names.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", names.join(","))
+            };
+            kept.push_str(&format!("{print:032x} {}{with}\n", u8::from(no)));
+        }
+        if !core.is_empty() {
+            used.insert(print, core);
         }
     }
     keep(&kept);
+    // What followed, followed from the rules nobody declared that the solver named, and
+    // from each one said where it is not asked to name it.
+    for (query, print) in queries.iter().zip(&prints) {
+        if known.get(print).copied() == Some(true) {
+            leans_on(query.check, &query.leans);
+            if let Some(named) = used.get(print) {
+                leans_on(query.check, named);
+            }
+        }
+    }
     prints.iter().map(|print| known.get(print).copied()).collect()
+}
+
+/// For each question the solver said no to, the rules nobody declared it named as used.
+static USED: std::sync::Mutex<Option<rustc_hash::FxHashMap<u128, Vec<usize>>>> = std::sync::Mutex::new(None);
+
+/// What each thing that followed so far followed from, of the rules nobody declared: what
+/// was asked, by the place it is asked under, and the rule, by its place among the model's
+/// checks.
+static LEANED: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
+
+fn leans_on(asked: usize, helpers: &[usize]) {
+    if helpers.is_empty() {
+        return;
+    }
+    let mut all = LEANED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for at in helpers {
+        if !all.contains(&(asked, *at)) {
+            all.push((asked, *at));
+        }
+    }
+}
+
+/// The rules nobody declared that some proof of something else leaned on, each by its
+/// place among the model's checks. One of them that is kept only by another leans on that
+/// one too. A rule that is not here is one nothing the model declares needed.
+pub fn leaned(model: &Model) -> Vec<usize> {
+    let all = LEANED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let helper = |at: usize| model.checks.get(at).is_some_and(|check| check.helper);
+    let mut found: Vec<usize> = Vec::new();
+    for (asked, at) in &all {
+        if !helper(*asked) && !found.contains(at) {
+            found.push(*at);
+        }
+    }
+    let mut at = 0;
+    while at < found.len() {
+        for (asked, other) in &all {
+            if *asked == found[at] && !found.contains(other) {
+                found.push(*other);
+            }
+        }
+        at += 1;
+    }
+    found
+}
+
+/// A term said under a name, `(! term :named h3_1)`: the term, and the place among the
+/// model's checks of the rule nobody declared that it is.
+fn named(term: &str) -> Option<(&str, usize)> {
+    let inner = term.strip_prefix("(! ")?.strip_suffix(')')?;
+    let (inner, name) = inner.rsplit_once(" :named h")?;
+    let (at, count) = name.split_once('_')?;
+    if !count.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+    Some((inner, at.parse().ok()?))
+}
+
+/// A term with every name taken off it: `(! term :named h3_1)` is `term`, wherever it is.
+fn unnamed(term: &str) -> String {
+    let mut text = term.to_string();
+    while let Some(at) = text.rfind(" :named h") {
+        // The bracket that closes the name, and the one that opened `(! `.
+        let Some(close) = text[at..].find(')').map(|close| at + close) else {
+            break;
+        };
+        let (mut depth, mut quoted, mut open) = (0usize, false, None);
+        for (place, letter) in text[..at].char_indices().rev() {
+            match letter {
+                '"' => quoted = !quoted,
+                ')' if !quoted => depth += 1,
+                '(' if !quoted => {
+                    if depth == 0 {
+                        open = Some(place);
+                        break;
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
+        let Some(open) = open.filter(|open| text[*open..].starts_with("(! ")) else {
+            break;
+        };
+        let inner = text[open + 3..at].to_string();
+        text.replace_range(open..=close, &inner);
+    }
+    text
+}
+
+/// The rules nobody declared that are said by name anywhere in a term.
+fn names_in(term: &str, into: &mut Vec<usize>) {
+    for part in term.split(" :named h").skip(1) {
+        let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
+        if let Ok(at) = digits.parse::<usize>()
+            && !into.contains(&at)
+        {
+            into.push(at);
+        }
+    }
 }
 
 /// Where answers are kept from one run to the next: a file of one answer a line.
@@ -10020,11 +10195,18 @@ pub fn remember(directory: &str) {
             let (Ok(print), true) = (u128::from_str_radix(print, 16), print.len() == 32) else {
                 continue;
             };
+            // With a no, after it: the rules nobody declared the solver named as used.
+            let (no, core) = no.split_once(' ').unwrap_or((no, ""));
             match no {
                 "0" => known.insert(print, false),
                 "1" => known.insert(print, true),
                 _ => continue,
             };
+            let core: Vec<usize> = core.split(',').filter_map(|at| at.parse().ok()).collect();
+            if !core.is_empty() {
+                let mut used = USED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                used.get_or_insert_with(Default::default).insert(print, core);
+            }
         }
     }
     *KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(file);
@@ -10043,30 +10225,57 @@ fn keep(lines: &str) {
     }
 }
 
-/// Ask the solver each question: whether it said no, and whether what it said is an answer
-/// and not that it gave up, for each in order.
-fn asked(solver: &str, queries: &[&Query]) -> Option<Vec<(bool, bool)>> {
+/// Ask the solver each question: whether it said no, whether what it said is an answer and
+/// not that it gave up, and the rules nobody declared it named as what the no follows from,
+/// for each in order.
+fn asked(solver: &str, queries: &[&Query]) -> Option<Vec<(bool, bool, Vec<usize>)>> {
     if queries.is_empty() {
         return Some(Vec::new());
     }
+    let names = |query: &Query| query.text.contains(" :named h");
     let mut script = String::from("(set-option :timeout 5000)\n");
-    for query in queries {
-        script.push_str("(push)\n");
+    // Which assertions a no follows from is asked only where some are said by name.
+    if queries.iter().any(|query| names(query)) {
+        script.push_str("(set-option :produce-unsat-cores true)\n");
+        // The fewest it can do with: a rule it could have done without is not one a proof
+        // leans on, and each one named is a proof had again to find out.
+        script.push_str("(set-option :smt.core.minimize true)\n");
+    }
+    for (at, query) in queries.iter().enumerate() {
+        script.push_str(&format!("(echo \"; question {at}\")\n(push)\n"));
         script.push_str(&query.text);
-        script.push_str("(check-sat)\n(pop)\n");
+        script.push_str("(check-sat)\n");
+        if names(query) {
+            script.push_str("(get-unsat-core)\n");
+        }
+        script.push_str("(pop)\n");
     }
     let said = solved(solver, script)?;
-    let lines: Vec<&str> = said.lines().collect();
-    // One answer for each question, or the solver said something this does not read.
-    if lines.len() != queries.len() {
-        return None;
+    let mut found = Vec::new();
+    for (at, part) in said.split("; question ").skip(1).enumerate() {
+        let (place, rest) = part.split_once('\n')?;
+        // One answer for each question, in order, or the solver said something this does not read.
+        if place.trim().parse::<usize>().ok() != Some(at) {
+            return None;
+        }
+        let (answer, core) = rest.trim_start().split_once('\n').unwrap_or((rest.trim(), ""));
+        let no = answer.trim() == "unsat";
+        let mut used = Vec::new();
+        if no {
+            for name in core.split(|c: char| c == '(' || c == ')' || c.is_whitespace()) {
+                if let Some(at) = name
+                    .strip_prefix('h')
+                    .and_then(|rest| rest.split_once('_'))
+                    .and_then(|(at, _)| at.parse::<usize>().ok())
+                    && !used.contains(&at)
+                {
+                    used.push(at);
+                }
+            }
+        }
+        found.push((no, matches!(answer.trim(), "unsat" | "sat"), used));
     }
-    Some(
-        lines
-            .iter()
-            .map(|line| (line.trim() == "unsat", matches!(line.trim(), "unsat" | "sat")))
-            .collect(),
-    )
+    (found.len() == queries.len()).then_some(found)
 }
 
 /// What the solver says of a script: every question of it is asked here, and nowhere else.
@@ -10078,7 +10287,10 @@ fn solved(solver: &str, script: String) -> Option<String> {
     let said = read_by(solver, script)?;
     for line in said.lines() {
         // No model of a question that cannot hold is asked for as a matter of course.
-        if line.starts_with("(error ") && !line.contains("model is not available") {
+        if line.starts_with("(error ")
+            && !line.contains("model is not available")
+            && !line.contains("unsat core is not available")
+        {
             let mut unread = UNREAD.lock().unwrap_or_else(|held| held.into_inner());
             let line = line.to_string();
             if unread.len() < 8 && !unread.contains(&line) {
@@ -10162,6 +10374,46 @@ const GROWN: usize = 1 << 20;
 /// the events an instance that starts within the smallest stride is then exact for: a
 /// stride times its events is within `SAFE`. The smallest a step keeps to is the one said.
 const STRIDES: [(&str, &str); 2] = [("1048576", "4,294,967,296"), ("4294967296", "1,048,576")];
+
+#[cfg(test)]
+mod names {
+    use super::{named, names_in, unnamed};
+
+    #[test]
+    fn a_rule_nobody_declared_is_said_under_a_name_and_read_back() {
+        assert_eq!(
+            named("(! (<= held balance) :named h12_3)"),
+            Some(("(<= held balance)", 12))
+        );
+        // What is not one term under one name is not one.
+        assert_eq!(named("(<= held balance)"), None);
+        assert_eq!(named("(and (! a :named h1_1) b)"), None);
+        assert_eq!(named("(! a :named other)"), None);
+    }
+
+    #[test]
+    fn a_name_is_taken_off_wherever_it_is() {
+        assert_eq!(unnamed("(! (<= a b) :named h1_1)"), "(<= a b)");
+        assert_eq!(
+            unnamed("(=> g (and (! (<= a b) :named h1_1) (! (>= c 0) :named h2_2)))"),
+            "(=> g (and (<= a b) (>= c 0)))"
+        );
+        // One inside another, and a bracket inside a text.
+        assert_eq!(unnamed("(! (or (! p :named h1_1) q) :named h2_2)"), "(or p q)");
+        assert_eq!(unnamed("(! (= s \"a)b\") :named h3_1)"), "(= s \"a)b\")");
+        assert_eq!(unnamed("(<= a b)"), "(<= a b)");
+    }
+
+    #[test]
+    fn the_rules_said_by_name_in_a_term_are_found() {
+        let mut found = Vec::new();
+        names_in(
+            "(=> (! a :named h4_1) (and (! b :named h11_2) (! c :named h4_3)))",
+            &mut found,
+        );
+        assert_eq!(found, vec![4, 11]);
+    }
+}
 
 #[cfg(test)]
 mod strides {
@@ -10429,6 +10681,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         mapped: Vec::new(),
         typed: Vec::new(),
         steps: None,
+        named: 0,
     };
     // Every instance starts in a state the schema allows, or no proof has a place to start.
     let mut provable: Vec<bool> = model
@@ -11124,7 +11377,7 @@ fn kept_by_what_is_found(
                 written = false;
                 break;
             };
-            let held = step.path.join(" ");
+            let held = unnamed(&step.path.join(" "));
             clauses.push_str(&format!(
                 "(assert (forall ({all}) (=> (and (Reached {before}) {held}) (Reached {after}))))\n"
             ));
@@ -11168,7 +11421,7 @@ fn kept_by_what_is_found(
                 let broken = match held {
                     Truth::Known(true) => continue,
                     Truth::Known(false) => "true".to_string(),
-                    Truth::Term(term) => format!("(not {term})"),
+                    Truth::Term(term) => format!("(not {})", unnamed(term)),
                 };
                 let (Some(all), Some(state)) = (bound(declared), of_kinds(state)) else {
                     written = false;
@@ -11176,7 +11429,7 @@ fn kept_by_what_is_found(
                 };
                 script.push_str(&format!(
                     "(assert (forall ({all}) (=> (and (Reached {state}) {} {broken}) false)))\n",
-                    path.join(" ")
+                    unnamed(&path.join(" "))
                 ));
             }
             if !written {
