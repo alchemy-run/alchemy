@@ -1396,6 +1396,29 @@ test.provider(
   },
 );
 
+for (const alias of [undefined, "live"]) {
+  test.provider(
+    `destroy removes the function URL on ${alias ? "an alias" : "the unqualified function"}`,
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const fn = yield* stack.deploy(
+          AWS.Lambda.Function("UrlFn", {
+            main: asyncHandlerPath,
+            alias,
+            functionUrl: { authType: "AWS_IAM" },
+          }),
+        );
+        yield* assertUrlQualifier(fn.functionName, fn.functionUrl!, alias);
+
+        yield* stack.destroy();
+        yield* assertFunctionUrlDeleted(fn.functionName, alias);
+        yield* assertFunctionDeleted(fn.functionName);
+      }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+    { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 180_000 },
+  );
+}
+
 // Alias moves are eventually consistent: poll until the qualifier serves the
 // expected release.
 const expectServes = Effect.fn(function* (functionName: string, marker: string) {
@@ -1428,12 +1451,19 @@ const assertUrlQualifier = Effect.fn(function* (
   expect(config.FunctionUrl).toBe(functionUrl);
   expect(config.FunctionArn).toMatch(qualifier ? new RegExp(`:${qualifier}$`) : /:function:[^:]+$/);
   if (qualifier !== undefined) {
-    const unqualified = yield* Lambda.getFunctionUrlConfig({ FunctionName: functionName }).pipe(
-      Effect.map(() => "present" as const),
-      Effect.catchTag("ResourceNotFoundException", () => Effect.succeed("absent" as const)),
-    );
-    expect(unqualified).toBe("absent");
+    yield* assertFunctionUrlDeleted(functionName, undefined);
   }
+});
+
+// Check the URL itself. A missing function doesn't mean its URL is gone.
+const assertFunctionUrlDeleted = Effect.fn(function* (
+  functionName: string,
+  qualifier: string | undefined,
+) {
+  yield* Lambda.getFunctionUrlConfig({ FunctionName: functionName, Qualifier: qualifier }).pipe(
+    Effect.flatMap(() => Effect.fail(new Error(`Function URL for ${functionName} still exists`))),
+    Effect.catchTag("ResourceNotFoundException", () => Effect.void),
+  );
 });
 
 // Function ARNs every event-source mapping on the function (any qualifier)

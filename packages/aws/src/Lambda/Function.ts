@@ -3089,20 +3089,22 @@ export const FunctionProvider = () =>
         }
       });
 
-      const deleteFunctionUrl = Effect.fn(function* (
-        functionName: string,
-        qualifier: string | undefined,
-      ) {
-        yield* Effect.logDebug(`deleting function url config ${functionName}`);
-        const deleteUrlConfig = Lambda.deleteFunctionUrlConfig({
+      const deleteFunctionUrlConfig = (functionName: string, qualifier: string | undefined) =>
+        Lambda.deleteFunctionUrlConfig({
           FunctionName: functionName,
           Qualifier: qualifier,
         }).pipe(
           retryFunctionMutation,
           Effect.catchTag("ResourceNotFoundException", () => Effect.void),
         );
+
+      const deleteFunctionUrl = Effect.fn(function* (
+        functionName: string,
+        qualifier: string | undefined,
+      ) {
+        yield* Effect.logDebug(`deleting function url config ${functionName}`);
         yield* Effect.all([
-          deleteUrlConfig,
+          deleteFunctionUrlConfig(functionName, qualifier),
           removePublicFunctionUrlPermissions(functionName, qualifier),
         ]);
         yield* Effect.logDebug(`deleted function url config ${functionName}`);
@@ -4101,6 +4103,12 @@ export const FunctionProvider = () =>
               : effect,
         ),
         delete: Effect.fn(function* ({ output }) {
+          // Lambda deletes URLs asynchronously. A replacement with the same
+          // name can inherit the old URL if we leave it to DeleteFunction.
+          if (output.functionUrl) {
+            yield* deleteFunctionUrlConfig(output.functionName, output.aliasName);
+          }
+
           // The managed policies go before the function, so it can no longer
           // create a log group once it is deleted.
           yield* stripExecutionRole(output.roleName);
