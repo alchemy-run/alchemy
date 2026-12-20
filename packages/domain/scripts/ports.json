@@ -5122,12 +5122,20 @@
       }
     },
     "Graph": {
+      "bellmanFord": {
+        "source": "8a2061d4d1380d18",
+        "same": false
+      },
       "bfs": {
         "source": "b18cf1cee622cc6a",
         "same": false
       },
       "complement": {
         "source": "d881b462169d3d57",
+        "same": false
+      },
+      "connectedComponents": {
+        "source": "3142cad5e04fc441",
         "same": false
       },
       "degree": {
@@ -5140,6 +5148,10 @@
       },
       "dfsPostOrder": {
         "source": "192890954a910549",
+        "same": false
+      },
+      "dijkstra": {
+        "source": "82b17e82dc10f1e1",
         "same": false
       },
       "edgeCount": {
@@ -5160,6 +5172,10 @@
       },
       "externals": {
         "source": "8f056101812152f8",
+        "same": false
+      },
+      "findCycle": {
+        "source": "1c0d9fcbc34a01f6",
         "same": false
       },
       "findEdge": {
@@ -5202,6 +5218,10 @@
         "source": "d30bbde165e47487",
         "same": false
       },
+      "hasPath": {
+        "source": "75f7b46a96206089",
+        "same": false
+      },
       "incidentEdges": {
         "source": "0371f75feeb8fdcf",
         "same": false
@@ -5226,8 +5246,28 @@
         "source": "d47cc25885658819",
         "same": false
       },
+      "isBipartite": {
+        "source": "a92537944611d33b",
+        "same": false
+      },
+      "isConnected": {
+        "source": "ae781e4096ef6597",
+        "same": false
+      },
       "isGraph": {
         "source": "0b79d7da3c2db1e6",
+        "same": false
+      },
+      "isStronglyConnected": {
+        "source": "e9fca5fe6a70ca1d",
+        "same": false
+      },
+      "isTree": {
+        "source": "e53849415d67234a",
+        "same": false
+      },
+      "isWeaklyConnected": {
+        "source": "cb0aa5e8da19d620",
         "same": false
       },
       "neighborhood": {
@@ -5262,6 +5302,10 @@
         "source": "680493b054498be3",
         "same": false
       },
+      "stronglyConnectedComponents": {
+        "source": "be80265e5382c002",
+        "same": false
+      },
       "successors": {
         "source": "d4d07831a29712be",
         "same": false
@@ -5284,6 +5328,10 @@
       },
       "Walker": {
         "source": "08628536748d8ca6",
+        "same": false
+      },
+      "weaklyConnectedComponents": {
+        "source": "7373216f2ac6dccf",
         "same": false
       }
     },

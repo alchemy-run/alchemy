@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1368,
-    "missing": 441,
-    "percent": 75.6
+    "runs": 1380,
+    "missing": 428,
+    "percent": 76.3
   },
   "runs": {
     "Match": [
@@ -1388,16 +1388,20 @@
     "Graph": [
       "GraphError",
       "Walker",
+      "bellmanFord",
       "bfs",
       "complement",
+      "connectedComponents",
       "degree",
       "dfs",
       "dfsPostOrder",
+      "dijkstra",
       "edgeCount",
       "edges",
       "edgesBetween",
       "entries",
       "externals",
+      "findCycle",
       "findEdge",
       "findEdges",
       "findNode",
@@ -1407,13 +1411,19 @@
       "getNode",
       "hasEdge",
       "hasNode",
+      "hasPath",
       "inDegree",
       "incidentEdges",
       "incomingEdges",
       "indices",
       "inducedSubgraph",
       "isAcyclic",
+      "isBipartite",
+      "isConnected",
       "isGraph",
+      "isStronglyConnected",
+      "isTree",
+      "isWeaklyConnected",
       "neighborhood",
       "neighbors",
       "neighborsDirected",
@@ -1422,11 +1432,13 @@
       "outDegree",
       "outgoingEdges",
       "predecessors",
+      "stronglyConnectedComponents",
       "successors",
       "sum",
       "toSnapshot",
       "topo",
-      "values"
+      "values",
+      "weaklyConnectedComponents"
     ]
   }
 }

@@ -193,6 +193,11 @@ export const BESIDE: ReadonlyMap<string, string> = new Map([
     ],
     IN_PLACE,
   ),
+  ...each(
+    "Graph",
+    ["unweightedDistances"],
+    "gives a `Map` of the language, which is changed in place",
+  ),
   ...each("Effect", ["acquireRelease"], SCOPE),
   ...each("Effect", ["addFinalizer"], SCOPE),
   ...each(
