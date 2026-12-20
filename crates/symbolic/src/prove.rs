@@ -1415,18 +1415,6 @@ impl<'m> Run<'m> {
                                 _ => Err(gave_up()),
                             }
                         }
-                        // The milliseconds a moment is at: the number the solver knows it as.
-                        Lib::Member(module, member)
-                            if self.program.names.text(*module) == "DateTime"
-                                && self.program.names.text(*member) == "toEpochMillis" =>
-                        {
-                            let millis = self.program.names.met("epochMilliseconds");
-                            match args.as_slice() {
-                                [S::Obj(obj)] => obj.get(millis).cloned().ok_or_else(gave_up),
-                                [S::Val(moment)] => self.library(*module, *member, vec![moment.clone()]),
-                                _ => Err(gave_up()),
-                            }
-                        }
                         Lib::Method(Value::Lib(of), name) if self.program.names.text(*name) == "modify" => {
                             match (&**of, args.into_iter().next()) {
                                 (Lib::Optic(path), Some(change)) => {

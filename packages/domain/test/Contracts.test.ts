@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "@effect/vitest";
+import * as EffectDateTime from "effect/DateTime";
 import * as EffectNumber from "effect/Number";
 import * as EffectOption from "effect/Option";
 import * as EffectResult from "effect/Result";
@@ -201,6 +202,19 @@ it("each function of a contract gives what effect gives, on every value at an ed
       merge: [results],
       flip: [results],
     })),
+    ...(await holds("DateTime", EffectDateTime as unknown as Record<string, unknown>, {
+      toEpochMillis: [
+        [
+          EffectDateTime.makeUnsafe(0),
+          EffectDateTime.makeUnsafe(-1),
+          EffectDateTime.makeUnsafe(1500),
+          EffectDateTime.makeUnsafe("2024-02-29T12:00:00.000Z"),
+          EffectDateTime.makeZonedUnsafe(1500, {
+            timeZone: EffectDateTime.zoneMakeOffset(3600000),
+          }),
+        ],
+      ],
+    })),
     ...(await holds("Number", EffectNumber as unknown as Record<string, unknown>, {
       clamp: [
         numbers,
@@ -220,7 +234,7 @@ it("each function of a contract gives what effect gives, on every value at an ed
 
 it("every contract is held to effect here", () => {
   // A contract no case above calls is not checked against effect: say so.
-  const held = new Set(["Option", "Number", "Result"]);
+  const held = new Set(["Option", "Number", "Result", "DateTime"]);
   const written = fs
     .readdirSync(contracts)
     .filter((file) => file.endsWith(".ts"))
