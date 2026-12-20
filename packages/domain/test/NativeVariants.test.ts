@@ -87,7 +87,9 @@ it.effect(
       // is nowhere until it is written beside the variants.
       const files: Array<readonly [string, string, string | undefined]> = fs
         .readdirSync(dir)
-        .filter((name) => name.endsWith(".ts"))
+        // `NativeFeedback.test.ts` writes a `<model>.pinned.ts` beside the fixtures for as long
+        // as it checks it: it is no fixture, and a run that lists the files then must not see it.
+        .filter((name) => name.endsWith(".ts") && !name.endsWith(".pinned.ts"))
         .sort()
         .map((name) => [name, fs.readFileSync(new URL(name, dir), "utf8"), "./"] as const);
       for (let seed = 1; seed <= GENERATED; seed++) {
