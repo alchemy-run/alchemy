@@ -4,18 +4,11 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import {
-  braintrustName,
-  confirmDeleted,
-  isGeneratedName,
-  sameName,
-  strays,
-} from "./internal/Ownership.ts";
+import { braintrustName, confirmDeleted, isGeneratedName, sameName } from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface IngestKeyProps {
@@ -198,24 +191,28 @@ export const IngestKeyProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* braintrustName(id, news.name);
           const generated = news.name === undefined;
+          // Oldest first, so a recovered create keeps the key it made first.
           const named = Stream.runCollect(
             ingestKeysApi.listIngestKeys
               .items({ project_id: news.projectId })
               .pipe(Stream.filter((key) => key.name === name)),
+          ).pipe(
+            Effect.map((keys) =>
+              [...keys].sort((a, b) => Date.parse(a.created ?? "") - Date.parse(b.created ?? "")),
+            ),
           );
 
           // Observe — by id once we have one; nothing about a key is
           // mutable, so an observed key is already converged. A generated
-          // name is this resource's alone, so a key under it is one an
-          // earlier deploy made before losing the reply.
+          // name carries this instance's suffix, so every key under it is
+          // ours: one an earlier deploy made before losing the reply. An
+          // explicit name may be anyone's.
           const existing =
             output && output.projectId === news.projectId
               ? yield* findById(news.projectId, output.ingestKeyId)
               : undefined;
-          const since = yield* Clock.currentTimeMillis;
           const found = generated ? yield* named : [];
-          let key: IngestKeyObject | undefined = existing ?? found[0];
-          const isNew = !key;
+          let key: IngestKeyObject | undefined = found[0] ?? existing;
           if (!key) {
             // Ensure — every POST issues a new key, even under a name in use.
             yield* session.note(`Creating ingest key ${name}...`);
@@ -223,11 +220,13 @@ export const IngestKeyProvider = () =>
           }
 
           // A retried create whose reply was lost issues a second key; revoke
-          // every key under the name but the one kept.
-          const extra = strays(isNew ? yield* named : found, key.id, { generated, since });
-          yield* Effect.forEach(extra, (stray) => revoke(stray.id, news.projectId), {
-            discard: true,
-          });
+          // every key under a generated name but the one kept.
+          const kept = key.id;
+          yield* Effect.forEach(
+            found.filter((stray) => stray.id !== kept),
+            (stray) => revoke(stray.id, news.projectId),
+            { discard: true },
+          );
           return toAttributes(key);
         }),
         delete: Effect.fn(function* ({ output }) {

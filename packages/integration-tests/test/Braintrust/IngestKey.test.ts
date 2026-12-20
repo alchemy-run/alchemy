@@ -99,7 +99,9 @@ test.provider(
       yield* loseCreateReply(stack, "IngestKey");
 
       const key = yield* stack.deploy(inProject({}));
-      expect([lost.ingestKeyId, retried.id]).toContain(key.ingestKeyId);
+      // The oldest key under the name is kept.
+      expect(key.ingestKeyId).toBe(lost.ingestKeyId);
+      yield* expectKeyGone(key.projectId, retried.id);
       const named = yield* eventually(
         Stream.runCollect(ingestKeysApi.listIngestKeys.items({ project_id: key.projectId })).pipe(
           Effect.map((keys) => keys.filter((k) => k.name === key.name).map((k) => k.id)),
