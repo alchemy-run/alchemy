@@ -1802,6 +1802,20 @@ impl Program {
         }
     }
 
+    /// Whether a field is one the library keeps on what it makes and the engine does not.
+    pub(crate) fn kept(&self, obj: &Obj, key: &str) -> bool {
+        let Some(kind) = obj
+            .class
+            .map(|class| self.names.text(class))
+            .and_then(|name| name.strip_prefix('#'))
+        else {
+            return false;
+        };
+        crate::native::KEPT
+            .iter()
+            .any(|(of, keys)| *of == kind && keys.contains(&key))
+    }
+
     /// How an effect ended, as an exit: with a value, or with the one reason it failed for.
     pub(crate) fn exit(&self, ended: Result<Value, (&str, &str, Value)>) -> Value {
         let names = &self.names;
@@ -2759,6 +2773,15 @@ impl Program {
                         None if *key == self.pipe && self.piped(obj) => {
                             lib(Lib::Method(object.clone(), *key))
                         }
+                        None if self.kept(obj, self.names.text(*key)) => {
+                            return unread(
+                                0,
+                                format!(
+                                    ".{}, which the library keeps another way than the engine",
+                                    self.names.text(*key)
+                                ),
+                            );
+                        }
                         None => Value::Undef,
                     },
                     Value::Arr(items) if *key == self.length => Value::Num(items.len() as f64),
@@ -2940,6 +2963,10 @@ impl Program {
                     (Value::Obj(_), Value::Str(key)) if key.starts_with('\u{1}') => {
                         unread(0, "a field read by a name no code writes")
                     }
+                    (Value::Obj(obj), Value::Str(key)) if self.kept(obj, key) => unread(
+                        0,
+                        format!(".{key}, which the library keeps another way than the engine"),
+                    ),
                     (Value::Obj(obj), Value::Str(key)) => Ok(self
                         .names
                         .find(key)
@@ -3298,28 +3325,58 @@ pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
     })
 }
 
+/// The names something the library makes says how it is the same as another under.
+#[derive(Clone, Copy)]
+pub struct Same {
+    /// What two of a kind are the same by, whatever else they hold.
+    pub by: Sym,
+    /// What it holds, where it holds things to loop over.
+    pub items: Sym,
+    /// Whether what it holds is in no order: a hash map, a hash set.
+    pub unordered: Sym,
+}
+
+impl Same {
+    pub fn of(names: &Names) -> Same {
+        Same {
+            by: names.met("\u{1}equal"),
+            items: names.met("\u{1}iterate"),
+            unordered: names.met("\u{1}unordered"),
+        }
+    }
+}
+
 /// Whether two values are the same as `Equal.equals` has it: by what they hold, whatever
 /// order an object's fields were written in. `NaN` is itself, and `-0` is `0`.
 ///
-/// Something the library makes may say what it is the same by, under `by`: two of a kind
-/// are the same where that is, whatever else they hold.
-pub fn equal(left: &Value, right: &Value, by: Sym) -> bool {
+/// Something the library makes may say what it is the same by: two of a kind are the same
+/// where that is, whatever else they hold. And one that holds things in no order is the
+/// same as another that holds the same things.
+pub fn equal(left: &Value, right: &Value, same: Same) -> bool {
     match (left, right) {
         (Value::Num(a), Value::Num(b)) => a == b || (a.is_nan() && b.is_nan()),
         (Value::Arr(a), Value::Arr(b)) => {
-            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| equal(a, b, by))
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| equal(a, b, same))
         }
         (Value::Obj(a), Value::Obj(b)) => {
             if a.class != b.class {
                 return false;
             }
-            if let (Some(a), Some(b)) = (a.get(by), b.get(by)) {
-                return equal(a, b, by);
+            if let (Some(a), Some(b)) = (a.get(same.by), b.get(same.by)) {
+                return equal(a, b, same);
+            }
+            if a.get(same.unordered).is_some_and(Value::truthy)
+                && let (Some(Value::Arr(a)), Some(Value::Arr(b))) = (a.get(same.items), b.get(same.items))
+            {
+                // Each holds a thing once: the same number of them, and each of one in the other.
+                return a.len() == b.len()
+                    && a.iter()
+                        .all(|item| b.iter().any(|other| equal(item, other, same)));
             }
             a.fields.len() == b.fields.len()
                 && a.fields
                     .iter()
-                    .all(|(name, held)| b.get(*name).is_some_and(|other| equal(held, other, by)))
+                    .all(|(name, held)| b.get(*name).is_some_and(|other| equal(held, other, same)))
         }
         _ => left == right,
     }

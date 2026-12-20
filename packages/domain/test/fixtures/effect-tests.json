@@ -19,6 +19,10 @@
     "units": 164,
     "run": 88
   },
+  "Chunk": {
+    "units": 214,
+    "run": 182
+  },
   "Combiner": {
     "units": 9,
     "run": 9
@@ -26,6 +30,10 @@
   "Data": {
     "units": 36,
     "run": 15
+  },
+  "Duration": {
+    "units": 404,
+    "run": 383
   },
   "Equal": {
     "units": 35,
@@ -46,6 +54,14 @@
   "Function": {
     "units": 54,
     "run": 40
+  },
+  "HashMap": {
+    "units": 10,
+    "run": 0
+  },
+  "HashSet": {
+    "units": 0,
+    "run": 0
   },
   "Iterable": {
     "units": 192,
@@ -81,7 +97,7 @@
   },
   "Redacted": {
     "units": 14,
-    "run": 3
+    "run": 5
   },
   "Reducer": {
     "units": 3,

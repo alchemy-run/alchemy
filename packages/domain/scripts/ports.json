@@ -10,6 +10,8 @@
     "internal/equal.js": "5031ab49ac412e23",
     "internal/executionPlan.js": "5b15c3c0d4d232aa",
     "internal/graph.js": "8143bd43aa752b6c",
+    "internal/hashMap.js": "492c7ddf5d8cb421",
+    "internal/hashSet.js": "592fda6c9e869a85",
     "internal/layer.js": "efe8de9f42e58aee",
     "internal/matcher.js": "0912469065805a7c",
     "internal/option.js": "b18540ef47acb0c7",
@@ -4023,6 +4025,520 @@
       },
       "value": {
         "source": "c72de3976221b0a5",
+        "same": false
+      }
+    },
+    "Chunk": {
+      "append": {
+        "source": "f0b99d97ea0970d7",
+        "same": true
+      },
+      "appendAll": {
+        "source": "1e361c66558ce049",
+        "same": false
+      },
+      "chunksOf": {
+        "source": "5046840996fec98c",
+        "same": false
+      },
+      "compact": {
+        "source": "555b3475da55e8f8",
+        "same": true
+      },
+      "contains": {
+        "source": "4cec5509ab2a18be",
+        "same": true
+      },
+      "containsWith": {
+        "source": "dc4b6acb347d0f93",
+        "same": true
+      },
+      "dedupe": {
+        "source": "2418bcd956569eb5",
+        "same": true
+      },
+      "dedupeAdjacent": {
+        "source": "cb26ced245830724",
+        "same": true
+      },
+      "difference": {
+        "source": "ac0f01fb8d2c0d0c",
+        "same": true
+      },
+      "differenceWith": {
+        "source": "a82b2d469d57ff55",
+        "same": true
+      },
+      "drop": {
+        "source": "103c7108f0e92e7d",
+        "same": false
+      },
+      "dropRight": {
+        "source": "b9eb8bf79ebf5ed8",
+        "same": false
+      },
+      "dropWhile": {
+        "source": "69cdad39313347f6",
+        "same": true
+      },
+      "empty": {
+        "source": "9d88ae3080c2c8c0",
+        "same": true
+      },
+      "every": {
+        "source": "48efa3393dd8f9d9",
+        "same": true
+      },
+      "filter": {
+        "source": "23b97cb955831885",
+        "same": true
+      },
+      "filterMap": {
+        "source": "bd1832c7d41d3b9c",
+        "same": true
+      },
+      "filterMapWhile": {
+        "source": "e7dfa7396ab343ca",
+        "same": true
+      },
+      "findFirst": {
+        "source": "1895849101e8319a",
+        "same": true
+      },
+      "findFirstIndex": {
+        "source": "5d0e3a3f6b9e73b4",
+        "same": true
+      },
+      "findLast": {
+        "source": "ec972535b3191c46",
+        "same": true
+      },
+      "findLastIndex": {
+        "source": "7ddf54d7e567afa6",
+        "same": true
+      },
+      "flatMap": {
+        "source": "3ab068539574d62a",
+        "same": false
+      },
+      "flatten": {
+        "source": "e2624a1b228c8819",
+        "same": true
+      },
+      "forEach": {
+        "source": "1b48c20604b5dcdb",
+        "same": false
+      },
+      "fromArrayUnsafe": {
+        "source": "5f040338d6542004",
+        "same": false
+      },
+      "fromIterable": {
+        "source": "fabc8bed4e4a88fd",
+        "same": false
+      },
+      "fromNonEmptyArrayUnsafe": {
+        "source": "e0271c48c3e6e349",
+        "same": true
+      },
+      "get": {
+        "source": "945cab053720a2f5",
+        "same": false
+      },
+      "getUnsafe": {
+        "source": "b4a342a9b4379a6c",
+        "same": false
+      },
+      "head": {
+        "source": "65de0128fad83fbb",
+        "same": true
+      },
+      "headNonEmpty": {
+        "source": "b6b732e2132488c4",
+        "same": true
+      },
+      "headUnsafe": {
+        "source": "c9c0f764525adfea",
+        "same": true
+      },
+      "intersection": {
+        "source": "198d3328c4cc558d",
+        "same": true
+      },
+      "isChunk": {
+        "source": "73457063f480b2f9",
+        "same": false
+      },
+      "isEmpty": {
+        "source": "b81943cc718fefd0",
+        "same": true
+      },
+      "isNonEmpty": {
+        "source": "a8eb245b79dda0c8",
+        "same": true
+      },
+      "join": {
+        "source": "32363b8deced2a35",
+        "same": true
+      },
+      "last": {
+        "source": "dd5f9313bdba4e44",
+        "same": true
+      },
+      "lastNonEmpty": {
+        "source": "7ed02fd1578a3122",
+        "same": true
+      },
+      "lastUnsafe": {
+        "source": "1352bdf2917fbcd1",
+        "same": true
+      },
+      "make": {
+        "source": "5e8dfbf008f8602e",
+        "same": true
+      },
+      "makeBy": {
+        "source": "deec9a3b63125ca8",
+        "same": true
+      },
+      "makeEquivalence": {
+        "source": "5a9fb38ede9f27cf",
+        "same": true
+      },
+      "map": {
+        "source": "cd2acedef1e8b077",
+        "same": false
+      },
+      "mapAccum": {
+        "source": "fd2b3abe812de802",
+        "same": true
+      },
+      "modify": {
+        "source": "7795d55e2d790222",
+        "same": true
+      },
+      "of": {
+        "source": "acfaff50db3e51f0",
+        "same": false
+      },
+      "partition": {
+        "source": "b04a0df196eb7225",
+        "same": true
+      },
+      "prepend": {
+        "source": "43d98b26c5fc4ab9",
+        "same": true
+      },
+      "prependAll": {
+        "source": "c6e1ef05d44e0898",
+        "same": true
+      },
+      "range": {
+        "source": "9064d47fa9ed6f5f",
+        "same": true
+      },
+      "reduce": {
+        "source": "1ab2342e6940f692",
+        "same": true
+      },
+      "reduceRight": {
+        "source": "22086a9cc569162d",
+        "same": true
+      },
+      "remove": {
+        "source": "f52aa4c9f447b7d8",
+        "same": true
+      },
+      "replace": {
+        "source": "febdba517d57cc8a",
+        "same": true
+      },
+      "reverse": {
+        "source": "70bbd89a52126e68",
+        "same": false
+      },
+      "separate": {
+        "source": "3ce1c30d076bd39b",
+        "same": true
+      },
+      "size": {
+        "source": "46da767b6d18c337",
+        "same": true
+      },
+      "some": {
+        "source": "77d1b614030ff3b3",
+        "same": true
+      },
+      "sort": {
+        "source": "edd79907a6a28fc5",
+        "same": true
+      },
+      "sortWith": {
+        "source": "bfdb10f69017bee1",
+        "same": true
+      },
+      "split": {
+        "source": "734e99ccf4687ecf",
+        "same": false
+      },
+      "splitAt": {
+        "source": "52637b5a199c5719",
+        "same": true
+      },
+      "splitNonEmptyAt": {
+        "source": "618c0265426e439d",
+        "same": false
+      },
+      "splitWhere": {
+        "source": "8a7d252ad8942612",
+        "same": true
+      },
+      "tail": {
+        "source": "95622df52b033aa9",
+        "same": true
+      },
+      "tailNonEmpty": {
+        "source": "9b0b5c31836633c8",
+        "same": true
+      },
+      "take": {
+        "source": "e7fea7f8977fdd18",
+        "same": false
+      },
+      "takeRight": {
+        "source": "de294d03f93279c6",
+        "same": false
+      },
+      "takeWhile": {
+        "source": "ead9d67f0a3587f1",
+        "same": true
+      },
+      "toArray": {
+        "source": "c88e067cfed075dd",
+        "same": false
+      },
+      "toReadonlyArray": {
+        "source": "7bc573db85d46127",
+        "same": false
+      },
+      "union": {
+        "source": "feac2fd7662b0cf3",
+        "same": true
+      },
+      "unzip": {
+        "source": "d1283c85dfbcea39",
+        "same": true
+      },
+      "zip": {
+        "source": "abeb53db143f4b85",
+        "same": true
+      },
+      "zipWith": {
+        "source": "0e30f076eb65fbe3",
+        "same": true
+      }
+    },
+    "HashMap": {
+      "compact": {
+        "source": "1468bd939fa4403c",
+        "same": false
+      },
+      "empty": {
+        "source": "d3000a370343f7c4",
+        "same": false
+      },
+      "entries": {
+        "source": "b3a66060ef37cb91",
+        "same": false
+      },
+      "every": {
+        "source": "5608635d3cb7bc01",
+        "same": false
+      },
+      "filter": {
+        "source": "ae23c96e631fdf87",
+        "same": false
+      },
+      "filterMap": {
+        "source": "84e0fec33495a230",
+        "same": false
+      },
+      "findFirst": {
+        "source": "00c33114eba27e9f",
+        "same": false
+      },
+      "flatMap": {
+        "source": "268e99baec194457",
+        "same": false
+      },
+      "forEach": {
+        "source": "1e76647d440a2b78",
+        "same": false
+      },
+      "fromIterable": {
+        "source": "10232a2941b1bacb",
+        "same": false
+      },
+      "get": {
+        "source": "b6644ce3206b4d82",
+        "same": false
+      },
+      "getUnsafe": {
+        "source": "1ae1a44dcc07e540",
+        "same": false
+      },
+      "has": {
+        "source": "c3a464c675b82a0c",
+        "same": false
+      },
+      "hasBy": {
+        "source": "c256bba9e24d4438",
+        "same": false
+      },
+      "isEmpty": {
+        "source": "7437d82861cb5e52",
+        "same": false
+      },
+      "isHashMap": {
+        "source": "866697638f351c15",
+        "same": false
+      },
+      "keys": {
+        "source": "12f2ee8c3278bb7f",
+        "same": false
+      },
+      "make": {
+        "source": "c652792f3f3632af",
+        "same": false
+      },
+      "map": {
+        "source": "fdabf79d30a244ab",
+        "same": false
+      },
+      "modify": {
+        "source": "fefbdbd62d941c4b",
+        "same": false
+      },
+      "modifyAt": {
+        "source": "827b6d01a78c15a4",
+        "same": false
+      },
+      "reduce": {
+        "source": "5f002c8932f08897",
+        "same": false
+      },
+      "remove": {
+        "source": "5bfef52919234752",
+        "same": false
+      },
+      "removeMany": {
+        "source": "305e71e1bf6b22a2",
+        "same": false
+      },
+      "set": {
+        "source": "4dbb59eac53c769f",
+        "same": false
+      },
+      "setMany": {
+        "source": "e3328624a5111986",
+        "same": false
+      },
+      "size": {
+        "source": "dbd435d48e6a79f5",
+        "same": false
+      },
+      "some": {
+        "source": "52fced1004ceb5d4",
+        "same": false
+      },
+      "toEntries": {
+        "source": "d699836b93afff3d",
+        "same": false
+      },
+      "toValues": {
+        "source": "873dc14d7f0100da",
+        "same": false
+      },
+      "union": {
+        "source": "2f08ec3560c576e5",
+        "same": false
+      },
+      "values": {
+        "source": "eedcab73bf9c99ac",
+        "same": false
+      }
+    },
+    "HashSet": {
+      "add": {
+        "source": "b99055b4542a3fff",
+        "same": false
+      },
+      "difference": {
+        "source": "9f79acd4136d8b66",
+        "same": false
+      },
+      "empty": {
+        "source": "d3000a370343f7c4",
+        "same": false
+      },
+      "every": {
+        "source": "b922107cc65b2382",
+        "same": false
+      },
+      "filter": {
+        "source": "a86e81d02c210c89",
+        "same": false
+      },
+      "fromIterable": {
+        "source": "10232a2941b1bacb",
+        "same": false
+      },
+      "has": {
+        "source": "5e9d008060d9117f",
+        "same": false
+      },
+      "intersection": {
+        "source": "beef032f850ba3d1",
+        "same": false
+      },
+      "isEmpty": {
+        "source": "7437d82861cb5e52",
+        "same": false
+      },
+      "isHashSet": {
+        "source": "21d9701dd9ef63d9",
+        "same": false
+      },
+      "isSubset": {
+        "source": "8c6385e82d0474b5",
+        "same": false
+      },
+      "make": {
+        "source": "c652792f3f3632af",
+        "same": false
+      },
+      "map": {
+        "source": "d64aa5bf23cc07f4",
+        "same": false
+      },
+      "reduce": {
+        "source": "d74b74d2400a6989",
+        "same": false
+      },
+      "remove": {
+        "source": "b9f2ad88875a30e7",
+        "same": false
+      },
+      "size": {
+        "source": "dbd435d48e6a79f5",
+        "same": false
+      },
+      "some": {
+        "source": "f43a132b706de086",
+        "same": false
+      },
+      "union": {
+        "source": "d4d918ff1163664a",
         "same": false
       }
     }

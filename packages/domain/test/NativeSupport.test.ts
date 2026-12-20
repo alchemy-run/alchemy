@@ -5,9 +5,12 @@ import * as Native from "@alchemy.run/domain/Native";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, beforeAll, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Chunk from "effect/Chunk";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as HashMap from "effect/HashMap";
+import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { cases, helpers, state } from "./support/cases.ts";
@@ -383,6 +386,32 @@ const literal = (value: unknown): string | undefined => {
       Duration.isDuration(value))
   ) {
     return undefined;
+  }
+  // A hash map and a hash set, as the library makes one that holds the same.
+  if (HashMap.isHashMap(value) || HashSet.isHashSet(value)) {
+    if (Object.getPrototypeOf(value) === Object.prototype) return undefined;
+    let held: ReadonlyArray<unknown>;
+    try {
+      held = [...(value as Iterable<unknown>)];
+    } catch {
+      return undefined;
+    }
+    const items = literal(held);
+    return items && `${HashMap.isHashMap(value) ? "HashMap" : "HashSet"}.fromIterable(${items})`;
+  }
+  // A chunk, as the library makes one of the same items.
+  if (Chunk.isChunk(value)) {
+    if (Object.getPrototypeOf(value) === Object.prototype) return undefined;
+    // One made of what is no list is not one a model writes.
+    let held: unknown;
+    try {
+      held = Chunk.toReadonlyArray(value);
+    } catch {
+      return undefined;
+    }
+    if (!Array.isArray(held) || held.length !== value.length) return undefined;
+    const items = literal(held);
+    return items && (held.length === 0 ? "Chunk.empty()" : `Chunk.fromIterable(${items})`);
   }
   // A length of time, as the library makes one that holds the same.
   if (Duration.isDuration(value)) {

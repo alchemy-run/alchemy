@@ -41,6 +41,9 @@ pub const MODULES: &[(&str, &str)] = &[
     ("Cause", include_str!("../prelude/Cause.ts")),
     ("Exit", include_str!("../prelude/Exit.ts")),
     ("Redacted", include_str!("../prelude/Redacted.ts")),
+    ("Chunk", include_str!("../prelude/Chunk.ts")),
+    ("HashMap", include_str!("../prelude/HashMap.ts")),
+    ("HashSet", include_str!("../prelude/HashSet.ts")),
     ("Effect", include_str!("../prelude/Effect.ts")),
 ];
 

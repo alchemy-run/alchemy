@@ -311,7 +311,11 @@ impl Program {
                         _ => unread(line, "whether two things to loop over are one and the same"),
                     };
                 }
-                Ok(Value::Bool(equal(&left, &right, self.names.met("\u{1}equal"))))
+                Ok(Value::Bool(equal(
+                    &left,
+                    &right,
+                    crate::eval::Same::of(&self.names),
+                )))
             }
             // A list in the order a function gives: two it calls the same stay as they were.
             "sort" => {
@@ -363,7 +367,16 @@ impl Program {
             }
             "has" => {
                 let of = next();
-                let key = match next().keyed() {
+                let key = next().keyed();
+                if let (Value::Obj(obj), Value::Str(key)) = (&of, &key)
+                    && self.kept(obj, key)
+                {
+                    return unread(
+                        line,
+                        format!(".{key}, which the library keeps another way than the engine"),
+                    );
+                }
+                let key = match key {
                     Value::Str(key) => self.names.find(&key),
                     Value::Num(key) => self.names.find(&written(key)),
                     _ => None,
@@ -607,6 +620,14 @@ impl Program {
             "read" => {
                 let of = next();
                 let key = next().keyed();
+                if let (Value::Obj(obj), Value::Str(key)) = (&of, &key)
+                    && self.kept(obj, key)
+                {
+                    return unread(
+                        line,
+                        format!(".{key}, which the library keeps another way than the engine"),
+                    );
+                }
                 match (&of, &key) {
                     (Value::Obj(obj), _) if obj.class == Some(self.given) => unread(
                         line,
@@ -638,6 +659,14 @@ impl Program {
             "in" => {
                 let of = next();
                 let key = next().keyed();
+                if let (Value::Obj(obj), Value::Str(key)) = (&of, &key)
+                    && self.kept(obj, key)
+                {
+                    return unread(
+                        line,
+                        format!(".{key}, which the library keeps another way than the engine"),
+                    );
+                }
                 match (&of, &key) {
                     (Value::Obj(obj), _) if obj.class == Some(self.given) => unread(
                         line,
@@ -707,7 +736,7 @@ impl Program {
                 Ok(match left.same(&right) {
                     _ if one => Value::Bool(true),
                     Some(same) if !matches!(left, Value::Lib(_) | Value::Fn(_)) => Value::Bool(same),
-                    None if !equal(&left, &right, self.names.met("\u{1}equal")) => Value::Bool(false),
+                    None if !equal(&left, &right, crate::eval::Same::of(&self.names)) => Value::Bool(false),
                     _ => Value::Undef,
                 })
             }
@@ -1082,6 +1111,15 @@ impl Program {
         })
     }
 }
+
+/// Fields the library keeps on what it makes, which the engine holds another way: one
+/// read is there in the library, and is not here to answer.
+pub const KEPT: &[(&str, &[&str])] = &[
+    ("Chunk", &["depth", "left", "right", "backing"]),
+    ("HashMap", &["_root", "_size", "_editable", "_edit"]),
+    ("HashSet", &["keyMap"]),
+    ("Reason", &["annotations"]),
+];
 
 /// The whole number a text writes, with the blanks around it gone, as `BigInt` reads one:
 /// digits with a sign before them or none, or digits of another base after `0x`, `0o` or
