@@ -3,6 +3,7 @@
  * they coordinate through and the pool that hosts them on any cloud.
  */
 export * as Database from "./Database.ts";
+export * as Gateway from "./Gateway.ts";
 export * from "./Entity.ts";
 export * from "./Providers.ts";
 export * from "./Pool.ts";
@@ -11,7 +12,9 @@ export * from "./Singleton.ts";
 export * from "./Cron.ts";
 export {
   ClusterObjects,
+  layerClient,
   layerObjectHost,
+  layerRunner,
   ObjectClassNotHosted,
   type ObjectHostOptions,
 } from "./ObjectHost.ts";
