@@ -15,7 +15,9 @@ import * as Redacted from "effect/Redacted";
 class Coder extends AI.Model<Coder>()("coder") {}
 class Engineer extends AI.Process<Engineer>()("Engineer", {}) {}
 const model = AICloudflare.Model(Coder, { model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" });
-const tools = AIE2B.Sandboxes(E2B.Template("Node", { image: "node:22-bookworm" }));
+const tools = AIE2B.Sandboxes(E2B.Template("Node", { image: "node:22-bookworm" })).pipe(
+  Layer.provide(AI.EphemeralWorkspaces),
+);
 const live = Engineer.toLayer({ description: "Build and test JavaScript." })`
 Use ${AI.CodeMode(AI.CodingTools)} to edit files and run node --test. Report the test result.
 `;
