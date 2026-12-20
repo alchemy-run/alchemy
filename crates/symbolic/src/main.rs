@@ -144,7 +144,13 @@ fn main() {
         taken = prove::taken();
         lap("proved what is declared");
         // Which rules nobody declared each proof needs: said with the rule, to declare.
-        inferred = feedback::inferred(&mut model, &solver, request.passes.as_deref(), &found);
+        inferred = feedback::inferred(
+            &mut model,
+            &solver,
+            request.passes.as_deref(),
+            &found,
+            request.leans.as_deref() == Some("proved"),
+        );
         lap("found what the proofs lean on");
         placed(&model, found, &mut proved);
         // A rule left unproved only because a step can take a whole number past the ones
