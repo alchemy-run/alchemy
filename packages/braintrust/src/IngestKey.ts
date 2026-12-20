@@ -202,11 +202,10 @@ export const IngestKeyProvider = () =>
             ),
           );
 
-          // Observe — by id once we have one; nothing about a key is
-          // mutable, so an observed key is already converged. A generated
-          // name carries this instance's suffix, so every key under it is
-          // ours: one an earlier deploy made before losing the reply. An
-          // explicit name may be anyone's.
+          // Nothing about a key is mutable, so an observed key is already
+          // converged. A generated name carries this instance's suffix, so every
+          // key under it is ours: one an earlier deploy made before losing the
+          // reply. An explicit name may be anyone's.
           const existing =
             output && output.projectId === news.projectId
               ? yield* findById(news.projectId, output.ingestKeyId)
@@ -214,7 +213,7 @@ export const IngestKeyProvider = () =>
           const found = generated ? yield* named : [];
           let key: IngestKeyObject | undefined = found[0] ?? existing;
           if (!key) {
-            // Ensure — every POST issues a new key, even under a name in use.
+            // Every POST issues a new key, even under a name in use.
             yield* session.note(`Creating ingest key ${name}...`);
             key = yield* ingestKeysApi.createIngestKey({ project_id: news.projectId, name });
           }

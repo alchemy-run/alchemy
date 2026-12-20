@@ -207,13 +207,12 @@ export const McpServerProvider = () =>
           const name = yield* braintrustName(id, news.name);
           const url = reveal(news.url);
 
-          // Observe — by id once we have one (it survives renames), else by name.
           const cached = output ? yield* getById(output.mcpServerId) : undefined;
           let server =
             (cached?.project_id === news.projectId ? cached : undefined) ??
             (yield* findByName(news.projectId, name));
 
-          // Ensure — POST returns the existing server of the same name
+          // POST returns the existing server of the same name
           // unchanged, so a concurrent create converges on one server.
           if (!server) {
             yield* session.note(`Creating MCP server ${name}...`);
@@ -225,8 +224,7 @@ export const McpServerProvider = () =>
             });
           }
 
-          // Sync — PATCH only the fields that differ. PATCH ignores `null`,
-          // so an empty string clears the description.
+          // PATCH ignores `null`, so an empty string clears the description.
           const update: Omit<mcpServersApi.UpdateMcpServerRequest, "mcp_server_id"> = {};
           if (server.name !== name) update.name = name;
           if (server.url !== url) update.url = url;

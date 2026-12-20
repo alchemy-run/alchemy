@@ -214,11 +214,10 @@ export const RoleProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* braintrustName(id, news.name);
 
-          // Observe — by id once we have one (it survives renames), else by name.
           let role =
             (output ? yield* getById(output.roleId) : undefined) ?? (yield* findByName(name));
 
-          // Ensure — POST returns the existing role of the same name
+          // POST returns the existing role of the same name
           // unchanged, so a concurrent create converges on one role.
           if (!role) {
             yield* session.note(`Creating role ${name}...`);
@@ -230,9 +229,7 @@ export const RoleProvider = () =>
             });
           }
 
-          // Sync — PATCH the name and description that differ, and add or
-          // remove the permissions and inherited roles that differ from the
-          // observed sets. `null` leaves a description as it is; `""` clears it.
+          // `null` leaves a description as it is; `""` clears it.
           const update: Omit<rolesApi.UpdateRoleRequest, "role_id"> = {};
           if (role.name !== name) update.name = name;
           if ((role.description || undefined) !== (news.description || undefined)) {

@@ -219,12 +219,11 @@ export const AclProvider = () =>
           return unownedUnlessPrevious(toAttributes(acl), previous, "aclId");
         }),
         reconcile: Effect.fn(function* ({ news, output, session }) {
-          // Observe — by id once we have one, else by content.
           const cached = output ? yield* getById(output.aclId) : undefined;
           let acl =
             (cached && matches(cached, news) ? cached : undefined) ?? (yield* findByContent(news));
 
-          // Ensure — POST returns an identical existing ACL, so a concurrent
+          // POST returns an identical existing ACL, so a concurrent
           // create converges on one grant. There is nothing to sync.
           if (!acl) {
             yield* session.note(`Granting ${news.objectType} ${news.objectId}...`);

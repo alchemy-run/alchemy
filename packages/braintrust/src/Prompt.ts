@@ -399,21 +399,19 @@ export const PromptProvider = () =>
             function_type: news.functionType ?? null,
           };
 
-          // Observe — by id once we have one (it survives slug changes),
-          // else by slug.
           const cached = output ? yield* getById(output.promptId) : undefined;
           let prompt =
             (cached?.project_id === news.projectId ? cached : undefined) ??
             (yield* findBySlug(news.projectId, slug));
 
-          // Ensure — POST on a taken slug appends a version to that prompt
+          // POST on a taken slug appends a version to that prompt
           // instead of failing, so a concurrent create converges on one.
           if (!prompt) {
             yield* session.note(`Creating prompt ${slug}...`);
             prompt = yield* promptsApi.createPrompt(body);
           }
 
-          // Sync — every write appends a version, so compare first. Only
+          // Every write appends a version, so compare first. Only
           // PATCH changes the slug of an existing prompt.
           if (prompt.slug !== slug) {
             yield* session.note(`Changing prompt slug to ${slug}...`);

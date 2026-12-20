@@ -226,7 +226,7 @@ export const ViewProvider = () =>
           const cached = output ? yield* getById(news, output.viewId) : undefined;
           let view = cached ?? (yield* findByName(news, news.viewType, name));
 
-          // Ensure — POST returns the existing view of the same name and
+          // POST returns the existing view of the same name and
           // type unchanged, so a concurrent create converges on one view.
           if (!view) {
             yield* session.note(`Creating view ${name}...`);
@@ -240,7 +240,6 @@ export const ViewProvider = () =>
             });
           }
 
-          // Sync — PATCH only the fields that differ from what is deployed.
           // The API ignores `null`: an empty string clears the description
           // and `{}` the view data or options, which are replaced as a whole.
           const observed = toAttributes(view);

@@ -227,12 +227,11 @@ export const EnvVarProvider = () =>
               ? envVar
               : undefined;
 
-          // Observe — by id once we have one (it survives renames), else by name.
           let envVar =
             inScope(output ? yield* getById(output.envVarId) : undefined) ??
             (yield* findByName(news.objectType, news.objectId, news.name));
 
-          // Ensure — POST returns an existing variable of the same name
+          // POST returns an existing variable of the same name
           // unchanged (its value too), so a concurrent create converges on
           // one variable.
           if (!envVar) {
@@ -247,7 +246,7 @@ export const EnvVarProvider = () =>
             });
           }
 
-          // Sync — the value can't be observed, so it is written whenever
+          // The value can't be observed, so it is written whenever
           // reconcile runs: on a props change, an adoption, or a drift repair
           // after it was rotated elsewhere (which `read` reports through the
           // changed update time). After a create too: a POST that found an

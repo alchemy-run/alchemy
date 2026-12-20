@@ -202,7 +202,6 @@ const listTable = (table: Table) =>
     })
     .pipe(Effect.map((response) => response.objects));
 
-/** A project's tables: its logs, experiment spans and experiments list. */
 const PROJECT_TABLES: ReadonlyArray<Pick<Table, "subtype" | "variant">> = [
   { subtype: "project_log" },
   { subtype: "experiment" },
@@ -263,15 +262,14 @@ export const CustomColumnProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* braintrustName(id, news.name);
 
-          // Observe — by id once we have one (it survives renames), else by
-          // name. A changed table replaces the column, so `news` names the
-          // table the cached id lives in.
+          // A changed table replaces the column, so `news` names the table the
+          // cached id lives in.
           const columns = yield* listTable(news);
           let column =
             (output ? columns.find((c) => c.id === output.customColumnId) : undefined) ??
             columns.find((c) => c.name === name);
 
-          // Ensure — POST returns the existing column of the same name in the
+          // POST returns the existing column of the same name in the
           // table unchanged, so a concurrent create converges on one column.
           if (!column) {
             yield* session.note(`Creating custom column ${name}...`);
@@ -285,7 +283,6 @@ export const CustomColumnProvider = () =>
             });
           }
 
-          // Sync — PATCH only the fields that differ from what is deployed.
           const update: Omit<customColumnsApi.UpdateColumnRequest, "column_id"> = {};
           if (column.name !== name) update.name = name;
           if (column.expr !== news.expr) update.expr = news.expr;

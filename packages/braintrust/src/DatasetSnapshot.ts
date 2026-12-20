@@ -186,16 +186,15 @@ export const DatasetSnapshotProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* braintrustName(id, news.name);
 
-          // Observe — by id once we have one (it survives renames), else by
-          // name. The version is immutable, so only a snapshot of the
-          // desired version counts.
+          // The version is immutable, so only a snapshot of the desired version
+          // counts.
           const cached = output ? yield* getById(output.datasetSnapshotId) : undefined;
           let snapshot =
             (cached?.dataset_id === news.datasetId ? cached : undefined) ??
             (yield* findByName(news.datasetId, name));
           if (snapshot && snapshot.xact_id !== news.xactId) snapshot = undefined;
 
-          // Ensure — POST returns the existing snapshot of the same name and
+          // POST returns the existing snapshot of the same name and
           // version unchanged, so a concurrent create converges on one.
           if (!snapshot) {
             yield* session.note(`Creating dataset snapshot ${name}...`);
@@ -207,7 +206,6 @@ export const DatasetSnapshotProvider = () =>
             });
           }
 
-          // Sync — PATCH only the fields that differ from what is deployed.
           // `null` clears the description.
           const update: Omit<
             datasetSnapshotsApi.UpdateDatasetSnapshotRequest,

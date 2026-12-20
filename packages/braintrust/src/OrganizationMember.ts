@@ -153,13 +153,12 @@ export const OrganizationMemberProvider = () =>
           return unownedUnlessPrevious(toAttributes(user, olds.email), previous, "userId");
         }),
         reconcile: Effect.fn(function* ({ news, output, session }) {
-          // Observe — by id once we have one, else by email.
           const cached = output ? yield* getById(output.userId) : undefined;
           let user =
             (cached?.email?.toLowerCase() === news.email.toLowerCase() ? cached : undefined) ??
             (yield* findByEmail(news.email));
 
-          // Ensure — inviting someone already in the organization adds no one.
+          // Inviting someone already in the organization adds no one.
           if (!user) {
             yield* session.note(`Inviting ${news.email}...`);
             yield* organizationsApi.updateOrganizationMembers({
