@@ -1,10 +1,18 @@
 import * as customColumnsApi from "@distilled.cloud/braintrust/custom_columns";
+import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { braintrustName, confirmDeleted, parentChange, sameName } from "./internal/Ownership.ts";
+import * as Stream from "effect/Stream";
+import {
+  braintrustName,
+  confirmDeleted,
+  isGeneratedName,
+  parentChange,
+  sameName,
+} from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface CustomColumnProps {
@@ -194,6 +202,13 @@ const listTable = (table: Table) =>
     })
     .pipe(Effect.map((response) => response.objects));
 
+/** A project's tables: its logs, experiment spans and experiments list. */
+const PROJECT_TABLES: ReadonlyArray<Pick<Table, "subtype" | "variant">> = [
+  { subtype: "project_log" },
+  { subtype: "experiment" },
+  { subtype: "experiment", variant: "experiment_list" },
+];
+
 // A table whose object is gone has no columns.
 const findById = (table: Table, customColumnId: string) =>
   listTable(table).pipe(
@@ -301,7 +316,21 @@ export const CustomColumnProvider = () =>
         // includes the subtype and variant, so there is no way to enumerate
         // the ones Alchemy made. Deleting their project hides them.
         list: Effect.fn(function* () {
-          return [];
+          const projects = yield* Stream.runCollect(projectsApi.listProjects.items({}));
+          const tables = projects
+            .filter((project) => !project.deleted_at && isGeneratedName(project.name))
+            .flatMap((project): Table[] =>
+              PROJECT_TABLES.map((table) => ({
+                objectType: "project",
+                objectId: project.id,
+                ...table,
+              })),
+            );
+          const columns = yield* Effect.forEach(tables, listTable, { concurrency: 4 });
+          return columns
+            .flat()
+            .filter((column) => isGeneratedName(column.name))
+            .map(toAttributes);
         }),
       };
     }),
