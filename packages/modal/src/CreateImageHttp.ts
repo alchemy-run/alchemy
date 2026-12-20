@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import type { App } from "./App.ts";
 import { makeModalBinding } from "./BindingHttp.ts";
 import { CreateImage, type ImageBuildOptions, type ImagesClient } from "./CreateImage.ts";
+import type { Image } from "./Image.ts";
 import { buildImage, ImageBuildOps } from "./ImageBuild.ts";
 import { operations } from "./internal.ts";
 
@@ -108,7 +109,7 @@ export const CreateImageHttp = Layer.effect(
     tag: "Modal.CreateImage",
     operations: ImagesOps,
     role: "contributor",
-    make: Effect.fn(function* (app: App, ops) {
+    make: Effect.fn(function* (app: App | Image, ops) {
       const appId = yield* app.appId;
       const environment = yield* app.environment;
       return makeImagesClient(appId, ops, environment);
