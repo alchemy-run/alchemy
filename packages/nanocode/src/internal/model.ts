@@ -198,7 +198,7 @@ export const messagesStream = (
             yield* emit("message_stop");
           } else if (Cause.hasInterruptsOnly(exit.cause))
             return yield* Effect.failCause(exit.cause);
-          else yield* emit("error", { error: streamError(Cause.squash(exit.cause)) });
+          else yield* emit("error", { error: exit.cause.pipe(Cause.squash, streamError) });
           yield* Queue.end(queue);
         }),
       { bufferSize: 1 },
