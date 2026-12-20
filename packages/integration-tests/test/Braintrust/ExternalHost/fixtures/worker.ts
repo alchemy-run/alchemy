@@ -7,6 +7,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 
 export const Project = Braintrust.Project("ExternalHostProject", {});
 
@@ -163,6 +164,32 @@ export default class BraintrustWorker extends Cloudflare.Worker<BraintrustWorker
                 task: { global_function: "ExactMatch" },
                 scores: [{ global_function: "ExactMatch" }],
               }),
+            );
+          case "/eval/stream":
+            return yield* respond(
+              Stream.runCollect(
+                launch.stream({
+                  data: { dataset_id: url.searchParams.get("dataset") ?? "" },
+                  task: { global_function: "ExactMatch" },
+                  scores: [{ global_function: "ExactMatch" }],
+                }),
+              ).pipe(
+                Effect.map((events) => ({
+                  names: events.map((event) => event.event),
+                  last: events.at(-1)?.data,
+                })),
+              ),
+            );
+          case "/invoke/stream":
+            return yield* respond(
+              Stream.runCollect(invoke.stream({ input: { echo: "streamed" } })).pipe(
+                Effect.map((events) =>
+                  events
+                    .filter((event) => event.event === "json_delta")
+                    .map((event) => String(event.data))
+                    .join(""),
+                ),
+              ),
             );
           case "/proxy":
             return yield* respond(
