@@ -32,10 +32,6 @@ import {
   makeFederationCredentials,
   type Config,
 } from "@distilled.cloud/anthropic/Credentials";
-import type {
-  FederationExchangeFailed,
-  FederationTokenRefused,
-} from "@distilled.cloud/anthropic/Errors";
 import * as EffectConfig from "@distilled.cloud/core/config";
 import { orDieCredentialsUnavailable } from "alchemy/Auth/Resolve";
 import * as Binding from "alchemy/Binding";
@@ -78,9 +74,7 @@ export interface AnthropicAuth {
 /** Which of the stack's keys a binding sends, and where each comes from. */
 interface BoundKey {
   /** The ambient credentials the providers layer resolved from the profile. */
-  readonly ambient: Effect.Effect<
-    Option.Option<Effect.Effect<Config, FederationTokenRefused | FederationExchangeFailed>>
-  >;
+  readonly ambient: Effect.Effect<Option.Option<Effect.Effect<Config>>>;
   /** The environment variable read when the providers layer is not there. */
   readonly variable: string;
   /** The name the key is bound into the host under. */
@@ -176,7 +170,7 @@ const bindFederated = Effect.fn(function* (identity: FederatedIdentityConfig) {
 
   // One token cache per host instance, built on the first call.
   let exchange:
-    | Effect.Effect<Config, FederationTokenRefused | FederationExchangeFailed>
+    | Effect.Effect<Config, { readonly _tag: string; readonly message: string }>
     | undefined;
   const credentials = Effect.gen(function* () {
     if (exchange === undefined) {
@@ -194,7 +188,11 @@ const bindFederated = Effect.fn(function* (identity: FederatedIdentityConfig) {
       }).pipe(Effect.provide(FetchHttpClient.layer));
     }
     return yield* exchange;
-  });
+  }).pipe(
+    // A host whose identity Anthropic does not accept can call nothing: the
+    // refusal is a deploy's mistake, kept whole as the defect's cause.
+    Effect.orDie,
+  );
   const services = Layer.mergeAll(Layer.succeed(Credentials, credentials), FetchHttpClient.layer);
   return {
     authorize: (effect) => effect.pipe(Effect.provide(services)),
@@ -290,8 +288,8 @@ export const bindAuthToken = Effect.fn(function* (
   const withToken = Effect.gen(function* () {
     const authToken = yield* bound;
     if (Redacted.value(authToken) === "") return undefined;
-    const base = yield* Credentials;
-    return Effect.map(base, (config) => ({ ...config, authToken }));
+    const base = yield* Effect.flatten(Credentials);
+    return Effect.succeed({ ...base, authToken });
   });
   return {
     effect: <A, E>(
