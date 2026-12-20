@@ -14,6 +14,9 @@ import RpcCounterObject from "./object.ts";
  * - `POST /counter/:id/increment` → `Increment`
  * - `GET  /counter/:id`           → `Get`
  * - `GET  /counter/:id/stream?upto=N` → `CountUpTo` (newline-delimited)
+ * - `POST /jurisdiction/:jurisdiction/counter/:id/increment` → `Increment` via `jurisdiction(...)`
+ * - `POST /jurisdiction/:jurisdiction/counter/:id/reset` → `Reset` via `jurisdiction(...)`
+ * - `GET  /jurisdiction/:jurisdiction/counter/:id` → `Get` via `jurisdiction(...)`
  */
 export default class RpcCounterWorker extends Cloudflare.Worker<RpcCounterWorker>()(
   "RpcCounterWorker",
@@ -27,6 +30,30 @@ export default class RpcCounterWorker extends Cloudflare.Worker<RpcCounterWorker
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
         const url = new URL(request.url, "http://x");
+        const jMatch = url.pathname.match(
+          /^\/jurisdiction\/(us|eu)\/counter\/([^/]+)(?:\/(\w+))?$/,
+        );
+        if (jMatch) {
+          const [, rawJurisdiction, id, action] = jMatch;
+          const jurisdiction = rawJurisdiction === "eu" ? "eu" : "us";
+          const ns = counters.jurisdiction(jurisdiction);
+          if (request.method === "POST" && action === "increment") {
+            const client = yield* ns.getByName(id);
+            const result = yield* client.Increment({}).pipe(Effect.orDie);
+            return yield* HttpServerResponse.json(result);
+          }
+          if (request.method === "POST" && action === "reset") {
+            const client = yield* ns.getByName(id);
+            yield* client.Reset({}).pipe(Effect.orDie);
+            return HttpServerResponse.text("ok");
+          }
+          if (request.method === "GET" && action === undefined) {
+            const client = yield* ns.getByName(id);
+            const result = yield* client.Get({}).pipe(Effect.orDie);
+            return yield* HttpServerResponse.json(result);
+          }
+          return HttpServerResponse.text("Not Found", { status: 404 });
+        }
         const match = url.pathname.match(/^\/counter\/([^/]+)(?:\/(\w+))?$/);
         if (!match) return HttpServerResponse.text("Not Found", { status: 404 });
         const [, id, action] = match;

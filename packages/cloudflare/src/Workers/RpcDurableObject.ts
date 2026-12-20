@@ -18,6 +18,7 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 import {
   DurableObject,
   type DurableObjectGetDurableObjectOptions,
+  type DurableObjectJurisdiction,
   type DurableObjectLike,
   type DurableObjectProps,
   type DurableObject as DurableObjectType,
@@ -58,7 +59,7 @@ type HandlerRequirements<Rpcs extends Rpc.Any, Provided, InnerR, InitReq> =
  */
 export interface RpcDurableObject<Self, Rpcs extends Rpc.Any = Rpc.Any> extends Omit<
   DurableObjectType<{ fetch: HttpEffect<DurableObjectState> }>,
-  "getByName" | "get" | "Shape"
+  "getByName" | "get" | "Shape" | "jurisdiction"
 > {
   /** @internal phantom — keeps `Self` reachable through the inferred type */
   Self?: Self;
@@ -79,6 +80,21 @@ export interface RpcDurableObject<Self, Rpcs extends Rpc.Any = Rpc.Any> extends 
     never,
     Rpc.MiddlewareClient<Rpcs>
   >;
+  /**
+   * A view of this namespace whose objects are created and stored only inside
+   * the given jurisdiction (e.g. `"eu"`). The same name addresses a different
+   * object than it does in the unrestricted namespace.
+   *
+   * Enforced when deployed, not emulated in `alchemy dev`: local workerd does
+   * not implement jurisdictions, so there this returns the unrestricted
+   * namespace, and the same name addresses the same object in both.
+   *
+   * @example
+   * ```typescript
+   * const counter = yield* counters.jurisdiction("eu").getByName(id);
+   * ```
+   */
+  readonly jurisdiction: (jurisdiction: DurableObjectJurisdiction) => RpcDurableObject<Self, Rpcs>;
 }
 
 // Context tag carrying the surrounding `RpcDurableObject`
@@ -504,6 +520,8 @@ const rpcWrap = (
       request: HttpServerRequest,
       options?: DurableObjectGetDurableObjectOptions,
     ) => rawNs.getByName(id, options).fetch(request),
+    jurisdiction: (jurisdiction: DurableObjectJurisdiction) =>
+      rpcWrap(rawNs.jurisdiction(jurisdiction), schema),
   }) as unknown as RpcDurableObject<any>;
 };
 
