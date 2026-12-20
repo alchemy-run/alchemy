@@ -42,4 +42,36 @@ mod tests {
         assert!(lines[0].starts_with("(error "), "{said}");
         assert_eq!(&lines[1..], ["sat", "sat", "unsat"], "{said}");
     }
+
+    #[test]
+    fn what_a_no_follows_from_is_said_by_name() {
+        // As a proof asks it: each rule nobody declared under a name, and after each
+        // answer, which names it followed from.
+        let said = super::eval(
+            "(set-option :produce-unsat-cores true)\n(set-option :smt.core.minimize true)\n\
+             (declare-const a Int)\n(declare-const b Int)\n\
+             (echo \"; question 0\")\n(push)\n\
+             (assert (! (<= a b) :named h3_0))\n(assert (! (>= b 0) :named h4_1))\n\
+             (assert (not (<= a b)))\n(check-sat)\n(get-unsat-core)\n(pop)\n\
+             (echo \"; question 1\")\n(push)\n\
+             (assert (! (<= a b) :named h3_0))\n(assert (not (>= a 0)))\n\
+             (check-sat)\n(get-unsat-core)\n(pop)\n",
+        )
+        .expect("the solver answers");
+        let parts: Vec<&str> = said.split("; question ").skip(1).collect();
+        assert_eq!(parts.len(), 2, "{said}");
+        // The one it used, and not the one it had no use for.
+        assert_eq!(
+            parts[0].split_whitespace().collect::<Vec<_>>(),
+            ["0", "unsat", "(h3_0)"],
+            "{said}"
+        );
+        // Where it can be so, it says so, and that there is nothing to name.
+        let lines: Vec<&str> = parts[1].lines().collect();
+        assert_eq!(&lines[..2], ["1", "sat"], "{said}");
+        assert!(
+            lines[2].starts_with("(error ") && lines[2].contains("unsat core is not available"),
+            "{said}"
+        );
+    }
 }
