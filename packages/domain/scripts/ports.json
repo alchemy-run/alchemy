@@ -1511,6 +1511,10 @@
         "source": "0434986eef653e89",
         "same": "native"
       },
+      "Class": {
+        "source": "aa29d0b949447064",
+        "same": "native"
+      },
       "decodeEffect": {
         "source": "0d990f13c252a4c0",
         "same": "native"
@@ -1631,6 +1635,10 @@
         "source": "0e4be44ab19336c5",
         "same": "native"
       },
+      "isBetweenBigInt": {
+        "source": "9cdc9a1015908880",
+        "same": "native"
+      },
       "isBetweenCodePoints": {
         "source": "fa9fc738abd4476f",
         "same": "native"
@@ -1659,8 +1667,16 @@
         "source": "084f81212b32e3a2",
         "same": "native"
       },
+      "isGreaterThanBigInt": {
+        "source": "8b16b839ab63f0aa",
+        "same": "native"
+      },
       "isGreaterThanOrEqualTo": {
         "source": "d0a65cacbacfd8da",
+        "same": "native"
+      },
+      "isGreaterThanOrEqualToBigInt": {
+        "source": "02a8d847d6c7c07e",
         "same": "native"
       },
       "isGUID": {
@@ -1683,8 +1699,16 @@
         "source": "b4ef16be6049812d",
         "same": "native"
       },
+      "isLessThanBigInt": {
+        "source": "674d2d7a9f5ab62c",
+        "same": "native"
+      },
       "isLessThanOrEqualTo": {
         "source": "3dc853de635becf6",
+        "same": "native"
+      },
+      "isLessThanOrEqualToBigInt": {
+        "source": "cf7317e3990151ef",
         "same": "native"
       },
       "isLowercased": {
@@ -1847,8 +1871,24 @@
         "source": "2c28ebf83658c89f",
         "same": "native"
       },
+      "OptionFromNullishOr": {
+        "source": "984af328e8dce227",
+        "same": "native"
+      },
       "OptionFromNullOr": {
         "source": "f71645c57b8f5ec7",
+        "same": "native"
+      },
+      "OptionFromOptional": {
+        "source": "ff8778e65c225c6f",
+        "same": "native"
+      },
+      "OptionFromOptionalKey": {
+        "source": "6a72cbd391edc54a",
+        "same": "native"
+      },
+      "OptionFromOptionalNullOr": {
+        "source": "4a44f56b98b6b321",
         "same": "native"
       },
       "OptionFromUndefinedOr": {
@@ -1859,6 +1899,10 @@
         "source": "a5dc775b0256e1e2",
         "same": "native"
       },
+      "PropertyKey": {
+        "source": "39d2e72021346d7d",
+        "same": "native"
+      },
       "readonlyKey": {
         "source": "2aa5e3ed8eec2155",
         "same": "native"
@@ -1867,8 +1911,24 @@
         "source": "92f7c72046980d2e",
         "same": "native"
       },
+      "required": {
+        "source": "3bbb89b0c8e0ff8f",
+        "same": "native"
+      },
       "requiredKey": {
         "source": "17ce2541252d3011",
+        "same": "native"
+      },
+      "Result": {
+        "source": "e230b6e71af6d784",
+        "same": "native"
+      },
+      "revealBottom": {
+        "source": "c42f845e5a9967ef",
+        "same": "native"
+      },
+      "revealCodec": {
+        "source": "ca8cf51cd2fc74b7",
         "same": "native"
       },
       "String": {
@@ -1887,6 +1947,18 @@
         "source": "66d1796b22330886",
         "same": "native"
       },
+      "tag": {
+        "source": "ec2e763b4fbd05a6",
+        "same": "native"
+      },
+      "tagDefaultOmit": {
+        "source": "b2485221f93b1458",
+        "same": "native"
+      },
+      "TaggedClass": {
+        "source": "138b8af296b1551e",
+        "same": "native"
+      },
       "TaggedStruct": {
         "source": "5fa0418bcf43e6c8",
         "same": "native"
@@ -1897,6 +1969,10 @@
       },
       "toEncoded": {
         "source": "987a9aeb0f2e62da",
+        "same": "native"
+      },
+      "toIso": {
+        "source": "3e7408989c2061c5",
         "same": "native"
       },
       "toType": {

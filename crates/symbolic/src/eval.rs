@@ -2245,7 +2245,18 @@ impl Program {
                     "BigIntFromString" => Some(Shape::Codec(Codec::BigIntFromString)),
                     "Never" => Some(Shape::Union(Vec::new())),
                     "ObjectKeyword" => Some(Shape::Object),
-                    "BigInt" => Some(Shape::Big),
+                    "BigInt" => Some(Shape::Big(Vec::new())),
+                    "PropertyKey" => Some(Shape::Union(vec![
+                        Shape::Ty(Type::String),
+                        Shape::Ty(Type::Num {
+                            int: false,
+                            finite: true,
+                            min: None,
+                            max: None,
+                            xmin: None,
+                            xmax: None,
+                        }),
+                    ])),
                     "Json" | "MutableJson" => Some(Shape::Json),
                     "JsonObject" => Some(Shape::Record(Box::new(Shape::Json), 0, None)),
                     _ => typed(self.described(schema)),
@@ -2404,6 +2415,68 @@ impl Program {
                 member == "OptionFromNullOr",
                 Box::new(self.shaped(&args[0])?),
             )),
+            "revealCodec" | "revealBottom" if args.len() == 1 => self.shaped(&args[0]),
+            // What a field that may be left out, or hold nothing, was before.
+            "required" if args.len() == 1 => match self.shaped(&args[0])? {
+                Shape::Optional(inner) => match *inner {
+                    Shape::Union(mut of) if of.len() == 2 => Some(of.remove(0)),
+                    _ => None,
+                },
+                _ => None,
+            },
+            "Result" if args.len() == 2 => Some(Shape::ResultOf(
+                Box::new(self.shaped(&args[0])?),
+                Box::new(self.shaped(&args[1])?),
+            )),
+            "OptionFromNullishOr" if args.len() == 1 => {
+                Some(Shape::OptionNullish(Box::new(self.shaped(&args[0])?)))
+            }
+            "OptionFromOptionalKey" | "OptionFromOptional" | "OptionFromOptionalNullOr"
+                if args.len() == 1 =>
+            {
+                Some(Shape::OptionField(
+                    member != "OptionFromOptionalKey",
+                    member == "OptionFromOptionalNullOr",
+                    Box::new(self.shaped(&args[0])?),
+                ))
+            }
+            "tagDefaultOmit" => match args {
+                [Value::Str(tag)] => Some(Shape::TagOmit(tag.clone())),
+                _ => None,
+            },
+            "isGreaterThanBigInt"
+            | "isGreaterThanOrEqualToBigInt"
+            | "isLessThanBigInt"
+            | "isLessThanOrEqualToBigInt" => match args {
+                [Value::Big(bound)] => {
+                    let end = Some((bound.clone(), member.contains("OrEqualTo")));
+                    Some(Shape::Check(if member.starts_with("isGreater") {
+                        Check::BigBound(end, None)
+                    } else {
+                        Check::BigBound(None, end)
+                    }))
+                }
+                _ => None,
+            },
+            "isBetweenBigInt" if args.len() == 1 => {
+                let Value::Obj(options) = &args[0] else {
+                    return None;
+                };
+                let held = |name: &str| self.names.find(name).and_then(|key| options.get(key));
+                let end = |name: &str| match held(name) {
+                    Some(Value::Big(bound)) => Some(bound.clone()),
+                    _ => None,
+                };
+                let open = |name: &str| match held(name) {
+                    None | Some(Value::Undef) => Some(false),
+                    Some(Value::Bool(open)) => Some(*open),
+                    _ => None,
+                };
+                Some(Shape::Check(Check::BigBound(
+                    Some((end("minimum")?, !open("exclusiveMinimum")?)),
+                    Some((end("maximum")?, !open("exclusiveMaximum")?)),
+                )))
+            }
             // What a field was before it was let be changed, or left out.
             "readonlyKey" if args.len() == 1 => self.shaped(&args[0]),
             "requiredKey" if args.len() == 1 => match self.shaped(&args[0])? {
@@ -2527,6 +2600,11 @@ impl Program {
                     Shape::Record(of, min, max)
                 }
                 (_, Check::Props(..)) => return None,
+                (Shape::Big(mut checks), check @ Check::BigBound(..)) => {
+                    checks.push(check.clone());
+                    Shape::Big(checks)
+                }
+                (_, Check::BigBound(..)) => return None,
                 (Shape::Ty(Type::String), check) => Shape::Str(vec![check.clone()]),
                 (Shape::Str(mut checks), check) => {
                     checks.push(check.clone());
@@ -3945,7 +4023,7 @@ const SCHEMA_CODECS: &[&str] = &[
 fn passes(check: &Check, text: &str) -> Option<bool> {
     let blank = |c: char| matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ');
     Some(match check {
-        Check::Number | Check::Props(..) => return None,
+        Check::Number | Check::Props(..) | Check::BigBound(..) => return None,
         Check::Points(least, most) => {
             let count = text.chars().count();
             count >= *least && most.is_none_or(|most| count <= most)
@@ -4144,6 +4222,60 @@ fn json(value: &Value, names: &Names) -> Option<bool> {
     })
 }
 
+/// What a struct makes of one of its fields.
+enum Slot {
+    Refused,
+    Omitted,
+    Kept(Value),
+}
+
+/// A field of a struct as its schema keeps it: what is held there, or nothing where the
+/// field is left out.
+fn field(shape: &Shape, held: Option<&Value>, names: &Names, way: Way) -> Option<Slot> {
+    let kept = |kept: Option<Value>| kept.map_or(Slot::Refused, Slot::Kept);
+    Some(match (shape, held) {
+        (Shape::OptionField(undefined, null, of), held) => {
+            let nothing = match held {
+                None => true,
+                Some(Value::Undef) => *undefined,
+                Some(Value::Null) => *null,
+                Some(_) => false,
+            };
+            match (way, held) {
+                (Way::Decode, _) if nothing => Slot::Kept(option(None, names)),
+                (Way::Decode, Some(held)) => {
+                    kept(keep(of, held, names, way)?.map(|inside| option(Some(inside), names)))
+                }
+                (Way::Encoded, None) => Slot::Omitted,
+                (Way::Encoded, Some(held)) if nothing => Slot::Kept(held.clone()),
+                (Way::Encoded, Some(held)) => kept(keep(of, held, names, way)?),
+                (Way::Is, Some(held)) => kept(keep(&Shape::OptionOf(of.clone()), held, names, way)?),
+                (Way::Encode, None) => Slot::Omitted,
+                (Way::Encode, Some(held)) => match inside_of(held, names) {
+                    Some(None) => Slot::Omitted,
+                    Some(Some(inside)) => kept(keep(of, inside, names, way)?),
+                    None => Slot::Refused,
+                },
+                (Way::Decode | Way::Is, None) => Slot::Refused,
+            }
+        }
+        (Shape::TagOmit(tag), held) => {
+            let is = matches!(held, Some(Value::Str(held)) if **held == **tag);
+            match (way, held) {
+                (Way::Decode, None) => Slot::Kept(Value::Str(tag.clone())),
+                (Way::Encode | Way::Encoded, None) => Slot::Omitted,
+                (Way::Is, None) => Slot::Refused,
+                (_, Some(_)) if !is => Slot::Refused,
+                (Way::Encode, Some(_)) => Slot::Omitted,
+                (_, Some(held)) => Slot::Kept(held.clone()),
+            }
+        }
+        (Shape::Optional(_), None) => Slot::Omitted,
+        (_, None) => Slot::Refused,
+        (shape, Some(held)) => kept(keep(shape, held, names, way)?),
+    })
+}
+
 /// A value as a schema keeps it, where the schema is read as `Schema.is` and decoding read
 /// one: nothing where the schema refuses it, and nothing at all where that is not followed.
 fn keep(shape: &Shape, value: &Value, names: &Names, way: Way) -> Option<Option<Value>> {
@@ -4235,7 +4367,66 @@ fn keep(shape: &Shape, value: &Value, names: &Names, way: Way) -> Option<Option<
         (Shape::Object, Value::Obj(_) | Value::Arr(_) | Value::Fn(_)) => Some(Some(value.clone())),
         (Shape::Object, Value::Lib(_)) => None,
         (Shape::Object, _) => Some(None),
-        (Shape::Big, value) => Some(matches!(value, Value::Big(_)).then(|| value.clone())),
+        (Shape::Big(checks), Value::Big(whole)) => Some(
+            checks
+                .iter()
+                .all(|check| match check {
+                    Check::BigBound(least, most) => {
+                        least
+                            .as_ref()
+                            .is_none_or(|(bound, with)| **whole > **bound || (*with && **whole == **bound))
+                            && most.as_ref().is_none_or(|(bound, with)| {
+                                **whole < **bound || (*with && **whole == **bound)
+                            })
+                    }
+                    _ => false,
+                })
+                .then(|| value.clone()),
+        ),
+        (Shape::Big(_), _) => Some(None),
+        (Shape::ResultOf(success, failure), Value::Obj(obj)) => {
+            if obj.class.is_some() {
+                return Some(None);
+            }
+            let (tag, key, of) = match names.find("_tag").and_then(|tag| obj.get(tag)) {
+                Some(Value::Str(tag)) if &**tag == "Success" => ("Success", "success", success),
+                Some(Value::Str(tag)) if &**tag == "Failure" => ("Failure", "failure", failure),
+                _ => return Some(None),
+            };
+            let inside = names
+                .find(key)
+                .and_then(|key| obj.get(key))
+                .unwrap_or(&Value::Undef);
+            if obj.fields.len() > 2 {
+                return Some(None);
+            }
+            Some(keep(of, inside, names, way)?.map(|kept| {
+                let mut fields = vec![(names.met("_tag"), Value::str(tag))];
+                if !matches!(kept, Value::Undef) {
+                    fields.push((names.met(key), kept));
+                }
+                fields.sort_by_key(|(name, _)| *name);
+                Value::Obj(Arc::new(Obj { class: None, fields }))
+            }))
+        }
+        (Shape::ResultOf(..), _) => Some(None),
+        (Shape::OptionNullish(inner), value) => {
+            let nothing = matches!(value, Value::Null | Value::Undef);
+            match way {
+                Way::Is => keep(&Shape::OptionOf(inner.clone()), value, names, way),
+                Way::Encoded if nothing => Some(Some(value.clone())),
+                Way::Encoded => keep(inner, value, names, way),
+                Way::Decode if nothing => Some(Some(option(None, names))),
+                Way::Decode => Some(keep(inner, value, names, way)?.map(|kept| option(Some(kept), names))),
+                Way::Encode => match inside_of(value, names) {
+                    Some(None) => Some(Some(Value::Undef)),
+                    Some(Some(inside)) => keep(inner, inside, names, way),
+                    None => Some(None),
+                },
+            }
+        }
+        // These are fields of a struct: alone, what they take is not followed.
+        (Shape::OptionField(..) | Shape::TagOmit(_), _) => None,
         (Shape::Json, value) => Some(json(value, names)?.then(|| value.clone())),
         (Shape::StructRest(fields, rest), Value::Obj(obj)) => {
             if obj.class.is_some() || library_made(obj, names) {
@@ -4244,16 +4435,11 @@ fn keep(shape: &Shape, value: &Value, names: &Names, way: Way) -> Option<Option<
             let mut made = Vec::with_capacity(obj.fields.len());
             let mut refused = false;
             for (name, inner) in fields {
-                let held = names
-                    .find(name)
-                    .and_then(|key| obj.get(key).map(|held| (key, held)));
-                match (held, inner) {
-                    (Some((key, held)), inner) => match keep(inner, held, names, way)? {
-                        Some(value) => made.push((key, value)),
-                        None => refused = true,
-                    },
-                    (None, Shape::Optional(_)) => {}
-                    (None, _) => refused = true,
+                let held = names.find(name).and_then(|key| obj.get(key));
+                match field(inner, held, names, way)? {
+                    Slot::Kept(value) => made.push((names.met(name), value)),
+                    Slot::Omitted => {}
+                    Slot::Refused => refused = true,
                 }
             }
             for (key, held) in &obj.fields {
@@ -4307,16 +4493,11 @@ fn keep(shape: &Shape, value: &Value, names: &Names, way: Way) -> Option<Option<
             let mut made = Vec::with_capacity(fields.len());
             let mut refused = false;
             for (name, inner) in fields {
-                let held = names
-                    .find(name)
-                    .and_then(|key| obj.get(key).map(|held| (key, held)));
-                match (held, inner) {
-                    (Some((key, held)), inner) => match keep(inner, held, names, way)? {
-                        Some(value) => made.push((key, value)),
-                        None => refused = true,
-                    },
-                    (None, Shape::Optional(_)) => {}
-                    (None, _) => refused = true,
+                let held = names.find(name).and_then(|key| obj.get(key));
+                match field(inner, held, names, way)? {
+                    Slot::Kept(value) => made.push((names.met(name), value)),
+                    Slot::Omitted => {}
+                    Slot::Refused => refused = true,
                 }
             }
             Some((!refused).then(|| {

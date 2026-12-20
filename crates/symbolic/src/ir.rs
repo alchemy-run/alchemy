@@ -307,8 +307,17 @@ pub enum Shape {
     Void,
     /// An object, a list or a function.
     Object,
-    /// A whole number of any size.
-    Big,
+    /// A whole number of any size, held to checks.
+    Big(Vec<Check>),
+    /// A result of one kind of thing, or a failure of another.
+    ResultOf(Box<Shape>, Box<Shape>),
+    /// An option read from nothing of either kind, and written back as `undefined`.
+    OptionNullish(Box<Shape>),
+    /// A field that is an option: none where it is left out, and where it is `undefined`
+    /// or `null` if the flags say so.
+    OptionField(bool, bool, Box<Shape>),
+    /// A tag that may be left out of what is read, and is left out of what is written.
+    TagOmit(Arc<str>),
     /// What JSON writes: nothing, a text, a finite number, a truth, and lists and objects of
     /// them.
     Json,
@@ -353,6 +362,8 @@ pub enum Check {
     Points(usize, Option<usize>),
     /// A text base64 writes, with the letters of a web address where the flag is set.
     Base64(bool),
+    /// A whole number of any size between two, each end one of them where its flag is set.
+    BigBound(Option<(Arc<Whole>, bool)>, Option<(Arc<Whole>, bool)>),
     /// A count of keys between two.
     Props(usize, Option<usize>),
     /// A text a pattern matches.
