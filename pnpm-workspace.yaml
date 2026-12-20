@@ -325,6 +325,9 @@ overrides:
   # Old glob majors are deprecated; their dependents (archiver-utils,
   # @node-minify/core) only use `sync`/`globSync`, which glob 13 keeps.
   "glob@<11": ^13.0.6
+  # nanocode-ts's `accounts` pins jose 6.2.15; a second jose gives better-auth
+  # a second @better-auth/core peer identity, and its plugin types stop matching.
+  "accounts>jose": 6.2.8
 
 patchedDependencies:
   "@astrojs/starlight@0.42.0": patches/@astrojs%2Fstarlight@0.42.0.patch
