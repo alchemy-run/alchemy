@@ -1,8 +1,9 @@
+import { Credentials } from "@distilled.cloud/braintrust/Credentials";
 import * as serviceTokensApi from "@distilled.cloud/braintrust/service_tokens";
-import { cached } from "alchemy/Artifacts";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -25,9 +26,7 @@ export interface ServiceTokenProps {
    * Seconds from creation until the token expires. Braintrust refuses a
    * token that would outlive the token creating it, so when omitted the
    * token never expires if the deployer's token doesn't, and otherwise
-   * expires a minute before it. A deploy in the last tenth of the token's
-   * lifetime, or after it expired, replaces it with a new key, and so does
-   * changing it.
+   * expires a minute before it. Changing it replaces the token with a new key.
    */
   expiresInSeconds?: number;
 }
@@ -73,8 +72,8 @@ export type ServiceToken = Resource<
  *
  * :::caution
  * Every prop replaces the token: a new key is created and the old one is
- * revoked once everything using the token has been updated. So does a
- * deploy in the last tenth of an expiring token's lifetime.
+ * revoked once everything using the token has been updated. An expired
+ * token is not renewed; change a prop to replace it.
  * :::
  *
  * ### Creating a Service Token
@@ -117,15 +116,20 @@ const toAttributes = (
 });
 
 /**
- * The longest expiry Braintrust accepts from this caller, less a minute
- * because it counts down before the retry lands. Braintrust states it only
- * in the refusal's text ("Set expires_in_seconds to at most N."), and a
- * distilled error carries no value parsed out of its message.
+ * When the deployer's own service token expires, if it does. Braintrust
+ * refuses a token that outlives the one creating it. The token list shows
+ * each token's masked key (`bt-st-…` and its last four characters), which
+ * picks out the deployer's.
  */
-const callerExpiryLimit = (error: serviceTokensApi.ServiceTokenOutlivesCaller) => {
-  const seconds = /expires_in_seconds to at most (\d+)/.exec(error.message)?.[1];
-  return seconds === undefined ? undefined : Math.max(1, Number(seconds) - 60);
-};
+const deployerExpiry = Effect.gen(function* () {
+  const key = reveal((yield* yield* Credentials).apiKey);
+  const preview = `${key.slice(0, 6)}…${key.slice(-4)}`;
+  const tokens = yield* Stream.runCollect(serviceTokensApi.listServiceTokens.items({}));
+  const expiries = tokens.flatMap((token) =>
+    token.preview_name === preview && token.expires_at ? [Date.parse(token.expires_at)] : [],
+  );
+  return expiries.length > 0 ? Math.min(...expiries) : undefined;
+});
 
 const getById = (serviceTokenId: string) =>
   serviceTokensApi
@@ -147,23 +151,11 @@ export const ServiceTokenProvider = () =>
     Effect.gen(function* () {
       return {
         stables: ["serviceTokenId", "serviceAccountId", "key"],
-        diff: Effect.fn(function* ({ news, olds, output }) {
+        diff: Effect.fn(function* ({ news, olds }) {
           // A token has no update; any change is a new token. A prop that
           // resolves only at apply (a replaced account's id) may change, so
           // the old key can't be offered as stable.
           if (!isResolved(news) || !deepEqual(news, olds)) return { action: "replace" } as const;
-          // A token without an asked-for expiry is capped by the deployer's,
-          // so nothing else would renew it before its hosts lose access.
-          if (output?.expiresAt) {
-            const expires = Date.parse(output.expiresAt);
-            const lifetime = expires - Date.parse(output.created ?? output.expiresAt);
-            // The planner diffs twice; one clock reading per run keeps both
-            // calls on the same side of the renewal threshold.
-            const now = yield* Clock.currentTimeMillis.pipe(cached("now"));
-            if (now >= expires - lifetime / 10) {
-              return { action: "replace" } as const;
-            }
-          }
         }),
         read: Effect.fn(function* ({ output }) {
           // Without state there is no key to recover, so nothing is ours.
@@ -182,20 +174,21 @@ export const ServiceTokenProvider = () =>
           const name = yield* braintrustName(id, news.name);
           yield* session.note(`Creating service token ${name}...`);
           const since = yield* Clock.currentTimeMillis;
-          const create = (expiresInSeconds: number | undefined) =>
-            serviceTokensApi.createServiceToken({
-              name,
-              service_account_id: news.serviceAccountId,
-              expires_in_seconds: expiresInSeconds,
-            });
           // With no expiry asked for, an expiring deployer gets a token that
-          // expires with its own. An explicit expiry is never shortened.
-          const created = yield* create(news.expiresInSeconds).pipe(
-            Effect.catchTag("ServiceTokenOutlivesCaller", (error) => {
-              const limit = news.expiresInSeconds === undefined && callerExpiryLimit(error);
-              return limit ? create(limit) : Effect.fail(error);
-            }),
-          );
+          // expires a minute before its own. An explicit expiry is kept.
+          let expiresInSeconds = news.expiresInSeconds;
+          if (expiresInSeconds === undefined) {
+            const expires = yield* deployerExpiry;
+            if (expires !== undefined) {
+              const now = yield* Clock.currentTimeMillis;
+              expiresInSeconds = Math.max(1, Math.floor((expires - now) / 1000) - 60);
+            }
+          }
+          const created = yield* serviceTokensApi.createServiceToken({
+            name,
+            service_account_id: news.serviceAccountId,
+            expires_in_seconds: expiresInSeconds,
+          });
 
           // Every create mints a token, so a retried one whose reply was lost,
           // or an earlier deploy's, leaves a live key no state holds. Revoke it.

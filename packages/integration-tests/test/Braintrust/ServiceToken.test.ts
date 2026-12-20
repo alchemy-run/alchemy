@@ -1,9 +1,9 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import { Credentials } from "@distilled.cloud/braintrust/Credentials";
 import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import * as serviceTokensApi from "@distilled.cloud/braintrust/service_tokens";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -114,27 +114,33 @@ test.provider(
 );
 
 test.provider(
-  "a deploy replaces an expired token",
+  "a token with no expiry expires a minute before the deployer's",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const token = yield* stack.deploy(program(30));
-      expect(token.expiresAt).toBeTypeOf("string");
-      const now = yield* Clock.currentTimeMillis;
-      yield* Effect.sleep(Math.max(0, Date.parse(token.expiresAt!) - now) + 1_000);
-
-      const plan = yield* stack.plan(program(30));
-      expect(plan.resources.Token.action).toBe("replace");
-      const renewed = yield* stack.deploy(program(30));
-      expect(renewed.serviceTokenId).not.toBe(token.serviceTokenId);
-      yield* expectAccepted(renewed.key);
-      yield* expectTokenGone(token.serviceTokenId);
+      const token = yield* stack.deploy(
+        Effect.gen(function* () {
+          const account = yield* Braintrust.ServiceAccount("Account", {});
+          return yield* Braintrust.ServiceToken("Token", {
+            serviceAccountId: account.serviceAccountId,
+          });
+        }),
+      );
+      // The testing profile signs in with an expiring service token.
+      const key = Redacted.value((yield* yield* Credentials).apiKey);
+      const tokens = yield* Stream.runCollect(serviceTokensApi.listServiceTokens.items({}));
+      const deployer = tokens.find((t) => t.preview_name === `${key.slice(0, 6)}…${key.slice(-4)}`);
+      const limit = Date.parse(deployer?.expires_at ?? "");
+      const expires = Date.parse(token.expiresAt ?? "");
+      expect(limit - expires).toBeGreaterThan(55_000);
+      expect(limit - expires).toBeLessThan(5 * 60_000);
+      yield* expectAccepted(token.key);
 
       yield* stack.destroy();
-      yield* expectTokenGone(renewed.serviceTokenId);
+      yield* expectTokenGone(token.serviceTokenId);
     }),
-  { tags, timeout: 120_000 },
+  { tags },
 );
 
 test.provider(
