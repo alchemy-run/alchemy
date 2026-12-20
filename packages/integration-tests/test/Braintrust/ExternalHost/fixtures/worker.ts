@@ -97,13 +97,13 @@ export default class BraintrustWorker extends Cloudflare.Worker<BraintrustWorker
       );
 
     // The OpenAI secret is fake, so a call that reaches OpenAI fails; the
-    // route reports the failure for the test to check where it came from.
-    const reached = <A, E extends { readonly _tag: string; readonly message?: string }>(
+    // route reports the failure's tag for the test to check where it came from.
+    const reached = <A, E extends { readonly _tag: string }>(
       call: Effect.Effect<A, E, RuntimeContext>,
     ) =>
       call.pipe(
         Effect.flip,
-        Effect.map((error) => ({ tag: error._tag, message: String(error.message ?? "") })),
+        Effect.map((error) => ({ tag: error._tag })),
       );
 
     return {

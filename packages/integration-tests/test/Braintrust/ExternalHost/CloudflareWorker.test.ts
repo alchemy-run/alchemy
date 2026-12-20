@@ -43,10 +43,10 @@ const call = (route: string, until: (result: any) => boolean = () => true) =>
 const hasEvent = (id: string) => (page: { events: { id: string }[] }) =>
   page.events.some((event) => event.id === id);
 
-// The bound OpenAI key is fake, so OpenAI's own 401 proves the proxy used it;
-// without it the proxy answers 401 itself with "Braintrust gateway error".
-const reachedOpenAi = (result: { tag: string; message: string }) =>
-  result.tag === "Unauthorized" && !result.message.includes("Braintrust gateway error");
+// The bound OpenAI key is fake, so OpenAI's own 401 (`Unauthorized`) proves the
+// proxy used it; without a usable secret the gateway refuses with
+// `AIProviderNotConfigured`.
+const reachedOpenAi = (result: { tag: string }) => result.tag === "Unauthorized";
 
 const program = Effect.gen(function* () {
   const worker = yield* BraintrustWorker;
@@ -244,7 +244,6 @@ describe.sequential(
         const body = yield* call("/proxy", reachedOpenAi);
         expectOk(body);
         expect(body.result.tag).toBe("Unauthorized");
-        expect(body.result.message).not.toContain("Braintrust gateway error");
       }),
     );
 
@@ -511,7 +510,6 @@ describe.sequential(
           const body = yield* call(route, reachedOpenAi);
           expectOk(body);
           expect(body.result.tag).toBe("Unauthorized");
-          expect(body.result.message).not.toContain("Braintrust gateway error");
         }),
         { timeout: 120_000 },
       );
