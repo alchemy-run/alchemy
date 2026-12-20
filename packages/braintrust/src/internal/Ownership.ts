@@ -33,38 +33,13 @@ export const sameName = (name: unknown, oldName: string | undefined): boolean =>
   name !== undefined && (!isResolved(name) || name === oldName);
 
 /**
- * Whether a name has the exact shape `braintrustName` generates:
- * `{stack}-{id}-{stage}-` plus the 16-character base32 instance suffix, or,
- * when that exceeds 128 characters, the prefix cut to 104 plus an
- * 8-character hash and the suffix. `list` reports only these, so
- * `alchemy unsafe nuke` skips objects people named by hand, unless a name
- * copies this shape: Braintrust stores no other marker to tell them apart.
+ * Whether a name ends in the instance suffix `braintrustName` generates,
+ * after a delimiter or, when it cut a long name to 128 characters, after
+ * the 8-character hash it keeps. `list` reports only these, so
+ * `alchemy unsafe nuke` skips objects people named by hand.
  */
 export const isGeneratedName = (name: string | null | undefined): boolean =>
-  typeof name === "string" &&
-  ((name.length <= 128 && /^[a-z0-9-]+-[a-z0-9-]+-[a-z0-9-]+-[a-z2-7]{16}$/.test(name)) ||
-    /^[a-z0-9-]{104}[a-z2-7]{24}$/.test(name));
-
-/**
- * The copies of one object a resource made besides the one it keeps.
- * Braintrust makes a new service account, service token or ingest key on
- * every create, even for a name in use, and the deploy retries a create whose
- * reply was lost, so one create can leave two. Pass the objects already found
- * under the resource's name and parent. A generated name carries the
- * resource instance's suffix, so every other object under it is one this
- * resource lost track of; under an explicit name, which anyone may also use,
- * only the ones created since the attempt began (`since`, epoch ms).
- */
-export const strays = <A extends { readonly id: string; readonly created?: string | null }>(
-  found: ReadonlyArray<A>,
-  keptId: string,
-  options: { readonly generated: boolean; readonly since: number },
-): A[] =>
-  found.filter(
-    (object) =>
-      object.id !== keptId &&
-      (options.generated || Date.parse(object.created ?? "") >= options.since),
-  );
+  typeof name === "string" && /(-|[a-z2-7]{8})[a-z2-7]{16}$/.test(name);
 
 /**
  * `undefined` for an object Braintrust has soft-deleted. Reads by id of a
