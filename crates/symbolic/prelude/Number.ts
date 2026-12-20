@@ -6,7 +6,7 @@ import * as order from "./Order.ts";
 import * as Predicate from "./Predicate.ts";
 import * as Reducer from "./Reducer.ts";
 
-const isFinite = (n) => n - n === 0;
+const isFinite = (n) => typeof n === "number" && n - n === 0;
 
 export const Number = Internal.number;
 export const isNumber = Predicate.isNumber;

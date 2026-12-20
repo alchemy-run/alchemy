@@ -22,7 +22,7 @@ export const fromIterable = (collection) => {
   return none();
 };
 export const getSuccess = (self) => (result.isFailure(self) ? none() : some(self.success));
-export const getFailure = (self) => (result.isFailure(self) ? some(self.failure) : none());
+export const getFailure = (self) => (result.isSuccess(self) ? none() : some(self.failure));
 export const orElse = dual(2, (self, that) => (isNone(self) ? that() : self));
 export const orElseSome = dual(2, (self, onNone) => (isNone(self) ? some(onNone()) : self));
 export const orElseResult = dual(2, (self, that) =>
@@ -191,3 +191,6 @@ export function makeReducerFailFast(reducer) {
     return out;
   });
 }
+// A generator function run to its end: each `yield*` gives what an option holds, and
+// the first that holds nothing ends it.
+export const gen = (...args) => Internal.gen("Option", args.length === 1 ? args[0] : args[1]);

@@ -35,6 +35,40 @@ pub const NAMES: &[&str] = &[
     "instanceOf",
     "isError",
     "identical",
+    "module",
+    "callable",
+    "gen",
+    "isEffect",
+];
+
+thread_local! {
+    /// What `yield*` takes inside `Option.gen` and `Result.gen`: nothing anywhere else.
+    static YIELDING: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// What `yield*` takes where the code now runs: an option, a result, or an effect.
+pub fn yielding() -> Option<&'static str> {
+    YIELDING.with(|yielding| yielding.get())
+}
+
+/// What a list is asked that the engine answers.
+pub const LIST: &[&str] = &[
+    "map",
+    "filter",
+    "flatMap",
+    "every",
+    "some",
+    "find",
+    "reduce",
+    "includes",
+    "concat",
+    "slice",
+    "findIndex",
+    "findLast",
+    "findLastIndex",
+    "at",
+    "indexOf",
+    "join",
 ];
 
 /// What a text is asked that the engine answers.
@@ -233,6 +267,12 @@ impl Program {
                     _ => None,
                 };
                 Ok(Value::Bool(match (&of, key) {
+                    (Value::Obj(obj), Some(key)) if key == self.tag && self.optional(obj) => {
+                        return unread(
+                            line,
+                            "the fields of an option or a result, which the library holds another way",
+                        );
+                    }
                     (Value::Obj(obj), _) if obj.class == Some(self.given) => {
                         return unread(
                             line,
@@ -240,6 +280,24 @@ impl Program {
                         );
                     }
                     (Value::Obj(obj), Some(key)) => obj.get(key).is_some(),
+                    (Value::Obj(_), None) => false,
+                    // A list holds its places and its length, and a text the same.
+                    (Value::Arr(_) | Value::Str(_), key) => {
+                        let most = match &of {
+                            Value::Arr(items) => items.len(),
+                            Value::Str(text) => text.encode_utf16().count(),
+                            _ => 0,
+                        };
+                        key.is_some_and(|key| {
+                            let name = self.names.text(key);
+                            name == "length"
+                                || (name.parse::<usize>().is_ok_and(|at| at < most)
+                                    && (name == "0" || !name.starts_with('0')))
+                        })
+                    }
+                    (Value::Fn(_) | Value::Lib(_), _) => {
+                        return unread(line, "whether a function or something of the library has a field");
+                    }
                     _ => false,
                 }))
             }
@@ -485,10 +543,74 @@ impl Program {
             // Whether something is an `Error`: nothing plain is, and what a class of the
             // model makes is not asked.
             "isError" => match next() {
-                Value::Obj(obj) if obj.class.is_some() => {
-                    unread(line, "whether an instance of a class is an Error")
-                }
+                Value::Obj(obj) => match obj.class.map(|class| self.kind(class)) {
+                    Some(crate::lower::Kind::DataError | crate::lower::Kind::DataTaggedError) => {
+                        Ok(Value::Bool(true))
+                    }
+                    Some(
+                        crate::lower::Kind::DataClass
+                        | crate::lower::Kind::DataTagged
+                        | crate::lower::Kind::Class
+                        | crate::lower::Kind::TaggedClass
+                        | crate::lower::Kind::Event
+                        | crate::lower::Kind::Command,
+                    )
+                    | None => Ok(Value::Bool(false)),
+                    Some(_) => unread(line, "whether an instance of a class is an Error"),
+                },
                 Value::Lib(_) => unread(line, "whether something of the library is an Error"),
+                _ => Ok(Value::Bool(false)),
+            },
+            // A module of the prelude, by name: what `Data.taggedEnum()` gives.
+            "module" => match next() {
+                Value::Str(name) => Ok(lib(Lib::Module(self.names.met(&name)))),
+                _ => unread(line, "a module with no name"),
+            },
+            "callable" => match (next(), next()) {
+                (function, Value::Obj(fields)) => Ok(lib(Lib::Callable(function, fields))),
+                _ => unread(line, "a function given fields that are no object"),
+            },
+            // `Option.gen(function* () { ... })`: the function is run, each `yield*` giving
+            // what an option or a result holds, and the first that holds nothing ends it.
+            "gen" => {
+                let wanted = match next() {
+                    Value::Str(wanted) if &*wanted == "Option" => "Option",
+                    _ => "Result",
+                };
+                let Value::Fn(closure) = next() else {
+                    return unread(
+                        line,
+                        format!("{wanted}.gen of something that is no generator function"),
+                    );
+                };
+                let before = YIELDING.with(|yielding| yielding.replace(Some(wanted)));
+                let ran = self.run_closure(&closure, host);
+                YIELDING.with(|yielding| yielding.set(before));
+                match ran {
+                    Ok(value) if wanted == "Option" => Ok(self.some(value)),
+                    Ok(value) => Ok(self.tagged("Success", "success", value)),
+                    Err(crate::eval::Stop::Reject(ended)) => Ok(ended),
+                    Err(stop) => Err(stop),
+                }
+            }
+            "isEffect" => match next() {
+                Value::Lib(inner) => match &*inner {
+                    Lib::Effect(_) => Ok(Value::Bool(true)),
+                    Lib::Member(module, member)
+                        if self.names.text(*module) == "Effect" && self.names.text(*member) == "void" =>
+                    {
+                        Ok(Value::Bool(true))
+                    }
+                    Lib::Member(..)
+                    | Lib::Dual(..)
+                    | Lib::Curried(..)
+                    | Lib::Native(_)
+                    | Lib::Callable(..)
+                    | Lib::Op(_)
+                    | Lib::Partial(..)
+                    | Lib::Tagged(..) => Ok(Value::Bool(false)),
+                    _ => unread(line, "whether something of the library is an effect"),
+                },
                 _ => Ok(Value::Bool(false)),
             },
             "isInteger" => Ok(Value::Bool(

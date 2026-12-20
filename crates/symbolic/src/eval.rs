@@ -116,7 +116,16 @@ pub struct Program {
     unmade: FxHashMap<Sym, Unread>,
     /// The library as the prelude writes it: each function by its module and its name, as
     /// it was lowered, and what it is once something has read it.
-    prelude: FxHashMap<(Sym, Sym), (Expr, std::sync::OnceLock<Value>)>,
+    prelude: FxHashMap<Sym, Written>,
+}
+
+/// A module of the library the prelude writes: its source and where it is among the files,
+/// and each function of it once the module is first asked for.
+struct Written {
+    name: &'static str,
+    source: &'static str,
+    file: u32,
+    functions: std::sync::OnceLock<FxHashMap<Sym, (Expr, std::sync::OnceLock<Value>)>>,
 }
 
 /// The class of what the engine itself hands a handler, for code that has no program at hand.
@@ -142,21 +151,23 @@ use crate::native::TEXT;
 impl Program {
     pub fn new(mut names: Names, mut module: Module) -> Program {
         let mut globals = FxHashMap::default();
-        // The library the prelude writes: each file is lowered as a file of the model is.
+        // The library the prelude writes: each file is lowered when something of its
+        // module is first asked for, as a file of the model is.
         let mut prelude = FxHashMap::default();
         for (name, source) in crate::prelude::MODULES {
             let file = module.files.len().max(1) as u32;
             module.files.push(format!("effect/{name}"));
             let of = names.of(name);
             globals.insert(of, lib(Lib::Module(of)));
-            match crate::lower::prelude(source, name, file, &mut names) {
-                Ok(lowered) => {
-                    for (member, expr) in lowered.consts {
-                        prelude.insert((of, member), (expr, std::sync::OnceLock::new()));
-                    }
-                }
-                Err(why) => module.unread.push(Unread { line: 0, what: why }),
-            }
+            prelude.insert(
+                of,
+                Written {
+                    name,
+                    source,
+                    file,
+                    functions: std::sync::OnceLock::new(),
+                },
+            );
         }
         for name in [
             "Effect",
@@ -214,6 +225,7 @@ impl Program {
             }
         }
         GIVEN.store(given.0, std::sync::atomic::Ordering::Relaxed);
+        crate::ir::TAG.store(tag.0, std::sync::atomic::Ordering::Relaxed);
         let mut program = Program {
             names,
             module,
@@ -299,7 +311,18 @@ impl Program {
 
     /// What the prelude writes under a name of a module of the library, where it writes one.
     pub(crate) fn library_of(&self, module: Sym, member: Sym) -> Option<Res<Value>> {
-        let (expr, made) = self.prelude.get(&(module, member))?;
+        let written = self.prelude.get(&module)?;
+        let functions = written.functions.get_or_init(|| {
+            match crate::lower::prelude(written.source, written.name, written.file, &self.names) {
+                Ok(lowered) => lowered
+                    .consts
+                    .into_iter()
+                    .map(|(member, expr)| (member, (expr, std::sync::OnceLock::new())))
+                    .collect(),
+                Err(_) => FxHashMap::default(),
+            }
+        });
+        let (expr, made) = functions.get(&member)?;
         if let Some(value) = made.get() {
             return Some(Ok(value.clone()));
         }
@@ -384,6 +407,13 @@ impl Program {
                         Value::Obj(obj) if obj.class == Some(self.given) && obj.get(key).is_none() => {
                             return self.ungiven(key);
                         }
+                        // A module taken apart: each name is what the module gives under it.
+                        Value::Lib(inner) if matches!(&**inner, Lib::Module(_) | Lib::Callable(..)) => self
+                            .eval(
+                            &Expr::Member(Box::new(Expr::Lit(value.clone())), key),
+                            &Env::default(),
+                            &mut None,
+                        )?,
                         Value::Obj(obj) => obj.get(key).cloned().unwrap_or(Value::Undef),
                         // JavaScript throws where there is nothing to take apart.
                         Value::Undef | Value::Null => {
@@ -430,6 +460,11 @@ impl Program {
             Value::Lib(inner) => self.call_lib(inner, args, line, host),
             _ => unread(line, "a call of something that is no function"),
         }
+    }
+
+    /// A function of the model run with nothing given it, whether or not it is a generator.
+    pub(crate) fn run_closure(&self, closure: &Closure, host: &mut Option<&mut dyn Host>) -> Res<Value> {
+        self.run(closure, Vec::new(), host)
     }
 
     fn run(&self, closure: &Closure, args: Vec<Value>, host: &mut Option<&mut dyn Host>) -> Res<Value> {
@@ -682,7 +717,9 @@ impl Program {
         match &**callee {
             Lib::Member(module, member) => {
                 // Nothing of the library is run that the table does not name.
-                let named = self.library.contains(&(*module, *member)) || self.modules.contains(module);
+                let named = self.library.contains(&(*module, *member))
+                    || self.modules.contains(module)
+                    || self.names.text(*module) == "taggedEnum";
                 let module = self.names.text(*module);
                 let member = self.names.text(*member);
                 if !named {
@@ -690,6 +727,16 @@ impl Program {
                         line,
                         format!("{module}.{member}, which the engine has no model for"),
                     );
+                }
+                // What `Data.taggedEnum()` gives under a tag: what makes a value of that tag.
+                if module == "taggedEnum" {
+                    let mut fields = match first(&mut args) {
+                        Value::Obj(given) => given.fields.clone(),
+                        _ => Vec::new(),
+                    };
+                    fields.retain(|(name, _)| *name != self.tag);
+                    fields.push((self.tag, Value::str(member)));
+                    return Ok(Value::Obj(Arc::new(Obj { class: None, fields })));
                 }
                 // `Option.getOrElse(orElse)`: what waits for the option.
                 if (module, member, args.len()) == ("Option", "getOrElse", 1) {
@@ -701,7 +748,26 @@ impl Program {
                 match (module, member) {
                     ("Effect", "all") => Ok(lib(Lib::Effect(Effect::All(first(&mut args))))),
                     ("Effect", "forEach") => match first(&mut args) {
-                        Value::Arr(items) => Ok(lib(Lib::Effect(Effect::Each(items, first(&mut args))))),
+                        Value::Arr(items) => {
+                            let each = lib(Lib::Effect(Effect::Each(items, first(&mut args))));
+                            // `{ discard: true }`: what each gave is not kept.
+                            let discard = match args.first() {
+                                Some(Value::Obj(options)) => self
+                                    .names
+                                    .find("discard")
+                                    .and_then(|key| options.get(key))
+                                    .is_some_and(Value::truthy),
+                                _ => false,
+                            };
+                            Ok(if discard {
+                                lib(Lib::Effect(Effect::Piped {
+                                    base: each,
+                                    ops: vec![Arc::new(Lib::Op(Op::AsVoid))],
+                                }))
+                            } else {
+                                each
+                            })
+                        }
                         _ => unread(line, "Effect.forEach of something that is no list"),
                     },
                     ("Effect", "sync") => Ok(lib(Lib::Effect(Effect::Sync(first(&mut args))))),
@@ -716,10 +782,23 @@ impl Program {
                         Ok(lib(Lib::Op(Op::FilterOrFail(keep, first(&mut args)))))
                     }
                     ("Effect", "orElseSucceed") => Ok(lib(Lib::Op(Op::OrElseSucceed(first(&mut args))))),
-                    ("Result", "isSuccess" | "isFailure") => {
-                        Ok(Value::Bool(self.tag_of(&first(&mut args)).is_some_and(|tag| {
-                            (&*tag == "Success") == (member == "isSuccess")
-                        })))
+                    // Each reads the tag of what it is given, and so throws on nothing.
+                    ("Result" | "Exit", "isSuccess" | "isFailure") | ("Option", "isSome" | "isNone") => {
+                        let wanted = match member {
+                            "isSuccess" => "Success",
+                            "isFailure" => "Failure",
+                            "isSome" => "Some",
+                            _ => "None",
+                        };
+                        match first(&mut args) {
+                            Value::Undef | Value::Null => unread(
+                                line,
+                                format!("{module}.{member} of nothing, which throws: it reads its tag"),
+                            ),
+                            value => Ok(Value::Bool(
+                                self.tag_of(&value).is_some_and(|tag| &*tag == wanted),
+                            )),
+                        }
                     }
                     ("Result", "succeed") => Ok(self.tagged("Success", "success", first(&mut args))),
                     ("Result", "fail") => Ok(self.tagged("Failure", "failure", first(&mut args))),
@@ -740,21 +819,26 @@ impl Program {
                             self.some(value)
                         })
                     }
-                    ("Option", "isSome" | "isNone") => Ok(Value::Bool(
-                        self.tag_of(&first(&mut args))
-                            .is_some_and(|tag| (&*tag == "Some") == (member == "isSome")),
-                    )),
+                    // What an option holds, or something else where it is a `None`: whatever is
+                    // not a `None` is read for its `value`, as the library reads it.
                     ("Option", "getOrUndefined" | "getOrNull" | "getOrElse") => {
-                        let held = match first(&mut args) {
-                            Value::Obj(option) => {
-                                self.names.find("value").and_then(|key| option.get(key).cloned())
+                        let option = first(&mut args);
+                        match (&option, self.tag_of(&option).as_deref(), member) {
+                            (Value::Undef | Value::Null, ..) => unread(
+                                line,
+                                format!("Option.{member} of nothing, which throws: it reads its tag"),
+                            ),
+                            (_, Some("None"), "getOrNull") => Ok(Value::Null),
+                            (_, Some("None"), "getOrUndefined") => Ok(Value::Undef),
+                            (_, Some("None"), _) => self.call(&first(&mut args), Vec::new(), line, host),
+                            (Value::Obj(held), ..) => Ok(self
+                                .names
+                                .find("value")
+                                .and_then(|key| held.get(key).cloned())
+                                .unwrap_or(Value::Undef)),
+                            (Value::Lib(_), ..) => {
+                                unread(line, format!("Option.{member} of something of the library"))
                             }
-                            _ => None,
-                        };
-                        match (held, member) {
-                            (Some(value), _) if !matches!(value, Value::Undef) => Ok(value),
-                            (_, "getOrNull") => Ok(Value::Null),
-                            (_, "getOrElse") => self.call(&first(&mut args), Vec::new(), line, host),
                             _ => Ok(Value::Undef),
                         }
                     }
@@ -839,6 +923,12 @@ impl Program {
                             line,
                             "the fields of what a handler is given, which the engine does not give all of",
                         ),
+                        // What the library makes holds its tag another way than a plain
+                        // object does: its own fields are not the ones held here.
+                        Value::Obj(obj) if self.optional(&obj) => unread(
+                            line,
+                            "the fields of an option or a result, which the library holds another way",
+                        ),
                         Value::Obj(obj) => Ok(Value::Arr(Arc::new(
                             self.listed(&obj)
                                 .into_iter()
@@ -857,14 +947,6 @@ impl Program {
                             "Object.keys, values or entries of something that is no object",
                         ),
                     },
-                    ("Exit", "isSuccess") => Ok(Value::Bool(
-                        self.tag_of(&first(&mut args))
-                            .is_some_and(|tag| &*tag == "Success"),
-                    )),
-                    ("Exit", "isFailure") => Ok(Value::Bool(
-                        self.tag_of(&first(&mut args))
-                            .is_some_and(|tag| &*tag == "Failure"),
-                    )),
                     // What only a trace or a log sees changes nothing a rule reads.
                     (
                         "Effect",
@@ -1031,6 +1113,7 @@ impl Program {
             },
             Lib::Match(cases, other) => self.matched(&first(&mut args), cases, other.as_ref(), line, host),
             Lib::Native(name) => self.native(name, args, line, host),
+            Lib::Callable(function, _) => self.call(function, args, line, host),
             // Written both ways: with all it takes it is called, and without the value it
             // works on it waits for it.
             Lib::Dual(by, body) => {
@@ -1297,14 +1380,33 @@ impl Program {
             return Ok(value);
         }
         if name == "pipe" {
+            // Each step is one the engine runs as it runs the effect, or a function of the
+            // library, called with the effect so far.
+            let mut current = receiver.clone();
             let mut ops = Vec::with_capacity(args.len());
             for arg in &args {
-                ops.push(self.op_of(arg, line)?);
+                let written = matches!(arg, Value::Fn(_))
+                    || matches!(arg, Value::Lib(inner) if matches!(
+                        &**inner,
+                        Lib::Dual(..) | Lib::Curried(..) | Lib::Callable(..) | Lib::Partial(..)
+                    ));
+                if !written {
+                    ops.push(self.op_of(arg, line)?);
+                    continue;
+                }
+                if !ops.is_empty() {
+                    current = lib(Lib::Effect(Effect::Piped {
+                        base: current,
+                        ops: std::mem::take(&mut ops),
+                    }));
+                }
+                current = self.call(arg, vec![current], line, host)?;
             }
-            return Ok(lib(Lib::Effect(Effect::Piped {
-                base: receiver.clone(),
-                ops,
-            })));
+            return Ok(if ops.is_empty() {
+                current
+            } else {
+                lib(Lib::Effect(Effect::Piped { base: current, ops }))
+            });
         }
         if let Value::Str(text) = receiver {
             return self.text_method(text, name, &args, line);
@@ -1542,6 +1644,16 @@ impl Program {
     }
 
     /// Whether an object is one the library made, which can be piped: an option or a result.
+    /// Whether an object is an option or a result, as far as can be told: the library
+    /// holds the tag of one where a plain object does not, so its own fields are not these.
+    pub(crate) fn optional(&self, obj: &Obj) -> bool {
+        obj.class.is_none()
+            && matches!(
+                obj.get(self.tag),
+                Some(Value::Str(tag)) if matches!(&**tag, "Some" | "None" | "Success" | "Failure")
+            )
+    }
+
     pub(crate) fn piped(&self, obj: &Obj) -> bool {
         matches!(
             obj.get(self.tag),
@@ -1856,8 +1968,17 @@ impl Program {
         let tag = declared.map(|declared| declared.tag).unwrap_or(class);
         given.retain(|(name, _)| *name != self.tag);
         let mut fields = Vec::with_capacity(given.len() + 1);
+        let kind = declared.map_or(Kind::Other, |declared| declared.kind);
+        // A class of `Data` holds what it was made with, and its tag after that.
+        if matches!(kind, Kind::DataTagged | Kind::DataTaggedError) {
+            given.push((self.tag, Value::str(self.names.text(tag))));
+            return given;
+        }
+        if matches!(kind, Kind::DataClass | Kind::DataError) {
+            return given;
+        }
         // An instance of `Schema.Class` holds its fields and no tag.
-        if declared.is_none_or(|declared| declared.kind != Kind::Class) {
+        if kind != Kind::Class {
             fields.push((self.tag, Value::str(self.names.text(tag))));
         }
         if let Some(order) = declared.and_then(|declared| declared.order.as_ref()) {
@@ -1902,9 +2023,35 @@ impl Program {
     pub fn perform(&self, value: &Value, line: u32, host: &mut Option<&mut dyn Host>) -> Res<Value> {
         // `yield* rejection`: a rejection is the failure it names.
         if let Value::Obj(obj) = value
-            && obj.class.is_some_and(|class| self.kind(class) == Kind::Rejection)
+            && obj.class.is_some_and(|class| {
+                matches!(
+                    self.kind(class),
+                    Kind::Rejection | Kind::DataError | Kind::DataTaggedError
+                )
+            })
         {
             return Err(Stop::Reject(value.clone()));
+        }
+        // In `Option.gen` and `Result.gen`, what is yielded is an option or a result: it
+        // gives what it holds, or ends the whole with itself.
+        if let Some(wanted) = crate::native::yielding() {
+            let held = |key: &str| match value {
+                Value::Obj(obj) => self
+                    .names
+                    .find(key)
+                    .and_then(|key| obj.get(key).cloned())
+                    .unwrap_or(Value::Undef),
+                _ => Value::Undef,
+            };
+            return match (wanted, self.tag_of(value).as_deref()) {
+                ("Option", Some("Some")) => Ok(held("value")),
+                ("Result", Some("Success")) => Ok(held("success")),
+                ("Option", Some("None")) | ("Result", Some("Failure")) => Err(Stop::Reject(value.clone())),
+                _ => unread(
+                    line,
+                    format!("yield* of something that is no {wanted}, in {wanted}.gen"),
+                ),
+            };
         }
         let Value::Lib(inner) = value else {
             return unread(line, "yield* of something that is no effect");
@@ -2061,13 +2208,14 @@ impl Program {
                             ) => return Err(stop),
                             (Op::Provide(..), result) => result,
                             (Op::Map(function), Ok(value)) => self.call(function, vec![value], line, host),
-                            (Op::FlatMap(function), Ok(value)) => match function {
-                                Value::Fn(_) => {
+                            (Op::FlatMap(function), Ok(value)) => {
+                                if self.kind_of_value(function) == "function" {
                                     let made = self.call(function, vec![value], line, host)?;
                                     self.perform(&made, line, host)
+                                } else {
+                                    self.perform(function, line, host)
                                 }
-                                effect => self.perform(effect, line, host),
-                            },
+                            }
                             (Op::AsVoid, Ok(_)) => Ok(Value::Undef),
                             (Op::Same, result) => result,
                             // The step succeeded: if the saga fails later, this undoes it.
@@ -2085,9 +2233,10 @@ impl Program {
                                 Ok(self.tagged("Failure", "failure", error))
                             }
                             (Op::Tap(function), Ok(value)) => {
-                                let made = match function {
-                                    Value::Fn(_) => self.call(function, vec![value.clone()], line, host)?,
-                                    effect => effect.clone(),
+                                let made = if self.kind_of_value(function) == "function" {
+                                    self.call(function, vec![value.clone()], line, host)?
+                                } else {
+                                    function.clone()
                                 };
                                 match &made {
                                     Value::Lib(_) => self.perform(&made, line, host).map(|_| value),
@@ -2213,13 +2362,47 @@ impl Program {
                             let value = self.eval(expr, env, host)?;
                             set(&mut out, key, value);
                         }
-                        Field::Spread(expr) => {
-                            if let Value::Obj(obj) = self.eval(expr, env, host)? {
+                        Field::Spread(expr) => match self.eval(expr, env, host)? {
+                            Value::Obj(obj) => {
+                                if self.optional(&obj) {
+                                    return unread(
+                                        0,
+                                        "the fields of an option or a result, which the library holds another way",
+                                    );
+                                }
                                 for (key, value) in &obj.fields {
                                     set(&mut out, *key, value.clone());
                                 }
                             }
-                        }
+                            // A list spread into an object is each item under its place,
+                            // and a text each letter.
+                            Value::Arr(items) => {
+                                for (at, item) in items.iter().enumerate() {
+                                    set(&mut out, self.names.met(&at.to_string()), item.clone());
+                                }
+                            }
+                            Value::Str(text) => {
+                                for (at, half) in text.encode_utf16().enumerate() {
+                                    match String::from_utf16(&[half]) {
+                                        Ok(letter) => {
+                                            set(
+                                                &mut out,
+                                                self.names.met(&at.to_string()),
+                                                Value::str(&letter),
+                                            );
+                                        }
+                                        Err(_) => return unread(0, "half a letter read out of a text"),
+                                    }
+                                }
+                            }
+                            Value::Fn(_) | Value::Lib(_) => {
+                                return unread(
+                                    0,
+                                    "... of a function or something of the library, in an object",
+                                );
+                            }
+                            _ => {}
+                        },
                     }
                 }
                 // An object holds its fields in the order they were written, as JavaScript does.
@@ -2242,10 +2425,33 @@ impl Program {
                     },
                     Value::Arr(items) if *key == self.length => Value::Num(items.len() as f64),
                     Value::Str(text) if *key == self.length => Value::Num(text.encode_utf16().count() as f64),
-                    Value::Arr(_) => lib(Lib::Method(object.clone(), *key)),
+                    // What a list is asked: any other name is a field it does not hold.
+                    Value::Arr(_) if crate::native::LIST.contains(&self.names.text(*key)) => {
+                        lib(Lib::Method(object.clone(), *key))
+                    }
+                    Value::Arr(_) => Value::Undef,
                     // What a text is asked: the rest of what JavaScript has is not there.
                     Value::Str(_) if TEXT.contains(&self.names.text(*key)) => {
                         lib(Lib::Method(object.clone(), *key))
+                    }
+                    // How many things a function takes: up to the first with a value of its
+                    // own. Nothing else of a function is followed.
+                    Value::Fn(closure) if *key == self.length => Value::Num(
+                        closure
+                            .function
+                            .params
+                            .iter()
+                            .take_while(|param| !matches!(param, Pattern::Default(..)))
+                            .count() as f64,
+                    ),
+                    Value::Fn(_) => {
+                        return unread(
+                            0,
+                            format!(
+                                ".{} of a function, which the engine does not follow",
+                                self.names.text(*key)
+                            ),
+                        );
                     }
                     Value::Lib(inner) => match &**inner {
                         Lib::Module(module) => match self.library_of(*module, *key) {
@@ -2269,6 +2475,7 @@ impl Program {
                             }
                             None => lib(Lib::Member(*module, *key)),
                         },
+                        Lib::Callable(_, fields) => fields.get(*key).cloned().unwrap_or(Value::Undef),
                         Lib::Client(aggregate) if self.names.text(*key) == "send" => {
                             lib(Lib::Send(*aggregate))
                         }

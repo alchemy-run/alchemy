@@ -64,6 +64,9 @@ impl Names {
     }
 }
 
+/// The name of a tag, `_tag`, for code that has no program at hand.
+pub static TAG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
 /// A value a handler holds while it runs.
 #[derive(Clone)]
 pub enum Value {
@@ -234,6 +237,9 @@ pub enum Lib {
     Dual(Value, Value),
     /// A function of the library given all but the value it works on.
     Curried(Value, Vec<Value>),
+    /// A function that holds fields too: what `Brand.nominal()` gives is called, and is
+    /// asked `.is(value)`.
+    Callable(Value, Arc<Obj>),
 }
 
 /// What the code says a schema is. A part that is not read is `Type::Any`: whether a value
@@ -640,6 +646,16 @@ impl Value {
                     });
                 }
                 Some(parts.join(","))
+            }
+            // An option or a result writes what it holds, in the library's own words: that
+            // is not followed.
+            Value::Obj(obj)
+                if matches!(
+                    obj.get(Sym(TAG.load(std::sync::atomic::Ordering::Relaxed))),
+                    Some(Value::Str(tag)) if matches!(&**tag, "Some" | "None" | "Success" | "Failure")
+                ) =>
+            {
+                None
             }
             // An object with no class of its own says only that it is one.
             Value::Obj(obj) if obj.class.is_none() => Some("[object Object]".to_string()),

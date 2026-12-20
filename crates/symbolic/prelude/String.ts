@@ -40,8 +40,14 @@ export const slice = (a, b, c) =>
 export const isEmpty = (self) => self.length === 0;
 export const isNonEmpty = (self) => self.length > 0;
 // A text the engine holds is whole: half a letter is never one.
-export const isWellFormed = (self) => typeof self === "string";
-export const toWellFormed = (self) => self;
+const text = (self) => {
+  if (typeof self !== "string") {
+    throw new Error("what is asked of a text, asked of something that is none");
+  }
+  return self;
+};
+export const isWellFormed = (self) => text(self).length >= 0;
+export const toWellFormed = (self) => text(self);
 export const hasNonWhitespace = (self) => self.trim().length > 0;
 export const length = (self) => self.length;
 export const split = dual(2, (self, separator) => {
@@ -172,4 +178,106 @@ export const camelToSnake = (self) => underscored(self).toLowerCase();
 export const pascalToSnake = (self) =>
   (self.slice(0, 1) + underscored(self.slice(1))).toLowerCase();
 export const kebabToSnake = (self) => self.replaceAll("-", "_");
+// A text in another case. The library splits it where a small letter meets a capital, a
+// letter a digit, and so on, by what every letter of every script is: here a text is split
+// by the letters and digits of ASCII, and one that holds any other letter is not followed.
+const upper = (code) => code >= 65 && code <= 90;
+const lower = (code) => code >= 97 && code <= 122;
+const digit = (code) => code >= 48 && code <= 57;
+const letter = (code) => upper(code) || lower(code);
+const plain = (input) => {
+  for (let i = 0; i < input.length; i++) {
+    if (input.charCodeAt(i) > 127) {
+      return Internal.unread("the case of a text that holds a letter outside ASCII");
+    }
+  }
+  return true;
+};
+// Every place two letters meet as `first` and `second` say, with a mark put between: the
+// next is looked for after both, as a pattern put in place everywhere is.
+const between = (input, first, second, width) => {
+  let out = "";
+  let i = 0;
+  while (i < input.length) {
+    if (i + width < input.length + 1 && first(input, i) && second(input, i + 1)) {
+      out += input.charAt(i) + "\u0000" + input.slice(i + 1, i + width);
+      i += width;
+    } else {
+      out += input.charAt(i);
+      i++;
+    }
+  }
+  return out;
+};
+const where = (is) => (input, i) => i < input.length && is(input.charCodeAt(i));
+const lowerUpper = (input) =>
+  between(
+    input,
+    where((code) => lower(code) || digit(code)),
+    where(upper),
+    2,
+  );
+const upperUpper = (input) =>
+  between(input, where(upper), (text, i) => where(upper)(text, i) && where(lower)(text, i + 1), 3);
+const letterDigit = (input) => between(input, where(letter), where(digit), 2);
+const digitLetter = (input) => between(input, where(digit), where(letter), 2);
+const normalizeCase = (input, splits, delimiter, transform) => {
+  plain(input);
+  let result = input;
+  for (const split of splits) {
+    result = split(result);
+  }
+  // Each run of what is no letter and no digit is one mark.
+  let stripped = "";
+  let marked = false;
+  for (let i = 0; i < result.length; i++) {
+    const code = result.charCodeAt(i);
+    if (letter(code) || digit(code)) {
+      stripped += result.charAt(i);
+      marked = false;
+    } else if (!marked) {
+      stripped += "\u0000";
+      marked = true;
+    }
+  }
+  let start = 0;
+  let end = stripped.length;
+  while (stripped.charAt(start) === "\u0000") {
+    start++;
+  }
+  while (stripped.charAt(end - 1) === "\u0000") {
+    end--;
+  }
+  if (start >= end) return "";
+  return stripped
+    .slice(start, end)
+    .split("\u0000")
+    .map((part, index) => transform(part, index))
+    .join(delimiter);
+};
+const every = [lowerUpper, upperUpper, letterDigit, digitLetter];
+export const noCase = dual(
+  (args) => typeof args[0] === "string",
+  (input, options) => {
+    if (options?.splitRegExp !== undefined || options?.stripRegExp !== undefined) {
+      return Internal.unread("String.noCase with a pattern of its own to split or strip by");
+    }
+    return normalizeCase(
+      input,
+      every,
+      options?.delimiter ?? " ",
+      options?.transform ?? toLowerCase,
+    );
+  },
+);
+const pascalCaseTransform = (input) =>
+  input.charAt(0).toUpperCase() + input.substring(1).toLowerCase();
+export const pascalCase = noCase({ delimiter: "", transform: pascalCaseTransform });
+const camelCaseTransform = (input, index) =>
+  index === 0 ? input.toLowerCase() : pascalCaseTransform(input);
+export const camelCase = noCase({ delimiter: "", transform: camelCaseTransform });
+export const constantCase = noCase({ delimiter: "_", transform: toUpperCase });
+export const configCase = (self) => normalizeCase(self, [lowerUpper, upperUpper], "_", toUpperCase);
+export const kebabCase = noCase({ delimiter: "-" });
+export const snakeCase = noCase({ delimiter: "_" });
 export const ReducerConcat = Reducer.make((a, b) => a + b, "");

@@ -37,6 +37,12 @@ pub enum Kind {
     Class,
     /// A class of `Schema.TaggedClass`: its instances hold its tag too.
     TaggedClass,
+    /// A class of `Data.Class` or `Data.Error`: its instances hold what they are made with.
+    DataClass,
+    DataError,
+    /// A class of `Data.TaggedClass` or `Data.TaggedError`: its tag comes after its fields.
+    DataTagged,
+    DataTaggedError,
     Other,
 }
 
@@ -138,7 +144,7 @@ impl Module {
 pub const FILE: u32 = 1_000_000;
 
 struct Lowering<'a> {
-    names: &'a mut Names,
+    names: Naming<'a>,
     /// The file's place among the model's.
     file: u32,
     source: &'a str,
@@ -362,20 +368,50 @@ fn kind_of(name: &str) -> Kind {
 }
 
 pub fn module(source: &str, path: &str, file: u32, names: &mut Names) -> Result<Module, String> {
-    lowered(source, path, file, names, None)
+    lowered(source, path, file, Naming::Early(names), None)
 }
 
 /// A file of the prelude: a module of the library, written in what the engine runs.
-pub fn prelude(source: &str, module: &str, file: u32, names: &mut Names) -> Result<Module, String> {
-    let of = names.of(module);
-    lowered(source, &format!("{module}.ts"), file, names, Some(of))
+/// The names code is lowered with: all of them a model's own files give before anything
+/// runs, and the ones of a file of the prelude as it is first asked for, which is later.
+enum Naming<'a> {
+    Early(&'a mut Names),
+    Late(&'a Names),
+}
+
+impl Naming<'_> {
+    fn of(&mut self, text: &str) -> Sym {
+        match self {
+            Naming::Early(names) => names.of(text),
+            Naming::Late(names) => names.met(text),
+        }
+    }
+    fn find(&self, text: &str) -> Option<Sym> {
+        match self {
+            Naming::Early(names) => names.find(text),
+            Naming::Late(names) => names.find(text),
+        }
+    }
+}
+
+/// A file of the prelude, lowered while a model runs: the first time something of its
+/// module is asked for.
+pub fn prelude(source: &str, module: &str, file: u32, names: &Names) -> Result<Module, String> {
+    let of = names.met(module);
+    lowered(
+        source,
+        &format!("{module}.ts"),
+        file,
+        Naming::Late(names),
+        Some(of),
+    )
 }
 
 fn lowered(
     source: &str,
     path: &str,
     file: u32,
-    names: &mut Names,
+    names: Naming<'_>,
     prelude: Option<Sym>,
 ) -> Result<Module, String> {
     let allocator = Allocator::default();
@@ -412,7 +448,7 @@ fn lowered(
         ambient: Default::default(),
     };
     if prelude.is_some() {
-        for name in ["Internal", "Math", "Object"]
+        for name in ["Internal", "Math", "Object", "Optic", "Schema"]
             .into_iter()
             .chain(crate::prelude::MODULES.iter().map(|(name, _)| *name))
         {
@@ -552,6 +588,20 @@ fn lowered(
                     Some("TaggedClass") if call["callee"]["callee"]["object"]["name"] == "Schema" => {
                         Kind::TaggedClass
                     }
+                    _ => kind,
+                };
+                // `Data.TaggedClass(tag)<Fields>`, `Data.TaggedError(tag)<Fields>`,
+                // `Data.Class<Fields>` and `Data.Error<Fields>`.
+                let kind = match (
+                    call["callee"]["object"]["name"].as_str(),
+                    call["callee"]["property"]["name"].as_str(),
+                    call["object"]["name"].as_str(),
+                    call["property"]["name"].as_str(),
+                ) {
+                    (Some("Data"), Some("TaggedClass"), ..) => Kind::DataTagged,
+                    (Some("Data"), Some("TaggedError"), ..) => Kind::DataTaggedError,
+                    (_, _, Some("Data"), Some("Class")) => Kind::DataClass,
+                    (_, _, Some("Data"), Some("Error")) => Kind::DataError,
                     _ => kind,
                 };
                 let arguments = call["arguments"].as_array();

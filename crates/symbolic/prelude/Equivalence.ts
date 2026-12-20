@@ -5,13 +5,14 @@ import * as Reducer from "./Reducer.ts";
 export const make = (isEquivalent) => (self, that) => {
   const one = Internal.identical(self, that);
   if (one === true) return true;
-  if (isEquivalent(self, that)) return true;
+  const out = isEquivalent(self, that);
+  if (out) return out;
   if (one === undefined) {
     return Internal.unread(
       "whether two things made that hold the same are one and the same, which is not followed",
     );
   }
-  return false;
+  return out;
 };
 const isStrictEquivalent = (x, y) => {
   const one = Internal.identical(x, y);

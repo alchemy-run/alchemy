@@ -11,7 +11,7 @@ import * as Result from "./Result.ts";
 
 const normalize = (n) => (n > 0 ? Math.floor(n) : 0);
 const normalizeNonEmpty = (n) => Math.max(1, normalize(n));
-const isFinite = (n) => n - n === 0;
+const isFinite = (n) => typeof n === "number" && n - n === 0;
 
 export const make = (...elements) => elements;
 export const makeBy = dual(2, (n, f) => {
@@ -517,7 +517,7 @@ export const difference = dual(2, (self, that) => {
   );
 });
 export const empty = () => [];
-export const of = (...elements) => elements;
+export const of = (a) => [a];
 export const map = dual(2, (self, f) => self.map(f));
 export const flatMap = dual(2, (self, f) => {
   const out = [];

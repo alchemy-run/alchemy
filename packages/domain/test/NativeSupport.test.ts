@@ -9,7 +9,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { cases, helpers, state } from "./support/cases.ts";
 import { effectCases, effectHelpers } from "./support/effects.ts";
-import { library, libraryHelpers, modules } from "./support/library.ts";
+import { library, libraryHelpers, modules, pool, unfuzzed } from "./support/library.ts";
 import { states } from "./support/real.ts";
 
 // What the engine runs is one table (`symbolic --support`). These tests hold every row
@@ -435,6 +435,100 @@ it.effect(
   600_000,
 );
 
+it.effect(
+  "no function of the library gives another answer than the real one, whatever it is given",
+  () =>
+    Effect.gen(function* () {
+      const header = `${libraryImports}\n${libraryHelpers}`;
+      fs.mkdirSync(dir, { recursive: true });
+      // Every function the table says is run, called with one, two and three of the pool:
+      // each alone, and of the pairings as many as a fixed sequence draws.
+      const next = seeded(7919);
+      const draw = () => pool[Math.floor(next() * pool.length)]!;
+      const functions = table
+        .filter((row) => row.kind === "library" && row.runs)
+        .map((row) => row.name)
+        .filter((name) => {
+          const [module, member] = name.split(".");
+          return modules.includes(module!) && !unfuzzed.includes(module!) && member !== "*";
+        });
+      expect(functions.length).toBeGreaterThan(400);
+      const calls = functions.flatMap((name) => [
+        ...pool.map((a) => `${name}(${a})`),
+        ...Array.from({ length: 36 }, () => `${name}(${draw()}, ${draw()})`),
+        ...Array.from({ length: 16 }, () => `${name}(${draw()}, ${draw()}, ${draw()})`),
+        // Written without the value it works on, and then given it.
+        ...Array.from({ length: 16 }, () => `${name}(${draw()})(${draw()})`),
+        ...Array.from({ length: 8 }, () => `${name}(${draw()}, ${draw()})(${draw()})`),
+      ]);
+      const asked = new URL("Fuzz.asked.ts", dir);
+      fs.writeFileSync(
+        asked,
+        `// @ts-nocheck\n${header}\nexport const asked = [\n${calls
+          .map((one) => `  () => (${one}),`)
+          .join("\n")}\n];\n`,
+      );
+      const real = (yield* Effect.promise(() => import(fileURLToPath(asked)))) as {
+        readonly asked: ReadonlyArray<() => unknown>;
+      };
+      // What the real library gives each call. One that throws, or gives what a model
+      // cannot write, says nothing the engine can be held to.
+      const rules = calls.flatMap((one, at) => {
+        let value: unknown;
+        try {
+          value = real.asked[at]!();
+        } catch {
+          return [];
+        }
+        const made = literal(value);
+        // A function written out as text is its source, which is not the same text twice.
+        if (made === undefined || made.includes("=>")) return [];
+        return [
+          {
+            one,
+            rule:
+              written(value) === undefined
+                ? `Equal.equals(${one}, ${made})`
+                : `same(${one}, ${made})`,
+          },
+        ];
+      });
+      expect(rules.length).toBeGreaterThan(5_000);
+      const made = yield* Effect.promise(() =>
+        make(
+          "Fuzz",
+          rules.map((rule) => rule.rule),
+          false,
+          header,
+        ),
+      );
+      expect(
+        rules.filter((_, at) => made.truths[at] !== true).map((rule) => rule.rule),
+        "not true in JavaScript",
+      ).toEqual([]);
+      const report = yield* Native.check(made.model, {
+        source: made.source,
+        apis: [made.api],
+        proofs: false,
+      });
+      const found = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+      expect(
+        rules
+          .filter((_, at) => !["checked", "skipped"].includes(found[`Truth.r${at}`]!))
+          .map((rule) => `${found[`Truth.r${rules.indexOf(rule)}`]}: ${rule.rule}`),
+        "another answer than the real library's",
+      ).toEqual([]);
+      // And it runs most of what the real library answers, so the calls it is held to
+      // are not a few: what it refuses is a value of a kind a function was not written for.
+      const ran = rules.filter((_, at) => found[`Truth.r${at}`] === "checked").length;
+      process.stderr.write(
+        `fuzz: ${calls.length} calls, ${rules.length} the real library answers, ${ran} of them run\n`,
+      );
+      expect(ran / rules.length).toBeGreaterThan(0.6);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  900_000,
+);
+
 /** One value of each kind an operator can be given, as it is written. */
 const kinds: Record<string, string> = {
   undefined: "undefined",
@@ -830,6 +924,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { pipe } from "effect/Function";
 export class Nope extends Domain.Rejection("Nope", {}) {}
 export class Other extends Domain.Rejection("Other", {}) {}
 ${effectHelpers}

@@ -32,6 +32,10 @@ pub const MODULES: &[(&str, &str)] = &[
     ("String", include_str!("../prelude/String.ts")),
     ("Filter", include_str!("../prelude/Filter.ts")),
     ("Match", include_str!("../prelude/Match.ts")),
+    ("Data", include_str!("../prelude/Data.ts")),
+    ("taggedEnum", include_str!("../prelude/taggedEnum.ts")),
+    ("Brand", include_str!("../prelude/Brand.ts")),
+    ("Effect", include_str!("../prelude/Effect.ts")),
 ];
 
 /// Whether a module of the prelude is one the library gives code to call: one whose name
@@ -68,8 +72,8 @@ mod tests {
     #[test]
     fn every_file_of_the_prelude_is_read_whole() {
         for (module, source) in MODULES {
-            let mut names = crate::ir::Names::default();
-            let lowered = crate::lower::prelude(source, module, 1, &mut names).expect(module);
+            let names = crate::ir::Names::default();
+            let lowered = crate::lower::prelude(source, module, 1, &names).expect(module);
             let unread: Vec<String> = lowered.unread.iter().map(|unread| unread.to_string()).collect();
             assert_eq!(unread, Vec::<String>::new(), "{module}");
         }

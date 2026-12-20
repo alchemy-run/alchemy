@@ -23,7 +23,7 @@ export const try_ = (evaluate) => {
 export const isResult = (input) =>
   Internal.tagged(input, "Success") || Internal.tagged(input, "Failure");
 export const getSuccess = (self) => (isFailure(self) ? option_.none() : option_.some(self.success));
-export const getFailure = (self) => (isFailure(self) ? option_.some(self.failure) : option_.none());
+export const getFailure = (self) => (isSuccess(self) ? option_.none() : option_.some(self.failure));
 export const makeEquivalence = (success, failure) =>
   Equivalence.make((x, y) =>
     isFailure(x)
@@ -113,3 +113,6 @@ export const tap = dual(2, (self, f) => {
   }
   return self;
 });
+// A generator function run to its end: each `yield*` gives what an result holds, and
+// the first that holds nothing ends it.
+export const gen = (...args) => Internal.gen("Result", args.length === 1 ? args[0] : args[1]);

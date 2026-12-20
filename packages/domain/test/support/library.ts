@@ -15,6 +15,8 @@
 export const modules = [
   "Array",
   "Boolean",
+  "Brand",
+  "Data",
   "Combiner",
   "Equal",
   "Equivalence",
@@ -54,6 +56,15 @@ const people = [{ name: "b", age: 2 }, { name: "a", age: 2 }, { name: "c", age: 
 const byAge = Order.mapInput(Order.Number, (p) => p.age);
 const byName = Order.mapInput(Order.String, (p) => p.name);
 const shape = (n) => (n > 0 ? { _tag: "Up", n } : { _tag: "Down", n });
+class Point extends Data.Class {}
+class Tagged extends Data.TaggedClass("Tagged") {}
+class Oops extends Data.Error {}
+class Boom extends Data.TaggedError("Boom") {}
+const Shape = Data.taggedEnum();
+const Positive = Brand.check(Schema.isGreaterThan(0));
+const Even = Brand.make((n) => n % 2 === 0);
+const Any = Brand.nominal();
+const Both = Brand.all(Positive, Even);
 `;
 
 /** A function written both ways: `f(self, ...args)` and `pipe(self, f(...args))`. */
@@ -737,7 +748,42 @@ const matchers: ReadonlyArray<string> = [
   "[Filter.toOption(halfOf)(4), Filter.toOption(halfOf)(3), Filter.toResult(halfOf)(4), Filter.toResult(halfOf)(3)]",
 ];
 
+/** What a class of the model extends, and what is made with a function that holds fields. */
+const classes: ReadonlyArray<string> = [
+  "/* Data.Class */ [new Point({ x: 1 }).x, Object.keys(new Point({ x: 1, y: 2 })), Equal.equals(new Point({ x: 1 }), new Point({ x: 1 })), Equal.equals(new Point({ x: 1 }), new Point({ x: 2 })), Predicate.isError(new Point({ x: 1 }))]",
+  "/* Data.TaggedClass */ [new Tagged({ x: 1 })._tag, Object.keys(new Tagged({ x: 1 })), Equal.equals(new Tagged({ x: 1 }), new Tagged({ x: 1 })), Predicate.isTagged(new Tagged({}), 'Tagged'), Match.instanceOf(Tagged)(new Tagged({})), Match.instanceOf(Tagged)(new Point({}))]",
+  "/* Data.Error */ [new Oops({ x: 1 }).x, Object.keys(new Oops({ x: 1 })), Predicate.isError(new Oops({ x: 1 }))]",
+  "/* Data.TaggedError */ [new Boom({ x: 1 })._tag, Object.keys(new Boom({ x: 1 })), Predicate.isError(new Boom({}))]",
+  "/* Data.taggedEnum */ [Shape.Up({ n: 1 }), Shape.$is('Up')(Shape.Up({ n: 1 })), Shape.$is('Down')(Shape.Up({ n: 1 })), Shape.$match(Shape.Down({}), { Up: () => 1, Down: () => 2 }), Shape.$match({ Up: (u) => u.n, Down: () => 2 })(Shape.Up({ n: 5 }))]",
+  "/* Brand.check */ [Positive(1), Positive.is(1), Positive.is(-1), Positive.option(1), Positive.option(-1), Result.isFailure(Positive.result(-1)), Positive.result(2)]",
+  "/* Brand.make */ [Even(2), Even.is(2), Even.is(3), Even.option(3), Even.result(4), Result.isFailure(Even.result(3))]",
+  "/* Brand.nominal */ [Any(1), Any.is('x'), Any.option(1), Any.result(1)]",
+  "/* Brand.all */ [Both.is(2), Both.is(3), Both.is(-2), Both.option(4), Brand.all(Any, Any).is('x'), Brand.all(Any, Any)(7)]",
+  "Option.gen(function* () { const a = yield* Option.some(1); const b = yield* Option.some(2); return a + b; })",
+  "Option.gen(function* () { const a = yield* Option.some(1); yield* Option.none(); return a; })",
+  "Result.gen(function* () { const a = yield* Result.succeed(1); const b = yield* Result.succeed(2); return a + b; })",
+  "Result.gen(function* () { const a = yield* Result.succeed(1); yield* Result.fail('e'); return a; })",
+  ...[
+    "fooBar",
+    "FooBarBaz",
+    "foo_bar-baz qux",
+    "XMLHttpRequest",
+    "version2Beta",
+    "",
+    "a1B2",
+    "--a--",
+    "ABC",
+    "aB",
+    "A",
+    "helloWORLDAgain",
+  ].flatMap((text) => [
+    `[String.noCase(${JSON.stringify(text)}), String.pascalCase(${JSON.stringify(text)}), String.camelCase(${JSON.stringify(text)}), String.constantCase(${JSON.stringify(text)}), String.configCase(${JSON.stringify(text)}), String.kebabCase(${JSON.stringify(text)}), String.snakeCase(${JSON.stringify(text)})]`,
+    `[String.noCase(${JSON.stringify(text)}, { delimiter: "." }), pipe(${JSON.stringify(text)}, String.noCase({ delimiter: ".", transform: String.toUpperCase }))]`,
+  ]),
+];
+
 export const library: ReadonlyArray<string> = [
+  ...classes,
   ...functions,
   ...predicates,
   ...booleans,
@@ -750,3 +796,44 @@ export const library: ReadonlyArray<string> = [
   ...strings,
   ...matchers,
 ];
+
+/**
+ * Values of every kind a function of the library may be handed, as they are written. The
+ * test calls every function with them, in every pairing it has the time for, and holds the
+ * engine to what the real library makes of each call: the same, or a rule it says it did
+ * not run. Never another answer.
+ */
+export const pool: ReadonlyArray<string> = [
+  "undefined",
+  "null",
+  "true",
+  "0",
+  "1",
+  "2",
+  "(-1)",
+  "2.5",
+  "(0 / 0)",
+  '""',
+  '"ab"',
+  '"a_b C"',
+  "[]",
+  "[3, 1, 2]",
+  "[1, 1]",
+  '["b", "a"]',
+  '[[1, "a"], [2, "b"]]',
+  "({})",
+  "({ b: 1, a: 2 })",
+  "Option.some(1)",
+  "Option.none()",
+  "Result.succeed(2)",
+  'Result.fail("e")',
+  "inc",
+  "big",
+  "halfOf",
+  "((a, b) => a + b)",
+  "((a) => Option.some(a))",
+  "Order.Number",
+];
+
+/** Modules whose functions give effects or classes: they are held to the real model elsewhere. */
+export const unfuzzed: ReadonlyArray<string> = ["Effect", "Data", "Brand"];
