@@ -1,9 +1,11 @@
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as SandboxApi from "alchemy/Sandbox";
 import type { SandboxGranted } from "alchemy/Sandbox";
+import { base64ToBytes } from "alchemy/Util/base64";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
@@ -216,14 +218,6 @@ export class Sandboxes extends Context.Service<
 /** Bytes per write command: its base64 stays far below the 128 KiB Linux allows one argument. */
 const WRITE_BYTES = 30 * 1024;
 
-const toBase64 = (bytes: Uint8Array) => {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-};
-
 /** @internal */
 export const sandboxErrorMessage = (cause: unknown): string =>
   cause !== null && typeof cause === "object" && "message" in cause
@@ -301,8 +295,15 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
   const readFile = (operation: string, path: string) =>
     files !== undefined
       ? own(operation, path, files.read(path))
-      : Effect.map(file(operation, path, `base64 <"$0" | tr -d '\\n'`), (text) =>
-          Uint8Array.from(atob(text.trim()), (char) => char.charCodeAt(0)),
+      : // A pipeline ends with its last command's status: a file that
+        // cannot be read is refused first, not read as empty.
+        Effect.map(
+          file(
+            operation,
+            path,
+            `[ -r "$0" ] || { echo "cannot read $0" >&2; exit 1; }; base64 <"$0" | tr -d '\\n'`,
+          ),
+          (text) => base64ToBytes(text.trim()),
         );
   return {
     exec: (command, options) =>
@@ -321,7 +322,7 @@ export const sandboxOf = (handle: SandboxHandle): Sandbox["Service"] => {
                 "writeFile",
                 path,
                 `printf %s "$1" | base64 -d >>"$0"`,
-                toBase64(bytes.subarray(offset, offset + WRITE_BYTES)),
+                Base64.encode(bytes.subarray(offset, offset + WRITE_BYTES)),
               );
             }
           }),

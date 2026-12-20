@@ -13,7 +13,9 @@ class Workspace extends Cloudflare.Container<Workspace>()("NanocodeWorkspace", {
   schedulingPolicy: "durable_object",
   image: "node:24-bookworm",
 }) {}
-const sandboxes = AICloudflare.Sandboxes(Workspace, { enableInternet: false, snapshot: false });
+const sandboxes = AICloudflare.Sandboxes(Workspace, { enableInternet: false }).pipe(
+  Layer.provide(AI.EphemeralWorkspaces),
+);
 const Sessions = AICloudflare.DurableObjectSessions(
   EditorLive.pipe(
     Layer.provide(

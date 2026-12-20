@@ -3,6 +3,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import { inMemoryState } from "alchemy/State";
+import { sha256 } from "alchemy/Util/sha256";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -425,8 +426,13 @@ describe(
         Effect.gen(function* () {
           yield* ensureDockerSwarm;
           const docker = yield* Docker.Docker;
-          const secretName = "alchemy-test-service-update-secret";
-          const configName = "alchemy-test-service-update-config";
+          // State is in memory, so a run that fails mid-test would leave its
+          // service holding the secret; name everything per stage and tear the
+          // stack down even when an assertion fails.
+          // Swarm names are at most 64 characters, so a hash stands in for the stage.
+          const suffix = (yield* sha256(stack.stage)).slice(0, 8);
+          const secretName = `alchemy-test-service-update-secret-${suffix}`;
+          const configName = `alchemy-test-service-update-config-${suffix}`;
 
           // Alchemy has no swarm secret/config resource; services reference
           // existing ones by name. Reuse them when they exist: an interrupted
@@ -457,11 +463,11 @@ describe(
             stack.deploy(
               Effect.gen(function* () {
                 const network = yield* Docker.Network("secret-service-network", {
-                  name: "alchemy-test-service-secret-update-net",
+                  name: `alchemy-test-service-secret-update-net-${suffix}`,
                   driver: "overlay",
                 });
                 const service = yield* Docker.Service("secret-service", {
-                  name: "alchemy-test-service-secret-update",
+                  name: `alchemy-test-service-secret-update-${suffix}`,
                   image,
                   secrets: [{ source: secretName, target: "app_secret" }],
                   configs: [{ source: configName, target: "/etc/app.conf" }],
@@ -497,9 +503,7 @@ describe(
             "/etc/app.conf",
           ]);
           expect(spec.Networks).toEqual([{ Target: network.id, Aliases: ["app"] }]);
-
-          yield* stack.destroy();
-        }),
+        }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.ignore))),
       { timeout: 240_000 },
     );
 

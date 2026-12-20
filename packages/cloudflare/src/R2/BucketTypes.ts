@@ -1,4 +1,4 @@
-import type * as SigV4 from "@distilled.cloud/aws4signer";
+import type * as Presign from "@distilled.cloud/aws/Presign";
 
 export {
   R2Error,
@@ -15,4 +15,9 @@ export {
   type UploadPartOptions,
 } from "alchemy/Workers/Workerd/R2";
 
-export type PresignError = SigV4.SigningError;
+/**
+ * Failure while minting a presigned URL (`PresignGetObject` /
+ * `PresignPutObject`): an input the S3 API would refuse, a malformed URL or
+ * header, or a WebCrypto error.
+ */
+export type PresignError = Presign.PresignRequestError;

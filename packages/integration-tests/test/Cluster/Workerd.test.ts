@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import { ensureDockerSwarm } from "../Docker/Runtime.ts";
-import { conformanceTests, get, waitForReady } from "./conformance.ts";
+import { conformanceTests, hostedConfig, get, waitForReady } from "./conformance.ts";
 import Front from "./fixtures/workerd/front.ts";
 import { Lives } from "./fixtures/workerd/index.ts";
 import { scheduledConformanceTests } from "./scheduled-conformance.ts";
@@ -37,6 +37,7 @@ const deploy = (generation: string) =>
         return { url: front.url };
       }).pipe(
         Effect.provide(Lives),
+        Effect.provide(hostedConfig),
         Effect.provideService(
           ConfigProvider.ConfigProvider,
           ConfigProvider.orElse(
@@ -72,6 +73,7 @@ describe.skipIf(!!process.env.FAST)(
     const options = { timeout: 120_000, tags: ["local"] };
 
     conformanceTests(test as never, {
+      stack: sharedStack,
       baseUrl: () => baseUrl,
       kind: "local",
       external: false,

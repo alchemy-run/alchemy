@@ -14,7 +14,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource, ResourceBinding } from "alchemy/Resource";
 import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import type { ServerHost } from "alchemy/Runtime/ServerHost";
-import { packEnvValue } from "alchemy/RuntimeContext";
+import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { reveal } from "alchemy/Util/Redaction";
 import { sha256Object } from "alchemy/Util/sha256";
@@ -950,9 +950,6 @@ const imageReference = (image: VirtualMachineImage | undefined): compute.ImageRe
  */
 const REPLACE = { action: "replace", deleteFirst: true } as const;
 
-const envString = (value: unknown): string =>
-  typeof value === "string" ? value : packEnvValue(value);
-
 const collectBindings = (bindings: ResourceBinding<VirtualMachineBinding>[]) => {
   const env: Record<string, unknown> = {};
   const grants = new Map<string, VirtualMachineRoleAssignment>();
@@ -1587,9 +1584,7 @@ export const VirtualMachineProvider = () =>
             ALCHEMY_PHASE: "runtime",
             PORT: String(port),
           };
-          for (const [key, value] of Object.entries({ ...collected.env, ...news.env })) {
-            if (value !== undefined) programEnv[key] = envString(value);
-          }
+          Object.assign(programEnv, envStrings({ ...collected.env, ...news.env }));
           const { files, codeHash } = yield* bundle({ ...news, main });
           const releaseHash = (yield* sha256Object({ codeHash, env: programEnv })).slice(0, 16);
           const release = yield* Effect.sync(() =>

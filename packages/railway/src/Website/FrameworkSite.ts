@@ -6,7 +6,6 @@ import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import { ProviderModePolicy } from "alchemy/ProviderMode";
 import { initialCwd } from "alchemy/Util/Node";
-import { reveal } from "alchemy/Util/Redaction";
 import {
   staticConfigFromAssets,
   type WebsiteAssetsProps,
@@ -19,7 +18,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { CustomDomain } from "../CustomDomain.ts";
 import type { ExtraFile } from "../hosted.ts";
 import { Project, type Project as ProjectResource } from "../Project.ts";
@@ -237,15 +236,6 @@ export class FrameworkServerError extends Data.TaggedError("Railway.Website.Fram
   readonly cause?: unknown;
 }> {}
 
-const envRecord = (
-  env:
-    | Record<string, string | Redacted.Redacted<string> | Output.Output<string | undefined>>
-    | undefined,
-): Record<string, string | Output.Output<string | undefined>> | undefined => {
-  if (env === undefined) return undefined;
-  return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, reveal(value)]));
-};
-
 /**
  * Shared implementation behind the Railway framework website composites:
  * build the framework through its Node deploy target, then deploy one
@@ -276,7 +266,7 @@ const runFrameworkSite = Effect.fn("Railway.Website.FrameworkSite")(function* (
     target: config.target,
     runtime: config.runtime,
     root: props.rootDir,
-    env: envRecord(props.env),
+    env: props.env,
     options: config.options,
     memo: props.memo,
     dev: props.dev,
@@ -351,7 +341,7 @@ const runFrameworkSite = Effect.fn("Railway.Website.FrameworkSite")(function* (
     port: WEBSITE_PORT,
     healthcheck: WEBSITE_HEALTH_PATH,
     isExternal: true,
-    env: envRecord(props.env),
+    env: props.env,
     extraFiles: extraFiles as unknown as ExtraFile[] | undefined,
     build: config.install !== undefined ? { install: config.install } : undefined,
   });

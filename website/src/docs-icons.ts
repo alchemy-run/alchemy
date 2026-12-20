@@ -63,6 +63,8 @@ export const TAB_ICONS: Record<string, string | undefined> = {
   AI: l("bot"),
   // The Sandboxes dropdown's link to the AWS hub's Nitro Sandboxes page.
   "AWS Nitro": b("aws"),
+  // The Sandboxes dropdown's link to the AWS hub's AgentCore Runtime page.
+  "AWS AgentCore": b("aws"),
   Prisma: b("prisma"),
   DigitalOcean: b("digitalocean"),
   // Brand-colored marks for marketing surfaces.
@@ -121,6 +123,7 @@ const GROUP_ICONS: Record<string, string | undefined> = {
   "APIs & realtime": l("radio-tower"),
   Analytics: l("chart-column"),
   AI: l("bot"),
+  Bedrock: l("sparkles"),
   Conversations: l("messages-square"),
   Sessions: l("messages-square"),
   Tools: l("wrench"),
@@ -143,6 +146,7 @@ const GROUP_ICONS: Record<string, string | undefined> = {
   Workflows: l("workflow"),
   Containers: l("container"),
   Observability: l("activity"),
+  "Google Workspace": l("users"),
   "Self-hosted": l("server-cog"),
   Networking: l("globe"),
   Guides: l("map"),

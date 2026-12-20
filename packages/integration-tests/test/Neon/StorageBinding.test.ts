@@ -8,6 +8,7 @@ import * as SDKUnstable from "@distilled.cloud/neon/unstable/neon";
 import * as Effect from "effect/Effect";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -50,15 +51,32 @@ test.provider(
       expect(initial.status).toBe(200);
       expect(yield* initial.json).toEqual({ theme: "system", pageSize: 25 });
       const upload = (yield* (yield* http.get(`${fn.url}/presign`)).json) as {
+        method: string;
         url: string;
+        headers: Record<string, string>;
       };
+      expect(upload.method).toBe("PUT");
+      expect(upload.headers).toEqual({ "content-length": "14", "content-type": "text/plain" });
+      // The signed size is enforced: a longer body is refused.
       expect(
-        (yield* http.put(upload.url, {
-          body: HttpBody.text("effect presign", "text/plain"),
-        })).status,
+        (yield* http.execute(
+          HttpClientRequest.put(upload.url).pipe(
+            HttpClientRequest.bodyText("effect presign, longer", "text/plain"),
+          ),
+        )).status,
+      ).toBe(403);
+      expect(
+        (yield* http.execute(
+          HttpClientRequest.put(upload.url).pipe(
+            HttpClientRequest.setHeaders(upload.headers),
+            HttpClientRequest.bodyText("effect presign", "text/plain"),
+          ),
+        )).status,
       ).toBe(200);
       const download = (yield* (yield* http.get(`${fn.url}/download`)).json) as { url: string };
-      expect(yield* (yield* http.get(download.url)).text).toBe("effect presign");
+      const downloaded = yield* http.get(download.url);
+      expect(downloaded.headers["content-disposition"]).toBe('attachment; filename="signed.txt"');
+      expect(yield* downloaded.text).toBe("effect presign");
       const written = yield* http.get(`${fn.url}/write`);
       if (written.status !== 200)
         yield* Effect.log("Storage write failed", {

@@ -10,6 +10,7 @@
  * Skipped under --fast: ACM issuance takes minutes.
  */
 import * as AWS from "@alchemy.run/aws";
+import { domainCertificate } from "@alchemy.run/aws/CustomDomain";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
@@ -23,8 +24,11 @@ import * as dns from "@distilled.cloud/cloudflare/dns";
 import * as Alchemy from "alchemy";
 import * as DNS from "alchemy/DNS";
 import * as Output from "alchemy/Output";
+import { crc32c } from "alchemy/Util/crc32c";
+import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -103,6 +107,15 @@ const cloudflareRecords = (zoneId: string, name: string, type: "CNAME" | "NS") =
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk).filter((record) => normalize(record.name) === name && record.type === type),
+    ),
+  );
+
+const deleteCloudflareRecords = (zoneId: string, name: string, type: "CNAME" | "NS") =>
+  cloudflareRecords(zoneId, name, type).pipe(
+    Effect.flatMap((records) =>
+      Effect.forEach(records, (r) => dns.deleteRecord({ zoneId, dnsRecordId: r.id }), {
+        discard: true,
+      }),
     ),
   );
 
@@ -206,6 +219,82 @@ describe.skipIf(skipSlow)("ACM validation through Cloudflare DNS (live)", { tags
         }
       }),
     { timeout: 900_000 },
+  );
+});
+
+describe("domainCertificate through a non-Route 53 DNS host (live)", { tags }, () => {
+  test.provider(
+    "a validation record that fails to publish fails the deploy without waiting for issuance",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const zoneId = yield* lookupParentZoneId;
+        // Per-user name (ACM gives a name one validation CNAME per account),
+        // hashed to stay under ACM's 64-character limit.
+        const domainName = `acm-order-${crc32c(stack.stage).toString(16)}.${zoneName}`;
+
+        // The certificate alone, to learn its validation record name.
+        const requested = yield* stack.deploy(
+          Effect.gen(function* () {
+            const cert = yield* AWS.ACM.Certificate("Domain", {
+              domainName,
+              dnsValidation: "external",
+            });
+            return {
+              certificateArn: cert.certificateArn,
+              domainValidationOptions: cert.domainValidationOptions,
+            };
+          }),
+        );
+        const [record] = AWS.ACM.validationRecordsOf(requested.domainValidationOptions);
+        expect(record).toBeDefined();
+        const name = normalize(record!.name);
+
+        // A leftover CNAME (retained by an earlier run) would satisfy ACM.
+        yield* deleteCloudflareRecords(zoneId, name, "CNAME");
+        // Cloudflare refuses a CNAME where an A record already exists.
+        const blocker = yield* dns.createRecord({
+          zoneId,
+          name,
+          type: "A",
+          content: "192.0.2.1",
+          ttl: 60,
+        });
+
+        const exit = yield* (
+          stack
+            .deploy(
+              Effect.gen(function* () {
+                const { certificateArn } = yield* domainCertificate(
+                  "Domain",
+                  { domainName },
+                  Cloudflare.DNS.Adapter({ zone: zoneName }),
+                );
+                return { certificateArn };
+              }),
+            )
+            // Validation polls ACM for ten minutes when it runs alongside the
+            // failed record instead of after it.
+            .pipe(Effect.timeout("3 minutes"), Effect.exit)
+        );
+
+        yield* dns.deleteRecord({ zoneId, dnsRecordId: blocker.id });
+        yield* stack.destroy();
+        expect(yield* waitForCertificateGone(requested.certificateArn)).toBe("gone");
+        // Validation records are retained by design; remove any this run
+        // published so the next run starts blocked again.
+        yield* deleteCloudflareRecords(zoneId, name, "CNAME");
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isFailure(exit)) {
+          const message = Cause.pretty(exit.cause);
+          expect(message).not.toContain("TimeoutError");
+          expect(message).not.toContain("CertificatePendingValidation");
+          // The record's own error, typed.
+          expect(message).toContain("DnsRecordHostConflict");
+        }
+      }),
+    { timeout: 600_000 },
   );
 });
 

@@ -979,8 +979,24 @@ export default defineConfig({
               ],
             },
             {
-              label: "AI",
-              items: [{ label: "Bedrock & Effect AI", link: "/aws/ai/bedrock" }],
+              label: "Bedrock",
+              items: [
+                { label: "What is Bedrock?", link: "/aws/bedrock/what-is-bedrock" },
+                { label: "Models", link: "/aws/bedrock/models" },
+                { label: "Claude Managed Agents", link: "/aws/bedrock/managed-agents" },
+                { label: "AgentCore Harness", link: "/aws/bedrock/agentcore-harness" },
+                { label: "AgentCore Runtime", link: "/aws/bedrock/agentcore-runtime" },
+                { label: "Workspaces", link: "/aws/bedrock/workspaces" },
+                { label: "Identity & Keys", link: "/aws/bedrock/identity" },
+                { label: "Gateway & Policies", link: "/aws/bedrock/gateway" },
+                { label: "Knowledge Bases", link: "/aws/bedrock/knowledge-bases" },
+                {
+                  label: "Code Interpreter & Browser",
+                  link: "/aws/bedrock/code-interpreter-and-browser",
+                },
+                { label: "Memory", link: "/aws/bedrock/memory" },
+                { label: "Evaluations", link: "/aws/bedrock/evaluations" },
+              ],
             },
             {
               label: "Email",
@@ -1061,6 +1077,15 @@ export default defineConfig({
             {
               label: "Observability",
               items: [{ label: "Logging & Monitoring", link: "/gcp/observability/monitoring" }],
+            },
+            {
+              label: "Google Workspace",
+              items: [
+                { label: "Workspace & delegation", link: "/gcp/workspace/delegation" },
+                { label: "Users & organizational units", link: "/gcp/workspace/users" },
+                { label: "Groups & members", link: "/gcp/workspace/groups" },
+                { label: "Domains", link: "/gcp/workspace/domains" },
+              ],
             },
             {
               label: "Frontend",
@@ -2937,6 +2962,7 @@ export default defineConfig({
                 { label: "Harness", link: "/ai/harnesses" },
                 { label: "Session host", link: "/ai/hosting" },
                 { label: "Sandbox", link: "/ai/sandboxes" },
+                { label: "Workspace", link: "/ai/workspaces" },
               ],
             },
             {
@@ -2951,6 +2977,7 @@ export default defineConfig({
               label: "Platforms",
               items: [
                 { label: "Cloudflare", link: "/ai/cloudflare" },
+                { label: "AWS", link: "/ai/aws" },
                 { label: "Rivet", link: "/ai/rivet" },
                 { label: "Effect Cluster", link: "/ai/effect-cluster" },
                 { label: "In memory", link: "/ai/in-memory" },

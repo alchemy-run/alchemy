@@ -8,6 +8,7 @@ import { arrayEquals, subsetDiffers } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
@@ -1265,7 +1266,10 @@ const mergeSettings = (observed: ObservedApp, desired: Settings): Settings =>
   Object.fromEntries(
     Object.entries(desired).map(([key, value]) => {
       const live = key === "saasApp" ? observed.saasApp : withoutNulls(observed.raw[key]);
-      return [key, isRecord(value) && isRecord(live) ? { ...live, ...value } : value];
+      return [
+        key,
+        Predicate.isObject(value) && Predicate.isObject(live) ? { ...live, ...value } : value,
+      ];
     }),
   );
 
@@ -1293,9 +1297,6 @@ const preservedSettings = (observed: ObservedApp) => ({
   ...(observed.saasApp === undefined ? {} : { saasApp: observed.saasApp }),
 });
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 const omit = (value: object, keys: ReadonlyArray<string>) =>
   Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
 
@@ -1305,7 +1306,7 @@ const definedOnly = <T extends object>(value: T): Partial<T> =>
 const withoutNulls = (value: unknown): unknown =>
   Array.isArray(value)
     ? value.filter((v) => v != null).map(withoutNulls)
-    : isRecord(value)
+    : Predicate.isObject(value)
       ? Object.fromEntries(
           Object.entries(value)
             .filter(([, v]) => v != null)

@@ -15,6 +15,7 @@ import * as telemetry from "@distilled.cloud/daytona/telemetry";
 import * as toolboxStreams from "@distilled.cloud/daytona/Toolbox";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Sandbox from "alchemy/Sandbox";
+import { shellArg } from "alchemy/Util/shell";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -376,13 +377,9 @@ type Runner = <A, E, R>(
 /** Everything on a handle but its identity. */
 export type SandboxMethods = Omit<DaytonaSandbox, "sandboxId" | "name" | "toolboxProxyUrl">;
 
-/** POSIX single-quote one argument. */
-const quote = (arg: string) =>
-  /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`;
-
 /** A shell line for a command: a string as is, an argument vector quoted. */
 const shellLine = (command: Command) =>
-  typeof command === "string" ? command : command.map(quote).join(" ");
+  typeof command === "string" ? command : command.map(shellArg).join(" ");
 
 /** Run a shell line without quoting problems: pass it base64-encoded. */
 const viaShell = (line: string) =>
@@ -447,9 +444,13 @@ export const makeSandboxMethods = (
   const start = Effect.fn(function* (command: Command, options?: ExecOptions) {
     const sessionId = yield* newSessionId("alchemy");
     const env = Object.entries(options?.env ?? {})
-      .map(([key, value]) => `export ${key}=${quote(value)}`)
+      .map(([key, value]) => `export ${key}=${shellArg(value)}`)
       .join("; ");
-    const line = [env, options?.cwd ? `cd ${quote(options.cwd)}` : "", `exec ${shellLine(command)}`]
+    const line = [
+      env,
+      options?.cwd ? `cd ${shellArg(options.cwd)}` : "",
+      `exec ${shellLine(command)}`,
+    ]
       .filter(Boolean)
       .join("; ");
     yield* toolbox(process.createSession({ sessionId }));
@@ -457,7 +458,7 @@ export const makeSandboxMethods = (
     const begun = yield* toolbox(
       process.sessionExecuteCommand({
         sessionId,
-        command: `sh -c ${quote(line)}`,
+        command: `sh -c ${shellArg(line)}`,
         runAsync: true,
         suppressInputEcho: true,
       }),

@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -15,7 +16,6 @@ import {
   collectPages,
   expandName,
   fieldMask,
-  fingerprint,
   hasAlchemyLabelKeys,
   lastSegment,
   normalizeLocation,
@@ -460,10 +460,11 @@ export const UnitOperationProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const annotationsChanged =
         annotations !== undefined &&
-        fingerprint(userAnnotations(current.annotations)) !== fingerprint(annotations);
+        stablePrunedJson(userAnnotations(current.annotations)) !== stablePrunedJson(annotations);
       const cancelChanged = news.cancel !== undefined && (current.cancel === true) !== news.cancel;
       const scheduleChanged =
-        news.schedule !== undefined && fingerprint(current.schedule) !== fingerprint(news.schedule);
+        news.schedule !== undefined &&
+        stablePrunedJson(current.schedule) !== stablePrunedJson(news.schedule);
       const mask = fieldMask([
         labelsChanged && "labels",
         annotationsChanged && "annotations",

@@ -5,6 +5,7 @@
 import * as discord from "@distilled.cloud/discord/discord";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { createPhysicalName } from "alchemy/PhysicalName";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpBody from "effect/http/HttpBody";
@@ -181,14 +182,7 @@ export const permissionsToString = (value: string | bigint | number | undefined)
   value === undefined ? undefined : value.toString();
 
 /** Shallow structural equality via canonical JSON (sorted keys). */
-export const sameJson = (a: unknown, b: unknown) => canonical(a) === canonical(b);
-
-const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) =>
-    v && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)))
-      : v,
-  );
+export const sameJson = (a: unknown, b: unknown) => stableJson(a) === stableJson(b);
 
 /** Emoji names: letters, digits and underscores, 2-32 characters. */
 export const emojiName = (id: string, instanceId: string, props: { name?: string }) =>
