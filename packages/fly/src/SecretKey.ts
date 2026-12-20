@@ -274,7 +274,7 @@ const putKey = (input: {
   const bytes = unwrapBytes(input.value);
   if (bytes !== undefined) {
     // Fly takes the key material base64-encoded.
-    return Effect.sync(() => Buffer.from(bytes).toString("base64")).pipe(
+    return Effect.sync(() => Redacted.make(Buffer.from(bytes).toString("base64"))).pipe(
       Effect.flatMap((value) =>
         machines.setSecretKey({
           app_name: input.appName,
