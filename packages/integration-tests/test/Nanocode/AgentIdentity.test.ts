@@ -56,18 +56,16 @@ test.skipIf(gated)(
     const session = "federated";
     // A new role and its trust take a while to be assumable: each attempt is a new turn.
     const turn = Effect.fn(function* (attempt: number) {
-      const requestId = "hello-" + attempt;
+      const request_id = "hello-" + attempt;
       yield* Api.createTurn({
         session,
-        body: {
-          provider: "claude",
-          model,
-          request_id: requestId,
-          prompt: "Reply with the single word: hello",
-          claude_orchestration: "direct",
-        },
+        provider: "claude",
+        model,
+        request_id,
+        prompt: "Reply with the single word: hello",
+        claude_orchestration: "direct",
       });
-      return yield* Api.getTurn({ session, requestId }).pipe(
+      return yield* Api.getTurn({ session, request_id }).pipe(
         Effect.repeat({
           while: ({ status }) => ["queued", "running", "waiting"].includes(status),
           times: 20,
@@ -82,7 +80,7 @@ test.skipIf(gated)(
         times: 5,
         schedule: Schedule.spaced("5 seconds"),
       }),
-      Effect.provide(Api.Credentials.fromConfig({ baseUrl: url, token })),
+      Effect.provide(Api.fromToken({ baseUrl: url, token })),
     );
     expect(answered, JSON.stringify(answered)).toMatchObject({ status: "completed" });
     expect(JSON.stringify(answered).toLowerCase()).toContain("hello");

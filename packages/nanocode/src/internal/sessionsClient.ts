@@ -3,10 +3,14 @@ import * as Remote from "@distilled.cloud/nanocode";
 import * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { sanitizeKey } from "alchemy/RuntimeContext";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
-import type * as Redacted from "effect/Redacted";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 import type { App } from "nanocode-ts/cloudflare";
 import type { AuthorizationError } from "../Errors.ts";
 import { retryTransient } from "./retry.ts";
@@ -14,7 +18,7 @@ import { retryTransient } from "./retry.ts";
 /** The runner's read-only principals may only send these: GETs that open no socket. */
 export type ReadOperations = Pick<
   typeof Remote,
-  | "getSession"
+  | "getSessionMetrics"
   | "getTurn"
   | "listEvents"
   | "streamEvents"
@@ -35,7 +39,7 @@ export type WriteOperations = Pick<
   | "cancelTurn"
   | "askSideQuestion"
   | "uploadFile"
-  | "createHand"
+  | "createHandToken"
   | "sendSubagentMessage"
   | "askSubagentSideQuestion"
   | "setSubagentBudget"
@@ -44,7 +48,7 @@ export type WriteOperations = Pick<
 >;
 
 export const readOperations: ReadOperations = {
-  getSession: Remote.getSession,
+  getSessionMetrics: Remote.getSessionMetrics,
   getTurn: Remote.getTurn,
   listEvents: Remote.listEvents,
   streamEvents: Remote.streamEvents,
@@ -64,7 +68,7 @@ export const writeOperations: WriteOperations = {
   cancelTurn: Remote.cancelTurn,
   askSideQuestion: Remote.askSideQuestion,
   uploadFile: Remote.uploadFile,
-  createHand: Remote.createHand,
+  createHandToken: Remote.createHandToken,
   sendSubagentMessage: Remote.sendSubagentMessage,
   askSubagentSideQuestion: Remote.askSubagentSideQuestion,
   setSubagentBudget: Remote.setSubagentBudget,
@@ -72,30 +76,39 @@ export const writeOperations: WriteOperations = {
   closeSubagent: Remote.closeSubagent,
 };
 
-type Requirements = Remote.Credentials | HttpClient.HttpClient;
-type Operation = (input: never) => Effect.Effect<unknown, unknown, Requirements>;
+type Requirements = Remote.NanocodeOpContext;
+type Operation = (
+  input: never,
+) => Effect.Effect<unknown, unknown, Requirements> | Stream.Stream<unknown, unknown, Requirements>;
 
 /** Each operation with its inputs, outputs and typed errors, plus `E`, callable only in a deployed host. */
 export type Bound<Operations, E = never> = {
   readonly [K in keyof Operations]: Operations[K] extends (
     input: infer I,
-  ) => Effect.Effect<infer A, infer Err, Requirements>
-    ? (input: I) => Effect.Effect<A, Err | E, RuntimeContext>
-    : never;
+  ) => Stream.Stream<infer A, infer Err, Requirements>
+    ? (input: I) => Stream.Stream<A, Err | E | Remote.ConfigError, RuntimeContext>
+    : Operations[K] extends (input: infer I) => Effect.Effect<infer A, infer Err, Requirements>
+      ? (input: I) => Effect.Effect<A, Err | E | Remote.ConfigError, RuntimeContext>
+      : never;
 };
 
 /** Sends a Distilled call with the credential it reads when the call runs. */
 export type Transport<E> = <A, Err>(
   call: Effect.Effect<A, Err, Requirements>,
-) => Effect.Effect<A, Err | E | Remote.NanocodeProtocolError, RuntimeContext>;
+) => Effect.Effect<A, Err | E | Remote.ConfigError, RuntimeContext>;
+
+/** Runs a streaming Distilled call with the credential it reads when the stream starts. */
+export type StreamTransport<E> = <A, Err>(
+  call: Stream.Stream<A, Err, Requirements>,
+) => Stream.Stream<A, Err | E | Remote.ConfigError, RuntimeContext>;
 
 /** Where a client sends its requests: a service binding or the runner's public URL. */
 export interface Endpoint {
-  readonly baseUrl: Effect.Effect<string, Remote.NanocodeProtocolError>;
+  readonly baseUrl: Effect.Effect<string, Remote.ConfigError>;
   readonly fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 }
 
-/** Attach to a hand with the token `createHand` minted for it, not the caller's bearer. */
+/** Attach to a hand with the token `createHandToken` minted for it, not the caller's bearer. */
 export interface AttachHand {
   readonly session: string;
   readonly name?: string;
@@ -119,43 +132,69 @@ export const connect = <E>(
   credential: Effect.Effect<Redacted.Redacted<string> | undefined, E, RuntimeContext>,
 ) =>
   Effect.map(http, (client) => {
-    const as =
-      (token: Redacted.Redacted<string> | undefined) =>
-      <A, Err, R>(call: Effect.Effect<A, Err, R>) =>
-        Effect.flatMap(endpoint.baseUrl, (baseUrl) =>
-          call.pipe(
-            Effect.provideService(Remote.Credentials, Effect.succeed({ baseUrl, token })),
-            Effect.provideService(HttpClient.HttpClient, client),
-            Effect.provideService(FetchHttpClient.Fetch, endpoint.fetch as typeof globalThis.fetch),
-          ),
-        );
-    const call: Transport<E> = (operation) =>
-      Effect.flatMap(credential, (token) => as(token)(operation));
-    // Distilled leaves the upgraded socket to the caller: the raw response carries it.
-    const attachHand = ({ token, ...hand }: AttachHand) =>
-      as(token)(
-        Remote.attachHand(hand, (request) =>
-          Effect.tryPromise({
-            try: () => endpoint.fetch(request),
-            catch: (cause) => new Remote.NanocodeProtocolError({ cause }),
-          }),
+    const fetch = endpoint.fetch as typeof globalThis.fetch;
+    // `bind` resends reads itself and never resends a write.
+    const once: Remote.Retry.Policy = { while: () => false };
+    const services = (token: Redacted.Redacted<string> | undefined) =>
+      Effect.flatMap(endpoint.baseUrl, (apiBaseUrl) =>
+        Effect.map(
+          Remote.check(token === undefined ? { apiBaseUrl } : { apiBaseUrl, token }),
+          (checked) =>
+            Context.make(Remote.Credentials, Effect.succeed(checked)).pipe(
+              Context.add(HttpClient.HttpClient, client),
+              Context.add(FetchHttpClient.Fetch, fetch),
+              Context.add(Remote.Retry.Retry, once),
+            ),
         ),
       );
-    return { call, attachHand };
+    const call: Transport<E> = (operation) =>
+      Effect.flatMap(credential, (token) =>
+        Effect.flatMap(services(token), (context) => Effect.provideContext(operation, context)),
+      );
+    const stream: StreamTransport<E> = (operation) =>
+      Stream.unwrap(
+        Effect.flatMap(credential, (token) =>
+          Effect.map(services(token), (context) => Stream.provideContext(operation, context)),
+        ),
+      );
+    // The SDK leaves the hand's WebSocket upgrade out, and Effect's fetch client
+    // refuses upgrades: send it with the endpoint's own fetch.
+    const attachHand = ({ session, name, token }: AttachHand) =>
+      Effect.flatMap(endpoint.baseUrl, (baseUrl) => {
+        const path = [session, "hands", ...(name === undefined ? [] : [name])];
+        const request = HttpClientRequest.get(
+          new URL("/sessions/" + path.map(encodeURIComponent).join("/"), baseUrl),
+        ).pipe(
+          HttpClientRequest.setHeaders({ upgrade: "websocket", "nanocode-wire": "zstd-stream" }),
+          HttpClientRequest.bearerToken(Redacted.value(token)),
+        );
+        return Effect.tryPromise({
+          try: () => endpoint.fetch(request.url, { headers: request.headers }),
+          catch: (cause) =>
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({ request, cause }),
+            }),
+        });
+      });
+    return { call, stream, attachHand };
   });
 
 /** Bind every operation to `call`. Like the SDK's own client, resend only `reads` when the runner is busy. */
 export const bind = <Operations extends Record<string, Operation>, E>(
   operations: Operations,
   call: Transport<E>,
+  stream: StreamTransport<E>,
   reads: ReadonlyArray<string> = [],
 ) =>
   Object.fromEntries(
     Object.entries(operations).map(([name, operation]) => [
       name,
-      (input: never) =>
+      (input: never) => {
+        const sent = operation(input);
+        if (Stream.isStream(sent)) return stream(sent);
         // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- generic over the operation table; Bound<Operations> types each method with its own errors
-        reads.includes(name) ? retryTransient(call(operation(input))) : call(operation(input)),
+        return reads.includes(name) ? retryTransient(call(sent)) : call(sent);
+      },
     ]),
   ) as unknown as Bound<Operations, E>;
 
@@ -212,8 +251,8 @@ export const publicUrl = Effect.fn(function* (runner: Worker, token: SessionsCre
     value
       ? Effect.succeed(value)
       : Effect.fail(
-          new Remote.NanocodeProtocolError({
-            cause:
+          new Remote.ConfigError({
+            message:
               "The Nanocode runner has no public URL. Set workersDev or a domain on the Agent.",
           }),
         ),

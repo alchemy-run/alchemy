@@ -33,7 +33,7 @@ export const runnerClient = Effect.fn(function* (
   const baseUrl = "https://runner";
   const fetchRunner = bindingFetch(env, binding);
   const fetchStart = bindingFetch(env, binding + "Start");
-  const { call: remote } = yield* connect(
+  const { call: remote, stream } = yield* connect(
     { baseUrl: Effect.succeed(baseUrl), fetch: fetchRunner },
     credential,
   );
@@ -79,6 +79,7 @@ export const runnerClient = Effect.fn(function* (
 
   return {
     remote,
+    stream,
     read: (session: string, query?: string) => request(session, "GET", { query }),
     write: (session: string, body: Operation) => request(session, "POST", { body }),
     // Only the private SessionStart entrypoint may set or compare an actor.

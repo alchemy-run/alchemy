@@ -187,18 +187,16 @@ const question =
 const ask = Effect.fn(function* (row: Row, session: string, prompt: string, images?: string[]) {
   yield* Api.createTurn({
     session,
-    body: {
-      provider: row.provider,
-      model: row.model,
-      request_id: "ask",
-      prompt,
-      images,
-      ...(row.provider === "codex"
-        ? { codex_orchestration: "direct" as const }
-        : { claude_orchestration: "direct" as const }),
-    },
+    provider: row.provider,
+    model: row.model,
+    request_id: "ask",
+    prompt,
+    images,
+    ...(row.provider === "codex"
+      ? { codex_orchestration: "direct" as const }
+      : { claude_orchestration: "direct" as const }),
   });
-  return yield* Api.getTurn({ session, requestId: "ask" }).pipe(
+  return yield* Api.getTurn({ session, request_id: "ask" }).pipe(
     Effect.repeat({
       while: ({ status }) => ["queued", "running", "waiting"].includes(status),
       times: 90,
@@ -223,7 +221,7 @@ describe(
             const turn = yield* (
               mode === "prompt"
                 ? ask(row, session, question, ["data:application/pdf;base64," + reportBase64])
-                : Api.uploadFile({ session, name: "report.pdf", replace: true, body: report }).pipe(
+                : Api.uploadFile({ session, name: "report.pdf", replace: "1", body: report }).pipe(
                     Effect.flatMap((file) =>
                       ask(
                         row,
@@ -232,10 +230,10 @@ describe(
                       ),
                     ),
                   )
-            ).pipe(Effect.provide(Api.Credentials.fromConfig({ baseUrl: urls[row.id]!, token })));
+            ).pipe(Effect.provide(Api.fromToken({ baseUrl: urls[row.id]!, token })));
             const text = JSON.stringify(turn);
             expect(turn.status, text).toBe("completed");
-            const reply = turn.ok?.message ?? "";
+            const reply = (turn.ok as { message?: string } | null | undefined)?.message ?? "";
             expect(reply, text).toMatch(/4[ ,.]?210[ ,.]?000/);
             expect(reply, text).toContain("2026-1187");
           }),

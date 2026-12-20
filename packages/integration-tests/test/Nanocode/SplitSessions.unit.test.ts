@@ -470,11 +470,11 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
         expect(yield* (yield* Notes).get("one").prompt("test", { requestId: "a" })).toEqual({
           text: "done",
         });
-        expect(methods).toEqual(["POST text/event-stream", "GET application/json"]);
+        expect(methods).toEqual(["POST text/event-stream", "GET any"]);
       }).pipe(
         Effect.provide(
           client(async (request) => {
-            methods.push(request.method + " " + request.headers.get("accept"));
+            methods.push(request.method + " " + (request.headers.get("accept") ?? "any"));
             return request.method === "POST"
               ? sse("")
               : Response.json({ request_id: "a", status: "completed", ok: { message: "done" } });

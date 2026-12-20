@@ -1,6 +1,5 @@
 import { HarnessError } from "@alchemy.run/ai/Harness";
 import type { NotStarted, Session } from "@alchemy.run/ai/Process";
-import type * as Remote from "@distilled.cloud/nanocode";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import type { AgentRuntime, Contracts } from "nanocode-ts";
@@ -41,10 +40,7 @@ export interface Subagents {
     readonly next_after_agent_id: number | null;
   }>;
   /** One page of a child's logged events. A Split runner keeps them; a local runtime does not. */
-  readonly events: (
-    id: number,
-    options?: SubagentEventsOptions,
-  ) => Control<typeof Remote.LogPage.Type>;
+  readonly events: (id: number, options?: SubagentEventsOptions) => Control<Contracts.LogPage>;
   /** Send the child a message, as its user. */
   readonly sendUserMessage: (
     id: number,

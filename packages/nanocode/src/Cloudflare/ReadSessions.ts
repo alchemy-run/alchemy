@@ -61,7 +61,7 @@ export interface ReadSessionsClient extends Bound<ReadOperations, AuthorizationE
  *   );
  *   return {
  *     fetch: Effect.gen(function* () {
- *       const turn = yield* sessions.getTurn({ session: "demo", requestId: "first" });
+ *       const turn = yield* sessions.getTurn({ session: "demo", request_id: "first" });
  *       const page = yield* sessions.listEvents({ session: "demo" });
  *       return yield* HttpServerResponse.json({ status: turn.status, events: page.events });
  *     }),
@@ -71,8 +71,9 @@ export interface ReadSessionsClient extends Bound<ReadOperations, AuthorizationE
  *
  * **Example:** Follow the live event stream
  * ```typescript
- * const frames = yield* sessions.streamEvents({ session: "demo", after: cursor });
- * yield* Stream.runForEach(frames, (frame) => Effect.log(frame.event));
+ * yield* sessions
+ *   .streamEvents({ session: "demo", accept: "text/event-stream", live: "1", after: cursor })
+ *   .pipe(Stream.runForEach((frame) => Effect.log(frame.event)));
  * ```
  *
  * ### Acting as the Caller
@@ -127,8 +128,8 @@ export const ReadSessionsBinding = Layer.effect(
     const host = yield* Worker;
     return Effect.fn(function* (runner: Worker, token: SessionsCredential) {
       if (!globalThis.__ALCHEMY_RUNTIME__) yield* bindRunner(host, runner);
-      const { call } = yield* serviceBinding(env, runner, token);
-      return bind(readOperations, call, reads);
+      const { call, stream } = yield* serviceBinding(env, runner, token);
+      return bind(readOperations, call, stream, reads);
     });
   }),
 );
@@ -142,7 +143,7 @@ export const ReadSessionsBinding = Layer.effect(
 export const ReadSessionsHttp = Layer.succeed(
   ReadSessions,
   Effect.fn(function* (runner: Worker, token: SessionsCredential) {
-    const { call } = yield* publicUrl(runner, token);
-    return bind(readOperations, call, reads);
+    const { call, stream } = yield* publicUrl(runner, token);
+    return bind(readOperations, call, stream, reads);
   }),
 );

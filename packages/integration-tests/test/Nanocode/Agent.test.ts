@@ -14,6 +14,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { requestWorker, waitUntilStable } from "../Cloudflare/Utils/WorkerRequest.ts";
 import Tools from "./fixtures/AgentTools.ts";
 
@@ -186,7 +187,7 @@ test(
     });
     yield* Effect.gen(function* () {
       const session = "one/two";
-      expect(yield* Api.getTurn({ session, requestId: "first" })).toMatchObject({
+      expect(yield* Api.getTurn({ session, request_id: "first" })).toMatchObject({
         status: "completed",
       });
       expect((yield* Api.listEvents({ session })).events.length).toBeGreaterThan(0);
@@ -197,17 +198,22 @@ test(
       );
       const bytes = new TextEncoder().encode("shared attachment");
       const file = yield* Api.uploadFile({ session, name: "shared.txt", body: bytes });
-      expect(yield* Api.getFile({ session, path: file.path })).toEqual(bytes);
+      expect(
+        yield* Api.getFile({ session, path: file.path }).pipe(
+          Effect.flatMap(({ body }) => Stream.mkUint8Array(body)),
+        ),
+      ).toEqual(bytes);
       expect(
         (yield* Api.listFiles({
           session,
           path: file.path.slice(0, file.path.lastIndexOf("/")),
+          list: "1",
         })).entries.some((entry) => entry.name === file.name),
       ).toBe(true);
       expect(
         yield* Effect.promise(async () => (await transport.files!.read(file.path)).text()),
       ).toBe("shared attachment");
-    }).pipe(Effect.provide(Api.Credentials.fromConfig({ baseUrl: url, token })));
+    }).pipe(Effect.provide(Api.fromToken({ baseUrl: url, token })));
     expect(
       Array.isArray(
         yield* subagents(transport).agents.pipe(Effect.provide(RuntimeContext.phantom)),
@@ -226,18 +232,13 @@ test(
       }).pipe(Effect.timeout("10 seconds"));
     const hand = yield* Effect.promise(() => transport.hand());
     expect(yield* attach(hand!)).toBe(Remote.handAccepted);
-    const rotated = yield* Api.createHand({ session: "one/two" }).pipe(
-      Effect.provide(Api.Credentials.fromConfig({ baseUrl: url, token })),
+    const rotated = yield* Api.createHandToken({ session: "one/two" }).pipe(
+      Effect.provide(Api.fromToken({ baseUrl: url, token })),
     );
     expect(yield* attach(hand!)).toBe(1008);
-    const accepted = yield* Api.attachHand({ session: "one/two" }, (request) => {
-      expect(Remote.negotiateWireRequest(request)).toBe(Remote.wireProtocol);
-      return attach({
-        url: request.url.replace(/^http/, "ws"),
-        token: Remote.bearerToken(request)!,
-      });
-    }).pipe(Effect.provide(Api.Credentials.fromConfig({ baseUrl: url, token: rotated.token })));
-    expect(accepted).toBe(Remote.handAccepted);
+    expect(yield* attach({ url: hand!.url, token: Redacted.value(rotated.token) })).toBe(
+      Remote.handAccepted,
+    );
     const files = yield* r2
       .listObjects({ accountId, bucketName })
       .pipe(Effect.provide(CloudflareApiLive()));
@@ -312,18 +313,16 @@ test(
   Effect.gen(function* () {
     const { url } = yield* deployed;
     const turn = Effect.fn(function* (session: string) {
-      const requestId = session + "-check";
+      const request_id = session + "-check";
       yield* Api.createTurn({
         session,
-        body: {
-          provider: "claude",
-          model: "claude-haiku-5-5",
-          request_id: requestId,
-          prompt: "check-" + session + "-runner",
-          claude_orchestration: "direct",
-        },
+        provider: "claude",
+        model: "claude-haiku-5-5",
+        request_id,
+        prompt: "check-" + session + "-runner",
+        claude_orchestration: "direct",
       });
-      return yield* Api.getTurn({ session, requestId }).pipe(
+      return yield* Api.getTurn({ session, request_id }).pipe(
         Effect.repeat({
           while: ({ status }) => ["queued", "running", "waiting"].includes(status),
           times: 8,
@@ -343,30 +342,28 @@ test(
       });
       const { agents } = yield* Api.listSubagents({ session });
       expect(agents).toHaveLength(1);
-      const child = { session, agentId: agents[0].agent_id };
+      const child = { session, agent_id: agents[0].agent_id };
       expect(yield* Api.getSubagent(child)).toMatchObject({
-        agent_id: child.agentId,
+        agent_id: child.agent_id,
         role: "worker",
       });
       expect((yield* Api.listSubagentEvents(child)).events.length).toBeGreaterThan(0);
-    }).pipe(Effect.provide(Api.Credentials.fromConfig({ baseUrl: url, token })));
+    }).pipe(Effect.provide(Api.fromToken({ baseUrl: url, token })));
   }),
   { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
 
 const runTurn = Effect.fn(function* (session: string, prompt: string) {
-  const requestId = session + "-turn";
+  const request_id = session + "-turn";
   yield* Api.createTurn({
     session,
-    body: {
-      provider: "claude",
-      model: "claude-haiku-5-5",
-      request_id: requestId,
-      prompt,
-      claude_orchestration: "direct",
-    },
+    provider: "claude",
+    model: "claude-haiku-5-5",
+    request_id,
+    prompt,
+    claude_orchestration: "direct",
   });
-  return yield* Api.getTurn({ session, requestId }).pipe(
+  return yield* Api.getTurn({ session, request_id }).pipe(
     Effect.repeat({
       while: ({ status }) => ["queued", "running", "waiting"].includes(status),
       times: 8,
@@ -385,7 +382,7 @@ test(
     const turnAs = (account: string, session: string) =>
       runTurn(session, "check-mcp-discovery").pipe(
         Effect.provide(
-          Api.Credentials.fromConfig({
+          Api.fromToken({
             baseUrl: url,
             token: Redacted.make(Redacted.value(token) + "." + account),
           }),
@@ -427,7 +424,7 @@ test(
       { timeout: "20 seconds" },
     );
     const result = yield* runTurn("budget", "check-budget").pipe(
-      Effect.provide(Api.Credentials.fromConfig({ baseUrl: tuned, token })),
+      Effect.provide(Api.fromToken({ baseUrl: tuned, token })),
       Effect.result,
     );
     // Admission needs more than one byte, so the SDK never opens a runtime for the turn.

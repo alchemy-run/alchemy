@@ -22,7 +22,6 @@ import type * as Context from "effect/Context";
 import { SecureRandom } from "effect/crypto";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
@@ -97,12 +96,31 @@ export interface SplitSessionsOptions<R> {
   readonly deleteSessions?: boolean;
 }
 
+const LoggedEvent = Schema.Struct({
+  seq: Schema.Number,
+  request_id: Schema.NullOr(Schema.String),
+  created_at: Schema.Number,
+  event: Schema.Unknown,
+});
 // Nanocode omits seq from live frames because they have no persisted cursor.
 const LiveEvent = Schema.Struct({
-  ...Remote.LoggedEvent.fields,
+  ...LoggedEvent.fields,
   seq: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
 });
-type TurnReport = typeof Remote.TurnReport.Type;
+const Extra = Schema.Record(Schema.String, Schema.Unknown);
+const TurnReport = Schema.StructWithRest(
+  Schema.Struct({
+    request_id: Schema.String,
+    status: Schema.String,
+    ok: Schema.StructWithRest(Schema.Struct({ message: Schema.optional(Schema.String) }), [
+      Extra,
+    ]).pipe(Schema.NullOr, Schema.optional),
+  }),
+  [Extra],
+);
+type TurnReport = typeof TurnReport.Type;
+const decodeReport = Schema.decodeUnknownEffect(TurnReport);
+type TurnInput = Omit<Remote.CreateTurnRequest, "session">;
 
 const pending = (request_id: string): TurnReport => ({ request_id, status: "running" });
 
@@ -231,7 +249,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
 
       const nameOf = (key: string) => process.processName + "/" + key;
       const runner = yield* runnerClient(binding, credential);
-      const { remote } = runner;
+      const { remote, stream } = runner;
       const state = (key: string, operation: Operation) =>
         Effect.gen(function* () {
           if (!options.models) return yield* unsupported("Agent session state on a custom Split");
@@ -265,13 +283,18 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         });
 
       const follow = (key: string, log: SplitLog) =>
-        Remote.streamEvents({ session: nameOf(key), after: log.cursor }).pipe(
-          remote,
-          Stream.unwrap,
+        stream(
+          Remote.streamEvents({
+            session: nameOf(key),
+            accept: "text/event-stream",
+            live: "1",
+            after: log.cursor,
+          }),
+        ).pipe(
           Stream.mapEffect((frame) =>
-            Schema.decodeUnknownEffect(frame.event === "live" ? LiveEvent : Remote.LoggedEvent)(
-              frame.data,
-            ).pipe(Effect.map((event) => log.accept(event, frame.event === "live"))),
+            Schema.decodeEffect(frame.event === "live" ? LiveEvent : LoggedEvent)(frame.data).pipe(
+              Effect.map((event) => log.accept(event, frame.event === "live")),
+            ),
           ),
           Stream.mapError(remoteFailure),
           Stream.flatMap(Stream.fromIterable),
@@ -337,10 +360,11 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           };
         });
 
-      const settle = (session: string, requestId: string) =>
-        remote(Remote.getTurn({ session, requestId })).pipe(
+      const settle = (session: string, request_id: string) =>
+        remote(Remote.getTurn({ session, request_id })).pipe(
+          Effect.flatMap(decodeReport),
           Effect.catchTag(["NotFound", "ServiceUnavailable"], () =>
-            Effect.succeed(pending(requestId)),
+            Effect.succeed(pending(request_id)),
           ),
           Effect.mapError(remoteFailure),
           // The prompt deadline covers both submission and waiting for the persisted report.
@@ -353,14 +377,15 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           }),
         );
 
-      const promptTurn = (session: string, body: typeof Remote.TurnBody.Type) =>
+      const promptTurn = (session: string, body: TurnInput) =>
         Effect.gen(function* () {
-          const frames = yield* remote(Remote.streamTurn({ session, body }));
           const persisted = settle(session, body.request_id);
-          const streamed = Stream.runLast(frames).pipe(
+          const streamed = Stream.runLast(
+            stream(Remote.streamTurn({ session, accept: "text/event-stream", ...body })),
+          ).pipe(
             Effect.flatMap((last) =>
               Option.isSome(last) && last.value.event === "report"
-                ? Schema.decodeUnknownEffect(Remote.TurnReport)(last.value.data)
+                ? decodeReport(last.value.data)
                 : Effect.succeed(pending(body.request_id)),
             ),
           );
@@ -386,20 +411,24 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         });
 
       const children = (key: string): Subagents => {
-        const agent = (agentId: number) => ({ session: nameOf(key), agentId });
-        const call = <A, E>(
-          operation: Effect.Effect<A, E, Remote.Credentials | HttpClient.HttpClient>,
-        ) => Effect.andThen(started(key), remote(operation).pipe(Effect.mapError(remoteFailure)));
+        const agent = (agent_id: number) => ({ session: nameOf(key), agent_id });
+        const call = <A, E>(operation: Effect.Effect<A, E, Remote.NanocodeOpContext>) =>
+          Effect.andThen(started(key), remote(operation).pipe(Effect.mapError(remoteFailure)));
         // Like the SDK's own client, resend only reads.
-        const read = <A, E>(
-          operation: Effect.Effect<A, E, Remote.Credentials | HttpClient.HttpClient>,
-        ) =>
+        const read = <A, E>(operation: Effect.Effect<A, E, Remote.NanocodeOpContext>) =>
           Effect.andThen(
             started(key),
             Retry.retryTransient(remote(operation)).pipe(Effect.mapError(remoteFailure)),
           );
-        const agentsPage = ({ after, limit }: AgentsPageOptions = {}) =>
-          read(Remote.listSubagents({ session: nameOf(key), after, limit }));
+        // The SDK types agents loosely; the runner answers with its own contracts.
+        const agentsPage = ({ after, limit = 100 }: AgentsPageOptions = {}) =>
+          Effect.map(
+            read(Remote.listSubagents({ session: nameOf(key), after, limit })),
+            (page) => ({
+              agents: page.agents as ReadonlyArray<Contracts.AgentDirectoryEntry>,
+              next_after_agent_id: page.next_after_agent_id ?? null,
+            }),
+          );
         return {
           agents: Stream.paginate(undefined as number | undefined, (after) =>
             Effect.map(agentsPage({ after }), (page) => [
@@ -412,15 +441,39 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           ),
           agentsPage,
           events: (id, options = {}) =>
-            read(Remote.listSubagentEvents({ ...agent(id), ...options })),
+            read(
+              Remote.listSubagentEvents({
+                ...agent(id),
+                after: options.after,
+                limit: options.limit,
+                ...(options.subtree ? { subtree: "1" } : {}),
+              }),
+            ),
           sendUserMessage: (id, message, priority) =>
-            call(Remote.sendSubagentMessage({ ...agent(id), message, priority })),
+            Effect.map(
+              call(Remote.sendSubagentMessage({ ...agent(id), message, priority })),
+              (receipt) => receipt as Contracts.MessageReceipt,
+            ),
           sideQuestion: (id, question) =>
-            call(Remote.askSubagentSideQuestion({ ...agent(id), question })),
-          setBudget: (id, budgetUsd) =>
-            Effect.map(call(Remote.setSubagentBudget({ ...agent(id), budgetUsd })), (r) => r.agent),
-          interrupt: (id) => Effect.map(call(Remote.interruptSubagent(agent(id))), (r) => r.agents),
-          close: (id) => Effect.map(call(Remote.closeSubagent(agent(id))), (r) => r.agents),
+            Effect.map(
+              call(Remote.askSubagentSideQuestion({ ...agent(id), question })),
+              (answer) => answer as Contracts.SideAnswer,
+            ),
+          setBudget: (id, budget_usd) =>
+            Effect.map(
+              call(Remote.setSubagentBudget({ ...agent(id), budget_usd })),
+              (r) => r.agent as Contracts.AgentSummary,
+            ),
+          interrupt: (id) =>
+            Effect.map(
+              call(Remote.interruptSubagent(agent(id))),
+              (r) => r.agents as ReadonlyArray<Contracts.AgentSummary>,
+            ),
+          close: (id) =>
+            Effect.map(
+              call(Remote.closeSubagent(agent(id))),
+              (r) => r.agents as ReadonlyArray<Contracts.AgentSummary>,
+            ),
         };
       };
 
@@ -445,8 +498,10 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           };
           const session = nameOf(key);
           // A steer the runner rejects is sent again as an ordinary turn, with the same retries.
-          const send = (input: typeof Remote.TurnBody.Type) =>
-            Retry.retryTransient(remote(Remote.createTurn({ session, body: input })));
+          const send = (input: TurnInput) =>
+            Retry.retryTransient(
+              remote(Remote.createTurn({ session, ...input })).pipe(Effect.flatMap(decodeReport)),
+            );
           return yield* (
             delivery === "prompt" ? Retry.retryTransient(promptTurn(session, body)) : send(body)
           ).pipe(
@@ -483,7 +538,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         interrupt: Effect.gen(function* () {
           const { log } = yield* snapshot(key);
           if (!log.active) return;
-          const turn = { session: nameOf(key), requestId: log.active };
+          const turn = { session: nameOf(key), request_id: log.active };
           const current = yield* remote(Remote.getTurn(turn)).pipe(Effect.mapError(remoteFailure));
           if (current.status !== "running" && current.status !== "waiting") return;
           yield* remote(Remote.cancelTurn(turn)).pipe(Effect.mapError(remoteFailure));

@@ -7,9 +7,9 @@ const readTurn = Effect.gen(function* () {
   const baseUrl = yield* Config.NonEmptyString("NANOCODE_URL");
   const token = yield* Config.Redacted("NANOCODE_TOKEN");
   const session = yield* Config.NonEmptyString("NANOCODE_SESSION");
-  const requestId = yield* Config.NonEmptyString("NANOCODE_REQUEST_ID");
-  const report = yield* Api.getTurn({ session, requestId }).pipe(
-    Effect.provide(Api.Credentials.fromConfig({ baseUrl, token })),
+  const request_id = yield* Config.NonEmptyString("NANOCODE_REQUEST_ID");
+  const report = yield* Api.getTurn({ session, request_id }).pipe(
+    Effect.provide(Api.fromToken({ baseUrl, token })),
   );
   return report.status;
 });

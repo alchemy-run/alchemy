@@ -72,9 +72,9 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
       expect(bound).toEqual([
         { bindings: [{ type: "service", name: "NanocodeAssistant", service: target.workerName }] },
       ]);
-      const report = yield* sessions.createTurn({ session: "demo", body: turn("hello") });
+      const report = yield* sessions.createTurn({ session: "demo", ...turn("hello") });
       expect(report).toMatchObject({ request_id: "first", ok: { message: "echo: hello" } });
-      expect(yield* sessions.getTurn({ session: "demo", requestId: "first" })).toEqual(report);
+      expect(yield* sessions.getTurn({ session: "demo", request_id: "first" })).toEqual(report);
       const page = yield* sessions.listEvents({ session: "demo" });
       expect(page.events.map((event) => event.seq)).toEqual([1, 2]);
       expect(runner.requests).toEqual([
@@ -90,11 +90,11 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
     return Effect.gen(function* () {
       const sessions = yield* ReadWriteSessions(runnerAt(), owner);
       const moved = yield* sessions
-        .createTurn({ session: "moved", body: turn("hello") })
+        .createTurn({ session: "moved", ...turn("hello") })
         .pipe(Effect.flip);
       expect(moved._tag).toBe("RunnerLeaseMoved");
       const missing = yield* sessions
-        .getTurn({ session: "demo", requestId: "never" })
+        .getTurn({ session: "demo", request_id: "never" })
         .pipe(Effect.catchTag("NotFound", () => Effect.succeed("missing")));
       expect(missing).toBe("missing");
     }).pipe(Effect.provide(ReadWriteSessionsBinding), Effect.provide(layer));
@@ -112,19 +112,19 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
       const write = yield* ReadWriteSessions(runnerAt(url), owner).pipe(
         Effect.provide([ReadWriteSessionsHttp, host]),
       );
-      yield* write.createTurn({ session: "demo", body: turn("hello") });
+      yield* write.createTurn({ session: "demo", ...turn("hello") });
 
       const read = yield* ReadSessions(runnerAt(url), reader).pipe(
         Effect.provide([ReadSessionsHttp, host]),
       );
       // @ts-expect-error a read client has no write operations
       expect(read.createTurn).toBeUndefined();
-      const report = yield* read.getTurn({ session: "demo", requestId: "first" });
-      expect(report.ok?.message).toBe("echo: hello");
+      const report = yield* read.getTurn({ session: "demo", request_id: "first" });
+      expect(report.ok).toEqual({ message: "echo: hello" });
 
       const denied = yield* ReadWriteSessions(runnerAt(url), reader).pipe(
         Effect.provide([ReadWriteSessionsHttp, host]),
-        Effect.flatMap((sessions) => sessions.cancelTurn({ session: "demo", requestId: "first" })),
+        Effect.flatMap((sessions) => sessions.cancelTurn({ session: "demo", request_id: "first" })),
         Effect.flip,
       );
       expect(denied._tag).toBe("Unauthorized");
@@ -137,7 +137,7 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
         Effect.provide(ReadSessionsHttp),
       );
       const error = yield* sessions.listEvents({ session: "demo" }).pipe(Effect.flip);
-      expect(error._tag).toBe("NanocodeProtocolError");
+      expect(error._tag).toBe("ConfigError");
     }).pipe(Effect.provide(anyHost(undefined))),
   );
 
@@ -152,13 +152,13 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
             : Effect.fail(new AuthorizationError({ message: "Sign in", status: 401 })),
         ),
       });
-      yield* sessions.createTurn({ session: "demo", body: turn("hello") }).pipe(asCaller("owner"));
+      yield* sessions.createTurn({ session: "demo", ...turn("hello") }).pipe(asCaller("owner"));
       const report = yield* sessions
-        .getTurn({ session: "demo", requestId: "first" })
+        .getTurn({ session: "demo", request_id: "first" })
         .pipe(asCaller("reader"));
-      expect(report.ok?.message).toBe("echo: hello");
+      expect(report.ok).toEqual({ message: "echo: hello" });
       const denied = yield* sessions
-        .cancelTurn({ session: "demo", requestId: "first" })
+        .cancelTurn({ session: "demo", request_id: "first" })
         .pipe(asCaller("reader"), Effect.flip);
       expect(denied._tag).toBe("Unauthorized");
       const anonymous = yield* sessions
@@ -192,7 +192,7 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
     return Effect.gen(function* () {
       const sessions = yield* ReadWriteSessions(runnerAt(), owner);
       const write = yield* sessions
-        .createTurn({ session: "busy", body: turn("hello") })
+        .createTurn({ session: "busy", ...turn("hello") })
         .pipe(Effect.flip);
       expect(write._tag).toBe("ServiceUnavailable");
       const read = yield* sessions.listEvents({ session: "overloaded" }).pipe(Effect.flip);
@@ -205,12 +205,12 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
   });
 
   // The memory runner cannot answer 101 with a socket, so this stops at the upgrade request.
-  test.effect("a hand attaches with the token createHand minted, not the bearer", () => {
+  test.effect("a hand attaches with the token createHandToken minted, not the bearer", () => {
     const runner = memoryRunner();
     const { layer } = workerHost(runner);
     return Effect.gen(function* () {
       const sessions = yield* ReadWriteSessions(runnerAt(), owner);
-      const { token } = yield* sessions.createHand({ session: "demo" });
+      const { token } = yield* sessions.createHandToken({ session: "demo" });
       const upgrade = yield* sessions.attachHand({ session: "demo", name: "laptop", token });
       expect(yield* Effect.promise(() => upgrade.text())).toBe("attached");
       expect(runner.attached).toEqual([

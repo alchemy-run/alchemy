@@ -3,6 +3,7 @@ import type * as Remote from "@distilled.cloud/nanocode";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
+import type * as HttpClientError from "effect/http/HttpClientError";
 import * as Layer from "effect/Layer";
 import type { AuthorizationError } from "../Errors.ts";
 import {
@@ -31,14 +32,18 @@ const reads = Object.keys(readOperations);
 export interface ReadWriteSessionsClient
   extends ReadSessionsClient, Bound<WriteOperations, AuthorizationError> {
   /**
-   * Open a hand's WebSocket with the token `createHand` returned. The runner
+   * Open a hand's WebSocket with the token `createHandToken` returned. The runner
    * authenticates the hand token, not this client's bearer. The result is the
    * runner's raw upgrade response: its `webSocket` is yours to accept and
    * close. Over a service binding the upgrade reaches the runner unchanged.
    */
   readonly attachHand: (
     hand: AttachHand,
-  ) => Effect.Effect<Response, Remote.NanocodeProtocolError, RuntimeContext>;
+  ) => Effect.Effect<
+    Response,
+    HttpClientError.HttpClientError | Remote.ConfigError,
+    RuntimeContext
+  >;
 }
 
 /**
@@ -77,12 +82,10 @@ export interface ReadWriteSessionsClient
  *     fetch: Effect.gen(function* () {
  *       const report = yield* sessions.createTurn({
  *         session: "demo",
- *         body: {
- *           request_id: "first",
- *           prompt: "Summarize the README",
- *           provider: "claude",
- *           model: "claude-haiku-5-5",
- *         },
+ *         request_id: "first",
+ *         prompt: "Summarize the README",
+ *         provider: "claude",
+ *         model: "claude-haiku-5-5",
  *       });
  *       return yield* HttpServerResponse.json(report);
  *     }),
@@ -92,14 +95,20 @@ export interface ReadWriteSessionsClient
  *
  * **Example:** Stream a turn's events as it runs
  * ```typescript
- * const frames = yield* sessions.streamTurn({ session: "demo", body });
- * yield* Stream.runForEach(frames, (frame) => Effect.log(frame.event));
+ * yield* sessions
+ *   .streamTurn({
+ *     session: "demo",
+ *     accept: "text/event-stream",
+ *     request_id: "second",
+ *     prompt: "Keep going",
+ *   })
+ *   .pipe(Stream.runForEach((frame) => Effect.log(frame.event)));
  * ```
  *
  * ### Attaching a Hand
  * **Example:** Mint a hand token and hand its socket to a browser
  * ```typescript
- * const { token } = yield* sessions.createHand({ session: "demo" });
+ * const { token } = yield* sessions.createHandToken({ session: "demo" });
  * const upgrade = yield* sessions.attachHand({ session: "demo", name: "laptop", token });
  * return HttpServerResponse.raw(upgrade, { status: upgrade.status });
  * ```
@@ -109,9 +118,9 @@ export interface ReadWriteSessionsClient
  * ```typescript
  * const { agents } = yield* sessions.listSubagents({ session: "demo" });
  * for (const agent of agents.filter((agent) => agent.can_manage)) {
- *   const child = { session: "demo", agentId: agent.agent_id };
+ *   const child = { session: "demo", agent_id: agent.agent_id };
  *   yield* sessions.sendSubagentMessage({ ...child, message: "Wrap up", priority: "urgent" });
- *   yield* sessions.setSubagentBudget({ ...child, budgetUsd: 2 });
+ *   yield* sessions.setSubagentBudget({ ...child, budget_usd: 2 });
  * }
  * ```
  *
@@ -139,8 +148,8 @@ export const ReadWriteSessionsBinding = Layer.effect(
     const host = yield* Worker;
     return Effect.fn(function* (runner: Worker, token: SessionsCredential) {
       if (!globalThis.__ALCHEMY_RUNTIME__) yield* bindRunner(host, runner);
-      const { call, attachHand } = yield* serviceBinding(env, runner, token);
-      return { ...bind(operations, call, reads), attachHand };
+      const { call, stream, attachHand } = yield* serviceBinding(env, runner, token);
+      return { ...bind(operations, call, stream, reads), attachHand };
     });
   }),
 );
@@ -154,7 +163,7 @@ export const ReadWriteSessionsBinding = Layer.effect(
 export const ReadWriteSessionsHttp = Layer.succeed(
   ReadWriteSessions,
   Effect.fn(function* (runner: Worker, token: SessionsCredential) {
-    const { call, attachHand } = yield* publicUrl(runner, token);
-    return { ...bind(operations, call, reads), attachHand };
+    const { call, stream, attachHand } = yield* publicUrl(runner, token);
+    return { ...bind(operations, call, stream, reads), attachHand };
   }),
 );
