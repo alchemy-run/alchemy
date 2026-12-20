@@ -57,81 +57,6 @@ fn declares(line: &str) -> Option<(bool, &str)> {
     (end > 0).then_some((exported, &rest[..end]))
 }
 
-/// The brackets a run of lines has opened and not closed, read past what is written in
-/// texts and comments.
-#[derive(Default)]
-struct Open {
-    depth: usize,
-    /// The texts between backticks it is inside, each with the depth its `${` opened at.
-    templates: Vec<Option<usize>>,
-    comment: bool,
-}
-
-impl Open {
-    fn closed(&self) -> bool {
-        self.depth == 0 && self.templates.is_empty() && !self.comment
-    }
-
-    fn read(&mut self, line: &str) {
-        let letters: Vec<char> = line.chars().collect();
-        let mut at = 0;
-        while at < letters.len() {
-            let letter = letters[at];
-            let next = letters.get(at + 1).copied();
-            if self.comment {
-                if letter == '*' && next == Some('/') {
-                    self.comment = false;
-                    at += 1;
-                }
-            } else if matches!(self.templates.last(), Some(None)) {
-                // Inside a text between backticks: only its end and a `${` are read.
-                match (letter, next) {
-                    ('\\', _) => at += 1,
-                    ('`', _) => {
-                        self.templates.pop();
-                    }
-                    ('$', Some('{')) => {
-                        *self.templates.last_mut().expect("a template") = Some(self.depth);
-                        self.depth += 1;
-                        at += 1;
-                    }
-                    _ => {}
-                }
-            } else {
-                match (letter, next) {
-                    ('/', Some('/')) => break,
-                    ('/', Some('*')) => {
-                        self.comment = true;
-                        at += 1;
-                    }
-                    ('"' | '\'', _) => {
-                        at += 1;
-                        while at < letters.len() && letters[at] != letter {
-                            if letters[at] == '\\' {
-                                at += 1;
-                            }
-                            at += 1;
-                        }
-                    }
-                    ('`', _) => self.templates.push(None),
-                    ('(' | '[' | '{', _) => self.depth += 1,
-                    (')' | ']' | '}', _) => {
-                        self.depth = self.depth.saturating_sub(1);
-                        // The end of a `${`: back in the text it is written in.
-                        if let Some(Some(opened)) = self.templates.last()
-                            && *opened == self.depth
-                        {
-                            *self.templates.last_mut().expect("a template") = None;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            at += 1;
-        }
-    }
-}
-
 /// A name without the `_` a word of the language is written with, before or after it.
 fn plain(name: &str) -> &str {
     name.strip_prefix('_').or(name.strip_suffix('_')).unwrap_or(name)
@@ -165,6 +90,19 @@ fn declared(source: &str) -> HashMap<String, Vec<&str>> {
         }
     }
     let lines: Vec<&str> = source.lines().collect();
+    let starts_another = |line: &str| {
+        [
+            "export ",
+            "const ",
+            "function ",
+            "class ",
+            "let ",
+            "/**",
+            "import ",
+        ]
+        .iter()
+        .any(|word| line.starts_with(word))
+    };
     let mut out = HashMap::new();
     let mut at = 0;
     while at < lines.len() {
@@ -172,15 +110,11 @@ fn declared(source: &str) -> HashMap<String, Vec<&str>> {
             at += 1;
             continue;
         };
-        // It ends on the line that closes every bracket it opened.
-        let mut open = Open::default();
-        let mut end = at;
-        loop {
-            open.read(lines[end]);
+        // It ends before what is declared or explained next. The library's files are
+        // written by a program: nothing but a declaration starts a line with one of these.
+        let mut end = at + 1;
+        while end < lines.len() && !starts_another(lines[end]) {
             end += 1;
-            if open.closed() || end == lines.len() {
-                break;
-            }
         }
         let name = given.get(local).copied().unwrap_or(plain(local));
         out.insert(name.to_string(), lines[at..end].to_vec());
