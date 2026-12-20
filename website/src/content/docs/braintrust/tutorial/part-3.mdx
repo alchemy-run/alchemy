@@ -1,0 +1,55 @@
+---
+title: "Part 3: Log every call"
+description: Write each triaged question and its queue to the project's logs from the Worker.
+sidebar:
+  order: 3
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+The Worker answers, but Braintrust doesn't see the traffic. Log each call to the project.
+
+## Give the Worker the logs binding
+
+```diff lang="typescript"
++import * as Layer from "effect/Layer";
+-import { Classify } from "./resources.ts";
++import { Classify, Support } from "./resources.ts";
+
+  Effect.gen(function* () {
+    const classify = yield* Braintrust.InvokeFunction(Classify);
++   const logs = yield* Braintrust.WriteProjectLogs(Support);
+    return { fetch };
+- }).pipe(Effect.provide(Braintrust.InvokeFunctionHttp)),
++ }).pipe(
++   Effect.provide(
++     Layer.mergeAll(Braintrust.InvokeFunctionHttp, Braintrust.WriteProjectLogsHttp),
++   ),
++ ),
+```
+
+`WriteProjectLogs` adds `update` on the project's logs to the Worker's grants. It shares the account and token the first binding created.
+
+## Log the call
+
+```diff lang="typescript"
+  const queue = yield* classify({ input: question });
++ const logged = yield* logs.insert({
++   events: [{ input: question, output: queue, metadata: { route: "/tickets" } }],
++ });
++ const logId = logged.row_ids[0];
+
+- return yield* HttpServerResponse.json({ queue });
++ return yield* HttpServerResponse.json({ queue, logId });
+```
+
+Each row records the question as `input` and the queue as `output`. The Worker returns the row's id so the next part can link to it.
+
+## Deploy and read the logs
+
+<PackageManagers script={`{run} alchemy deploy
+curl -X POST "$URL/tickets" -d '{"question":"How do I reset my password?"}'`} />
+
+Open the project's **Logs**: the question is there with the `general` queue. The Worker can write logs but not read them back; only the grant it needs is on its account.
+
+**Next:** [Part 4: Build a dataset from traffic](/braintrust/tutorial/part-4).

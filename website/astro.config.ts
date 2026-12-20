@@ -2495,6 +2495,25 @@ export default defineConfig({
             { label: "What is Braintrust?", link: "/braintrust/what-is-braintrust" },
             { label: "Setup", link: "/braintrust/setup" },
             {
+              label: "Tutorial",
+              items: [
+                {
+                  label: "Part 1: Declare a project and a dataset",
+                  link: "/braintrust/tutorial/part-1",
+                },
+                {
+                  label: "Part 2: Run a function from a Worker",
+                  link: "/braintrust/tutorial/part-2",
+                },
+                { label: "Part 3: Log every call", link: "/braintrust/tutorial/part-3" },
+                {
+                  label: "Part 4: Build a dataset from traffic",
+                  link: "/braintrust/tutorial/part-4",
+                },
+                { label: "Part 5: Deploy to production", link: "/braintrust/tutorial/part-5" },
+              ],
+            },
+            {
               label: "Accounts & access",
               items: [
                 { label: "Organization and keys", link: "/braintrust/access/organization" },

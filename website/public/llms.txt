@@ -1361,6 +1361,11 @@ Braintrust evals as Stack resources: projects, datasets, experiments, prompts, f
 - [Braintrust](https://alchemy.run/braintrust) — Declare Braintrust projects, datasets, experiments, prompts, scorers and access control in the same TypeScript program as the app they evaluate.
 - [What is Braintrust?](https://alchemy.run/braintrust/what-is-braintrust) — The concepts behind Braintrust (organizations, projects, logs, datasets, experiments, scorers, prompts and functions, AI secrets) and how @alchemy.run/braintrust models each of them.
 - [Setup](https://alchemy.run/braintrust/setup) — Connect alchemy to your Braintrust organization with an API key or a service token.
+- [Part 1: Declare a project and a dataset](https://alchemy.run/braintrust/tutorial/part-1) — Create the Braintrust project and dataset a support-triage Worker writes to.
+- [Part 2: Run a function from a Worker](https://alchemy.run/braintrust/tutorial/part-2) — Declare a Braintrust function that picks a queue, and call it from a Cloudflare Worker.
+- [Part 3: Log every call](https://alchemy.run/braintrust/tutorial/part-3) — Write each triaged question and its queue to the project's logs from the Worker.
+- [Part 4: Build a dataset from traffic](https://alchemy.run/braintrust/tutorial/part-4) — Add each triaged question to the dataset with its queue as the expected answer.
+- [Part 5: Deploy to production](https://alchemy.run/braintrust/tutorial/part-5) — Deploy the same Stack to a production Braintrust organization, and tear a stage down.
 
 ## Braintrust — Accounts & access
 
@@ -1683,4 +1688,4 @@ Say what the words of a business mean: classes and properties defined over a Dom
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~378 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~248 KB) — only fetch it when you need to locate a specific resource's reference page.
