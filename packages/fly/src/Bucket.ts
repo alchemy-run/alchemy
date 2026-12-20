@@ -435,7 +435,7 @@ const toAttrs = (
     public: typeof options.public === "boolean" ? options.public : (previous?.public ?? false),
     domainName: websiteDomain(options),
     accelerate: options.accelerate === true,
-    ssoLink: addOn.ssoLink ?? undefined,
+    ssoLink: addOn.ssoLink == null ? undefined : Redacted.value(addOn.ssoLink),
     createdAt: addOn.createdAt,
     accessKeyId: keepSecret(redact(envString(env, "AWS_ACCESS_KEY_ID")), previous?.accessKeyId),
     secretAccessKey: keepSecret(
