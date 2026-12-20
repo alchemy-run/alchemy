@@ -423,7 +423,7 @@ const literal = (value: unknown): string | undefined => {
     if (Object.getPrototypeOf(value) === Object.prototype) return undefined;
     let held: ReadonlyArray<unknown>;
     try {
-      held = [...(value as Iterable<unknown>)];
+      held = [...(value as unknown as Iterable<unknown>)];
     } catch {
       return undefined;
     }
