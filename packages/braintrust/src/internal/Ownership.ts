@@ -87,8 +87,8 @@ export class BraintrustObjectNotDeleted extends Data.TaggedError("BraintrustObje
  * delete with the same error it gives for an object that is gone, so only a
  * fresh `observe` tells them apart: absent or soft-deleted is gone, anything
  * else fails instead of dropping the object from state while it lives on.
- * A deployer that can't read the object either still sees it as gone: the
- * read fails the same way for a deleted object, so nothing can tell.
+ * Braintrust has no read that tells "gone" from "can't read", so a deployer
+ * without read access sees it as gone (the setup docs say so).
  */
 export const confirmDeleted = <A extends object, E, R>(
   objectType: string,
