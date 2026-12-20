@@ -1,0 +1,35 @@
+---
+title: "Part 5: Deploy to production"
+description: Deploy the same Stack to a production Braintrust organization, and tear a stage down.
+sidebar:
+  order: 5
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+Everything so far deployed to one stage. Production is another stage, ideally in its own Braintrust organization, so test traffic never lands in production logs.
+
+## Create a production service token
+
+In the production organization's settings, create a service account in the Owners group and a token for it. Bindings need a service token: Braintrust refuses to create the Worker's token with a user API key.
+
+## Add a production profile
+
+<PackageManagers script={`{run} alchemy profile create prod
+{run} alchemy profile edit --profile prod --add Braintrust`} />
+
+Add your production Cloudflare account to the same profile.
+
+## Deploy the production stage
+
+<PackageManagers run="alchemy deploy --stage prod --profile prod" />
+
+The stage gets its own Worker, project, dataset and function, and its own service account and token for the Worker, in the production organization.
+
+## Tear a stage down
+
+<PackageManagers run="alchemy destroy" />
+
+Destroying the stage revokes the Worker's token, removes its service account, and deletes the project with its logs, dataset and function.
+
+You've built a Worker that runs a Braintrust function, logs every call and grows a dataset from real traffic. Next, read about [experiments](/braintrust/evals/experiments) to score `Classify` against `Tickets`, or [prompts](/braintrust/functions/prompts) to replace the regex with a model.

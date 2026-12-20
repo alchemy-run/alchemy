@@ -1,0 +1,76 @@
+---
+title: "Part 1: Declare a project and a dataset"
+description: Create the Braintrust project and dataset a support-triage Worker writes to.
+sidebar:
+  order: 1
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+Across five parts you'll build a Worker that triages support questions: a Braintrust function picks the queue, every call is logged, and each question lands in a dataset ready for an eval. The finished app is [`examples/braintrust-worker`](https://github.com/alchemy-run/alchemy/tree/main/examples/braintrust-worker). This part declares the project and the dataset.
+
+You need a Braintrust service token in a profile (see [Setup](/braintrust/setup)) and a Cloudflare account (see [Cloudflare setup](/cloudflare/setup)).
+
+## Create the project
+
+<PackageManagers add="alchemy effect @alchemy.run/braintrust @alchemy.run/cloudflare" />
+
+## Declare the project
+
+```typescript title="src/resources.ts"
+import * as Braintrust from "@alchemy.run/braintrust";
+import * as Effect from "effect/Effect";
+
+export const Support = Braintrust.Project("Support", {
+  description: "Support tickets triaged by the braintrust-worker example.",
+});
+```
+
+`Support` holds everything else: the function, the logs and the dataset.
+
+## Declare the dataset
+
+```diff lang="typescript"
+export const Support = Braintrust.Project("Support", { … });
++
++export const Tickets = Effect.gen(function* () {
++  const project = yield* Support;
++  return yield* Braintrust.Dataset("Tickets", { projectId: project.projectId });
++});
+```
+
+`Tickets` gets one record per triaged question. It lives in `Support`, so it reads the project's id.
+
+## Declare the Stack
+
+```typescript title="alchemy.run.ts"
+import * as Braintrust from "@alchemy.run/braintrust";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { Support, Tickets } from "./src/resources.ts";
+
+export default Alchemy.Stack(
+  "BraintrustWorkerExample",
+  {
+    providers: Layer.mergeAll(Cloudflare.providers(), Braintrust.providers()),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const project = yield* Support;
+    const tickets = yield* Tickets;
+    return { projectId: project.projectId, datasetId: tickets.datasetId };
+  }),
+);
+```
+
+Both providers are registered now; the Worker arrives in part 2.
+
+## Deploy
+
+<PackageManagers run="alchemy deploy" />
+
+Open the project in Braintrust: the `Tickets` dataset is there, empty. Names are generated from the stack, stage and logical id, so every stage gets its own project.
+
+**Next:** [Part 2: Run a function from a Worker](/braintrust/tutorial/part-2).

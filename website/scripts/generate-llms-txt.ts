@@ -1059,7 +1059,16 @@ const SECTIONS: Section[] = [
     intro:
       "Braintrust evals as Stack resources: projects, datasets, experiments, prompts, functions, scores, automations, and roles, groups and ACLs.",
     pages: {
-      slugs: ["braintrust/index", "braintrust/what-is-braintrust", "braintrust/setup"],
+      slugs: [
+        "braintrust/index",
+        "braintrust/what-is-braintrust",
+        "braintrust/setup",
+        "braintrust/tutorial/part-1",
+        "braintrust/tutorial/part-2",
+        "braintrust/tutorial/part-3",
+        "braintrust/tutorial/part-4",
+        "braintrust/tutorial/part-5",
+      ],
     },
   },
   {
