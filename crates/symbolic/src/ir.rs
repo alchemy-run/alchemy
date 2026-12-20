@@ -64,6 +64,11 @@ impl Names {
     }
 }
 
+/// The names `toString` and `valueOf`, for code that has no program at hand: an object
+/// that holds one of its own is turned into text or a number by calling it.
+pub static TO_STRING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+pub static VALUE_OF: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
 /// The name of a tag, `_tag`, for code that has no program at hand.
 pub static TAG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 
@@ -654,6 +659,15 @@ impl Value {
                     obj.get(Sym(TAG.load(std::sync::atomic::Ordering::Relaxed))),
                     Some(Value::Str(tag)) if matches!(&**tag, "Some" | "None" | "Success" | "Failure")
                 ) =>
+            {
+                None
+            }
+            // An object that says itself what text it is: calling that is not followed.
+            Value::Obj(obj)
+                if obj.fields.iter().any(|(name, _)| {
+                    name.0 == TO_STRING.load(std::sync::atomic::Ordering::Relaxed)
+                        || name.0 == VALUE_OF.load(std::sync::atomic::Ordering::Relaxed)
+                }) =>
             {
                 None
             }

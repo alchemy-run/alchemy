@@ -1,0 +1,422 @@
+{
+  "language/expressions/addition": {
+    "units": 490,
+    "run": 51
+  },
+  "language/expressions/subtraction": {
+    "units": 438,
+    "run": 34
+  },
+  "language/expressions/multiplication": {
+    "units": 327,
+    "run": 43
+  },
+  "language/expressions/division": {
+    "units": 427,
+    "run": 38
+  },
+  "language/expressions/modulus": {
+    "units": 444,
+    "run": 26
+  },
+  "language/expressions/strict-equals": {
+    "units": 290,
+    "run": 69
+  },
+  "language/expressions/strict-does-not-equals": {
+    "units": 290,
+    "run": 69
+  },
+  "language/expressions/less-than": {
+    "units": 320,
+    "run": 112
+  },
+  "language/expressions/less-than-or-equal": {
+    "units": 301,
+    "run": 112
+  },
+  "language/expressions/greater-than": {
+    "units": 324,
+    "run": 112
+  },
+  "language/expressions/greater-than-or-equal": {
+    "units": 297,
+    "run": 112
+  },
+  "language/expressions/logical-and": {
+    "units": 37,
+    "run": 18
+  },
+  "language/expressions/logical-or": {
+    "units": 38,
+    "run": 17
+  },
+  "language/expressions/logical-not": {
+    "units": 77,
+    "run": 35
+  },
+  "language/expressions/coalesce": {
+    "units": 126,
+    "run": 92
+  },
+  "language/expressions/conditional": {
+    "units": 48,
+    "run": 22
+  },
+  "language/expressions/unary-minus": {
+    "units": 49,
+    "run": 6
+  },
+  "language/expressions/unary-plus": {
+    "units": 53,
+    "run": 15
+  },
+  "language/expressions/void": {
+    "units": 17,
+    "run": 5
+  },
+  "language/expressions/typeof": {
+    "units": 64,
+    "run": 14
+  },
+  "language/expressions/grouping": {
+    "units": 24,
+    "run": 8
+  },
+  "language/expressions/concatenation": {
+    "units": 21,
+    "run": 8
+  },
+  "language/expressions/template-literal": {
+    "units": 66,
+    "run": 41
+  },
+  "language/expressions/array": {
+    "units": 68,
+    "run": 15
+  },
+  "language/expressions/object": {
+    "units": 508,
+    "run": 209
+  },
+  "language/expressions/optional-chaining": {
+    "units": 91,
+    "run": 43
+  },
+  "language/expressions/arrow-function": {
+    "units": 79,
+    "run": 47
+  },
+  "language/expressions/function": {
+    "units": 24,
+    "run": 8
+  },
+  "language/expressions/call": {
+    "units": 42,
+    "run": 3
+  },
+  "language/expressions/property-accessors": {
+    "units": 260,
+    "run": 21
+  },
+  "language/expressions/member-expression": {
+    "units": 0,
+    "run": 0
+  },
+  "language/expressions/assignment": {
+    "units": 434,
+    "run": 13
+  },
+  "language/expressions/compound-assignment": {
+    "units": 992,
+    "run": 75
+  },
+  "language/expressions/logical-assignment": {
+    "units": 131,
+    "run": 4
+  },
+  "language/expressions/postfix-increment": {
+    "units": 14,
+    "run": 4
+  },
+  "language/expressions/postfix-decrement": {
+    "units": 14,
+    "run": 4
+  },
+  "language/expressions/prefix-increment": {
+    "units": 13,
+    "run": 3
+  },
+  "language/expressions/prefix-decrement": {
+    "units": 13,
+    "run": 3
+  },
+  "language/expressions/equals": {
+    "units": 323,
+    "run": 21
+  },
+  "language/expressions/does-not-equals": {
+    "units": 302,
+    "run": 21
+  },
+  "language/statements/if": {
+    "units": 72,
+    "run": 11
+  },
+  "language/statements/switch": {
+    "units": 147,
+    "run": 31
+  },
+  "language/statements/for": {
+    "units": 94,
+    "run": 25
+  },
+  "language/statements/for-of": {
+    "units": 434,
+    "run": 55
+  },
+  "language/statements/while": {
+    "units": 27,
+    "run": 7
+  },
+  "language/statements/do-while": {
+    "units": 22,
+    "run": 5
+  },
+  "language/statements/break": {
+    "units": 3,
+    "run": 1
+  },
+  "language/statements/continue": {
+    "units": 21,
+    "run": 5
+  },
+  "language/statements/return": {
+    "units": 10,
+    "run": 5
+  },
+  "language/statements/block": {
+    "units": 5,
+    "run": 5
+  },
+  "language/statements/const": {
+    "units": 151,
+    "run": 104
+  },
+  "language/statements/let": {
+    "units": 156,
+    "run": 105
+  },
+  "language/statements/variable": {
+    "units": 156,
+    "run": 103
+  },
+  "language/statements/expression": {
+    "units": 4,
+    "run": 0
+  },
+  "language/statements/empty": {
+    "units": 3,
+    "run": 0
+  },
+  "built-ins/Math/abs": {
+    "units": 11,
+    "run": 11
+  },
+  "built-ins/Math/floor": {
+    "units": 8,
+    "run": 8
+  },
+  "built-ins/Math/ceil": {
+    "units": 8,
+    "run": 8
+  },
+  "built-ins/Math/round": {
+    "units": 15,
+    "run": 15
+  },
+  "built-ins/Math/trunc": {
+    "units": 29,
+    "run": 29
+  },
+  "built-ins/Math/max": {
+    "units": 12,
+    "run": 8
+  },
+  "built-ins/Math/min": {
+    "units": 12,
+    "run": 8
+  },
+  "built-ins/Array/prototype/map": {
+    "units": 263,
+    "run": 19
+  },
+  "built-ins/Array/prototype/filter": {
+    "units": 386,
+    "run": 37
+  },
+  "built-ins/Array/prototype/flatMap": {
+    "units": 57,
+    "run": 6
+  },
+  "built-ins/Array/prototype/every": {
+    "units": 234,
+    "run": 17
+  },
+  "built-ins/Array/prototype/some": {
+    "units": 234,
+    "run": 27
+  },
+  "built-ins/Array/prototype/find": {
+    "units": 43,
+    "run": 2
+  },
+  "built-ins/Array/prototype/reduce": {
+    "units": 249,
+    "run": 25
+  },
+  "built-ins/Array/prototype/includes": {
+    "units": 123,
+    "run": 54
+  },
+  "built-ins/Array/prototype/concat": {
+    "units": 144,
+    "run": 3
+  },
+  "built-ins/Array/prototype/slice": {
+    "units": 213,
+    "run": 0
+  },
+  "built-ins/Array/prototype/findIndex": {
+    "units": 43,
+    "run": 2
+  },
+  "built-ins/Array/prototype/findLast": {
+    "units": 45,
+    "run": 2
+  },
+  "built-ins/Array/prototype/findLastIndex": {
+    "units": 45,
+    "run": 2
+  },
+  "built-ins/Array/prototype/at": {
+    "units": 45,
+    "run": 4
+  },
+  "built-ins/Array/prototype/indexOf": {
+    "units": 282,
+    "run": 56
+  },
+  "built-ins/Array/prototype/join": {
+    "units": 51,
+    "run": 0
+  },
+  "built-ins/String/prototype/startsWith": {
+    "units": 30,
+    "run": 24
+  },
+  "built-ins/String/prototype/endsWith": {
+    "units": 33,
+    "run": 27
+  },
+  "built-ins/String/prototype/includes": {
+    "units": 34,
+    "run": 27
+  },
+  "built-ins/String/prototype/trim": {
+    "units": 129,
+    "run": 72
+  },
+  "built-ins/String/prototype/trimStart": {
+    "units": 27,
+    "run": 0
+  },
+  "built-ins/String/prototype/trimEnd": {
+    "units": 27,
+    "run": 0
+  },
+  "built-ins/String/prototype/toLowerCase": {
+    "units": 194,
+    "run": 171
+  },
+  "built-ins/String/prototype/toUpperCase": {
+    "units": 173,
+    "run": 150
+  },
+  "built-ins/String/prototype/split": {
+    "units": 385,
+    "run": 26
+  },
+  "built-ins/String/prototype/slice": {
+    "units": 29,
+    "run": 1
+  },
+  "built-ins/String/prototype/substring": {
+    "units": 37,
+    "run": 1
+  },
+  "built-ins/String/prototype/indexOf": {
+    "units": 132,
+    "run": 18
+  },
+  "built-ins/String/prototype/lastIndexOf": {
+    "units": 21,
+    "run": 1
+  },
+  "built-ins/String/prototype/charAt": {
+    "units": 31,
+    "run": 12
+  },
+  "built-ins/String/prototype/charCodeAt": {
+    "units": 29,
+    "run": 9
+  },
+  "built-ins/String/prototype/codePointAt": {
+    "units": 46,
+    "run": 22
+  },
+  "built-ins/String/prototype/at": {
+    "units": 34,
+    "run": 13
+  },
+  "built-ins/String/prototype/padStart": {
+    "units": 22,
+    "run": 12
+  },
+  "built-ins/String/prototype/padEnd": {
+    "units": 22,
+    "run": 12
+  },
+  "built-ins/String/prototype/repeat": {
+    "units": 13,
+    "run": 9
+  },
+  "built-ins/String/prototype/replace": {
+    "units": 102,
+    "run": 0
+  },
+  "built-ins/String/prototype/replaceAll": {
+    "units": 102,
+    "run": 7
+  },
+  "built-ins/String/prototype/concat": {
+    "units": 19,
+    "run": 4
+  },
+  "built-ins/Object/keys": {
+    "units": 86,
+    "run": 6
+  },
+  "built-ins/Object/values": {
+    "units": 43,
+    "run": 0
+  },
+  "built-ins/Object/entries": {
+    "units": 64,
+    "run": 0
+  },
+  "built-ins/Array/isArray": {
+    "units": 32,
+    "run": 16
+  }
+}

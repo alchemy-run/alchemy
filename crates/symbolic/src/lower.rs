@@ -166,6 +166,10 @@ struct Lowering<'a> {
     prelude: Option<Sym>,
     /// What a file of the prelude declares: each is a function of its module.
     own: FxHashMap<String, String>,
+    /// Where each line of the file ends.
+    ends: Vec<usize>,
+    /// What stands for half a letter in a text of this file: see where the file is read.
+    half: Option<char>,
     /// What a file of the prelude imports from another: a module, or one thing of one.
     ambient: FxHashMap<String, (Sym, Option<Sym>)>,
 }
@@ -407,6 +411,88 @@ pub fn prelude(source: &str, module: &str, file: u32, names: &Names) -> Result<M
     )
 }
 
+/// The tree as JSON this can read. JSON has no way to hold half a letter that stands alone,
+/// which is written as a mark, and a text that has one is not read. And a number too big
+/// to hold is written as nothing: what it is is read from how the code writes it.
+fn halves_marked(json: &str, mark: Option<char>) -> String {
+    let bytes = json.as_bytes();
+    let unit = |at: usize| -> Option<u32> {
+        (bytes.get(at) == Some(&b'\\') && bytes.get(at + 1) == Some(&b'u'))
+            .then(|| json.get(at + 2..at + 6))
+            .flatten()
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+    };
+    let mut out = String::with_capacity(json.len());
+    let mut at = 0;
+    let mut text = false;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if !text {
+            // A number, where one can start: after what opens a value.
+            let starts = (byte.is_ascii_digit() || byte == b'-')
+                && matches!(out.as_bytes().last(), Some(b':' | b'[' | b','));
+            if starts {
+                let end = (at..bytes.len())
+                    .find(|end| !matches!(bytes[*end], b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E'))
+                    .unwrap_or(bytes.len());
+                let number = &json[at..end];
+                out.push_str(if number.parse::<f64>().is_ok_and(f64::is_finite) {
+                    number
+                } else {
+                    "null"
+                });
+                at = end;
+                continue;
+            }
+            text = byte == b'"';
+            out.push(byte as char);
+            at += 1;
+            continue;
+        }
+        if byte == b'"' {
+            text = false;
+            out.push('"');
+            at += 1;
+            continue;
+        }
+        if byte != b'\\' {
+            // Whole letters are copied as they are: a byte that starts one is followed by its rest.
+            let next = (at + 1..=bytes.len())
+                .find(|end| json.is_char_boundary(*end))
+                .unwrap_or(bytes.len());
+            out.push_str(&json[at..next]);
+            at = next;
+            continue;
+        }
+        match (unit(at), mark) {
+            (Some(0xd800..=0xdbff), Some(mark)) => match unit(at + 6) {
+                Some(0xdc00..=0xdfff) => {
+                    out.push_str(&json[at..at + 12]);
+                    at += 12;
+                }
+                _ => {
+                    out.push(mark);
+                    at += 6;
+                }
+            },
+            (Some(0xdc00..=0xdfff), Some(mark)) => {
+                out.push(mark);
+                at += 6;
+            }
+            (Some(_), _) => {
+                out.push_str(&json[at..at + 6]);
+                at += 6;
+            }
+            // Any other escape is two bytes: the next is not one that starts another.
+            (None, _) => {
+                out.push_str(&json[at..(at + 2).min(bytes.len())]);
+                at += 2;
+            }
+        }
+    }
+    out
+}
+
 fn lowered(
     source: &str,
     path: &str,
@@ -428,7 +514,13 @@ fn lowered(
                 .unwrap_or_default()
         ));
     }
-    let tree: Json = serde_json::from_str(&parsed.program.to_estree_json(true, true))
+    // A text may be written with half a letter in it, which no text here can hold: each
+    // is read as a mark no other text of the file has, and a literal with the mark is
+    // one the engine does not run.
+    let half = ['\u{e000}', '\u{e001}', '\u{f8ff}', '\u{e123}']
+        .into_iter()
+        .find(|mark| !source.contains(*mark));
+    let tree: Json = serde_json::from_str(&halves_marked(&parsed.program.to_estree_json(true, true), half))
         .map_err(|error| error.to_string())?;
     let mut lowering = Lowering {
         names,
@@ -446,6 +538,12 @@ fn lowered(
         prelude,
         own: Default::default(),
         ambient: Default::default(),
+        half,
+        ends: source
+            .bytes()
+            .enumerate()
+            .filter_map(|(at, byte)| (byte == b'\n').then_some(at))
+            .collect(),
     };
     if prelude.is_some() {
         for name in ["Internal", "Math", "Object", "Optic", "Schema"]
@@ -528,7 +626,7 @@ fn lowered(
                     _ => None,
                 };
                 if let (Some(named), Some(local)) = (named, specifier["local"]["name"].as_str())
-                    && named != local
+                    && named.starts_with(|first: char| first.is_ascii_uppercase())
                 {
                     let alias = (lowering.names.of(local), lowering.names.of(named));
                     module.aliases.push(alias);
@@ -740,12 +838,8 @@ fn lowered(
 impl Lowering<'_> {
     fn line(&self, node: &Json) -> u32 {
         let start = node["start"].as_u64().unwrap_or(0) as usize;
-        self.file * FILE
-            + 1
-            + self.source.as_bytes()[..start.min(self.source.len())]
-                .iter()
-                .filter(|byte| **byte == b'\n')
-                .count() as u32
+        // How many lines end before it: each is looked up, not counted again from the top.
+        self.file * FILE + 1 + self.ends.partition_point(|end| *end < start) as u32
     }
 
     fn no(&mut self, node: &Json, what: &str) -> Expr {
@@ -838,13 +932,16 @@ impl Lowering<'_> {
     }
 
     fn key(&mut self, node: &Json) -> Sym {
-        let text = node["name"]
-            .as_str()
-            .map(str::to_string)
-            .unwrap_or_else(|| match &node["value"] {
-                Json::String(text) => text.clone(),
-                other => other.to_string(),
-            });
+        let text = node["name"].as_str().map(str::to_string).unwrap_or_else(|| {
+            match (&node["bigint"], &node["value"]) {
+                // A whole number of any size names the field its digits write.
+                (Json::String(digits), _) => digits.clone(),
+                (_, Json::String(text)) => text.clone(),
+                // A number names the field JavaScript writes it as: `1.50` is `1.5`.
+                (_, Json::Number(number)) => written(number.as_f64().unwrap_or(f64::NAN)),
+                (_, other) => other.to_string(),
+            }
+        });
         self.versioned |= text == "version";
         self.names.of(&text)
     }
@@ -1228,12 +1325,34 @@ impl Lowering<'_> {
         }
         match node["type"].as_str() {
             Some("Literal") => match &node["value"] {
+                Json::String(text) if self.half.is_some_and(|half| text.contains(half)) => {
+                    self.no(node, "a text that holds half a letter")
+                }
                 Json::String(text) => Expr::Lit(Value::str(text)),
                 Json::Bool(value) => Expr::Lit(Value::Bool(*value)),
                 Json::Number(number) => Expr::Lit(Value::Num(number.as_f64().unwrap_or(f64::NAN))),
                 Json::Null if node["raw"] == "null" => Expr::Lit(Value::Null),
+                // A number too big to hold is written out in the code: it is infinite.
+                Json::Null
+                    if node["raw"]
+                        .as_str()
+                        .is_some_and(|raw| raw.parse::<f64>().is_ok_and(f64::is_infinite)) =>
+                {
+                    Expr::Lit(Value::Num(f64::INFINITY))
+                }
                 _ => self.no(node, "a literal that is no text, number, boolean or null"),
             },
+            Some("TemplateLiteral")
+                if self.half.is_some_and(|half| {
+                    node["quasis"].as_array().into_iter().flatten().any(|quasi| {
+                        quasi["value"]["cooked"]
+                            .as_str()
+                            .is_some_and(|text| text.contains(half))
+                    })
+                }) =>
+            {
+                self.no(node, "a text that holds half a letter")
+            }
             Some("TemplateLiteral") if node["expressions"].as_array().is_some_and(Vec::is_empty) => {
                 Expr::Lit(Value::str(
                     node["quasis"][0]["value"]["cooked"].as_str().unwrap_or(""),

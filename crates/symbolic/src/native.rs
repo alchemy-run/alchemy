@@ -39,6 +39,9 @@ pub const NAMES: &[&str] = &[
     "callable",
     "gen",
     "isEffect",
+    "isFinite",
+    "isNaN",
+    "isSafeInteger",
 ];
 
 thread_local! {
@@ -70,6 +73,77 @@ pub const LIST: &[&str] = &[
     "indexOf",
     "join",
 ];
+
+/// The names the language has of its own that the library has a module under too.
+pub const GLOBALS: &[&str] = &["Array", "String", "Number", "Boolean", "Function"];
+
+/// What the language gives every object.
+pub const OBJECT: &[&str] = &[
+    "constructor",
+    "toString",
+    "toLocaleString",
+    "valueOf",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "__proto__",
+];
+
+/// What the language gives every list.
+pub const LISTS: &[&str] = &[
+    "copyWithin",
+    "entries",
+    "fill",
+    "flat",
+    "forEach",
+    "keys",
+    "lastIndexOf",
+    "pop",
+    "push",
+    "reduceRight",
+    "reverse",
+    "shift",
+    "sort",
+    "splice",
+    "toReversed",
+    "toSorted",
+    "toSpliced",
+    "unshift",
+    "values",
+    "with",
+];
+
+/// What the language gives every text.
+pub const TEXTS: &[&str] = &[
+    "anchor",
+    "big",
+    "blink",
+    "bold",
+    "fixed",
+    "fontcolor",
+    "fontsize",
+    "isWellFormed",
+    "italics",
+    "link",
+    "localeCompare",
+    "match",
+    "matchAll",
+    "normalize",
+    "search",
+    "small",
+    "strike",
+    "sub",
+    "substr",
+    "sup",
+    "toLocaleLowerCase",
+    "toLocaleUpperCase",
+    "toWellFormed",
+    "trimLeft",
+    "trimRight",
+];
+
+/// What the language gives every number.
+pub const NUMBERS: &[&str] = &["toExponential", "toFixed", "toPrecision"];
 
 /// What a text is asked that the engine answers.
 pub const TEXT: &[&str] = &[
@@ -198,10 +272,19 @@ impl Program {
                 let by = next();
                 Ok(lib(Lib::Dual(by, next())))
             }
-            "typeof" => Ok(Value::str(match self.kind_of_value(&next()) {
-                "null" | "array" => "object",
-                kind => kind,
-            })),
+            "typeof" => {
+                let value = next();
+                // What a module is to the language depends on which it is.
+                if let Value::Lib(inner) = &value
+                    && matches!(&**inner, Lib::Module(_) | Lib::Schema(_))
+                {
+                    return unread(line, "typeof a module or a schema of the library");
+                }
+                Ok(Value::str(match self.kind_of_value(&value) {
+                    "null" | "array" => "object",
+                    kind => kind,
+                }))
+            }
             "kind" => Ok(Value::str(self.kind_of_value(&next()))),
             "throw" => match next() {
                 Value::Str(what) => unread(line, format!("{what}, which throws")),
@@ -613,6 +696,17 @@ impl Program {
                 },
                 _ => Ok(Value::Bool(false)),
             },
+            "isFinite" => Ok(Value::Bool(
+                matches!(next(), Value::Num(number) if number.is_finite()),
+            )),
+            "isNaN" => Ok(Value::Bool(
+                matches!(next(), Value::Num(number) if number.is_nan()),
+            )),
+            "isSafeInteger" => Ok(Value::Bool(matches!(
+                next(),
+                Value::Num(number)
+                    if number.is_finite() && number.fract() == 0.0 && number.abs() <= 9_007_199_254_740_991.0
+            ))),
             "isInteger" => Ok(Value::Bool(
                 matches!(next(), Value::Num(number) if number.is_finite() && number.fract() == 0.0),
             )),

@@ -75,6 +75,10 @@ pub struct Request {
     /// Whether to prove what can be proved: the rules an aggregate declares of itself.
     #[serde(default = "yes")]
     pub proofs: bool,
+    /// How many of the calls of each handler and each rule a search makes to write down,
+    /// with what each was given and what it gave: for holding them to the code as it runs.
+    #[serde(default)]
+    pub samples: usize,
     /// The ways of proving to try, each by its name in `prove::PASSES`: all of them, left
     /// out. For holding each to what it proves by itself.
     pub passes: Option<Vec<String>>,
@@ -514,6 +518,8 @@ pub struct Model {
     pub histories: Vec<Sym>,
     /// Some code reads a `version`: each instance keeps how many events it has recorded.
     pub versioned: bool,
+    /// How many calls of each handler and rule to write down: see `Request.samples`.
+    pub samples: usize,
     /// The views some policy or saga reads, each with what reads it. A platform gives a view
     /// an event a moment after it is recorded, so what reads one of these can read it as it
     /// was before: a search has such a view catch up as a step of its own.
@@ -584,6 +590,10 @@ pub struct Report {
     /// of its fields, and who sends them.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub tried: serde_json::Value,
+    /// Calls of the model's handlers and rules a search made, each with what it was given
+    /// and what it gave, where the request asks for some.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub samples: Vec<serde_json::Value>,
     /// What the commands sent came to, where the request asks: each event a command
     /// recorded, each rejection it was refused with and each state an instance came to be
     /// in, with the shortest sequence found that gets there.
@@ -1863,6 +1873,7 @@ impl Model {
                 .collect(),
             histories,
             versioned: program.module.versioned,
+            samples: request.samples,
             lagged: views
                 .iter()
                 .map(|view| {

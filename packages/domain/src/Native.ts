@@ -192,6 +192,14 @@ export interface Options {
    */
   readonly proofs?: boolean;
   /**
+   * How many calls of each `decide` and of each rule the search makes to
+   * write down in `Report.samples`, with what each was given and what it
+   * gave: `Verify` makes them again of the code itself, and says where the
+   * engine read it otherwise.
+   * @default 0
+   */
+  readonly samples?: number;
+  /**
    * Also report what the commands come to: each event a command records, each
    * rejection it is refused with and each state an instance comes to be in,
    * with the shortest sequence found that gets there. This is a search of
@@ -321,6 +329,8 @@ export interface Report {
     readonly complete: boolean;
     readonly reached: ReadonlyArray<Reached>;
   };
+  /** Calls of the model's handlers and rules the search made: see `Options.samples`. */
+  readonly samples?: ReadonlyArray<unknown>;
   /**
    * What a search sends: each command a caller can send, with the values tried
    * for each field of its input, and who sends them.
@@ -1127,6 +1137,7 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
     })),
     ...(options.rewrites === undefined ? {} : { runRewrites: options.rewrites }),
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
+    ...(options.samples === undefined ? {} : { samples: options.samples }),
     ...(options.passes === undefined ? {} : { passes: options.passes }),
     ...(options.exact === true ? { exact: true } : {}),
     ...(options.solver === undefined ? fallback() : { solver: options.solver }),

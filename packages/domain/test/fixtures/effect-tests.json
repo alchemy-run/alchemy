@@ -1,0 +1,90 @@
+{
+  "Array": {
+    "units": 643,
+    "run": 466
+  },
+  "Boolean": {
+    "units": 82,
+    "run": 79
+  },
+  "Brand": {
+    "units": 34,
+    "run": 17
+  },
+  "Combiner": {
+    "units": 9,
+    "run": 9
+  },
+  "Data": {
+    "units": 36,
+    "run": 15
+  },
+  "Equal": {
+    "units": 35,
+    "run": 0
+  },
+  "Equivalence": {
+    "units": 55,
+    "run": 38
+  },
+  "Filter": {
+    "units": 2,
+    "run": 2
+  },
+  "Function": {
+    "units": 54,
+    "run": 40
+  },
+  "Match": {
+    "units": 39,
+    "run": 23
+  },
+  "Number": {
+    "units": 177,
+    "run": 132
+  },
+  "Option": {
+    "units": 201,
+    "run": 180
+  },
+  "Order": {
+    "units": 62,
+    "run": 52
+  },
+  "Ordering": {
+    "units": 15,
+    "run": 15
+  },
+  "Predicate": {
+    "units": 0,
+    "run": 0
+  },
+  "Record": {
+    "units": 108,
+    "run": 32
+  },
+  "Reducer": {
+    "units": 3,
+    "run": 3
+  },
+  "Result": {
+    "units": 158,
+    "run": 129
+  },
+  "String": {
+    "units": 260,
+    "run": 207
+  },
+  "Struct": {
+    "units": 42,
+    "run": 36
+  },
+  "Tuple": {
+    "units": 28,
+    "run": 24
+  },
+  "UndefinedOr": {
+    "units": 24,
+    "run": 23
+  }
+}

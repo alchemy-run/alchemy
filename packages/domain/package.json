@@ -118,6 +118,7 @@
     "alchemy": "workspace:*",
     "effect": "catalog:",
     "foldkit": "catalog:",
+    "oxc-parser": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   },

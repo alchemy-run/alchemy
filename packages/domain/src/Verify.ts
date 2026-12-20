@@ -39,6 +39,7 @@ import * as Prove from "./Prove.ts";
 import * as Lock from "./Prove/internal/Lock.ts";
 import { Story } from "./Story.ts";
 import * as Confirm from "./Verify/internal/Confirm.ts";
+import * as Handlers from "./Verify/internal/Handlers.ts";
 import * as Histories from "./Verify/internal/Histories.ts";
 import * as Recorded from "./Verify/internal/Recorded.ts";
 
@@ -1007,6 +1008,14 @@ export const send = Confirm.send;
  */
 export const walk = Confirm.walks;
 
+/**
+ * Make each call of a handler the engine wrote down again of the code itself: see
+ * `Report.handlers`.
+ *
+ * @internal
+ */
+export const handlers = Handlers.check;
+
 /** One rule of the model, and how far it is known to hold. */
 export interface Rule {
   /** `Account.NeverOverdrawn`, or `Bank.NoTransferLeftPending`. */
@@ -1137,6 +1146,18 @@ export interface Report {
   readonly reached?: Reach;
   /** Each rewrite and compaction of the model, and whether it keeps the rules of its aggregate. */
   readonly changes: ReadonlyArray<Kept>;
+  /**
+   * The engine's reading of the model's code, held to the code: each call of a
+   * `decide` and of a rule the search made is made again of the real function,
+   * in this process. `same` came to the same, `differs` did not, which is a
+   * fault of the engine and fails the check, and `left` are the kinds of call
+   * the code cannot be made of alone, each with why.
+   */
+  readonly handlers: {
+    readonly same: number;
+    readonly differs: ReadonlyArray<string>;
+    readonly left: ReadonlyArray<string>;
+  };
   /**
    * With `Options.real`: what runs of the real model at random found. `sent`
    * is the commands sent in all, and `broke` each rule a run broke, with the
@@ -1270,9 +1291,11 @@ export const report = (
       assumed,
       refuted,
       reach,
+      samples,
       questions: _questions,
       ...search
     } = yield* Native.check(model, {
+      samples: 4,
       ...engine,
       source,
       apis,
@@ -1349,6 +1372,8 @@ export const report = (
             reading: {},
           });
     const changes = keptBy(model, rules, options.rewrites !== false);
+    // Each call of a handler the search made, made again of the code itself.
+    const held = Handlers.check(model, (samples ?? []) as ReadonlyArray<Handlers.Sample>);
     // The real model, run at random with what the engine sent.
     const asked = real?.walks ?? {};
     const walked =
@@ -1394,6 +1419,7 @@ export const report = (
       model: model.modelName,
       rules,
       changes,
+      handlers: held,
       ...(reach === undefined ? {} : { reached: reachOf(model, reach) }),
       ...(walked === undefined
         ? {}
@@ -1474,6 +1500,12 @@ export const report = (
             : [
                 `${one.rule}: a run of the real model breaks it, by ${one.commands.join(" ; ")}, and the engine says ${one.standing === "unknown" ? "nothing of it" : one.standing}${one.standing === "proved" ? ": the proof is wrong, and that is a fault of the engine to report" : ""}`,
               ],
+        ),
+        // The engine made something else of a handler than the code does: nothing it says
+        // of the model stands on that reading.
+        ...held.differs.map(
+          (one) =>
+            `the engine does not read the code as it runs, which is a fault of the engine to report: ${one}`,
         ),
         ...required(rules, require),
         ...unlocked.reasons,
@@ -1722,6 +1754,15 @@ const renderModel = (report: Report): string => {
           search.complete ? "" : ", and it stopped at the most it holds"
         }, in ${(search.millis / 1000).toFixed(1)}s`,
   );
+  if (report.handlers.same + report.handlers.differs.length > 0)
+    out.push(
+      "",
+      `Held the engine's reading to the code: ${count(report.handlers.same)} calls of its handlers and rules made again of the code itself${
+        report.handlers.differs.length === 0
+          ? ", each the same"
+          : `, and ${count(report.handlers.differs.length)} came to something else`
+      }`,
+    );
   if (report.unread.length > 0)
     out.push("", "It did not run", ...report.unread.map((what) => `  - ${what}`));
   if (report.undone.length > 0)

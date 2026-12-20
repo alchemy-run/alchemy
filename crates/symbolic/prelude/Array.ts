@@ -517,7 +517,16 @@ export const difference = dual(2, (self, that) => {
   );
 });
 export const empty = () => [];
-export const of = (a) => [a];
+// The language's own `Array.of` makes a list of all it is given, and the library's of the
+// first: with one value the two are the same, and with any other count it is not said which.
+export const of = (...elements) => {
+  if (elements.length !== 1) {
+    return Internal.unread(
+      "Array.of with other than one value: the language's and the library's differ",
+    );
+  }
+  return elements;
+};
 export const map = dual(2, (self, f) => self.map(f));
 export const flatMap = dual(2, (self, f) => {
   const out = [];

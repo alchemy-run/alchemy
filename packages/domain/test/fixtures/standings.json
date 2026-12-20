@@ -197,17 +197,15 @@
   "Gate.Gates": {
     "NoGateFires": "checked: the proof is not followed through Arm: line 34, `LATE` is something only a search runs",
     "models reached": 4,
-    "not run": [
-      "Gate.model.ts:34: LATE, which the engine did not make: Gate.model.ts:23: DateTime.makeUnsafe, which the engine has no model for"
-    ]
+    "not run": ["Gate.model.ts:34: DateTime.isGreaterThan, which the engine has no model for"]
+  },
+  "Guestbook.Visits": {
+    "SignedTheDayItOpened": "reached",
+    "models reached": 14
   },
   "Guestbook.LaterVisits": {
     "SignedTheDayItOpened": "reached",
     "SignedTheNextDay": "reached",
-    "models reached": 14
-  },
-  "Guestbook.Visits": {
-    "SignedTheDayItOpened": "reached",
     "models reached": 14
   },
   "Hold.Wallets": {
@@ -718,6 +716,20 @@
       "CountedWithALoop is a rule the engine does not run: Split.model.ts:15: a statement the engine does not run: TryStatement"
     ]
   },
+  "Spool.Renaming": {
+    "Renamed.NeverUnwound": "broken",
+    "models reached": 6,
+    "taken for granted": [
+      "no instance of Renamed records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
+  "Spool.Spacing": {
+    "Spaced.OneTurn": "broken",
+    "models reached": 6,
+    "taken for granted": [
+      "no instance of Spaced records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
+    ]
+  },
   "Spout.Spout": {
     "PurseNeverOverdrawn": "broken",
     "PurseHoldsWhatCameIn": "broken",
@@ -824,26 +836,12 @@
   "Wary.Wary": {
     "APlacedOrderIsHeld": "checked: Place is not shown to keep it",
     "models reached": 26,
-    "not run": ["Wary.model.ts:19: Duration.millis, which the engine has no model for"]
+    "not run": ["Wary.model.ts:17: Effect.race, which the engine has no model for"]
   },
   "Wire.Wires": {
     "NoMoneyIsLostInFlight": "broken",
     "ThePursesHoldWhatWasPutIn": "broken",
     "Purse.NeverNegative": "checked: Fund is not shown to keep it",
     "models reached": 167
-  },
-  "Spool.Renaming": {
-    "Renamed.NeverUnwound": "broken",
-    "models reached": 6,
-    "taken for granted": [
-      "no instance of Renamed records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
-    ]
-  },
-  "Spool.Spacing": {
-    "Spaced.OneTurn": "broken",
-    "models reached": 6,
-    "taken for granted": [
-      "no instance of Spaced records 4,294,967,296 events: no step takes a whole number it holds more than 1048576 past the largest it held, so until then each is one JavaScript holds exactly"
-    ]
   }
 }

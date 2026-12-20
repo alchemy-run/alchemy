@@ -366,6 +366,7 @@ fn main() {
         }
     }
     report.tried = tried;
+    report.samples = engine::explicit::sampled();
     // What everything the callers can send comes to is a search of its own: one that
     // leaves nothing out for the rules, and goes to the depth whatever it finds broken.
     if let Some(depth) = request.reach {

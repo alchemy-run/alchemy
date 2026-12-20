@@ -1142,6 +1142,31 @@ fn apply(
             program.names.text(tag)
         )));
     };
+    let names = &program.names;
+    // What a call of `decide` is written down as, with what it came to.
+    let version = state
+        .instances
+        .iter()
+        .find(|one| one.aggregate == aggregate && one.id == id)
+        .map_or(0, |one| one.version);
+    let now = time(model, state);
+    let decided_as = |came: &str, what: serde_json::Value, after: Option<&Value>| {
+        serde_json::json!({
+            "kind": "decide",
+            "aggregate": names.text(aggregate),
+            "command": command.json(names),
+            "before": current.json(names),
+            "now": now,
+            "version": version,
+            "contexts": contexts
+                .iter()
+                .map(|(name, value)| (names.text(*name).to_string(), value.json(names)))
+                .collect::<serde_json::Map<_, _>>(),
+            came: what,
+            "after": after.map(|after| after.json(names)),
+        })
+    };
+    let kind = |came: &str| format!("decide {} {} {came}", names.text(aggregate), names.text(tag));
     let events = match decided(
         model,
         decide,
@@ -1154,12 +1179,18 @@ fn apply(
     )? {
         Err(rejection) => {
             came(model, Some(aggregate), tag, Kind::Rejects, &rejection);
+            sample(model, kind("rejects"), || {
+                decided_as("rejected", rejection.json(names), None)
+            });
             return Ok(Outcome::Rejected(rejection));
         }
         Ok(Value::Arr(events)) => events,
         // A rejection is returned, not thrown: nothing is recorded.
         Ok(rejection @ Value::Obj(_)) => {
             came(model, Some(aggregate), tag, Kind::Rejects, &rejection);
+            sample(model, kind("rejects"), || {
+                decided_as("rejected", rejection.json(names), None)
+            });
             return Ok(Outcome::Rejected(rejection));
         }
         Ok(_) => {
@@ -1168,8 +1199,23 @@ fn apply(
             ));
         }
     };
+    let recorded = serde_json::Value::Array(events.iter().map(|event| event.json(names)).collect());
+    if events.is_empty() {
+        sample(model, kind("records"), || {
+            decided_as("recorded", recorded.clone(), Some(&current))
+        });
+    }
     if !events.is_empty() {
         commit(model, state, aggregate, &id, &events)?;
+        if let Ok(at) = state
+            .instances
+            .binary_search_by(|one| (one.aggregate, &*one.id).cmp(&(aggregate, &*id)))
+        {
+            let after = state.instances[at].state.clone();
+            sample(model, kind("records"), || {
+                decided_as("recorded", recorded, Some(&after))
+            });
+        }
         for event in events.iter() {
             came(model, Some(aggregate), tag, Kind::Records, event);
         }
@@ -1514,7 +1560,47 @@ fn ready(model: &Model, state: &State, task: &Task) -> bool {
         .any(|(of, at, named, _)| *of == saga.name && Some(at) == key.as_ref() && named == waiting)
 }
 
+/// Calls of the model's handlers and rules, written down as a search makes them: each
+/// thread writes down the first few of each kind it makes, and they are put together.
+static SAMPLES: std::sync::Mutex<Vec<(String, serde_json::Value)>> = std::sync::Mutex::new(Vec::new());
+
+/// Write a call down, where fewer of its kind than are asked for have been by this thread.
+fn sample(model: &Model, kind: String, made: impl FnOnce() -> serde_json::Value) {
+    // What is run to find the values to try is not a call the search makes.
+    if model.samples == 0 || crate::scope::weighing() {
+        return;
+    }
+    let wanted = SEEN.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        let count = seen.entry(kind.clone()).or_insert(0usize);
+        *count += 1;
+        *count <= model.samples
+    });
+    if wanted {
+        let made = made();
+        SAMPLES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((kind, made));
+    }
+}
+
+/// The calls written down: so many of each kind, the same ones every time the same calls
+/// were made.
+pub fn sampled() -> Vec<serde_json::Value> {
+    let mut all = std::mem::take(&mut *SAMPLES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    let mut keyed: Vec<(String, String, serde_json::Value)> = all
+        .drain(..)
+        .map(|(kind, made)| (kind, made.to_string(), made))
+        .collect();
+    keyed.sort_by(|left, right| (&left.0, &left.1).cmp(&(&right.0, &right.1)));
+    keyed.dedup_by(|left, right| left.0 == right.0 && left.1 == right.1);
+    keyed.into_iter().map(|(_, _, made)| made).collect()
+}
+
 thread_local! {
+    /// How many calls of each kind this thread has written down.
+    static SEEN: std::cell::RefCell<FxHashMap<String, usize>> = std::cell::RefCell::new(FxHashMap::default());
     /// The aggregate rules the command being applied broke, each by its place among the model's.
     static BROKE: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
     /// What the commands applied since the last was taken came to, where that is asked for.
@@ -1605,7 +1691,23 @@ fn look(
             after.clone()
         };
         // A rule the engine does not run is not passed off as broken, nor as checked.
-        match decided(model, &check.rule, vec![given], contexts) {
+        let ran = decided(model, &check.rule, vec![given], contexts);
+        if let Ok(Ok(held)) = &ran {
+            sample(model, format!("rule {} {}", check.name, held.truthy()), || {
+                serde_json::json!({
+                    "kind": "rule",
+                    "rule": check.name,
+                    "aggregate": names.text(of),
+                    "transition": check.transition,
+                    "before": before.json(names),
+                    "after": after.json(names),
+                    "command": command.json(names),
+                    "events": events.iter().map(|event| event.json(names)).collect::<Vec<_>>(),
+                    "held": held.truthy(),
+                })
+            });
+        }
+        match ran {
             Ok(Ok(held)) if !held.truthy() => BROKE.with(|broke| broke.borrow_mut().push(at)),
             Err(stop) => unran(model, &check.name, &stop),
             _ => {}
@@ -2643,6 +2745,7 @@ impl Engine for Explicit {
             refuted: Vec::new(),
             questions: None,
             tried: serde_json::Value::Null,
+            samples: Vec::new(),
             reach: None,
             reached: model
                 .aggregates

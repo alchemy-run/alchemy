@@ -195,9 +195,20 @@ impl Program {
             globals.insert(sym, lib(Lib::Module(sym)));
         }
         // A module of the library under another name is that module.
+        let library = globals.clone();
         for (alias, module) in &module.aliases {
-            if let Some(known) = globals.get(module).cloned() {
+            if let Some(known) = library.get(module).cloned() {
                 globals.insert(*alias, known);
+            }
+        }
+        // The language has an `Array`, a `String`, a `Number`, a `Boolean` and a `Function`
+        // of its own, and the library a module under each of those names: a name the model
+        // does not import from the library is the language's.
+        for name in crate::native::GLOBALS {
+            let sym = names.of(name);
+            if !module.aliases.iter().any(|(alias, _)| *alias == sym) {
+                let own = names.of(&format!("global:{name}"));
+                globals.insert(sym, lib(Lib::Module(own)));
             }
         }
         for sym in module.classes.keys() {
@@ -226,6 +237,8 @@ impl Program {
         }
         GIVEN.store(given.0, std::sync::atomic::Ordering::Relaxed);
         crate::ir::TAG.store(tag.0, std::sync::atomic::Ordering::Relaxed);
+        crate::ir::TO_STRING.store(names.of("toString").0, std::sync::atomic::Ordering::Relaxed);
+        crate::ir::VALUE_OF.store(names.of("valueOf").0, std::sync::atomic::Ordering::Relaxed);
         let mut program = Program {
             names,
             module,
@@ -419,7 +432,26 @@ impl Program {
                         Value::Undef | Value::Null => {
                             return unread(0, "null or undefined taken apart, which throws");
                         }
-                        _ => Value::Undef,
+                        // A list or a text taken apart by a place: what is at it.
+                        other @ (Value::Arr(_) | Value::Str(_))
+                            if self.names.text(key).parse::<u32>().is_ok() =>
+                        {
+                            let at = self.names.text(key).parse::<u32>().unwrap_or(0);
+                            self.eval(
+                                &Expr::Index(
+                                    Box::new(Expr::Lit(other.clone())),
+                                    Box::new(Expr::Lit(Value::Num(f64::from(at)))),
+                                ),
+                                &Env::default(),
+                                &mut None,
+                            )?
+                        }
+                        // Anything else is read as a field of it is anywhere.
+                        other => self.eval(
+                            &Expr::Member(Box::new(Expr::Lit(other.clone())), key),
+                            &Env::default(),
+                            &mut None,
+                        )?,
                     };
                     env = self.bind(inner, field, env)?;
                 }
@@ -1113,6 +1145,17 @@ impl Program {
             },
             Lib::Match(cases, other) => self.matched(&first(&mut args), cases, other.as_ref(), line, host),
             Lib::Native(name) => self.native(name, args, line, host),
+            // `String(value)`, `Number(value)` and `Boolean(value)`, of the language's own.
+            Lib::Module(module) if self.names.text(*module).starts_with("global:") => {
+                match &self.names.text(*module)["global:".len()..] {
+                    "String" if args.is_empty() => Ok(Value::str("")),
+                    "Number" if args.is_empty() => Ok(Value::Num(0.0)),
+                    "String" => self.native("string", args, line, host),
+                    "Number" => self.native("number", args, line, host),
+                    "Boolean" => Ok(Value::Bool(first(&mut args).truthy())),
+                    other => unread(line, format!("{other}(…), which the engine does not run")),
+                }
+            }
             Lib::Callable(function, _) => self.call(function, args, line, host),
             // Written both ways: with all it takes it is called, and without the value it
             // works on it waits for it.
@@ -1515,7 +1558,8 @@ impl Program {
             },
             // The place of the first item that is the same: what is no number is never found.
             "indexOf" => {
-                for (at, item) in items.iter().enumerate() {
+                let from = self.from(args.first(), items.len(), line)?;
+                for (at, item) in items.iter().enumerate().skip(from) {
                     match item.same(&function) {
                         Some(true) => return Ok(Value::Num(at as f64)),
                         Some(false) => {}
@@ -1572,7 +1616,8 @@ impl Program {
             // A list holds what is the same as one of its items, and there what is no number
             // is itself.
             "includes" => {
-                for item in items.iter() {
+                let from = self.from(args.first(), items.len(), line)?;
+                for item in items.iter().skip(from) {
                     let found = match (item, &function) {
                         (Value::Num(a), Value::Num(b)) => a == b || (a.is_nan() && b.is_nan()),
                         (a, b) => match a.same(b) {
@@ -1644,6 +1689,47 @@ impl Program {
     }
 
     /// Whether an object is one the library made, which can be piped: an option or a result.
+    /// Where a search of a list starts: the place given, counted from the end where it is
+    /// below nothing.
+    fn from(&self, given: Option<&Value>, length: usize, line: u32) -> Res<usize> {
+        match given {
+            None | Some(Value::Undef) => Ok(0),
+            Some(Value::Num(at)) => {
+                let at = if at.is_nan() { 0.0 } else { at.trunc() };
+                let at = if at < 0.0 {
+                    (length as f64 + at).max(0.0)
+                } else {
+                    at
+                };
+                Ok(at.min(length as f64) as usize)
+            }
+            Some(_) => unread(line, "a place to search from that is no number"),
+        }
+    }
+
+    /// What the language itself gives under a name of its own: `Number.isInteger`.
+    fn language(&self, of: &str, member: &str) -> Option<Value> {
+        let number = |value: f64| Some(Value::Num(value));
+        match (of, member) {
+            ("Array", "isArray") => self
+                .library_of(self.names.find("Array")?, self.names.find("isArray")?)
+                .and_then(Result::ok),
+            ("Number", "isInteger") => Some(lib(Lib::Native("isInteger"))),
+            ("Number", "isFinite") => Some(lib(Lib::Native("isFinite"))),
+            ("Number", "isNaN") => Some(lib(Lib::Native("isNaN"))),
+            ("Number", "isSafeInteger") => Some(lib(Lib::Native("isSafeInteger"))),
+            ("Number", "MAX_SAFE_INTEGER") => number(9_007_199_254_740_991.0),
+            ("Number", "MIN_SAFE_INTEGER") => number(-9_007_199_254_740_991.0),
+            ("Number", "MAX_VALUE") => number(f64::MAX),
+            ("Number", "MIN_VALUE") => number(5e-324),
+            ("Number", "EPSILON") => number(f64::EPSILON),
+            ("Number", "POSITIVE_INFINITY") => number(f64::INFINITY),
+            ("Number", "NEGATIVE_INFINITY") => number(f64::NEG_INFINITY),
+            ("Number", "NaN") => number(f64::NAN),
+            _ => None,
+        }
+    }
+
     /// Whether an object is an option or a result, as far as can be told: the library
     /// holds the tag of one where a plain object does not, so its own fields are not these.
     pub(crate) fn optional(&self, obj: &Obj) -> bool {
@@ -2413,6 +2499,35 @@ impl Program {
             }
             Expr::Member(object, key) => {
                 let object = self.eval(object, env, host)?;
+                // What every value of its kind is given by the language and the engine does
+                // not answer: it is there, and so is not `undefined`.
+                let inherited = |names: &[&str]| names.contains(&self.names.text(*key));
+                let unanswered = match &object {
+                    Value::Obj(obj) => obj.get(*key).is_none() && inherited(crate::native::OBJECT),
+                    Value::Arr(_) => {
+                        !crate::native::LIST.contains(&self.names.text(*key))
+                            && *key != self.length
+                            && (inherited(crate::native::OBJECT) || inherited(crate::native::LISTS))
+                    }
+                    Value::Str(_) => {
+                        !TEXT.contains(&self.names.text(*key))
+                            && *key != self.length
+                            && (inherited(crate::native::OBJECT) || inherited(crate::native::TEXTS))
+                    }
+                    Value::Num(_) | Value::Bool(_) => {
+                        inherited(crate::native::OBJECT) || inherited(crate::native::NUMBERS)
+                    }
+                    _ => false,
+                };
+                if unanswered {
+                    return unread(
+                        0,
+                        format!(
+                            ".{}, which the language gives every such value and the engine does not answer",
+                            self.names.text(*key)
+                        ),
+                    );
+                }
                 Ok(match &object {
                     Value::Obj(obj) => match obj.get(*key) {
                         Some(held) => held.clone(),
@@ -2454,6 +2569,22 @@ impl Program {
                         );
                     }
                     Value::Lib(inner) => match &**inner {
+                        // What the language itself gives under `Array`, `Number` and the like.
+                        Lib::Module(module) if self.names.text(*module).starts_with("global:") => {
+                            let of = &self.names.text(*module)["global:".len()..];
+                            match self.language(of, self.names.text(*key)) {
+                                Some(given) => given,
+                                None => {
+                                    return unread(
+                                        0,
+                                        format!(
+                                            "{of}.{}, which the engine has no model for",
+                                            self.names.text(*key)
+                                        ),
+                                    );
+                                }
+                            }
+                        }
                         Lib::Module(module) => match self.library_of(*module, *key) {
                             Some(written) => written?,
                             None if self.names.text(*module) == "Internal" => {
@@ -2472,6 +2603,21 @@ impl Program {
                                         );
                                     }
                                 }
+                            }
+                            // Something of a module the table does not name is not there to
+                            // read: it is no function to call, and no value either.
+                            None if !self.library.contains(&(*module, *key))
+                                && !self.modules.contains(module)
+                                && self.names.text(*module) != "taggedEnum" =>
+                            {
+                                return unread(
+                                    0,
+                                    format!(
+                                        "{}.{}, which the engine has no model for",
+                                        self.names.text(*module),
+                                        self.names.text(*key)
+                                    ),
+                                );
                             }
                             None => lib(Lib::Member(*module, *key)),
                         },
@@ -2514,7 +2660,17 @@ impl Program {
                         Lib::Client(_) | Lib::Runs(_) | Lib::Reads(_) | Lib::Vault => {
                             lib(Lib::Method(object.clone(), *key))
                         }
-                        _ => Value::Undef,
+                        // What a function or anything else of the library holds is not
+                        // followed: it is not `undefined`.
+                        _ => {
+                            return unread(
+                                0,
+                                format!(
+                                    ".{} of something of the library, which the engine does not follow",
+                                    self.names.text(*key)
+                                ),
+                            );
+                        }
                     },
                     // JavaScript throws here, and the command that did it records nothing.
                     Value::Undef | Value::Null => {
@@ -2576,7 +2732,14 @@ impl Program {
             }
             Expr::Call(callee, args, line) => {
                 let named = callee;
-                let callee = self.eval(callee, env, host)?;
+                // What is called is said to be where the call is, where it says nowhere itself.
+                let callee = self.eval(callee, env, host).map_err(|stop| match stop {
+                    Stop::Unread(unread) if unread.line == 0 => Stop::Unread(Unread {
+                        line: *line,
+                        what: unread.what,
+                    }),
+                    stop => stop,
+                })?;
                 // What is called is not there to call: it is said by its name, so whoever
                 // reads the report knows which method or function the engine has no way to run.
                 if !matches!(callee, Value::Fn(_) | Value::Lib(_)) {
