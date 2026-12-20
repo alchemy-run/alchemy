@@ -37,7 +37,6 @@ import * as Binding from "alchemy/Binding";
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { Stack } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -48,13 +47,6 @@ import * as Stream from "effect/Stream";
 import { HostGrants } from "./internal/HostGrants.ts";
 import { ServiceAccount } from "./ServiceAccount.ts";
 import { ServiceToken } from "./ServiceToken.ts";
-
-/** A plain value as an Output with no requirements (`asOutput` leaves them `any`). */
-const output = <A>(value: A) => Output.asOutput(value) as Output.Output<A, never>;
-
-/** Binding positions taken so far on each host's grants, per stack build. */
-const grantCounters = new WeakMap<object, Map<string, number>>();
-const noStack = {};
 
 /** One permission a binding needs on the object it binds. */
 export interface Grant {
@@ -76,15 +68,18 @@ export interface BraintrustAuth {
 }
 
 /**
- * Grants the host's service account `grants` on `objectId`, and returns an
- * `authorize` that runs calls with the host's token. Grants of the same
- * permission on the same object, from any binding, are one ACL.
+ * Grants the host's service account `grants` on `objectId`, labelled
+ * `<binding>(<target>)`, and returns an `authorize` that runs calls with the
+ * host's token. Grants of the same permission on the same object, from any
+ * binding, are one ACL.
  */
 export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
+  binding: string,
+  target: { readonly LogicalId: string },
   objectId: Output.Output<string>,
   grants: ReadonlyArray<Grant>,
 ) {
-  let apiKey = output(Redacted.make(""));
+  let apiKey: Output.Output<Redacted.Redacted<string>, never> = Output.literal(Redacted.make(""));
   let apiBaseUrl = DEFAULT_API_BASE_URL;
   if (!globalThis.__ALCHEMY_RUNTIME__) {
     const credentials = yield* Effect.serviceOption(Credentials);
@@ -114,8 +109,6 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
     const makeAccount = yield* ServiceAccount;
     const makeToken = yield* ServiceToken;
     const makeGrants = yield* HostGrants;
-    const stack = yield* Effect.serviceOption(Stack);
-    const stackKey = Option.isSome(stack) ? stack.value : noStack;
     const token = yield* Namespace.push(
       host.LogicalId,
       Effect.gen(function* () {
@@ -123,20 +116,7 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
         const hostGrants = yield* makeGrants("BraintrustGrants", {
           serviceAccountId: account.serviceAccountId,
         });
-        // Nothing known at plan time tells two bound objects apart (a
-        // lookup's props can be closures over different values), so each
-        // binding gets its own sid by position and the grants are deduped
-        // once their ids resolve. The position is read and taken in one
-        // `Effect.sync`, so concurrent bindings never share a sid (core
-        // would keep only one row per sid and drop the other's grants).
-        const index = yield* Effect.sync(() => {
-          const counters = grantCounters.get(stackKey) ?? new Map<string, number>();
-          grantCounters.set(stackKey, counters);
-          const next = counters.get(hostGrants.FQN) ?? 0;
-          counters.set(hostGrants.FQN, next + 1);
-          return next;
-        });
-        yield* hostGrants.bind(`Grant${index}`, {
+        yield* hostGrants.bind`${binding}(${target})`({
           grants: grants.map((grant) => ({ ...grant, objectId })),
         });
         // Through the grants, so the host gets its token once they exist.
@@ -151,7 +131,7 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
     }
   }
   const key = yield* Output.named(apiKey, "BRAINTRUST_API_KEY").asEffect();
-  const url = yield* Output.named(output(apiBaseUrl), "BRAINTRUST_API_URL").asEffect();
+  const url = yield* Output.named(Output.literal(apiBaseUrl), "BRAINTRUST_API_URL").asEffect();
   const services = Layer.mergeAll(
     Layer.succeed(
       Credentials,
@@ -178,7 +158,9 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
  * Each `<Op>Http.ts` is a `Layer.succeed(Cap, makeHttpBinding({ … }))`.
  */
 export const makeHttpBinding =
-  <Target, Client>(options: {
+  <Target extends { readonly LogicalId: string }, Client>(options: {
+    /** The capability's id, e.g. `Braintrust.WriteDataset`. */
+    readonly binding: string;
     /** The bound object's id, e.g. `experiment.experimentId`. */
     readonly id: (target: Target) => Output.Output<string>;
     readonly grants: ReadonlyArray<Grant>;
@@ -187,7 +169,7 @@ export const makeHttpBinding =
   (target: Target) =>
     Effect.gen(function* () {
       const objectId = options.id(target);
-      const auth = yield* bindBraintrust(objectId, options.grants);
+      const auth = yield* bindBraintrust(options.binding, target, objectId, options.grants);
       const id: Effect.Effect<string> = yield* (
         objectId as Output.Output<string, never>
       ).asEffect();

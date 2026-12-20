@@ -24,6 +24,7 @@ import { ProjectLogFeedback } from "./ProjectLogFeedback.ts";
 export const ProjectLogFeedbackHttp = Layer.succeed(
   ProjectLogFeedback,
   makeHttpBinding({
+    binding: "Braintrust.ProjectLogFeedback",
     id: projectId,
     grants: [PROJECT_LOG_UPDATE],
     client: (auth, id) => projectClients(auth, id).feedback,

@@ -31,6 +31,7 @@ import { ProxyAuto, type ProxyAutoClient } from "./ProxyAuto.ts";
 export const ProxyAutoHttp = Layer.succeed(
   ProxyAuto,
   makePinnedProxyBinding(
+    "Braintrust.ProxyAuto",
     (auth, endpointName): ProxyAutoClient =>
       (request) =>
         Effect.flatMap(endpointName, (endpoint_name) =>

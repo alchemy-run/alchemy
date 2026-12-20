@@ -29,6 +29,7 @@ import { ReadWriteProjectLogs, type ReadWriteProjectLogsClient } from "./ReadWri
 export const ReadWriteProjectLogsHttp = Layer.succeed(
   ReadWriteProjectLogs,
   makeHttpBinding({
+    binding: "Braintrust.ReadWriteProjectLogs",
     id: projectId,
     grants: [PROJECT_LOG_READ, PROJECT_LOG_UPDATE],
     client: (auth, id): ReadWriteProjectLogsClient => {

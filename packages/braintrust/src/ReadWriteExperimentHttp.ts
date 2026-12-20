@@ -30,6 +30,7 @@ import { ReadWriteExperiment, type ReadWriteExperimentClient } from "./ReadWrite
 export const ReadWriteExperimentHttp = Layer.succeed(
   ReadWriteExperiment,
   makeHttpBinding({
+    binding: "Braintrust.ReadWriteExperiment",
     id: experimentId,
     grants: [EXPERIMENT_READ, EXPERIMENT_UPDATE],
     client: (auth, id): ReadWriteExperimentClient => {

@@ -25,6 +25,7 @@ import { DATASET_UPDATE, datasetClients, datasetId } from "./internal/DatasetHtt
 export const DatasetFeedbackHttp = Layer.succeed(
   DatasetFeedback,
   makeHttpBinding({
+    binding: "Braintrust.DatasetFeedback",
     id: datasetId,
     grants: [DATASET_UPDATE],
     client: (auth, id) => datasetClients(auth, id).feedback,

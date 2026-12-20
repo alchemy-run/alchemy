@@ -25,6 +25,7 @@ import { DATASET_READ, datasetClients, datasetId } from "./internal/DatasetHttp.
 export const FetchDatasetEventsHttp = Layer.succeed(
   FetchDatasetEvents,
   makeHttpBinding({
+    binding: "Braintrust.FetchDatasetEvents",
     id: datasetId,
     grants: [DATASET_READ],
     client: (auth, id) => datasetClients(auth, id).fetch,

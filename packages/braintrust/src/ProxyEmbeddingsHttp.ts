@@ -31,6 +31,7 @@ import { ProxyEmbeddings, type ProxyEmbeddingsClient } from "./ProxyEmbeddings.t
 export const ProxyEmbeddingsHttp = Layer.succeed(
   ProxyEmbeddings,
   makePinnedProxyBinding(
+    "Braintrust.ProxyEmbeddings",
     (auth, endpointName): ProxyEmbeddingsClient =>
       (request) =>
         Effect.flatMap(endpointName, (endpoint_name) =>
