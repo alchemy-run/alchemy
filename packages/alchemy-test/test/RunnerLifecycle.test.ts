@@ -493,3 +493,33 @@ it.live("keeps interactive retries alive until scope exit and then releases thei
     expect(state.events).toEqual(["body", "body", "clean"]);
   }).pipe(Effect.provide(BunServices.layer)),
 );
+
+it.live(
+  "closes test and test.provider scopes when each test finishes while keeping beforeAll open until file cleanup",
+  () =>
+    Effect.gen(function* () {
+      const alchemyAdapter = new URL("../src/Alchemy.ts", import.meta.url).href;
+      const layer = import.meta.resolve("effect/Layer");
+      const { state, options } = yield* setup({
+        "scope.test.ts": `
+        import * as AlchemyTest from ${JSON.stringify(alchemyAdapter)};
+        import * as Layer from ${JSON.stringify(layer)};
+        const providers = Layer.effectDiscard(Effect.addFinalizer(() => mark("providers-closed")));
+        const { beforeAll, test } = AlchemyTest.make({ providers });
+        beforeAll(Effect.addFinalizer(() => mark("beforeAll-closed")));
+        test("first", Effect.addFinalizer(() => mark("test-closed")));
+        test.provider("provider", () => Effect.addFinalizer(() => mark("provider-closed")));
+        test("observes", Effect.sync(() => { events.push("observes:" + events.join(",")); }));
+      `,
+      });
+      const summary = yield* Effect.scoped(run(options));
+      expect(summary.passed).toBe(3);
+      expect(state.events).toEqual([
+        "test-closed",
+        "provider-closed",
+        "providers-closed",
+        "observes:test-closed,provider-closed,providers-closed",
+        "beforeAll-closed",
+      ]);
+    }).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, Layer.succeed(Reporter, silent)))),
+);
