@@ -8,7 +8,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { braintrustName, confirmDeleted, isGeneratedName, strays } from "./internal/Ownership.ts";
+import { braintrustName, confirmDeleted, isGeneratedName } from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface ServiceTokenProps {
@@ -173,7 +173,6 @@ export const ServiceTokenProvider = () =>
           // Ensure — a missing token (revoked outside Alchemy) gets a new key.
           const name = yield* braintrustName(id, news.name);
           yield* session.note(`Creating service token ${name}...`);
-          const since = yield* Clock.currentTimeMillis;
           // With no expiry asked for, an expiring deployer gets a token that
           // expires a minute before its own. An explicit expiry is kept.
           let expiresInSeconds = news.expiresInSeconds;
@@ -191,16 +190,19 @@ export const ServiceTokenProvider = () =>
           });
 
           // Every create mints a token, so a retried one whose reply was lost,
-          // or an earlier deploy's, leaves a live key no state holds. Revoke it.
-          const tokens = yield* Stream.runCollect(serviceTokensApi.listServiceTokens.items({}));
-          const extra = strays(
-            tokens.filter(
-              (token) => token.name === name && token.service_account_id === news.serviceAccountId,
-            ),
-            created.id,
-            { generated: news.name === undefined, since },
-          );
-          yield* Effect.forEach(extra, (token) => revoke(token.id), { discard: true });
+          // or an earlier deploy's, leaves a live key no state holds. A
+          // generated name carries this instance's suffix, so every other
+          // token under it is one of those; an explicit name may be anyone's.
+          if (news.name === undefined) {
+            const tokens = yield* Stream.runCollect(serviceTokensApi.listServiceTokens.items({}));
+            const extra = tokens.filter(
+              (token) =>
+                token.id !== created.id &&
+                token.name === name &&
+                token.service_account_id === news.serviceAccountId,
+            );
+            yield* Effect.forEach(extra, (token) => revoke(token.id), { discard: true });
+          }
           return toAttributes(created, created.key);
         }),
         delete: Effect.fn(function* ({ output }) {
