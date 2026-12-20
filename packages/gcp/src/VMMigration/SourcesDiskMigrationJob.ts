@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   collectPages,
   fieldMask,
-  fingerprint,
   forEachSource,
   hasAlchemyLabelMap,
   normalizeLocation,
@@ -345,11 +345,11 @@ export const SourcesDiskMigrationJobProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const targetChanged =
-        fingerprint({
+        stablePrunedJson({
           ...current.targetDetails,
           labels: undefined,
         }) !==
-        fingerprint({
+        stablePrunedJson({
           ...targetDetails,
           labels: undefined,
         });

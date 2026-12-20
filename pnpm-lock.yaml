@@ -14570,6 +14570,22 @@ importers:
         specifier: 'catalog:'
         version: 2.9.1
 
+  submodules/distilled/packages/bunny:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../core
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@distilled.cloud/dev':
+        specifier: workspace:*
+        version: link:../dev
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
+
   submodules/distilled/packages/celld:
     dependencies:
       '@distilled.cloud/core':
@@ -14968,6 +14984,25 @@ importers:
         specifier: 'catalog:'
         version: 26.6.5
 
+  submodules/distilled/packages/dropbox:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../core
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@distilled.cloud/dev':
+        specifier: workspace:*
+        version: link:../dev
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
+
   submodules/distilled/packages/e2b:
     dependencies:
       '@distilled.cloud/core':
@@ -15107,19 +15142,13 @@ importers:
 
   submodules/distilled/packages/gcp:
     dependencies:
-      '@distilled.cloud/core':
+      '@distilled.cloud/google':
         specifier: workspace:*
-        version: link:../core
-      '@distilled.cloud/upload':
-        specifier: workspace:*
-        version: link:../upload
+        version: link:../google
       effect:
         specifier: 4.2.0
         version: 4.2.0
     devDependencies:
-      '@distilled.cloud/dev':
-        specifier: workspace:*
-        version: link:../dev
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.5
@@ -15158,6 +15187,25 @@ importers:
       yaml:
         specifier: 'catalog:'
         version: 2.9.1
+
+  submodules/distilled/packages/google:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../core
+      '@distilled.cloud/upload':
+        specifier: workspace:*
+        version: link:../upload
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@distilled.cloud/dev':
+        specifier: workspace:*
+        version: link:../dev
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
 
   submodules/distilled/packages/grafana:
     dependencies:
@@ -15795,6 +15843,22 @@ importers:
         version: 2.9.1
 
   submodules/distilled/packages/namespacelabs:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../core
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@distilled.cloud/dev':
+        specifier: workspace:*
+        version: link:../dev
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
+
+  submodules/distilled/packages/nanocode:
     dependencies:
       '@distilled.cloud/core':
         specifier: workspace:*

@@ -41,6 +41,10 @@ permissions:
 
 env:
   PKG_REGISTRY: https://pkg.alchemy.run
+  # What `pkg pack` packs, in the job that asks whether the engine is packed and
+  # the one that packs. Keep the @alchemy.run list in sync with `build:pkg`.
+  PKG_GROUP_ALCHEMY: "alchemy=./packages/alchemy"
+  PKG_GROUP_PACKAGES: "@alchemy.run[Collapsed]=./packages/{better-auth,git,drizzle,sqlite,acme,archil,boat,auth0,axiom,doppler,infisical,1password,proton-pass,turso,convex,e2b,daytona,modal,planetscale,neon,prisma,hetzner,digitalocean,railway,fly,github,discord,stripe,polar,cloudflare,gcp,azure,aws,domain,symbolic,symbolic-linux-x64,symbolic-linux-arm64,symbolic-darwin-arm64,symbolic-darwin-x64,symbolic-win32-x64,ontology,kubernetes,docker,redis,sql,cloudflare-runtime,frontend-frameworks,node-utils,pkg,ai,pi,opencode,alchemy-test}"
 
 concurrency:
   # Label events get a group per label so adding an unrelated label (such as
@@ -66,19 +70,30 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
 
+      - name: Checkout distilled
+        run: git submodule update --init --depth=1 --checkout -- submodules/distilled
+
+      - name: Setup pnpm, Node.js, Bun and install dependencies
+        uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0
+        with:
+          cache: true
+          install: true
+          require-lockfile: true
+
+      # Asked of `pkg pack` itself, with the arguments the publish job packs with: it
+      # also packs what depends on a change and what that depends on, so whether
+      # symbolic is packed is not a question of which paths changed.
       - id: engine
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          ALL: ${{ contains(github.event.pull_request.labels.*.name, 'force-ci') }}
+          ALL: ${{ contains(github.event.pull_request.labels.*.name, 'force-ci') && '--all' || '' }}
         run: |
           set -euo pipefail
+          listed=$(pnpm exec pkg pack --list $ALL \
+            --rebuild-all-path 'scripts/package-build.ts' \
+            --group "$PKG_GROUP_ALCHEMY" \
+            --group "$PKG_GROUP_PACKAGES")
           packed=false
-          # A base that is not there, as on a branch's first push, is one nothing is known of.
-          if [ "$ALL" = true ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            packed=true
-          elif ! git diff --quiet "$BASE"...HEAD -- crates packages/symbolic scripts/package-build.ts package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json .github/workflows/engine.yml .github/workflows/pkg.yml; then
-            packed=true
-          fi
+          if grep -qx '@alchemy.run/symbolic' <<<"$listed"; then packed=true; fi
           echo "packed=$packed" >> "$GITHUB_OUTPUT"
 
   engine:
@@ -184,8 +199,8 @@ jobs:
           pnpm exec pkg pack
           ${{ contains(github.event.pull_request.labels.*.name, 'force-ci') && '--all' || '' }}
           --rebuild-all-path 'scripts/package-build.ts'
-          --group 'alchemy=./packages/alchemy'
-          --group '@alchemy.run[Collapsed]=./packages/{better-auth,git,drizzle,sqlite,acme,archil,boat,auth0,axiom,doppler,infisical,1password,proton-pass,turso,convex,e2b,daytona,modal,planetscale,neon,prisma,hetzner,digitalocean,railway,fly,github,discord,stripe,polar,cloudflare,gcp,azure,aws,domain,symbolic,symbolic-linux-x64,symbolic-linux-arm64,symbolic-darwin-arm64,symbolic-darwin-x64,symbolic-win32-x64,ontology,kubernetes,docker,redis,sql,cloudflare-runtime,frontend-frameworks,node-utils,pkg,ai,pi,opencode,alchemy-test}'
+          --group "$PKG_GROUP_ALCHEMY"
+          --group "$PKG_GROUP_PACKAGES"
 
       # A symbolic packed without its engine verifies nothing where it is installed.
       - name: The engine is in what was packed

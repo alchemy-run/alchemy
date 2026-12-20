@@ -70,6 +70,8 @@ it.effect(
         'from a state with at = 3, by a command with id = ""',
         "the rules proved allow that state: it need not be one that is reached",
       ]);
+      // The same as data: see `NativeFeedback.test.ts`.
+      expect(open.why).toMatchObject({ reason: "not-inductive", by: "Step", state: { at: 3 } });
       // The state it names is one the real code breaks the rule from, and that holds it.
       const at = Number(/a state with at = (-?\d+)/.exec(open.unproved!)![1]);
       const real = (Stride as unknown as { readonly definition: Definition }).definition;
@@ -78,12 +80,13 @@ it.effect(
 
       // One a proof does not follow says where it stops: here in the rule, which asks how
       // long a text is.
-      expect(rules["Tag.NeverLong"]).toEqual({
+      expect(rules["Tag.NeverLong"]).toMatchObject({
         name: "Tag.NeverLong",
         kind: "aggregate",
         standing: "checked",
         unproved:
           "the proof is not followed through the rule: line 43, `.length` is something only a search runs",
+        why: { reason: "not-followed" },
       });
 
       // With no proofs asked for, nothing is said of why there is none.
@@ -100,7 +103,7 @@ it.effect(
         yield* Verify.report(Strides, { source, apis: [StridesApi], depth: 1, passes: STEPS }),
       );
       expect(rendered).toContain(
-        "      Step is not shown to keep it\n      from a state with at = 3",
+        '      ▸ fails from  at = 3, by Step with id = "", where it records Stepped',
       );
       expect(rendered).toContain("      the proof is not followed through the rule");
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -356,10 +359,12 @@ it.effect(
       // it is only ever on an even number, which nobody wrote. The solver finds it.
       const strides = yield* Native.check(Strides, { source, apis: [StridesApi], depth: 1 });
       const walked = Object.fromEntries(strides.rules.map((rule) => [rule.name, rule]));
-      expect(walked["Stride.NeverOnFive"]).toEqual({
+      // It is proved, and says what the solver found: see `NativeFeedback.test.ts`.
+      expect(walked["Stride.NeverOnFive"]).toMatchObject({
         name: "Stride.NeverOnFive",
         kind: "aggregate",
         standing: "proved",
+        inferred: [{ aggregate: "Stride", from: "solver" }],
       });
       expect(strides.refuted ?? []).toEqual([]);
       // By that way alone, and by no other.

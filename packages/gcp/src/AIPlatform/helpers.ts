@@ -1,5 +1,6 @@
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { stripInternalLabels } from "../Labels.ts";
 
@@ -103,29 +104,6 @@ export const expandParent = (
   return `projects/${project}/locations/${location}/${collection}/${value}`;
 };
 
-export const canonical = (value: unknown): unknown => {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === "boolean" || typeof value === "number") return value;
-  if (typeof value === "string") {
-    return value.length === 0 ? undefined : value;
-  }
-  if (Array.isArray(value)) {
-    const items = value.map(canonical).filter((item) => item !== undefined);
-    return items.length === 0 ? undefined : items;
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .map(([key, item]) => [key, canonical(item)] as const)
-      .filter(([, item]) => item !== undefined)
-      .sort(([left], [right]) => left.localeCompare(right));
-    if (entries.length === 0) return undefined;
-    return Object.fromEntries(entries);
-  }
-  return undefined;
-};
-
-export const fingerprint = (value: unknown): string => JSON.stringify(canonical(value) ?? null);
-
 export const specifiedEquals = (desired: unknown, observed: unknown): boolean => {
   if (desired === undefined) return true;
   if (
@@ -134,7 +112,7 @@ export const specifiedEquals = (desired: unknown, observed: unknown): boolean =>
     typeof desired === "string" ||
     Array.isArray(desired)
   ) {
-    return fingerprint(desired) === fingerprint(observed);
+    return stablePrunedJson(desired) === stablePrunedJson(observed);
   }
   if (desired !== null && typeof desired === "object") {
     const obs =
@@ -145,5 +123,5 @@ export const specifiedEquals = (desired: unknown, observed: unknown): boolean =>
       specifiedEquals(value, obs[key]),
     );
   }
-  return fingerprint(desired) === fingerprint(observed);
+  return stablePrunedJson(desired) === stablePrunedJson(observed);
 };

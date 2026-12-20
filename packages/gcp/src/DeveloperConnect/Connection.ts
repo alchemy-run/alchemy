@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -12,7 +13,6 @@ import type { Providers } from "../Providers.ts";
 import {
   compact,
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   normalizeLocation,
@@ -991,16 +991,16 @@ export const ConnectionProvider = () =>
         bitbucketDataCenterConfig: toBitbucketDataCenter(news.bitbucketDataCenterConfig),
         secureSourceManagerInstanceConfig: toSsm(news.secureSourceManagerInstanceConfig),
       });
-      const scmChanged = fingerprint(observedScm) !== fingerprint(desiredScm);
+      const scmChanged = stablePrunedJson(observedScm) !== stablePrunedJson(desiredScm);
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
-        fingerprint(userAnnotations(current.annotations)) !==
-          fingerprint(userAnnotations(annotations)) && "annotations",
+        stablePrunedJson(userAnnotations(current.annotations)) !==
+          stablePrunedJson(userAnnotations(annotations)) && "annotations",
         !sameBool(current.disabled, desiredDisabled) && "disabled",
         scmChanged && scmField(nextKind ?? observedKind),
         !sameBool(current.gitProxyConfig?.enabled, news.gitProxyConfig?.enabled) &&
           "gitProxyConfig",
-        fingerprint(current.cryptoKeyConfig) !== fingerprint(news.cryptoKeyConfig) &&
+        stablePrunedJson(current.cryptoKeyConfig) !== stablePrunedJson(news.cryptoKeyConfig) &&
           "cryptoKeyConfig",
       ]);
 

@@ -6,8 +6,8 @@
 import * as Archil from "@alchemy.run/archil";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { mountWorkspaces, openWorkspace, removeWorkspace } from "../internal/workspaces.ts";
 import { Sandboxes as SandboxesService } from "../Sandbox.ts";
-import { mountWorkspaces, openWorkspace, removeWorkspace } from "../Workspaces.ts";
 
 const USE = { platform: "AIArchil.Sandboxes" };
 
@@ -35,13 +35,13 @@ export const Sandboxes = <E, R>(base: Effect.Effect<Archil.Image, E, R>) =>
     Effect.gen(function* () {
       const image = yield* base;
       // What a sandbox starts from is what its workspaces mount on.
-      const workspaces = yield* mountWorkspaces(image);
+      const workspaces = yield* mountWorkspaces(USE, image);
       const sandboxes = yield* Archil.CreateSandbox(image);
 
       return {
         open: (key) =>
           Effect.flatMap(sandboxes.create({ name: key }), (sandbox) =>
-            openWorkspace(workspaces, key, sandbox, USE),
+            openWorkspace(workspaces, key, sandbox),
           ),
         suspend: Effect.fn(function* (key) {
           const sandbox = yield* sandboxes.get(key);
