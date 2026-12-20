@@ -40,7 +40,7 @@ export type EnvironmentVariables = Resource<
 
 /**
  * Environment variables on a Convex deployment. Serves both Convex Cloud and
- * self-hosted backends. `Convex.Functions` manages its own variables
+ * self-hosted backends. `Convex.Server` manages its own variables
  * around the code push. Use this resource for variables managed separately.
  *
  * Values go through the Deployment API rather than `convex env set`, which

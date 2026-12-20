@@ -1,5 +1,6 @@
 // A resource makes a file from the deployed functions, and the functions import it.
 import * as Convex from "@alchemy.run/convex";
+import { push as pushSource } from "@alchemy.run/convex/internal/functions";
 import * as Docker from "@alchemy.run/docker";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -147,7 +148,7 @@ const app = (
 ) =>
   Effect.gen(function* () {
     const container = yield* containerFor("Backend-generated", backend);
-    const functions = yield* Convex.Functions(`Functions-${name}`, {
+    const functions = yield* pushSource(`Functions-${name}`, {
       backend: { url: Output.map(container.id, () => url), adminKey: backend.adminKey },
       functions: [code === "c1" ? codeOne : codeTwo],
       http: Site,
@@ -246,7 +247,7 @@ test.provider(
       yield* stack.deploy(
         Effect.gen(function* () {
           const container = yield* containerFor("Backend-generated", backend);
-          yield* Convex.Functions("Functions-generated", {
+          yield* pushSource("Functions-generated", {
             backend: {
               url: Output.map(container.id, () => proxy.url),
               adminKey: backend.adminKey,

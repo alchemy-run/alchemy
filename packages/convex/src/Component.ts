@@ -17,9 +17,15 @@ import {
   type Child,
   type DefinitionProps,
   type Installation,
+  type FunctionOf,
   type ServerFunction,
 } from "./internal/server/definition.ts";
-import { type DeclarationsOf, FunctionSource, type ServedFunction } from "./Serve.ts";
+import {
+  type DeclarationsOf,
+  FunctionSource,
+  isServedFunction,
+  type ServedFunction,
+} from "./Serve.ts";
 import type { SchemaInput } from "./Table.ts";
 
 /**
@@ -62,7 +68,7 @@ export interface ComponentProps extends MountProps {
 
 /**
  * What {@link Component} takes for a component that the app defines: the
- * props that `Convex.Functions` has for the app. Convex gives a component no
+ * props that `Convex.Server` has for the app. Convex gives a component no
  * auth config and no Node.js module.
  *
  * A variable that a Layer reads with `Config` in its constructor reaches the
@@ -111,7 +117,7 @@ export interface LocalComponent<
   ) => Effect.Effect<Success<F>, Failure<F> | Schema.SchemaError, RunnerOf<F["kind"]>>;
 }
 
-/** A component in `components` of `Convex.Functions`: from a package, or defined by the app. */
+/** A component in `components` of `Convex.Server`: from a package, or defined by the app. */
 export type AnyComponent = Component<unknown> | AnyLocalComponent;
 
 /** A node of Convex's proxy of the mounted components: a reference, and the path to deeper ones. */
@@ -150,7 +156,9 @@ const componentRun =
   };
 
 type ComponentRun<Fns extends readonly ServerFunction[]> = ReturnType<
-  typeof componentRun<Extract<Fns[number], { readonly internal: false }>>
+  typeof componentRun<
+    Extract<FunctionOf<Fns[number]>, FunctionDeclaration & { readonly internal: false }>
+  >
 >;
 
 export type ComponentDeclaration<
@@ -178,8 +186,11 @@ const declared = <
   name: Name,
   props: DefinitionProps<Fns, Children> & MountProps,
 ): ComponentDeclaration<Name, Fns, Children> => {
+  const entries = props.functions.map((fn) => (isServedFunction(fn) ? fn[FunctionSource].fn : fn));
   const run = (mount: string) =>
-    componentRun<Extract<Fns[number], { readonly internal: false }>>(mount, props.functions);
+    componentRun<
+      Extract<FunctionOf<Fns[number]>, FunctionDeclaration & { readonly internal: false }>
+    >(mount, entries);
   const component: ComponentDeclaration<Name, Fns, Children> = {
     ...definition(name, props),
     kind: "component",
@@ -219,7 +230,7 @@ const declared = <
  * yield* Morning.run(Recent, {});
  * ```
  *
- * `Convex.Functions` takes the value in `components`. There are two kinds.
+ * `Convex.Server` takes the value in `components`. There are two kinds.
  *
  * A component from a package has `from`: the import specifier of its
  * definition. `Api` is the type of its functions, which the package exports.
@@ -268,8 +279,10 @@ const declared = <
  * ```typescript
  * export const Audit = Convex.Component("audit", {
  *   schema: [Entries],
- *   functions: [append, latest],
+ *   functions: [Append, Latest],
  * });
+ *
+ * export default Audit.make({ main: import.meta.url }, Layer.mergeAll(AppendLive, LatestLive));
  *
  * // In a handler of a mutation of the app:
  * yield* Audit.run(Append, { action: "messages:add", detail: body });
@@ -284,14 +297,16 @@ const declared = <
  *   functions: [order],
  *   http: ShopHttp,
  *   components: [Audit],
- * }).mount({ httpPrefix: "/shop" });
+ * });
+ * // In the parent
+ * const Store = Shop.mount({ httpPrefix: "/shop" });
  * ```
  */
 export function Component<Api>(name: string, props: ComponentProps): Mountable<Component<Api>>;
-export function Component<const Name extends string>(
+export function Component<const Name extends string, const Fns extends readonly ServerFunction[]>(
   name: Name,
-  props: DefinitionProps<readonly [], readonly []> & MountProps,
-): ComponentDeclaration<Name, readonly [], readonly []>;
+  props: DefinitionProps<Fns, readonly []> & MountProps,
+): ComponentDeclaration<Name, Fns, readonly []>;
 export function Component<
   const Name extends string,
   const Fns extends readonly ServerFunction[],
@@ -300,50 +315,25 @@ export function Component<
   name: Name,
   props: DefinitionProps<Fns, Children> & MountProps,
 ): ComponentDeclaration<Name, Fns, Children>;
-export function Component<const Fns extends ReadonlyArray<ServedFunction>>(
-  name: string,
-  props: LocalComponentProps<Fns>,
-): Mountable<LocalComponent<Fns>>;
 export function Component(
   name: string,
-  props:
-    | ComponentProps
-    | LocalComponentProps<readonly ServedFunction[]>
-    | (DefinitionProps & MountProps),
-): Component<unknown> | LocalComponent | Child {
+  props: ComponentProps | (DefinitionProps & MountProps),
+): Component<unknown> | Child {
   if ("from" in props) {
-    return mountable(name, props, (alias) => ({ api: componentsGeneric()[alias] }));
-  }
-  if (isServed(props)) {
-    const functions = props.functions.map((served) => served[FunctionSource].fn);
-    return mountable(name, props, (alias) => ({ run: componentRun(alias, functions) }));
+    const install = (
+      alias: string,
+      env: MountProps["env"],
+      httpPrefix: MountProps["httpPrefix"],
+    ) => ({ ...props, name: alias, env, httpPrefix, api: componentsGeneric()[alias] });
+    const component = {
+      ...install(name, props.env, props.httpPrefix),
+      mount: ({
+        name: alias = name,
+        env = props.env,
+        httpPrefix = props.httpPrefix,
+      }: MountOptions) => install(alias, env, httpPrefix),
+    };
+    return component;
   }
   return declared(name, props);
 }
-
-// Direct pushes already combine the definition and its default installation.
-const mountable = <P extends ComponentProps | LocalComponentProps<readonly ServedFunction[]>, T>(
-  name: string,
-  props: P,
-  calls: (alias: string) => T,
-) => ({
-  ...props,
-  name,
-  ...calls(name),
-  mount: ({
-    name: alias = name,
-    env = props.env,
-    httpPrefix = props.httpPrefix,
-  }: MountOptions) => ({
-    ...props,
-    env,
-    httpPrefix,
-    name: alias,
-    ...calls(alias),
-  }),
-});
-
-const isServed = (
-  props: LocalComponentProps<readonly ServedFunction[]> | (DefinitionProps & MountProps),
-): props is LocalComponentProps<readonly ServedFunction[]> =>
-  props.functions.some((fn) => FunctionSource in fn);

@@ -1,6 +1,12 @@
 import { anyApi, type ApiFromModules, type FilterApi, type FunctionReference } from "convex/server";
+import type {
+  DeclaredFunction,
+  ServerFunction,
+  ServerFunctions,
+} from "./internal/server/definition.ts";
 import type { FunctionEntry, Served, ServedFunction } from "./Serve.ts";
-import type { ServerFunction, ServerFunctions } from "./ServerResource.ts";
+
+type Registered<F> = F extends DeclaredFunction ? ServedFunction<F, Served<F>> : F;
 
 type PathOf<Fns extends ReadonlyArray<ServedFunction>> =
   Fns[number] extends ServedFunction<infer F> ? F["path"] : never;
@@ -35,7 +41,7 @@ export type FunctionsOf<T> =
   T extends ReadonlyArray<ServedFunction>
     ? T
     : T extends ServerFunctions<infer Fns extends ReadonlyArray<ServerFunction>>
-      ? { readonly [K in keyof Fns]: ServedFunction<Fns[K], Served<Fns[K]>> }
+      ? { readonly [K in keyof Fns]: Registered<Fns[K]> }
       : never;
 
 /**

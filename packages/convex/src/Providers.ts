@@ -15,7 +15,7 @@ import {
 import { DeployKey, DeployKeyProvider } from "./DeployKey.ts";
 import { Deployment, DeploymentProvider } from "./Deployment.ts";
 import { EnvironmentVariables, EnvironmentVariablesProvider } from "./EnvironmentVariables.ts";
-import { Functions, FunctionsProvider } from "./Functions.ts";
+import { FunctionsResource, FunctionsProvider } from "./internal/functions.ts";
 import { LogStream, LogStreamProvider } from "./LogStream.ts";
 import { PreviewDeployKey, PreviewDeployKeyProvider } from "./PreviewDeployKey.ts";
 import { Project, ProjectProvider } from "./Project.ts";
@@ -50,7 +50,7 @@ export const providers = () =>
       Deployment,
       DeployKey,
       EnvironmentVariables,
-      Functions,
+      FunctionsResource,
       LogStream,
       PreviewDeployKey,
       Project,

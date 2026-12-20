@@ -1,12 +1,29 @@
 // Compile-only checks for the registration boundary and typed clients.
 import * as Convex from "@alchemy.run/convex";
+import { type FunctionArgs } from "convex/server";
 import * as Layer from "effect/Layer";
 import ArchiveLive, { Archive, Copy, CopyLive } from "./archive.ts";
 import { Press, handlers } from "./Backend.ts";
+import { Library as MixedLibrary } from "./Library.ts";
 import { Publish } from "./publish.ts";
 import { ReadLive } from "./read.ts";
 
 export const typeChecks = () => {
+  // @ts-expect-error the old standalone constructor is no longer exported
+  Convex.Functions;
+  const folder = Convex.Server.fromDirectory("Functions", { rootDir: "." });
+  // @ts-expect-error a directory supplies its own implementations
+  folder.make;
+  // @ts-expect-error a directory needs a deployment or backend
+  folder.deploy({});
+  // @ts-expect-error a directory cannot include a second source of functions
+  Convex.Server.fromDirectory("Mixed", { rootDir: ".", functions: [Publish] });
+  const library = Convex.api<typeof MixedLibrary>();
+  const valid: FunctionArgs<typeof library.existing.greet> = { name: "Reader" };
+  void valid;
+  // @ts-expect-error native functions keep their argument types
+  const invalid: FunctionArgs<typeof library.existing.greet> = { name: 123 };
+  void invalid;
   const source = { main: import.meta.url };
   // @ts-expect-error a single handler cannot implement the whole server
   Press.make(source, Layer.mergeAll(ReadLive, ArchiveLive));

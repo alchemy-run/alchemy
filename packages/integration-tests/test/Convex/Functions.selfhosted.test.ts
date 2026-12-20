@@ -1,6 +1,7 @@
 import * as Convex from "@alchemy.run/convex";
 import { fromDeployment } from "@alchemy.run/convex/Credentials";
 import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
+import { push as pushSource } from "@alchemy.run/convex/internal/functions";
 import * as Docker from "@alchemy.run/docker";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -59,18 +60,21 @@ const app = (
   Effect.gen(function* () {
     const container = yield* containerFor(`Backend-${suffix}`, backend);
     if (functions !== undefined) {
-      yield* Convex.Functions("Functions", {
-        // Through the container, so the push waits for it and destroy removes
-        // the variables before the container goes.
-        backend: {
-          url: Output.map(container.id, () => functions.url ?? backend.url),
-          adminKey: backend.adminKey,
-        },
+      yield* Convex.Server.fromDirectory("Functions", {
         rootDir: functions.rootDir,
         env: functions.env,
         allowUnstagingSchema: functions.allowUnstagingSchema,
         skipLargeIndexesCheck: functions.skipLargeIndexesCheck,
-      }).pipe(adopt(functions.adopting ?? false));
+      })
+        .deploy({
+          // Through the container, so the push waits for it and destroy removes
+          // the variables before the container goes.
+          backend: {
+            url: Output.map(container.id, () => functions.url ?? backend.url),
+            adminKey: backend.adminKey,
+          },
+        })
+        .pipe(adopt(functions.adopting ?? false));
     }
   });
 
@@ -737,14 +741,14 @@ test.provider(
           const b = yield* containerFor("BackendB", second);
           if (env === undefined) return;
           const container = target === first ? a : b;
-          yield* Convex.Functions("Functions", {
-            backend: {
-              url: Output.map(container.id, () => target.url),
-              adminKey: target.adminKey,
-            },
-            rootDir,
-            env,
-          }).pipe(adopt(adopting ?? false));
+          yield* Convex.Server.fromDirectory("Functions", { rootDir, env })
+            .deploy({
+              backend: {
+                url: Output.map(container.id, () => target.url),
+                adminKey: target.adminKey,
+              },
+            })
+            .pipe(adopt(adopting ?? false));
         });
       yield* stack.deploy(both(first));
       yield* ready(first);
@@ -823,17 +827,20 @@ for (const change of ["path", "dataRevision", "dataRevision after upgrade"] as c
         const program = (revision: string, url = proxy.url, reverted = false) =>
           Effect.gen(function* () {
             yield* containers;
-            yield* Convex.Functions("Functions", {
+            yield* Convex.Server.fromDirectory("Functions", {
               rootDir,
-              backend: {
-                url: change === "path" ? proxy.url + "/instance-" + revision : url,
-                dataRevision: change === "path" ? undefined : revision,
-                adminKey: a.adminKey,
-              },
               env: reverted
                 ? { MODE: "mine", EDIT: "changed" }
                 : { MODE: "mine", EDIT: "old", SHARED: "same" },
-            }).pipe(adopt(false));
+            })
+              .deploy({
+                backend: {
+                  url: change === "path" ? proxy.url + "/instance-" + revision : url,
+                  dataRevision: change === "path" ? undefined : revision,
+                  adminKey: a.adminKey,
+                },
+              })
+              .pipe(adopt(false));
           });
         yield* stack.deploy(program("1"));
         if (change === "dataRevision after upgrade") yield* useLegacyState(stack, proxy.url);
@@ -885,14 +892,15 @@ test.provider(
       const proxy = yield* lossyProxy(backend);
       const program = Effect.gen(function* () {
         yield* containers;
-        yield* Convex.Functions("Functions", {
+        yield* Convex.Server.fromDirectory("Functions", {
           rootDir: Effect.succeed(rootDir),
+          env: { MODE: "mine" },
+        }).deploy({
           backend: {
             url: proxy.url + "/instance-1",
             adminKey: backend.adminKey,
             dataRevision: "first",
           },
-          env: { MODE: "mine" },
         });
       });
       yield* stack.deploy(program);
@@ -958,7 +966,7 @@ cyclic.test.provider(
       const program = Effect.gen(function* () {
         yield* app("auth-cycle", backend);
         const issuer = yield* Issuer("Issuer", {});
-        const functions = yield* Convex.Functions("Functions", {
+        const functions = yield* pushSource("Functions", {
           backend: Effect.succeed({ url: proxy.url, adminKey: backend.adminKey }),
           auth: { providers: [{ domain: issuer.domain, applicationID: "convex" }] },
         });
@@ -1097,10 +1105,11 @@ test.provider(
       const program = (id: string, prefix: string, retain = false) =>
         Effect.gen(function* () {
           yield* app("rename", backend);
-          const functions = Convex.Functions(id, {
+          const functions = Convex.Server.fromDirectory(id, {
             rootDir,
-            backend: { url: proxy.url + prefix, adminKey: backend.adminKey },
             env: { MODE: "one" },
+          }).deploy({
+            backend: { url: proxy.url + prefix, adminKey: backend.adminKey },
           });
           yield* (id === "Renamed" ? functions.pipe(renamedFrom("Original")) : functions).pipe(
             RemovalPolicy.retain(retain),

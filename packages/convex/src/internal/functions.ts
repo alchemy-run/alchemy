@@ -7,7 +7,7 @@ import { isResolved } from "alchemy/Diff";
 import type { Input, InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
-import { Resource, type ResourceClass } from "alchemy/Resource";
+import { Resource } from "alchemy/Resource";
 import {
   type BaseRuntimeContext,
   packEnvValueKeepRedacted,
@@ -33,23 +33,33 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
-import type { AnyComponent } from "./Component.ts";
-import { fromDeployment } from "./Credentials.ts";
-import type { CronJob } from "./CronJob.ts";
-import type { ServedHttp } from "./Http.ts";
-import { adoptionAllowed } from "./internal/adopt.ts";
-import { fillBuildEnv, setUpAuthKit } from "./internal/authKit.ts";
-import { InvalidConvexProject } from "./internal/bundle/errors.ts";
-import { byPackageName } from "./internal/bundle/externalPackages.ts";
+import type { AnyComponent } from "../Component.ts";
+import { fromDeployment } from "../Credentials.ts";
+import type { CronJob } from "../CronJob.ts";
+import type { ServedHttp } from "../Http.ts";
+import type { Providers } from "../Providers.ts";
+import {
+  type DeclarationServices,
+  type DeclarationsOf,
+  type FunctionEntry,
+  FunctionSource,
+  isServedFunction,
+  type ServedFunction,
+} from "../Serve.ts";
+import type { SchemaInput } from "../Table.ts";
+import { adoptionAllowed } from "./adopt.ts";
+import { fillBuildEnv, setUpAuthKit } from "./authKit.ts";
+import { InvalidConvexProject } from "./bundle/errors.ts";
+import { byPackageName } from "./bundle/externalPackages.ts";
 import {
   type AuthKitSettings,
   type BuildOptions,
   type ProjectJson,
   readConvexJson,
   readProjectConfig,
-} from "./internal/bundle/projectConfig.ts";
-import { buildPushRequest } from "./internal/bundle/pushRequest.ts";
-import { GONE, onDeployment } from "./internal/deployment.ts";
+} from "./bundle/projectConfig.ts";
+import { buildPushRequest } from "./bundle/pushRequest.ts";
+import { GONE, onDeployment } from "./deployment.ts";
 import {
   checkedRemovals,
   type EnvChange,
@@ -60,40 +70,21 @@ import {
   removedEnvNames,
   resolveEnv,
   writeEnv,
-} from "./internal/env.ts";
-import {
-  type AppSpec,
-  type ComponentSpec,
-  describeModules,
-  mountPath,
-} from "./internal/layers/modules.ts";
-import { pushCode, type PushTarget } from "./internal/push.ts";
-import { createOnce } from "./internal/retry.ts";
-import type { Providers } from "./Providers.ts";
-import {
-  type DeclarationServices,
-  type DeclarationsOf,
-  type FunctionEntry,
-  FunctionSource,
-  isServedFunction,
-  type ServedFunction,
-} from "./Serve.ts";
-import type { SchemaInput } from "./Table.ts";
+} from "./env.ts";
+import { type AppSpec, type ComponentSpec, describeModules, mountPath } from "./layers/modules.ts";
+import { pushCode, type PushTarget } from "./push.ts";
+import { createOnce } from "./retry.ts";
 
-export { AuthKitSetupFailed } from "./internal/authKit.ts";
+export { AuthKitSetupFailed } from "./authKit.ts";
 export {
   ConvexPackageNotFound,
   GeneratedCodeMissing,
   InvalidConvexProject,
   UnsupportedConvexVersion,
-} from "./internal/bundle/errors.ts";
-export { ConcurrentPush } from "./internal/env.ts";
-export { CodePushFailed, PushOutcomeUnknown, SchemaValidationFailed } from "./internal/push.ts";
-export {
-  LargeIndexBackfill,
-  LargeIndexDeletion,
-  StagedValidatorDeletion,
-} from "./internal/schemaChecks.ts";
+} from "./bundle/errors.ts";
+export { ConcurrentPush } from "./env.ts";
+export { CodePushFailed, PushOutcomeUnknown, SchemaValidationFailed } from "./push.ts";
+export { LargeIndexBackfill, LargeIndexDeletion, StagedValidatorDeletion } from "./schemaChecks.ts";
 
 /** How long the key minted for one push works. Long enough for a slow push with index backfills. */
 export const PUSH_KEY_LIFETIME_MS = 2 * 60 * 60 * 1000;
@@ -125,11 +116,10 @@ export type FunctionsTarget =
       deployment?: never;
     };
 
-export type FunctionsProps = FunctionsTarget &
-  PushOptions & {
-    /** Folder holding the app's `convex/` directory and a `package.json` listing `convex`. */
-    rootDir: string;
-  };
+type DirectoryOptions = PushOptions & {
+  /** Folder holding the app's `convex/` directory and a `package.json` listing `convex`. */
+  rootDir: string;
+};
 
 type PushOptions = {
   /**
@@ -233,328 +223,41 @@ const generatedFiles = (bindings: Bound) =>
 const waitsForFile = (bindings: Bound) =>
   bindings.some(({ data: { revision, made } }) => made && made.revision !== revision);
 
-type FolderFunctions = Functions & { Props: FunctionsProps };
+// Keep the historical resource type and user-supplied ID for existing state.
+export const FunctionsResource = Resource<Functions>("Convex.Functions");
 
-const FunctionsResource = Resource<Functions>("Convex.Functions");
-
-// Keep the resource members and replace both call signatures. Only the provider
-// can accept the serialized app as input, including when an Effect supplies it.
-type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
-  (id: string, props: Folder): Effect.Effect<FolderFunctions, never, Providers>;
-  <R>(
-    id: string,
-    props: Effect.Effect<Folder, never, R>,
-  ): Effect.Effect<FolderFunctions, never, Providers | R>;
-  <const Fns extends ReadonlyArray<ServedFunction>, R>(
-    id: string,
-    props: Effect.Effect<FunctionsDeclaration<Fns>, never, R>,
-  ): Effect.Effect<Functions, never, Providers | R>;
-  <const Fns extends ReadonlyArray<ServedFunction> = readonly []>(
-    id: string,
-    props: FunctionsDeclaration<Fns>,
-  ): Effect.Effect<Functions, never, Providers>;
-};
-
-/**
- * Sets a deployment's environment variables, then bundles and pushes its
- * Convex functions. Skips the push when nothing changed.
- *
- * Alchemy bundles the installed `convex` runtime and the app with esbuild.
- * The deploy runs no Convex CLI command.
- *
- * @see https://docs.convex.dev/production/hosting
- *
- * ### Push a Convex Project
- * **Example:** Push to a Convex Cloud deployment
- * ```typescript
- * yield* Convex.Functions("Functions", {
- *   deployment: prod,
- *   rootDir: "./packages/backend",
- *   env: { RESEND_API_KEY: resendKey },
- * });
- * ```
- *
- * The push goes to the URL of `deployment` or `backend` and nowhere else. A
- * `CONVEX_*` variable, a Convex login or `.env.local` on the deploying
- * machine has no effect on it.
- *
- * The push differs from `convex deploy` in these points:
- * - It does not generate code. If the app imports from `convex/_generated`,
- *   run `convex codegen` before the deploy, or the push fails with
- *   `GeneratedCodeMissing`.
- * - It does not check types.
- * - It does not create a WorkOS AuthKit environment. Set `WORKOS_CLIENT_ID`
- *   and `WORKOS_API_KEY` in `env`, and the push adds the addresses that
- *   `authKit` in `convex.json` lists.
- * - It sends all modules in one plain JSON request.
- *
- * It needs `convex` 1.51.2 or a later stable 1.x version, or it fails with
- * `UnsupportedConvexVersion`. Generated entries use the provider’s Convex peer. Alchemy
- * pins esbuild to the version used by the Convex CLI in the integration tests.
- *
- * ### Environment Variables
- * A Layer constructor reads `Config` on the deploying machine. Alchemy
- * rejects names set by both a Layer and `env`. To read a value supplied
- * through `env`, read it in the handler.
- *
- * New and changed values are set before the push, because `auth.config.ts`
- * may read them. Alchemy deletes dropped names after a successful push.
- * If you edit a value in the dashboard before dropping it, Alchemy warns,
- * keeps your edit and stops managing the name. If Convex refuses the push, Alchemy restores the
- * previous values only where the deployment still holds the values Alchemy wrote.
- * The check and the restore are separate requests. Avoid concurrent deploys to the same target.
- *
- * **Example:** Pass a secret
- * ```typescript
- * const secret = yield* Config.Redacted("RESEND_API_KEY");
- * yield* Convex.Functions("Functions", {
- *   deployment,
- *   rootDir: ".",
- *   env: { RESEND_API_KEY: secret },
- * });
- * ```
- *
- * ### Files Made During the Deploy
- * Another resource can make a file that the app imports, and need the
- * deployed functions to make it: an upload that goes through the app's own
- * functions and returns a manifest, for example. Give that resource an output
- * of the functions, and bind its file to them. Each now needs the other, so
- * Alchemy orders the steps. A new app is pushed with `placeholder`, the
- * resource runs, and a second push carries its file. Later deploys push once:
- * the push waits until the resource has made the file of `revision`. The
- * resource returns no file while the functions it needs are not live.
- *
- * Alchemy does not write the file. The build gives its text to the import, so
- * the app imports it by a relative path, and a copy on disk is not read.
- *
- * **Example:** Import a manifest that an upload returns
- * ```typescript
- * const functions = yield* Convex.Functions("Functions", { deployment, rootDir: "." });
- * const upload = yield* Upload("Upload", {
- *   url: functions.url,
- *   // Runs the upload again after each push.
- *   pushed: functions.hash,
- *   revision,
- * });
- * yield* functions.bind("Manifest", {
- *   path: "convex/manifest.js",
- *   placeholder: "export default null;\n",
- *   revision,
- *   made: upload.manifest,
- * });
- * ```
- *
- * ### Failed Pushes <!-- api-prose -->
- * If the initial variable write loses its reply or schema validation fails,
- * Alchemy restores only values that still match its attempted write.
- * After starting a push, Alchemy checks the managed values again. On
- * `ConcurrentPush` another writer may have changed them. Alchemy leaves
- * them in place. Check them before deploying again.
- * If the final commit gets no clear answer, the deploy fails with
- * `PushOutcomeUnknown`. The new code may be live, so the variables stay
- * as they are. Retry the same revision with the same variables before reverting.
- * If the push succeeds but Convex refuses to remove a variable, the deploy
- * succeeds with a warning. Alchemy retries cleanup on the next deploy.
- *
- * When upgrading from the CLI provider, deploy once before removing Functions.
- * Until that deploy succeeds, destroy leaves old variables in place because
- * older state lacks the per-variable hashes needed to verify them.
- *
- * ### Checks Before the Push
- * As `convex deploy` without a terminal, the deploy stops before the push
- * when the push drops an index of a table with 100,000 documents or more
- * (`LargeIndexDeletion`), adds an index that is not staged to such a table
- * and would wait for its backfill (`LargeIndexBackfill`), or discards the
- * validation of a staged validator (`StagedValidatorDeletion`).
- *
- * If Convex cannot evaluate the schema, Alchemy stops before pushing.
- * Only setting both `skipLargeIndexesCheck` and `allowUnstagingSchema` to
- * `true` skips evaluation.
- *
- * **Example:** Allow a push that changes indexes of large tables
- * ```typescript
- * yield* Convex.Functions("Functions", {
- *   deployment,
- *   rootDir: ".",
- *   skipLargeIndexesCheck: true,
- * });
- * ```
- *
- * **Example:** Allow a push that discards staged validation
- * ```typescript
- * yield* Convex.Functions("Functions", {
- *   deployment,
- *   rootDir: ".",
- *   allowUnstagingSchema: true,
- * });
- * ```
- *
- * ### Variables Set by Hand
- * A name in `env` that already holds a different value, set by someone else,
- * fails the deploy with `VariablesOwnedBySomeoneElse`. A value the deployment
- * took from its project's defaults doesn't count. A variable set by hand and
- * never listed is left alone.
- *
- * **Example:** Take over a variable set in the dashboard
- * ```typescript
- * yield* Convex.Functions("Functions", {
- *   deployment,
- *   rootDir: ".",
- *   env: { AUTH_DOMAIN: "https://accounts.google.com" },
- * }).pipe(adopt(true));
- * ```
- *
- * ### Credentials <!-- api-prose -->
- * On Convex Cloud each push makes a deploy key that can only push and manage
- * variables, expires after two hours, and is deleted once the push ends. No
- * key is kept in state. A self-hosted backend uses its admin key.
- *
- * ### Deciding When to Push
- * A change to the target or a variable triggers a push. Alchemy compares the
- * built request, including imports, unless `memo` lists file patterns.
- *
- * **Example:** Watch only some files
- * ```typescript
- * yield* Convex.Functions("Functions", {
- *   deployment,
- *   rootDir: ".",
- *   memo: { include: ["convex/**", "package.json"] },
- * });
- * ```
- *
- * ### Pushing to a Self-Hosted Backend
- * **Example:** Pass the backend instead of a deployment
- * ```typescript
- * yield* Convex.Functions("Functions", {
- *   backend: { url: backend.url, adminKey: backend.adminKey },
- *   rootDir: ".",
- * });
- * ```
- *
- * ### Project Layout
- * `rootDir` holds the `convex/` folder and a `package.json` that lists `convex`.
- * In a monorepo, point it at the package.
- *
- * **Example:** A package in a monorepo
- * ```typescript
- * yield* Convex.Functions("Functions", {
- *   deployment,
- *   rootDir: "./packages/backend",
- * });
- * ```
- *
- * ### Deploying served functions
- * Export each function from its source file with `main: import.meta.url`.
- * The path on its declaration determines its Convex module. For example,
- * `messages:add` and `messages:list` both go into `messages.js`. Alchemy builds
- * these entries in memory. Omit `rootDir`. No functions are discovered on disk.
- * A push replaces the full function set, including when switching from a folder.
- *
- * **Example:** Serve a mutation and a query in `src/messages.live.ts`
- * ```typescript
- * const here = { main: import.meta.url };
- * export const add = Convex.serve(AddMessage, here, AddMessageLive);
- * export const list = Convex.serve(ListMessages, here, ListMessagesLive);
- * export const messageFunctions = [add, list] as const;
- * ```
- *
- * **Example:** Serve a Node.js action in its own file
- * ```typescript
- * export const digest = Convex.serve(Sha256, { main: import.meta.url, runtime: "node" }, DigestLive);
- * ```
- *
- * **Example:** Deploy the functions, schema and scheduled job
- * ```typescript
- * yield* Convex.Functions("Functions", {
- *   deployment,
- *   functions: [...messageFunctions, digest],
- *   schema: [Messages],
- *   crons: [
- *     Convex.cronJob("tick", Duration.hours(1), AddMessage, { channel: "general", body: "tick" }),
- *   ],
- * });
- * ```
- *
- * **Example:** HTTP routes and an auth provider
- * Export `const AppHttp = Convex.http({ main: import.meta.url }, routes)` from the routes file.
- * ```typescript
- * yield* Convex.Functions("Functions", {
- *   deployment,
- *   functions: [add, list],
- *   http: AppHttp,
- *   auth: {
- *     providers: [
- *       { domain: "https://accounts.example.com", applicationID: "my-app" },
- *     ],
- *   },
- * });
- * ```
- *
- * ### Components
- * Each component in `components` declares its mount name. A component
- * that the app defines has the props of the app:
- * `functions`, `schema` and `crons`. Its tables are its own, and the app calls
- * its functions with `run` and their declarations. A component from a
- * package has `from`, and the app calls its functions by reference.
- *
- * **Example:** Mount a local audit log and an npm counter
- * Use `@alchemy.run/convex/Server` in handler files and `@alchemy.run/convex` in the stack.
- * `Entries` and `logFunctions` define the local component.
- * ```typescript
- * import type { ComponentApi } from "@convex-dev/sharded-counter/_generated/component.js";
- *
- * const Audit = Convex.Component("audit", {
- *   schema: [Entries],
- *   functions: logFunctions,
- * });
- * const Counter = Convex.Component<ComponentApi>("shardedCounter", {
- *   main: import.meta.url,
- *   from: "@convex-dev/sharded-counter/convex.config",
- * });
- *
- * yield* Convex.Functions("Functions", {
- *   deployment,
- *   functions: [...messageFunctions, digest, ...auditFunctions, ...hitFunctions],
- *   schema: [Messages],
- *   crons: AppCrons,
- *   http: AppHttp,
- *   components: [Audit, Counter],
- * });
- * ```
- *
- * **Example:** Call both components inside a mutation handler
- * ```typescript
- * yield* Audit.run(Append, { action: "page.view", detail: "home" });
- * yield* Convex.callMutation(Counter.api.public.add, { name: "home", count: 1 });
- * ```
- *
- * esbuild accepts both existing Convex files and virtual entry points.
- *
- * @resource
- * @product Functions
- */
-export const Functions = Object.assign(
-  <R>(id: string, input: FunctionsDeclaration | Effect.Effect<FunctionsDeclaration, never, R>) =>
-    FunctionsResource(
-      id,
-      Effect.gen(function* () {
-        const props: FunctionsDeclaration = Effect.isEffect(input) ? yield* input : input;
-        if ("app" in props || "boundEnv" in props)
-          return yield* Effect.die(
-            new InvalidConvexProject({
-              path: "app" in props ? "app" : "boundEnv",
-              message: "Pass a folder or served functions.",
-            }),
-          );
-        const prepared = yield* props.rootDir === undefined
-          ? fromFunctions(id, props)
-          : fromFolder(id, props);
-        // Resolve declaration Effects only after removing live handlers and Layers.
-        return (yield* resolveDeclarations(prepared)) as InputProps<ProviderProps>;
-      }),
-    ),
-  FunctionsResource,
-) as FunctionsClass;
+/** Compile a project directory or already registered Convex exports into a push. */
+export function push<const Fns extends readonly ServedFunction[], R>(
+  id: string,
+  input: Effect.Effect<FunctionsDeclaration<Fns>, never, R>,
+): Effect.Effect<Functions, never, Providers | R>;
+export function push<const Fns extends readonly ServedFunction[] = readonly []>(
+  id: string,
+  input: FunctionsDeclaration<Fns>,
+): Effect.Effect<Functions, never, Providers>;
+export function push<R>(
+  id: string,
+  input: FunctionsDeclaration | Effect.Effect<FunctionsDeclaration, never, R>,
+) {
+  return FunctionsResource(
+    id,
+    Effect.gen(function* () {
+      const props: FunctionsDeclaration = Effect.isEffect(input) ? yield* input : input;
+      if ("app" in props || "boundEnv" in props)
+        return yield* Effect.die(
+          new InvalidConvexProject({
+            path: "app" in props ? "app" : "boundEnv",
+            message: "Pass a folder or served functions.",
+          }),
+        );
+      const prepared = yield* props.rootDir === undefined
+        ? fromFunctions(id, props)
+        : fromFolder(id, props);
+      // Resolve declaration Effects only after removing live handlers and Layers.
+      return (yield* resolveDeclarations(prepared)) as InputProps<ProviderProps>;
+    }),
+  );
+}
 
 /** The Layer of declared functions whose constructors bind resources. See {@link FunctionsDeclaration}. */
 export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
@@ -564,13 +267,22 @@ export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
 type DeclarationInput<T> = Input<T> | Declared<Input<T>, Providers>;
 type DeclarationProps<T> = { [K in keyof T]: DeclarationInput<T[K]> };
 
-/** A Convex Cloud deployment or a self-hosted backend, as `Convex.Functions` takes it. */
+/** A Convex Cloud deployment or a self-hosted backend, as `Server.deploy` takes it. */
 export type FunctionsTargetInput = DeclarationProps<FunctionsTarget>;
 
 /** A folder supplies the exports. A Layer here only captures config and bindings. */
-type Folder = DeclarationProps<FunctionsProps> & {
+export type DirectoryProps = DeclarationProps<DirectoryOptions> & {
+  /** Optional Layer for binding discovery. The project files provide the actual exports. */
   functions?: FunctionsLayer;
 } & { [K in Exclude<keyof Direct<[]>, "rootDir" | "functions" | "memo">]?: never };
+
+type Folder = DirectoryProps & FunctionsTargetInput;
+
+export type ServerOptions = Pick<
+  Direct<readonly ServedFunction[]>,
+  "auth" | "authKit" | "node" | "bundler" | "memo"
+> &
+  DeclarationProps<Omit<PushOptions, "env" | "memo">>;
 
 /** Deploy either a conventional project or an explicit list of served functions. */
 export type FunctionsDeclaration<
@@ -671,13 +383,17 @@ export const functionsFromServer = <R>(
     Effect.gen(function* () {
       const builder = yield* makeLayerBuilder(id);
       const props = yield* prepare(builder.build);
-      const prepared = yield* describeFunctions(props, builder);
+      const prepared = yield* fromFunctions(id, props, builder);
       return (yield* resolveDeclarations(prepared)) as InputProps<ProviderProps>;
     }),
   );
 
 /** Build shared Layers once. Only the explicit list determines what Convex exports. */
-const fromFunctions = (id: string, props: DirectDeclaration) =>
+const fromFunctions = (
+  id: string,
+  props: DirectDeclaration,
+  prepared?: Effect.Success<ReturnType<typeof makeLayerBuilder>>,
+) =>
   Effect.gen(function* () {
     const { functions = [], components } = props;
     const invalid = (path: string, message: string) => new InvalidConvexProject({ path, message });
@@ -704,7 +420,9 @@ const fromFunctions = (id: string, props: DirectDeclaration) =>
         layers.set(layer, uses);
       }
     }
-    return yield* describeFunctions(props, yield* constructed(id, layers));
+    const builder = prepared ?? (yield* makeLayerBuilder(id));
+    for (const [layer, uses] of layers) yield* builder.build(layer, uses);
+    return yield* describeFunctions(props, builder);
   }).pipe(Effect.orDie);
 
 const describeFunctions = (
@@ -1244,7 +962,7 @@ export const FunctionsProvider = () =>
             return yield* new InvalidConvexProject({
               path: fqn,
               message:
-                "The target of these functions comes from a resource that needs them first. Take `deployment` or `backend` from a resource that does not depend on Convex.Functions.",
+                "The target of these functions comes from a resource that needs them first. Take `deployment` or `backend` from a resource that does not depend on the server.",
             });
           return {
             url: deploymentUrl(url),

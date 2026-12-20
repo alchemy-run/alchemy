@@ -35,7 +35,7 @@ const deploymentEnvironment = ConfigProvider.make((path) => {
 /**
  * `Config` over the deployment's environment variables:
  * `Config.String("API_URL")` reads `API_URL`, with a value
- * `Convex.Functions` bound from a constructor's `Config` unwrapped.
+ * `Convex.Server` bound from a constructor's `Config` unwrapped.
  */
 export const deploymentVariables = ConfigProvider.make((path) =>
   deploymentEnvironment
@@ -50,7 +50,7 @@ export const deploymentVariables = ConfigProvider.make((path) =>
 );
 
 /**
- * What Alchemy bindings read at runtime: the variables `Convex.Functions`
+ * What Alchemy bindings read at runtime: the variables `Convex.Server`
  * set on the deployment when it ran the constructors at deploy.
  */
 export const runtimeContext: BaseRuntimeContext = {

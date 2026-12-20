@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import type { Args, FunctionDeclaration } from "./Function.ts";
 
 /**
- * One entry of `crons` of `Convex.Functions`: a function that Convex runs on
+ * One entry of `crons` of `Convex.Server`: a function that Convex runs on
  * a schedule. Its name is unique within the app or component that runs it.
  */
 export interface CronJob<Path extends string = string> {

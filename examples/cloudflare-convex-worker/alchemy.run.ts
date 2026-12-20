@@ -15,7 +15,7 @@ export default Alchemy.Stack(
   },
   Effect.gen(function* () {
     const deployment = yield* Backend;
-    yield* Convex.Functions("Functions", { deployment, rootDir: "." });
+    yield* Convex.Server.fromDirectory("Functions", { rootDir: "." }).deploy({ deployment });
     const api = yield* Api;
     return { url: api.url.as<string>() };
   }),

@@ -2,6 +2,7 @@ import * as Convex from "@alchemy.run/convex";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { greet } from "./existing.ts";
 import ShelfLive, { Save, Shelf } from "./Shelf.ts";
 
 const Morning = Shelf.mount({ name: "morning", httpPrefix: "/am", env: { LABEL: "AM_LABEL" } });
@@ -19,8 +20,8 @@ const PublishLive = Layer.succeed(
 );
 
 export const Library = Convex.Server("Library", {
-  functions: [Publish],
+  functions: [Publish, greet],
   components: [Morning, Evening],
-  env: { AM_LABEL: "Breakfast", PM_LABEL: "Dinner" },
+  env: { AM_LABEL: "Breakfast", PM_LABEL: "Default" },
 });
 export default Library.make({ main: import.meta.url }, Layer.mergeAll(PublishLive, ShelfLive));

@@ -2,7 +2,7 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { Definition, Owner, ServerFunction } from "./internal/server/definition.ts";
-import { serve } from "./Serve.ts";
+import { isServedFunction, serve } from "./Serve.ts";
 
 /**
  * Read declarations synchronously so Convex can discover validators and
@@ -16,8 +16,9 @@ export const serverFunctions = <R extends Owner<string, readonly ServerFunction[
     Effect.map(owner.registration, (entry) => entry.handlers).pipe(Effect.provide(live)),
   );
   return (path: string) => {
-    const fn = owner.functions.find((fn) => fn.path === path);
-    if (!fn) throw new Error(`"${owner.name}" lists no function "${path}".`);
+    const fn = owner.functions.find((fn) => !isServedFunction(fn) && fn.path === path);
+    if (!fn || isServedFunction(fn))
+      throw new Error(`"${owner.name}" lists no function "${path}".`);
     return serve(fn, handlers);
   };
 };

@@ -79,7 +79,7 @@ export type DeclarationServices = ProviderCollectionLike | Stack | Stage;
 
 /**
  * The services a constructor resolves resources and bindings with: the
- * runtime context, and the stack `Convex.Functions` deployed it from.
+ * runtime context, and the stack `Convex.Server` deployed it from.
  */
 const runtimeServices = (): Layer.Layer<RuntimeContext | Stack | Stage, ConfigError> =>
   Layer.unwrap(
@@ -261,9 +261,9 @@ export const isServedFunction = (value: unknown): value is ServedFunction =>
  * ```
  *
  * ### Deploying without a functions folder
- * Export each function from its source file. List the exports in `functions`
- * of `Convex.Functions`. The declaration gives the deployed path, so the
- * TypeScript export may have a different name.
+ * Prefer declarations in `Convex.Server` and pass their handlers to `.make()`.
+ * For existing served exports, list them directly alongside the declarations.
+ * Their source modules already provide their implementations.
  *
  * **Example:** `src/messages.live.ts`
  * ```typescript

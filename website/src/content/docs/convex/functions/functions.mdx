@@ -5,7 +5,7 @@ description: Push your Convex functions and schema on every deploy, with a key t
 
 import Timeline from "../../../../components/diagrams/Timeline.astro";
 
-`Convex.Functions` accepts an existing Convex project or a list of served queries, mutations and actions. Alchemy bundles the code with esbuild and pushes it directly to the deployment. It sets environment variables first so the auth config can read them. Convex checks existing documents against the new schema before switching over.
+Use `Convex.Server` to declare a backend in TypeScript or `Convex.Server.fromDirectory` to load an existing project. Alchemy bundles the code and pushes it directly to the deployment. It sets environment variables first so the auth config can read them. Convex checks existing documents against the new schema before switching over.
 
 <Timeline
   end={10}
@@ -23,26 +23,27 @@ import Timeline from "../../../../components/diagrams/Timeline.astro";
   caption="New and changed variables are set first, so the pushed code can read them. A deploy key is created for the push and deleted when it ends. Variables you stopped listing are removed only after the push succeeds."
 />
 
-## Push to a deployment
+## Push an existing project
 
 ```typescript title="alchemy.run.ts"
-yield* Convex.Functions("Functions", {
-  deployment,
+yield* Convex.Server.fromDirectory("Functions", {
   rootDir: "./packages/backend",
-});
+}).deploy({ deployment });
 ```
 
 `rootDir` holds `convex/` and a `package.json` that lists `convex`. In a monorepo, point it at the package that declares `convex` in `dependencies`, `devDependencies` or `peerDependencies`. A hoisted installation alone doesn't identify a project. Alchemy rejects a functions folder with no entry points so that a misplaced `rootDir` cannot replace a live app with an empty one. A schema, auth config or component definition counts as an entry point.
+
+When migrating from `Convex.Functions`, keep the same resource ID and move the deployment or backend to `.deploy()`. A directory deployment keeps the same state key, generated client types, push hash and file bindings. It needs no `.make()`.
 
 A folder can use `Convex.serve(fn, layer)` and pass a Layer in `functions` to capture bindings and configuration. The folder supplies the exports. A function list and `rootDir` are mutually exclusive.
 
 ## Define the app in Alchemy
 
-Omit `rootDir` when declaring the app. Alchemy creates the entry points in memory and reads the selected source files and their imports from disk. It ignores any nearby `convex/` folder and `convex.json`. A schema, HTTP router or component can also stand alone without a function list.
+Omit `rootDir` when declaring the app. Alchemy creates the entry points in memory and reads the selected source files and their imports from disk. It ignores any nearby `convex/` folder and `convex.json`. Use `functions: []` for a root with only a schema, routes or components.
 
 Use `@alchemy.run/convex/Server` in handlers and keep `@alchemy.run/convex` in the stack. esbuild resolves imports before it removes unused code, so importing the package root in an isolate pulls in Node.js dependencies that the isolate cannot load.
 
-Export each served function and HTTP router individually from the file that supplies `import.meta.url`. You can group the exported functions in arrays. If Alchemy cannot find the exact value you selected, the deploy stops before the push. Alchemy groups functions by their declared paths. For example, `messages:add` and `messages:list` become exports of `messages.js` even when they come from different files.
+Keep declarations in `functions` and supply their implementations together in `.make()`. You can group declarations in ordinary arrays with `as const`. Alchemy groups functions by their declared paths. For example, `messages:add` and `messages:list` become exports of `messages.js` even when they come from different files.
 
 ```typescript title="src/messages.live.ts"
 import * as Convex from "@alchemy.run/convex/Server";
@@ -50,14 +51,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { AddMessage, ListMessages, Messages } from "./messages.ts";
 
-const AddMessageLive = Layer.succeed(
+export const AddMessageLive = Layer.succeed(
   AddMessage,
   Effect.fn(function* ({ channel, body }) {
     return yield* Messages.insert({ channel, body });
   }),
 );
 
-const ListMessagesLive = Layer.succeed(
+export const ListMessagesLive = Layer.succeed(
   ListMessages,
   Effect.fn(function* ({ channel }) {
     return yield* Messages.query((q) =>
@@ -65,42 +66,42 @@ const ListMessagesLive = Layer.succeed(
     ).collect;
   }),
 );
-
-const here = { main: import.meta.url };
-export const add = Convex.serve(AddMessage, here, AddMessageLive);
-export const list = Convex.serve(ListMessages, here, ListMessagesLive);
 ```
 
-Give each implementation its own named export. If the choice depends on the environment, make it in the stack, for example `functions: [isProduction ? liveRead : testRead]`. A conditional export can select a different handler when esbuild builds for production.
+Export the server by name and its implementation as the default export of the same module. Its name defaults to the resource ID. If the exported name differs, pass it as `exportName` beside `main`. A push replaces the function set, so list every path you want to keep.
 
-List the functions to deploy. You can spread ordinary arrays into the list. A push replaces the deployment's function set, so include every function you want to keep.
-
-```typescript title="alchemy.run.ts"
+```typescript title="src/Backend.ts"
 import * as Convex from "@alchemy.run/convex";
 import * as Duration from "effect/Duration";
-import { Audit } from "./src/audit/component.ts";
-import { record, recent } from "./src/audited.ts";
-import { digest } from "./src/digest.ts";
-import { Counter, hitFunctions } from "./src/hits.ts";
-import { AppHttp } from "./src/http.ts";
-import { add, list } from "./src/messages.live.ts";
-import { AddMessage, Messages } from "./src/messages.ts";
+import * as Layer from "effect/Layer";
+import { AddMessageLive, ListMessagesLive } from "./messages.live.ts";
+import { AddMessage, ListMessages, Messages } from "./messages.ts";
 
-// Inside the stack
-yield* Convex.Functions("Functions", {
-  deployment,
-  functions: [add, list, digest, record, recent, ...hitFunctions],
+export const Backend = Convex.Server("Backend", {
+  functions: [AddMessage, ListMessages],
   schema: [Messages],
   crons: [
     Convex.cronJob("tick", Duration.hours(1), AddMessage, { channel: "general", body: "tick" }),
   ],
-  http: AppHttp,
-  auth: { providers: [{ domain: "https://accounts.example.com", applicationID: "convex" }] },
-  components: [Audit, Counter],
 });
+
+export default Backend.make(
+  { main: import.meta.url },
+  Layer.mergeAll(AddMessageLive, ListMessagesLive),
+);
 ```
 
-Keep Node.js actions in a separate file. The `digest` export serves `digest:sha256` using `Convex.serve(Sha256, { main: import.meta.url, runtime: "node" }, DigestLive)`.
+```typescript title="alchemy.run.ts"
+import * as Effect from "effect/Effect";
+import BackendLive, { Backend } from "./src/Backend.ts";
+
+// Inside the stack
+yield* Backend.deploy({ deployment }).pipe(Effect.provide(BackendLive));
+```
+
+For a self-hosted target pass `{ backend }` to `deploy`. When migrating a served list, keep already registered exports in `functions`. They supply their own implementations. For a server with no additional handlers or local components use `Layer.empty` in `make`. Review the plan before switching a live deployment. A declared server owns a separate push resource and the migration can change ownership of variables.
+
+For Node.js actions set `runtime: "node"` on the action declaration and put its implementation in a separate file ending in `.node.ts` that exports only Layers.
 
 ## Use ordinary Convex functions
 
@@ -143,18 +144,14 @@ yield* Convex.callMutation(makeFunctionReference<"mutation">("reports:send"), {}
 
 ## Call the functions from React
 
-Without a `convex/` folder there is no generated `api`. `Convex.api` gives the same typed `api` from your list of functions. Import only the type of the list, so no server code reaches the browser.
-
-```typescript title="src/functions.ts"
-export const functions = [add, list, ...authFunctions] as const;
-```
+For a declared server, import only its type. The browser gets references to the public functions without loading the backend code.
 
 ```tsx title="src/App.tsx"
 import { api as apiOf } from "@alchemy.run/convex/Api";
 import { useQuery } from "convex/react";
-import type { functions } from "./functions.ts";
+import type { Backend } from "./Backend.ts";
 
-const api = apiOf<typeof functions>();
+const api = apiOf<typeof Backend>();
 
 export const Channel = () => {
   const messages = useQuery(api.messages.list, { channel: "general" });
@@ -166,7 +163,7 @@ Internal functions are left out. The types are the encoded ones that Convex send
 
 ## Test the functions
 
-[`convex-test`](https://docs.convex.dev/testing/convex-test) runs the functions in memory. `Convex.modules` gives it your list of functions the way the files of a `convex/` folder would export them. It returns `api` and `internal` with the types of your declarations.
+[`convex-test`](https://docs.convex.dev/testing/convex-test) runs the functions in memory. For this test, export a list of registered functions by calling `Convex.serve` with each declaration, its module URL and its Layer. `Convex.modules` gives the test library that list the way the files of a `convex/` folder would export them. It returns `api` and `internal` with the types of your declarations.
 
 ```typescript title="test/messages.test.ts"
 import * as Convex from "@alchemy.run/convex/Server";
@@ -228,13 +225,14 @@ The audit log owns its table and has its own function list. The counter comes fr
 
 ```typescript title="src/audit/component.ts"
 import * as Convex from "@alchemy.run/convex/Server";
-import { logFunctions } from "./log.live.ts";
-import { Entries } from "./log.ts";
+import { AuditLive } from "./log.live.ts";
+import { Append, Latest, Entries } from "./log.ts";
 
 export const Audit = Convex.Component("audit", {
   schema: [Entries],
-  functions: logFunctions,
+  functions: [Append, Latest],
 });
+export default Audit.make({ main: import.meta.url }, AuditLive);
 ```
 
 ```typescript title="src/hits.ts"
@@ -246,6 +244,8 @@ export const Counter = Convex.Component<ComponentApi>("shardedCounter", {
   from: "@convex-dev/sharded-counter/convex.config",
 });
 ```
+
+List `Audit` in the parent’s `components` and merge its default export with the parent handlers. For multiple installations use `Audit.mount({ name: "orders" })` and call `.run` on that installation. Each name selects its own tables. Include the implementation once.
 
 A package component can serve HTTP routes and read variables. Give it an address in `httpPrefix`. In `env`, map each of its variables to the **name** of a deployment variable, and set the values in the stack.
 
@@ -259,11 +259,14 @@ const GitHub = Convex.Component<GitHubApi>("authGithub", {
 ```
 
 ```typescript title="alchemy.run.ts"
-components: [Auth, GitHub],
-env: {
-  AUTH_GITHUB_CLIENT_ID: yield* Config.String("AUTH_GITHUB_CLIENT_ID"),
-  AUTH_GITHUB_CLIENT_SECRET: yield* Config.Redacted("AUTH_GITHUB_CLIENT_SECRET"),
-},
+// Declare components: [Auth, GitHub] on Backend. Supply the values from the stack.
+yield* Backend.deploy({
+  deployment,
+  env: {
+    AUTH_GITHUB_CLIENT_ID: yield* Config.String("AUTH_GITHUB_CLIENT_ID"),
+    AUTH_GITHUB_CLIENT_SECRET: yield* Config.Redacted("AUTH_GITHUB_CLIENT_SECRET"),
+  },
+}).pipe(Effect.provide(BackendLive));
 ```
 
 Inside a mutation handler, call the local component with its declaration and the npm component with its typed reference.
@@ -280,9 +283,11 @@ export const Shop = Convex.Component("shop", {
   functions: [order, listOrders],
   schema: [Orders],
   http: ShopHttp,
-  httpPrefix: "/shop",
   components: [Audit, Counter],
 });
+
+// In the parent
+const Store = Shop.mount({ httpPrefix: "/shop" });
 ```
 
 Only the shop can call its `Audit` and `Counter`, and their tables are separate from any the app mounts under the same names. When a Layer in a component reads `Config` in its constructor, Alchemy passes the variable down to it. For one that a handler or route reads, add it to the component's `env`.
@@ -313,19 +318,27 @@ Set `WORKOS_CLIENT_ID` and `WORKOS_API_KEY` in `env`. Before a push to Convex Cl
 }
 ```
 
-`${buildEnv.APP_HOST}` reads `APP_HOST` on the deploying machine. Without a `convex/` folder, pass the same addresses in the stack:
+`${buildEnv.APP_HOST}` reads `APP_HOST` on the deploying machine. For a declared server, include the same settings in the server definition. Keep secrets in the stack. Values passed to `.deploy()` override defaults in the server definition.
 
 ```typescript
-yield* Convex.Functions("Backend", {
-  deployment,
+export const Backend = Convex.Server("Backend", {
   functions,
-  env: { WORKOS_CLIENT_ID: clientId, WORKOS_API_KEY: apiKey },
   authKit: {
     redirectUris: [`https://${host}/callback`],
     appHomepageUrl: `https://${host}`,
     corsOrigins: [`https://${host}`],
   },
 });
+```
+
+```typescript title="alchemy.run.ts"
+yield* Backend.deploy({
+  deployment,
+  env: {
+    WORKOS_CLIENT_ID: yield* Config.String("WORKOS_CLIENT_ID"),
+    WORKOS_API_KEY: yield* Config.Redacted("WORKOS_API_KEY"),
+  },
+}).pipe(Effect.provide(BackendLive));
 ```
 
 Alchemy only adds. An address you drop from the list stays in WorkOS until you remove it there.
@@ -358,11 +371,10 @@ With an explicit list of functions, your stack imports the files that hold them.
 Passing a `memo` object selects file tracking in both styles. Patterns start at `rootDir`, or at the folder Alchemy runs from for an explicit list. Include every directory that can affect the build, including shared packages outside the project. Set `lockfile: true` to watch the nearest lockfile when using explicit patterns.
 
 ```typescript
-yield* Convex.Functions("Functions", {
-  deployment,
+yield* Convex.Server.fromDirectory("Functions", {
   rootDir: ".",
   memo: { include: ["convex/**", "src/**", "package.json"] },
-});
+}).deploy({ deployment });
 ```
 
 ## Import a file that another resource makes
@@ -370,7 +382,7 @@ yield* Convex.Functions("Functions", {
 Some resources need the deployed functions and also make a file that the functions import. An upload that goes through the app's own functions and returns a manifest is one example. Pass an output of the functions to that resource, and bind its file to the functions:
 
 ```typescript
-const functions = yield* Convex.Functions("Functions", { deployment, rootDir: "." });
+const functions = yield* Convex.Server.fromDirectory("Functions", { rootDir: "." }).deploy({ deployment });
 const upload = yield* Upload("Upload", {
   url: functions.url,
   pushed: functions.hash,
@@ -449,15 +461,14 @@ Like `convex deploy` without a terminal, the deploy stops before the push when t
 Each error lists the indexes or tables. Allow the first two with `skipLargeIndexesCheck`, and the third with `allowUnstagingSchema`:
 
 ```typescript
-yield* Convex.Functions("Functions", {
-  deployment,
+yield* Convex.Server.fromDirectory("Functions", {
   rootDir: ".",
   skipLargeIndexesCheck: true,
-});
+}).deploy({ deployment });
 ```
 
 If Convex cannot evaluate the schema or returns incomplete index predictions, Alchemy stops before pushing and reports `CodePushFailed` with `step: "evaluateSchema"`. This also applies to older backends that lack the endpoint. Each flag must resolve to `true` to skip its check. Alchemy skips evaluation only when both flags resolve to `true`.
 
 ## Bind resources from your functions
 
-For a hand-written `convex/` folder, pass the Layer as `functions` when actions bind other resources. With a list of served functions, Alchemy builds the Layers you supplied to `Convex.serve` and sets the variables those bindings need. See [Bind another cloud from an action](/convex/functions/queries-mutations-actions#bind-another-cloud-from-an-action).
+For a hand-written `convex/` folder, pass the Layer as `functions` when actions bind other resources. With a declared server, Alchemy builds the Layers you supplied to `.make()` and any pre-registered functions and sets the variables those bindings need. See [Bind another cloud from an action](/convex/functions/queries-mutations-actions#bind-another-cloud-from-an-action).

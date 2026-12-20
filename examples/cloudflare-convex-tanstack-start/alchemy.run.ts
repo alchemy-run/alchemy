@@ -26,7 +26,9 @@ export default Alchemy.Stack(
       type: isProd ? "prod" : "preview",
     });
 
-    yield* Convex.Functions("Functions", { deployment, rootDir: "./packages/backend" });
+    yield* Convex.Server.fromDirectory("Functions", { rootDir: "./packages/backend" }).deploy({
+      deployment,
+    });
 
     // For CI: one pushes to this deployment, the other creates previews.
     const deployKey = yield* Convex.DeployKey("Deploy", {

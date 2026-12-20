@@ -15,7 +15,7 @@ export class Providers extends Provider.ProviderCollection<Providers>()("ConvexA
 /**
  * Build the self-hosted Convex providers Layer. It includes `AWS.providers()`, so
  * a stack needs nothing else for AWS. It also includes the Convex Cloud
- * providers, because `Convex.Functions` works with both. Those need no token
+ * providers, because `Convex.Server` works with both. Those need no token
  * unless a Cloud resource is used.
  *
  * @example

@@ -5,11 +5,13 @@ import type { Component, MountProps } from "../../Component.ts";
 import type { CronJob } from "../../CronJob.ts";
 import type { FunctionDeclaration } from "../../Function.ts";
 import type { ServedHttp } from "../../Http.ts";
-import type { DeclarationServices } from "../../Serve.ts";
+import type { DeclarationServices, ServedFunction } from "../../Serve.ts";
 import type { SchemaInput } from "../../Table.ts";
 import { nextDeclarationId } from "../declare.ts";
 
-export type ServerFunction = FunctionDeclaration & Context.Key<any, any>;
+export type DeclaredFunction = FunctionDeclaration & Context.Key<any, any>;
+export type ServerFunction = DeclaredFunction | ServedFunction;
+export type FunctionOf<F> = F extends ServedFunction<infer D> ? D : F;
 /** Only the root server's functions are available to browser clients. */
 export interface ServerFunctions<Fns extends readonly ServerFunction[]> {
   readonly kind: "server";
@@ -20,11 +22,11 @@ export interface DefinitionProps<
   Fns extends readonly ServerFunction[] = readonly ServerFunction[],
   Children extends readonly Child[] = readonly Child[],
 > {
-  /** The complete set of functions at this level of the app. */
+  /** Declarations need implementations in make(). Already registered functions carry their own. */
   readonly functions: Fns;
   readonly schema?: SchemaInput | undefined;
   /** Jobs can target only functions from this declaration. */
-  readonly crons?: readonly CronJob<Fns[number]["path"]>[] | undefined;
+  readonly crons?: readonly CronJob<FunctionOf<Fns[number]>["path"]>[] | undefined;
   readonly http?: ServedHttp | undefined;
   /** Mount a package or a local component whose registration the parent provides. */
   readonly components?: Children | undefined;
@@ -78,7 +80,7 @@ export const definition = <
   name: Name,
   props: DefinitionProps<Fns, Children>,
 ) => {
-  type Handlers = Fns[number]["Identifier"];
+  type Handlers = Extract<Fns[number], DeclaredFunction>["Identifier"];
   type Requires = ChildRequirements<Children[number]>;
   // Multiple components, even siblings imported from different packages, can
   // use the same function paths. Only the declaration's service key identifies it.

@@ -4,6 +4,7 @@ import {
   buildPushRequest,
   type PushRequest,
 } from "@alchemy.run/convex/internal/bundle/pushRequest";
+import { push as pushSource } from "@alchemy.run/convex/internal/functions";
 import {
   type AppInput,
   type AppSpec,
@@ -98,18 +99,17 @@ test.provider(
       };
       const plan = yield* stack.plan(
         Effect.gen(function* () {
-          yield* Convex.Functions("Folder", {
-            deployment: Effect.succeed(deployment),
+          yield* Convex.Server.fromDirectory("Folder", {
             rootDir: Effect.succeed("."),
             memo: { include: [Effect.succeed("src/**")] },
             ...flags,
-          });
-          yield* Convex.Functions("Whole", {
+          }).deploy({ deployment: Effect.succeed(deployment) });
+          yield* pushSource("Whole", {
             backend: Effect.succeed(backend),
             auth: Effect.succeed(auth),
             ...flags,
           });
-          yield* Convex.Functions("Nested", {
+          yield* pushSource("Nested", {
             backend: {
               url: Effect.succeed(backend.url),
               adminKey: Output.literal(backend.adminKey),
@@ -125,6 +125,7 @@ test.provider(
           });
         }),
       );
+      expect(plan.resources.Folder?.resource.Type).toBe("Convex.Functions");
       const resolved = { allowUnstagingSchema: false, skipLargeIndexesCheck: false };
       expect(plan.resources).toMatchObject({
         Folder: { props: { ...resolved, deployment, rootDir: ".", memo: { include: ["src/**"] } } },
@@ -145,76 +146,73 @@ const refusal = <A, E extends Refusal, R>(effect: Effect.Effect<A, E, R>) =>
   );
 
 /**
- * What the types of `Convex.Functions` and `Convex.serve` refuse. It is
+ * What the types of the server push and `Convex.serve` refuse. It is
  * never run: the check is that each marked line is an error.
  */
 export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
-  Convex.Functions("FolderEffect", Effect.succeed({ backend, rootDir: "." })),
-  Convex.Functions("OnlySchema", { backend, schema: [Messages] }),
-  Convex.Functions("OnlyComponent", { backend, components: [Counter] }),
-  Convex.Functions("DeclaredEffect", Effect.succeed({ backend, functions: messageFunctions })),
+  pushSource("FolderEffect", Effect.succeed({ backend, rootDir: "." })),
+  pushSource("OnlySchema", { backend, schema: [Messages] }),
+  pushSource("OnlyComponent", { backend, components: [Counter] }),
+  pushSource("DeclaredEffect", Effect.succeed({ backend, functions: messageFunctions })),
   // @ts-expect-error choose a folder or a list
-  Convex.Functions("Both", { backend, rootDir: ".", functions: messageFunctions }),
-  Convex.Functions(
-    "BothEffect",
-    // @ts-expect-error an Effect cannot supply a folder and a list either
-    Effect.succeed({ backend, rootDir: ".", functions: messageFunctions }),
-  ),
+  pushSource("Both", { backend, rootDir: ".", functions: messageFunctions }),
+  // @ts-expect-error an Effect must also choose exactly one source
+  pushSource("BothEffect", Effect.succeed({ backend, rootDir: ".", functions: messageFunctions })),
   // @ts-expect-error npm components identify their own source
   Convex.Component("counter", { from: Counter.from }),
   // @ts-expect-error the provider's serialized app is not a declaration
-  Convex.Functions("Raw", { backend, rootDir: ".", app: { modules: [] } }),
+  pushSource("Raw", { backend, rootDir: ".", app: { modules: [] } }),
   // @ts-expect-error a conventional project needs its directory
-  Convex.Functions("NoSource", { backend }),
+  pushSource("NoSource", { backend }),
   // @ts-expect-error a folder uses its own schema
-  Convex.Functions("Mixed", { backend, rootDir: ".", functions: MessagesLive, schema: [Messages] }),
+  pushSource("Mixed", { backend, rootDir: ".", functions: MessagesLive, schema: [Messages] }),
   // @ts-expect-error folder bundling options belong in convex.json
-  Convex.Functions("NoApp", { backend, rootDir: ".", bundler: {} }),
+  pushSource("NoApp", { backend, rootDir: ".", bundler: {} }),
   // A module under its own name, and a name with a folder.
-  Convex.Functions("Valid", {
+  pushSource("Valid", {
     backend,
     functions: [...messageFunctions, countMessages],
     schema: [Messages],
     crons: AppCrons,
     http: AppHttp,
   }),
-  Convex.Functions("RoutesOnly", { backend, http: AppHttp }),
-  Convex.Functions("MissingHttpSource", {
+  pushSource("RoutesOnly", { backend, http: AppHttp }),
+  pushSource("MissingHttpSource", {
     backend,
     // @ts-expect-error a folder export has no source file for a direct push
     http: Convex.http(Layer.empty),
   }),
-  Convex.Functions("HttpInFunctions", {
+  pushSource("HttpInFunctions", {
     backend,
     // @ts-expect-error HTTP routes are separate from served functions
     functions: [AppHttp],
   }),
-  Convex.Functions("DeclarationInFunctions", {
+  pushSource("DeclarationInFunctions", {
     backend,
     // @ts-expect-error the declaration alone does not supply the implementation
     functions: [AddMessage],
   }),
-  Convex.Functions("MissingSource", {
+  pushSource("MissingSource", {
     backend,
     // @ts-expect-error ordinary folder exports have no entry point for a direct push
     functions: [Convex.serve(AddMessage, MessagesLive)],
   }),
-  Convex.Functions("FunctionAsHttp", {
+  pushSource("FunctionAsHttp", {
     backend,
     // @ts-expect-error HTTP routes require a router
     http: add,
   }),
-  Convex.Functions("TwoHttp", {
+  pushSource("TwoHttp", {
     backend,
     // @ts-expect-error HTTP takes one router
     http: [AppHttp, AppHttp],
   }),
-  Convex.Functions("TableInFunctions", {
+  pushSource("TableInFunctions", {
     backend,
     // @ts-expect-error a table is not a served function
     functions: [Messages],
   }),
-  Convex.Functions("JobForNoModule", {
+  pushSource("JobForNoModule", {
     backend,
     functions: messageFunctions,
     crons: [
@@ -223,7 +221,7 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
       Convex.cronJob("haunt", Duration.minutes(1), Ghost),
     ],
   }),
-  Convex.Functions("JobWithoutModules", {
+  pushSource("JobWithoutModules", {
     backend,
     crons: [
       // @ts-expect-error no function list supplies "messages:add"
@@ -231,12 +229,12 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
     ],
   }),
   // Two mounts of the same package, with or without its API type.
-  Convex.Functions("ValidComponents", {
+  pushSource("ValidComponents", {
     backend,
     functions: hitFunctions,
     components: [Counter, SecondCounter] as const,
   }),
-  Convex.Functions("InvalidComponent", {
+  pushSource("InvalidComponent", {
     backend,
     // @ts-expect-error a function cannot be mounted as a component
     components: [add],
@@ -252,12 +250,12 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
   // @ts-expect-error an npm mount without an API type has no callable references
   Convex.callMutation(SecondCounter.api.public.add, { anything: true }),
   // A component that the app defines, next to one from a package.
-  Convex.Functions("ValidLocalComponent", {
+  pushSource("ValidLocalComponent", {
     backend,
     functions: auditFunctions,
     components: [Audit, Counter],
   }),
-  Convex.Functions("InvalidJob", {
+  pushSource("InvalidJob", {
     backend,
     functions: messageFunctions,
     // @ts-expect-error a declaration has no schedule or job name
@@ -287,7 +285,7 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
       return [];
     }),
   ),
-  Convex.Functions("unregistered", {
+  pushSource("unregistered", {
     backend,
     // @ts-expect-error a component with declarations needs a server to provide its implementation
     components: [Convex.Component("wrongFunction", { functions: [Append] })],
@@ -299,7 +297,7 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
       Convex.cronJob("tick", Duration.minutes(1), AddMessage, { channel: "cron", body: "tick" }),
     ],
   }),
-  Convex.Functions("AuthWithoutIssuer", {
+  pushSource("AuthWithoutIssuer", {
     backend,
     functions: [whoami],
     auth: {
@@ -309,7 +307,7 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
       ],
     },
   }),
-  Convex.Functions("AuthWithAnotherAlgorithm", {
+  pushSource("AuthWithAnotherAlgorithm", {
     backend,
     functions: [whoami],
     auth: {
@@ -592,7 +590,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
             { domain: "https://accounts.example", applicationID: "convex" },
           ],
         };
-        // `Convex.Functions` adds the config to the spec, where its outputs are resolved.
+        // the server push adds the config to the spec, where its outputs are resolved.
         const specWith = (config: Convex.AuthConfig) =>
           specOf({ functions: [whoami], auth: config }).pipe(
             Effect.map((spec): AppSpec => ({ ...spec, auth: config })),

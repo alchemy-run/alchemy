@@ -1,6 +1,10 @@
 // Deploy served functions, routes, schedules and components to a local Convex backend.
 import { pathToFileURL } from "node:url";
 import * as Convex from "@alchemy.run/convex";
+import {
+  push as pushSource,
+  type FunctionsDeclaration,
+} from "@alchemy.run/convex/internal/functions";
 import * as Docker from "@alchemy.run/docker";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -59,7 +63,7 @@ const { test } = Test.make({
 const MODULES_DIR = `${import.meta.dirname}/fixtures/effect-modules`;
 
 type WithoutTarget<T> = T extends unknown ? Omit<T, "backend" | "deployment"> : never;
-type Push = WithoutTarget<Convex.FunctionsDeclaration>;
+type Push = WithoutTarget<FunctionsDeclaration>;
 
 /** A default-runtime module, a Node.js module, a module in a folder, and the table. */
 const APP = {
@@ -78,7 +82,7 @@ const app = (
   Effect.gen(function* () {
     const container = yield* containerFor(`Backend-${suffix}`, backend);
 
-    yield* Convex.Functions(`Functions-${suffix}`, {
+    yield* pushSource(`Functions-${suffix}`, {
       backend: { url: Output.map(container.id, () => backend.url), adminKey: backend.adminKey },
       ...(typeof push === "function" ? push(container.id) : push),
     });
@@ -449,12 +453,12 @@ test.provider(
         functions: messageFunctions,
       });
       // @ts-expect-error check runtime behaviour for untyped callers too
-      const refused = yield* stack.plan(Convex.Functions("Mixed", mixed)).pipe(Effect.exit);
+      const refused = yield* stack.plan(pushSource("Mixed", mixed)).pipe(Effect.exit);
       expect(Exit.isFailure(refused) ? Cause.pretty(refused.cause) : "").toContain(
         "Choose a project folder or explicit declarations",
       );
       const props = Effect.succeed({ backend: NOWHERE, functions: selected });
-      const exit = yield* stack.plan(Convex.Functions("Backend", props)).pipe(Effect.exit);
+      const exit = yield* stack.plan(pushSource("Backend", props)).pipe(Effect.exit);
       expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toContain(
         'must export the selected function "messages:list"',
       );
@@ -469,7 +473,7 @@ test.provider(
       yield* stack.destroy();
       const exit = yield* stack
         .deploy(
-          Convex.Functions("Functions-invalid", {
+          pushSource("Functions-invalid", {
             backend: NOWHERE,
             functions: [missing],
           }),
@@ -480,7 +484,7 @@ test.provider(
       );
       const noValue = yield* stack
         .deploy(
-          Convex.Functions("Functions-invalid", {
+          pushSource("Functions-invalid", {
             backend: NOWHERE,
             functions: [unset],
             env: { ALCHEMY_TEST_UNSET_PREFIX: "> " },
@@ -493,7 +497,7 @@ test.provider(
       expect(told).toContain("To use a value from `env`, read it in the handler.");
       const routes = yield* stack
         .deploy(
-          Convex.Functions("Functions-invalid", {
+          pushSource("Functions-invalid", {
             backend: NOWHERE,
             // @ts-expect-error HTTP routes are separate from queries, mutations and actions
             functions: [AppHttp],
@@ -871,7 +875,7 @@ test.provider(
       yield* stack.destroy();
       const unmounted = yield* stack
         .deploy(
-          Convex.Functions("Functions-invalid-component", {
+          pushSource("Functions-invalid-component", {
             backend: NOWHERE,
             components: [Convex.Component("site", { functions: [], http: ShopHttp })],
           }),

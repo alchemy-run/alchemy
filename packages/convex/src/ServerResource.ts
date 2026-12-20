@@ -6,7 +6,12 @@ import { type BaseRuntimeContext, packEnvValueKeepRedacted } from "alchemy/Runti
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
-import type { FunctionsTargetInput } from "./Functions.ts";
+import type {
+  DirectoryProps,
+  FunctionsTargetInput,
+  ServerOptions,
+  Functions as PushResult,
+} from "./internal/functions.ts";
 import { runtimeContext } from "./internal/runtime.ts";
 import {
   definition,
@@ -27,7 +32,8 @@ export type {
 export interface ServerProps<
   Fns extends readonly ServerFunction[] = readonly ServerFunction[],
   Children extends readonly Child[] = readonly Child[],
-> extends DefinitionProps<Fns, Children> {
+>
+  extends DefinitionProps<Fns, Children>, ServerOptions {
   /** Extra deployment variables, separate from those read by Layer constructors. */
   readonly env?: Record<string, string | Redacted.Redacted<string>>;
 }
@@ -52,8 +58,11 @@ export interface Server extends Resource<
   Providers
 > {}
 
+/** Values supplied by the stack override the declared server's environment defaults. */
+export type ServerTargetInput = FunctionsTargetInput & Pick<ServerProps, "env">;
+
 /** Where a server's functions go: a Convex deployment or a self-hosted backend. */
-export class ServerTarget extends Context.Service<ServerTarget, FunctionsTargetInput>()(
+export class ServerTarget extends Context.Service<ServerTarget, ServerTargetInput>()(
   "Convex.ServerTarget",
 ) {}
 
@@ -68,7 +77,7 @@ export class ServerTarget extends Context.Service<ServerTarget, FunctionsTargetI
  * ```
  */
 export const deployTo =
-  (target: FunctionsTargetInput) =>
+  (target: ServerTargetInput) =>
   <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, Exclude<R, ServerTarget>> =>
     Effect.provideService(self, ServerTarget, target);
 
@@ -123,8 +132,22 @@ export type ServerDeclaration<
   [Symbol.iterator](): Effect.EffectIterator<
     Effect.Effect<Server, never, Owner<Name, Fns> | Providers | ServerTarget>
   >;
-  deploy(target: FunctionsTargetInput): Effect.Effect<Server, never, Owner<Name, Fns> | Providers>;
+  deploy(target: ServerTargetInput): Effect.Effect<Server, never, Owner<Name, Fns> | Providers>;
 };
+
+/** A conventional Convex project supplies its own implementations and generated API. */
+const fromDirectory = (id: string, props: DirectoryProps) => ({
+  deploy: (target: FunctionsTargetInput): Effect.Effect<PushResult, never, Providers> => {
+    // Alchemy folds this branch at bundle time. The directory builder uses Node APIs.
+    if (globalThis.__ALCHEMY_RUNTIME__)
+      return Effect.die(new Error("Deploy a Convex project from the stack."));
+    if (props.rootDir === undefined)
+      return Effect.die(new Error("Convex.Server.fromDirectory requires rootDir."));
+    return Effect.promise(() => import("./internal/functions.ts")).pipe(
+      Effect.flatMap(({ push }) => push(id, { ...props, ...target })),
+    );
+  },
+});
 
 /**
  * Declare the server separately from the Layer that implements it. Export the
@@ -149,38 +172,48 @@ export type ServerDeclaration<
  * Keep Node.js code in files named `*.node.ts` that export only Layers.
  * The default runtime's bundle leaves them out.
  *
+ * For an existing project, keep its generated types and the original resource ID.
+ * No handler Layer is required.
+ * ```typescript
+ * const backend = Convex.Server.fromDirectory("Functions", { rootDir: "." });
+ * yield* backend.deploy({ deployment });
+ * ```
+ *
  * @resource
  */
-export const Server = <
-  const Name extends string,
-  const Fns extends readonly ServerFunction[],
-  const Children extends readonly Child[] = readonly [],
->(
-  id: Name,
-  props: ServerProps<Fns, Children>,
-): ServerDeclaration<Name, Fns, Children> => {
-  const declared = definition(id, props);
-  const program: Effect.Effect<
-    Server,
-    never,
-    typeof declared.registration.Identifier | Providers | ServerTarget
-  > = Effect.flatMap(declared.registration, (registration) => {
-    if (!registration.source?.main)
-      return Effect.die(new Error(`Convex.Server "${id}" needs \`main: import.meta.url\`.`));
-    return ServerPlatform(
-      id,
-      { main: registration.source.main },
-      Effect.succeed({ entry: new ServerEntry(props, registration) }),
-    );
-  });
-  // The declaration stays a plain value. Only the deployment runs as an Effect.
-  return {
-    ...declared,
-    kind: "server",
-    [Symbol.iterator]: () => program[Symbol.iterator](),
-    deploy: (target: FunctionsTargetInput) => program.pipe(deployTo(target)),
-  };
-};
+export const Server = Object.assign(
+  <
+    const Name extends string,
+    const Fns extends readonly ServerFunction[],
+    const Children extends readonly Child[] = readonly [],
+  >(
+    id: Name,
+    props: ServerProps<Fns, Children>,
+  ): ServerDeclaration<Name, Fns, Children> => {
+    const declared = definition(id, props);
+    const program: Effect.Effect<
+      Server,
+      never,
+      typeof declared.registration.Identifier | Providers | ServerTarget
+    > = Effect.flatMap(declared.registration, (registration) => {
+      if (!registration.source?.main)
+        return Effect.die(new Error(`Convex.Server "${id}" needs \`main: import.meta.url\`.`));
+      return ServerPlatform(
+        id,
+        { main: registration.source.main },
+        Effect.succeed({ entry: new ServerEntry(props, registration) }),
+      );
+    });
+    // The declaration stays a plain value. Only the deployment runs as an Effect.
+    return {
+      ...declared,
+      kind: "server",
+      [Symbol.iterator]: () => program[Symbol.iterator](),
+      deploy: (target: ServerTargetInput) => program.pipe(deployTo(target)),
+    };
+  },
+  { fromDirectory },
+);
 
 export const ServerProvider = () =>
   Provider.succeed(ServerPlatform, {

@@ -30,9 +30,9 @@ const app = (
   Effect.gen(function* () {
     const project = yield* Convex.Project("App", { name }).pipe(RemovalPolicy.destroy());
     const target = yield* Convex.Deployment("Deployment", { project, ...deployment });
-    yield* Convex.Functions("Functions", { deployment: target, rootDir, env }).pipe(
-      adopt(adopting),
-    );
+    yield* Convex.Server.fromDirectory("Functions", { rootDir, env })
+      .deploy({ deployment: target })
+      .pipe(adopt(adopting));
     return { deployment: target };
   });
 
@@ -278,7 +278,7 @@ test.provider(
             project: target === "A" ? a : b,
             type: "dev",
           });
-          yield* Convex.Functions("Functions", { deployment, rootDir });
+          yield* Convex.Server.fromDirectory("Functions", { rootDir }).deploy({ deployment });
           return { b, deployment };
         });
 
@@ -444,10 +444,11 @@ test.provider(
           });
           if (!withDeployment) return undefined;
           const target = yield* Convex.Deployment("Deployment", { project, type: "preview" });
-          yield* Convex.Functions("Functions", {
-            deployment: target,
+          yield* Convex.Server.fromDirectory("Functions", {
             rootDir,
             env: { API_URL: "https://mine.example.com" },
+          }).deploy({
+            deployment: target,
           });
           return target;
         });

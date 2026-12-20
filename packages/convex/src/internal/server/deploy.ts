@@ -13,13 +13,20 @@ import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import type * as rolldown from "rolldown";
 import type { AnyComponent } from "../../Component.ts";
-import { functionsFromServer } from "../../Functions.ts";
-import { FunctionSource, type ServedFunction } from "../../Serve.ts";
+import { FunctionSource, isServedFunction, type ServedFunction } from "../../Serve.ts";
 import { type Server, type ServerProps, ServerTarget } from "../../ServerResource.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
 import { siteUrlOf } from "../deployment.ts";
+import { functionsFromServer } from "../functions.ts";
 import { mountPath } from "../layers/modules.ts";
-import type { DefinitionProps, Registration } from "./definition.ts";
+import type {
+  DefinitionProps,
+  Registration,
+  DeclaredFunction,
+  ServerFunction,
+} from "./definition.ts";
+
+const isDeclaration = (fn: ServerFunction): fn is DeclaredFunction => !isServedFunction(fn);
 
 const NODE_FILE = /\.node\.[cm]?[jt]sx?$/;
 const LEFT_OUT = "\0convex-node-file:";
@@ -79,8 +86,9 @@ const bundleOwner = Effect.fn(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const functions: ServedFunction[] = [];
-  if (!owner.functions.length) return functions;
+  const functions = owner.functions.filter(isServedFunction);
+  const declarations = owner.functions.filter(isDeclaration);
+  if (!declarations.length) return functions;
   const { source } = live;
   if (!source.main)
     return yield* Effect.die(new Error("A Convex component needs main: import.meta.url."));
@@ -97,7 +105,7 @@ const bundleOwner = Effect.fn(function* (
       new Error(`Export the component declaration by name from ${fileName}.`),
     );
   for (const { name, node } of RUNTIMES) {
-    const fns = owner.functions.filter((fn) => (fn.runtime === "node") === node);
+    const fns = declarations.filter((fn) => (fn.runtime === "node") === node);
     if (!fns.length) continue;
     const lines = [
       `import live, { ${JSON.stringify(declaration)} as owner } from ${JSON.stringify(fileName)};`,
@@ -188,7 +196,7 @@ export const deploy = (
             const components: AnyComponent[] = [];
             const context = yield* build(
               live.handlers,
-              owner.functions.map((fn) => ({ fn, owner: mount })),
+              owner.functions.filter(isDeclaration).map((fn) => ({ fn, owner: mount })),
             );
             const prefix = mount
               ? createHash("sha256").update(mount).digest("hex").slice(0, 16)
@@ -233,11 +241,22 @@ export const deploy = (
         return {
           ...target.value,
           functions,
+          ...(props.auth !== undefined && { auth: props.auth }),
+          ...(props.authKit !== undefined && { authKit: props.authKit }),
+          ...(props.bundler !== undefined && { bundler: props.bundler }),
+          ...(props.node !== undefined && { node: props.node }),
+          ...(props.memo !== undefined && { memo: props.memo }),
+          ...(props.skipLargeIndexesCheck !== undefined && {
+            skipLargeIndexesCheck: props.skipLargeIndexesCheck,
+          }),
+          ...(props.allowUnstagingSchema !== undefined && {
+            allowUnstagingSchema: props.allowUnstagingSchema,
+          }),
           ...(props.schema === undefined ? {} : { schema: props.schema }),
           ...(props.crons === undefined ? {} : { crons: props.crons }),
           ...(props.http === undefined ? {} : { http: props.http }),
           components,
-          env: { ...props.env, ...env },
+          env: { ...props.env, ...target.value.env, ...env },
         };
       }).pipe(Effect.orDie),
     );

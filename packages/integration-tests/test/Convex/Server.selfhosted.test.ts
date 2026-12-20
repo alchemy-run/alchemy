@@ -100,7 +100,7 @@ test.provider(
 );
 
 test.provider(
-  "two mounts of one implementation have separate tables, HTTP routes and environment variables",
+  "a server mixes a native query with two independent mounts of one implementation",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -110,6 +110,7 @@ test.provider(
         Effect.gen(function* () {
           const container = yield* containerFor("Backend-mounts", backend);
           return yield* Library.deploy({
+            env: { PM_LABEL: "Dinner" },
             backend: {
               url: Output.map(container.id, () => backend.url),
               adminKey: backend.adminKey,
@@ -119,6 +120,9 @@ test.provider(
       );
       const client = new ConvexHttpClient(server.url);
       const api = Convex.api<typeof Library>();
+      expect(
+        yield* Effect.tryPromise(() => client.query(api.existing.greet, { name: "Reader" })),
+      ).toBe("Hello Reader");
       yield* Effect.tryPromise(() => client.mutation(api.library.publish, {}));
       const read = (prefix: string) =>
         Effect.tryPromise(async (): Promise<unknown> =>

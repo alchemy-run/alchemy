@@ -25,14 +25,8 @@ export {
   CodePushFailed,
   ConcurrentPush,
   ConvexPackageNotFound,
-  Functions,
-  type FunctionsAttributes,
-  type FunctionsDeclaration,
-  type FunctionsLayer,
-  type FunctionsProps,
-  FunctionsProvider,
-  type FunctionsTarget,
-  type FunctionsTargetInput,
+  type DirectoryProps,
+  type ServerOptions,
   GeneratedCodeMissing,
   type GeneratedFile,
   InvalidConvexProject,
@@ -44,7 +38,7 @@ export {
   StagedValidatorDeletion,
   UnsupportedConvexVersion,
   VariablesOwnedBySomeoneElse,
-} from "./Functions.ts";
+} from "./internal/functions.ts";
 export * from "./GetCurrentUsage.ts";
 export * from "./ListAuditLogEvents.ts";
 export * from "./LogStream.ts";
@@ -65,6 +59,7 @@ export {
   type ServerFunctions,
   type ServerProps,
   type ServerSource,
+  type ServerTargetInput,
   ServerTarget,
 } from "./ServerResource.ts";
 export * from "./UsageLimit.ts";

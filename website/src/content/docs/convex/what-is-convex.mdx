@@ -98,7 +98,7 @@ See [Queries, mutations and actions](/convex/functions/queries-mutations-actions
 Your functions live in a `convex/` folder. Convex's CLI bundles the folder and **pushes** it to a deployment, along with its schema. Convex checks the existing documents against a new schema before accepting it.
 
 ```typescript
-yield* Convex.Functions("Functions", { deployment, rootDir: "." });
+yield* Convex.Server.fromDirectory("Functions", { rootDir: "." }).deploy({ deployment });
 ```
 
 See [Push functions](/convex/functions/functions).
@@ -119,7 +119,7 @@ See [Self-hosted backend](/convex/self-hosted/backend).
 
 ## How @alchemy.run/convex models these concepts
 
-`Convex.Project`, `Convex.Deployment` and the resources beside them (`DeployKey`, `CustomDomain`, `CanonicalUrl`, `UsageLimit`, `LogStream`, `DefaultEnvironmentVariables`) create the team's projects and deployments. `Convex.Functions` pushes your `convex/` folder and sets a deployment's variables. `Convex.Table`, `Convex.Query`, `Convex.Mutation` and `Convex.Action` declare your data and functions with Effect Schema, and `Convex.serve` registers their Layers with Convex. `Convex.RunQuery` and its siblings call functions from a Worker or Lambda. `@alchemy.run/convex/aws` runs self-hosted backends. Your [profile](/environments/profiles) holds the team access token.
+`Convex.Project`, `Convex.Deployment` and the resources beside them (`DeployKey`, `CustomDomain`, `CanonicalUrl`, `UsageLimit`, `LogStream`, `DefaultEnvironmentVariables`) create the team's projects and deployments. `Convex.Server.fromDirectory` pushes your `convex/` folder and sets a deployment's variables. `Convex.Table`, `Convex.Query`, `Convex.Mutation` and `Convex.Action` declare your data and functions with Effect Schema, and `Convex.serve` registers their Layers with Convex. `Convex.RunQuery` and its siblings call functions from a Worker or Lambda. `@alchemy.run/convex/aws` runs self-hosted backends. Your [profile](/environments/profiles) holds the team access token.
 
 Some of Convex has no resource. Personal tokens, team members, invites, custom roles and the team audit log are managed in the Convex dashboard. Local deployments aren't used: in `alchemy dev`, Convex resources are real. Convex's components, crons and HTTP actions are part of your `convex/` folder, so they ship with the push.
 

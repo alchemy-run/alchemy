@@ -268,7 +268,7 @@ const hostsOn = (
  *   domain: { cloud: "cloud.example.com", site: "site.example.com" },
  *   db: { engine: "postgres", instanceClass: "db.t4g.medium", storage: 50 },
  * });
- * yield* Convex.Functions("Functions", { backend, rootDir: "." });
+ * yield* Convex.Server.fromDirectory("Functions", { rootDir: "." }).deploy({ backend });
  * ```
  *
  * ### Choosing a database

@@ -20,10 +20,12 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const project = yield* Convex.Project("App");
     const deployment = yield* Convex.Deployment("Backend", { project, type: "preview" });
-    yield* Convex.Functions("Functions", { deployment, rootDir: "." });
+    yield* Convex.Server.fromDirectory("Functions", { rootDir: "." }).deploy({ deployment });
     return { url: deployment.url };
   }),
 );
 ```
+
+For a TypeScript backend, declare functions and components with `Convex.Server`, supply their implementations with `.make()`, and deploy it with the same `.deploy({ deployment })` call. Existing Convex projects keep their generated API and need no implementation Layer.
 
 See the [Convex docs](https://alchemy.run/convex) to get started.

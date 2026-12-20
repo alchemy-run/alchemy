@@ -107,7 +107,7 @@ type DescribePart = (
   component?: string,
 ) => Effect.Effect<PartSpec, InvalidConvexProject, FileSystem.FileSystem | Path.Path>;
 
-/** The app as `Convex.Functions` gets it. */
+/** The app as `Convex.Server` gets it. */
 export interface AppInput extends PartInput, BuildOptions {
   /** The auth config, whose values can still be outputs of other resources. Only its presence is read here. */
   readonly auth?: unknown;
