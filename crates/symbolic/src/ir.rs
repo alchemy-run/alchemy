@@ -349,6 +349,10 @@ pub enum Way {
 pub enum Check {
     /// A length between two.
     Len(usize, Option<usize>),
+    /// A count of the characters of a text between two: one of two units is one.
+    Points(usize, Option<usize>),
+    /// A text base64 writes, with the letters of a web address where the flag is set.
+    Base64(bool),
     /// A count of keys between two.
     Props(usize, Option<usize>),
     /// A text a pattern matches.

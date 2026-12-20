@@ -1185,6 +1185,17 @@ impl Program {
                             self.names.met(member),
                         )))
                     }
+                    // A name or a note put on a schema changes nothing of what it takes: given
+                    // alone, it waits for the schema.
+                    ("Schema", "brand" | "annotate" | "annotateKey" | "annotateEncoded") => {
+                        match (args.as_slice(), &**callee) {
+                            ([schema @ Value::Lib(_), _], _) => Ok(schema.clone()),
+                            ([_], Lib::Member(module, member)) => {
+                                Ok(lib(Lib::Partial(*module, *member, args)))
+                            }
+                            _ => unread(line, format!("Schema.{member} of something that is no schema")),
+                        }
+                    }
                     // What gives something that is no schema is run or refused: it is never
                     // left standing as a schema.
                     ("Schema", member) if SCHEMA_ANSWERS.contains(&member) => {
@@ -1286,6 +1297,10 @@ impl Program {
                         Ok(self.tagged("None", "value", Value::Undef))
                     }
                     (Some(Some(value)), member) if member.ends_with("Sync") => Ok(value),
+                    (Some(Some(value)), member) if member.ends_with("Exit") => Ok(self.exit(Ok(value))),
+                    (Some(Some(value)), member) if member.ends_with("Effect") => {
+                        Ok(lib(Lib::Effect(Effect::Succeed(value))))
+                    }
                     (Some(Some(value)), _) => Ok(self.tagged("Success", "success", value)),
                     (Some(None), _) => unread(
                         line,
@@ -1374,6 +1389,21 @@ impl Program {
         if let Value::Lib(inner) = receiver {
             match &**inner {
                 Lib::Regex(regex) => return self.regex_method(regex, name, &args, line),
+                // A schema piped: each step is called with what the one before gave.
+                Lib::Schema(_) if name == "pipe" => {
+                    let mut value = receiver.clone();
+                    for step in args {
+                        value = self.call(&step, vec![value], line, host)?;
+                    }
+                    return Ok(value);
+                }
+                Lib::Member(module, _) if self.names.text(*module) == "Schema" && name == "pipe" => {
+                    let mut value = receiver.clone();
+                    for step in args {
+                        value = self.call(&step, vec![value], line, host)?;
+                    }
+                    return Ok(value);
+                }
                 // A schema made into another is a schema: `make` gives the value it was given,
                 // which a brand or a check leaves as it is.
                 Lib::Member(module, _) if self.names.text(*module) == "Schema" => {
@@ -2193,6 +2223,21 @@ impl Program {
                     "Trimmed" => Some(Shape::Str(vec![Check::Trimmed])),
                     "Unknown" | "Any" => Some(Shape::Unknown),
                     "Void" => Some(Shape::Void),
+                    "StringForLiteralAutocomplete" => Some(Shape::Ty(Type::String)),
+                    "TrueLiterals" | "FalseLiterals" => Some(Shape::Union(
+                        if self.names.text(*member) == "TrueLiterals" {
+                            ["true", "yes", "on", "1", "y"]
+                        } else {
+                            ["false", "no", "off", "0", "n"]
+                        }
+                        .iter()
+                        .map(|text| {
+                            Shape::Ty(Type::Lit {
+                                value: serde_json::Value::String(text.to_string()),
+                            })
+                        })
+                        .collect(),
+                    )),
                     "NumberFromString" => Some(Shape::Codec(Codec::NumberFromString(false))),
                     "FiniteFromString" => Some(Shape::Codec(Codec::NumberFromString(true))),
                     "Trim" => Some(Shape::Codec(Codec::Trim)),
@@ -2359,6 +2404,54 @@ impl Program {
                 member == "OptionFromNullOr",
                 Box::new(self.shaped(&args[0])?),
             )),
+            // What a field was before it was let be changed, or left out.
+            "readonlyKey" if args.len() == 1 => self.shaped(&args[0]),
+            "requiredKey" if args.len() == 1 => match self.shaped(&args[0])? {
+                Shape::Optional(inner) => Some(*inner),
+                _ => None,
+            },
+            "isMinCodePoints" if args.len() == 1 => Some(Shape::Check(Check::Points(length(0)?, None))),
+            "isMaxCodePoints" if args.len() == 1 => Some(Shape::Check(Check::Points(0, Some(length(0)?)))),
+            "isBetweenCodePoints" if args.len() == 2 => {
+                Some(Shape::Check(Check::Points(length(0)?, Some(length(1)?))))
+            }
+            "isBase64" => bare(Check::Base64(false)),
+            "isBase64Url" => bare(Check::Base64(true)),
+            // The patterns the library writes for these.
+            "isUUID" | "isGUID" | "isULID" | "isAscii" | "isStringFinite" | "isStringBigInt" => {
+                const HEX: &str = "[0-9a-fA-F]";
+                let finite = r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[Ee][+-]?\d+)?";
+                let (source, flags) = match (member, args) {
+                    ("isUUID", [] | [Value::Undef]) => (
+                        format!(
+                            "^({HEX}{{8}}-{HEX}{{4}}-[1-8]{HEX}{{3}}-[89abAB]{HEX}{{3}}-{HEX}{{12}}|00000000-0000-0000-0000-000000000000|[fF]{{8}}-[fF]{{4}}-[fF]{{4}}-[fF]{{4}}-[fF]{{12}})$"
+                        ),
+                        "",
+                    ),
+                    ("isUUID", [Value::Num(version)])
+                        if version.fract() == 0.0 && (1.0..=8.0).contains(version) =>
+                    {
+                        (
+                            format!(
+                                "^({HEX}{{8}}-{HEX}{{4}}-{version}{HEX}{{3}}-[89abAB]{HEX}{{3}}-{HEX}{{12}})$"
+                            ),
+                            "",
+                        )
+                    }
+                    ("isGUID", []) => (
+                        format!("^({HEX}{{8}}-{HEX}{{4}}-{HEX}{{4}}-{HEX}{{4}}-{HEX}{{12}})$"),
+                        "u",
+                    ),
+                    ("isULID", []) => ("^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$".to_string(), "u"),
+                    ("isAscii", []) => (r"^[\x00-\x7F]*$".to_string(), "u"),
+                    ("isStringFinite", []) => (format!("^{finite}$"), ""),
+                    ("isStringBigInt", []) => (r"^-?\d+$".to_string(), ""),
+                    _ => return None,
+                };
+                crate::regex::Regex::new(&source, flags)
+                    .ok()
+                    .map(|pattern| Shape::Check(Check::Pattern(Arc::new(pattern))))
+            }
             "isPattern" => match args {
                 [Value::Lib(inner)] => match &**inner {
                     Lib::Regex(regex) => Some(Shape::Check(Check::Pattern(regex.clone()))),
@@ -3825,6 +3918,14 @@ pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Option<Va
 /// The functions of `Schema` that read or write a value by a schema, and are run of one read
 /// whole: as an option, as a result, or as the value itself.
 const SCHEMA_CODECS: &[&str] = &[
+    "decodeEffect",
+    "decodeExit",
+    "decodeUnknownEffect",
+    "decodeUnknownExit",
+    "encodeEffect",
+    "encodeExit",
+    "encodeUnknownEffect",
+    "encodeUnknownExit",
     "decodeOption",
     "decodeResult",
     "decodeSync",
@@ -3845,6 +3946,29 @@ fn passes(check: &Check, text: &str) -> Option<bool> {
     let blank = |c: char| matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ');
     Some(match check {
         Check::Number | Check::Props(..) => return None,
+        Check::Points(least, most) => {
+            let count = text.chars().count();
+            count >= *least && most.is_none_or(|most| count <= most)
+        }
+        Check::Base64(url) => {
+            let length = text.encode_utf16().count();
+            let body = text.trim_end_matches('=');
+            let padding = text.len() - body.len();
+            let letters = body.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric()
+                    || if *url {
+                        matches!(byte, b'-' | b'_')
+                    } else {
+                        matches!(byte, b'+' | b'/')
+                    }
+            });
+            letters
+                && padding <= 2
+                && match (url, padding) {
+                    (true, 0) => length % 4 != 1,
+                    _ => length.is_multiple_of(4),
+                }
+        }
         Check::Pattern(pattern) => {
             let units: Vec<u16> = text.encode_utf16().collect();
             pattern.exec(&units, 0, pattern.flags.sticky).ok()?.is_some()
@@ -4277,26 +4401,18 @@ fn kept(ty: &Type, value: &Value, names: &Names) -> Option<Option<Value>> {
 /// The functions of `Schema` that give something other than a schema, and are not run.
 const SCHEMA_ANSWERS: &[&str] = &[
     "asserts",
-    "decodeEffect",
-    "decodeExit",
     "decodeOption",
     "decodePromise",
     "decodeResult",
     "decodeSync",
-    "decodeUnknownEffect",
-    "decodeUnknownExit",
     "decodeUnknownOption",
     "decodeUnknownPromise",
     "decodeUnknownResult",
     "decodeUnknownSync",
-    "encodeEffect",
-    "encodeExit",
     "encodeOption",
     "encodePromise",
     "encodeResult",
     "encodeSync",
-    "encodeUnknownEffect",
-    "encodeUnknownExit",
     "encodeUnknownOption",
     "encodeUnknownPromise",
     "encodeUnknownResult",

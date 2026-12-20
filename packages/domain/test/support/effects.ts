@@ -356,6 +356,16 @@ export const effectCases: ReadonlyArray<EffectCase> = [
   ...endings.map(written),
   { rows: ["library:Effect.succeed", "syntax:YieldExpression"], effect: 'Effect.succeed("made")' },
   { rows: ["library:Effect.sync"], effect: 'Effect.sync(() => "synced")' },
+  {
+    rows: ["library:Schema.decodeUnknownEffect", "library:Schema.decodeEffect"],
+    effect:
+      "Effect.all([Schema.decodeUnknownEffect(Schema.Struct({ a: Schema.NumberFromString }))({ a: '2', b: 1 }), Schema.decodeEffect(Schema.Trim)(' x ')])",
+  },
+  {
+    rows: ["library:Schema.encodeUnknownEffect", "library:Schema.encodeEffect"],
+    effect:
+      "Effect.all([Schema.encodeUnknownEffect(Schema.OptionFromNullOr(Schema.BooleanFromBit))(Option.some(true)), Schema.encodeEffect(Schema.BigIntFromString)(12n)])",
+  },
   { rows: ["library:Effect.void"], effect: "Effect.void" },
   {
     rows: ["library:Effect.gen"],

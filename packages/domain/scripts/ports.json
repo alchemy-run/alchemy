@@ -1467,6 +1467,18 @@
     },
     "Layer": {},
     "Schema": {
+      "annotate": {
+        "source": "6df61ab970ba3427",
+        "same": "native"
+      },
+      "annotateEncoded": {
+        "source": "61856be523d36802",
+        "same": "native"
+      },
+      "annotateKey": {
+        "source": "0b6112d75216f526",
+        "same": "native"
+      },
       "Any": {
         "source": "594d2ef4ec42861a",
         "same": "native"
@@ -1491,8 +1503,20 @@
         "source": "4ae3c7e3972ac9bc",
         "same": "native"
       },
+      "brand": {
+        "source": "0380cf3ec1263037",
+        "same": "native"
+      },
       "Char": {
         "source": "0434986eef653e89",
+        "same": "native"
+      },
+      "decodeEffect": {
+        "source": "0d990f13c252a4c0",
+        "same": "native"
+      },
+      "decodeExit": {
+        "source": "17e0e9bc50905625",
         "same": "native"
       },
       "decodeOption": {
@@ -1507,6 +1531,14 @@
         "source": "86fb1f8ccc2cd87a",
         "same": "native"
       },
+      "decodeUnknownEffect": {
+        "source": "9445514eaba0b949",
+        "same": "native"
+      },
+      "decodeUnknownExit": {
+        "source": "c07e32f4b4803936",
+        "same": "native"
+      },
       "decodeUnknownOption": {
         "source": "018a3d9a8fce0f15",
         "same": "native"
@@ -1519,6 +1551,14 @@
         "source": "526e7a70bb97d4f7",
         "same": "native"
       },
+      "encodeEffect": {
+        "source": "4462dee19665e8ff",
+        "same": "native"
+      },
+      "encodeExit": {
+        "source": "af8c8ae2b05161f0",
+        "same": "native"
+      },
       "encodeOption": {
         "source": "7b950b4a2234bafb",
         "same": "native"
@@ -1529,6 +1569,14 @@
       },
       "encodeSync": {
         "source": "cb39146351fb4d84",
+        "same": "native"
+      },
+      "encodeUnknownEffect": {
+        "source": "356cfda709277d8f",
+        "same": "native"
+      },
+      "encodeUnknownExit": {
+        "source": "4c3d8e31e6f4e038",
         "same": "native"
       },
       "encodeUnknownOption": {
@@ -1547,6 +1595,10 @@
         "source": "23fdb6567c1734c8",
         "same": "native"
       },
+      "FalseLiterals": {
+        "source": "46b33223c4df8613",
+        "same": "native"
+      },
       "Finite": {
         "source": "1260765c629ce15f",
         "same": "native"
@@ -1563,8 +1615,24 @@
         "source": "560be53b3cf9286c",
         "same": "native"
       },
+      "isAscii": {
+        "source": "1dff758e6d7a1a5a",
+        "same": "native"
+      },
+      "isBase64": {
+        "source": "9e8b1ca214cbb4f0",
+        "same": "native"
+      },
+      "isBase64Url": {
+        "source": "bda2dbbaf7aed3cb",
+        "same": "native"
+      },
       "isBetween": {
         "source": "0e4be44ab19336c5",
+        "same": "native"
+      },
+      "isBetweenCodePoints": {
+        "source": "fa9fc738abd4476f",
         "same": "native"
       },
       "isBetweenLength": {
@@ -1595,6 +1663,10 @@
         "source": "d0a65cacbacfd8da",
         "same": "native"
       },
+      "isGUID": {
+        "source": "a33b4993b1003c26",
+        "same": "native"
+      },
       "isIncluding": {
         "source": "65cfa00dec81caeb",
         "same": "native"
@@ -1619,12 +1691,20 @@
         "source": "d2725add6c84e62e",
         "same": "native"
       },
+      "isMaxCodePoints": {
+        "source": "41df4e8244379c47",
+        "same": "native"
+      },
       "isMaxLength": {
         "source": "f6c724c963452974",
         "same": "native"
       },
       "isMaxProperties": {
         "source": "910f8c780eaa74c6",
+        "same": "native"
+      },
+      "isMinCodePoints": {
+        "source": "7627b5a45cf9d7f0",
         "same": "native"
       },
       "isMinLength": {
@@ -1655,6 +1735,14 @@
         "source": "6279d237d53757cf",
         "same": "native"
       },
+      "isStringBigInt": {
+        "source": "3b3a1b6e9f0e941b",
+        "same": "native"
+      },
+      "isStringFinite": {
+        "source": "b0479e8d707f6daf",
+        "same": "native"
+      },
       "isTrimmed": {
         "source": "3bd70098964ca18c",
         "same": "native"
@@ -1663,12 +1751,20 @@
         "source": "8ce42e2aa06f8e99",
         "same": "native"
       },
+      "isULID": {
+        "source": "0a94efe6dd6a756e",
+        "same": "native"
+      },
       "isUncapitalized": {
         "source": "aa3263e80b7ecf07",
         "same": "native"
       },
       "isUppercased": {
         "source": "060e42489c7f4d01",
+        "same": "native"
+      },
+      "isUUID": {
+        "source": "ea1a449081ee2428",
         "same": "native"
       },
       "Json": {
@@ -1763,12 +1859,24 @@
         "source": "a5dc775b0256e1e2",
         "same": "native"
       },
+      "readonlyKey": {
+        "source": "2aa5e3ed8eec2155",
+        "same": "native"
+      },
       "Record": {
         "source": "92f7c72046980d2e",
         "same": "native"
       },
+      "requiredKey": {
+        "source": "17ce2541252d3011",
+        "same": "native"
+      },
       "String": {
         "source": "8e1a08aba6de3493",
+        "same": "native"
+      },
+      "StringForLiteralAutocomplete": {
+        "source": "66e0214660ed71d4",
         "same": "native"
       },
       "Struct": {
@@ -1801,6 +1909,10 @@
       },
       "Trimmed": {
         "source": "f49dbf98484b005b",
+        "same": "native"
+      },
+      "TrueLiterals": {
+        "source": "31dd0ee155be3e1e",
         "same": "native"
       },
       "Tuple": {
