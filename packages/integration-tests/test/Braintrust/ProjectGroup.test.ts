@@ -1,7 +1,6 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as aclsApi from "@distilled.cloud/braintrust/acls";
 import * as groupsApi from "@distilled.cloud/braintrust/groups";
 import * as projectGroupsApi from "@distilled.cloud/braintrust/project_groups";
 import * as projectsApi from "@distilled.cloud/braintrust/projects";
@@ -9,9 +8,8 @@ import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
-import * as Stream from "effect/Stream";
 import { testName } from "../names.ts";
-import { eventually, expectFound } from "./lookup.ts";
+import { eventually, expectFound, ownersGroupOf } from "./lookup.ts";
 
 const { test } = Test.make({ providers: Braintrust.providers() });
 
@@ -19,30 +17,6 @@ const tags = ["provider:braintrust", "provider:braintrust:project-group", "live"
 
 const getProjectGroup = (projectGroupId: string) =>
   projectGroupsApi.getProjectGroup({ project_group_id: projectGroupId });
-
-const OWNER_ROLE_ID = "7c1a37d9-00ac-4e61-b19a-499f4f4b30df";
-
-/**
- * The owners group Braintrust makes with every project group: it holds the
- * Owner role on the project group, and deleting the project group leaves it
- * behind.
- */
-const ownersGroupOf = (projectGroupId: string) =>
-  Effect.gen(function* () {
-    const ownerGroupIds = (acls: ReadonlyArray<aclsApi.Acl>) =>
-      acls.flatMap((acl) => (acl.role_id === OWNER_ROLE_ID && acl.group_id ? [acl.group_id] : []));
-    const acls = yield* eventually(
-      Stream.runCollect(
-        aclsApi.listOrgAcls.items({ object_type: "project_group", object_id: projectGroupId }),
-      ),
-      (acls) => expect(ownerGroupIds(acls)).toHaveLength(1),
-    );
-    const [groupId] = ownerGroupIds(acls);
-    const group = yield* groupsApi.getGroup({ group_id: groupId });
-    expect(group.name).toMatch(/ owners( \(\d+\))?$/);
-    expect(group.description).toMatch(/^Owners of the .+ project group$/);
-    return groupId;
-  });
 
 const expectProjectGroupGone = (projectGroupId: string, ownersGroupId: string) =>
   Effect.gen(function* () {
