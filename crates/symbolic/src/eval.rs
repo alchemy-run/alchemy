@@ -1025,7 +1025,16 @@ impl Program {
                     ("Effect", "provideService") => match first(&mut args) {
                         Value::Lib(inner) => match &*inner {
                             Lib::Class(context) => Ok(lib(Lib::Op(Op::Provide(*context, first(&mut args))))),
-                            _ => unread(line, "a service given that is no request context of the model"),
+                            // A key of a context: provided under the text it is named by.
+                            _ => match self.service(&Value::Lib(inner.clone())) {
+                                Some((key, _)) => Ok(lib(Lib::Op(Op::Provide(
+                                    self.names.met(&format!("service:{key}")),
+                                    first(&mut args),
+                                )))),
+                                None => {
+                                    unread(line, "a service given that is no request context of the model")
+                                }
+                            },
                         },
                         _ => unread(line, "a service given that is no request context of the model"),
                     },
@@ -1856,6 +1865,24 @@ impl Program {
         }
     }
 
+    /// The text a key of a context is named by, with what gives its value where nothing
+    /// provides it: nothing for what is no key.
+    pub(crate) fn service(&self, value: &Value) -> Option<(Arc<str>, Option<Value>)> {
+        let Value::Lib(inner) = value else { return None };
+        let Lib::Callable(_, fields) = &**inner else {
+            return None;
+        };
+        let Some(Value::Str(key)) = fields.get(self.names.find("\u{1}service")?) else {
+            return None;
+        };
+        let default = self
+            .names
+            .find("\u{1}reference")
+            .and_then(|marked| fields.get(marked))
+            .and_then(|_| fields.get(self.names.find("defaultValue")?).cloned());
+        Some((key.clone(), default))
+    }
+
     /// A time in UTC, as `DateTime` makes a moment of it.
     pub(crate) fn moment(&self, time: f64) -> Value {
         let [kind, at, same] = self.moment;
@@ -2360,6 +2387,16 @@ impl Program {
         let Value::Lib(inner) = value else {
             return unread(line, "yield* of something that is no effect");
         };
+        // `yield* Key`: what is provided under a key of a context, or the value a reference
+        // has of its own. One nothing provides is not something the engine can give.
+        if let Some((key, default)) = self.service(value) {
+            let held = self.names.met(&format!("service:{key}"));
+            return match (host.as_mut().and_then(|host| host.context(held)), default) {
+                (Some(value), _) => Ok(value),
+                (None, Some(default)) => self.call(&default, Vec::new(), line, host),
+                (None, None) => unread(line, format!("yield* {key}, a service nothing here provides")),
+            };
+        }
         match &**inner {
             // `yield* Aggregate` and `yield* Saga` give the way to reach it.
             Lib::Class(class) => match self.kind(*class) {
@@ -2489,8 +2526,9 @@ impl Program {
                 Effect::Gen { closure, args } => self.run(closure, args.clone(), host),
                 Effect::Piped { base, ops } => {
                     // What the steps give the effect is given before it runs, and taken back after.
+                    // The step nearest the effect is the one it sees: it is given last.
                     let mut given: Vec<(Sym, Option<Value>)> = Vec::new();
-                    for op in ops {
+                    for op in ops.iter().rev() {
                         if let (Lib::Op(Op::Provide(context, value)), Some(host)) = (&**op, host.as_mut()) {
                             given.push((*context, host.provide(*context, Some(value.clone()))));
                         }
@@ -2905,6 +2943,10 @@ impl Program {
                             }
                             None => lib(Lib::Member(*module, *key)),
                         },
+                        // A key of a context is an effect, and is piped as one.
+                        Lib::Callable(..) if *key == self.pipe && self.service(&object).is_some() => {
+                            lib(Lib::Method(object.clone(), *key))
+                        }
                         Lib::Callable(_, fields) => fields.get(*key).cloned().unwrap_or(Value::Undef),
                         Lib::Client(aggregate) if self.names.text(*key) == "send" => {
                             lib(Lib::Send(*aggregate))

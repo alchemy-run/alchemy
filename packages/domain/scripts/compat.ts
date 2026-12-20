@@ -29,6 +29,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { JUDGED } from "../../symbolic/src/Judged.ts";
 import { binary } from "../src/Native.ts";
+import { BESIDE, BESIDE_MODULES } from "./judged.ts";
 
 /**
  * The modules, in the order they are taught. A tier is how much a `decide`, an `evolve` or
@@ -110,7 +111,10 @@ const report = async (): Promise<ReadonlyArray<Module>> => {
       const opaque = runs.has(`${module}.*`);
       const entries: Array<Entry> = (await exportsOf(module)).map((name) => {
         const id = `${module}.${name}`;
-        const why = JUDGED.get(`effect/${module}:${name}`);
+        const why =
+          JUDGED.get(`effect/${module}:${name}`) ??
+          BESIDE.get(`effect/${module}:${name}`) ??
+          (runs.has(id) ? undefined : BESIDE_MODULES.get(module));
         const standing: Standing = runs.has(id)
           ? "runs"
           : refused.has(id)

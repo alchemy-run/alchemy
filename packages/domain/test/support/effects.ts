@@ -34,6 +34,10 @@ const caught = (effect) =>
     Effect.catchDefect((defect) => Effect.succeed("died:" + defect)),
   );
 const two = Effect.succeed(2);
+const Port = Context.Service("Port");
+class Named extends Context.Service()("Named") {}
+const Level = Context.Reference("Level", { defaultValue: () => 3 });
+const ports = Effect.gen(function* () { return [yield* Port, yield* Named, yield* Level]; });
 const boom = Effect.die("boom");
 const reasoned = Effect.fail({ _tag: "Wrapped", reason: { _tag: "Why", n: 1 } });
 const halfOf = (a) => (a % 2 === 0 ? Result.succeed(a / 2) : Result.fail(a));
@@ -209,6 +213,21 @@ const endings: ReadonlyArray<string> = [
   "DateTime.isFuture(DateTime.makeUnsafe(8.6e15))",
   "DateTime.isPast(DateTime.makeUnsafe(8.6e15))",
   "DateTime.isPast(DateTime.makeUnsafe(0))",
+  // A service is what is provided under its key, the nearest first: a reference has a
+  // value of its own where nothing is.
+  "Effect.gen(function* () { return yield* Level; })",
+  "ports.pipe(Effect.provideService(Port, 80), Effect.provideService(Named, 'n'))",
+  "ports.pipe(Effect.provideService(Port, 80), Effect.provideService(Named, 'n'), Effect.provideService(Level, 9), Effect.provideService(Port, 81))",
+  "Effect.service(Port).pipe(Effect.provideService(Port, 80))",
+  "Effect.serviceOption(Port)",
+  "Effect.serviceOption(Level)",
+  "Effect.serviceOption(Port).pipe(Effect.provideService(Port, 80))",
+  "Effect.provideContext(ports, Context.make(Port, 1).pipe(Context.add(Named, 'c')))",
+  "ports.pipe(Effect.provideContext(Context.make(Port, 1).pipe(Context.add(Named, 'c'), Context.add(Level, 0))))",
+  "Effect.provide(ports, Context.make(Port, 1).pipe(Context.add(Named, 'c')))",
+  "ports.pipe(Effect.provide(Context.make(Port, 2).pipe(Context.add(Named, 'd'))))",
+  "Effect.provideServiceEffect(ports, Port, Effect.succeed(7)).pipe(Effect.provideService(Named, 'e'))",
+  "ports.pipe(Effect.provideServiceEffect(Named, Effect.sync(() => 'f')), Effect.provideService(Port, 8))",
   // An error the library makes is an effect that fails with itself.
   "caught(Effect.gen(function* () { return yield* new Cause.TimeoutError('late'); }))",
   "caught(Effect.fail(new Cause.NoSuchElementError('gone')))",

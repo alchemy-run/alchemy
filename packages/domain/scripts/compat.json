@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1263,
-    "missing": 1430,
-    "percent": 46.9
+    "runs": 1287,
+    "missing": 553,
+    "percent": 69.9
   },
   "runs": {
     "Match": [
@@ -725,7 +725,10 @@
       "orDie",
       "orElseSucceed",
       "partition",
+      "provide",
+      "provideContext",
       "provideService",
+      "provideServiceEffect",
       "reduce",
       "replicate",
       "replicateEffect",
@@ -736,6 +739,8 @@
       "satisfiesErrorType",
       "satisfiesServicesType",
       "satisfiesSuccessType",
+      "service",
+      "serviceOption",
       "sleep",
       "succeed",
       "succeedNone",
@@ -1299,7 +1304,27 @@
       "zipWith"
     ],
     "Schema": [],
-    "Context": [],
+    "Context": [
+      "Reference",
+      "Service",
+      "add",
+      "addOrOmit",
+      "addUnsafe",
+      "empty",
+      "get",
+      "getOption",
+      "getOrElse",
+      "getOrUndefined",
+      "getUnsafe",
+      "isContext",
+      "isKey",
+      "isReference",
+      "make",
+      "merge",
+      "mergeAll",
+      "omit",
+      "pick"
+    ],
     "Stream": ["filter", "fromIterable", "make", "map", "runCollect", "runDrain", "runHead"],
     "Sink": [],
     "Channel": [],

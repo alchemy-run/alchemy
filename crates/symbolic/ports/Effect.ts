@@ -1,5 +1,6 @@
 import * as Arr from "./Array.ts";
 import * as Cause from "./Cause.ts";
+import * as Context from "./Context.ts";
 import * as doNotation from "./doNotation.ts";
 import {
   map,
@@ -452,4 +453,24 @@ export const unwrapReason = dual(2, (self, errorTag) =>
         : Result.fail(e),
     fail,
   ),
+);
+
+// What a handler runs with. A key of a context is an effect that gives what is provided
+// under it: where nothing is, a reference gives the value of its own.
+export const service = (key) => key;
+export const serviceOption = (key) => sync(() => Internal.provided(key));
+export const provideContext = dual(2, (self, context) => {
+  if (!Context.isContext(context)) {
+    return Internal.unread("an effect provided something that is no context");
+  }
+  let out = self;
+  for (const [key, held] of context.$services) {
+    out = Internal.providing(out, key, held);
+  }
+  return out;
+});
+// A layer is wiring, built before any handler runs: only a context is provided here.
+export const provide = dual(2, (self, source) => provideContext(self, source));
+export const provideServiceEffect = dual(3, (self, key, acquire) =>
+  flatMap(acquire, (implementation) => Internal.providing(self, key.key, implementation)),
 );

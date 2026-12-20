@@ -27,6 +27,7 @@ export const modules = [
   "Iterable",
   "Redacted",
   "Combiner",
+  "Context",
   "Equal",
   "Equivalence",
   "Filter",
@@ -104,6 +105,11 @@ const seen = (d) => (DateTime.isDateTime(d) ? [d._tag, d.epochMilliseconds, d._t
 const moments = [0, 1, -1, 86399999, 951782400000, 1709164800000, 1709251199999, 1735689599999, -62135596800000, 253402300799999, 1711846800000, 1.5, -0.5].map((n) => DateTime.makeUnsafe(n));
 const zonedAt = [DateTime.makeZonedUnsafe(1709164800000, { timeZone: 3600000 }), DateTime.makeZonedUnsafe(951782400000, { timeZone: "-05:30" }), DateTime.makeZonedUnsafe(1735689599999, { timeZone: 0 }), DateTime.makeZonedUnsafe(0, { timeZone: "+14:00" })];
 const whens = [...moments, ...zonedAt];
+const Port = Context.Service("Port");
+class Named extends Context.Service()("Named") {}
+const Level = Context.Reference("Level", { defaultValue: () => 3 });
+const ctx = Context.make(Port, 80).pipe(Context.add(Named, "n"));
+const held = (c) => [Context.getOption(c, Port), Context.getOption(c, Named), Context.getOption(c, Level)];
 const shown = (d) => (Duration.isDuration(d) ? [d.value._tag, d.value.millis, d.value.nanos] : d);
 const lengths = [Duration.zero, Duration.millis(1500), Duration.millis(-90061001), Duration.nanos(1n), Duration.nanos(-1500000001n), Duration.millis(1.5), Duration.infinity, Duration.negativeInfinity, Duration.days(400)];
 `;
@@ -1271,7 +1277,23 @@ const dateTimes: ReadonlyArray<string> = [
   `whens.flatMap((d) => [{ year: 2000 }, { month: 2, day: 30 }, { day: 31 }, { weekDay: 0 }, { weekDay: 6 }, { hour: 23, minute: 59 }, { second: 61 }, { millisecond: -1 }, { year: 2024, month: 2, day: 29, hour: 1, minute: 2, second: 3, millisecond: 4 }, {}].map((parts) => [seen(DateTime.setParts(d, parts)), seen(DateTime.setPartsUtc(d, parts)), seen(pipe(d, DateTime.setParts(parts))), seen(pipe(d, DateTime.setPartsUtc(parts)))]))`,
 ];
 
+/** The services a program runs with, each under a key. */
+const contexts: ReadonlyArray<string> = [
+  "[Context.isContext(ctx), Context.isContext({}), Context.isKey(Port), Context.isKey(Named), Context.isKey({ key: 'x' }), Context.isKey('Port'), Context.isReference(Level), Context.isReference(Port), Port.key, Named.key, Level.key, typeof Port, typeof Named]",
+  "[Port.of(5), held(Port.context(5)), held(Named.context('x'))]",
+  "[Context.Service('A').key, Context.Service()('B').key, Context.Reference('C', { defaultValue: () => 1 }).key, Context.isReference(Context.Reference('C', { defaultValue: () => 1 })), Context.get(Context.empty(), Context.Reference()('D', { defaultValue: () => 2 }))]",
+  "[held(Context.empty()), held(ctx), held(Context.make(Level, 9)), held(Context.make(Port, undefined))]",
+  "[Port, Named, Level].map((key) => [Context.get(Context.merge(ctx, Context.make(Level, 1)), key), Context.getUnsafe(Context.merge(ctx, Context.make(Level, 1)), key), Context.getOption(ctx, key), Context.getOrUndefined(ctx, key), Context.getOrElse(ctx, key, () => 'else'), pipe(ctx, Context.getOption(key)), pipe(ctx, Context.getOrUndefined(key)), pipe(ctx, Context.getOrElse(key, () => 'else'))])",
+  "[Context.get(Context.empty(), Level), Context.getUnsafe(ctx, Level), pipe(ctx, Context.get(Port)), pipe(ctx, Context.getUnsafe(Named)), Context.getOrElse(Context.empty(), Port, () => 'none'), Context.getOrElse(Context.empty(), Level, () => 'none')]",
+  "[held(Context.add(ctx, Port, 81)), held(Context.add(ctx, Level, 5)), held(pipe(ctx, Context.add(Level, 5))), held(Context.addUnsafe(ctx, 'Port', 82)), held(Context.addUnsafe(ctx, 'Other', 1))]",
+  "[held(Context.addOrOmit(ctx, Port, Option.some(1))), held(Context.addOrOmit(ctx, Port, Option.none())), held(pipe(ctx, Context.addOrOmit(Level, Option.some(1)))), held(pipe(ctx, Context.addOrOmit(Level, Option.none())))]",
+  "[held(Context.merge(ctx, Context.make(Port, 1))), held(Context.merge(Context.make(Port, 1), ctx)), held(Context.merge(Context.empty(), ctx)), held(Context.merge(ctx, Context.empty())), held(pipe(ctx, Context.merge(Context.make(Level, 7)))), held(Context.mergeAll(ctx, Context.make(Level, 7), Context.make(Port, 2))), held(Context.mergeAll())]",
+  "[held(Context.pick(Port)(ctx)), held(Context.pick(Port, Named)(ctx)), held(Context.pick()(ctx)), held(Context.pick(Level)(ctx)), held(Context.omit(Port)(ctx)), held(Context.omit(Port, Named)(ctx)), held(Context.omit()(ctx)), held(pipe(ctx, Context.omit(Level)))]",
+  "[Equal.equals(ctx, Context.make(Named, 'n').pipe(Context.add(Port, 80))), Equal.equals(ctx, Context.make(Port, 80)), Equal.equals(Context.empty(), Context.empty()), Equal.equals(Context.make(Port, [1]), Context.make(Port, [1])), Equal.equals(Context.make(Port, 1), Context.make(Named, 1))]",
+];
+
 export const library: ReadonlyArray<string> = [
+  ...contexts,
   ...dateTimes,
   ...rationals,
   ...bigDecimals,
@@ -1360,7 +1382,7 @@ export const pool: ReadonlyArray<string> = [
 ];
 
 /** Modules whose functions give effects or classes: they are held to the real model elsewhere. */
-export const unfuzzed: ReadonlyArray<string> = ["Effect", "Data", "Brand"];
+export const unfuzzed: ReadonlyArray<string> = ["Effect", "Data", "Brand", "Context"];
 
 /** Functions the real library is not safe to call with what they are not written for. */
 export const endless: ReadonlyArray<string> = [

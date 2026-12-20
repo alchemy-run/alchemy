@@ -52,6 +52,9 @@ pub const NAMES: &[&str] = &[
     "power",
     "bits",
     "clip",
+    "serviceKey",
+    "provided",
+    "providing",
     "now",
     "civil",
     "epoch",
@@ -607,6 +610,45 @@ impl Program {
                 _ => unread(
                     line,
                     "a root of what is no whole number above nought, or of no whole degree",
+                ),
+            },
+            // The text a key of a context is named by, where something is one: nothing where not.
+            "serviceKey" => Ok(match self.service(&next()) {
+                Some((key, _)) => Value::Str(key),
+                None => Value::Undef,
+            }),
+            // What is provided under a key where the handler runs, as an option: a reference
+            // gives the value of its own where nothing is.
+            "provided" => {
+                let key = next();
+                let Some((name, default)) = self.service(&key) else {
+                    return unread(
+                        line,
+                        "a service asked for by something that is no key of a context",
+                    );
+                };
+                let held = self.names.met(&format!("service:{name}"));
+                match (host.as_mut().and_then(|host| host.context(held)), default) {
+                    (Some(value), _) => Ok(self.some(value)),
+                    (None, Some(default)) => {
+                        let value = self.call(&default, Vec::new(), line, host)?;
+                        Ok(self.some(value))
+                    }
+                    (None, None) => Ok(self.tagged("None", "value", Value::Undef)),
+                }
+            }
+            // An effect run with a service provided under the text a key is named by.
+            "providing" => match (next(), next()) {
+                (base, Value::Str(key)) => {
+                    let held = self.names.met(&format!("service:{key}"));
+                    Ok(lib(Lib::Effect(crate::ir::Effect::Piped {
+                        base,
+                        ops: vec![Arc::new(Lib::Op(crate::ir::Op::Provide(held, next())))],
+                    })))
+                }
+                _ => unread(
+                    line,
+                    "a service provided under something that is no key of a context",
                 ),
             },
             // The time now: the one the handler is run at, which whatever runs it knows.
@@ -1335,6 +1377,19 @@ pub const ERRORS: &[&str] = &[
 pub const KEPT: &[(&str, &[&str])] = &[
     ("BigDecimal", &["normalized"]),
     ("Chunk", &["depth", "left", "right", "backing"]),
+    (
+        "Context",
+        &[
+            "mapUnsafe",
+            "cacheRoot",
+            "base",
+            "overlay",
+            "depth",
+            "maxDepth",
+            "baseHits",
+            "_flat",
+        ],
+    ),
     (
         "DateTime",
         &["partsUtc", "adjustedEpochMilliseconds", "partsAdjusted"],

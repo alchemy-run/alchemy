@@ -9,6 +9,7 @@
     "internal/effect.js": "4e418e8c1f1edefa",
     "internal/equal.js": "5031ab49ac412e23",
     "internal/executionPlan.js": "5b15c3c0d4d232aa",
+    "internal/fiberCachedKeys.js": "30b939bbc180e468",
     "internal/graph.js": "8143bd43aa752b6c",
     "internal/hashMap.js": "492c7ddf5d8cb421",
     "internal/hashSet.js": "592fda6c9e869a85",
@@ -937,9 +938,21 @@
         "source": "18b9bfbc7bb80e55",
         "same": false
       },
+      "provide": {
+        "source": "7afdb79c128315b4",
+        "same": false
+      },
+      "provideContext": {
+        "source": "d061cf17957a99d3",
+        "same": false
+      },
       "provideService": {
         "source": "be22c5a0ab415edf",
         "same": "native"
+      },
+      "provideServiceEffect": {
+        "source": "1556bdfeb1e76056",
+        "same": false
       },
       "reduce": {
         "source": "5f002c8932f08897",
@@ -979,6 +992,14 @@
       },
       "satisfiesSuccessType": {
         "source": "6ff32efe29474b04",
+        "same": false
+      },
+      "service": {
+        "source": "e63021ebc3c1d5d5",
+        "same": false
+      },
+      "serviceOption": {
+        "source": "dac5021ac7e762d6",
         "same": false
       },
       "sleep": {
@@ -4933,6 +4954,84 @@
       },
       "union": {
         "source": "d4d918ff1163664a",
+        "same": false
+      }
+    },
+    "Context": {
+      "add": {
+        "source": "f30230f720dbe4d8",
+        "same": true
+      },
+      "addOrOmit": {
+        "source": "fbd7657e968c6ce6",
+        "same": true
+      },
+      "addUnsafe": {
+        "source": "3e7e2c254765220b",
+        "same": false
+      },
+      "empty": {
+        "source": "19ec41ac5200d0bf",
+        "same": true
+      },
+      "get": {
+        "source": "6a7dfbfee580176c",
+        "same": true
+      },
+      "getOption": {
+        "source": "e278e7135e6ff2c7",
+        "same": false
+      },
+      "getOrElse": {
+        "source": "28fb0b2f41e1797b",
+        "same": false
+      },
+      "getOrUndefined": {
+        "source": "157bcf4243003164",
+        "same": false
+      },
+      "getUnsafe": {
+        "source": "bba621d5749d3080",
+        "same": false
+      },
+      "isContext": {
+        "source": "36d033ad0da97ecc",
+        "same": false
+      },
+      "isKey": {
+        "source": "0d682925b93ccd41",
+        "same": false
+      },
+      "isReference": {
+        "source": "731f5302c6f5db0b",
+        "same": false
+      },
+      "make": {
+        "source": "bc942a8cb1c98b50",
+        "same": false
+      },
+      "merge": {
+        "source": "439b18c645ebb292",
+        "same": false
+      },
+      "mergeAll": {
+        "source": "a1b6c6ceac92c910",
+        "same": false
+      },
+      "omit": {
+        "source": "22dfe9feed3e47ba",
+        "same": false
+      },
+      "pick": {
+        "source": "1a078d0e9ab54a87",
+        "same": false
+      },
+      "Reference": {
+        "source": "fbaf2e86186c0456",
+        "same": true
+      },
+      "Service": {
+        "source": "364faf2edc18c9e6",
         "same": false
       }
     },

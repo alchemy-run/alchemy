@@ -128,6 +128,8 @@ fn object(mut fields: Vec<(Sym, Value)>) -> Value {
 /// What a command is decided with: who sent it.
 struct Sent<'a> {
     contexts: &'a [(Sym, Value)],
+    /// What the handler itself provides, as it runs: innermost last.
+    provided: Vec<(Sym, Value)>,
     /// The time it is decided at.
     now: f64,
 }
@@ -143,11 +145,26 @@ impl Host for Sent<'_> {
         Err(no("a saga started from decide"))
     }
     fn context(&mut self, context: Sym) -> Option<Value> {
-        self.contexts
+        self.provided
+            .iter()
+            .rev()
+            .chain(self.contexts.iter().rev())
+            .find(|(name, _)| *name == context)
+            .map(|(_, value)| value.clone())
+    }
+
+    fn provide(&mut self, context: Sym, value: Option<Value>) -> Option<Value> {
+        let before = self
+            .provided
             .iter()
             .rev()
             .find(|(name, _)| *name == context)
-            .map(|(_, value)| value.clone())
+            .map(|(_, value)| value.clone());
+        self.provided.retain(|(name, _)| *name != context);
+        if let Some(value) = value {
+            self.provided.push((context, value));
+        }
+        before
     }
 }
 
@@ -625,7 +642,11 @@ fn decided(
     now: f64,
 ) -> Res<Result<Value, Value>> {
     let program = &model.program;
-    let mut sent = Sent { contexts, now };
+    let mut sent = Sent {
+        contexts,
+        provided: Vec::new(),
+        now,
+    };
     let mut host: Option<&mut dyn Host> = Some(&mut sent);
     match program
         .call(handler, args, 0, &mut host)
@@ -847,7 +868,7 @@ fn deliver(
     {
         return Ok(());
     }
-    let at = Value::Num(time(model, state));
+    let at = moment(model, time(model, state));
     let envelope = object(vec![
         (
             program.id,

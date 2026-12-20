@@ -351,6 +351,18 @@ fn scope_of(function: &Json) -> Scope {
     scope
 }
 
+/// Whether what a class extends is a key of a context: `Context.Service<Self, Shape>()("Key")`
+/// or `Context.Reference<Self>()("Key", options)`, called once or twice.
+fn service_key(extended: &Json) -> bool {
+    let mut node = extended;
+    while node["type"] == "CallExpression" {
+        node = &node["callee"];
+    }
+    node["type"] == "MemberExpression"
+        && node["object"]["name"] == "Context"
+        && matches!(node["property"]["name"].as_str(), Some("Service" | "Reference"))
+}
+
 fn kind_of(name: &str) -> Kind {
     match name {
         "Aggregate" => Kind::Aggregate,
@@ -667,6 +679,28 @@ fn lowered(
         } else {
             statement
         };
+        // `class Clock extends Context.Service<Clock, Shape>()("Clock") {}`: the class is the
+        // key the library makes, under the class's name.
+        let keyed;
+        let declaration =
+            if declaration["type"] == "ClassDeclaration" && service_key(&declaration["superClass"]) {
+                keyed = serde_json::json!({
+                    "type": "VariableDeclaration",
+                    "kind": "const",
+                    "start": declaration["start"],
+                    "end": declaration["end"],
+                    "declarations": [{
+                        "type": "VariableDeclarator",
+                        "start": declaration["start"],
+                        "end": declaration["end"],
+                        "id": declaration["id"],
+                        "init": declaration["superClass"],
+                    }],
+                });
+                &keyed
+            } else {
+                declaration
+            };
         match declaration["type"].as_str() {
             Some("ClassDeclaration") => {
                 let Some(name) = declaration["id"]["name"].as_str() else {
