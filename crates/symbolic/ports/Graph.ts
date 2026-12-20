@@ -1041,3 +1041,512 @@ export const bellmanFord = dual(2, (graph, config) => {
   }
   return Option.some({ path: way.path, edges: way.edges, distance, costs: way.costs });
 });
+
+// A graph written out for a program that draws one.
+const orElse = (given, otherwise) => (given === undefined ? otherwise : given);
+const escapeGraphVizString = (value) =>
+  value
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\r\n|\r|\n/g, "\\n");
+export const toGraphViz = dual(
+  (args) => isGraph(args[0]),
+  (graph, options) => {
+    const edgeLabel = orElse(options?.edgeLabel, (data) => Internal.string(data));
+    const graphName = orElse(options?.graphName, "G");
+    const nodeLabel = orElse(options?.nodeLabel, (data) => Internal.string(data));
+    const isDirected = graph.type === "directed";
+    const graphType = isDirected ? "digraph" : "graph";
+    const edgeOperator = isDirected ? "->" : "--";
+    const graphId = `"${escapeGraphVizString(graphName)}"`;
+    return [
+      `${graphType} ${graphId} {`,
+      ...nodesOf(graph).map(
+        ([nodeIndex, nodeData]) =>
+          `  "${nodeIndex}" [label="${escapeGraphVizString(nodeLabel(nodeData))}"];`,
+      ),
+      ...edgesOf(graph).map(
+        ([, edgeData]) =>
+          `  "${edgeData.source}" ${edgeOperator} "${edgeData.target}" [label="${escapeGraphVizString(edgeLabel(edgeData.data))}"];`,
+      ),
+      "}",
+    ].join("\n");
+  },
+);
+const escapeMermaidLabel = (label) => {
+  return label
+    .replace(/#/g, "#35;")
+    .replace(/"/g, "#quot;")
+    .replace(/</g, "#lt;")
+    .replace(/>/g, "#gt;")
+    .replace(/&/g, "#amp;")
+    .replace(/\[/g, "#91;")
+    .replace(/\]/g, "#93;")
+    .replace(/\{/g, "#123;")
+    .replace(/\}/g, "#125;")
+    .replace(/\(/g, "#40;")
+    .replace(/\)/g, "#41;")
+    .replace(/\|/g, "#124;")
+    .replace(/\\/g, "#92;")
+    .replace(/\r\n|\r|\n/g, "<br/>");
+};
+const formatMermaidNode = (nodeId, label, shape) => {
+  switch (shape) {
+    case "rectangle":
+      return `${nodeId}["${label}"]`;
+    case "rounded":
+      return `${nodeId}("${label}")`;
+    case "circle":
+      return `${nodeId}(("${label}"))`;
+    case "diamond":
+      return `${nodeId}{"${label}"}`;
+    case "hexagon":
+      return `${nodeId}{{"${label}"}}`;
+    case "stadium":
+      return `${nodeId}(["${label}"])`;
+    case "subroutine":
+      return `${nodeId}[["${label}"]]`;
+    case "cylindrical":
+      return `${nodeId}[("${label}")]`;
+    default:
+      return `${nodeId}["${label}"]`;
+  }
+};
+export const toMermaid = dual(
+  (args) => isGraph(args[0]),
+  (graph, options) => {
+    const direction = orElse(options?.direction, "TD");
+    const edgeLabel = orElse(options?.edgeLabel, (data) => Internal.string(data));
+    const nodeLabel = orElse(options?.nodeLabel, (data) => Internal.string(data));
+    const nodeShape = orElse(options?.nodeShape, () => "rectangle");
+    const finalDiagramType =
+      options?.diagramType ?? (graph.type === "directed" ? "flowchart" : "graph");
+    const edgeOperator = finalDiagramType === "flowchart" ? "-->" : "---";
+    return [
+      `${finalDiagramType} ${direction}`,
+      ...nodesOf(graph).map(([nodeIndex, nodeData]) => {
+        const label = escapeMermaidLabel(nodeLabel(nodeData));
+        return `  ${formatMermaidNode(`${nodeIndex}`, label, nodeShape(nodeData))}`;
+      }),
+      ...edgesOf(graph).map(([, edgeData]) => {
+        const label = escapeMermaidLabel(edgeLabel(edgeData.data));
+        return label
+          ? `  ${edgeData.source} ${edgeOperator}|"${label}"| ${edgeData.target}`
+          : `  ${edgeData.source} ${edgeOperator} ${edgeData.target}`;
+      }),
+    ].join("\n");
+  },
+);
+export const astar = dual(2, (graph, config) => {
+  if (!holds(graph, config.source)) {
+    throw missingNode(config.source);
+  }
+  if (!holds(graph, config.target)) {
+    throw missingNode(config.target);
+  }
+  const dataOf = (node) => nodesOf(graph).filter((held) => held[0] === node)[0][1];
+  const targetNodeData = dataOf(config.target);
+  const weights = edgesOf(graph).map(([index, edge]) => {
+    const weight = config.cost(edge.data);
+    if (weight !== weight || weight < 0) {
+      throw graphError({ message: "A* algorithm requires non-negative edge weights" });
+    }
+    return [index, weight];
+  });
+  const getHeuristic = (nodeData) => {
+    const value = config.heuristic(nodeData, targetNodeData);
+    if (!Internal.isFinite(value)) {
+      throw graphError({ message: "A* algorithm requires finite heuristic values" });
+    }
+    return value;
+  };
+  if (config.source === config.target) {
+    getHeuristic(dataOf(config.source));
+    return Option.some({ path: [config.source], edges: [], distance: 0, costs: [] });
+  }
+  let scores = [[config.source, 0]];
+  let previousNode = [];
+  let previousEdge = [];
+  let visited = [];
+  // What is waiting, a node as many times as it was made cheaper: the one that looks
+  // nearest the end is taken, and of two alike the one put there first.
+  let waiting = [[config.source, getHeuristic(dataOf(config.source)), 0]];
+  let sequence = 1;
+  while (waiting.length > 0) {
+    let next = waiting[0];
+    for (const entry of waiting) {
+      if (entry[1] < next[1] || (entry[1] === next[1] && entry[2] < next[2])) {
+        next = entry;
+      }
+    }
+    const taken = next[2];
+    const current = next[0];
+    waiting = waiting.filter((entry) => entry[2] !== taken);
+    if (visited.includes(current)) {
+      continue;
+    }
+    visited = [...visited, current];
+    if (current === config.target) {
+      break;
+    }
+    const currentScore = got(scores, current, Infinity);
+    for (const [edge, neighbor] of ways(graph, current)) {
+      if (visited.includes(neighbor)) {
+        continue;
+      }
+      const weight = got(weights, edge, 0);
+      const tentativeScore = currentScore + weight;
+      if (weight !== Infinity && !Internal.isFinite(tentativeScore)) {
+        throw graphError({ message: "A* distance calculation exceeded the finite number range" });
+      }
+      if (tentativeScore < got(scores, neighbor, Infinity)) {
+        scores = put(scores, neighbor, tentativeScore);
+        previousNode = put(previousNode, neighbor, current);
+        previousEdge = put(previousEdge, neighbor, edge);
+        const priority = tentativeScore + getHeuristic(dataOf(neighbor));
+        if (!Internal.isFinite(priority)) {
+          throw graphError({ message: "A* priority calculation exceeded the finite number range" });
+        }
+        waiting = [...waiting, [neighbor, priority, sequence]];
+        sequence++;
+      }
+    }
+  }
+  const distance = got(scores, config.target, Infinity);
+  if (distance === Infinity) {
+    return Option.none();
+  }
+  const way = traced(graph, config.target, previousNode, previousEdge);
+  return Option.some({ path: way.path, edges: way.edges, distance, costs: way.costs });
+});
+// The cheapest edges that join every node that can be joined: each taken in the order of
+// its cost, the earlier of two that cost the same first, where it joins two nodes not
+// joined yet.
+export const minimumSpanningForest = dual(2, (graph, cost) => {
+  if (graph.type === "directed") {
+    throw graphError({ message: "Cannot find minimum spanning forest of directed graph" });
+  }
+  let weighted = [];
+  for (const [index, edge] of edgesOf(graph)) {
+    const weight = cost(edge.data);
+    if (weight !== weight || weight === -Infinity) {
+      throw graphError({
+        message: "Minimum spanning forest does not support NaN or -Infinity edge weights",
+      });
+    }
+    if (weight !== Infinity) {
+      weighted = [...weighted, [index, weight]];
+    }
+  }
+  const inOrder = Internal.sort(weighted, (self, that) => self[1] - that[1]);
+  let groups = idsOf(graph).map((node) => [node]);
+  let selected = [];
+  for (const [index] of inOrder) {
+    const edge = edgeAt(graph, index);
+    const from = groups.filter((group) => group.includes(edge.source))[0];
+    const to = groups.filter((group) => group.includes(edge.target))[0];
+    if (from[0] === to[0]) {
+      continue;
+    }
+    selected = [...selected, index];
+    groups = [
+      ...groups.filter((group) => group[0] !== from[0] && group[0] !== to[0]),
+      [...from, ...to],
+    ];
+  }
+  return wrap(
+    "undirected",
+    nodesOf(graph),
+    edgesOf(graph).filter(([index]) => selected.includes(index)),
+  );
+});
+// Where a graph with no direction comes apart. An edge is a bridge where nothing else
+// joins its two ends, and a node cuts the graph where two nodes next to it are joined
+// only through it. The library finds both in one walk: here each is asked of the graph.
+const undirectedOnly = (graph) => {
+  if (graph.type === "directed") {
+    throw graphError({ message: "Cannot analyze undirected connectivity of directed graph" });
+  }
+};
+// Whether two nodes are joined, by edges other than one and by no way through a node.
+const joined = (graph, from, to, withoutEdge, withoutNode) => {
+  if (from === to) {
+    return true;
+  }
+  let queue = [from];
+  let head = 0;
+  while (head < queue.length) {
+    const current = queue[head];
+    head++;
+    for (const [edge, neighbor] of ways(graph, current)) {
+      if (edge === withoutEdge || neighbor === withoutNode || queue.includes(neighbor)) {
+        continue;
+      }
+      if (neighbor === to) {
+        return true;
+      }
+      queue = [...queue, neighbor];
+    }
+  }
+  return false;
+};
+export const bridges = (graph) => {
+  undirectedOnly(graph);
+  return edgesOf(graph)
+    .filter(
+      ([index, edge]) =>
+        edge.source !== edge.target && !joined(graph, edge.source, edge.target, index, undefined),
+    )
+    .map(([index]) => index);
+};
+export const articulationPoints = (graph) => {
+  undirectedOnly(graph);
+  return idsOf(graph).filter((node) => {
+    const next = firsts(beside(graph, node, "outgoing")).filter((neighbor) => neighbor !== node);
+    return next.some((neighbor) => !joined(graph, next[0], neighbor, undefined, node));
+  });
+};
+// The parts of a graph no one node cuts: two edges are of one part where they meet at a
+// node and their other ends are joined without it. Each part is the nodes its edges
+// touch, and a node with an edge to itself is a part of its own.
+export const biconnectedComponents = (graph) => {
+  undirectedOnly(graph);
+  const real = edgesOf(graph).filter(([, edge]) => edge.source !== edge.target);
+  let parts = real.map(([index]) => [index]);
+  const partOf = (held, index) => held.filter((part) => part.includes(index))[0];
+  for (const [first, a] of real) {
+    for (const [second, b] of real) {
+      if (first >= second) {
+        continue;
+      }
+      const together = [
+        [a.source, a.target, b.source, b.target],
+        [a.source, a.target, b.target, b.source],
+        [a.target, a.source, b.source, b.target],
+        [a.target, a.source, b.target, b.source],
+      ].some(([at, one, also, other]) => at === also && joined(graph, one, other, undefined, at));
+      if (together) {
+        const from = partOf(parts, first);
+        const to = partOf(parts, second);
+        if (from[0] !== to[0]) {
+          parts = [
+            ...parts.filter((part) => part[0] !== from[0] && part[0] !== to[0]),
+            [...from, ...to],
+          ];
+        }
+      }
+    }
+  }
+  const ascending = (items) => Internal.sort(items, (left, right) => left - right);
+  const components = [
+    ...parts.map((part) =>
+      ascending(
+        firsts(part.flatMap((index) => [edgeAt(graph, index).source, edgeAt(graph, index).target])),
+      ),
+    ),
+    ...idsOf(graph)
+      .filter((node) =>
+        edgesOf(graph).some(([, edge]) => edge.source === node && edge.target === node),
+      )
+      .map((node) => [node]),
+  ];
+  return Internal.sort(components, (left, right) => {
+    const length = Math.min(left.length, right.length);
+    for (let i = 0; i < length; i++) {
+      if (left[i] !== right[i]) {
+        return left[i] - right[i];
+      }
+    }
+    return left.length - right.length;
+  });
+};
+
+// Every way from one node to another that goes through no node twice, in the order a walk
+// along the edges finds them.
+const pathEnumerationLimit = (limit) => {
+  const value = limit ?? Infinity;
+  if (value !== Infinity && (!Internal.isInteger(value) || value < 0)) {
+    throw graphError({
+      message: "Path enumeration limit must be a non-negative integer or Infinity",
+    });
+  }
+  return value;
+};
+const firstOf = (items, limit) => (limit === Infinity ? items : items.slice(0, limit));
+const lazily = (items) => Internal.make("Iterable", { $iterate: items });
+const pathsFrom = (graph, node, target, path, edges, costs) => {
+  if (node === target) {
+    return [{ path, edges, distance: edges.length, costs }];
+  }
+  let out = [];
+  for (const [edge, neighbor] of ways(graph, node)) {
+    if (path.includes(neighbor)) {
+      continue;
+    }
+    out = [
+      ...out,
+      ...pathsFrom(
+        graph,
+        neighbor,
+        target,
+        [...path, neighbor],
+        [...edges, edge],
+        [...costs, edgeAt(graph, edge).data],
+      ),
+    ];
+  }
+  return out;
+};
+export const simplePaths = dual(2, (graph, config) => {
+  if (!holds(graph, config.source)) {
+    throw missingNode(config.source);
+  }
+  if (!holds(graph, config.target)) {
+    throw missingNode(config.target);
+  }
+  const limit = pathEnumerationLimit(config.limit);
+  if (limit === 0) {
+    return lazily([]);
+  }
+  return lazily(
+    firstOf(pathsFrom(graph, config.source, config.target, [config.source], [], []), limit),
+  );
+});
+// Every cheapest way from one node to another: each node keeps every edge it was reached
+// as cheaply by, in the order they were found, and the ways are read back from the end.
+const backFrom = (graph, node, source, previous, path, edges) => {
+  if (node === source) {
+    return [{ path, edges }];
+  }
+  let out = [];
+  for (const [before, edge] of got(previous, node, [])) {
+    if (path.includes(before)) {
+      continue;
+    }
+    out = [
+      ...out,
+      ...backFrom(graph, before, source, previous, [before, ...path], [edge, ...edges]),
+    ];
+  }
+  return out;
+};
+export const allShortestPaths = dual(2, (graph, config) => {
+  if (!holds(graph, config.source)) {
+    throw missingNode(config.source);
+  }
+  if (!holds(graph, config.target)) {
+    throw missingNode(config.target);
+  }
+  const limit = pathEnumerationLimit(config.limit);
+  const weights = edgesOf(graph).map(([index, edge]) => {
+    const weight = config.cost(edge.data);
+    if (weight !== weight || weight < 0) {
+      throw graphError({ message: "All shortest paths requires non-negative edge weights" });
+    }
+    return [index, weight];
+  });
+  if (limit === 0) {
+    return lazily([]);
+  }
+  let distances = [[config.source, 0]];
+  let previous = [];
+  let waiting = [[config.source, 0, 0]];
+  let sequence = 1;
+  while (waiting.length > 0) {
+    let next = waiting[0];
+    for (const entry of waiting) {
+      if (entry[1] < next[1] || (entry[1] === next[1] && entry[2] < next[2])) {
+        next = entry;
+      }
+    }
+    const taken = next[2];
+    const currentNode = next[0];
+    const currentDistance = next[1];
+    waiting = waiting.filter((entry) => entry[2] !== taken);
+    if (currentDistance !== got(distances, currentNode, Infinity)) {
+      continue;
+    }
+    for (const [edge, neighbor] of ways(graph, currentNode)) {
+      const weight = got(weights, edge, 0);
+      const nextDistance = currentDistance + weight;
+      if (weight !== Infinity && !Internal.isFinite(nextDistance)) {
+        throw graphError({
+          message: "All shortest paths distance calculation exceeded the finite number range",
+        });
+      }
+      const known = got(distances, neighbor, Infinity);
+      if (nextDistance < known) {
+        distances = put(distances, neighbor, nextDistance);
+        previous = put(previous, neighbor, [[currentNode, edge]]);
+        waiting = [...waiting, [neighbor, nextDistance, sequence]];
+        sequence++;
+      } else if (nextDistance === known && nextDistance !== Infinity) {
+        previous = put(previous, neighbor, [...got(previous, neighbor, []), [currentNode, edge]]);
+      }
+    }
+  }
+  const distance = got(distances, config.target, Infinity);
+  if (distance === Infinity) {
+    return lazily([]);
+  }
+  if (config.source === config.target) {
+    return lazily([{ path: [config.source], edges: [], distance: 0, costs: [] }]);
+  }
+  return lazily(
+    firstOf(
+      backFrom(graph, config.target, config.source, previous, [config.target], []),
+      limit,
+    ).map((way) => ({
+      path: way.path,
+      edges: way.edges,
+      distance,
+      costs: way.edges.map((edge) => edgeAt(graph, edge).data),
+    })),
+  );
+});
+// A graph with the edges left out that another way already makes: of two edges between
+// the same nodes the first is kept, where no longer way leads from one to the other.
+export const transitiveReduction = (graph) => {
+  if (graph.type === "undirected") {
+    throw graphError({ message: "Cannot transitively reduce undirected graph" });
+  }
+  if (!isAcyclic(graph)) {
+    throw graphError({ message: "Cannot transitively reduce cyclic graph" });
+  }
+  const roundabout = (source, target) => {
+    let queue = [source];
+    let head = 0;
+    while (head < queue.length) {
+      const current = queue[head];
+      head++;
+      for (const [, next] of ways(graph, current)) {
+        if (current === source && next === target) {
+          continue;
+        }
+        if (next === target) {
+          return true;
+        }
+        if (!queue.includes(next)) {
+          queue = [...queue, next];
+        }
+      }
+    }
+    return false;
+  };
+  let seen = [];
+  let retained = [];
+  for (const [index, edge] of edgesOf(graph)) {
+    if (seen.some(([source, target]) => source === edge.source && target === edge.target)) {
+      continue;
+    }
+    seen = [...seen, [edge.source, edge.target]];
+    if (!roundabout(edge.source, edge.target)) {
+      retained = [...retained, index];
+    }
+  }
+  return wrap(
+    "directed",
+    nodesOf(graph),
+    edgesOf(graph).filter(([index]) => retained.includes(index)),
+  );
+};

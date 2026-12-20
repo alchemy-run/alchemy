@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1380,
-    "missing": 428,
-    "percent": 76.3
+    "runs": 1390,
+    "missing": 417,
+    "percent": 76.9
   },
   "runs": {
     "Match": [
@@ -1388,8 +1388,13 @@
     "Graph": [
       "GraphError",
       "Walker",
+      "allShortestPaths",
+      "articulationPoints",
+      "astar",
       "bellmanFord",
       "bfs",
+      "biconnectedComponents",
+      "bridges",
       "complement",
       "connectedComponents",
       "degree",
@@ -1424,6 +1429,7 @@
       "isStronglyConnected",
       "isTree",
       "isWeaklyConnected",
+      "minimumSpanningForest",
       "neighborhood",
       "neighbors",
       "neighborsDirected",
@@ -1432,11 +1438,15 @@
       "outDegree",
       "outgoingEdges",
       "predecessors",
+      "simplePaths",
       "stronglyConnectedComponents",
       "successors",
       "sum",
+      "toGraphViz",
+      "toMermaid",
       "toSnapshot",
       "topo",
+      "transitiveReduction",
       "values",
       "weaklyConnectedComponents"
     ]

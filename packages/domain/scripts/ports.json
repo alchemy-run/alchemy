@@ -5122,12 +5122,32 @@
       }
     },
     "Graph": {
+      "allShortestPaths": {
+        "source": "956caf347dd7a792",
+        "same": false
+      },
+      "articulationPoints": {
+        "source": "1a772020364e4d43",
+        "same": false
+      },
+      "astar": {
+        "source": "b9e92b7e99404f57",
+        "same": false
+      },
       "bellmanFord": {
         "source": "8a2061d4d1380d18",
         "same": false
       },
       "bfs": {
         "source": "b18cf1cee622cc6a",
+        "same": false
+      },
+      "biconnectedComponents": {
+        "source": "713f44d12eb349fb",
+        "same": false
+      },
+      "bridges": {
+        "source": "48729451aa88e8c8",
         "same": false
       },
       "complement": {
@@ -5270,6 +5290,10 @@
         "source": "cb0aa5e8da19d620",
         "same": false
       },
+      "minimumSpanningForest": {
+        "source": "4375d1338ff1b6e2",
+        "same": false
+      },
       "neighborhood": {
         "source": "d06a986d32c3c88e",
         "same": false
@@ -5302,6 +5326,10 @@
         "source": "680493b054498be3",
         "same": false
       },
+      "simplePaths": {
+        "source": "fd6b1ec44e0cbf42",
+        "same": false
+      },
       "stronglyConnectedComponents": {
         "source": "be80265e5382c002",
         "same": false
@@ -5314,12 +5342,24 @@
         "source": "3ec958d2b58686db",
         "same": false
       },
+      "toGraphViz": {
+        "source": "67cd01b7571be07c",
+        "same": false
+      },
+      "toMermaid": {
+        "source": "f44d4c67463c38bc",
+        "same": false
+      },
       "topo": {
         "source": "3363fa9bc1f52c88",
         "same": false
       },
       "toSnapshot": {
         "source": "444e70c3872039e6",
+        "same": false
+      },
+      "transitiveReduction": {
+        "source": "99462a73207ff871",
         "same": false
       },
       "values": {
