@@ -1,7 +1,7 @@
 import * as environmentsApi from "@distilled.cloud/braintrust/environments";
 import * as promptsApi from "@distilled.cloud/braintrust/prompts";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
-import { deepEqual } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
@@ -335,6 +335,15 @@ const observe = (prompt: promptsApi.Prompt, props: PromptProps | undefined) =>
     );
   });
 
+/**
+ * The environments a previous deploy assigned that `environments` no longer
+ * lists. Only those are unassigned, so assignments made in the UI survive.
+ */
+const unassignedEnvironments = (
+  olds: PromptProps | undefined,
+  environments: ReadonlyArray<string> | undefined,
+) => (olds?.environments ?? []).filter((environment) => !environments?.includes(environment));
+
 export const PromptProvider = () =>
   Provider.effect(
     Prompt,
@@ -342,7 +351,18 @@ export const PromptProvider = () =>
       return {
         stables: ["promptId", "projectId"],
         diff: Effect.fn(function* ({ news, olds }) {
-          return parentChange(news, olds, ["projectId"], "slug");
+          const moved = parentChange(news, olds, ["projectId"], "slug");
+          if (moved || !("projectId" in news) || !isResolved(news.environments)) return moved;
+          const unassigned = unassignedEnvironments(olds, news.environments);
+          if (unassigned.length > 0) {
+            return {
+              action: "update",
+              deletes: unassigned.map((environment) => ({
+                name: `assignment to ${environment}`,
+                type: "Braintrust.Environment",
+              })),
+            } as const;
+          }
         }),
         lookup: Effect.fn(function* ({ projectId, slug }) {
           const prompt = yield* findBySlug(projectId, slug);
@@ -366,11 +386,7 @@ export const PromptProvider = () =>
           const slug = yield* braintrustName(id, news.slug);
           const environments =
             news.environments !== undefined ? [...new Set(news.environments)].sort() : undefined;
-          // Only environments a previous deploy assigned are unassigned, so
-          // assignments made in the UI survive.
-          const unassigned = (olds?.environments ?? []).filter(
-            (environment) => !environments?.includes(environment),
-          );
+          const unassigned = unassignedEnvironments(olds, environments);
           // The whole prompt, with explicit empty values so a removed field
           // is cleared from the version this writes.
           const body = {

@@ -238,10 +238,15 @@ test.provider(
       expect(yield* servedVersion(prompt.projectId, prompt.promptId, a)).toBe(reworded.version);
       expect(yield* servedVersion(prompt.projectId, prompt.promptId, b)).toBe(reworded.version);
 
-      // Narrowing to one unassigns the other without writing a version.
-      const { prompt: narrowed } = yield* stack.deploy(
-        withEnvironments(({ a }) => [a], "reworded"),
-      );
+      // Narrowing to one unassigns the other without writing a version, and
+      // the plan says so.
+      const narrow = withEnvironments(({ a }) => [a], "reworded");
+      const narrowPlan = yield* stack.plan(narrow);
+      const narrowNode = narrowPlan.resources.Prompt;
+      expect(narrowNode?.action === "update" ? narrowNode.deletes : undefined).toEqual([
+        { name: `assignment to ${b}`, type: "Braintrust.Environment" },
+      ]);
+      const { prompt: narrowed } = yield* stack.deploy(narrow);
       expect(narrowed.promptId).toBe(prompt.promptId);
       expect(narrowed.environments).toEqual([a]);
       expect(narrowed.version).toBe(reworded.version);
