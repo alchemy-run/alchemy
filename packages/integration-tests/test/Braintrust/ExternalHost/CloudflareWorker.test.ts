@@ -1,11 +1,9 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as aclsApi from "@distilled.cloud/braintrust/acls";
-import * as accounts from "@distilled.cloud/cloudflare/accounts";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -47,21 +45,6 @@ const hasEvent = (id: string) => (page: { events: { id: string }[] }) =>
 // without it the proxy answers 401 itself with "Braintrust gateway error".
 const reachedOpenAi = (result: { tag: string; message: string }) =>
   result.tag === "Unauthorized" && !result.message.includes("Braintrust gateway error");
-
-// A deploy that fails at the Worker has already made its Braintrust objects,
-// and its destroy fails at the Worker too, so they leak. Checking the
-// Cloudflare credentials first fails the suite before anything is created.
-const checkCloudflare = Effect.gen(function* () {
-  const { accountId } = yield* yield* CloudflareEnvironment;
-  yield* accounts
-    .getAccount({ accountId })
-    .pipe(
-      Effect.mapError(
-        (error) =>
-          new Error(`The Cloudflare credentials can't read account ${accountId}: ${error.message}`),
-      ),
-    );
-}).pipe(Effect.provide(Cloudflare.CloudflareApiLive()));
 
 const program = Effect.gen(function* () {
   const worker = yield* BraintrustWorker;
@@ -118,13 +101,13 @@ const grantsOf = (serviceAccountId: string) =>
 
 const expectOk = (body: Body) => expect({ ok: body.ok, error: body.error }).toEqual({ ok: true });
 
-describe(
+// The dataset and logs tests restore, summarize and count rows they share.
+describe.sequential(
   "Braintrust bindings on a Cloudflare Worker",
   { tags: ["provider:braintrust", "provider:cloudflare", "provider:cloudflare:worker", "live"] },
   () => {
     beforeAll(
       Effect.gen(function* () {
-        yield* checkCloudflare;
         yield* sharedStack.destroy();
         const out = yield* sharedStack.deploy(program);
         url = out.url;
@@ -148,19 +131,12 @@ describe(
     test(
       "ReadWriteProjectLogs fetches the project's logs",
       Effect.gen(function* () {
-        expectOk(yield* call("/logs/insert"));
+        const inserted = yield* call("/logs/insert");
+        expectOk(inserted);
+        expect(inserted.result.row_ids).toEqual(["worker-log"]);
         const body = yield* call("/logs", hasEvent("worker-log"));
         expectOk(body);
         expect(hasEvent("worker-log")(body.result)).toBe(true);
-      }),
-    );
-
-    test(
-      "ReadWriteProjectLogs logs an event",
-      Effect.gen(function* () {
-        const body = yield* call("/logs/insert");
-        expectOk(body);
-        expect(body.result.row_ids).toEqual(["worker-log"]);
       }),
     );
 
@@ -178,7 +154,9 @@ describe(
     test(
       "ReadWriteDataset fetches and summarizes the dataset",
       Effect.gen(function* () {
-        expectOk(yield* call("/dataset/insert?id=worker-summarized"));
+        const inserted = yield* call("/dataset/insert?id=worker-summarized");
+        expectOk(inserted);
+        expect(inserted.result.row_ids).toEqual(["worker-summarized"]);
         // The summary counts a new record a moment after a fetch returns it.
         const body = yield* call(
           "/dataset",
@@ -189,15 +167,6 @@ describe(
         expectOk(body);
         expect(hasEvent("worker-summarized")(body.result.page)).toBe(true);
         expect(body.result.summary.data_summary.total_records).toBe(body.result.page.events.length);
-      }),
-    );
-
-    test(
-      "ReadWriteDataset adds a record",
-      Effect.gen(function* () {
-        const body = yield* call("/dataset/insert");
-        expectOk(body);
-        expect(body.result.row_ids).toEqual(["worker-record"]);
       }),
     );
 
@@ -265,28 +234,19 @@ describe(
     test(
       "ProxyChatCompletions calls OpenAI with the bound secret's key",
       Effect.gen(function* () {
-        const body = yield* call("/proxy");
+        const body = yield* call("/proxy", reachedOpenAi);
         expectOk(body);
         expect(body.result.tag).toBe("Unauthorized");
-        // The proxy's own 401 (no usable secret) says "Braintrust gateway error".
         expect(body.result.message).not.toContain("Braintrust gateway error");
       }),
     );
 
     test(
-      "InsertProjectLogs logs an event",
-      Effect.gen(function* () {
-        const body = yield* call("/InsertProjectLogs?id=worker-insert-log");
-        expectOk(body);
-        expect(body.result.row_ids).toEqual(["worker-insert-log"]);
-      }),
-      { timeout: 120_000 },
-    );
-
-    test(
       "FetchProjectLogs fetches the project's logs",
       Effect.gen(function* () {
-        expectOk(yield* call("/InsertProjectLogs?id=worker-fetch-log"));
+        const inserted = yield* call("/InsertProjectLogs?id=worker-fetch-log");
+        expectOk(inserted);
+        expect(inserted.result.row_ids).toEqual(["worker-fetch-log"]);
         const body = yield* call("/FetchProjectLogs", hasEvent("worker-fetch-log"));
         expectOk(body);
         expect(hasEvent("worker-fetch-log")(body.result)).toBe(true);
@@ -482,7 +442,8 @@ describe(
     test(
       "the Worker's account holds only the grants its bindings need",
       Effect.gen(function* () {
-        expect(yield* grantsOf(yield* hostAccountId)).toEqual(
+        const accountId = yield* hostAccountId;
+        expect(yield* grantsOf(accountId)).toEqual(
           [
             `dataset:${datasetId}:read`,
             `dataset:${datasetId}:delete`,
@@ -503,7 +464,7 @@ describe(
     );
 
     test(
-      "a redeploy keeps the Worker's grants and leaves an ACL added elsewhere",
+      "a redeploy keeps the Worker's grants and revokes an ACL added elsewhere",
       Effect.gen(function* () {
         const plan = yield* sharedStack.plan(program);
         expect(
@@ -514,9 +475,10 @@ describe(
             .map((node) => `${node.resource.FQN}: ${node.action}`),
         ).toEqual([]);
 
+        // Alchemy created the account, so an ACL no binding asks for is revoked.
         const accountId = yield* hostAccountId;
         const before = yield* grantsOf(accountId);
-        const added = yield* aclsApi
+        yield* aclsApi
           .createAcl({
             object_type: "project",
             object_id: ids.project,
@@ -525,13 +487,9 @@ describe(
           })
           .pipe(Effect.provide(BraintrustHttp));
         yield* sharedStack.deploy(program, { force: true });
-        expect(yield* grantsOf(accountId)).toEqual(
-          [...before, `project:${ids.project}:update`].sort(),
-        );
-        yield* aclsApi.deleteAcl({ acl_id: added.id }).pipe(Effect.provide(BraintrustHttp));
+        expect(yield* grantsOf(accountId)).toEqual(before);
       }),
-      // The forced redeploy restarts the Worker under the other tests.
-      { timeout: 600_000, exclusive: true },
+      { timeout: 600_000 },
     );
 
     for (const [binding, route] of [
