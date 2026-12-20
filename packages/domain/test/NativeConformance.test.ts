@@ -183,6 +183,7 @@ const MODULES = [
   "Exit",
   "Filter",
   "Function",
+  "Graph",
   "HashMap",
   "HashSet",
   "Iterable",

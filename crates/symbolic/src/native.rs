@@ -1453,6 +1453,7 @@ pub const ERRORS: &[&str] = &[
     "IllegalArgumentError",
     "ExceededCapacityError",
     "UnknownError",
+    "GraphError",
 ];
 
 /// Fields the library keeps on what it makes, which the engine holds another way: one
@@ -1480,6 +1481,20 @@ pub const KEPT: &[(&str, &[&str])] = &[
     ),
     ("HashMap", &["_root", "_size", "_editable", "_edit"]),
     ("HashSet", &["keyMap"]),
+    (
+        "Graph",
+        &[
+            "nodes",
+            "edges",
+            "adjacency",
+            "reverseAdjacency",
+            "nextNodeIndex",
+            "nextEdgeIndex",
+            "acyclic",
+            "transforming",
+        ],
+    ),
+    ("GraphError", &["stack"]),
     ("Trie", &["_root", "_empty", "_count"]),
     ("Reason", &["annotations"]),
     ("NoSuchElementError", &["stack"]),

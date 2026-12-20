@@ -67,6 +67,10 @@
     "units": 54,
     "run": 40
   },
+  "Graph": {
+    "units": 179,
+    "run": 0
+  },
   "HashMap": {
     "units": 10,
     "run": 0

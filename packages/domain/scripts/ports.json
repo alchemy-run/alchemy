@@ -11,6 +11,7 @@
     "internal/executionPlan.js": "5b15c3c0d4d232aa",
     "internal/fiberCachedKeys.js": "30b939bbc180e468",
     "internal/graph.js": "8143bd43aa752b6c",
+    "internal/graphCsr.js": "f0ffb0e5a5341193",
     "internal/hashMap.js": "492c7ddf5d8cb421",
     "internal/hashSet.js": "592fda6c9e869a85",
     "internal/layer.js": "efe8de9f42e58aee",
@@ -5117,6 +5118,108 @@
       },
       "valuesWithPrefix": {
         "source": "94cea91b9a2bb673",
+        "same": false
+      }
+    },
+    "Graph": {
+      "degree": {
+        "source": "ea68f3e41504c6cf",
+        "same": false
+      },
+      "edgeCount": {
+        "source": "775b3bce028219e3",
+        "same": false
+      },
+      "edgesBetween": {
+        "source": "d5b46b10f816b7d0",
+        "same": false
+      },
+      "findEdge": {
+        "source": "79ee51f28273945e",
+        "same": false
+      },
+      "findEdges": {
+        "source": "9bdc7c49795e7f17",
+        "same": false
+      },
+      "findNode": {
+        "source": "1e348b830a8aef77",
+        "same": false
+      },
+      "findNodes": {
+        "source": "66f90d31e063476c",
+        "same": false
+      },
+      "fromSnapshot": {
+        "source": "aa13eb242b5ec62d",
+        "same": false
+      },
+      "getEdge": {
+        "source": "3404bc1f4b6dfd5e",
+        "same": false
+      },
+      "getNode": {
+        "source": "24700bca985d3e86",
+        "same": false
+      },
+      "GraphError": {
+        "source": "942297621a6ab8f7",
+        "same": false
+      },
+      "hasEdge": {
+        "source": "7d6fbaf571be6042",
+        "same": false
+      },
+      "hasNode": {
+        "source": "d30bbde165e47487",
+        "same": false
+      },
+      "incidentEdges": {
+        "source": "0371f75feeb8fdcf",
+        "same": false
+      },
+      "incomingEdges": {
+        "source": "e2430b405f02d345",
+        "same": false
+      },
+      "inDegree": {
+        "source": "05fe5032db8842c9",
+        "same": false
+      },
+      "isGraph": {
+        "source": "0b79d7da3c2db1e6",
+        "same": false
+      },
+      "neighbors": {
+        "source": "0b71dcf8ed80a554",
+        "same": false
+      },
+      "neighborsDirected": {
+        "source": "5d492c56da641a57",
+        "same": false
+      },
+      "nodeCount": {
+        "source": "46636215869aa78e",
+        "same": false
+      },
+      "outDegree": {
+        "source": "03c918d37f09f13e",
+        "same": false
+      },
+      "outgoingEdges": {
+        "source": "e30f612211ebcb9d",
+        "same": false
+      },
+      "predecessors": {
+        "source": "680493b054498be3",
+        "same": false
+      },
+      "successors": {
+        "source": "d4d07831a29712be",
+        "same": false
+      },
+      "toSnapshot": {
+        "source": "444e70c3872039e6",
         "same": false
       }
     },

@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1327,
-    "missing": 482,
-    "percent": 73.4
+    "runs": 1352,
+    "missing": 457,
+    "percent": 74.7
   },
   "runs": {
     "Match": [
@@ -1385,6 +1385,32 @@
       "values",
       "valuesWithPrefix"
     ],
-    "Graph": []
+    "Graph": [
+      "GraphError",
+      "degree",
+      "edgeCount",
+      "edgesBetween",
+      "findEdge",
+      "findEdges",
+      "findNode",
+      "findNodes",
+      "fromSnapshot",
+      "getEdge",
+      "getNode",
+      "hasEdge",
+      "hasNode",
+      "inDegree",
+      "incidentEdges",
+      "incomingEdges",
+      "isGraph",
+      "neighbors",
+      "neighborsDirected",
+      "nodeCount",
+      "outDegree",
+      "outgoingEdges",
+      "predecessors",
+      "successors",
+      "toSnapshot"
+    ]
   }
 }

@@ -32,6 +32,7 @@ export const modules = [
   "Equivalence",
   "Filter",
   "Function",
+  "Graph",
   "HashMap",
   "HashSet",
   "Match",
@@ -113,6 +114,10 @@ const ctx = Context.make(Port, 80).pipe(Context.add(Named, "n"));
 const held = (c) => [Context.getOption(c, Port), Context.getOption(c, Named), Context.getOption(c, Level)];
 const t0 = Trie.empty();
 const t5 = Trie.make(["shells", 1], ["sells", 2], ["she", 3], ["", 0], ["sea", 4], ["shore", 5], ["a\u00e9", 6], ["Z", 7]);
+const wires = { nodes: [{ index: 0, data: "a" }, { index: 1, data: "b" }, { index: 2, data: "c" }, { index: 5, data: "d" }], edges: [{ index: 0, source: 0, target: 1, data: 1 }, { index: 1, source: 1, target: 2, data: 2 }, { index: 2, source: 0, target: 1, data: 3 }, { index: 4, source: 2, target: 2, data: 4 }, { index: 7, source: 5, target: 0, data: 5 }] };
+const gd = Graph.fromSnapshot({ type: "directed", ...wires });
+const gu = Graph.fromSnapshot({ type: "undirected", ...wires });
+const g0 = Graph.fromSnapshot({ type: "directed", nodes: [], edges: [] });
 const shown = (d) => (Duration.isDuration(d) ? [d.value._tag, d.value.millis, d.value.nanos] : d);
 const lengths = [Duration.zero, Duration.millis(1500), Duration.millis(-90061001), Duration.nanos(1n), Duration.nanos(-1500000001n), Duration.millis(1.5), Duration.infinity, Duration.negativeInfinity, Duration.days(400)];
 `;
@@ -1341,7 +1346,42 @@ const tries: ReadonlyArray<string> = [
   "[Equal.equals(t5, Trie.fromIterable(Array.reverse([...t5]))), Equal.equals(t5, t0), Equal.equals(t0, Trie.make()), Equal.equals(Trie.make(['a', 1]), Trie.make(['a', 2]))]",
 ];
 
+/** Graphs made of a snapshot, and what one is asked. */
+const graphs: ReadonlyArray<string> = [
+  "[Graph.isGraph(gd), Graph.isGraph({}), gd.type, gu.type, gd.mutable, Graph.nodeCount(gd), Graph.edgeCount(gd), Graph.nodeCount(g0), Graph.edgeCount(g0), [...gd], [...g0]]",
+  "[Graph.toSnapshot(gd), Graph.toSnapshot(gu), Graph.toSnapshot(g0)]",
+  "[Equal.equals(gd, Graph.fromSnapshot(Graph.toSnapshot(gd))), Equal.equals(gd, gu), Equal.equals(g0, gd), Equal.equals(gu, Graph.fromSnapshot({ type: 'undirected', nodes: wires.nodes, edges: wires.edges.map((edge) => ({ ...edge, source: edge.target, target: edge.source })) })), Equal.equals(gd, Graph.fromSnapshot({ type: 'directed', nodes: wires.nodes, edges: wires.edges.map((edge) => ({ ...edge, source: edge.target, target: edge.source })) }))]",
+  ...[0, 1, 2, 5, 3].flatMap((node) => [
+    ...d("Graph.getNode", "gd", `${node}`),
+    ...d("Graph.hasNode", "gu", `${node}`),
+    `[gd, gu].map((g) => Graph.neighbors(g, ${node}))`,
+    `[gd, gu].map((g) => pipe(g, Graph.neighbors(${node})))`,
+    `[Graph.successors(gd, ${node}), Graph.predecessors(gd, ${node}), Graph.neighborsDirected(gd, ${node}, "incoming"), Graph.neighborsDirected(gd, ${node}, "outgoing")]`,
+    `[pipe(gd, Graph.successors(${node})), pipe(gd, Graph.predecessors(${node})), pipe(gd, Graph.neighborsDirected(${node}, "incoming"))]`,
+    ...[0, 1, 2, 5].flatMap((other) => [
+      `[gd, gu].map((g) => [Graph.hasEdge(g, ${node}, ${other}), pipe(g, Graph.hasEdge(${node}, ${other}))])`,
+    ]),
+  ]),
+  ...[0, 1, 2, 5].flatMap((node) => [
+    `[gd, gu].map((g) => [Graph.incidentEdges(g, ${node}), pipe(g, Graph.incidentEdges(${node}))])`,
+    `[Graph.outgoingEdges(gd, ${node}), Graph.incomingEdges(gd, ${node}), Graph.outDegree(gd, ${node}), Graph.inDegree(gd, ${node}), Graph.degree(gu, ${node})]`,
+    `[pipe(gd, Graph.outgoingEdges(${node})), pipe(gd, Graph.incomingEdges(${node})), pipe(gd, Graph.outDegree(${node})), pipe(gd, Graph.inDegree(${node})), pipe(gu, Graph.degree(${node}))]`,
+    ...[0, 1, 2, 5].map(
+      (other) =>
+        `[gd, gu].map((g) => [Graph.edgesBetween(g, ${node}, ${other}), pipe(g, Graph.edgesBetween(${other}, ${node}))])`,
+    ),
+  ]),
+  ...[0, 1, 2, 4, 7, 3].flatMap((edge) => [
+    ...d("Graph.getEdge", "gd", `${edge}`),
+    ...d("Graph.getEdge", "gu", `${edge}`),
+  ]),
+  "[Graph.findNode(gd, (data) => data > 'a'), pipe(gd, Graph.findNode((data) => data === 'z')), Graph.findNodes(gd, (data) => data !== 'b'), pipe(gd, Graph.findNodes((data) => data === 'z'))]",
+  "[Graph.findEdge(gd, (data, source, target) => data > 1 && source === target), pipe(gd, Graph.findEdge((data) => data > 9)), Graph.findEdges(gd, (data, source, target) => source < target), pipe(gu, Graph.findEdges((data) => data % 2 === 1))]",
+  "[new Graph.GraphError({ message: 'm' })._tag, new Graph.GraphError({ message: 'm' }).message, typeof Graph.GraphError]",
+];
+
 export const library: ReadonlyArray<string> = [
+  ...graphs,
   ...tries,
   ...contexts,
   ...dateTimes,
@@ -1402,6 +1442,8 @@ export const pool: ReadonlyArray<string> = [
   "HashMap.make(['a', 1], ['b', 2])",
   "HashMap.make(['a', 1])",
   "HashSet.make(1, 2)",
+  "gd",
+  "gu",
   "Trie.make(['ab', 1], ['a', 2])",
   "HashSet.empty()",
   "Chunk.empty()",

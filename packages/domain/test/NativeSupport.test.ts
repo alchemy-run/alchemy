@@ -11,6 +11,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Graph from "effect/Graph";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
@@ -431,6 +432,18 @@ const literal = (value: unknown): string | undefined => {
     if ((value as { readonly _count?: unknown })._count !== held.length) return undefined;
     const items = literal(held);
     return items && `Trie.fromIterable(${items})`;
+  }
+  // A graph, as the library makes one of the same nodes and edges.
+  if (Graph.isGraph(value)) {
+    if (Object.getPrototypeOf(value) === Object.prototype || value.mutable) return undefined;
+    let held: unknown;
+    try {
+      held = Graph.toSnapshot(value);
+    } catch {
+      return undefined;
+    }
+    const snapshot = literal(held);
+    return snapshot && `Graph.fromSnapshot(${snapshot})`;
   }
   // A chunk, as the library makes one of the same items.
   if (Chunk.isChunk(value)) {
