@@ -21,7 +21,8 @@
  * Creating the token needs a deployer signed in with a service token
  * (`bt-st-…`); Braintrust refuses to create service tokens with a user API
  * key. Braintrust also refuses a token that outlives the deployer's, so a
- * host's token expires with an expiring deployer token. Reading a host's
+ * host's token expires with an expiring deployer token and nothing renews
+ * it: deploy hosts with a service token that doesn't expire. Reading a host's
  * grants lists the organization's ACLs, which needs the deployer to hold
  * `read_acls` on the organization.
  */
