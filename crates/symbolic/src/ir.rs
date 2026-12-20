@@ -316,6 +316,9 @@ pub enum Shape {
     Compose(Box<Shape>, Box<Shape>),
     /// Something the library makes.
     Made(Made),
+    /// A list, read from a list or from one thing: and written back as the thing where it
+    /// holds one.
+    Ensure(Box<Shape>),
     /// A whole number of any size, held to checks.
     Big(Vec<Check>),
     /// A result of one kind of thing, or a failure of another.
@@ -372,6 +375,8 @@ pub enum Codec {
     Trim,
     /// A truth from one or nought.
     BooleanFromBit,
+    /// A truth from the words for one: `true`, `yes`, `on`, and the like.
+    BooleanLiterals,
     /// A whole number of any size from its digits.
     BigIntFromString,
 }
@@ -404,6 +409,8 @@ pub enum Check {
     Multiple(f64),
     /// A list with nothing in it twice.
     Unique,
+    /// Every one of these.
+    All(Vec<Check>),
     /// A count of keys between two.
     Props(usize, Option<usize>),
     /// A text a pattern matches.

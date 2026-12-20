@@ -1487,6 +1487,10 @@
         "source": "5284f9b12219fca3",
         "same": "native"
       },
+      "ArrayEnsure": {
+        "source": "1c70ddd4fb2c246a",
+        "same": "native"
+      },
       "BigDecimal": {
         "source": "c3a72db26f29df58",
         "same": "native"
@@ -1511,12 +1515,20 @@
         "source": "4ae3c7e3972ac9bc",
         "same": "native"
       },
+      "BooleanLiterals": {
+        "source": "18a1e234dd114673",
+        "same": "native"
+      },
       "brand": {
         "source": "0380cf3ec1263037",
         "same": "native"
       },
       "Char": {
         "source": "0434986eef653e89",
+        "same": "native"
+      },
+      "check": {
+        "source": "a45fad41ef2f4f06",
         "same": "native"
       },
       "Chunk": {
@@ -1641,6 +1653,10 @@
       },
       "FalseLiterals": {
         "source": "46b33223c4df8613",
+        "same": "native"
+      },
+      "fieldsAssign": {
+        "source": "b144c53ef0f1d35d",
         "same": "native"
       },
       "Finite": {
@@ -1865,6 +1881,10 @@
       },
       "makeFilter": {
         "source": "dba54df5f0865713",
+        "same": "native"
+      },
+      "makeFilterGroup": {
+        "source": "a2c024b9e89fb73a",
         "same": "native"
       },
       "mutable": {

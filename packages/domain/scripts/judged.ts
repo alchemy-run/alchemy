@@ -198,6 +198,34 @@ export const BESIDE: ReadonlyMap<string, string> = new Map([
     ["unweightedDistances", "floydWarshall", "maximumFlow"],
     "gives a `Map` of the language, which is changed in place",
   ),
+  // A schema of what a handler does not hold: a `Date`, a `Map` or a `Set` of the language,
+  // a zone read by its name, and what waits on a promise.
+  ...each(
+    "Schema",
+    [
+      "Date",
+      "DateFromMillis",
+      "DateFromString",
+      "DateTimeUtcFromDate",
+      "isBetweenDate",
+      "isGreaterThanDate",
+      "isGreaterThanOrEqualToDate",
+      "isLessThanDate",
+      "isLessThanOrEqualToDate",
+    ],
+    DATE,
+  ),
+  ...each(
+    "Schema",
+    ["ReadonlyMap", "ReadonlySet"],
+    "reads a `Map` or a `Set` of the language, which is changed in place",
+  ),
+  ...each("Schema", ["TimeZoneNamed", "TimeZoneNamedFromString"], ZONES),
+  ...each(
+    "Schema",
+    ["decodePromise", "decodeUnknownPromise", "encodePromise", "encodeUnknownPromise"],
+    "gives a promise, which is waited on outside the handler",
+  ),
   ...each("Effect", ["acquireRelease"], SCOPE),
   ...each("Effect", ["addFinalizer"], SCOPE),
   ...each(

@@ -1185,6 +1185,47 @@ impl Program {
                             self.names.met(member),
                         )))
                     }
+                    // Checks given alone wait for the schema they are put on, and fields for
+                    // the struct they are added to.
+                    ("Schema", "check" | "fieldsAssign")
+                        if args.first().is_none_or(|first| self.shaped(first).is_none())
+                            || args.len() == 1 =>
+                    {
+                        match &**callee {
+                            Lib::Member(module, member) => Ok(lib(Lib::Partial(*module, *member, args))),
+                            _ => unread(line, format!("Schema.{member} of something that is no schema")),
+                        }
+                    }
+                    ("Schema", "check") => Ok(lib(Lib::Schema(Arc::new(
+                        self.checked(&args[0], &args[1..]).unwrap_or_else(|| Described {
+                            ty: Type::Any,
+                            tag: None,
+                            cases: Vec::new(),
+                            shape: self.shape_checked(&args[0], &args[1..]).map(Arc::new),
+                        }),
+                    )))),
+                    ("Schema", "fieldsAssign") => {
+                        let shape = match (self.shaped(&args[0]), self.shape_of("Struct", &args[1..])) {
+                            (Some(Shape::Struct(mut fields)), Some(Shape::Struct(more)))
+                                if args.len() == 2 =>
+                            {
+                                for (name, of) in more {
+                                    match fields.iter_mut().find(|(held, _)| *held == name) {
+                                        Some(field) => field.1 = of,
+                                        None => fields.push((name, of)),
+                                    }
+                                }
+                                Some(Shape::Struct(fields))
+                            }
+                            _ => None,
+                        };
+                        Ok(lib(Lib::Schema(Arc::new(Described {
+                            ty: Type::Any,
+                            tag: None,
+                            cases: Vec::new(),
+                            shape: shape.map(Arc::new),
+                        }))))
+                    }
                     // A schema held to a guard, and one read after another: given alone, each
                     // waits for the schema it is put on.
                     ("Schema", "refine" | "decodeTo" | "encodeTo") => {
@@ -2325,6 +2366,7 @@ impl Program {
                     "FiniteFromString" => Some(Shape::Codec(Codec::NumberFromString(true))),
                     "Trim" => Some(Shape::Codec(Codec::Trim)),
                     "BooleanFromBit" => Some(Shape::Codec(Codec::BooleanFromBit)),
+                    "BooleanLiterals" => Some(Shape::Codec(Codec::BooleanLiterals)),
                     "BigIntFromString" => Some(Shape::Codec(Codec::BigIntFromString)),
                     "Never" => Some(Shape::Union(Vec::new())),
                     "ObjectKeyword" => Some(Shape::Object),
@@ -2535,6 +2577,26 @@ impl Program {
                 _ => None,
             },
             "isUnique" => bare(Check::Unique),
+            "makeFilterGroup" => match args {
+                [Value::Arr(checks)] => checks
+                    .iter()
+                    .map(|check| match check {
+                        Value::Lib(inner) => match &**inner {
+                            Lib::Schema(described) => match described.shape.as_deref() {
+                                Some(Shape::Check(check)) if !matches!(check, Check::Number) => {
+                                    Some(check.clone())
+                                }
+                                _ => None,
+                            },
+                            _ => None,
+                        },
+                        _ => None,
+                    })
+                    .collect::<Option<_>>()
+                    .map(|all| Shape::Check(Check::All(all))),
+                _ => None,
+            },
+            "ArrayEnsure" if args.len() == 1 => Some(Shape::Ensure(Box::new(self.shaped(&args[0])?))),
             "UniqueArray" if args.len() == 1 => Some(Shape::Checked(
                 Box::new(Shape::List(Box::new(self.shaped(&args[0])?), 0, None)),
                 vec![Check::Unique],
@@ -2699,6 +2761,7 @@ impl Program {
     /// A schema held to checks of a text or of a list, as `Schema.is` and decoding read it.
     fn shape_checked(&self, schema: &Value, checks: &[Value]) -> Option<Shape> {
         let mut shape = self.shaped(schema)?;
+        let mut flat = Vec::with_capacity(checks.len());
         for check in checks {
             let Value::Lib(inner) = check else {
                 return None;
@@ -2706,9 +2769,13 @@ impl Program {
             let Lib::Schema(described) = &**inner else {
                 return None;
             };
-            let Some(Shape::Check(check)) = described.shape.as_deref() else {
-                return None;
-            };
+            match described.shape.as_deref() {
+                Some(Shape::Check(Check::All(all))) => flat.extend(all.iter().cloned()),
+                Some(Shape::Check(check)) => flat.push(check.clone()),
+                _ => return None,
+            }
+        }
+        for check in &flat {
             if matches!(check, Check::Number) {
                 return None;
             }
@@ -4165,7 +4232,8 @@ fn passes(check: &Check, text: &str) -> Option<bool> {
         | Check::BigBound(..)
         | Check::Call(..)
         | Check::Multiple(_)
-        | Check::Unique => return None,
+        | Check::Unique
+        | Check::All(_) => return None,
         Check::Points(least, most) => {
             let count = text.chars().count();
             count >= *least && most.is_none_or(|most| count <= most)
@@ -4304,6 +4372,21 @@ fn coded(codec: Codec, value: &Value, way: Way) -> Option<Option<Value>> {
             Way::Encode => Value::Num(if *truth { 1.0 } else { 0.0 }),
             _ => value.clone(),
         }),
+        (Codec::BooleanLiterals, Value::Str(text)) if reads => {
+            let truth = match &**text {
+                "true" | "yes" | "on" | "1" | "y" => true,
+                "false" | "no" | "off" | "0" | "n" => false,
+                _ => return Some(None),
+            };
+            Some(match way {
+                Way::Decode => Value::Bool(truth),
+                _ => value.clone(),
+            })
+        }
+        (Codec::BooleanLiterals, Value::Bool(truth)) if !reads => Some(match way {
+            Way::Encode => Value::str(if *truth { "true" } else { "false" }),
+            _ => value.clone(),
+        }),
         (Codec::BigIntFromString, Value::Str(text)) if reads => {
             if way == Way::Encoded {
                 return Some(Some(value.clone()));
@@ -4395,6 +4478,7 @@ fn changes(shape: &Shape) -> bool {
         Shape::Struct(fields) => fields.iter().any(|(_, of)| changes(of)),
         Shape::StructRest(fields, rest) => fields.iter().any(|(_, of)| changes(of)) || changes(rest),
         Shape::ResultOf(success, failure) => changes(success) || changes(failure),
+        Shape::Ensure(_) => true,
         Shape::Made(Made::Is(..)) => false,
         Shape::Made(Made::Each(.., of)) | Shape::Made(Made::Redacted(of, false)) => changes(of),
         Shape::Made(_)
@@ -4694,6 +4778,22 @@ fn keep(shape: &Shape, value: &Value, names: &Names, way: Way, cx: &mut Cx) -> O
         }
         (Shape::List(..) | Shape::Tuple(_) | Shape::TupleRest(..), _) => Some(None),
         (Shape::Void, _) => Some(Some(Value::Undef)),
+        (Shape::Ensure(of), value) => {
+            let list = Shape::List(of.clone(), 0, None);
+            match (way, value) {
+                (Way::Is, _) | (Way::Decode | Way::Encoded, Value::Arr(_)) => {
+                    keep(&list, value, names, way, cx)
+                }
+                (Way::Encoded, _) => keep(of, value, names, way, cx),
+                (Way::Decode, _) => {
+                    Some(keep(of, value, names, way, cx)?.map(|one| Value::Arr(Arc::new(vec![one]))))
+                }
+                (Way::Encode, _) => Some(match keep(&list, value, names, way, cx)? {
+                    Some(Value::Arr(items)) if items.len() == 1 => Some(items[0].clone()),
+                    written => written,
+                }),
+            }
+        }
         (Shape::Made(made), value) => made_kept(made, value, names, way, cx),
         (Shape::Checked(base, checks), value) => {
             let held = |value: &Value, cx: &mut Cx| {

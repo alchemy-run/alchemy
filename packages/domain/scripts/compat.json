@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1555,
-    "missing": 251,
-    "percent": 86.1
+    "runs": 1560,
+    "missing": 229,
+    "percent": 87.2
   },
   "runs": {
     "Match": [
@@ -1316,12 +1316,14 @@
     "Schema": [
       "Any",
       "Array",
+      "ArrayEnsure",
       "BigDecimal",
       "BigDecimalFromString",
       "BigInt",
       "BigIntFromString",
       "Boolean",
       "BooleanFromBit",
+      "BooleanLiterals",
       "Char",
       "Chunk",
       "Class",
@@ -1388,6 +1390,7 @@
       "annotateEncoded",
       "annotateKey",
       "brand",
+      "check",
       "decodeEffect",
       "decodeExit",
       "decodeOption",
@@ -1410,6 +1413,7 @@
       "encodeUnknownOption",
       "encodeUnknownResult",
       "encodeUnknownSync",
+      "fieldsAssign",
       "is",
       "isAscii",
       "isBase64",
@@ -1457,6 +1461,7 @@
       "isUnique",
       "isUppercased",
       "makeFilter",
+      "makeFilterGroup",
       "mutable",
       "mutableKey",
       "optional",
