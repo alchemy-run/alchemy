@@ -280,7 +280,7 @@ const putKey = (input: {
           app_name: input.appName,
           secret_name: input.secretName,
           type: input.type,
-          value: Redacted.make(value),
+          value,
         }),
       ),
     );
