@@ -21,7 +21,7 @@ export type InsertProjectLogsClient = (
 
 /**
  * Log events to a Braintrust project. Calls take no `project_id`: the
- * project's logs is fixed by `InsertProjectLogs(project)`.
+ * project is fixed by `InsertProjectLogs(project)`.
  *
  * The host gets its own Braintrust service account and token, with `update`
  * on `project_log` for this project only. Braintrust has no workload

@@ -309,9 +309,6 @@ export const CustomColumnProvider = () =>
               ),
             );
         }),
-        // Columns can only be listed one table at a time, by a scope that
-        // includes the subtype and variant, so there is no way to enumerate
-        // the ones Alchemy made. Deleting their project hides them.
         list: Effect.fn(function* () {
           const projects = yield* Stream.runCollect(projectsApi.listProjects.items({}));
           const tables = projects

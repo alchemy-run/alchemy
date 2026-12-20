@@ -10,7 +10,7 @@ export interface ReadWriteProjectLogsClient extends ReadProjectLogsClient, Write
 /**
  * Read and write the project's logs from a Worker, Function or any other
  * host: `fetch`, `insert`, `feedback`. Calls take no `project_id`: the
- * project's logs is fixed by `ReadWriteProjectLogs(project)`.
+ * project is fixed by `ReadWriteProjectLogs(project)`.
  *
  * The host gets its own Braintrust service account and token, with `read`
  * and `update` on `project_log` for this project only. Braintrust has no

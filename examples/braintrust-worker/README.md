@@ -16,7 +16,7 @@ curl -X POST "$URL/tickets" -d '{"question":"I was charged twice on my last invo
 
 ## Bindings
 
-Braintrust has no workload identity, so each binding gives the Worker its own Braintrust service account and token, created at deploy and bound into the Worker as a secret. Destroying the Worker revokes the token and deletes the account.
+Braintrust has no workload identity, so the bindings give the Worker its own Braintrust service account and one token, created at deploy and bound into the Worker as a secret. Each binding adds its grant to that account. Destroying the Worker revokes the token and deletes the account.
 
 | Binding | Grant on the Worker's service account |
 | --- | --- |
@@ -44,7 +44,7 @@ pnpm deploy
 bun test test/integ.test.ts
 ```
 
-The test deploys the stack, posts two questions, checks the queue each one gets, reads the log row and the dataset record back through the Braintrust API, then destroys the stack and checks the project is gone.
+The test deploys the stack, posts two questions, checks the queue each one gets, reads the log row and the dataset record back through the Braintrust API, then destroys the stack.
 
 ## Destroy
 

@@ -114,8 +114,9 @@ export interface EnvVarLookup {
  * :::
  *
  * :::note
- * Deleting a project doesn't delete its variables. Alchemy deletes each
- * variable by its id, which works whether or not the project still exists.
+ * Deleting a project doesn't delete its variables, and once the project is
+ * gone Braintrust refuses to read or delete them. Destroy a variable before
+ * its project.
  * :::
  *
  * ### Creating an environment variable

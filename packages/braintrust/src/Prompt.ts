@@ -199,6 +199,13 @@ export interface PromptLookup {
  * const lookupOrder = yield* Braintrust.Function("LookupOrder", {
  *   projectId: project.projectId,
  *   functionType: "tool",
+ *   functionSchema: {
+ *     parameters: {
+ *       type: "object",
+ *       properties: { orderId: { type: "string" } },
+ *       required: ["orderId"],
+ *     },
+ *   },
  *   functionData: {
  *     type: "code",
  *     data: {

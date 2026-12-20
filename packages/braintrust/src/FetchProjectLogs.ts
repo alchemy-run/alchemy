@@ -21,7 +21,7 @@ export type FetchProjectLogsClient = (
 
 /**
  * Read the log events of a Braintrust project, a page at a time. Calls take
- * no `project_id`: the project's logs is fixed by
+ * no `project_id`: the project is fixed by
  * `FetchProjectLogs(project)`.
  *
  * The host gets its own Braintrust service account and token, with `read` on
