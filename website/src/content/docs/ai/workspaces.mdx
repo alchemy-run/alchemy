@@ -131,6 +131,9 @@ AIModal.BucketWorkspaces(bucket, { secret })
 
 // E2B: a volume every sandbox is created with, which outlives a killed sandbox
 AIE2B.VolumeWorkspaces(volume)
+
+// Archil: a disk every sandbox is created with, which outlives a deleted sandbox
+AIArchil.DiskWorkspaces(disk)
 ```
 
 On a file system every session mounts, a command can read another session's directory, so keep one tenant's sessions on one file system. AgentCore's session storage and a per-session Bucket folder are isolated by AgentCore itself.
@@ -153,4 +156,4 @@ Claude Code keeps a session's transcript in its workspace, so on a workspace tha
 
 A workspace holds the files a sandbox works on. A harness that runs as a service, like Claude Managed Agents or an AgentCore Harness, keeps a session's transcript itself and remembers its sessions in a [harness storage](/aws/bedrock/managed-agents#keep-sessions-across-restarts) Layer instead, such as `AIAWS.TableStorage`.
 
-A storage Layer fits the sandboxes its platform can put it in. The two Cloudflare ones keep a container's own disk, so they fit `AICloudflare.Sandboxes` only. See [Cloudflare Containers](/ai/cloudflare-containers#keep-files-in-a-snapshot) for those. A volume or bucket a platform mounts as it creates a sandbox fits that platform's sandboxes only, and so does a snapshot of a Modal sandbox's disk: see [Daytona](/ai/daytona#keep-a-sandboxs-files), [Modal](/ai/modal#keep-a-sandboxs-files) and [E2B](/ai/e2b#keep-a-sandboxs-files). See [Alchemy AI on AWS](/ai/aws) to host sessions on AgentCore, and [Sandboxes](/ai/sandboxes) for the platforms a sandbox can run on.
+A storage Layer fits the sandboxes its platform can put it in. The two Cloudflare ones keep a container's own disk, so they fit `AICloudflare.Sandboxes` only. See [Cloudflare Containers](/ai/cloudflare-containers#keep-files-in-a-snapshot) for those. A volume, disk or bucket a platform mounts as it creates a sandbox fits that platform's sandboxes only, and so does a snapshot of a Modal sandbox's disk: see [Daytona](/ai/daytona#keep-a-sandboxs-files), [Modal](/ai/modal#keep-a-sandboxs-files), [E2B](/ai/e2b#keep-a-sandboxs-files) and [Archil](/ai/archil#keep-a-sandboxs-files). See [Alchemy AI on AWS](/ai/aws) to host sessions on AgentCore, and [Sandboxes](/ai/sandboxes) for the platforms a sandbox can run on.
