@@ -15,15 +15,18 @@ import { AnthropicPdf, OpenAiPdf, PdfReader, token, WorkersAiPdf } from "./fixtu
 import PdfWorkersAI from "./fixtures/PdfWorkersAI.ts";
 
 // NANOCODE_TEST_PDF_PHASE2=1 runs the cases that wait on Nanocode (nanocode-ts)
-// taking a PDF in the prompt. The pinned SDK closes a Claude runtime on a PDF
-// prompt image (so the Effect route, which runs Claude's backend, too),
-// replaces it with "image content omitted" on Codex, and sends it to Pi as an
-// image block.
+// taking a PDF in the prompt or reading one in the workspace. The pinned SDK
+// closes a Claude runtime on a PDF prompt image (so the Effect route, which runs
+// Claude's backend, too), replaces it with "image content omitted" on Codex, and
+// sends it to Pi as an image block. Its Claude host Read and Antigravity
+// read_file return a workspace PDF's bytes as text, and Codex view_image fails
+// to decode one, so only Pi reads a workspace PDF (fixed in nanocode 0d6a8d14a).
 const phase2 = !!process.env.NANOCODE_TEST_PDF_PHASE2;
-// NANOCODE_TEST_CODEX_AGENT=1 runs Codex on a deployed Agent. A turn there
-// stays "queued" and the session never starts a runtime, with or without a PDF
-// or a workspace (also on this PR's base, 2c121688c3), while the same Azure
-// model answers in-process (Native.test.ts).
+// NANOCODE_TEST_CODEX_AGENT=1 runs Codex on a deployed Agent. The pinned
+// Nanocode (7bd9f4040) sends a Codex request with tools as Responses-Lite with
+// `parallel_tool_calls: true`, which the API rejects with HTTP 400 (fixed in
+// nanocode#1559). Codex does not mark that rejection final, so a durable
+// runner reopens the turn every 30 seconds and it stays "queued".
 const codexAgent = !!process.env.NANOCODE_TEST_CODEX_AGENT;
 
 const env = process.env;
@@ -59,7 +62,7 @@ const rows: readonly Row[] = [
     provider: "claude",
     model: claudeModel,
     missing: bedrock || env.ANTHROPIC_API_KEY ? undefined : "AWS_BEARER_TOKEN_BEDROCK",
-    waits: ["prompt"],
+    waits: ["prompt", "workspace"],
     egress: bedrock
       ? { type: "bedrock", region: env.BEDROCK_REGION ?? "us-east-1", apiKey: key(bedrock) }
       : { type: "direct", apiKey: key(env.ANTHROPIC_API_KEY) },
@@ -70,7 +73,7 @@ const rows: readonly Row[] = [
     provider: "codex",
     model: codexModel,
     missing: azure || env.OPENAI_API_KEY ? undefined : "AZURE_OPENAI_API_KEY or OPENAI_API_KEY",
-    waits: ["prompt"],
+    waits: ["prompt", "workspace"],
     egress: azure
       ? {
           type: "azure",
@@ -86,25 +89,34 @@ const rows: readonly Row[] = [
     provider: "antigravity",
     model: env.GEMINI_MODEL ?? "gemini-3.1-flash-lite",
     missing: env.GEMINI_API_KEY ? undefined : "GEMINI_API_KEY",
-    waits: [],
+    waits: ["workspace"],
     egress: { type: "direct", apiKey: key(env.GEMINI_API_KEY) },
   },
   {
+    // Pi takes an OpenAI model on the Responses API, so an Azure deployment serves it.
     name: "native Pi",
     id: "PdfPi",
     provider: "pi",
-    model: env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5",
-    missing: env.ANTHROPIC_API_KEY ? undefined : "ANTHROPIC_API_KEY",
+    model: azure ? codexModel : (env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5"),
+    missing:
+      azure || env.ANTHROPIC_API_KEY ? undefined : "AZURE_OPENAI_API_KEY or ANTHROPIC_API_KEY",
     waits: ["prompt"],
-    egress: { type: "direct", apiKey: key(env.ANTHROPIC_API_KEY) },
+    egress: azure
+      ? {
+          type: "azure",
+          account: { customSubDomainName: env.AZURE_OPENAI_ACCOUNT },
+          deployment: { deploymentName: env.AZURE_OPENAI_DEPLOYMENT ?? "" },
+          apiKey: key(azure),
+        }
+      : { type: "direct", apiKey: key(env.ANTHROPIC_API_KEY) },
   },
   {
     name: "Effect route with OpenAI",
     id: "PdfOpenAI",
     provider: "claude",
     model: OpenAiPdf.modelName,
-    missing: env.OPENAI_API_KEY ? undefined : "OPENAI_API_KEY",
-    waits: ["prompt"],
+    missing: azure || env.OPENAI_API_KEY ? undefined : "AZURE_OPENAI_API_KEY or OPENAI_API_KEY",
+    waits: ["prompt", "workspace"],
     agent: PdfOpenAI.agent,
   },
   {
@@ -112,21 +124,29 @@ const rows: readonly Row[] = [
     id: "PdfAnthropic",
     provider: "claude",
     model: AnthropicPdf.modelName,
-    missing: env.ANTHROPIC_API_KEY ? undefined : "ANTHROPIC_API_KEY",
-    waits: ["prompt"],
+    missing: bedrock || env.ANTHROPIC_API_KEY ? undefined : "AWS_BEARER_TOKEN_BEDROCK",
+    waits: ["prompt", "workspace"],
     agent: PdfAnthropic.agent,
   },
   {
-    // Llama 3.3 takes neither PDFs nor images, so PdfPages sends it the text of each page.
+    // Llama 3.3 takes neither PDFs nor images, so PdfPages sends it the text of
+    // each page.
     name: "Effect route with a Workers AI model without PDF input",
     id: "PdfWorkersAI",
     provider: "claude",
     model: WorkersAiPdf.modelName,
     missing: undefined,
-    waits: ["prompt"],
+    waits: ["prompt", "workspace"],
     agent: PdfWorkersAI.agent,
   },
 ];
+
+const modes = ["prompt", "workspace"] as const;
+const skipped = (row: Row, mode: Mode) =>
+  !!row.missing ||
+  (row.waits.includes(mode) && !phase2) ||
+  (row.provider === "codex" && !codexAgent);
+const runs = (row: Row) => modes.some((mode) => !skipped(row, mode));
 
 const providers = Cloudflare.providers();
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers });
@@ -136,7 +156,7 @@ const stack = Alchemy.Stack(
   Effect.gen(function* () {
     const urls: Record<string, Output.Output<string>> = {};
     for (const row of rows) {
-      if (row.missing) continue;
+      if (!runs(row)) continue;
       const { runner } = row.agent
         ? yield* row.agent
         : yield* Agent(row.id, {
@@ -152,7 +172,7 @@ const stack = Alchemy.Stack(
     return urls;
   }),
 );
-const live = rows.some((row) => !row.missing);
+const live = rows.some(runs);
 // No `beforeAll.skipIf`: deploy only when a row can run, else hand the skipped tests an empty handle.
 const deployed = beforeAll(
   live ? Effect.andThen(destroy(stack), deploy(stack)) : Effect.succeed({}),
@@ -192,12 +212,8 @@ describe(
   { tags: ["provider:nanocode", "provider:cloudflare", "live"] },
   () => {
     for (const row of rows)
-      for (const mode of ["prompt", "workspace"] as const)
-        test.skipIf(
-          !!row.missing ||
-            (row.waits.includes(mode) && !phase2) ||
-            (row.provider === "codex" && !codexAgent),
-        )(
+      for (const mode of modes)
+        test.skipIf(skipped(row, mode))(
           `${row.name} reads a PDF ${mode === "prompt" ? "attached to the prompt" : "from /workspace/uploads"}`,
           Effect.gen(function* () {
             const urls: Record<string, string> = yield* deployed;
