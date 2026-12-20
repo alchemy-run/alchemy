@@ -13415,6 +13415,9 @@ importers:
       '@distilled.cloud/nanocode':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/nanocode
+      '@hyzyla/pdfium':
+        specifier: ^3.0.1
+        version: 3.0.1
       nanocode-ts:
         specifier: https://github.com/nanocodexyz/nanocode-ts/releases/download/build-a4c8bfd/nanocode-ts-a4c8bfd.tgz
         version: https://github.com/nanocodexyz/nanocode-ts/releases/download/build-a4c8bfd/nanocode-ts-a4c8bfd.tgz(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.5.4))(@pierre/highlights@0.2.0)(@vercel/oidc@3.2.0)(express@5.2.1(supports-color@10.2.2))(hono@4.13.27)(next@16.5.2(@babel/core@8.0.7)(@opentelemetry/api@1.10.0)(@playwright/test@1.64.0)(@types/node@26.6.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(postgres@4.3.0)(react@19.3.1)(supports-color@10.2.2)(typescript@7.1.0-beta)(ws@8.21.0)(zod@4.5.4)
@@ -20307,6 +20310,10 @@ packages:
         optional: true
       zod:
         optional: true
+
+  '@hyzyla/pdfium@3.0.1':
+    resolution: {integrity: sha512-/SyNGvZh/XVIKRrKtLpAzowo8nLKWXRz3bQ2yJxoHrYsvhkIuW1q2MlmvMqekMtfy7+eAHp5gOHlp2xwGj9niQ==}
+    engines: {node: '>=22'}
 
   '@iarna/toml@2.2.5':
     resolution: {integrity: sha512-trnsAYxU3xnS1gPHPyU961coFyLkh4gAD/0zQ5mymY4yOZ+CYvsPqUbOFSw0aDM4y0tV7tiFxL/1XfXPNC6IPg==}
@@ -40508,6 +40515,8 @@ snapshots:
       typanion: 3.14.0
       valibot: 1.4.2(typescript@7.1.0-beta)
       zod: 4.5.4
+
+  '@hyzyla/pdfium@3.0.1': {}
 
   '@iarna/toml@2.2.5': {}
 
