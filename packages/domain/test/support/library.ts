@@ -1072,6 +1072,9 @@ const chunks: ReadonlyArray<string> = [
 
 /** Hash maps and hash sets: what they hold is in no order, so a case reads none. */
 const hashes: ReadonlyArray<string> = [
+  // What a rule is written with: money rounded, a time held against a limit, no item twice.
+  'pipe(BigDecimal.fromStringUnsafe(`12.${s.list.join("")}5`), BigDecimal.round({ scale: 2, mode: "half-even" }), BigDecimal.format)',
+  "[Duration.isLessThan(Duration.millis(s.one), Duration.days(30)), HashSet.size(HashSet.fromIterable(s.list)) === s.list.length, 2n ** 80n > BigInt.BigInt(s.one)]",
   "[HashMap.isHashMap(m0), HashMap.isHashMap({}), HashMap.isEmpty(m0), HashMap.isEmpty(m3), HashMap.size(m0), HashMap.size(m3), m3.size]",
   "[HashMap.empty(), HashMap.make(), HashMap.make(['a', 1], ['a', 2]), HashMap.fromIterable([['a', 1], ['b', 2]]), HashMap.fromIterable(m3), HashMap.fromIterable([])]",
   "[Equal.equals(m3, HashMap.make(['c', 3], ['b', 2], ['a', 1])), Equal.equals(m3, m1), Equal.equals(m0, HashMap.make()), Equal.equals(m3, HashMap.make(['a', 1], ['b', 2], ['c', 4])), Equal.equals(HashMap.make([1, m1]), HashMap.make([1, HashMap.make(['a', 1])]))]",
