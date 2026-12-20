@@ -855,6 +855,8 @@
     "Volume.BigTurnsKeepItInRange": "proved",
     "Volume.AtMostFive": "broken",
     "Volume.NeverTurned": "broken",
+    "Volume.ReadBackInRange": "proved",
+    "Volume.ReadBackFails": "broken",
     "Volume.BetweenBounds": "checked (not-followed): the proof is not followed through the rule: line 9000007, `.identical(…)` is something only a search runs"
   },
   "Vote.Election": {

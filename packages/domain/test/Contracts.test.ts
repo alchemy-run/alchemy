@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "@effect/vitest";
 import * as EffectNumber from "effect/Number";
 import * as EffectOption from "effect/Option";
+import * as EffectResult from "effect/Result";
 
 // The engine reads a few functions of `effect` from a contract (`crates/symbolic/contracts`):
 // what each one means, written for the prover. A contract is held to effect here: each of its
@@ -37,6 +38,10 @@ const canon = (value: unknown): unknown => {
     if (tag === "None") return { _tag: "None" };
     if (tag === "Some")
       return { _tag: "Some", value: canon((value as { readonly value: unknown }).value) };
+    if (tag === "Success")
+      return { _tag: "Success", success: canon((value as { readonly success: unknown }).success) };
+    if (tag === "Failure")
+      return { _tag: "Failure", failure: canon((value as { readonly failure: unknown }).failure) };
     return Object.fromEntries(Object.entries(value).map(([key, held]) => [key, canon(held)]));
   }
   return value;
@@ -113,6 +118,11 @@ const numbers = [
   Number.NEGATIVE_INFINITY,
 ];
 const values = [0, -0, 1, Number.NaN, "", "a", null, undefined, false, [1], { a: 1 }];
+const results = [
+  ...values.map((value) => EffectResult.succeed(value)),
+  ...values.map((value) => EffectResult.fail(value)),
+  EffectResult.succeed(EffectResult.fail(1)),
+];
 const options = [
   EffectOption.none(),
   ...values.map((value) => EffectOption.some(value)),
@@ -143,6 +153,54 @@ it("each function of a contract gives what effect gives, on every value at an ed
       ],
       filter: [options, [() => true, () => false, (value: unknown) => Boolean(value)]],
     })),
+    ...(await holds("Result", EffectResult as unknown as Record<string, unknown>, {
+      succeed: [values],
+      fail: [values],
+      isSuccess: [results],
+      isFailure: [results],
+      fromNullishOr: [values, [(value: unknown) => ["nullish", value]]],
+      getSuccess: [results],
+      getFailure: [results],
+      match: [
+        results,
+        [
+          {
+            onFailure: (value: unknown) => ["failure", value],
+            onSuccess: (value: unknown) => ["success", value],
+          },
+        ],
+      ],
+      mapBoth: [
+        results,
+        [
+          {
+            onFailure: (value: unknown) => ["failure", value],
+            onSuccess: (value: unknown) => ["success", value],
+          },
+        ],
+      ],
+      mapError: [results, [(value: unknown) => [value], () => undefined]],
+      map: [results, [(value: unknown) => [value], () => undefined]],
+      flatMap: [
+        results,
+        [
+          (value: unknown) => EffectResult.succeed([value]),
+          (value: unknown) => EffectResult.fail([value]),
+        ],
+      ],
+      orElse: [
+        results,
+        [
+          (value: unknown) => EffectResult.succeed([value]),
+          (value: unknown) => EffectResult.fail([value]),
+        ],
+      ],
+      getOrElse: [results, [(value: unknown) => ["else", value]]],
+      getOrNull: [results],
+      getOrUndefined: [results],
+      merge: [results],
+      flip: [results],
+    })),
     ...(await holds("Number", EffectNumber as unknown as Record<string, unknown>, {
       clamp: [
         numbers,
@@ -162,7 +220,7 @@ it("each function of a contract gives what effect gives, on every value at an ed
 
 it("every contract is held to effect here", () => {
   // A contract no case above calls is not checked against effect: say so.
-  const held = new Set(["Option", "Number"]);
+  const held = new Set(["Option", "Number", "Result"]);
   const written = fs
     .readdirSync(contracts)
     .filter((file) => file.endsWith(".ts"))

@@ -303,8 +303,8 @@ it.effect(
   "a rule is proved through the library where a contract says what its functions do",
   () =>
     Effect.gen(function* () {
-      // `Number.clamp`, `Option.map`, `Option.filter` and `Option.getOrElse` are read from
-      // their contracts (`crates/symbolic/contracts`), which a test holds to effect itself.
+      // `Number.clamp`, `Option.map`, `Option.filter`, `Option.getOrElse` and the `Result`
+      // functions are read from their contracts (`crates/symbolic/contracts`), which a test holds to effect itself.
       const report = yield* Native.check(Volumes, {
         source: fixture("Volume.model.ts"),
         apis: [VolumesApi],
@@ -321,6 +321,8 @@ it.effect(
         "Volume.BigTurnsKeepItInRange": "proved",
         "Volume.AtMostFive": "broken",
         "Volume.NeverTurned": "broken",
+        "Volume.ReadBackInRange": "proved",
+        "Volume.ReadBackFails": "broken",
         // A function of the library with no contract is run only on what is known whole: the
         // rule is held by the search alone.
         "Volume.BetweenBounds": "checked",

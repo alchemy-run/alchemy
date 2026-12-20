@@ -1,6 +1,7 @@
 import * as Domain from "@alchemy.run/domain";
 import * as Number from "effect/Number";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 export class Turned extends Domain.Event("Turned", { by: Schema.Int }) {}
@@ -34,6 +35,18 @@ export class Volume extends Domain.Aggregate("Volume", {
       ) <= 0 || volume.at >= 0,
     AtMostFive: (volume) => volume.at <= 5,
     NeverTurned: (volume) => Option.isNone(volume.last),
+    // A turn read back as a result: a success where it turned, a failure where it did not.
+    ReadBackInRange: (volume) =>
+      Result.match(
+        Result.fromNullishOr(Option.getOrUndefined(volume.last), () => "never"),
+        {
+          onFailure: () => volume.at === 0,
+          onSuccess: () =>
+            Result.isSuccess(Result.map(Result.succeed(volume.at), (at) => at <= 10)),
+        },
+      ),
+    ReadBackFails: (volume) =>
+      Result.isFailure(Result.fromNullishOr(Option.getOrUndefined(volume.last), () => "never")),
     // `Number.between` has no contract: a proof does not follow it.
     BetweenBounds: (volume) => Number.between(volume.at, { minimum: 0, maximum: 10 }),
   },

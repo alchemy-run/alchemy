@@ -284,168 +284,6 @@
         "same": true
       }
     },
-    "Result": {
-      "all": {
-        "source": "c13b5d4bc56802cf",
-        "same": false
-      },
-      "andThen": {
-        "source": "af89e61a016a7416",
-        "same": true
-      },
-      "bind": {
-        "source": "070d8d1e72023519",
-        "same": true
-      },
-      "bindTo": {
-        "source": "dfc43f1081d02897",
-        "same": true
-      },
-      "Do": {
-        "source": "b9496a4b60848a25",
-        "same": true
-      },
-      "fail": {
-        "source": "3b728316053fb8a1",
-        "same": "native"
-      },
-      "failVoid": {
-        "source": "f7613e6fab79b25e",
-        "same": false
-      },
-      "filterOrFail": {
-        "source": "7b5833cb8ac7c80f",
-        "same": true
-      },
-      "flatMap": {
-        "source": "21819e06baefd047",
-        "same": true
-      },
-      "flip": {
-        "source": "0f0e2043eac360b6",
-        "same": true
-      },
-      "fromNullishOr": {
-        "source": "886b5a3b1084c07b",
-        "same": true
-      },
-      "fromOption": {
-        "source": "a7bb5344b2620fde",
-        "same": false
-      },
-      "gen": {
-        "source": "aab12488d62a46c3",
-        "same": false
-      },
-      "getFailure": {
-        "source": "88fc368ad6b1e8d6",
-        "same": false
-      },
-      "getOrElse": {
-        "source": "a17fb4dc8715dc05",
-        "same": true
-      },
-      "getOrNull": {
-        "source": "ac1c63b6b6e41599",
-        "same": true
-      },
-      "getOrThrow": {
-        "source": "833b8b9e54c0f33f",
-        "same": false
-      },
-      "getOrThrowWith": {
-        "source": "b05dfa711890b494",
-        "same": false
-      },
-      "getOrUndefined": {
-        "source": "b92fa6f34ee92dc6",
-        "same": true
-      },
-      "getSuccess": {
-        "source": "0851138b89de73f0",
-        "same": false
-      },
-      "isFailure": {
-        "source": "d2724869cf0814b9",
-        "same": "native"
-      },
-      "isResult": {
-        "source": "649c71f917cac301",
-        "same": false
-      },
-      "isSuccess": {
-        "source": "e809f6b29ff4e6b6",
-        "same": "native"
-      },
-      "let": {
-        "source": "fb2fc1dc660f90d7",
-        "same": false
-      },
-      "liftPredicate": {
-        "source": "274b9bd23bf0525d",
-        "same": true
-      },
-      "makeEquivalence": {
-        "source": "268adb422f51d364",
-        "same": true
-      },
-      "map": {
-        "source": "cf9e0d34a6597471",
-        "same": true
-      },
-      "mapBoth": {
-        "source": "e878a044a77a44eb",
-        "same": true
-      },
-      "mapError": {
-        "source": "97d355afc14c6dc0",
-        "same": true
-      },
-      "match": {
-        "source": "c8002e2cb1f9634d",
-        "same": true
-      },
-      "merge": {
-        "source": "1ffabf484b5fcdd4",
-        "same": false
-      },
-      "orElse": {
-        "source": "c3de9599a53f1065",
-        "same": true
-      },
-      "succeed": {
-        "source": "27a5b5e0d4af93f0",
-        "same": "native"
-      },
-      "succeedNone": {
-        "source": "5a1a0fb4fe1778eb",
-        "same": false
-      },
-      "succeedSome": {
-        "source": "05ad1c83f564511e",
-        "same": true
-      },
-      "tap": {
-        "source": "e1d06dec92756d81",
-        "same": true
-      },
-      "transposeMapOption": {
-        "source": "7ec43b8c6434ce9b",
-        "same": true
-      },
-      "transposeOption": {
-        "source": "7af88d69b3c812ed",
-        "same": false
-      },
-      "try": {
-        "source": "2c191a3eae6c01ce",
-        "same": false
-      },
-      "void": {
-        "source": "3ceb8fda1e259c0c",
-        "same": false
-      }
-    },
     "Exit": {
       "asVoid": {
         "source": "96dd302be1e91e56",
@@ -2733,6 +2571,168 @@
       "symbol": {
         "source": "244450641a751dc3",
         "same": true
+      }
+    },
+    "Result": {
+      "all": {
+        "source": "c13b5d4bc56802cf",
+        "same": false
+      },
+      "andThen": {
+        "source": "af89e61a016a7416",
+        "same": true
+      },
+      "bind": {
+        "source": "070d8d1e72023519",
+        "same": true
+      },
+      "bindTo": {
+        "source": "dfc43f1081d02897",
+        "same": true
+      },
+      "Do": {
+        "source": "b9496a4b60848a25",
+        "same": true
+      },
+      "fail": {
+        "source": "3b728316053fb8a1",
+        "same": "contract"
+      },
+      "failVoid": {
+        "source": "f7613e6fab79b25e",
+        "same": false
+      },
+      "filterOrFail": {
+        "source": "7b5833cb8ac7c80f",
+        "same": true
+      },
+      "flatMap": {
+        "source": "21819e06baefd047",
+        "same": "contract"
+      },
+      "flip": {
+        "source": "0f0e2043eac360b6",
+        "same": "contract"
+      },
+      "fromNullishOr": {
+        "source": "886b5a3b1084c07b",
+        "same": "contract"
+      },
+      "fromOption": {
+        "source": "a7bb5344b2620fde",
+        "same": false
+      },
+      "gen": {
+        "source": "aab12488d62a46c3",
+        "same": false
+      },
+      "getFailure": {
+        "source": "88fc368ad6b1e8d6",
+        "same": "contract"
+      },
+      "getOrElse": {
+        "source": "a17fb4dc8715dc05",
+        "same": "contract"
+      },
+      "getOrNull": {
+        "source": "ac1c63b6b6e41599",
+        "same": "contract"
+      },
+      "getOrThrow": {
+        "source": "833b8b9e54c0f33f",
+        "same": false
+      },
+      "getOrThrowWith": {
+        "source": "b05dfa711890b494",
+        "same": false
+      },
+      "getOrUndefined": {
+        "source": "b92fa6f34ee92dc6",
+        "same": "contract"
+      },
+      "getSuccess": {
+        "source": "0851138b89de73f0",
+        "same": "contract"
+      },
+      "isFailure": {
+        "source": "d2724869cf0814b9",
+        "same": "contract"
+      },
+      "isResult": {
+        "source": "649c71f917cac301",
+        "same": false
+      },
+      "isSuccess": {
+        "source": "e809f6b29ff4e6b6",
+        "same": "contract"
+      },
+      "let": {
+        "source": "fb2fc1dc660f90d7",
+        "same": false
+      },
+      "liftPredicate": {
+        "source": "274b9bd23bf0525d",
+        "same": true
+      },
+      "makeEquivalence": {
+        "source": "268adb422f51d364",
+        "same": true
+      },
+      "map": {
+        "source": "cf9e0d34a6597471",
+        "same": "contract"
+      },
+      "mapBoth": {
+        "source": "e878a044a77a44eb",
+        "same": "contract"
+      },
+      "mapError": {
+        "source": "97d355afc14c6dc0",
+        "same": "contract"
+      },
+      "match": {
+        "source": "c8002e2cb1f9634d",
+        "same": "contract"
+      },
+      "merge": {
+        "source": "1ffabf484b5fcdd4",
+        "same": "contract"
+      },
+      "orElse": {
+        "source": "c3de9599a53f1065",
+        "same": "contract"
+      },
+      "succeed": {
+        "source": "27a5b5e0d4af93f0",
+        "same": "contract"
+      },
+      "succeedNone": {
+        "source": "5a1a0fb4fe1778eb",
+        "same": false
+      },
+      "succeedSome": {
+        "source": "05ad1c83f564511e",
+        "same": true
+      },
+      "tap": {
+        "source": "e1d06dec92756d81",
+        "same": true
+      },
+      "transposeMapOption": {
+        "source": "7ec43b8c6434ce9b",
+        "same": true
+      },
+      "transposeOption": {
+        "source": "7af88d69b3c812ed",
+        "same": false
+      },
+      "try": {
+        "source": "2c191a3eae6c01ce",
+        "same": false
+      },
+      "void": {
+        "source": "3ceb8fda1e259c0c",
+        "same": false
       }
     },
     "Array": {
