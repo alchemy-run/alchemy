@@ -780,10 +780,11 @@ pub fn inferred(
     solver: &str,
     passes: Option<&[String]>,
     first: &Proofs,
+    again: bool,
 ) -> Vec<(Proved, Vec<Suggested>)> {
     let kept = prove::hold();
     let before = model.checks.len();
-    let found = inferred_of(model, solver, passes, first);
+    let found = inferred_of(model, solver, passes, first, again);
     // What was declared here to learn something is left untried from here on.
     prove::without((before..model.checks.len()).collect());
     prove::give_back(&kept);
@@ -795,6 +796,7 @@ fn inferred_of(
     solver: &str,
     passes: Option<&[String]>,
     first: &Proofs,
+    again: bool,
 ) -> Vec<(Proved, Vec<Suggested>)> {
     let helpers = |model: &Model| -> Vec<usize> {
         prove::taken()
@@ -807,6 +809,25 @@ fn inferred_of(
         .filter(|(at, ..)| first.0.get(*at).copied().unwrap_or(false))
         .collect();
     if helpers(model).is_empty() && solved.is_empty() {
+        return Vec::new();
+    }
+    // The solver said, with each thing it was asked, which rules nobody declared its
+    // answer followed from. Where it named none that was kept, no proof leans on one, and
+    // nothing is proved again to find that out.
+    let leaned: Vec<usize> = prove::leaned(model)
+        .into_iter()
+        .filter(|at| helpers(model).contains(at))
+        .collect();
+    if std::env::var_os("SYMBOLIC_SCOPE").is_some() {
+        eprintln!(
+            "; the solver named {:?}",
+            leaned
+                .iter()
+                .map(|at| model.checks[*at].name.as_str())
+                .collect::<Vec<_>>()
+        );
+    }
+    if !again && leaned.is_empty() && solved.is_empty() {
         return Vec::new();
     }
     let everything = proved(model, first);
@@ -862,10 +883,11 @@ fn inferred_of(
         ));
     }
     let all = helpers(model);
-    if all.is_empty() || run(model, all.clone()) == base {
+    if all.is_empty() || (again && run(model, all.clone()) == base) {
         return out;
     }
     // One aggregate's at a time, and then one at a time: what can be left out is.
+    let mut left_out: Vec<usize> = Vec::new();
     let mut groups: Vec<(Sym, Vec<usize>)> = Vec::new();
     for at in &all {
         let of = model.checks[*at].of;
@@ -874,16 +896,25 @@ fn inferred_of(
             None => groups.push((of, vec![*at])),
         }
     }
-    let mut left_out: Vec<usize> = Vec::new();
     let mut needed: Vec<usize> = Vec::new();
     let with = |left_out: &[usize], more: &[usize]| left_out.iter().chain(more).copied().collect::<Vec<_>>();
+    // The ones the solver named none of its answers by are left out together, where the
+    // proofs stand without them: only the ones it named are then tried one at a time.
+    let unnamed: Vec<usize> = all.iter().copied().filter(|at| !leaned.contains(at)).collect();
+    if !again && !unnamed.is_empty() && run(model, unnamed.clone()) == base {
+        left_out.extend(&unnamed);
+        for (_, group) in &mut groups {
+            group.retain(|at| leaned.contains(at));
+        }
+        groups.retain(|(_, group)| !group.is_empty());
+    }
     for (_, group) in &groups {
         if tries.get() >= TRIES {
             needed.extend(group);
             continue;
         }
         // With one aggregate's alone, leaving them all out is what was just tried.
-        if groups.len() > 1 && run(model, with(&left_out, group)) == base {
+        if (groups.len() > 1 || !left_out.is_empty()) && run(model, with(&left_out, group)) == base {
             left_out.extend(group);
             continue;
         }

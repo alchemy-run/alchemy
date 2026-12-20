@@ -538,6 +538,9 @@ it.effect(
       /** Each state and command a report named that the real code was run on. */
       const replayed: Array<string> = [];
       const unbroken: Array<string> = [];
+      /** The models the solver's names and a second proof say different things of. */
+      const differs: Array<string> = [];
+      let leant = 0;
       for (const file of files) {
         const source = new URL(file, fixtures);
         const module = (yield* Effect.promise(() => import(source.pathname))) as Record<
@@ -563,6 +566,22 @@ it.effect(
             Effect.catchTag("NativeError", () => Effect.succeed(undefined)),
           );
           if (report === undefined) continue;
+
+          // Which rules a proof leans on is what the solver named with its answers. Proving
+          // everything again with them left out says the same of every rule.
+          const twice = yield* Native.check(model as never, {
+            ...options,
+            source,
+            leans: "proved",
+          });
+          const leans = (from: Native.Report) =>
+            from.rules.map((rule) => [
+              rule.name,
+              rule.standing,
+              (rule.inferred ?? []).map((one) => [one.aggregate, one.name, one.rule, one.from]),
+            ]);
+          if (JSON.stringify(leans(report)) !== JSON.stringify(leans(twice))) differs.push(id);
+          leant += report.rules.filter((rule) => (rule.inferred ?? []).length > 0).length;
 
           // What the report gives to declare is declared, all of it at once.
           const leaning = report.rules.filter(
@@ -649,6 +668,8 @@ it.effect(
           }
         }
       }
+      expect(differs, "what the solver named is not what proving again finds").toEqual([]);
+      expect(leant).toBeGreaterThanOrEqual(8);
       expect(unpinned, "a rule given to declare does not pin the proof it was given for").toEqual(
         [],
       );

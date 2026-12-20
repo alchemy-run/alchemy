@@ -218,6 +218,14 @@ export interface Options {
    */
   readonly passes?: ReadonlyArray<string>;
   /**
+   * How the engine finds which rules nobody declared a proof leans on. Left
+   * out, the solver says with each answer which it used, and nothing is
+   * proved a second time unless it named one. `"proved"` proves everything
+   * again with them left out, whatever the solver named: the engine's own
+   * tests hold the first to the second.
+   */
+  readonly leans?: "named" | "proved";
+  /**
    * Take whole numbers to stay ones JavaScript holds exactly, none past
    * `Number.MAX_SAFE_INTEGER`, where no step is shown to keep them so. Left
    * out, a rule of an aggregate whose whole numbers a command can take past
@@ -1297,6 +1305,7 @@ export const request = (model: Model.Any, options: Options, kept?: string) => {
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
     ...(options.samples === undefined ? {} : { samples: options.samples }),
     ...(options.passes === undefined ? {} : { passes: options.passes }),
+    ...(options.leans === "proved" ? { leans: "proved" } : {}),
     ...(options.exact === true ? { exact: true } : {}),
     ...(options.solver === undefined ? fallback() : { solver: options.solver }),
     ...(cacheOf(options.cache, kept) === undefined ? {} : { cache: cacheOf(options.cache, kept) }),
