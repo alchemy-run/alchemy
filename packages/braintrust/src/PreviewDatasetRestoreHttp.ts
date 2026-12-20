@@ -25,6 +25,7 @@ import { PreviewDatasetRestore } from "./PreviewDatasetRestore.ts";
 export const PreviewDatasetRestoreHttp = Layer.succeed(
   PreviewDatasetRestore,
   makeHttpBinding({
+    binding: "Braintrust.PreviewDatasetRestore",
     id: datasetId,
     grants: [DATASET_READ],
     client: (auth, id) => datasetClients(auth, id).previewRestore,

@@ -31,6 +31,7 @@ import { ProxyCompletions, type ProxyCompletionsClient } from "./ProxyCompletion
 export const ProxyCompletionsHttp = Layer.succeed(
   ProxyCompletions,
   makePinnedProxyBinding(
+    "Braintrust.ProxyCompletions",
     (auth, endpointName): ProxyCompletionsClient =>
       (request) =>
         Effect.flatMap(endpointName, (endpoint_name) =>

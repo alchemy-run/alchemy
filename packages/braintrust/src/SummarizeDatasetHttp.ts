@@ -25,6 +25,7 @@ import { SummarizeDataset } from "./SummarizeDataset.ts";
 export const SummarizeDatasetHttp = Layer.succeed(
   SummarizeDataset,
   makeHttpBinding({
+    binding: "Braintrust.SummarizeDataset",
     id: datasetId,
     grants: [DATASET_READ],
     client: (auth, id) => datasetClients(auth, id).summarize,

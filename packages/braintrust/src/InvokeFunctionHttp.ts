@@ -40,6 +40,7 @@ import type { Prompt } from "./Prompt.ts";
 export const InvokeFunctionHttp = Layer.succeed(
   InvokeFunction,
   makeHttpBinding({
+    binding: "Braintrust.InvokeFunction",
     id: (fn: Function | Prompt) => (fn.Type === "Braintrust.Prompt" ? fn.promptId : fn.functionId),
     // Braintrust's ACLs know functions as prompts.
     grants: [{ objectType: "prompt", permission: "read" }],

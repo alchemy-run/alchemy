@@ -25,6 +25,7 @@ import { ReadWriteDataset, type ReadWriteDatasetClient } from "./ReadWriteDatase
 export const ReadWriteDatasetHttp = Layer.succeed(
   ReadWriteDataset,
   makeHttpBinding({
+    binding: "Braintrust.ReadWriteDataset",
     id: datasetId,
     grants: [DATASET_READ, DATASET_UPDATE],
     client: (auth, id): ReadWriteDatasetClient => {

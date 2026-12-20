@@ -25,6 +25,7 @@ import { WriteDataset, type WriteDatasetClient } from "./WriteDataset.ts";
 export const WriteDatasetHttp = Layer.succeed(
   WriteDataset,
   makeHttpBinding({
+    binding: "Braintrust.WriteDataset",
     id: datasetId,
     grants: [DATASET_UPDATE],
     client: (auth, id): WriteDatasetClient => {

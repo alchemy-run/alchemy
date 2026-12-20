@@ -25,6 +25,7 @@ import { EXPERIMENT_READ, experimentClients, experimentId } from "./internal/Exp
 export const FetchExperimentEventsHttp = Layer.succeed(
   FetchExperimentEvents,
   makeHttpBinding({
+    binding: "Braintrust.FetchExperimentEvents",
     id: experimentId,
     grants: [EXPERIMENT_READ],
     client: (auth, id) => experimentClients(auth, id).fetch,

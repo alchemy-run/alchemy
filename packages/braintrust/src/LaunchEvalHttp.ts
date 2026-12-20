@@ -27,6 +27,7 @@ import type { Project } from "./Project.ts";
 export const LaunchEvalHttp = Layer.succeed(
   LaunchEval,
   makeHttpBinding({
+    binding: "Braintrust.LaunchEval",
     id: (project: Project) => project.projectId,
     grants: [
       { objectType: "project", permission: "read" },

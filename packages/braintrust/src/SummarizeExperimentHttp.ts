@@ -25,6 +25,7 @@ import { SummarizeExperiment } from "./SummarizeExperiment.ts";
 export const SummarizeExperimentHttp = Layer.succeed(
   SummarizeExperiment,
   makeHttpBinding({
+    binding: "Braintrust.SummarizeExperiment",
     id: experimentId,
     grants: [EXPERIMENT_READ],
     client: (auth, id) => experimentClients(auth, id).summarize,

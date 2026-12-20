@@ -24,6 +24,7 @@ import { PROJECT_LOG_READ, projectClients, projectId } from "./internal/ProjectL
 export const FetchProjectLogsHttp = Layer.succeed(
   FetchProjectLogs,
   makeHttpBinding({
+    binding: "Braintrust.FetchProjectLogs",
     id: projectId,
     grants: [PROJECT_LOG_READ],
     client: (auth, id) => projectClients(auth, id).fetch,

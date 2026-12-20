@@ -19,11 +19,15 @@ const AI_SECRET_READ: Grant = { objectType: "ai_secret", permission: "read" };
  * 2026-12-19), which pick among the readable secrets by `model`.
  */
 export const makePinnedProxyBinding =
-  <Client>(client: (auth: BraintrustAuth, endpointName: Effect.Effect<string>) => Client) =>
+  <Client>(
+    binding: string,
+    client: (auth: BraintrustAuth, endpointName: Effect.Effect<string>) => Client,
+  ) =>
   (secret: AiSecret) =>
     Effect.gen(function* () {
       const endpointName = yield* (secret.name as Output.Output<string, never>).asEffect();
       return yield* makeHttpBinding({
+        binding,
         id: aiSecretId,
         grants: [AI_SECRET_READ],
         client: (auth) => client(auth, endpointName),

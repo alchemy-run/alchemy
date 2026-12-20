@@ -25,6 +25,7 @@ import { ReadExperiment, type ReadExperimentClient } from "./ReadExperiment.ts";
 export const ReadExperimentHttp = Layer.succeed(
   ReadExperiment,
   makeHttpBinding({
+    binding: "Braintrust.ReadExperiment",
     id: experimentId,
     grants: [EXPERIMENT_READ],
     client: (auth, id): ReadExperimentClient => {

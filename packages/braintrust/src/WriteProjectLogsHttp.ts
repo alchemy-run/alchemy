@@ -24,6 +24,7 @@ import { WriteProjectLogs, type WriteProjectLogsClient } from "./WriteProjectLog
 export const WriteProjectLogsHttp = Layer.succeed(
   WriteProjectLogs,
   makeHttpBinding({
+    binding: "Braintrust.WriteProjectLogs",
     id: projectId,
     grants: [PROJECT_LOG_UPDATE],
     client: (auth, id): WriteProjectLogsClient => {

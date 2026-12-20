@@ -31,6 +31,7 @@ import { ProxyRequest, type ProxyRequestClient } from "./ProxyRequest.ts";
 export const ProxyRequestHttp = Layer.succeed(
   ProxyRequest,
   makePinnedProxyBinding(
+    "Braintrust.ProxyRequest",
     (auth, endpointName): ProxyRequestClient =>
       ({ path, ...body }) =>
         Effect.flatMap(endpointName, (endpoint_name) =>

@@ -25,6 +25,7 @@ import { ReadDataset, type ReadDatasetClient } from "./ReadDataset.ts";
 export const ReadDatasetHttp = Layer.succeed(
   ReadDataset,
   makeHttpBinding({
+    binding: "Braintrust.ReadDataset",
     id: datasetId,
     grants: [DATASET_READ],
     client: (auth, id): ReadDatasetClient => {

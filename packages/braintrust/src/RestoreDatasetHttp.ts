@@ -30,6 +30,7 @@ import { RestoreDataset } from "./RestoreDataset.ts";
 export const RestoreDatasetHttp = Layer.succeed(
   RestoreDataset,
   makeHttpBinding({
+    binding: "Braintrust.RestoreDataset",
     id: datasetId,
     // A restore deletes the records added since the version, which Braintrust
     // checks as `delete` on the dataset.

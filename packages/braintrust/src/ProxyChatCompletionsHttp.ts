@@ -31,6 +31,7 @@ import { ProxyChatCompletions, type ProxyChatCompletionsClient } from "./ProxyCh
 export const ProxyChatCompletionsHttp = Layer.succeed(
   ProxyChatCompletions,
   makePinnedProxyBinding(
+    "Braintrust.ProxyChatCompletions",
     (auth, endpointName): ProxyChatCompletionsClient =>
       (request) =>
         Effect.flatMap(endpointName, (endpoint_name) =>

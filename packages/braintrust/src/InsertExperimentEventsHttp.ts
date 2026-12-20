@@ -25,6 +25,7 @@ import { EXPERIMENT_UPDATE, experimentClients, experimentId } from "./internal/E
 export const InsertExperimentEventsHttp = Layer.succeed(
   InsertExperimentEvents,
   makeHttpBinding({
+    binding: "Braintrust.InsertExperimentEvents",
     id: experimentId,
     grants: [EXPERIMENT_UPDATE],
     client: (auth, id) => experimentClients(auth, id).insert,

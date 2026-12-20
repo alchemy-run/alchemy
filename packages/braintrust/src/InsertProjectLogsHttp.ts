@@ -24,6 +24,7 @@ import { PROJECT_LOG_UPDATE, projectClients, projectId } from "./internal/Projec
 export const InsertProjectLogsHttp = Layer.succeed(
   InsertProjectLogs,
   makeHttpBinding({
+    binding: "Braintrust.InsertProjectLogs",
     id: projectId,
     grants: [PROJECT_LOG_UPDATE],
     client: (auth, id) => projectClients(auth, id).insert,
