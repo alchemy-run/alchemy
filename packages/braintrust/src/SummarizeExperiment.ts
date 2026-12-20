@@ -4,9 +4,9 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { Experiment } from "./Experiment.ts";
 
-/** Braintrust's `getExperimentSummarize` request, without `experiment_id`. */
+/** Braintrust's `summarizeExperiment` request, without `experiment_id`. */
 export interface SummarizeExperimentRequest extends Omit<
-  experimentsApi.GetExperimentSummarizeRequest,
+  experimentsApi.SummarizeExperimentRequest,
   "experiment_id"
 > {}
 
@@ -15,7 +15,7 @@ export type SummarizeExperimentClient = (
   request?: SummarizeExperimentRequest,
 ) => Effect.Effect<
   experimentsApi.SummarizeExperimentResponse,
-  experimentsApi.GetExperimentSummarizeError,
+  experimentsApi.SummarizeExperimentError,
   RuntimeContext
 >;
 

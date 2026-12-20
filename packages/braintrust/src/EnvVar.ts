@@ -176,11 +176,11 @@ const toAttributes = (envVar: envVarsApi.EnvVar): EnvVarAttributes => ({
 
 const getById = (envVarId: string) =>
   envVarsApi
-    .getEnvVarByEnvVarId({ env_var_id: envVarId })
+    .getEnvVar({ env_var_id: envVarId })
     .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const findByName = (objectType: EnvVarObjectType, objectId: string, name: string) =>
-  envVarsApi.getEnvVar({ object_type: objectType, object_id: objectId, env_var_name: name }).pipe(
+  envVarsApi.listEnvVars({ object_type: objectType, object_id: objectId, env_var_name: name }).pipe(
     Effect.map(({ objects }) =>
       objects.find(
         (envVar) =>
@@ -302,20 +302,20 @@ export const EnvVarProvider = () =>
         list: Effect.fn(function* () {
           // Names are user-chosen, so only variables inside Alchemy-owned
           // projects can be told apart from hand-made ones.
-          const projects = yield* Stream.runCollect(projectsApi.getProject.items({}));
+          const projects = yield* Stream.runCollect(projectsApi.listProjects.items({}));
           const owned = projects.filter(
             (project) => !project.deleted_at && isGeneratedName(project.name),
           );
           const lists = yield* Effect.forEach(
             owned,
             (project) =>
-              envVarsApi.getEnvVar({ object_type: "project", object_id: project.id }).pipe(
+              envVarsApi.listEnvVars({ object_type: "project", object_id: project.id }).pipe(
                 // The same 403 means a denied scope or one that no longer
                 // exists. Only a project that is gone from the list was
                 // deleted since it was listed; anything else fails loudly.
                 Effect.catchTag("ResourceInaccessible", (error) =>
                   projectsApi
-                    .getProject({ ids: [project.id] })
+                    .listProjects({ ids: [project.id] })
                     .pipe(
                       Effect.flatMap(({ objects }) =>
                         objects.some((found) => !found.deleted_at)

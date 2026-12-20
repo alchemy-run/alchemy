@@ -16,7 +16,7 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 const tags = ["provider:braintrust", "provider:braintrust:service-token", "live"];
 
 const getServiceToken = (serviceTokenId: string) =>
-  serviceTokensApi.getServiceTokenByServiceTokenId({ service_token_id: serviceTokenId });
+  serviceTokensApi.getServiceToken({ service_token_id: serviceTokenId });
 
 const expectTokenGone = (serviceTokenId: string) =>
   Effect.gen(function* () {
@@ -34,7 +34,7 @@ const expectTokenGone = (serviceTokenId: string) =>
  * counts as rejection; any other failure fails the test.
  */
 const accepts = (key: Redacted.Redacted<string>) =>
-  projectsApi.getProject.items({ limit: 1 }).pipe(
+  projectsApi.listProjects.items({ limit: 1 }).pipe(
     Stream.runHead,
     Effect.provide(Braintrust.fromApiKey({ apiKey: key })),
     Effect.as(true),
@@ -157,7 +157,7 @@ test.provider(
       expect([lost.serviceTokenId, retried.id]).not.toContain(token.serviceTokenId);
       yield* expectTokenGone(lost.serviceTokenId);
       yield* expectTokenGone(retried.id);
-      const named = yield* Stream.runCollect(serviceTokensApi.getServiceToken.items({})).pipe(
+      const named = yield* Stream.runCollect(serviceTokensApi.listServiceTokens.items({})).pipe(
         Effect.map((tokens) => tokens.filter((t) => t.name === token.name).map((t) => t.id)),
       );
       expect(named).toEqual([token.serviceTokenId]);

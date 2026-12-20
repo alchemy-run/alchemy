@@ -155,15 +155,17 @@ const toAttributes = (score: projectScoresApi.ProjectScore): ProjectScoreAttribu
 
 const getById = (projectScoreId: string) =>
   projectScoresApi
-    .getProjectScoreByProjectScoreId({ project_score_id: projectScoreId })
+    .getProjectScore({ project_score_id: projectScoreId })
     .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const findByName = (projectId: string, name: string) =>
-  projectScoresApi.getProjectScore.items({ project_id: projectId, project_score_name: name }).pipe(
-    Stream.filter((score) => score.project_id === projectId && score.name === name),
-    Stream.runHead,
-    Effect.map(Option.getOrUndefined),
-  );
+  projectScoresApi.listProjectScores
+    .items({ project_id: projectId, project_score_name: name })
+    .pipe(
+      Stream.filter((score) => score.project_id === projectId && score.name === name),
+      Stream.runHead,
+      Effect.map(Option.getOrUndefined),
+    );
 
 export const ProjectScoreProvider = () =>
   Provider.effect(
@@ -269,7 +271,7 @@ export const ProjectScoreProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const scores = yield* Stream.runCollect(projectScoresApi.getProjectScore.items({}));
+          const scores = yield* Stream.runCollect(projectScoresApi.listProjectScores.items({}));
           return scores.filter((score) => isGeneratedName(score.name)).map(toAttributes);
         }),
       };

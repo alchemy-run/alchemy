@@ -164,7 +164,7 @@ const toAttributes = (role: rolesApi.Role): RoleAttributes => ({
 });
 
 const getById = (roleId: string) =>
-  rolesApi.getRoleByRoleId({ role_id: roleId }).pipe(
+  rolesApi.getRole({ role_id: roleId }).pipe(
     Effect.map(unlessDeleted),
     Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
@@ -174,7 +174,7 @@ const getById = (roleId: string) =>
 // only `lookup` may return a system role, never read or reconcile, which
 // would edit or delete it.
 const findByName = (name: string, system = false) =>
-  rolesApi.getRole.items({ role_name: name }).pipe(
+  rolesApi.listRoles.items({ role_name: name }).pipe(
     Stream.filter(
       (role) => role.name === name && !role.deleted_at && (role.org_id == null) === system,
     ),
@@ -271,7 +271,7 @@ export const RoleProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const roles = yield* Stream.runCollect(rolesApi.getRole.items({}));
+          const roles = yield* Stream.runCollect(rolesApi.listRoles.items({}));
           // System roles have no org and are never Alchemy's.
           return roles
             .filter((role) => !role.deleted_at && role.org_id && isGeneratedName(role.name))

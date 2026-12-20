@@ -15,7 +15,7 @@ export interface ProxyCompletionsRequest {
 /** Call a completions model through Braintrust's AI proxy, in OpenAI's legacy completions format. Returns the provider's response body. */
 export type ProxyCompletionsClient = (
   request: ProxyCompletionsRequest,
-) => Effect.Effect<unknown, proxyApi.ProxyCompletionsError, RuntimeContext>;
+) => Effect.Effect<unknown, proxyApi.CreateProxyCompletionError, RuntimeContext>;
 
 /**
  * Call a completions model through Braintrust's AI proxy, in OpenAI's legacy

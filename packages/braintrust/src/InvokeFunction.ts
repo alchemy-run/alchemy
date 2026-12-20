@@ -7,11 +7,11 @@ import type { Function } from "./Function.ts";
 import type { Prompt } from "./Prompt.ts";
 
 /**
- * Braintrust's `createFunctionInvoke` request, without `function_id`, and without
+ * Braintrust's `invokeFunction` request, without `function_id`, and without
  * `stream`: call `.stream` to stream.
  */
 export interface InvokeFunctionRequest extends Omit<
-  functionsApi.CreateFunctionInvokeRequest,
+  functionsApi.InvokeFunctionRequest,
   "function_id" | "stream"
 > {}
 
@@ -23,16 +23,16 @@ export interface InvokeFunctionClient {
   (
     request?: InvokeFunctionRequest,
   ): Effect.Effect<
-    functionsApi.CreateFunctionInvokeResponse,
-    functionsApi.CreateFunctionInvokeError,
+    functionsApi.InvokeFunctionResponse,
+    functionsApi.InvokeFunctionError,
     RuntimeContext
   >;
   /** Each event as `{ event, data }`. An `error` event fails the stream. */
   readonly stream: (
     request?: InvokeFunctionRequest,
   ) => Stream.Stream<
-    functionsApi.CreateFunctionInvokeStreamEvent,
-    functionsApi.CreateFunctionInvokeError,
+    functionsApi.InvokeFunctionStreamEvent,
+    functionsApi.InvokeFunctionError,
     RuntimeContext
   >;
 }

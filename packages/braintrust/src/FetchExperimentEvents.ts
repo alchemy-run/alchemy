@@ -4,9 +4,9 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { Experiment } from "./Experiment.ts";
 
-/** Braintrust's `createExperimentFetch` request, without `experiment_id`. */
+/** Braintrust's `fetchExperimentEvents` request, without `experiment_id`. */
 export interface FetchExperimentEventsRequest extends Omit<
-  experimentsApi.CreateExperimentFetchRequest,
+  experimentsApi.FetchExperimentEventsRequest,
   "experiment_id"
 > {}
 
@@ -15,7 +15,7 @@ export type FetchExperimentEventsClient = (
   request?: FetchExperimentEventsRequest,
 ) => Effect.Effect<
   experimentsApi.FetchExperimentEventsResponse,
-  experimentsApi.CreateExperimentFetchError,
+  experimentsApi.FetchExperimentEventsError,
   RuntimeContext
 >;
 

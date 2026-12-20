@@ -4,9 +4,9 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { Dataset } from "./Dataset.ts";
 
-/** Braintrust's `getDatasetSummarize` request, without `dataset_id`. */
+/** Braintrust's `summarizeDataset` request, without `dataset_id`. */
 export interface SummarizeDatasetRequest extends Omit<
-  datasetsApi.GetDatasetSummarizeRequest,
+  datasetsApi.SummarizeDatasetRequest,
   "dataset_id"
 > {}
 
@@ -15,7 +15,7 @@ export type SummarizeDatasetClient = (
   request?: SummarizeDatasetRequest,
 ) => Effect.Effect<
   datasetsApi.SummarizeDatasetResponse,
-  datasetsApi.GetDatasetSummarizeError,
+  datasetsApi.SummarizeDatasetError,
   RuntimeContext
 >;
 

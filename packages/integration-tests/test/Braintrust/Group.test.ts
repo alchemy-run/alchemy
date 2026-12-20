@@ -13,7 +13,7 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:group", "live"];
 
-const getGroup = (groupId: string) => groupsApi.getGroupByGroupId({ group_id: groupId });
+const getGroup = (groupId: string) => groupsApi.getGroup({ group_id: groupId });
 
 const expectGroupGone = (groupId: string) =>
   Effect.gen(function* () {

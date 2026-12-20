@@ -34,7 +34,7 @@ export const ProxyEmbeddingsHttp = Layer.succeed(
     (auth, endpointName): ProxyEmbeddingsClient =>
       (request) =>
         Effect.flatMap(endpointName, (endpoint_name) =>
-          auth.authorize(proxyApi.proxyEmbeddings({ body: request, endpoint_name })),
+          auth.authorize(proxyApi.createProxyEmbedding({ body: request, endpoint_name })),
         ),
   ),
 );

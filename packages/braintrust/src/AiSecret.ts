@@ -135,11 +135,11 @@ const toAttributes = (secret: aiSecretsApi.AISecret): AiSecretAttributes => ({
 
 const getById = (aiSecretId: string) =>
   aiSecretsApi
-    .getAiSecretByAiSecretId({ ai_secret_id: aiSecretId })
+    .getAiSecret({ ai_secret_id: aiSecretId })
     .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const findByName = (name: string) =>
-  aiSecretsApi.getAiSecret.items({ ai_secret_name: name }).pipe(
+  aiSecretsApi.listAiSecrets.items({ ai_secret_name: name }).pipe(
     Stream.filter((secret) => secret.name === name),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -209,7 +209,7 @@ export const AiSecretProvider = () =>
             !deepEqual(secret.metadata ?? undefined, news.metadata)
           ) {
             yield* session.note(`Updating AI secret ${name}...`);
-            secret = yield* aiSecretsApi.putAiSecret({
+            secret = yield* aiSecretsApi.replaceAiSecret({
               name,
               type: news.type ?? null,
               metadata: news.metadata ?? null,
@@ -220,7 +220,7 @@ export const AiSecretProvider = () =>
         }),
         delete: Effect.fn(function* ({ output }) {
           yield* aiSecretsApi
-            .deleteAiSecretByAiSecretId({ ai_secret_id: output.aiSecretId })
+            .deleteAiSecret({ ai_secret_id: output.aiSecretId })
             .pipe(
               Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("AI secret", output.aiSecretId, getById(output.aiSecretId)),
@@ -228,7 +228,7 @@ export const AiSecretProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const secrets = yield* Stream.runCollect(aiSecretsApi.getAiSecret.items({}));
+          const secrets = yield* Stream.runCollect(aiSecretsApi.listAiSecrets.items({}));
           return secrets.filter((secret) => isGeneratedName(secret.name)).map(toAttributes);
         }),
       };

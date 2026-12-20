@@ -15,7 +15,7 @@ export interface ProxyRequestRequest {
 /** Send an OpenAI API request through Braintrust's AI proxy. Returns the provider's response body. */
 export type ProxyRequestClient = (
   request: ProxyRequestRequest,
-) => Effect.Effect<unknown, proxyApi.ProxyPathError, RuntimeContext>;
+) => Effect.Effect<unknown, proxyApi.CreateProxyByPathError, RuntimeContext>;
 
 /**
  * Send any other OpenAI API request through Braintrust's AI proxy: `path` is

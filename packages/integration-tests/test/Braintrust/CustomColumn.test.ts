@@ -18,7 +18,7 @@ const tags = ["provider:braintrust", "provider:braintrust:custom-column", "live"
 // project still deployed.
 const findColumn = (column: Braintrust.CustomColumnAttributes) =>
   customColumnsApi
-    .getCustomColumn({
+    .listColumns({
       object_type: column.objectType,
       object_id: column.objectId,
       subtype: column.subtype,
@@ -165,7 +165,7 @@ test.provider(
       const name = testName("alchemy-test-bt-foreign-column");
 
       const project = yield* stack.deploy(Braintrust.Project("Project", {}));
-      const foreign = yield* customColumnsApi.postCustomColumn({
+      const foreign = yield* customColumnsApi.createColumn({
         object_type: "project",
         object_id: project.projectId,
         subtype: "project_log",

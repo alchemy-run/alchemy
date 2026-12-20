@@ -12,7 +12,7 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:acl", "live"];
 
-const getAcl = (aclId: string) => aclsApi.getAclByAclId({ acl_id: aclId });
+const getAcl = (aclId: string) => aclsApi.getAcl({ acl_id: aclId });
 
 const expectAclGone = (aclId: string) =>
   Effect.gen(function* () {

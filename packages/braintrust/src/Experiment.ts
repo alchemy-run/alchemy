@@ -77,7 +77,7 @@ export interface ExperimentProps {
    * `git_diff`. Braintrust merges it key by key, so a key removed here is
    * kept on the experiment with a `null` value.
    */
-  repoInfo?: evalsApi.EvalLaunchRequestRepoInfo;
+  repoInfo?: evalsApi.CreateEvalRequestRepoInfo;
 }
 
 export interface ExperimentAttributes {
@@ -106,7 +106,7 @@ export interface ExperimentAttributes {
   /** Version of the linked saved parameters. */
   parametersVersion: string | undefined;
   /** The state of the repository the experiment ran from, without keys whose value is `null`. */
-  repoInfo: evalsApi.EvalLaunchRequestRepoInfo | undefined;
+  repoInfo: evalsApi.CreateEvalRequestRepoInfo | undefined;
   /** When the experiment was created (ISO 8601). */
   created: string | undefined;
 }
@@ -285,20 +285,20 @@ const toAttributes = (experiment: experimentsApi.Experiment): ExperimentAttribut
     parametersVersion: experiment.parameters_version || undefined,
     repoInfo:
       Object.keys(repoInfo).length > 0
-        ? (repoInfo as evalsApi.EvalLaunchRequestRepoInfo)
+        ? (repoInfo as evalsApi.CreateEvalRequestRepoInfo)
         : undefined,
     created: experiment.created ?? undefined,
   };
 };
 
 const getById = (experimentId: string) =>
-  experimentsApi.getExperimentByExperimentId({ experiment_id: experimentId }).pipe(
+  experimentsApi.getExperiment({ experiment_id: experimentId }).pipe(
     Effect.map(unlessDeleted),
     Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 const findByName = (projectId: string, name: string) =>
-  experimentsApi.getExperiment.items({ project_id: projectId, experiment_name: name }).pipe(
+  experimentsApi.listExperiments.items({ project_id: projectId, experiment_name: name }).pipe(
     Stream.filter(
       (experiment) =>
         experiment.project_id === projectId && experiment.name === name && !experiment.deleted_at,
@@ -418,7 +418,7 @@ export const ExperimentProvider = () =>
           }
           // Repo info merges like metadata.
           const repoInfo = metadataPatch({ ...experiment.repo_info }, { ...news.repoInfo });
-          if (repoInfo) update.repo_info = repoInfo as evalsApi.EvalLaunchRequestRepoInfo;
+          if (repoInfo) update.repo_info = repoInfo as evalsApi.CreateEvalRequestRepoInfo;
           if (Object.keys(update).length > 0) {
             yield* session.note(`Updating experiment ${name}...`);
             experiment = yield* experimentsApi.updateExperiment({
@@ -439,7 +439,7 @@ export const ExperimentProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const experiments = yield* Stream.runCollect(experimentsApi.getExperiment.items({}));
+          const experiments = yield* Stream.runCollect(experimentsApi.listExperiments.items({}));
           return experiments
             .filter((experiment) => !experiment.deleted_at && isGeneratedName(experiment.name))
             .map(toAttributes);

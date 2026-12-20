@@ -20,11 +20,11 @@ export const PROJECT_LOG_UPDATE: Grant = { objectType: "project_log", permission
 export const projectClients = (auth: BraintrustAuth, id: Effect.Effect<string>) => ({
   insert: ((request) =>
     Effect.flatMap(id, (project_id) =>
-      auth.authorize(logsApi.createProjectLogInsert({ ...request, project_id })),
+      auth.authorize(logsApi.insertProjectLogEvents({ ...request, project_id })),
     )) satisfies InsertProjectLogsClient,
   fetch: ((request = {}) =>
     Effect.flatMap(id, (project_id) =>
-      auth.authorize(logsApi.createProjectLogFetch({ ...request, project_id })),
+      auth.authorize(logsApi.fetchProjectLogEvents({ ...request, project_id })),
     )) satisfies FetchProjectLogsClient,
   feedback: ((request) =>
     Effect.flatMap(id, (project_id) =>

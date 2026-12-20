@@ -18,7 +18,7 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 const tags = ["provider:braintrust", "provider:braintrust:project-group", "live"];
 
 const getProjectGroup = (projectGroupId: string) =>
-  projectGroupsApi.getProjectGroupByProjectGroupId({ project_group_id: projectGroupId });
+  projectGroupsApi.getProjectGroup({ project_group_id: projectGroupId });
 
 const OWNER_ROLE_ID = "7c1a37d9-00ac-4e61-b19a-499f4f4b30df";
 
@@ -33,12 +33,12 @@ const ownersGroupOf = (projectGroupId: string) =>
       acls.flatMap((acl) => (acl.role_id === OWNER_ROLE_ID && acl.group_id ? [acl.group_id] : []));
     const acls = yield* eventually(
       Stream.runCollect(
-        aclsApi.aclListOrg.items({ object_type: "project_group", object_id: projectGroupId }),
+        aclsApi.listOrgAcls.items({ object_type: "project_group", object_id: projectGroupId }),
       ),
       (acls) => expect(ownerGroupIds(acls)).toHaveLength(1),
     );
     const [groupId] = ownerGroupIds(acls);
-    const group = yield* groupsApi.getGroupByGroupId({ group_id: groupId });
+    const group = yield* groupsApi.getGroup({ group_id: groupId });
     expect(group.name).toMatch(/ owners( \(\d+\))?$/);
     expect(group.description).toMatch(/^Owners of the .+ project group$/);
     return groupId;
@@ -53,7 +53,7 @@ const expectProjectGroupGone = (projectGroupId: string, ownersGroupId: string) =
     );
     expect(exists).toBe(false);
     yield* eventually(
-      groupsApi.getGroupByGroupId({ group_id: ownersGroupId }).pipe(
+      groupsApi.getGroup({ group_id: ownersGroupId }).pipe(
         Effect.map((group) => !!group.deleted_at),
         Effect.catchTag("ResourceInaccessible", () => Effect.succeed(true)),
       ),
@@ -139,12 +139,9 @@ test.provider(
       yield* stack.deploy(program(["B"], "kept"));
       expect(yield* membersOf(first.a)).toEqual([]);
       expect(yield* membersOf(first.b)).toEqual([first.projectId]);
-      yield* eventually(
-        projectsApi.getProjectByProjectId({ project_id: first.projectId }),
-        (observed) => {
-          expect(observed.description).toBe("kept");
-        },
-      );
+      yield* eventually(projectsApi.getProject({ project_id: first.projectId }), (observed) => {
+        expect(observed.description).toBe("kept");
+      });
 
       yield* stack.deploy(program([], "kept"));
       expect(yield* membersOf(first.a)).toEqual([]);

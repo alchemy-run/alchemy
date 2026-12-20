@@ -36,13 +36,13 @@ export const LaunchEvalHttp = Layer.succeed(
       Object.assign(
         (request: LaunchEvalRequest) =>
           Effect.flatMap(id, (project_id) =>
-            auth.authorize(evalsApi.evalLaunch({ ...request, project_id })),
+            auth.authorize(evalsApi.createEval({ ...request, project_id })),
           ),
         {
           stream: (request: LaunchEvalRequest) =>
             Stream.unwrap(
               Effect.map(id, (project_id) =>
-                auth.authorizeStream(evalsApi.evalLaunch.stream({ ...request, project_id })),
+                auth.authorizeStream(evalsApi.createEval.stream({ ...request, project_id })),
               ),
             ),
         },

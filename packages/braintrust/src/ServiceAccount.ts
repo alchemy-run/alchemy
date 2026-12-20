@@ -113,7 +113,7 @@ interface MarkedAccount {
   created: string | undefined;
 }
 
-const markedAccounts = Stream.runCollect(serviceTokensApi.getServiceToken.items({})).pipe(
+const markedAccounts = Stream.runCollect(serviceTokensApi.listServiceTokens.items({})).pipe(
   Effect.map((tokens) =>
     tokens.flatMap((token): MarkedAccount[] =>
       token.name === MARKER_TOKEN && token.service_account_id && token.service_account_name

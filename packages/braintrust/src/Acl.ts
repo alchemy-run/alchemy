@@ -158,7 +158,7 @@ const toAttributes = (acl: aclsApi.Acl): AclAttributes => ({
 
 const getById = (aclId: string) =>
   aclsApi
-    .getAclByAclId({ acl_id: aclId })
+    .getAcl({ acl_id: aclId })
     .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 const matches = (acl: aclsApi.Acl, props: AclProps) =>
@@ -171,7 +171,7 @@ const matches = (acl: aclsApi.Acl, props: AclProps) =>
   (acl.restrict_object_type ?? undefined) === props.restrictObjectType;
 
 const findByContent = (props: AclProps) =>
-  aclsApi.getAcl
+  aclsApi.listAcls
     .items({
       object_type: props.objectType,
       object_id: props.objectId,
@@ -246,7 +246,7 @@ export const AclProvider = () =>
           // Gone also when the object or principal was deleted first: the
           // grant then can no longer be read or revoked.
           yield* aclsApi
-            .deleteAclByAclId({ acl_id: output.aclId })
+            .deleteAcl({ acl_id: output.aclId })
             .pipe(
               Effect.catchTag("ResourceInaccessible", () =>
                 confirmDeleted("acl", output.aclId, getById(output.aclId)),
@@ -256,10 +256,10 @@ export const AclProvider = () =>
         list: Effect.fn(function* () {
           // ACLs have no name. Report the grants to groups Alchemy named, so
           // `alchemy unsafe nuke` never revokes access people set up.
-          const groups = yield* Stream.runCollect(groupsApi.getGroup.items({}));
+          const groups = yield* Stream.runCollect(groupsApi.listGroups.items({}));
           const owned = groups.filter((group) => !group.deleted_at && isGeneratedName(group.name));
           const acls = yield* Effect.forEach(owned, (group) =>
-            Stream.runCollect(aclsApi.aclListOrg.items({ group_id: group.id })),
+            Stream.runCollect(aclsApi.listOrgAcls.items({ group_id: group.id })),
           );
           return acls.flat().map(toAttributes);
         }),

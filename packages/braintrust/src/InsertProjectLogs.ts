@@ -4,9 +4,9 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { Project } from "./Project.ts";
 
-/** Braintrust's `createProjectLogInsert` request, without `project_id`. */
+/** Braintrust's `insertProjectLogEvents` request, without `project_id`. */
 export interface InsertProjectLogsRequest extends Omit<
-  logsApi.CreateProjectLogInsertRequest,
+  logsApi.InsertProjectLogEventsRequest,
   "project_id"
 > {}
 
@@ -15,7 +15,7 @@ export type InsertProjectLogsClient = (
   request: InsertProjectLogsRequest,
 ) => Effect.Effect<
   logsApi.InsertEventsResponse,
-  logsApi.CreateProjectLogInsertError,
+  logsApi.InsertProjectLogEventsError,
   RuntimeContext
 >;
 

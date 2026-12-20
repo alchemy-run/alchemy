@@ -4,9 +4,9 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { Dataset } from "./Dataset.ts";
 
-/** Braintrust's `createDatasetRestore` request, without `dataset_id`. */
+/** Braintrust's `restoreDataset` request, without `dataset_id`. */
 export interface RestoreDatasetRequest extends Omit<
-  datasetsApi.CreateDatasetRestoreRequest,
+  datasetsApi.RestoreDatasetRequest,
   "dataset_id"
 > {}
 
@@ -15,7 +15,7 @@ export type RestoreDatasetClient = (
   request: RestoreDatasetRequest,
 ) => Effect.Effect<
   datasetsApi.DatasetRestoreResponse,
-  datasetsApi.CreateDatasetRestoreError,
+  datasetsApi.RestoreDatasetError,
   RuntimeContext
 >;
 

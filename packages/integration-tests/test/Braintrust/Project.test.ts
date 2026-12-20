@@ -16,8 +16,7 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:project", "live"];
 
-const getProject = (projectId: string) =>
-  projectsApi.getProjectByProjectId({ project_id: projectId });
+const getProject = (projectId: string) => projectsApi.getProject({ project_id: projectId });
 
 const expectProjectGone = (projectId: string) =>
   Effect.gen(function* () {
@@ -193,8 +192,7 @@ test.provider(
         expect(observed.settings?.blind_reviews).toBe(true);
       });
       expect(
-        (yield* projectGroupsApi.getProjectGroupByProjectGroupId({ project_group_id: groupId }))
-          .member_projects,
+        (yield* projectGroupsApi.getProjectGroup({ project_group_id: groupId })).member_projects,
       ).toEqual([project.projectId]);
 
       yield* stack.destroy();

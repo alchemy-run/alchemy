@@ -4,9 +4,9 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { Dataset } from "./Dataset.ts";
 
-/** Braintrust's `createDatasetFetch` request, without `dataset_id`. */
+/** Braintrust's `fetchDatasetEvents` request, without `dataset_id`. */
 export interface FetchDatasetEventsRequest extends Omit<
-  datasetsApi.CreateDatasetFetchRequest,
+  datasetsApi.FetchDatasetEventsRequest,
   "dataset_id"
 > {}
 
@@ -15,7 +15,7 @@ export type FetchDatasetEventsClient = (
   request?: FetchDatasetEventsRequest,
 ) => Effect.Effect<
   datasetsApi.FetchDatasetEventsResponse,
-  datasetsApi.CreateDatasetFetchError,
+  datasetsApi.FetchDatasetEventsError,
   RuntimeContext
 >;
 

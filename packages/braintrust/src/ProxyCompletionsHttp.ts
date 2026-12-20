@@ -34,7 +34,7 @@ export const ProxyCompletionsHttp = Layer.succeed(
     (auth, endpointName): ProxyCompletionsClient =>
       (request) =>
         Effect.flatMap(endpointName, (endpoint_name) =>
-          auth.authorize(proxyApi.proxyCompletions({ body: request, endpoint_name })),
+          auth.authorize(proxyApi.createProxyCompletion({ body: request, endpoint_name })),
         ),
   ),
 );

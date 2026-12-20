@@ -122,7 +122,7 @@ const toAttributes = (group: projectGroupsApi.ProjectGroup): ProjectGroupAttribu
 });
 
 const getById = (projectGroupId: string) =>
-  projectGroupsApi.getProjectGroupByProjectGroupId({ project_group_id: projectGroupId }).pipe(
+  projectGroupsApi.getProjectGroup({ project_group_id: projectGroupId }).pipe(
     Effect.map(unlessDeleted),
     Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
@@ -131,7 +131,7 @@ const getById = (projectGroupId: string) =>
 const OWNER_ROLE_ID = "7c1a37d9-00ac-4e61-b19a-499f4f4b30df";
 
 const getGroup = (groupId: string) =>
-  groupsApi.getGroupByGroupId({ group_id: groupId }).pipe(
+  groupsApi.getGroup({ group_id: groupId }).pipe(
     Effect.map(unlessDeleted),
     Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
@@ -158,7 +158,7 @@ const findOwnersGroups = Effect.fn(function* (projectGroupId: string) {
   const projectGroup = yield* getById(projectGroupId);
   if (!projectGroup?.created) return [];
   const acls = yield* Stream.runCollect(
-    aclsApi.getAcl.items({
+    aclsApi.listAcls.items({
       object_type: "project_group",
       object_id: projectGroupId,
       role_id: OWNER_ROLE_ID,
@@ -175,7 +175,7 @@ const findOwnersGroups = Effect.fn(function* (projectGroupId: string) {
 });
 
 const findByName = (name: string) =>
-  projectGroupsApi.getProjectGroup.items({ project_group_name: name }).pipe(
+  projectGroupsApi.listProjectGroups.items({ project_group_name: name }).pipe(
     Stream.filter((group) => group.name === name && !group.deleted_at),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -268,7 +268,7 @@ export const ProjectGroupProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const groups = yield* Stream.runCollect(projectGroupsApi.getProjectGroup.items({}));
+          const groups = yield* Stream.runCollect(projectGroupsApi.listProjectGroups.items({}));
           return groups
             .filter((group) => !group.deleted_at && isGeneratedName(group.name))
             .map(toAttributes);

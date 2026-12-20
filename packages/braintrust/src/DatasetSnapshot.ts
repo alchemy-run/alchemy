@@ -128,12 +128,12 @@ const toAttributes = (
 
 const getById = (datasetSnapshotId: string) =>
   datasetSnapshotsApi
-    .getDatasetSnapshotByDatasetSnapshotId({ dataset_snapshot_id: datasetSnapshotId })
+    .getDatasetSnapshot({ dataset_snapshot_id: datasetSnapshotId })
     .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined));
 
 // The list takes no dataset filter; filter by dataset client-side.
 const findByName = (datasetId: string, name: string) =>
-  datasetSnapshotsApi.getDatasetSnapshot.items({ dataset_snapshot_name: name }).pipe(
+  datasetSnapshotsApi.listDatasetSnapshots.items({ dataset_snapshot_name: name }).pipe(
     Stream.filter((snapshot) => snapshot.dataset_id === datasetId && snapshot.name === name),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -246,7 +246,7 @@ export const DatasetSnapshotProvider = () =>
         }),
         list: Effect.fn(function* () {
           const snapshots = yield* Stream.runCollect(
-            datasetSnapshotsApi.getDatasetSnapshot.items({}),
+            datasetSnapshotsApi.listDatasetSnapshots.items({}),
           );
           return snapshots.filter((snapshot) => isGeneratedName(snapshot.name)).map(toAttributes);
         }),

@@ -319,7 +319,7 @@ const toAttributes = (
 
 // Membership is stored on each group, so every group is listed.
 const projectGroupIdsOf = (projectId: string) =>
-  Stream.runCollect(projectGroupsApi.getProjectGroup.items({})).pipe(
+  Stream.runCollect(projectGroupsApi.listProjectGroups.items({})).pipe(
     Effect.map((groups) =>
       groups
         .filter((group) => !group.deleted_at && group.member_projects.includes(projectId))
@@ -338,13 +338,13 @@ const observe = (project: projectsApi.Project, props: ProjectProps | undefined) 
   });
 
 const getById = (projectId: string) =>
-  projectsApi.getProjectByProjectId({ project_id: projectId }).pipe(
+  projectsApi.getProject({ project_id: projectId }).pipe(
     Effect.map(unlessDeleted),
     Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 const findByName = (name: string) =>
-  projectsApi.getProject.items({ project_name: name }).pipe(
+  projectsApi.listProjects.items({ project_name: name }).pipe(
     Stream.filter((project) => project.name === name && !project.deleted_at),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -454,7 +454,7 @@ export const ProjectProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const projects = yield* Stream.runCollect(projectsApi.getProject.items({}));
+          const projects = yield* Stream.runCollect(projectsApi.listProjects.items({}));
           return projects
             .filter((project) => !project.deleted_at && isGeneratedName(project.name))
             .map((project) => toAttributes(project));

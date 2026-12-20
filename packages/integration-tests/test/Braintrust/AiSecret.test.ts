@@ -21,8 +21,7 @@ const tags = ["provider:braintrust", "provider:braintrust:ai-secret", "live"];
 const first = "sk-test-alchemy-first-11111";
 const second = "sk-test-alchemy-second-22222";
 
-const getAiSecret = (aiSecretId: string) =>
-  aiSecretsApi.getAiSecretByAiSecretId({ ai_secret_id: aiSecretId });
+const getAiSecret = (aiSecretId: string) => aiSecretsApi.getAiSecret({ ai_secret_id: aiSecretId });
 
 /** JSON with every `Redacted` value unwrapped, to check a key never comes back. */
 const revealed = (value: unknown) => JSON.stringify(revealDeep(value));

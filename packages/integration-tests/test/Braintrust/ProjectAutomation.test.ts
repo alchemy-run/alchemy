@@ -28,7 +28,7 @@ const webhook = {
 } satisfies Braintrust.ProjectAutomationProps["config"];
 
 const getAutomation = (projectAutomationId: string) =>
-  projectAutomationsApi.getProjectAutomationByProjectAutomationId({
+  projectAutomationsApi.getProjectAutomation({
     project_automation_id: projectAutomationId,
   });
 

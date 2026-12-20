@@ -15,7 +15,7 @@ export interface ProxyEmbeddingsRequest {
 /** Create embeddings through Braintrust's AI proxy, in OpenAI's embeddings format. Returns the provider's response body. */
 export type ProxyEmbeddingsClient = (
   request: ProxyEmbeddingsRequest,
-) => Effect.Effect<unknown, proxyApi.ProxyEmbeddingsError, RuntimeContext>;
+) => Effect.Effect<unknown, proxyApi.CreateProxyEmbeddingError, RuntimeContext>;
 
 /**
  * Create embeddings through Braintrust's AI proxy, in OpenAI's embeddings

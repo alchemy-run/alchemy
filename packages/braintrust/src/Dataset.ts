@@ -153,13 +153,13 @@ const toAttributes = (dataset: datasetsApi.Dataset): DatasetAttributes => ({
 });
 
 const getById = (datasetId: string) =>
-  datasetsApi.getDatasetByDatasetId({ dataset_id: datasetId }).pipe(
+  datasetsApi.getDataset({ dataset_id: datasetId }).pipe(
     Effect.map(unlessDeleted),
     Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 const findByName = (projectId: string, name: string) =>
-  datasetsApi.getDataset.items({ project_id: projectId, dataset_name: name }).pipe(
+  datasetsApi.listDatasets.items({ project_id: projectId, dataset_name: name }).pipe(
     Stream.filter(
       (dataset) => dataset.project_id === projectId && dataset.name === name && !dataset.deleted_at,
     ),
@@ -256,7 +256,7 @@ export const DatasetProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const datasets = yield* Stream.runCollect(datasetsApi.getDataset.items({}));
+          const datasets = yield* Stream.runCollect(datasetsApi.listDatasets.items({}));
           return datasets
             .filter((dataset) => !dataset.deleted_at && isGeneratedName(dataset.name))
             .map(toAttributes);

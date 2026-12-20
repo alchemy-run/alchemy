@@ -11,12 +11,12 @@ const { test } = Test.make({ providers: Braintrust.providers() });
 
 const tags = ["provider:braintrust", "provider:braintrust:organization-settings", "live"];
 
-const currentOrg = organizationsApi.getOrganization.items({}).pipe(
+const currentOrg = organizationsApi.listOrganizations.items({}).pipe(
   Stream.runHead,
   Effect.map(Option.getOrUndefined),
   Effect.flatMap((org) =>
     org
-      ? organizationsApi.getOrganizationByOrganizationId({ organization_id: org.id })
+      ? organizationsApi.getOrganization({ organization_id: org.id })
       : Effect.die("no organization"),
   ),
 );

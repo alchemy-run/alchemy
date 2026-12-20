@@ -21,11 +21,11 @@ export const EXPERIMENT_UPDATE: Grant = { objectType: "experiment", permission: 
 export const experimentClients = (auth: BraintrustAuth, id: Effect.Effect<string>) => ({
   insert: ((request) =>
     Effect.flatMap(id, (experiment_id) =>
-      auth.authorize(experimentsApi.createExperimentInsert({ ...request, experiment_id })),
+      auth.authorize(experimentsApi.insertExperimentEvents({ ...request, experiment_id })),
     )) satisfies InsertExperimentEventsClient,
   fetch: ((request = {}) =>
     Effect.flatMap(id, (experiment_id) =>
-      auth.authorize(experimentsApi.createExperimentFetch({ ...request, experiment_id })),
+      auth.authorize(experimentsApi.fetchExperimentEvents({ ...request, experiment_id })),
     )) satisfies FetchExperimentEventsClient,
   feedback: ((request) =>
     Effect.flatMap(id, (experiment_id) =>
@@ -33,6 +33,6 @@ export const experimentClients = (auth: BraintrustAuth, id: Effect.Effect<string
     )) satisfies ExperimentFeedbackClient,
   summarize: ((request = {}) =>
     Effect.flatMap(id, (experiment_id) =>
-      auth.authorize(experimentsApi.getExperimentSummarize({ ...request, experiment_id })),
+      auth.authorize(experimentsApi.summarizeExperiment({ ...request, experiment_id })),
     )) satisfies SummarizeExperimentClient,
 });

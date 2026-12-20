@@ -137,7 +137,7 @@ export class AmbiguousOrganization extends Data.TaggedError("AmbiguousOrganizati
  * exactly one; a user's API key can belong to several, and the credentials
  * name none, so that is refused rather than guessed.
  */
-const currentOrganization = organizationsApi.getOrganization.items({}).pipe(
+const currentOrganization = organizationsApi.listOrganizations.items({}).pipe(
   Stream.take(2),
   Stream.runCollect,
   Effect.flatMap(
@@ -156,7 +156,7 @@ const currentOrganization = organizationsApi.getOrganization.items({}).pipe(
 const observe = (orgId: string | undefined) =>
   orgId
     ? organizationsApi
-        .getOrganizationByOrganizationId({ organization_id: orgId })
+        .getOrganization({ organization_id: orgId })
         .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.undefined))
     : currentOrganization;
 

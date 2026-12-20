@@ -66,7 +66,7 @@ const grantKeys = (bindings: ReadonlyArray<{ data: HostGrantsBinding }>) =>
 
 /** The account's direct-permission ACLs (bindings never grant roles), by grant. */
 const held = Effect.fn(function* (serviceAccountId: string) {
-  const acls = yield* Stream.runCollect(aclsApi.aclListOrg.items({ user_id: serviceAccountId }));
+  const acls = yield* Stream.runCollect(aclsApi.listOrgAcls.items({ user_id: serviceAccountId }));
   const byKey = new Map<string, string>();
   for (const acl of acls) {
     if (acl.user_id !== serviceAccountId || !acl.permission || acl.role_id) continue;
@@ -99,7 +99,7 @@ const revoke = Effect.fn(function* (serviceAccountId: string, aclIds: ReadonlyAr
     aclIds,
     (aclId) =>
       aclsApi
-        .deleteAclByAclId({ acl_id: aclId })
+        .deleteAcl({ acl_id: aclId })
         .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.void)),
     { discard: true },
   );

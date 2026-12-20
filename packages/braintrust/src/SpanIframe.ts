@@ -127,13 +127,13 @@ const toAttributes = (iframe: spanIframesApi.SpanIFrame): SpanIframeAttributes =
 });
 
 const getById = (spanIframeId: string) =>
-  spanIframesApi.getSpanIframeBySpanIframeId({ span_iframe_id: spanIframeId }).pipe(
+  spanIframesApi.getSpanIframe({ span_iframe_id: spanIframeId }).pipe(
     Effect.map(unlessDeleted),
     Effect.catchTag("ResourceInaccessible", () => Effect.undefined),
   );
 
 const findByName = (projectId: string, name: string) =>
-  spanIframesApi.getSpanIframe.items({ project_id: projectId, span_iframe_name: name }).pipe(
+  spanIframesApi.listSpanIframes.items({ project_id: projectId, span_iframe_name: name }).pipe(
     Stream.filter(
       (iframe) => iframe.project_id === projectId && iframe.name === name && !iframe.deleted_at,
     ),
@@ -232,7 +232,7 @@ export const SpanIframeProvider = () =>
             );
         }),
         list: Effect.fn(function* () {
-          const iframes = yield* Stream.runCollect(spanIframesApi.getSpanIframe.items({}));
+          const iframes = yield* Stream.runCollect(spanIframesApi.listSpanIframes.items({}));
           return iframes
             .filter((iframe) => !iframe.deleted_at && isGeneratedName(iframe.name))
             .map(toAttributes);
