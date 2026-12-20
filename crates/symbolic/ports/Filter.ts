@@ -44,3 +44,5 @@ export const reason = (...args) => (args.length === 0 ? reasonImpl : reasonImpl(
 //= export composePassthrough
 //= export toOption
 //= export toResult
+export const instanceOf = (constructor) => (u) =>
+  Internal.instanceOf(u, constructor) ? Result.succeed(u) : Result.fail(u);

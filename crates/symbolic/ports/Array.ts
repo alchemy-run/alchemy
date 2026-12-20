@@ -472,3 +472,5 @@ export const countBy = dual(2, (self, f) => {
   }
   return count;
 });
+// The language's own `Array`, under the module's name for it.
+export const Array = Internal.module("global:Array");

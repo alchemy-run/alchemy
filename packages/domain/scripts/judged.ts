@@ -194,6 +194,20 @@ export const BESIDE: ReadonlyMap<string, string> = new Map([
     IN_PLACE,
   ),
   ...each("Effect", ["acquireRelease"], SCOPE),
+  ...each("Effect", ["addFinalizer"], SCOPE),
+  ...each(
+    "Effect",
+    ["whileLoop"],
+    "loops on something its own functions change in place between turns",
+  ),
+  ...each("Array", ["allocate"], "makes a list of empty places, to be filled in place"),
+  ...each("Context", ["makeUnsafe"], "takes a `Map` of the language, which is changed in place"),
+  ...each("Filter", ["has"], "asks a `Map` or a `Set` of the language, which is changed in place"),
+  ...each(
+    "String",
+    ["normalize"],
+    "answers by the Unicode tables of the machine it runs on, which change from one to the next",
+  ),
   ...each("Order", ["Date"], DATE),
   ...each("Equivalence", ["Date"], DATE),
 ]);

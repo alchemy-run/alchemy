@@ -1981,6 +1981,10 @@
         "source": "c8db08d1cc20bb16",
         "same": true
       },
+      "Array": {
+        "source": "84cbb86238ca82c9",
+        "same": false
+      },
       "bind": {
         "source": "029c4e13ee7961bb",
         "same": false
@@ -3117,6 +3121,10 @@
         "source": "4b2f6abe5b441f7f",
         "same": true
       },
+      "instanceOf": {
+        "source": "4ed2c30e1ce4a980",
+        "same": false
+      },
       "make": {
         "source": "bff4c8db4220f20f",
         "same": true
@@ -3351,6 +3359,10 @@
     "Brand": {
       "all": {
         "source": "d3f7d734c735bf64",
+        "same": false
+      },
+      "BrandError": {
+        "source": "a56d6194279b1217",
         "same": false
       },
       "check": {

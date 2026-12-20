@@ -1438,6 +1438,7 @@ pub const ERRORS: &[&str] = &[
 /// read is there in the library, and is not here to answer.
 pub const KEPT: &[(&str, &[&str])] = &[
     ("BigDecimal", &["normalized"]),
+    ("BrandError", &["message"]),
     ("Chunk", &["depth", "left", "right", "backing"]),
     (
         "Context",

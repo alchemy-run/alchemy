@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1321,
-    "missing": 494,
-    "percent": 72.8
+    "runs": 1324,
+    "missing": 485,
+    "percent": 73.2
   },
   "runs": {
     "Match": [
@@ -154,6 +154,7 @@
       "void"
     ],
     "Array": [
+      "Array",
       "Do",
       "append",
       "appendAll",
@@ -627,7 +628,7 @@
     "Reducer": ["flip", "make"],
     "Combiner": ["constant", "first", "flip", "intercalate", "last", "make", "max", "min"],
     "Data": ["Class", "Error", "TaggedClass", "TaggedError", "taggedEnum"],
-    "Brand": ["all", "check", "make", "nominal"],
+    "Brand": ["BrandError", "all", "check", "make", "nominal"],
     "Effect": [
       "Do",
       "acquireUseRelease",
@@ -1291,6 +1292,7 @@
       "equalsStrict",
       "fromPredicate",
       "fromPredicateOption",
+      "instanceOf",
       "make",
       "makeEffect",
       "map",

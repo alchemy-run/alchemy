@@ -4,7 +4,13 @@ import * as Result from "./Result.ts";
 
 // Why a value is not of a brand. The library gives an error that says which check it
 // failed: here it is its tag alone, which is all code that holds one may read of it.
-const refused = () => ({ _tag: "BrandError", name: "BrandError" });
+const refused = () => Internal.make("BrandError", { _tag: "BrandError", name: "BrandError" });
+// The error itself: a class, made with what a schema found wrong. What it says of that in
+// words is the library's to write, and is not followed.
+export const BrandError = Internal.callable(
+  (issue) => Internal.make("BrandError", { _tag: "BrandError", name: "BrandError", issue }),
+  { $class: true },
+);
 
 export function nominal() {
   return Internal.callable((input) => input, {

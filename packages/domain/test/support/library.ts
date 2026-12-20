@@ -1297,6 +1297,9 @@ const contexts: ReadonlyArray<string> = [
 
 /** Values under texts, in the order of the texts. */
 const tries: ReadonlyArray<string> = [
+  "[Array.Array.isArray([1]), Array.Array.isArray('a'), Array.Array.isArray(c5), Arr.Array.isArray([])]",
+  "[new Brand.BrandError('x')._tag, new Brand.BrandError('x').name, new Brand.BrandError('x').issue, typeof Brand.BrandError, Result.isFailure(Positive.result(-1)) && Positive.result(-1).failure._tag]",
+  "[Filter.instanceOf(Point)(new Point({ a: 1 })), Filter.instanceOf(Point)(new Tagged({})), Filter.instanceOf(Point)(1), Filter.instanceOf(Boom)(new Boom({}))].map(Result.isSuccess)",
   "[some1, none0, ok1, bad, failed, done, lost, c5, m3, h3, lengths[1], moments[1], zonedAt[0], bd('1'), q('1/2'), secret, ctx, t5, new Point({ a: 1 }), new Boom({}), new Cause.TimeoutError('x'), Cause.Done(1), Port, Iterable.range(1, 2), {}, [], 1, 'a', inc, null, undefined, 1n].map(Equal.isEqual)",
   "[[...Trie.empty()], [...Trie.make()], [...Trie.make(['b', 1], ['a', 2], ['b', 3])], [...Trie.fromIterable([['x', 1], ['', 2]])], [...t5]]",
   "[Trie.size(t0), Trie.size(t5), Trie.isEmpty(t0), Trie.isEmpty(t5), [...Trie.keys(t5)], [...Trie.values(t5)], [...Trie.entries(t5)], Trie.toEntries(t5), Trie.toEntries(t0)]",
