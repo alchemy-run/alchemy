@@ -33,6 +33,28 @@ export const sameName = (name: unknown, oldName: string | undefined): boolean =>
   name !== undefined && (!isResolved(name) || name === oldName);
 
 /**
+ * The replace a child object needs when the parent its `parent` props name
+ * changes. Checked before the other props resolve, as Neon's `Branch` does:
+ * a parent id is its parent's stable attribute, so an unchanged parent
+ * resolves at plan time, while a new one resolves only at apply, which
+ * doesn't diff again. Planned as an update, a move would create the object
+ * in the new parent and leave the old one behind.
+ */
+export const parentChange = <P extends object>(
+  news: unknown,
+  olds: P,
+  parent: ReadonlyArray<keyof P & string>,
+  name: keyof P & string,
+): { action: "replace"; deleteFirst?: boolean } | undefined => {
+  const props = news as Record<string, unknown>;
+  if (!parent.every((key) => key in props)) return undefined;
+  if (parent.some((key) => !isResolved(props[key]))) {
+    return { action: "replace", deleteFirst: sameName(props[name], olds[name] as string) };
+  }
+  if (parent.some((key) => props[key] !== olds[key])) return { action: "replace" };
+};
+
+/**
  * Whether a name ends in the instance suffix `braintrustName` generates,
  * after a delimiter or, when it cut a long name to 128 characters, after
  * the 8-character hash it keeps. `list` reports only these, so

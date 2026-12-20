@@ -1,7 +1,7 @@
 import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import * as viewsApi from "@distilled.cloud/braintrust/views";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import { deepEqual } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
@@ -12,7 +12,7 @@ import {
   braintrustName,
   confirmDeleted,
   isGeneratedName,
-  sameName,
+  parentChange,
   unlessDeleted,
 } from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
@@ -199,20 +199,7 @@ export const ViewProvider = () =>
       return {
         stables: ["viewId", "objectType", "objectId"],
         diff: Effect.fn(function* ({ news, olds }) {
-          if ("objectId" in news && "objectType" in news) {
-            // A parent that resolves only at apply may be a new one or the
-            // same one, and apply doesn't diff again, so the move is planned
-            // as a replace now.
-            if (!isResolved(news.objectId) || !isResolved(news.objectType)) {
-              return { action: "replace", deleteFirst: sameName(news.name, olds.name) } as const;
-            }
-            // Compared before the other props resolve: with one unresolved,
-            // the engine plans an update, which would create the object in the
-            // new parent and leave the old one behind.
-            if (news.objectType !== olds.objectType || news.objectId !== olds.objectId) {
-              return { action: "replace" } as const;
-            }
-          }
+          return parentChange(news, olds, ["objectType", "objectId"], "name");
         }),
         lookup: Effect.fn(function* ({ objectType, objectId, viewType, name }) {
           const view = yield* findByName({ objectType, objectId }, viewType, name);
