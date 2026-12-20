@@ -191,7 +191,6 @@ export const OrganizationSettingsProvider = () =>
           return toAttributes(org, output?.original ?? {});
         }),
         reconcile: Effect.fn(function* ({ news, output, session }) {
-          // Observe
           const org = (yield* observe(output?.orgId)) ?? (yield* currentOrganization);
           // Values captured from another organization (the deployer's key
           // changed orgs) would be restored onto this one on destroy.
@@ -199,7 +198,6 @@ export const OrganizationSettingsProvider = () =>
           if (news.imageRenderingMode !== undefined) {
             original.imageRenderingMode ??= imageModeOf(org);
           }
-          // Sync only what is declared, against the observed settings.
           if (
             news.imageRenderingMode !== undefined &&
             news.imageRenderingMode !== imageModeOf(org)

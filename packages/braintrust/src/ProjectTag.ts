@@ -160,13 +160,12 @@ export const ProjectTagProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* braintrustName(id, news.name);
 
-          // Observe — by id once we have one (it survives renames), else by name.
           const cached = output ? yield* getById(output.projectTagId) : undefined;
           let tag =
             (cached?.project_id === news.projectId ? cached : undefined) ??
             (yield* findByName(news.projectId, name));
 
-          // Ensure — POST returns the existing tag of the same name
+          // POST returns the existing tag of the same name
           // unchanged, so a concurrent create converges on one tag.
           if (!tag) {
             yield* session.note(`Creating project tag ${name}...`);
@@ -178,7 +177,6 @@ export const ProjectTagProvider = () =>
             });
           }
 
-          // Sync — PATCH only the fields that differ from what is deployed.
           // The API ignores `null`; an empty string clears a field.
           const update: Omit<projectTagsApi.UpdateProjectTagRequest, "project_tag_id"> = {};
           if (tag.name !== name) update.name = name;

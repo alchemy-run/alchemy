@@ -160,12 +160,11 @@ export const ProjectGroupProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* braintrustName(id, news.name);
 
-          // Observe — by id once we have one (it survives renames), else by name.
           let group =
             (output ? yield* getById(output.projectGroupId) : undefined) ??
             (yield* findByName(name));
 
-          // Ensure — POST returns the existing group of the same name
+          // POST returns the existing group of the same name
           // unchanged, so a concurrent create converges on one group.
           if (!group) {
             yield* session.note(`Creating project group ${name}...`);
@@ -175,8 +174,8 @@ export const ProjectGroupProvider = () =>
             });
           }
 
-          // Sync — PATCH only what differs. `null` leaves a description as
-          // it is; `""` clears it. Membership belongs to each Project.
+          // `null` leaves a description as it is; `""` clears it. Membership
+          // belongs to each Project.
           const update: Omit<projectGroupsApi.UpdateProjectGroupRequest, "project_group_id"> = {};
           if (group.name !== name) update.name = name;
           if ((group.description || undefined) !== (news.description || undefined)) {

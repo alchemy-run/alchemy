@@ -197,13 +197,12 @@ export const DatasetProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* braintrustName(id, news.name);
 
-          // Observe — by id once we have one (it survives renames), else by name.
           const cached = output ? yield* getById(output.datasetId) : undefined;
           let dataset =
             (cached?.project_id === news.projectId ? cached : undefined) ??
             (yield* findByName(news.projectId, name));
 
-          // Ensure — POST returns the existing dataset of the same name
+          // POST returns the existing dataset of the same name
           // unchanged, so a concurrent create converges on one dataset.
           if (!dataset) {
             yield* session.note(`Creating dataset ${name}...`);
@@ -216,7 +215,6 @@ export const DatasetProvider = () =>
             });
           }
 
-          // Sync — PATCH only the fields that differ from what is deployed.
           // `null` clears a field, `[]` clears the tags, and metadata is
           // replaced as a whole.
           const update: Omit<datasetsApi.UpdateDatasetRequest, "dataset_id"> = {};

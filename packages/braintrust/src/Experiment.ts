@@ -348,13 +348,12 @@ export const ExperimentProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* braintrustName(id, news.name);
 
-          // Observe — by id once we have one (it survives renames), else by name.
           const cached = output ? yield* getById(output.experimentId) : undefined;
           let experiment =
             (cached?.project_id === news.projectId ? cached : undefined) ??
             (yield* findByName(news.projectId, name));
 
-          // Ensure — POST returns the existing experiment of the same name
+          // POST returns the existing experiment of the same name
           // unchanged (`ensure_new` is never sent), so a concurrent create
           // converges on one experiment.
           if (!experiment) {
@@ -375,7 +374,6 @@ export const ExperimentProvider = () =>
             });
           }
 
-          // Sync — PATCH only the fields that differ from what is deployed.
           // Experiments ignore `null` for most fields: an empty string
           // clears the description and versions, and `[]` the tags.
           const update: Omit<experimentsApi.UpdateExperimentRequest, "experiment_id"> = {};

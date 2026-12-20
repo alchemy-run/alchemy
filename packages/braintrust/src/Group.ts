@@ -181,11 +181,10 @@ export const GroupProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, olds, output, session }) {
           const name = yield* braintrustName(id, news.name);
 
-          // Observe — by id once we have one (it survives renames), else by name.
           let group =
             (output ? yield* getById(output.groupId) : undefined) ?? (yield* findByName(name));
 
-          // Ensure — POST returns the existing group of the same name
+          // POST returns the existing group of the same name
           // unchanged, so a concurrent create converges on one group.
           if (!group) {
             yield* session.note(`Creating group ${name}...`);
@@ -197,10 +196,9 @@ export const GroupProvider = () =>
             });
           }
 
-          // Sync — PATCH the name and description that differ, and add or
-          // remove members against the observed sets. `null` leaves a
-          // description as it is; `""` clears it. Members are untouched until
-          // the props first set them, so members added in the UI survive.
+          // `null` leaves a description as it is; `""` clears it. Members are
+          // untouched until the props first set them, so members added in the UI
+          // survive.
           const update: Omit<groupsApi.UpdateGroupRequest, "group_id"> = {};
           if (group.name !== name) update.name = name;
           if ((group.description || undefined) !== (news.description || undefined)) {

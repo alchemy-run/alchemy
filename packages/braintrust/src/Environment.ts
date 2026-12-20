@@ -148,12 +148,11 @@ export const EnvironmentProvider = () =>
           const slug = yield* braintrustName(id, news.slug);
           const name = news.name ?? slug;
 
-          // Observe — by id once we have one (it survives slug changes), else by slug.
           let environment =
             (output ? yield* getById(output.environmentId) : undefined) ??
             (yield* findBySlug(slug));
 
-          // Ensure — unlike most Braintrust objects, a second create with the
+          // Unlike most Braintrust objects, a second create with the
           // same slug fails rather than returning the existing environment.
           // That create raced this one or lost its state, and the list can
           // lag it by a few seconds, so observe it again.
@@ -175,7 +174,7 @@ export const EnvironmentProvider = () =>
               );
           }
 
-          // Sync — PATCH only the fields that differ; `null` clears the description.
+          // `null` clears the description.
           const update: Omit<environmentsApi.UpdateEnvironmentRequest, "environment_id"> = {};
           if (environment.slug !== slug) update.slug = slug;
           if (environment.name !== name) update.name = name;

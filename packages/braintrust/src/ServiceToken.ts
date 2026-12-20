@@ -164,13 +164,13 @@ export const ServiceTokenProvider = () =>
           return token ? toAttributes(token, output.key) : undefined;
         }),
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
-          // Observe — by the cached id; the key exists only in state.
+          // By the cached id; the key exists only in state.
           const cached = output ? yield* getById(output.serviceTokenId) : undefined;
           if (output && cached?.service_account_id === news.serviceAccountId) {
             return toAttributes(cached, output.key);
           }
 
-          // Ensure — a missing token (revoked outside Alchemy) gets a new key.
+          // A missing token (revoked outside Alchemy) gets a new key.
           const name = yield* braintrustName(id, news.name);
           yield* session.note(`Creating service token ${name}...`);
           // With no expiry asked for, an expiring deployer gets a token that

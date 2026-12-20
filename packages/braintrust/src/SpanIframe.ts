@@ -170,13 +170,12 @@ export const SpanIframeProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* braintrustName(id, news.name);
 
-          // Observe — by id once we have one (it survives renames), else by name.
           const cached = output ? yield* getById(output.spanIframeId) : undefined;
           let iframe =
             (cached?.project_id === news.projectId ? cached : undefined) ??
             (yield* findByName(news.projectId, name));
 
-          // Ensure — POST returns the existing span iframe of the same name
+          // POST returns the existing span iframe of the same name
           // unchanged, so a concurrent create converges on one.
           if (!iframe) {
             yield* session.note(`Creating span iframe ${name}...`);
@@ -189,7 +188,6 @@ export const SpanIframeProvider = () =>
             });
           }
 
-          // Sync — PATCH only the fields that differ from what is deployed.
           // The API ignores `null`; an empty string clears the description.
           const update: Omit<spanIframesApi.UpdateSpanIframeRequest, "span_iframe_id"> = {};
           if (iframe.name !== name) update.name = name;

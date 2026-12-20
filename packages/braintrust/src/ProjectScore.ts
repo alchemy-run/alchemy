@@ -200,13 +200,12 @@ export const ProjectScoreProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* braintrustName(id, news.name);
 
-          // Observe — by id once we have one (it survives renames), else by name.
           const cached = output ? yield* getById(output.projectScoreId) : undefined;
           let score =
             (cached?.project_id === news.projectId ? cached : undefined) ??
             (yield* findByName(news.projectId, name));
 
-          // Ensure — POST returns the existing score of the same name
+          // POST returns the existing score of the same name
           // unchanged, so a concurrent create converges on one score.
           if (!score) {
             yield* session.note(`Creating project score ${name}...`);
@@ -220,7 +219,6 @@ export const ProjectScoreProvider = () =>
             });
           }
 
-          // Sync — PATCH only the fields that differ from what is deployed.
           // The API ignores `null` (and refuses it for categories): an
           // empty string clears the description, an empty list or map the
           // categories, and `{}` the config, which is replaced as a whole.

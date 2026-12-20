@@ -377,11 +377,10 @@ export const ProjectProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, olds, output, session }) {
           const name = yield* braintrustName(id, news.name);
 
-          // Observe — by id once we have one (it survives renames), else by name.
           let project =
             (output ? yield* getById(output.projectId) : undefined) ?? (yield* findByName(name));
 
-          // Ensure — POST returns the existing project of the same name
+          // POST returns the existing project of the same name
           // unchanged, so a concurrent create converges on one project.
           if (!project) {
             yield* session.note(`Creating project ${name}...`);
@@ -391,7 +390,6 @@ export const ProjectProvider = () =>
             });
           }
 
-          // Sync — PATCH only the fields that differ from what is deployed.
           const update: Omit<projectsApi.UpdateProjectRequest, "project_id"> = {};
           if (project.name !== name) update.name = name;
           if ((project.description ?? undefined) !== news.description) {
@@ -412,8 +410,8 @@ export const ProjectProvider = () =>
             project = yield* projectsApi.updateProject({ project_id: project.id, ...update });
           }
 
-          // Project groups — untouched until the props first set them, so
-          // memberships made in the UI survive.
+          // Untouched until the props first set them, so memberships made in the
+          // UI survive.
           if (news.projectGroupIds !== undefined || olds?.projectGroupIds !== undefined) {
             const projectId = project.id;
             const desired = news.projectGroupIds ?? [];

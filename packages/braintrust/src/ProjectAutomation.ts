@@ -191,13 +191,12 @@ export const ProjectAutomationProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* braintrustName(id, news.name);
 
-          // Observe — by id once we have one (it survives renames), else by name.
           const cached = output ? yield* getById(output.projectAutomationId) : undefined;
           let automation =
             (cached?.project_id === news.projectId ? cached : undefined) ??
             (yield* findByName(news.projectId, name));
 
-          // Ensure — POST returns the existing automation of the same name
+          // POST returns the existing automation of the same name
           // unchanged, so a concurrent create converges on one.
           if (!automation) {
             yield* session.note(`Creating project automation ${name}...`);
@@ -209,7 +208,6 @@ export const ProjectAutomationProvider = () =>
             });
           }
 
-          // Sync — PATCH only the fields that differ from what is deployed.
           // The API ignores `null`; an empty string clears the description.
           // The config is validated and replaced as a whole.
           const update: Omit<

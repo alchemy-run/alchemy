@@ -172,11 +172,10 @@ export const AiSecretProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* braintrustName(id, news.name);
 
-          // Observe — by id once we have one (it survives renames), else by name.
           let secret =
             (output ? yield* getById(output.aiSecretId) : undefined) ?? (yield* findByName(name));
 
-          // Ensure — POST returns an existing secret of the same name
+          // POST returns an existing secret of the same name
           // unchanged (its key too), so a concurrent create converges on one
           // secret.
           if (!secret) {

@@ -329,14 +329,12 @@ export const FunctionProvider = () =>
             tags: news.tags ?? [],
           };
 
-          // Observe — by id once we have one (it survives slug changes),
-          // else by slug.
           const cached = output ? yield* getById(output.functionId) : undefined;
           let fn =
             (cached?.project_id === news.projectId ? cached : undefined) ??
             (yield* findBySlug(news.projectId, slug));
 
-          // Ensure — POST on a taken slug appends a version to that
+          // POST on a taken slug appends a version to that
           // function instead of failing, so a concurrent create converges
           // on one.
           if (!fn) {
@@ -344,7 +342,7 @@ export const FunctionProvider = () =>
             fn = yield* functionsApi.createFunction(body);
           }
 
-          // Sync — every write appends a version, so compare first. Only
+          // Every write appends a version, so compare first. Only
           // PATCH changes the slug of an existing function.
           if (fn.slug !== slug) {
             yield* session.note(`Changing function slug to ${slug}...`);

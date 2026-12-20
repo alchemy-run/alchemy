@@ -111,11 +111,11 @@ export const ServiceAccountProvider = () =>
           return output;
         }),
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
-          // Observe — the cached id is all there is (see `read`); `diff`
-          // replaces the account when its name changes.
+          // The cached id is all there is (see `read`); `diff` replaces the
+          // account when its name changes.
           if (output) return output;
 
-          // Ensure — every create makes a new account, even for a name in use.
+          // Every create makes a new account, even for a name in use.
           const name = yield* braintrustName(id, news.name);
           yield* session.note(`Creating service account ${name}...`);
           const result = yield* organizationsApi.updateOrganizationMembers({
