@@ -1,11 +1,9 @@
 import * as organizationsApi from "@distilled.cloud/braintrust/organizations";
 import * as usersApi from "@distilled.cloud/braintrust/users";
-import { AdoptPolicy, OwnedBySomeoneElse, unownedUnlessPrevious } from "alchemy/AdoptPolicy";
-import { AlchemyContext } from "alchemy/AlchemyContext";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { Stack } from "alchemy/Stack";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -134,10 +132,7 @@ export const OrganizationMemberProvider = () =>
       return {
         stables: ["userId"],
         diff: Effect.fn(function* ({ news, olds }) {
-          // An email that resolves only at apply is often the same person, and
-          // a replace would find them again and then remove them. Reconcile
-          // tells the cases apart once it resolves; the user id may change.
-          if (!isResolved(news)) return { action: "update", stables: [] } as const;
+          if (!isResolved(news)) return undefined;
           if (news.email.toLowerCase() !== olds.email.toLowerCase()) {
             return { action: "replace" } as const;
           }
@@ -157,48 +152,12 @@ export const OrganizationMemberProvider = () =>
           // have joined some other way.
           return unownedUnlessPrevious(toAttributes(user, olds.email), previous, "userId");
         }),
-        reconcile: Effect.fn(function* ({ id, fqn, news, output, session }) {
+        reconcile: Effect.fn(function* ({ news, output, session }) {
           // Observe — by id once we have one, else by email.
           const cached = output ? yield* getById(output.userId) : undefined;
           let user =
             (cached?.email?.toLowerCase() === news.email.toLowerCase() ? cached : undefined) ??
             (yield* findByEmail(news.email));
-
-          // An email that resolves only at apply plans an update, which the
-          // engine doesn't check for ownership, so a person found here may
-          // have joined some other way. Refuse before removing anyone.
-          // Duplicates core's adopt precedence (resource, AdoptPolicy, --adopt): core checks ownership only on create and replace.
-          if (user && output && output.userId !== user.id) {
-            const stack = yield* Stack;
-            const adopt =
-              stack.resources[fqn]?.Adopt ??
-              Option.getOrUndefined(yield* Effect.serviceOption(AdoptPolicy)) ??
-              (yield* AlchemyContext).adopt;
-            if (!adopt) {
-              return yield* new OwnedBySomeoneElse({
-                message:
-                  `Cannot adopt Braintrust member '${news.email}': they are already in ` +
-                  "the organization. Re-run with `--adopt` (or wrap the effect in " +
-                  "`adopt(true)`) to take them over.",
-                resourceType: OrganizationMember.Type,
-                logicalId: id,
-                physicalName: news.email,
-              });
-            }
-          }
-
-          // An email that resolved at apply to someone else moves the member,
-          // as a replace would: the person it named before leaves. They leave
-          // before the new address is invited, so a retry after a failure in
-          // between finds no one there and invites again instead of refusing
-          // the person this resource was inviting. Removing someone who
-          // already left succeeds.
-          if (output && output.userId !== user?.id) {
-            yield* session.note(`Removing ${output.email}...`);
-            yield* organizationsApi.updateOrganizationMembers({
-              remove_users: { ids: [output.userId] },
-            });
-          }
 
           // Ensure — inviting someone already in the organization adds no one.
           if (!user) {
