@@ -67,9 +67,18 @@ const edited = (file: string, name: string, change: (source: string) => string):
 
 /** A rule pasted under an aggregate's `invariants`, as a report gives it. */
 const declare = (aggregate: string, name: string, rule: string) => (source: string) => {
-  const from = source.indexOf(`Domain.Aggregate("${aggregate}"`);
-  const at = source.indexOf("invariants: {", from) + "invariants: {".length;
-  return from < 0 ? source : `${source.slice(0, at)}\n    ${name}: ${rule},${source.slice(at)}`;
+  const opens = `Domain.Aggregate("${aggregate}", {`;
+  const from = source.indexOf(opens);
+  if (from < 0) return source;
+  const ends = source.indexOf("\n}) {}", from);
+  const found = source.indexOf("invariants: {", from);
+  // An aggregate that declares none is given the block too.
+  if (found < 0 || found > ends) {
+    const at = from + opens.length;
+    return `${source.slice(0, at)}\n  invariants: { ${name}: ${rule} },${source.slice(at)}`;
+  }
+  const at = found + "invariants: {".length;
+  return `${source.slice(0, at)}\n    ${name}: ${rule},${source.slice(at)}`;
 };
 
 interface Definition {
@@ -506,4 +515,149 @@ it.effect(
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   240_000,
+);
+
+/** The aggregate of a fixture module that is known by this name. */
+const aggregateOf = (module: Record<string, unknown>, name: string) =>
+  Object.values(module).find(
+    (value) =>
+      typeof value === "function" && (value as { aggregateName?: unknown }).aggregateName === name,
+  );
+
+it.effect(
+  "of every fixture model: a rule given to declare pins its proof, and a state named breaks the rule for real",
+  () =>
+    Effect.gen(function* () {
+      const files = fs
+        .readdirSync(fixtures)
+        .filter((name) => name.endsWith(".model.ts"))
+        .sort();
+      /** Each proof that leaned on something, and how it stood once that was declared. */
+      const pinned: Array<string> = [];
+      const unpinned: Array<string> = [];
+      /** Each state and command a report named that the real code was run on. */
+      const replayed: Array<string> = [];
+      const unbroken: Array<string> = [];
+      for (const file of files) {
+        const source = new URL(file, fixtures);
+        const module = (yield* Effect.promise(() => import(source.pathname))) as Record<
+          string,
+          unknown
+        >;
+        const models = Object.entries(module).filter(
+          (entry) =>
+            typeof entry[1] === "function" &&
+            typeof (entry[1] as { modelName?: unknown }).modelName === "string" &&
+            Array.isArray((entry[1] as { aggregates?: unknown }).aggregates),
+        );
+        for (const [name, model] of models) {
+          const apis = Object.values(module).filter(
+            (value) =>
+              typeof value === "function" && (value as { model?: unknown }).model === model,
+          );
+          if (apis.length === 0) continue;
+          const id = `${file.replace(".model.ts", "")}.${name}`;
+          // Proofs are what is asked about here: the search is kept short.
+          const options = { apis: apis as never, cache: false as const, depth: 1, limit: 2_000 };
+          const report = yield* Native.check(model as never, { ...options, source }).pipe(
+            Effect.catchTag("NativeError", () => Effect.succeed(undefined)),
+          );
+          if (report === undefined) continue;
+
+          // What the report gives to declare is declared, all of it at once.
+          const leaning = report.rules.filter(
+            (rule) => rule.standing === "proved" && (rule.inferred ?? []).length > 0,
+          );
+          const given = leaning.flatMap((rule) => rule.inferred ?? []);
+          if (given.length > 0 && given.every((one) => one.rule !== undefined)) {
+            let text = fs.readFileSync(source, "utf8");
+            const seen = new Set<string>();
+            for (const [at, one] of given.entries()) {
+              if (seen.has(`${one.aggregate} ${one.rule}`)) continue;
+              seen.add(`${one.aggregate} ${one.rule}`);
+              text = declare(one.aggregate, one.name ?? `Found${at}`, one.rule!)(text);
+            }
+            fs.mkdirSync(scratch, { recursive: true });
+            // Beside the fixtures, so that what the file imports is where it says.
+            const written = new URL(`${id}.pinned.ts`, fixtures);
+            fs.writeFileSync(written, text);
+            const again = yield* Native.check(model as never, {
+              ...options,
+              source: written,
+              // What the solver found is declared: the rule is then proved without its search.
+              passes: STEPS,
+            }).pipe(Effect.ensuring(Effect.sync(() => fs.rmSync(written, { force: true }))));
+            for (const rule of leaning) {
+              const now = again.rules.find((one) => one.name === rule.name);
+              (now?.standing === "proved" && now.inferred === undefined ? pinned : unpinned).push(
+                `${id} ${rule.name}`,
+              );
+            }
+          } else {
+            unpinned.push(...leaning.map((rule) => `${id} ${rule.name}: no rule to declare`));
+          }
+
+          // A state and a command a report names break the rule in the real code.
+          for (const rule of report.rules) {
+            const why = rule.why;
+            if (
+              rule.kind !== "aggregate" ||
+              why?.reason !== "not-inductive" ||
+              why.state === undefined ||
+              why.by === undefined
+            )
+              continue;
+            const [of, own] = rule.name.split(".");
+            const real = aggregateOf(module, of!);
+            const definition = real === undefined ? undefined : definitionOf(real);
+            const plain = (value: unknown) =>
+              ["string", "boolean"].includes(typeof value) || Number.isSafeInteger(value);
+            // A state that is one record of plain values, all of which the solver named,
+            // and a handler written plainly: what the real code makes of it is asked.
+            if (
+              definition === undefined ||
+              typeof definition.decide[why.by] !== "function" ||
+              typeof definition.invariants?.[own!] !== "function" ||
+              "_tag" in definition.initial ||
+              Object.keys(definition.initial).some((key) => !(key in why.state!)) ||
+              ![...Object.values(why.state), ...Object.values(why.input ?? {})].every(plain)
+            )
+              continue;
+            const state = { ...why.state } as never;
+            const ran = (() => {
+              try {
+                if (!definition.invariants[own!]!(state)) return "the rule is false of the state";
+                const events = definition.decide[why.by!]!(state, {
+                  _tag: why.by,
+                  ...why.input,
+                } as never);
+                if (!Array.isArray(events)) return undefined;
+                if (why.way !== `records ${events.map((event) => event._tag).join(", ")}`)
+                  return `it ${why.way}, and the real code records ${events.map((event) => event._tag).join(", ")}`;
+                let after = state as object;
+                for (const event of events)
+                  after = definition.evolve[event._tag]!(after as never, event as never);
+                return definition.invariants[own!]!(after as never)
+                  ? "the real code keeps the rule"
+                  : "broken";
+              } catch {
+                return undefined;
+              }
+            })();
+            if (ran === "broken") replayed.push(`${id} ${rule.name}`);
+            else if (ran !== undefined) unbroken.push(`${id} ${rule.name}: ${ran}`);
+          }
+        }
+      }
+      expect(unpinned, "a rule given to declare does not pin the proof it was given for").toEqual(
+        [],
+      );
+      expect(unbroken, "a state a report names does not break the rule in the real code").toEqual(
+        [],
+      );
+      // Enough of each were had to say so of.
+      expect(pinned.length).toBeGreaterThanOrEqual(8);
+      expect(replayed.length).toBeGreaterThanOrEqual(5);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  900_000,
 );
