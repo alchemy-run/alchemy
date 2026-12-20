@@ -267,6 +267,7 @@ impl Program {
                 | Lib::Partial(..)
                 | Lib::Slot(_)
                 | Lib::Is(_)
+                | Lib::Decode(..)
                 | Lib::Tagged(..)
                 | Lib::Match(..)
                 | Lib::Native(_)

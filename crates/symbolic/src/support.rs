@@ -383,6 +383,66 @@ pub const ROWS: &[Row] = &[
         "of a schema read whole: the ones here, and checks of numbers",
     ),
     runs("library", "Schema.isSchema", ""),
+    runs(
+        "library",
+        "Schema.decodeOption",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.decodeResult",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.decodeSync",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.decodeUnknownOption",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.decodeUnknownResult",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.decodeUnknownSync",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.encodeOption",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.encodeResult",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.encodeSync",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.encodeUnknownOption",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.encodeUnknownResult",
+        "of a schema read whole, and a value it takes",
+    ),
+    runs(
+        "library",
+        "Schema.encodeUnknownSync",
+        "of a schema read whole, and a value it takes",
+    ),
     runs("library", "Schema.isSchemaError", ""),
     runs("library", "Schema.String", ""),
     runs("library", "Schema.Number", ""),

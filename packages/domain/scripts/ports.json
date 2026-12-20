@@ -1475,6 +1475,54 @@
         "source": "5d3faba66d49e401",
         "same": "native"
       },
+      "decodeOption": {
+        "source": "e9e0642fff0053aa",
+        "same": "native"
+      },
+      "decodeResult": {
+        "source": "42dad9f5fd55faf1",
+        "same": "native"
+      },
+      "decodeSync": {
+        "source": "86fb1f8ccc2cd87a",
+        "same": "native"
+      },
+      "decodeUnknownOption": {
+        "source": "018a3d9a8fce0f15",
+        "same": "native"
+      },
+      "decodeUnknownResult": {
+        "source": "c7eb4dd6daa43195",
+        "same": "native"
+      },
+      "decodeUnknownSync": {
+        "source": "526e7a70bb97d4f7",
+        "same": "native"
+      },
+      "encodeOption": {
+        "source": "7b950b4a2234bafb",
+        "same": "native"
+      },
+      "encodeResult": {
+        "source": "9565a451d0429026",
+        "same": "native"
+      },
+      "encodeSync": {
+        "source": "cb39146351fb4d84",
+        "same": "native"
+      },
+      "encodeUnknownOption": {
+        "source": "5d32810a6def87ef",
+        "same": "native"
+      },
+      "encodeUnknownResult": {
+        "source": "af99947258c7ac3c",
+        "same": "native"
+      },
+      "encodeUnknownSync": {
+        "source": "ed85f7eb943cc71c",
+        "same": "native"
+      },
       "Finite": {
         "source": "1260765c629ce15f",
         "same": "native"

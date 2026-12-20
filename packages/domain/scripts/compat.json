@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1417,
-    "missing": 389,
-    "percent": 78.5
+    "runs": 1429,
+    "missing": 377,
+    "percent": 79.1
   },
   "runs": {
     "Match": [
@@ -1328,6 +1328,18 @@
       "TaggedStruct",
       "Undefined",
       "Union",
+      "decodeOption",
+      "decodeResult",
+      "decodeSync",
+      "decodeUnknownOption",
+      "decodeUnknownResult",
+      "decodeUnknownSync",
+      "encodeOption",
+      "encodeResult",
+      "encodeSync",
+      "encodeUnknownOption",
+      "encodeUnknownResult",
+      "encodeUnknownSync",
       "is",
       "isGreaterThan",
       "isGreaterThanOrEqualTo",

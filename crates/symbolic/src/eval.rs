@@ -1149,6 +1149,24 @@ impl Program {
                         }
                         _ => Ok(Value::Bool(false)),
                     },
+                    // A value read by a schema, or written by one: of a schema read whole,
+                    // which changes nothing of what it keeps.
+                    ("Schema", member)
+                        if args.len() == 1
+                            && matches!(args[0], Value::Lib(_))
+                            && SCHEMA_CODECS.contains(&member)
+                            && whole(&self.described(&args[0])) =>
+                    {
+                        let ty = self.described(&args[0]);
+                        Ok(lib(Lib::Decode(
+                            Arc::new(Described {
+                                ty,
+                                tag: None,
+                                cases: Vec::new(),
+                            }),
+                            self.names.met(member),
+                        )))
+                    }
                     // What gives something that is no schema is run or refused: it is never
                     // left standing as a schema.
                     ("Schema", member) if SCHEMA_ANSWERS.contains(&member) => {
@@ -1207,6 +1225,28 @@ impl Program {
                 let mut all = vec![first(&mut args)];
                 all.extend(rest.iter().cloned());
                 self.call_lib(&Arc::new(Lib::Member(*module, *member)), all, line, host)
+            }
+            Lib::Decode(described, member) => {
+                if args
+                    .get(1)
+                    .is_some_and(|options| !matches!(options, Value::Undef))
+                {
+                    return unread(line, "a schema asked with options");
+                }
+                let member = self.names.text(*member);
+                match (kept(&described.ty, &first(&mut args), &self.names), member) {
+                    (None, _) => unread(line, "a value a schema is not followed over"),
+                    (Some(Some(value)), member) if member.ends_with("Option") => Ok(self.some(value)),
+                    (Some(None), member) if member.ends_with("Option") => {
+                        Ok(self.tagged("None", "value", Value::Undef))
+                    }
+                    (Some(Some(value)), member) if member.ends_with("Sync") => Ok(value),
+                    (Some(Some(value)), _) => Ok(self.tagged("Success", "success", value)),
+                    (Some(None), _) => unread(
+                        line,
+                        format!("Schema.{member} of what the schema refuses, which fails with its error"),
+                    ),
+                }
             }
             Lib::Is(described) => match allows(&described.ty, &first(&mut args), &self.names) {
                 Some(is) => Ok(Value::Bool(is)),
@@ -3383,6 +3423,78 @@ pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Option<Va
                 _ => a % b,
             }))
         }
+    }
+}
+
+/// The functions of `Schema` that read or write a value by a schema, and are run of one read
+/// whole: as an option, as a result, or as the value itself.
+const SCHEMA_CODECS: &[&str] = &[
+    "decodeOption",
+    "decodeResult",
+    "decodeSync",
+    "decodeUnknownOption",
+    "decodeUnknownResult",
+    "decodeUnknownSync",
+    "encodeOption",
+    "encodeResult",
+    "encodeSync",
+    "encodeUnknownOption",
+    "encodeUnknownResult",
+    "encodeUnknownSync",
+];
+
+/// A value as a schema read whole keeps it: itself, a struct with the fields the schema
+/// declares in the order it declares them, and a union as the first of its cases that takes
+/// it. Nothing where the schema refuses it, and nothing at all where that is not followed.
+fn kept(ty: &Type, value: &Value, names: &Names) -> Option<Option<Value>> {
+    match (ty, value) {
+        (Type::Struct { fields, .. }, Value::Obj(obj)) => {
+            // What a class made is not what a struct gives back.
+            if obj.class.is_some() {
+                return None;
+            }
+            let mut made = Vec::with_capacity(fields.len());
+            let mut refused = false;
+            for (name, inner) in fields {
+                let key = names.find(name)?;
+                // A field that is not there: whether it may be left out is not read.
+                let held = obj.get(key)?;
+                match kept(inner, held, names)? {
+                    Some(value) => made.push((key, value)),
+                    None => refused = true,
+                }
+            }
+            Some((!refused).then(|| {
+                Value::Obj(Arc::new(Obj {
+                    class: None,
+                    fields: made,
+                }))
+            }))
+        }
+        (Type::Struct { .. }, _) => match allows(ty, value, names)? {
+            false => Some(None),
+            true => None,
+        },
+        (Type::List { of }, Value::Arr(items)) => {
+            let mut made = Vec::with_capacity(items.len());
+            let mut refused = false;
+            for item in items.iter() {
+                match kept(of, item, names)? {
+                    Some(value) => made.push(value),
+                    None => refused = true,
+                }
+            }
+            Some((!refused).then(|| Value::Arr(Arc::new(made))))
+        }
+        (Type::Union { of }, value) => {
+            for inner in of {
+                if let Some(value) = kept(inner, value, names)? {
+                    return Some(Some(value));
+                }
+            }
+            Some(None)
+        }
+        _ => Some(allows(ty, value, names)?.then(|| value.clone())),
     }
 }
 

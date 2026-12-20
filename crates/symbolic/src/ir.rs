@@ -234,6 +234,9 @@ pub enum Lib {
     Schema(Arc<Described>),
     /// A tagged union's `guards.Case`: whether a value is what the case's schema says.
     Is(Arc<Described>),
+    /// `Schema.decodeUnknownOption(schema)` and the like, of a schema read whole: the value
+    /// it is given, as the schema keeps it, by the function of that name.
+    Decode(Arc<Described>, Sym),
     /// Whether a value carries one of these tags: `union.isAnyOf(tags)` and
     /// `Predicate.isTagged(tag)`. The first reads the tag of whatever it is given, and so
     /// throws on nothing: the second says no.

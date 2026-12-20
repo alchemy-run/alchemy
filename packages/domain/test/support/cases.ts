@@ -761,17 +761,34 @@ export const cases: ReadonlyArray<Case> = [
   // the function that was called.
   {
     rows: ["library:Schema.*"],
-    js: "Schema.decodeUnknownSync(Schema.Number)(1) === 1",
+    js: "Schema.decodeUnknownSync(Schema.NumberFromString)('1') === 1",
     refused: true,
   },
   {
     rows: ["library:Schema.*"],
-    js: "Option.isSome(Schema.decodeUnknownOption(Schema.String)('a'))",
+    js: "Option.isSome(Schema.decodeUnknownOption(Schema.String.check(Schema.isMinLength(1)))('a'))",
     refused: true,
   },
   {
     rows: ["library:Schema.*"],
     js: "Schema.is(Schema.String.check(Schema.isMinLength(2)))('ab')",
+    refused: true,
+  },
+  // A value the schema refuses fails with the schema's error, which is not made here, and
+  // a field left out may or may not be one the schema asks for.
+  {
+    rows: ["library:Schema.*"],
+    js: "Result.isFailure(Schema.decodeUnknownResult(Schema.String)(1))",
+    refused: true,
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Option.isNone(Schema.decodeUnknownOption(Schema.Struct({ a: Schema.Number, b: Schema.String }))({ a: 1 }))",
+    refused: true,
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Schema.decodeUnknownSync(Schema.Number)(1, { errors: 'all' }) === 1",
     refused: true,
   },
   {
