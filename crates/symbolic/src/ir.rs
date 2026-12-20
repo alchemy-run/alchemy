@@ -426,6 +426,12 @@ pub enum Check {
     Multiple(f64),
     /// A list with nothing in it twice.
     Unique,
+    /// What a function of the library says of a value and these: `BigDecimal.isLessThan`.
+    Library(&'static str, &'static str, Vec<Value>),
+    /// An object whose keys a schema takes.
+    Keys(Box<Shape>),
+    /// A list of pairs with no key in two of them.
+    UniqueKey,
     /// Every one of these.
     All(Vec<Check>),
     /// A count of keys between two.

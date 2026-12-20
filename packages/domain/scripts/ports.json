@@ -1612,6 +1612,10 @@
         "source": "d2e373d5010b1649",
         "same": "native"
       },
+      "DurationFromString": {
+        "source": "71b6d12ced3671f1",
+        "same": "native"
+      },
       "encode": {
         "source": "ab3b4c38b6aa2e10",
         "same": "native"
@@ -1716,6 +1720,10 @@
         "source": "0e4be44ab19336c5",
         "same": "native"
       },
+      "isBetweenBigDecimal": {
+        "source": "fb90a1bb195d4cbb",
+        "same": "native"
+      },
       "isBetweenBigInt": {
         "source": "9cdc9a1015908880",
         "same": "native"
@@ -1748,12 +1756,20 @@
         "source": "084f81212b32e3a2",
         "same": "native"
       },
+      "isGreaterThanBigDecimal": {
+        "source": "2420d08456d9c24e",
+        "same": "native"
+      },
       "isGreaterThanBigInt": {
         "source": "8b16b839ab63f0aa",
         "same": "native"
       },
       "isGreaterThanOrEqualTo": {
         "source": "d0a65cacbacfd8da",
+        "same": "native"
+      },
+      "isGreaterThanOrEqualToBigDecimal": {
+        "source": "0f7df6064dc24ae7",
         "same": "native"
       },
       "isGreaterThanOrEqualToBigInt": {
@@ -1780,12 +1796,20 @@
         "source": "b4ef16be6049812d",
         "same": "native"
       },
+      "isLessThanBigDecimal": {
+        "source": "18244c0c5ca81ac6",
+        "same": "native"
+      },
       "isLessThanBigInt": {
         "source": "674d2d7a9f5ab62c",
         "same": "native"
       },
       "isLessThanOrEqualTo": {
         "source": "3dc853de635becf6",
+        "same": "native"
+      },
+      "isLessThanOrEqualToBigDecimal": {
+        "source": "f2dd178a667e7d57",
         "same": "native"
       },
       "isLessThanOrEqualToBigInt": {
@@ -1832,6 +1856,10 @@
         "source": "5742e0b9ffa7b838",
         "same": "native"
       },
+      "isPropertyNames": {
+        "source": "4e478a14b9d92b77",
+        "same": "native"
+      },
       "isSchema": {
         "source": "ead18b61319bb29a",
         "same": "native"
@@ -1870,6 +1898,10 @@
       },
       "isUnique": {
         "source": "b3c2ead82594087b",
+        "same": "native"
+      },
+      "isUniqueKey": {
+        "source": "5ef31090c0e4b971",
         "same": "native"
       },
       "isUppercased": {
@@ -2006,6 +2038,10 @@
       },
       "Rational": {
         "source": "fe99037c50256342",
+        "same": "native"
+      },
+      "RationalFromString": {
+        "source": "2be5fcfda34f5c4f",
         "same": "native"
       },
       "readonlyKey": {

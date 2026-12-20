@@ -2437,6 +2437,21 @@ impl Program {
                         ("make", true),
                         ("toEpochMillis", false),
                     ))),
+                    "RationalFromString" => Some(Shape::Made(Made::From(
+                        "Rational",
+                        "isRational",
+                        Box::new(Shape::Ty(Type::String)),
+                        ("fromString", true),
+                        ("format", false),
+                    ))),
+                    // What a duration is written back as is its own text, which is not followed.
+                    "DurationFromString" => Some(Shape::Made(Made::From(
+                        "Duration",
+                        "isDuration",
+                        Box::new(Shape::Ty(Type::String)),
+                        ("fromInput", true),
+                        ("", false),
+                    ))),
                     "BigDecimalFromString" => Some(Shape::Made(Made::From(
                         "BigDecimal",
                         "isBigDecimal",
@@ -2683,6 +2698,62 @@ impl Program {
                 _ => None,
             },
             "isUnique" => bare(Check::Unique),
+            "isUniqueKey" => bare(Check::UniqueKey),
+            "isPropertyNames" if args.len() == 1 => {
+                Some(Shape::Check(Check::Keys(Box::new(self.shaped(&args[0])?))))
+            }
+            // A decimal held to a bound, by the library's own order of decimals.
+            "isGreaterThanBigDecimal"
+            | "isGreaterThanOrEqualToBigDecimal"
+            | "isLessThanBigDecimal"
+            | "isLessThanOrEqualToBigDecimal"
+                if args.len() == 1 =>
+            {
+                let compare: &'static str = match member {
+                    "isGreaterThanBigDecimal" => "isGreaterThan",
+                    "isGreaterThanOrEqualToBigDecimal" => "isGreaterThanOrEqualTo",
+                    "isLessThanBigDecimal" => "isLessThan",
+                    _ => "isLessThanOrEqualTo",
+                };
+                Some(Shape::Check(Check::Library(
+                    "BigDecimal",
+                    compare,
+                    vec![args[0].clone()],
+                )))
+            }
+            "isBetweenBigDecimal" if args.len() == 1 => {
+                let Value::Obj(options) = &args[0] else {
+                    return None;
+                };
+                let held = |name: &str| self.names.find(name).and_then(|key| options.get(key));
+                let open = |name: &str| match held(name) {
+                    None | Some(Value::Undef) => Some(false),
+                    Some(Value::Bool(open)) => Some(*open),
+                    _ => None,
+                };
+                let least = held("minimum")?.clone();
+                let most = held("maximum")?.clone();
+                Some(Shape::Check(Check::All(vec![
+                    Check::Library(
+                        "BigDecimal",
+                        if open("exclusiveMinimum")? {
+                            "isGreaterThan"
+                        } else {
+                            "isGreaterThanOrEqualTo"
+                        },
+                        vec![least],
+                    ),
+                    Check::Library(
+                        "BigDecimal",
+                        if open("exclusiveMaximum")? {
+                            "isLessThan"
+                        } else {
+                            "isLessThanOrEqualTo"
+                        },
+                        vec![most],
+                    ),
+                ])))
+            }
             "makeFilterGroup" => match args {
                 [Value::Arr(checks)] => checks
                     .iter()
@@ -2897,14 +2968,25 @@ impl Program {
             shape = match (shape, check) {
                 (
                     Shape::Checked(base, mut checks),
-                    check @ (Check::Call(..) | Check::Multiple(_) | Check::Unique),
+                    check @ (Check::Call(..)
+                    | Check::Multiple(_)
+                    | Check::Unique
+                    | Check::Library(..)
+                    | Check::Keys(_)
+                    | Check::UniqueKey),
                 ) => {
                     checks.push(check.clone());
                     Shape::Checked(base, checks)
                 }
-                (shape, check @ (Check::Call(..) | Check::Multiple(_) | Check::Unique)) => {
-                    Shape::Checked(Box::new(shape), vec![check.clone()])
-                }
+                (
+                    shape,
+                    check @ (Check::Call(..)
+                    | Check::Multiple(_)
+                    | Check::Unique
+                    | Check::Library(..)
+                    | Check::Keys(_)
+                    | Check::UniqueKey),
+                ) => Shape::Checked(Box::new(shape), vec![check.clone()]),
                 (Shape::Record(of, min, max), Check::Props(least, most)) => {
                     let (min, max) = between(min, max, *least, *most);
                     Shape::Record(of, min, max)
@@ -4339,6 +4421,9 @@ fn passes(check: &Check, text: &str) -> Option<bool> {
         | Check::Call(..)
         | Check::Multiple(_)
         | Check::Unique
+        | Check::Library(..)
+        | Check::Keys(_)
+        | Check::UniqueKey
         | Check::All(_) => return None,
         Check::Points(least, most) => {
             let count = text.chars().count();
@@ -4903,6 +4988,9 @@ fn made_kept(made: &Made, value: &Value, names: &Names, way: Way, cx: &mut Cx) -
                 if !is(module, guard, cx)? {
                     return Some(None);
                 }
+                if encode.is_empty() {
+                    return None;
+                }
                 let written = library(module, encode, vec![value.clone()], names, cx)?;
                 match handed(written, *encodes, names)? {
                     Some(written) => keep(from, &written, names, way, cx),
@@ -5002,6 +5090,47 @@ fn holds(check: &Check, value: &Value, names: &Names, cx: &mut Cx) -> Option<boo
                 Value::Num(left) => Some(left == 0.0),
                 _ => None,
             }
+        }
+        Check::Library(module, member, args) => {
+            let mut all = vec![value.clone()];
+            all.extend(args.iter().cloned());
+            match library(module, member, all, names, cx)? {
+                Value::Bool(said) => Some(said),
+                _ => None,
+            }
+        }
+        Check::Keys(shape) => {
+            let Value::Obj(obj) = value else {
+                return None;
+            };
+            if obj.class.is_some() || library_made(obj, names) {
+                return None;
+            }
+            for (key, _) in &obj.fields {
+                if keep(shape, &Value::str(names.text(*key)), names, Way::Is, cx)?.is_none() {
+                    return Some(false);
+                }
+            }
+            Some(true)
+        }
+        Check::UniqueKey => {
+            let Value::Arr(items) = value else {
+                return None;
+            };
+            let mut keys = Vec::with_capacity(items.len());
+            for item in items.iter() {
+                let Value::Arr(pair) = item else {
+                    return None;
+                };
+                keys.push(pair.first().cloned().unwrap_or(Value::Undef));
+            }
+            let same = Same::of(names);
+            Some(
+                !keys
+                    .iter()
+                    .enumerate()
+                    .any(|(at, key)| keys[..at].iter().any(|before| equal(before, key, same))),
+            )
         }
         Check::Unique => {
             let Value::Arr(items) = value else {
