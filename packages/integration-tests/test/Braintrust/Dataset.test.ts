@@ -113,6 +113,31 @@ test.provider(
 );
 
 test.provider(
+  "updating a dataset's project keeps the dataset",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const program = (description: string) =>
+        Effect.gen(function* () {
+          const project = yield* Braintrust.Project("Project", { description });
+          return yield* Braintrust.Dataset("Dataset", { projectId: project.projectId });
+        });
+
+      const dataset = yield* stack.deploy(program("first"));
+      const plan = yield* stack.plan(program("second"));
+      expect(plan.resources.Project.action).toBe("update");
+      expect(plan.resources.Dataset.action).toBe("noop");
+      const updated = yield* stack.deploy(program("second"));
+      expect(updated.datasetId).toBe(dataset.datasetId);
+
+      yield* stack.destroy();
+      yield* expectDatasetGone(dataset.datasetId);
+    }),
+  { tags, timeout: 120_000 },
+);
+
+test.provider(
   "renaming an explicitly named dataset keeps its id",
   (stack) =>
     Effect.gen(function* () {

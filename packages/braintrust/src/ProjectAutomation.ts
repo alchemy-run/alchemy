@@ -1,12 +1,17 @@
 import * as projectAutomationsApi from "@distilled.cloud/braintrust/project_automations";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import { deepEqual } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { braintrustName, confirmDeleted, isGeneratedName, sameName } from "./internal/Ownership.ts";
+import {
+  braintrustName,
+  confirmDeleted,
+  isGeneratedName,
+  parentChange,
+} from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface ProjectAutomationProps {
@@ -163,18 +168,7 @@ export const ProjectAutomationProvider = () =>
       return {
         stables: ["projectAutomationId", "projectId"],
         diff: Effect.fn(function* ({ news, olds }) {
-          if ("projectId" in news) {
-            // An id that resolves only at apply may name a new parent or the
-            // same one, and apply doesn't diff again, so the move is planned
-            // as a replace now.
-            if (!isResolved(news.projectId)) {
-              return { action: "replace", deleteFirst: sameName(news.name, olds.name) } as const;
-            }
-            // Compared before the other props resolve: with one unresolved,
-            // the engine plans an update, which would create the object in the
-            // new parent and leave the old one behind.
-            if (news.projectId !== olds.projectId) return { action: "replace" } as const;
-          }
+          return parentChange(news, olds, ["projectId"], "name");
         }),
         lookup: Effect.fn(function* ({ projectId, name }) {
           const automation = yield* findByName(projectId, name);

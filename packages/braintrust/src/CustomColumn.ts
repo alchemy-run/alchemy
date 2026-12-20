@@ -4,7 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { braintrustName, confirmDeleted, sameName } from "./internal/Ownership.ts";
+import { braintrustName, confirmDeleted, parentChange, sameName } from "./internal/Ownership.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface CustomColumnProps {
@@ -214,31 +214,17 @@ export const CustomColumnProvider = () =>
       return {
         stables: ["customColumnId", "objectType", "objectId", "subtype", "variant"],
         diff: Effect.fn(function* ({ news, olds }) {
-          if ("objectId" in news && "objectType" in news && "subtype" in news) {
-            // A table that resolves only at apply may be a new one or the same
-            // one, and apply doesn't diff again, so the move is planned as a
-            // replace now.
-            if (
-              !isResolved(news.objectId) ||
-              !isResolved(news.objectType) ||
-              !isResolved(news.subtype) ||
-              !isResolved(news.variant)
-            ) {
-              return { action: "replace", deleteFirst: sameName(news.name, olds.name) } as const;
-            }
-            // Compared before the other props resolve: with one unresolved,
-            // the engine plans an update, which would create the object in the
-            // new parent and leave the old one behind.
-            if (
-              news.objectType !== olds.objectType ||
-              news.objectId !== olds.objectId ||
-              news.subtype !== olds.subtype ||
-              // Setting the variant Braintrust defaults to is not a change.
-              (news.variant ?? (news.subtype || news.objectType)) !==
-                (olds.variant ?? (olds.subtype || olds.objectType))
-            ) {
-              return { action: "replace" } as const;
-            }
+          const moved = parentChange(news, olds, ["objectType", "objectId", "subtype"], "name");
+          if (moved || !("subtype" in news)) return moved;
+          if (!isResolved(news.variant)) {
+            return { action: "replace", deleteFirst: sameName(news.name, olds.name) } as const;
+          }
+          // Setting the variant Braintrust defaults to is not a change.
+          if (
+            (news.variant ?? (news.subtype || news.objectType)) !==
+            (olds.variant ?? (olds.subtype || olds.objectType))
+          ) {
+            return { action: "replace" } as const;
           }
         }),
         lookup: Effect.fn(function* ({ name, ...table }) {
