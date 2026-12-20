@@ -268,6 +268,50 @@ pub struct Described {
     pub tag: Option<Arc<str>>,
     /// The cases of a `Schema.TaggedUnion`, each by its tag, in the order they are written.
     pub cases: Vec<(Arc<str>, Arc<Described>)>,
+    /// What it is to `Schema.is` and to decoding, where that reads more than the type says:
+    /// a field that may be left out, a text held to a length.
+    pub shape: Option<Arc<Shape>>,
+}
+
+/// A schema as it is asked of a value that is known whole: more than a proof reads of one.
+#[derive(Clone)]
+pub enum Shape {
+    /// What the type says, where it is read whole.
+    Ty(crate::model::Type),
+    /// Anything at all: `Schema.Unknown`.
+    Unknown,
+    /// A text, held to checks.
+    Str(Vec<Check>),
+    /// A list of one kind of thing, of a length between two.
+    List(Box<Shape>, usize, Option<usize>),
+    /// A list of this many things, each its own kind.
+    Tuple(Vec<Shape>),
+    /// An object of any text keys, each holding one kind of thing.
+    Record(Box<Shape>),
+    /// An object with these fields, in the order they are declared.
+    Struct(Vec<(Arc<str>, Shape)>),
+    Union(Vec<Shape>),
+    /// A field that may be left out.
+    Optional(Box<Shape>),
+    /// No schema: a check one is held to.
+    Check(Check),
+}
+
+/// What a text or a list is held to.
+#[derive(Clone)]
+pub enum Check {
+    /// A length between two.
+    Len(usize, Option<usize>),
+    StartsWith(Arc<str>),
+    EndsWith(Arc<str>),
+    Includes(Arc<str>),
+    Trimmed,
+    Lower,
+    Upper,
+    Capitalized,
+    Uncapitalized,
+    /// A check of a number, which the type holds: here only so that it is known for a check.
+    Number,
 }
 
 pub enum Effect {

@@ -1123,24 +1123,42 @@ impl Program {
                     },
                     // Whether a value is what a schema says, where the schema is read whole.
                     ("Schema", "is") => match args.first() {
-                        Some(schema @ Value::Lib(_)) if args.len() == 1 => {
-                            let ty = self.described(schema);
-                            if whole(&ty) {
-                                Ok(lib(Lib::Is(Arc::new(Described {
-                                    ty,
+                        Some(schema @ Value::Lib(_)) if args.len() == 1 => match self.shaped(schema) {
+                            Some(Shape::Ty(ty)) => Ok(lib(Lib::Is(Arc::new(Described {
+                                ty,
+                                tag: None,
+                                cases: Vec::new(),
+                                shape: None,
+                            })))),
+                            Some(shape) => Ok(lib(Lib::Decode(
+                                Arc::new(Described {
+                                    ty: Type::Any,
                                     tag: None,
                                     cases: Vec::new(),
-                                }))))
-                            } else {
-                                unread(line, "Schema.is of a schema the engine does not read whole")
-                            }
-                        }
+                                    shape: Some(Arc::new(shape)),
+                                }),
+                                self.names.met("is"),
+                            ))),
+                            None => unread(line, "Schema.is of a schema the engine does not read whole"),
+                        },
                         _ => unread(line, "Schema.is of something that is no schema"),
                     },
                     ("Schema", "isSchema" | "isSchemaError") => match (member, args.first()) {
+                        // A check is a schema to the engine and none to the library: what is
+                        // one is said only where it is read as one or the other.
+                        ("isSchema", Some(Value::Lib(inner)))
+                            if matches!(&**inner, Lib::Schema(described)
+                                if matches!(described.shape.as_deref(), Some(Shape::Check(_)))) =>
+                        {
+                            Ok(Value::Bool(false))
+                        }
                         ("isSchema", Some(schema @ Value::Lib(inner)))
-                            if matches!(&**inner, Lib::Schema(_))
-                                || !matches!(self.described(schema), Type::Any) =>
+                            if match &**inner {
+                                Lib::Schema(described) => {
+                                    described.shape.is_some() || !matches!(described.ty, Type::Any)
+                                }
+                                _ => self.shaped(schema).is_some(),
+                            } =>
                         {
                             Ok(Value::Bool(true))
                         }
@@ -1153,16 +1171,16 @@ impl Program {
                     // which changes nothing of what it keeps.
                     ("Schema", member)
                         if args.len() == 1
-                            && matches!(args[0], Value::Lib(_))
                             && SCHEMA_CODECS.contains(&member)
-                            && whole(&self.described(&args[0])) =>
+                            && self.shaped(&args[0]).is_some() =>
                     {
-                        let ty = self.described(&args[0]);
+                        let shape = self.shaped(&args[0]);
                         Ok(lib(Lib::Decode(
                             Arc::new(Described {
-                                ty,
+                                ty: Type::Any,
                                 tag: None,
                                 cases: Vec::new(),
+                                shape: shape.map(Arc::new),
                             }),
                             self.names.met(member),
                         )))
@@ -1172,10 +1190,22 @@ impl Program {
                     ("Schema", member) if SCHEMA_ANSWERS.contains(&member) => {
                         unread(line, format!("Schema.{member}, which the engine does not run"))
                     }
-                    ("Schema", member) => Ok(match self.declared(member, &args) {
-                        Some(described) => lib(Lib::Schema(Arc::new(described))),
-                        None => Value::Lib(callee.clone()),
-                    }),
+                    ("Schema", member) => {
+                        let shape = self.shape_of(member, &args).map(Arc::new);
+                        Ok(match (self.declared(member, &args), shape) {
+                            (Some(mut described), shape) => {
+                                described.shape = shape;
+                                lib(Lib::Schema(Arc::new(described)))
+                            }
+                            (None, Some(shape)) => lib(Lib::Schema(Arc::new(Described {
+                                ty: Type::Any,
+                                tag: None,
+                                cases: Vec::new(),
+                                shape: Some(shape),
+                            }))),
+                            (None, None) => Value::Lib(callee.clone()),
+                        })
+                    }
                     // `Predicate.isTagged(value, tag)`, or with the tag alone, what asks it.
                     ("Predicate", "isTagged") => match (args.len(), first(&mut args), first(&mut args)) {
                         (1, Value::Str(tag), _) => Ok(lib(Lib::Tagged(vec![tag], false))),
@@ -1234,8 +1264,14 @@ impl Program {
                     return unread(line, "a schema asked with options");
                 }
                 let member = self.names.text(*member);
-                match (kept(&described.ty, &first(&mut args), &self.names), member) {
+                let value = first(&mut args);
+                let read = match &described.shape {
+                    Some(shape) => keep(shape, &value, &self.names),
+                    None => kept(&described.ty, &value, &self.names),
+                };
+                match (read, member) {
                     (None, _) => unread(line, "a value a schema is not followed over"),
+                    (Some(read), "is") => Ok(Value::Bool(read.is_some())),
                     (Some(Some(value)), member) if member.ends_with("Option") => Ok(self.some(value)),
                     (Some(None), member) if member.ends_with("Option") => {
                         Ok(self.tagged("None", "value", Value::Undef))
@@ -1343,12 +1379,14 @@ impl Program {
                                 ty: Type::Any,
                                 tag: None,
                                 cases: Vec::new(),
+                                shape: self.shape_checked(receiver, &args).map(Arc::new),
                             },
                         )))),
                         _ => lib(Lib::Schema(Arc::new(Described {
                             ty: Type::Any,
                             tag: None,
                             cases: Vec::new(),
+                            shape: None,
                         }))),
                     });
                 }
@@ -1369,6 +1407,7 @@ impl Program {
                                 ty: Type::Any,
                                 tag: described.tag.clone(),
                                 cases: described.cases.clone(),
+                                shape: self.shape_checked(receiver, &args).map(Arc::new),
                             }),
                         )))),
                         ("isAnyOf", _) => match args.first() {
@@ -1398,6 +1437,7 @@ impl Program {
                             ty: Type::Any,
                             tag: None,
                             cases: Vec::new(),
+                            shape: None,
                         })))),
                     };
                 }
@@ -2125,6 +2165,189 @@ impl Program {
         }
     }
 
+    /// What a schema is to `Schema.is` and to decoding, where it is read.
+    pub(crate) fn shaped(&self, schema: &Value) -> Option<Shape> {
+        let Value::Lib(inner) = schema else {
+            return None;
+        };
+        let typed = |ty: Type| whole(&ty).then_some(Shape::Ty(ty));
+        match &**inner {
+            Lib::Schema(described) => match &described.shape {
+                Some(shape) if !matches!(**shape, Shape::Check(_)) => Some((**shape).clone()),
+                Some(_) => None,
+                None => typed(described.ty.clone()),
+            },
+            Lib::Member(module, member) if self.names.text(*module) == "Schema" => {
+                match self.names.text(*member) {
+                    "NonEmptyString" => Some(Shape::Str(vec![Check::Len(1, None)])),
+                    "Char" => Some(Shape::Str(vec![Check::Len(1, Some(1))])),
+                    "Trimmed" => Some(Shape::Str(vec![Check::Trimmed])),
+                    "Unknown" | "Any" => Some(Shape::Unknown),
+                    _ => typed(self.described(schema)),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// `Schema.member(...args)` as `Schema.is` and decoding read it: nothing where a part of
+    /// it is not read.
+    fn shape_of(&self, member: &str, args: &[Value]) -> Option<Shape> {
+        let fields = |given: &Value, tag: Option<&str>| {
+            let Value::Obj(given) = given else {
+                return None;
+            };
+            let mut fields = Vec::with_capacity(given.fields.len() + 1);
+            if let Some(tag) = tag {
+                fields.push((
+                    Arc::from("_tag"),
+                    Shape::Ty(Type::Lit {
+                        value: serde_json::Value::String(tag.to_string()),
+                    }),
+                ));
+            }
+            for (name, schema) in &given.fields {
+                fields.push((Arc::from(self.names.text(*name)), self.shaped(schema)?));
+            }
+            Some(Shape::Struct(fields))
+        };
+        let length = |at: usize| match args.get(at) {
+            Some(Value::Num(length))
+                if length.fract() == 0.0 && *length >= 0.0 && *length <= 4294967295.0 =>
+            {
+                Some(*length as usize)
+            }
+            _ => None,
+        };
+        let text = |check: fn(Arc<str>) -> Check| match args {
+            [Value::Str(text)] => Some(Shape::Check(check(text.clone()))),
+            _ => None,
+        };
+        let bare = |check: Check| args.is_empty().then_some(Shape::Check(check));
+        let with = |others: Vec<Shape>| {
+            let mut of = vec![self.shaped(args.first()?)?];
+            of.extend(others);
+            (args.len() == 1).then_some(Shape::Union(of))
+        };
+        match member {
+            "Struct" if args.len() == 1 => fields(&args[0], None),
+            "TaggedStruct" if args.len() == 2 => match &args[0] {
+                Value::Str(tag) => fields(&args[1], Some(tag)),
+                _ => None,
+            },
+            "TaggedUnion" if args.len() == 1 => {
+                let Value::Obj(given) = &args[0] else {
+                    return None;
+                };
+                given
+                    .fields
+                    .iter()
+                    .map(|(name, of)| fields(of, Some(self.names.text(*name))))
+                    .collect::<Option<_>>()
+                    .map(Shape::Union)
+            }
+            "Union" if args.len() == 1 => match &args[0] {
+                Value::Arr(members) => members
+                    .iter()
+                    .map(|member| self.shaped(member))
+                    .collect::<Option<_>>()
+                    .map(Shape::Union),
+                _ => None,
+            },
+            "Tuple" if args.len() == 1 => match &args[0] {
+                Value::Arr(members) => members
+                    .iter()
+                    .map(|member| self.shaped(member))
+                    .collect::<Option<_>>()
+                    .map(Shape::Tuple),
+                _ => None,
+            },
+            "Array" | "NonEmptyArray" if args.len() == 1 => Some(Shape::List(
+                Box::new(self.shaped(&args[0])?),
+                usize::from(member == "NonEmptyArray"),
+                None,
+            )),
+            // An object of any keys: only where a key is any text.
+            "Record" if args.len() == 2 => match &args[0] {
+                Value::Lib(key)
+                    if matches!(&**key, Lib::Member(module, member)
+                        if self.names.text(*module) == "Schema" && self.names.text(*member) == "String") =>
+                {
+                    Some(Shape::Record(Box::new(self.shaped(&args[1])?)))
+                }
+                _ => None,
+            },
+            "NullOr" => with(vec![Shape::Ty(Type::Null)]),
+            "UndefinedOr" => with(vec![Shape::Ty(Type::Undef)]),
+            "NullishOr" => with(vec![Shape::Ty(Type::Null), Shape::Ty(Type::Undef)]),
+            "optional" => with(vec![Shape::Ty(Type::Undef)]).map(|of| Shape::Optional(Box::new(of))),
+            "optionalKey" if args.len() == 1 => Some(Shape::Optional(Box::new(self.shaped(&args[0])?))),
+            "isGreaterThan"
+            | "isGreaterThanOrEqualTo"
+            | "isLessThan"
+            | "isLessThanOrEqualTo"
+            | "isBetween"
+            | "isInt"
+            | "isFinite"
+            | "isInt32"
+            | "isUint32" => Some(Shape::Check(Check::Number)),
+            "isMinLength" if args.len() == 1 => Some(Shape::Check(Check::Len(length(0)?, None))),
+            "isMaxLength" if args.len() == 1 => Some(Shape::Check(Check::Len(0, Some(length(0)?)))),
+            "isBetweenLength" if args.len() == 2 => {
+                Some(Shape::Check(Check::Len(length(0)?, Some(length(1)?))))
+            }
+            "isNonEmpty" => bare(Check::Len(1, None)),
+            "isStartingWith" => text(Check::StartsWith),
+            "isEndingWith" => text(Check::EndsWith),
+            "isIncluding" => text(Check::Includes),
+            "isTrimmed" => bare(Check::Trimmed),
+            "isLowercased" => bare(Check::Lower),
+            "isUppercased" => bare(Check::Upper),
+            "isCapitalized" => bare(Check::Capitalized),
+            "isUncapitalized" => bare(Check::Uncapitalized),
+            _ => None,
+        }
+    }
+
+    /// A schema held to checks of a text or of a list, as `Schema.is` and decoding read it.
+    fn shape_checked(&self, schema: &Value, checks: &[Value]) -> Option<Shape> {
+        let mut shape = self.shaped(schema)?;
+        for check in checks {
+            let Value::Lib(inner) = check else {
+                return None;
+            };
+            let Lib::Schema(described) = &**inner else {
+                return None;
+            };
+            let Some(Shape::Check(check)) = described.shape.as_deref() else {
+                return None;
+            };
+            if matches!(check, Check::Number) {
+                return None;
+            }
+            shape = match (shape, check) {
+                (Shape::Ty(Type::String), check) => Shape::Str(vec![check.clone()]),
+                (Shape::Str(mut checks), check) => {
+                    checks.push(check.clone());
+                    Shape::Str(checks)
+                }
+                (Shape::Ty(Type::List { of }), Check::Len(least, most)) => {
+                    Shape::List(Box::new(Shape::Ty(*of)), *least, *most)
+                }
+                (Shape::List(of, min, max), Check::Len(least, most)) => Shape::List(
+                    of,
+                    min.max(*least),
+                    match (max, *most) {
+                        (Some(held), Some(most)) => Some(held.min(most)),
+                        (held, most) => held.or(most),
+                    },
+                ),
+                _ => return None,
+            };
+        }
+        Some(shape)
+    }
+
     /// `Schema.member(...args)`, where what it makes is read: the rest stay what they were,
     /// schemas nothing is asked of.
     pub(crate) fn declared(&self, member: &str, args: &[Value]) -> Option<Described> {
@@ -2132,6 +2355,7 @@ impl Program {
             ty,
             tag: None,
             cases: Vec::new(),
+            shape: None,
         };
         let literal = |value: &Value| {
             Some(Type::Lit {
@@ -2185,6 +2409,7 @@ impl Program {
                     ty: fields(args.get(1)?, args.first())?,
                     tag: Some(tag.clone()),
                     cases: Vec::new(),
+                    shape: None,
                 })
             }
             "TaggedUnion" => {
@@ -2200,6 +2425,7 @@ impl Program {
                             ty: fields(of, Some(&Value::Str(tag.clone())))?,
                             tag: Some(tag),
                             cases: Vec::new(),
+                            shape: None,
                         }),
                     ));
                 }
@@ -2209,6 +2435,7 @@ impl Program {
                     },
                     tag: None,
                     cases,
+                    shape: None,
                 })
             }
             "Union" => match args.first() {
@@ -2347,6 +2574,7 @@ impl Program {
             },
             tag: None,
             cases: Vec::new(),
+            shape: None,
         })
     }
 
@@ -3503,11 +3731,169 @@ const SCHEMA_CODECS: &[&str] = &[
     "encodeUnknownSync",
 ];
 
+/// Whether a text passes a check: nothing where that turns on how letters outside ASCII are
+/// cased or trimmed, which is not followed.
+fn passes(check: &Check, text: &str) -> Option<bool> {
+    let blank = |c: char| matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ');
+    Some(match check {
+        Check::Number => return None,
+        Check::Len(least, most) => {
+            let length = text.encode_utf16().count();
+            length >= *least && most.is_none_or(|most| length <= most)
+        }
+        Check::StartsWith(start) => text.starts_with(&**start),
+        Check::EndsWith(end) => text.ends_with(&**end),
+        Check::Includes(part) => text.contains(&**part),
+        Check::Trimmed => {
+            let ends = [text.chars().next(), text.chars().next_back()];
+            if ends.iter().flatten().any(|c| !c.is_ascii()) {
+                return None;
+            }
+            !ends.iter().flatten().any(|c| blank(*c))
+        }
+        Check::Lower | Check::Upper => {
+            if !text.is_ascii() {
+                return None;
+            }
+            match check {
+                Check::Lower => text.to_ascii_lowercase() == text,
+                _ => text.to_ascii_uppercase() == text,
+            }
+        }
+        Check::Capitalized | Check::Uncapitalized => match text.chars().next() {
+            None => true,
+            Some(first) if !first.is_ascii() => return None,
+            Some(first) => match check {
+                Check::Capitalized => first.to_ascii_uppercase() == first,
+                _ => first.to_ascii_lowercase() == first,
+            },
+        },
+    })
+}
+
+/// A value as a schema keeps it, where the schema is read as `Schema.is` and decoding read
+/// one: nothing where the schema refuses it, and nothing at all where that is not followed.
+fn keep(shape: &Shape, value: &Value, names: &Names) -> Option<Option<Value>> {
+    let nothing = matches!(value, Value::Null | Value::Undef);
+    match (shape, value) {
+        (Shape::Ty(ty), value) => kept(ty, value, names),
+        (Shape::Unknown, value) => Some(Some(value.clone())),
+        (Shape::Optional(inner), value) => keep(inner, value, names),
+        (Shape::Check(_), _) => None,
+        (Shape::Str(checks), Value::Str(text)) => {
+            for check in checks {
+                if !passes(check, text)? {
+                    return Some(None);
+                }
+            }
+            Some(Some(value.clone()))
+        }
+        (Shape::Str(_), _) => Some(None),
+        (Shape::List(of, least, most), Value::Arr(items)) => {
+            if items.len() < *least || most.is_some_and(|most| items.len() > most) {
+                return Some(None);
+            }
+            let mut made = Vec::with_capacity(items.len());
+            let mut refused = false;
+            for item in items.iter() {
+                match keep(of, item, names)? {
+                    Some(value) => made.push(value),
+                    None => refused = true,
+                }
+            }
+            Some((!refused).then(|| Value::Arr(Arc::new(made))))
+        }
+        (Shape::Tuple(of), Value::Arr(items)) => {
+            if items.len() != of.len() {
+                return Some(None);
+            }
+            let mut made = Vec::with_capacity(items.len());
+            let mut refused = false;
+            for (of, item) in of.iter().zip(items.iter()) {
+                match keep(of, item, names)? {
+                    Some(value) => made.push(value),
+                    None => refused = true,
+                }
+            }
+            Some((!refused).then(|| Value::Arr(Arc::new(made))))
+        }
+        (Shape::List(..) | Shape::Tuple(_), _) => Some(None),
+        (Shape::Record(of), Value::Obj(obj)) => {
+            // What a class made, or the library, holds keys that are not followed here.
+            let made = names.find("_tag").and_then(|tag| obj.get(tag)).is_some_and(|tag| {
+                matches!(tag, Value::Str(tag) if matches!(&**tag, "Some" | "None" | "Success" | "Failure"))
+            });
+            if obj.class.is_some() || made {
+                return None;
+            }
+            let mut made = Vec::with_capacity(obj.fields.len());
+            let mut refused = false;
+            for (key, held) in &obj.fields {
+                match keep(of, held, names)? {
+                    Some(value) => made.push((*key, value)),
+                    None => refused = true,
+                }
+            }
+            Some((!refused).then(|| {
+                Value::Obj(Arc::new(Obj {
+                    class: None,
+                    fields: made,
+                }))
+            }))
+        }
+        (Shape::Record(_), _) => Some(None),
+        // Anything that is not nothing is a struct that asks for no field, and is kept as
+        // it is.
+        (Shape::Struct(fields), value) if fields.is_empty() => Some((!nothing).then(|| value.clone())),
+        (Shape::Struct(fields), Value::Obj(obj)) => {
+            // What a class made is not what a struct gives back.
+            if obj.class.is_some() {
+                return None;
+            }
+            let mut made = Vec::with_capacity(fields.len());
+            let mut refused = false;
+            for (name, inner) in fields {
+                let held = names
+                    .find(name)
+                    .and_then(|key| obj.get(key).map(|held| (key, held)));
+                match (held, inner) {
+                    (Some((key, held)), inner) => match keep(inner, held, names)? {
+                        Some(value) => made.push((key, value)),
+                        None => refused = true,
+                    },
+                    (None, Shape::Optional(_)) => {}
+                    (None, _) => refused = true,
+                }
+            }
+            Some((!refused).then(|| {
+                Value::Obj(Arc::new(Obj {
+                    class: None,
+                    fields: made,
+                }))
+            }))
+        }
+        (Shape::Struct(_), _) => Some(None),
+        (Shape::Union(of), value) => {
+            for inner in of {
+                if let Some(value) = keep(inner, value, names)? {
+                    return Some(Some(value));
+                }
+            }
+            Some(None)
+        }
+    }
+}
+
 /// A value as a schema read whole keeps it: itself, a struct with the fields the schema
 /// declares in the order it declares them, and a union as the first of its cases that takes
 /// it. Nothing where the schema refuses it, and nothing at all where that is not followed.
 fn kept(ty: &Type, value: &Value, names: &Names) -> Option<Option<Value>> {
     match (ty, value) {
+        // Anything that is not nothing is a struct that asks for no field, and is kept as
+        // it is.
+        (Type::Struct { fields, .. }, value) if fields.is_empty() => {
+            Some((!matches!(value, Value::Null | Value::Undef)).then(|| value.clone()))
+        }
         (Type::Struct { fields, .. }, Value::Obj(obj)) => {
             // What a class made is not what a struct gives back.
             if obj.class.is_some() {

@@ -766,16 +766,16 @@ export const cases: ReadonlyArray<Case> = [
   },
   {
     rows: ["library:Schema.*"],
-    js: "Option.isSome(Schema.decodeUnknownOption(Schema.String.check(Schema.isMinLength(1)))('a'))",
+    js: "Option.isSome(Schema.decodeUnknownOption(Schema.String.check(Schema.isLowercased()))('\\u00e9'))",
     refused: true,
   },
   {
     rows: ["library:Schema.*"],
-    js: "Schema.is(Schema.String.check(Schema.isMinLength(2)))('ab')",
+    js: "Schema.is(Schema.String.check(Schema.isPattern(/a/)))('ab')",
     refused: true,
   },
   // A value the schema refuses fails with the schema's error, which is not made here, and
-  // a field left out may or may not be one the schema asks for.
+  // what the library made holds keys a record is not followed over.
   {
     rows: ["library:Schema.*"],
     js: "Result.isFailure(Schema.decodeUnknownResult(Schema.String)(1))",
@@ -783,7 +783,7 @@ export const cases: ReadonlyArray<Case> = [
   },
   {
     rows: ["library:Schema.*"],
-    js: "Option.isNone(Schema.decodeUnknownOption(Schema.Struct({ a: Schema.Number, b: Schema.String }))({ a: 1 }))",
+    js: "Option.isSome(Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))(Option.some(1)))",
     refused: true,
   },
   {

@@ -1467,12 +1467,20 @@
     },
     "Layer": {},
     "Schema": {
+      "Any": {
+        "source": "594d2ef4ec42861a",
+        "same": "native"
+      },
       "Array": {
         "source": "5284f9b12219fca3",
         "same": "native"
       },
       "Boolean": {
         "source": "5d3faba66d49e401",
+        "same": "native"
+      },
+      "Char": {
+        "source": "0434986eef653e89",
         "same": "native"
       },
       "decodeOption": {
@@ -1539,6 +1547,18 @@
         "source": "0e4be44ab19336c5",
         "same": "native"
       },
+      "isBetweenLength": {
+        "source": "ed1fc7e3190dad55",
+        "same": "native"
+      },
+      "isCapitalized": {
+        "source": "858a4b3df8f5f7ba",
+        "same": "native"
+      },
+      "isEndingWith": {
+        "source": "8bdd974353c0ae1f",
+        "same": "native"
+      },
       "isFinite": {
         "source": "f578c5a561675a68",
         "same": "native"
@@ -1549,6 +1569,10 @@
       },
       "isGreaterThanOrEqualTo": {
         "source": "d0a65cacbacfd8da",
+        "same": "native"
+      },
+      "isIncluding": {
+        "source": "65cfa00dec81caeb",
         "same": "native"
       },
       "isInt": {
@@ -1567,6 +1591,22 @@
         "source": "3dc853de635becf6",
         "same": "native"
       },
+      "isLowercased": {
+        "source": "d2725add6c84e62e",
+        "same": "native"
+      },
+      "isMaxLength": {
+        "source": "f6c724c963452974",
+        "same": "native"
+      },
+      "isMinLength": {
+        "source": "b5f91eaebd4ab34e",
+        "same": "native"
+      },
+      "isNonEmpty": {
+        "source": "d747ea146a5f0186",
+        "same": "native"
+      },
       "isSchema": {
         "source": "ead18b61319bb29a",
         "same": "native"
@@ -1575,8 +1615,24 @@
         "source": "262b9bcd8f1b71d8",
         "same": "native"
       },
+      "isStartingWith": {
+        "source": "6279d237d53757cf",
+        "same": "native"
+      },
+      "isTrimmed": {
+        "source": "3bd70098964ca18c",
+        "same": "native"
+      },
       "isUint32": {
         "source": "8ce42e2aa06f8e99",
+        "same": "native"
+      },
+      "isUncapitalized": {
+        "source": "aa3263e80b7ecf07",
+        "same": "native"
+      },
+      "isUppercased": {
+        "source": "060e42489c7f4d01",
         "same": "native"
       },
       "Literal": {
@@ -1589,6 +1645,14 @@
       },
       "Natural": {
         "source": "b3592266a826d4bb",
+        "same": "native"
+      },
+      "NonEmptyArray": {
+        "source": "80c56eb024607786",
+        "same": "native"
+      },
+      "NonEmptyString": {
+        "source": "8dc42385a097a5c8",
         "same": "native"
       },
       "Null": {
@@ -1611,8 +1675,16 @@
         "source": "44ab00c6aa951bd5",
         "same": "native"
       },
+      "optionalKey": {
+        "source": "2c28ebf83658c89f",
+        "same": "native"
+      },
       "Port": {
         "source": "a5dc775b0256e1e2",
+        "same": "native"
+      },
+      "Record": {
+        "source": "92f7c72046980d2e",
         "same": "native"
       },
       "String": {
@@ -1627,6 +1699,18 @@
         "source": "5fa0418bcf43e6c8",
         "same": "native"
       },
+      "TaggedUnion": {
+        "source": "245f9900e5fd928e",
+        "same": "native"
+      },
+      "Trimmed": {
+        "source": "f49dbf98484b005b",
+        "same": "native"
+      },
+      "Tuple": {
+        "source": "81e328db4a036548",
+        "same": "native"
+      },
       "Undefined": {
         "source": "011fa79f31d5cc83",
         "same": "native"
@@ -1637,6 +1721,10 @@
       },
       "Union": {
         "source": "22a204bb5a8c5eb1",
+        "same": "native"
+      },
+      "Unknown": {
+        "source": "fd28124d2dd8c5d4",
         "same": "native"
       }
     },
