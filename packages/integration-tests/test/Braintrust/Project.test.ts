@@ -2,6 +2,7 @@ import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as experimentsApi from "@distilled.cloud/braintrust/experiments";
+import * as groupsApi from "@distilled.cloud/braintrust/groups";
 import * as projectGroupsApi from "@distilled.cloud/braintrust/project_groups";
 import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
@@ -10,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { testName } from "../names.ts";
-import { eventually, expectFound } from "./lookup.ts";
+import { eventually, expectFound, ownersGroupOf } from "./lookup.ts";
 
 const { test } = Test.make({ providers: Braintrust.providers() });
 
@@ -195,8 +196,11 @@ test.provider(
         (yield* projectGroupsApi.getProjectGroup({ project_group_id: groupId })).member_projects,
       ).toEqual([project.projectId]);
 
+      // Braintrust's owners group outlives the project group; the test made it.
+      const owners = yield* ownersGroupOf(groupId);
       yield* stack.destroy();
       yield* expectProjectGone(project.projectId);
+      yield* groupsApi.deleteGroup({ group_id: owners });
     }),
   { tags, timeout: 120_000 },
 );
