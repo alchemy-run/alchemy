@@ -141,7 +141,11 @@ pub const ROWS: &[Row] = &[
     runs("literal", "null", "null"),
     runs("literal", "undefined", "undefined"),
     runs("literal", "bigint", "1n: a whole number of any size"),
-    refused("literal", "regex", "/a/"),
+    runs(
+        "literal",
+        "regex",
+        "/a+/g: a regular expression, matched as JavaScript matches one. Not the v and d flags, \\p{…}, or one that remembers where it left off",
+    ),
     // Operators.
     runs(
         "binary",

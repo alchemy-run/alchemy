@@ -134,9 +134,22 @@ const TEST262: Corpus = {
       "replaceAll",
       "concat",
     ].map((name) => `test/built-ins/String/prototype/${name}`),
+    ...["match", "matchAll", "search"].map((name) => `test/built-ins/String/prototype/${name}`),
+    // Regular expressions: how one matches, and what it and a text are asked of each other.
+    "test/built-ins/RegExp",
     ...["keys", "values", "entries"].map((name) => `test/built-ins/Object/${name}`),
     "test/built-ins/Array/isArray",
   ],
+};
+
+/**
+ * The files of a directory that are held to, where not all of it is: of `RegExp`, how a
+ * pattern matches and what one is asked. The rest is of what the engine refuses whole
+ * (`\\p{…}`, the `v` and `d` flags), in thousands of files written by a program.
+ */
+const WITHIN: Readonly<Record<string, RegExp>> = {
+  "test/built-ins/RegExp":
+    /^(S15\.10\.2|prototype\/exec\/|prototype\/test\/|named-groups\/|lookBehind\/|dotall\/)/,
 };
 
 /** The tests of the library, at the commit each version of it was released from. */
@@ -344,12 +357,14 @@ it.effect(
       const tally: Record<string, { units: number; run: number }> = {};
       const wrong: Array<string> = [];
       for (const directory of TEST262.directories) {
-        const units = filesUnder(path.join(home, directory), ".js").flatMap((file) =>
-          test262Units(
-            `${directory.replace("test/", "")}/${file}`,
-            fs.readFileSync(path.join(home, directory, file), "utf8"),
-          ),
-        );
+        const units = filesUnder(path.join(home, directory), ".js")
+          .filter((file) => WITHIN[directory]?.test(file) ?? true)
+          .flatMap((file) =>
+            test262Units(
+              `${directory.replace("test/", "")}/${file}`,
+              fs.readFileSync(path.join(home, directory, file), "utf8"),
+            ),
+          );
         let held = { units: 0, run: 0 };
         // A model holds so many rules: a directory with more is several.
         for (let from = 0; from < units.length; from += 400) {

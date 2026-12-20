@@ -101,11 +101,11 @@
   },
   "language/expressions/optional-chaining": {
     "units": 91,
-    "run": 43
+    "run": 44
   },
   "language/expressions/arrow-function": {
     "units": 79,
-    "run": 47
+    "run": 49
   },
   "language/expressions/function": {
     "units": 24,
@@ -345,7 +345,7 @@
   },
   "built-ins/String/prototype/split": {
     "units": 385,
-    "run": 26
+    "run": 62
   },
   "built-ins/String/prototype/slice": {
     "units": 29,
@@ -393,7 +393,7 @@
   },
   "built-ins/String/prototype/replace": {
     "units": 102,
-    "run": 0
+    "run": 66
   },
   "built-ins/String/prototype/replaceAll": {
     "units": 102,
@@ -402,6 +402,22 @@
   "built-ins/String/prototype/concat": {
     "units": 19,
     "run": 4
+  },
+  "built-ins/String/prototype/match": {
+    "units": 101,
+    "run": 13
+  },
+  "built-ins/String/prototype/matchAll": {
+    "units": 22,
+    "run": 0
+  },
+  "built-ins/String/prototype/search": {
+    "units": 57,
+    "run": 1
+  },
+  "built-ins/RegExp": {
+    "units": 1307,
+    "run": 228
   },
   "built-ins/Object/keys": {
     "units": 86,

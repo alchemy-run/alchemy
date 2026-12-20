@@ -16,6 +16,7 @@ mod optic;
 mod prelude;
 mod prove;
 mod reads;
+mod regex;
 mod scope;
 mod support;
 
@@ -27,6 +28,19 @@ use std::io::Read;
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    // Code is read and run by functions that call themselves, as deep as it is nested: on a
+    // stack with room for code nested thousands deep.
+    let ran = std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(run)
+        .expect("a thread to run on")
+        .join();
+    if ran.is_err() {
+        std::process::exit(101);
+    }
+}
+
+fn run() {
     // What it runs and what it refuses, for the tests and the docs: asked with no request.
     if std::env::args().any(|arg| arg == "--support") {
         println!("{}", support::json());

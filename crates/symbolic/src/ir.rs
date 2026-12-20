@@ -253,6 +253,8 @@ pub enum Lib {
     /// A function that holds fields too: what `Brand.nominal()` gives is called, and is
     /// asked `.is(value)`.
     Callable(Value, Arc<Obj>),
+    /// A regular expression: `/a+/g`, read once where it is written.
+    Regex(Arc<crate::regex::Regex>),
 }
 
 /// What the code says a schema is. A part that is not read is `Type::Any`: whether a value
@@ -675,6 +677,11 @@ impl Value {
         Some(match (self, other) {
             (Value::Num(a), Value::Num(b)) => a == b,
             (Value::Arr(_), Value::Arr(_)) | (Value::Obj(_), Value::Obj(_)) => return None,
+            // A regular expression written once is another each time it is come to: whether
+            // two are one and the same is not followed.
+            (Value::Lib(a), Value::Lib(b)) if matches!((&**a, &**b), (Lib::Regex(_), Lib::Regex(_))) => {
+                return None;
+            }
             (a, b) => a == b,
         })
     }

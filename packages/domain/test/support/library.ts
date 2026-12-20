@@ -1297,6 +1297,16 @@ const contexts: ReadonlyArray<string> = [
 
 /** Values under texts, in the order of the texts. */
 const tries: ReadonlyArray<string> = [
+  // What a text is asked with a regular expression.
+  "[String.match('tel 12-345 x', /(\\d+)-(\\d+)/), pipe('tel 12-345 x', String.match(/(\\d+)-(\\d+)/)), String.match('aBc', /b/i), pipe('aBc', String.match(/(z)?b/i))].map(Option.map((found) => [...found]))",
+  ...d("String.match", '"a1b22c333"', "/\\d+/g"),
+  ...d("String.match", '"abc"', "/x/"),
+  ...d("String.match", '"abc"', "/x/g"),
+  ...d("String.search", '"hello world"', "/o w/"),
+  ...d("String.search", '"hello"', "/z/"),
+  ...d("String.search", '"a\\nb"', "/^b/m"),
+  "[...String.matchAll('a1b22c333', /([a-z])(\\d+)/g)].map((found) => [found[0], found[1], found[2], found.length])",
+  "[...pipe('x=1;y=22', String.matchAll(/(?<k>[a-z])=(?<v>\\d+)/g))].map((found) => found.slice(1))",
   "[Array.Array.isArray([1]), Array.Array.isArray('a'), Array.Array.isArray(c5), Arr.Array.isArray([])]",
   "[new Brand.BrandError('x')._tag, new Brand.BrandError('x').name, new Brand.BrandError('x').issue, typeof Brand.BrandError, Result.isFailure(Positive.result(-1)) && Positive.result(-1).failure._tag]",
   "[Filter.instanceOf(Point)(new Point({ a: 1 })), Filter.instanceOf(Point)(new Tagged({})), Filter.instanceOf(Point)(1), Filter.instanceOf(Boom)(new Boom({}))].map(Result.isSuccess)",

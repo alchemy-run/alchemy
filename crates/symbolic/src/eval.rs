@@ -1255,6 +1255,7 @@ impl Program {
         let name = self.names.text(name);
         if let Value::Lib(inner) = receiver {
             match &**inner {
+                Lib::Regex(regex) => return self.regex_method(regex, name, &args, line),
                 // A schema made into another is a schema: `make` gives the value it was given,
                 // which a brand or a check leaves as it is.
                 Lib::Member(module, _) if self.names.text(*module) == "Schema" => {
@@ -1507,6 +1508,10 @@ impl Program {
             });
         }
         if let Value::Str(text) = receiver {
+            // What a text is asked with a regular expression.
+            if let Some(found) = self.text_regex(text, name, &args, line, host) {
+                return found;
+            }
             return self.text_method(text, name, &args, line);
         }
         let Value::Arr(items) = receiver else {
@@ -2870,6 +2875,19 @@ impl Program {
                     Value::Arr(_) if crate::native::LIST.contains(&self.names.text(*key)) => {
                         lib(Lib::Method(object.clone(), *key))
                     }
+                    // What a match holds beside the groups it matched is not kept: a list
+                    // that is one cannot be told from one that is not.
+                    Value::Arr(_)
+                        if matches!(self.names.text(*key), "index" | "input" | "groups" | "indices") =>
+                    {
+                        return unread(
+                            0,
+                            format!(
+                                ".{} of a list, which a match of a regular expression holds and the engine does not keep",
+                                self.names.text(*key)
+                            ),
+                        );
+                    }
                     Value::Arr(_) => Value::Undef,
                     // What a text is asked: the rest of what JavaScript has is not there.
                     Value::Str(_) if TEXT.contains(&self.names.text(*key)) => {
@@ -2952,6 +2970,27 @@ impl Program {
                             lib(Lib::Method(object.clone(), *key))
                         }
                         Lib::Callable(_, fields) => fields.get(*key).cloned().unwrap_or(Value::Undef),
+                        // What a regular expression says of itself, and what it is asked.
+                        Lib::Regex(regex) => match self.names.text(*key) {
+                            "source" => Value::Str(regex.source.clone()),
+                            "flags" => Value::Str(regex.written.clone()),
+                            "global" => Value::Bool(regex.flags.global),
+                            "ignoreCase" => Value::Bool(regex.flags.ignore_case),
+                            "multiline" => Value::Bool(regex.flags.multiline),
+                            "dotAll" => Value::Bool(regex.flags.dot_all),
+                            "unicode" => Value::Bool(regex.flags.unicode),
+                            "sticky" => Value::Bool(regex.flags.sticky),
+                            "lastIndex" if !regex.flags.global && !regex.flags.sticky => Value::Num(0.0),
+                            "test" | "exec" => lib(Lib::Method(object.clone(), *key)),
+                            other => {
+                                return unread(
+                                    0,
+                                    format!(
+                                        ".{other} of a regular expression, which the engine does not answer"
+                                    ),
+                                );
+                            }
+                        },
                         Lib::Client(aggregate) if self.names.text(*key) == "send" => {
                             lib(Lib::Send(*aggregate))
                         }

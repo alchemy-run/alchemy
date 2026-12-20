@@ -62,6 +62,9 @@ export const charCodeAt = dual(2, (self, index) =>
 //= export charAt
 //= export codePointAt
 const toIndex = (i) => (i >= 0 ? Option.some(i) : Option.none());
+//= export match
+//= export matchAll
+//= export search
 //= export indexOf
 //= export lastIndexOf
 //= export padEnd

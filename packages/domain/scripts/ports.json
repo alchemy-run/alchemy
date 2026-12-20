@@ -2955,6 +2955,14 @@
         "source": "bdbb85005d5d523a",
         "same": true
       },
+      "match": {
+        "source": "fc09d95bdad7ccf4",
+        "same": true
+      },
+      "matchAll": {
+        "source": "c16f86ea53643780",
+        "same": true
+      },
       "noCase": {
         "source": "0705f124ed57cee1",
         "same": false
@@ -2993,6 +3001,10 @@
       },
       "replaceAll": {
         "source": "7c0a0549c1f1636a",
+        "same": true
+      },
+      "search": {
+        "source": "f5286501628c75fb",
         "same": true
       },
       "slice": {

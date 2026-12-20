@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1324,
-    "missing": 485,
-    "percent": 73.2
+    "runs": 1327,
+    "missing": 482,
+    "percent": 73.4
   },
   "runs": {
     "Match": [
@@ -481,6 +481,8 @@
       "length",
       "linesIterator",
       "linesWithSeparators",
+      "match",
+      "matchAll",
       "noCase",
       "padEnd",
       "padStart",
@@ -489,6 +491,7 @@
       "repeat",
       "replace",
       "replaceAll",
+      "search",
       "slice",
       "snakeCase",
       "snakeToCamel",

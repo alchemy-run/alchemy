@@ -18,7 +18,9 @@ oxc_span = "0.161"
 serde = { version = "1", features = ["derive", "rc"] }
 # Numbers are read back as exactly the ones written: the default reads some a digit off.
 # And an object keeps the order its fields were written in, which JavaScript does too.
-serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+# And code nested deeper than a hundred and twenty-eight levels is read all the same: a sum
+# of two hundred terms is nested two hundred deep.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "unbounded_depth"] }
 # A schema's fields in the order they are declared: the order a state holds them in.
 indexmap = { version = "2", features = ["serde"] }
 rustc-hash = "2"

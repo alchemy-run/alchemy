@@ -423,7 +423,10 @@ export interface Corpus {
 export const fetched = (corpus: Corpus): string => {
   const cache = fileURLToPath(new URL("../../node_modules/.cache/conformance/", import.meta.url));
   const home = path.join(cache, `${corpus.name}-${corpus.commit}`);
-  if (fs.existsSync(path.join(home, ".fetched"))) return home;
+  // What was fetched is what is asked for now: a directory added since is fetched too.
+  const wanted = corpus.directories.join("\n");
+  const marker = path.join(home, ".fetched");
+  if (fs.existsSync(marker) && fs.readFileSync(marker, "utf8") === wanted) return home;
   fs.rmSync(home, { recursive: true, force: true });
   fs.mkdirSync(home, { recursive: true });
   const archive = path.join(cache, `${corpus.name}-${corpus.commit}.tar.gz`);
@@ -457,7 +460,7 @@ export const fetched = (corpus: Corpus): string => {
     { stdio: ["ignore", "ignore", "inherit"] },
   );
   fs.rmSync(archive, { force: true });
-  fs.writeFileSync(path.join(home, ".fetched"), "");
+  fs.writeFileSync(marker, wanted);
   return home;
 };
 

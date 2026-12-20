@@ -52,6 +52,7 @@ pub const NAMES: &[&str] = &[
     "power",
     "bits",
     "clip",
+    "regexp",
     "serviceKey",
     "services",
     "runWith",
@@ -170,6 +171,9 @@ pub const NUMBERS: &[&str] = &["toExponential", "toFixed", "toPrecision"];
 
 /// What a text is asked that the engine answers.
 pub const TEXT: &[&str] = &[
+    "match",
+    "matchAll",
+    "search",
     "startsWith",
     "endsWith",
     "includes",
@@ -713,6 +717,23 @@ impl Program {
                     "a service provided under something that is no key of a context",
                 ),
             },
+            // `new RegExp(pattern, flags)`: of a text, or of another with flags of its own.
+            "regexp" => {
+                let (pattern, written) = match (next(), next()) {
+                    (Value::Str(pattern), Value::Str(flags)) => (pattern, flags),
+                    (Value::Str(pattern), Value::Undef) => (pattern, Arc::from("")),
+                    (Value::Lib(inner), flags) => match (&*inner, flags) {
+                        (Lib::Regex(regex), Value::Str(flags)) => (regex.source.clone(), flags),
+                        (Lib::Regex(regex), Value::Undef) => (regex.source.clone(), regex.written.clone()),
+                        _ => return unread(line, "a regular expression made of something that is no text"),
+                    },
+                    _ => return unread(line, "a regular expression made of something that is no text"),
+                };
+                match crate::regex::Regex::new(&pattern, &written) {
+                    Ok(regex) => Ok(lib(Lib::Regex(Arc::new(regex)))),
+                    Err(why) => unread(line, why),
+                }
+            }
             // The time now: the one the handler is run at, which whatever runs it knows.
             "now" => match host.as_mut().and_then(|host| host.now()) {
                 Some(time) => Ok(Value::Num(time)),
@@ -1496,4 +1517,370 @@ fn whole(text: &str) -> Option<Option<crate::ir::Whole>> {
     }
     let value = Whole::parse_bytes(digits.as_bytes(), radix)?;
     Some(Some(if negative { -value } else { value }))
+}
+
+/// What a text and a regular expression are asked of each other. A text is read by its
+/// halves of sixteen bits, as JavaScript reads it.
+impl Program {
+    fn halves(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
+    }
+
+    fn text_of(halves: &[u16], line: u32) -> Res<Value> {
+        match String::from_utf16(halves) {
+            Ok(text) => Ok(Value::str(&text)),
+            Err(_) => unread(line, "half a letter cut out of a text by a regular expression"),
+        }
+    }
+
+    /// The first match from a place, where finding it does not take too long.
+    fn found(
+        regex: &crate::regex::Regex,
+        input: &[u16],
+        from: usize,
+        sticky: bool,
+        line: u32,
+    ) -> Res<Option<crate::regex::Match>> {
+        match regex.exec(input, from, sticky) {
+            Ok(found) => Ok(found),
+            Err(why) => unread(line, why),
+        }
+    }
+
+    /// Every match, one after another, none over another: an empty one is stepped past.
+    fn every(regex: &crate::regex::Regex, input: &[u16], line: u32) -> Res<Vec<crate::regex::Match>> {
+        let mut all = Vec::new();
+        let mut from = 0;
+        while from <= input.len() {
+            let Some(found) = Self::found(regex, input, from, false, line)? else {
+                break;
+            };
+            from = if found.end == found.start {
+                regex.after(input, found.end)
+            } else {
+                found.end
+            };
+            all.push(found);
+        }
+        Ok(all)
+    }
+
+    /// A match as a list: what it matched, then what each group did, nothing for a group
+    /// that matched nothing.
+    fn groups(input: &[u16], found: &crate::regex::Match, line: u32) -> Res<Value> {
+        let mut out = vec![Self::text_of(&input[found.start..found.end], line)?];
+        for group in found.groups.iter().skip(1) {
+            out.push(match group {
+                Some((from, to)) => Self::text_of(&input[*from..*to], line)?,
+                None => Value::Undef,
+            });
+        }
+        Ok(Value::Arr(Arc::new(out)))
+    }
+
+    /// A regular expression that remembers where it left off, and is changed by being
+    /// asked: one with the `y` flag always, and one with `g` where it is asked itself.
+    fn remembers(regex: &crate::regex::Regex, itself: bool, line: u32) -> Res<()> {
+        if regex.flags.sticky || (itself && regex.flags.global) {
+            return unread(
+                line,
+                "a regular expression that remembers where it left off, which changes it in place",
+            );
+        }
+        Ok(())
+    }
+
+    /// `regex.test(text)` and `regex.exec(text)`.
+    pub(crate) fn regex_method(
+        &self,
+        regex: &crate::regex::Regex,
+        name: &str,
+        args: &[Value],
+        line: u32,
+    ) -> Res<Value> {
+        let Some(Value::Str(text)) = args.first() else {
+            return unread(
+                line,
+                format!(".{name} of a regular expression, given something that is no text"),
+            );
+        };
+        Self::remembers(regex, true, line)?;
+        let input = Self::halves(text);
+        let found = Self::found(regex, &input, 0, false, line)?;
+        match (name, found) {
+            ("test", found) => Ok(Value::Bool(found.is_some())),
+            ("exec", Some(found)) => Self::groups(&input, &found, line),
+            ("exec", None) => Ok(Value::Null),
+            _ => unread(
+                line,
+                format!(".{name} of a regular expression, which the engine does not answer"),
+            ),
+        }
+    }
+
+    /// What replaces a match, written as a text: `$1`, `$&` and the like are what they name.
+    fn replacement(
+        regex: &crate::regex::Regex,
+        with: &[u16],
+        input: &[u16],
+        found: &crate::regex::Match,
+    ) -> Vec<u16> {
+        let group = |at: usize| found.groups.get(at).copied().flatten();
+        let digit = |unit: Option<&u16>| unit.and_then(|unit| char::from_u32(u32::from(*unit))?.to_digit(10));
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < with.len() {
+            let unit = with[at];
+            if unit != u16::from(b'$') || at + 1 == with.len() {
+                out.push(unit);
+                at += 1;
+                continue;
+            }
+            match char::from_u32(u32::from(with[at + 1])) {
+                Some('$') => {
+                    out.push(unit);
+                    at += 2;
+                }
+                Some('&') => {
+                    out.extend(&input[found.start..found.end]);
+                    at += 2;
+                }
+                Some('`') => {
+                    out.extend(&input[..found.start]);
+                    at += 2;
+                }
+                Some('\'') => {
+                    out.extend(&input[found.end..]);
+                    at += 2;
+                }
+                Some(first) if first.is_ascii_digit() => {
+                    let one = digit(with.get(at + 1)).unwrap_or(0) as usize;
+                    let two = digit(with.get(at + 2)).map(|second| one * 10 + second as usize);
+                    // Two digits where they name a group, and one where only that does.
+                    let (named, length) = match two {
+                        Some(two) if (1..=regex.groups).contains(&two) => (Some(two), 3),
+                        _ if (1..=regex.groups).contains(&one) => (Some(one), 2),
+                        _ => (None, 1),
+                    };
+                    match named {
+                        Some(named) => {
+                            if let Some((from, to)) = group(named) {
+                                out.extend(&input[from..to]);
+                            }
+                            at += length;
+                        }
+                        None => {
+                            out.push(unit);
+                            at += 1;
+                        }
+                    }
+                }
+                Some('<') if !regex.names.is_empty() => {
+                    let close = with[at + 2..].iter().position(|unit| *unit == u16::from(b'>'));
+                    match close {
+                        Some(close) => {
+                            let name = String::from_utf16_lossy(&with[at + 2..at + 2 + close]);
+                            if let Some((_, place)) = regex.names.iter().find(|(held, _)| *held == name)
+                                && let Some((from, to)) = group(*place)
+                            {
+                                out.extend(&input[from..to]);
+                            }
+                            at += close + 3;
+                        }
+                        None => {
+                            out.push(unit);
+                            at += 1;
+                        }
+                    }
+                }
+                _ => {
+                    out.push(unit);
+                    at += 1;
+                }
+            }
+        }
+        out
+    }
+
+    /// What a text is asked with a regular expression: nothing where it is asked something
+    /// else, or with no regular expression.
+    pub(crate) fn text_regex(
+        &self,
+        text: &str,
+        name: &str,
+        args: &[Value],
+        line: u32,
+        host: &mut Option<&mut dyn Host>,
+    ) -> Option<Res<Value>> {
+        let made;
+        let regex: &crate::regex::Regex = match (name, args.first()) {
+            (
+                "match" | "matchAll" | "search" | "replace" | "replaceAll" | "split",
+                Some(Value::Lib(inner)),
+            ) => match &**inner {
+                Lib::Regex(regex) => regex,
+                _ => return None,
+            },
+            // A text given where a regular expression is asked for is read as one.
+            ("match" | "matchAll" | "search", Some(Value::Str(pattern))) => {
+                let flags = if name == "matchAll" { "g" } else { "" };
+                match crate::regex::Regex::new(pattern, flags) {
+                    Ok(regex) => {
+                        made = regex;
+                        &made
+                    }
+                    Err(why) => return Some(unread(line, why)),
+                }
+            }
+            ("match" | "matchAll" | "search", _) => {
+                return Some(unread(
+                    line,
+                    format!(".{name} of a text, given something that is no regular expression and no text"),
+                ));
+            }
+            _ => return None,
+        };
+        Some(self.asked_with(text, name, regex, args, line, host))
+    }
+
+    fn asked_with(
+        &self,
+        text: &str,
+        name: &str,
+        regex: &crate::regex::Regex,
+        args: &[Value],
+        line: u32,
+        host: &mut Option<&mut dyn Host>,
+    ) -> Res<Value> {
+        Self::remembers(regex, false, line)?;
+        let input = Self::halves(text);
+        match name {
+            "search" => Ok(Value::Num(match Self::found(regex, &input, 0, false, line)? {
+                Some(found) => found.start as f64,
+                None => -1.0,
+            })),
+            "match" if !regex.flags.global => match Self::found(regex, &input, 0, false, line)? {
+                Some(found) => Self::groups(&input, &found, line),
+                None => Ok(Value::Null),
+            },
+            "match" => {
+                let all = Self::every(regex, &input, line)?;
+                if all.is_empty() {
+                    return Ok(Value::Null);
+                }
+                let mut out = Vec::with_capacity(all.len());
+                for found in &all {
+                    out.push(Self::text_of(&input[found.start..found.end], line)?);
+                }
+                Ok(Value::Arr(Arc::new(out)))
+            }
+            "matchAll" => {
+                if !regex.flags.global {
+                    return unread(
+                        line,
+                        ".matchAll with a regular expression that has no g flag, which throws",
+                    );
+                }
+                let mut out = Vec::new();
+                for found in &Self::every(regex, &input, line)? {
+                    out.push(Self::groups(&input, found, line)?);
+                }
+                // What it gives is only to loop over.
+                Ok(self.made_of(
+                    "Iterable",
+                    vec![(self.names.met("\u{1}iterate"), Value::Arr(Arc::new(out)))],
+                ))
+            }
+            "replace" | "replaceAll" => {
+                if name == "replaceAll" && !regex.flags.global {
+                    return unread(
+                        line,
+                        ".replaceAll with a regular expression that has no g flag, which throws",
+                    );
+                }
+                let all = if regex.flags.global {
+                    Self::every(regex, &input, line)?
+                } else {
+                    Self::found(regex, &input, 0, false, line)?.into_iter().collect()
+                };
+                let mut out: Vec<u16> = Vec::with_capacity(input.len());
+                let mut from = 0;
+                for found in &all {
+                    out.extend(&input[from..found.start]);
+                    match args.get(1) {
+                        Some(Value::Str(with)) => {
+                            out.extend(Self::replacement(regex, &Self::halves(with), &input, found));
+                        }
+                        Some(with @ (Value::Fn(_) | Value::Lib(_))) => {
+                            // Given what matched, what each group did, where, and the text.
+                            let Value::Arr(groups) = Self::groups(&input, found, line)? else {
+                                return unread(line, "a match that is no list");
+                            };
+                            let mut given = groups.as_ref().clone();
+                            given.push(Value::Num(found.start as f64));
+                            given.push(Value::str(text));
+                            if !regex.names.is_empty() {
+                                return unread(
+                                    line,
+                                    "a function that replaces a match of named groups, which is given them by name",
+                                );
+                            }
+                            match self.call(with, given, line, host)?.text() {
+                                Some(made) => out.extend(Self::halves(&made)),
+                                None => return unread(line, "something made, put in the place of a match"),
+                            }
+                        }
+                        _ => {
+                            return unread(
+                                line,
+                                format!(".{name} of a text, with something that is no text and no function"),
+                            );
+                        }
+                    }
+                    from = found.end;
+                }
+                out.extend(&input[from..]);
+                Self::text_of(&out, line)
+            }
+            "split" => {
+                if !matches!(args.get(1), None | Some(Value::Undef)) {
+                    return unread(line, ".split of a text at a regular expression, up to a count");
+                }
+                // With no text, one piece where nothing matches and none where something does.
+                if input.is_empty() {
+                    return Ok(Value::Arr(Arc::new(
+                        match Self::found(regex, &input, 0, true, line)? {
+                            Some(_) => Vec::new(),
+                            None => vec![Value::str("")],
+                        },
+                    )));
+                }
+                let mut out = Vec::new();
+                let (mut piece, mut at) = (0, 0);
+                while at < input.len() {
+                    match Self::found(regex, &input, at, true, line)? {
+                        // A match that ends where the piece starts, or past the end, cuts nothing.
+                        Some(found) if found.end != piece && found.end <= input.len() => {
+                            out.push(Self::text_of(&input[piece..at], line)?);
+                            for group in found.groups.iter().skip(1) {
+                                out.push(match group {
+                                    Some((from, to)) => Self::text_of(&input[*from..*to], line)?,
+                                    None => Value::Undef,
+                                });
+                            }
+                            piece = found.end;
+                            at = piece;
+                        }
+                        _ => at = regex.after(&input, at),
+                    }
+                }
+                out.push(Self::text_of(&input[piece..], line)?);
+                Ok(Value::Arr(Arc::new(out)))
+            }
+            _ => unread(
+                line,
+                format!(".{name} of a text with a regular expression, which the engine does not answer"),
+            ),
+        }
+    }
 }

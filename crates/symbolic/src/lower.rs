@@ -532,8 +532,11 @@ fn lowered(
     let half = ['\u{e000}', '\u{e001}', '\u{f8ff}', '\u{e123}']
         .into_iter()
         .find(|mark| !source.contains(*mark));
-    let tree: Json = serde_json::from_str(&halves_marked(&parsed.program.to_estree_json(true, true), half))
-        .map_err(|error| error.to_string())?;
+    let written = halves_marked(&parsed.program.to_estree_json(true, true), half);
+    let mut reader = serde_json::Deserializer::from_str(&written);
+    // However deep the code is nested: the engine runs on a stack with room for it.
+    reader.disable_recursion_limit();
+    let tree: Json = serde::Deserialize::deserialize(&mut reader).map_err(|error| error.to_string())?;
     let mut lowering = Lowering {
         names,
         file,
@@ -1369,6 +1372,16 @@ impl Lowering<'_> {
             return self.no(node, &what);
         }
         match node["type"].as_str() {
+            // `/a+/g`: read here, once. One the engine does not match is said, and so is
+            // one that is no pattern at all.
+            Some("Literal") if node["regex"].is_object() => {
+                let pattern = node["regex"]["pattern"].as_str().unwrap_or("");
+                let flags = node["regex"]["flags"].as_str().unwrap_or("");
+                match crate::regex::Regex::new(pattern, flags) {
+                    Ok(regex) => Expr::Lit(Value::Lib(Arc::new(Lib::Regex(Arc::new(regex))))),
+                    Err(why) => self.no(node, &why),
+                }
+            }
             Some("Literal") => match &node["value"] {
                 Json::String(text) if self.half.is_some_and(|half| text.contains(half)) => {
                     self.no(node, "a text that holds half a letter")
@@ -1649,6 +1662,11 @@ impl Lowering<'_> {
                     Box::new(Expr::Lit(Value::Undef)),
                     Box::new(call),
                 )
+            }
+            // `new RegExp(pattern, flags)`: read when it is come to.
+            Some("NewExpression") if node["callee"]["name"] == "RegExp" => {
+                let args = self.list(&node["arguments"]);
+                self.native("regexp", args, node)
             }
             Some("NewExpression") => match node["callee"]["name"].as_str() {
                 Some(name) => Expr::New(self.names.of(name), self.list(&node["arguments"])),

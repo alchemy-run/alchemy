@@ -404,7 +404,25 @@ export const cases: ReadonlyArray<Case> = [
     rows: ["literal:bigint"],
     js: "9007199254740993n * 9007199254740993n === 81129638414606699710187514626049n",
   },
-  { rows: ["literal:regex"], js: "/a/.test('a')", refused: true },
+  { rows: ["literal:regex"], js: "/a/.test('a') && !/^b/.test('ab') && /^a.c$/.test('abc')" },
+  {
+    rows: ["literal:regex"],
+    js: "`${/(\\d+)-(\\d+)/.exec('tel 12-345 x')}` === '12-345,12,345' && /x/.exec('abc') === null",
+  },
+  {
+    rows: ["literal:regex"],
+    js: "'a1b22c'.replace(/\\d+/g, '#') === 'a#b#c' && 'a1b22c'.replace(/(\\d)/, '[$1]') === 'a[1]b22c' && 'aXbxc'.split(/x/i).join('|') === 'a|b|c'",
+  },
+  {
+    rows: ["literal:regex"],
+    js: "`${'a1b22'.match(/\\d+/g)}` === '1,22' && 'abc'.search(/c/) === 2 && [...'a1b2'.matchAll(/[a-z](\\d)/g)].map((m) => m[1]).join('') === '12'",
+  },
+  {
+    rows: ["literal:regex"],
+    js: "/^(?<y>\\d{4})-(?<m>\\d\\d)$/.test('2024-02') && /(a|ab)(c|bcd)(d*)/.exec('abcd')[2] === 'bcd' && /(?<=\\$)\\d+/.exec('cost $42')[0] === '42' && new RegExp('a+', 'i').test('xAAy')",
+  },
+  { rows: ["literal:regex"], js: "/a/g.test('a')", refused: true },
+  { rows: ["literal:regex"], js: "/\\p{L}/u.test('a')", refused: true },
 
   // Operators: one of each here, and every pairing of kinds in the matrix the test makes.
   { rows: ["binary:===", "syntax:BinaryExpression"], js: "s.one === 1 && !(s.one === s.two)" },
