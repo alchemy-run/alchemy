@@ -9,7 +9,14 @@ import * as Effect from "effect/Effect";
 
 export interface SplitProps extends Pick<
   WorkerProps<WorkerBindingProps>,
-  "access" | "compatibility" | "domain" | "env" | "limits" | "observability" | "workersDev"
+  | "access"
+  | "build"
+  | "compatibility"
+  | "domain"
+  | "env"
+  | "limits"
+  | "observability"
+  | "workersDev"
 > {
   /** Native Worker module exporting the default fetch handler and SessionRunner. */
   main: string;

@@ -78,7 +78,7 @@ export interface AgentRuntime {
 }
 
 export type AgentProps = Selection &
-  Omit<SplitProps, "main" | "env" | "authority"> &
+  Omit<SplitProps, "main" | "env" | "authority" | "build"> &
   (
     | { token: Redacted.Redacted<string>; authority?: never }
     | { authority: Worker | Effect.Effect<Worker>; token?: never }
@@ -173,6 +173,23 @@ export type AgentSettings = Pick<
  * });
  * ```
  */
+/** Bundles nanocode-ts's full build, with all four backends, where it imports the front build. */
+const fullBuild = {
+  name: "nanocode-full-build",
+  resolveId(
+    this: { resolve: (source: string, importer?: string, options?: object) => unknown },
+    source: string,
+    importer: string | undefined,
+    options: object,
+  ) {
+    if (source === "nanocode-ts/nanocode_wasm_front.wasm")
+      return this.resolve("nanocode-ts/nanocode_wasm.wasm", importer, {
+        ...options,
+        skipSelf: true,
+      });
+  },
+};
+
 export const Agent = <As = never>(id: string, props: AgentProps) => {
   const { provider, model } =
     typeof props.model === "string"
@@ -425,6 +442,12 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       ...worker,
       authority,
       main: import.meta.resolve("@alchemy.run/nanocode/Cloudflare/AgentRunner"),
+      // Every Cloudflare runner entry in nanocode-ts loads the front build, which runs only
+      // Claude and Codex. A Pi or Antigravity runner resolves it to the full build, so the
+      // Worker ships one module and stays under Cloudflare's size limit.
+      ...(provider === "pi" || provider === "antigravity"
+        ? { build: { input: { plugins: [fullBuild] } } }
+        : {}),
       env: {
         ...(auth ? { AUTH: authority! } : { TOKEN: token }),
         ...(turnEvents ? { TURN_EVENTS: turnEvents } : {}),
