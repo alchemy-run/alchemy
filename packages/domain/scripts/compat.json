@@ -1,9 +1,9 @@
 {
   "effect": "4.2.0",
   "total": {
-    "runs": 1396,
-    "missing": 410,
-    "percent": 77.3
+    "runs": 1417,
+    "missing": 389,
+    "percent": 78.5
   },
   "runs": {
     "Match": [
@@ -1313,7 +1313,29 @@
       "zip",
       "zipWith"
     ],
-    "Schema": [],
+    "Schema": [
+      "Array",
+      "Boolean",
+      "Finite",
+      "Int",
+      "Literal",
+      "Literals",
+      "Null",
+      "NullOr",
+      "Number",
+      "String",
+      "Struct",
+      "TaggedStruct",
+      "Undefined",
+      "Union",
+      "is",
+      "isGreaterThan",
+      "isGreaterThanOrEqualTo",
+      "isLessThan",
+      "isLessThanOrEqualTo",
+      "isSchema",
+      "isSchemaError"
+    ],
     "Context": [
       "Reference",
       "Service",

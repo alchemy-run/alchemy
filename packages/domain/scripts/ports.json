@@ -1466,7 +1466,92 @@
       }
     },
     "Layer": {},
-    "Schema": {},
+    "Schema": {
+      "Array": {
+        "source": "5284f9b12219fca3",
+        "same": "native"
+      },
+      "Boolean": {
+        "source": "5d3faba66d49e401",
+        "same": "native"
+      },
+      "Finite": {
+        "source": "1260765c629ce15f",
+        "same": "native"
+      },
+      "Int": {
+        "source": "bebc7f28e28712d4",
+        "same": "native"
+      },
+      "is": {
+        "source": "560be53b3cf9286c",
+        "same": "native"
+      },
+      "isGreaterThan": {
+        "source": "084f81212b32e3a2",
+        "same": "native"
+      },
+      "isGreaterThanOrEqualTo": {
+        "source": "d0a65cacbacfd8da",
+        "same": "native"
+      },
+      "isLessThan": {
+        "source": "b4ef16be6049812d",
+        "same": "native"
+      },
+      "isLessThanOrEqualTo": {
+        "source": "3dc853de635becf6",
+        "same": "native"
+      },
+      "isSchema": {
+        "source": "ead18b61319bb29a",
+        "same": "native"
+      },
+      "isSchemaError": {
+        "source": "262b9bcd8f1b71d8",
+        "same": "native"
+      },
+      "Literal": {
+        "source": "916f24ae010fefe8",
+        "same": "native"
+      },
+      "Literals": {
+        "source": "1c3c6173676c0c04",
+        "same": "native"
+      },
+      "Null": {
+        "source": "00569d5af111a46c",
+        "same": "native"
+      },
+      "NullOr": {
+        "source": "b12f7787de887876",
+        "same": "native"
+      },
+      "Number": {
+        "source": "cdc9ea6bf2a7bff9",
+        "same": "native"
+      },
+      "String": {
+        "source": "8e1a08aba6de3493",
+        "same": "native"
+      },
+      "Struct": {
+        "source": "227c0656c044ab5f",
+        "same": "native"
+      },
+      "TaggedStruct": {
+        "source": "5fa0418bcf43e6c8",
+        "same": "native"
+      },
+      "Undefined": {
+        "source": "011fa79f31d5cc83",
+        "same": "native"
+      },
+      "Union": {
+        "source": "22a204bb5a8c5eb1",
+        "same": "native"
+      }
+    },
     "Function": {
       "absurd": {
         "source": "9ca61ca212e32e89",

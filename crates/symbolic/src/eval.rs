@@ -1121,6 +1121,39 @@ impl Program {
                         },
                         _ => unread(line, "Schema.toIso of something that is no schema"),
                     },
+                    // Whether a value is what a schema says, where the schema is read whole.
+                    ("Schema", "is") => match args.first() {
+                        Some(schema @ Value::Lib(_)) if args.len() == 1 => {
+                            let ty = self.described(schema);
+                            if whole(&ty) {
+                                Ok(lib(Lib::Is(Arc::new(Described {
+                                    ty,
+                                    tag: None,
+                                    cases: Vec::new(),
+                                }))))
+                            } else {
+                                unread(line, "Schema.is of a schema the engine does not read whole")
+                            }
+                        }
+                        _ => unread(line, "Schema.is of something that is no schema"),
+                    },
+                    ("Schema", "isSchema" | "isSchemaError") => match (member, args.first()) {
+                        ("isSchema", Some(schema @ Value::Lib(inner)))
+                            if matches!(&**inner, Lib::Schema(_))
+                                || !matches!(self.described(schema), Type::Any) =>
+                        {
+                            Ok(Value::Bool(true))
+                        }
+                        (_, Some(Value::Lib(_))) => {
+                            unread(line, "whether something of the library is a schema or its error")
+                        }
+                        _ => Ok(Value::Bool(false)),
+                    },
+                    // What gives something that is no schema is run or refused: it is never
+                    // left standing as a schema.
+                    ("Schema", member) if SCHEMA_ANSWERS.contains(&member) => {
+                        unread(line, format!("Schema.{member}, which the engine does not run"))
+                    }
                     ("Schema", member) => Ok(match self.declared(member, &args) {
                         Some(described) => lib(Lib::Schema(Arc::new(described))),
                         None => Value::Lib(callee.clone()),
@@ -3353,6 +3386,47 @@ pub(crate) fn binary(operator: Binary, left: &Value, right: &Value) -> Option<Va
     }
 }
 
+/// The functions of `Schema` that give something other than a schema, and are not run.
+const SCHEMA_ANSWERS: &[&str] = &[
+    "asserts",
+    "decodeEffect",
+    "decodeExit",
+    "decodeOption",
+    "decodePromise",
+    "decodeResult",
+    "decodeSync",
+    "decodeUnknownEffect",
+    "decodeUnknownExit",
+    "decodeUnknownOption",
+    "decodeUnknownPromise",
+    "decodeUnknownResult",
+    "decodeUnknownSync",
+    "encodeEffect",
+    "encodeExit",
+    "encodeOption",
+    "encodePromise",
+    "encodeResult",
+    "encodeSync",
+    "encodeUnknownEffect",
+    "encodeUnknownExit",
+    "encodeUnknownOption",
+    "encodeUnknownPromise",
+    "encodeUnknownResult",
+    "encodeUnknownSync",
+    "resolveAnnotations",
+    "resolveAnnotationsKey",
+    "toDifferJsonPatch",
+    "toEncoderXml",
+    "toEquivalence",
+    "toFormatter",
+    "toIsoFocus",
+    "toIsoSource",
+    "toJsonSchemaDocument",
+    "toRepresentation",
+    "toStandardJSONSchemaV1",
+    "toStandardSchemaV1",
+];
+
 /// Whether a value is what a schema says, where the schema is read whole: nothing where a
 /// part the answer turns on is not.
 pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
@@ -3408,8 +3482,11 @@ pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
             }
             return is;
         }
-        // A list is an object too: it is a struct that asks for no field.
-        (Type::Struct { fields, .. }, Value::Arr(_)) if fields.is_empty() => true,
+        // A struct that asks for no field is anything but nothing: a list, and a string or
+        // a number too.
+        (Type::Struct { fields, .. }, value) if fields.is_empty() => {
+            !matches!(value, Value::Null | Value::Undef)
+        }
         (Type::Struct { .. }, _) => false,
         (Type::Union { of }, value) => {
             let mut is = Some(false);

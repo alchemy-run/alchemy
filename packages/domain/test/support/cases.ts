@@ -757,6 +757,23 @@ export const cases: ReadonlyArray<Case> = [
     js: "!Named.guards.Tag({ _tag: 'Tag', name: 'a' })",
     refused: true,
   },
+  // What a schema is asked that gives no schema is run or not run: it does not come back as
+  // the function that was called.
+  {
+    rows: ["library:Schema.*"],
+    js: "Schema.decodeUnknownSync(Schema.Number)(1) === 1",
+    refused: true,
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Option.isSome(Schema.decodeUnknownOption(Schema.String)('a'))",
+    refused: true,
+  },
+  {
+    rows: ["library:Schema.*"],
+    js: "Schema.is(Schema.String.check(Schema.isMinLength(2)))('ab')",
+    refused: true,
+  },
   {
     // `make` gives the tag, keeps the order the schema declares, and drops what it does not.
     rows: ["library:Schema.*"],
