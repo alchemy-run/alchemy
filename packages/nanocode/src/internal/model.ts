@@ -1,9 +1,11 @@
 import type { Stored } from "@alchemy.run/ai/Middleware";
 import type { ModelService } from "@alchemy.run/ai/Model";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { LanguageModel, type Prompt, Tool, type Toolkit } from "effect/ai";
+import { AiError, LanguageModel, type Prompt, Tool, type Toolkit } from "effect/ai";
+import * as Cause from "effect/Cause";
 import { SecureRandom } from "effect/crypto";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { type ConvertPdf, PdfConversionError, type PdfPages } from "./pdfPages.ts";
@@ -139,6 +141,28 @@ const promptOf = (request: RequestBody, accepts: Accepts, convert: ConvertPdf) =
     return messages;
   });
 
+/**
+ * The Anthropic stream error a failed model call ends its turn with. Nanocode retries
+ * the retryable kinds and fails the turn on `invalid_request_error`, so only a failure
+ * the model provider marks retryable is retried.
+ */
+const streamError = (error: unknown) => {
+  const reason = AiError.isAiError(error)
+    ? error.reason
+    : AiError.isAiErrorReason(error)
+      ? error
+      : undefined;
+  return {
+    type:
+      reason?._tag === "RateLimitError"
+        ? "rate_limit_error"
+        : reason?.isRetryable
+          ? "api_error"
+          : "invalid_request_error",
+    message: error instanceof Error ? error.message : String(error),
+  };
+};
+
 export const messagesStream = (
   model: ModelService,
   acting: Stored | undefined,
@@ -164,12 +188,17 @@ export const messagesStream = (
             images: model.options.images === true,
             pdfs: model.options.pdfs === true,
           };
-          const finish = yield* writeMessages(emit, request, accepts, convert).pipe(
+          const exit = yield* writeMessages(emit, request, accepts, convert).pipe(
             Effect.provide(model.languageModel),
             model.round(acting),
+            Effect.exit,
           );
-          yield* emit("message_delta", finish);
-          yield* emit("message_stop");
+          if (Exit.isSuccess(exit)) {
+            yield* emit("message_delta", exit.value);
+            yield* emit("message_stop");
+          } else if (Cause.hasInterruptsOnly(exit.cause))
+            return yield* Effect.failCause(exit.cause);
+          else yield* emit("error", { error: streamError(Cause.squash(exit.cause)) });
           yield* Queue.end(queue);
         }),
       { bufferSize: 1 },
@@ -178,6 +207,11 @@ export const messagesStream = (
       headers: { "content-type": "text/event-stream" },
     });
   });
+
+/** A Nanocode tool, offered to the model without a strict schema: Nanocode's tool schemas
+ * leave optional properties out of `required`, which a strict OpenAI function refuses. */
+const tool = ({ name, description, input_schema }: NonNullable<RequestBody["tools"]>[number]) =>
+  Tool.dynamic(name, { description, parameters: input_schema }).annotate(Tool.Strict, false);
 
 const writeMessages = (
   emit: (type: string, data: object) => Effect.Effect<boolean>,
@@ -188,13 +222,8 @@ const writeMessages = (
   Effect.gen(function* () {
     const prompt = yield* promptOf(request, accepts, convert);
     const lm = yield* LanguageModel.LanguageModel;
-    const toolkit: Toolkit.WithHandler<Record<string, ReturnType<typeof Tool.dynamic>>> = {
-      tools: Object.fromEntries(
-        (request.tools ?? []).map((t) => [
-          t.name,
-          Tool.dynamic(t.name, { description: t.description, parameters: t.input_schema }),
-        ]),
-      ),
+    const toolkit: Toolkit.WithHandler<Record<string, ReturnType<typeof tool>>> = {
+      tools: Object.fromEntries((request.tools ?? []).map((t) => [t.name, tool(t)])),
       handle: () => Effect.die("Nanocode executes tools"),
     };
     yield* emit("message_start", {

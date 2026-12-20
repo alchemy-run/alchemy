@@ -145,7 +145,10 @@ export const draw = ({ prompt, tools }: LanguageModel.ProviderOptions) => {
   );
 };
 
-export const vision = (streamText: typeof draw, options: ModelOptions = { images: true }) =>
+export const vision = (
+  streamText: Parameters<typeof LanguageModel.make>[0]["streamText"],
+  options: ModelOptions = { images: true },
+) =>
   Vision.layer(
     Layer.effect(
       LanguageModel.LanguageModel,

@@ -6,13 +6,14 @@ import { makeToolService } from "@alchemy.run/nanocode/Cloudflare/ToolWorker";
 import { describe, expect, test } from "@alchemy.run/test";
 import * as RequestContext from "alchemy/RequestContext";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import type { Prompt } from "effect/ai";
+import { AiError, type LanguageModel, type Prompt, Tool } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Request from "effect/http/HttpServerRequest";
 import * as Response from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { report, reportBase64 } from "./fixtures/Pdf.ts";
 import { Vision, vision, draw } from "./fixtures/Vision.ts";
 
@@ -201,6 +202,88 @@ describe("Split model forwarding", { tags: ["unit", "provider:nanocode"] }, () =
         );
       }).pipe(Effect.provide(RuntimeContext.phantom)),
     );
+
+  const failure = (reason: AiError.AiErrorReason) =>
+    AiError.make({ module: "OpenAiLanguageModel", method: "streamText", reason });
+  const errors = [
+    {
+      name: "fails the turn with an invalid_request_error when the model rejects the request",
+      reason: new AiError.InvalidRequestError({
+        description: "Invalid schema for function 'Bash'",
+      }),
+      kind: "invalid_request_error",
+    },
+    {
+      name: "reports a rate limit as a retryable rate_limit_error",
+      reason: new AiError.RateLimitError({}),
+      kind: "rate_limit_error",
+    },
+    {
+      name: "reports a provider failure as a retryable api_error",
+      reason: new AiError.InternalProviderError({ description: "upstream 503" }),
+      kind: "api_error",
+    },
+  ];
+  for (const { name, reason, kind } of errors)
+    test.effect(name, () =>
+      Effect.gen(function* () {
+        const model = yield* Vision;
+        const { send, model: wired } = yield* forwarding(Layer.succeed(Gpt, model));
+        const response = yield* send(
+          "model",
+          JSON.stringify({ model: wired, messages: [{ role: "user", content: "hello" }] }),
+        );
+        expect(response.status).toBe(200);
+        const body = yield* Effect.promise(() => response.text());
+        const frames = body.split("\n\n").filter(Boolean);
+        expect(frames.at(-1)).toBe(
+          "event: error\ndata: " +
+            JSON.stringify({
+              type: "error",
+              error: { type: kind, message: failure(reason).message },
+            }),
+        );
+        expect(body).not.toContain("event: message_stop");
+      }).pipe(Effect.provide([vision(() => Stream.fail(failure(reason))), RuntimeContext.phantom])),
+    );
+
+  test.effect("offers Nanocode's tools to the model without strict schemas", () =>
+    Effect.gen(function* () {
+      const tools: LanguageModel.ProviderOptions["tools"][] = [];
+      const model = yield* Effect.gen(function* () {
+        return yield* Vision;
+      }).pipe(
+        Effect.provide(
+          vision((request) => {
+            tools.push(request.tools);
+            return draw(request);
+          }),
+        ),
+      );
+      const { send, model: wired } = yield* forwarding(Layer.succeed(Gpt, model));
+      const response = yield* send(
+        "model",
+        JSON.stringify({
+          model: wired,
+          tools: [
+            {
+              name: "Bash",
+              input_schema: {
+                type: "object",
+                properties: { command: { type: "string" }, timeout: { type: "number" } },
+                required: ["command"],
+              },
+            },
+          ],
+          messages: [{ role: "user", content: "hello" }],
+        }),
+      );
+      yield* Effect.promise(() => response.text());
+      expect(tools[0]!.map((tool) => [tool.name, Tool.getStrictMode(tool)])).toEqual([
+        ["Bash", false],
+      ]);
+    }).pipe(Effect.provide(RuntimeContext.phantom)),
+  );
 
   test.effect(
     "streams an OpenAI-named Effect model through its round middleware as the session owner",
