@@ -49,6 +49,7 @@ pub const NAMES: &[&str] = &[
     "bigint",
     "failWith",
     "whole",
+    "made",
 ];
 
 thread_local! {
@@ -521,6 +522,11 @@ impl Program {
                 (Value::Str(kind), Value::Obj(fields)) => Ok(self.made_of(&kind, fields.fields.clone())),
                 _ => unread(line, "something of the library made of no fields"),
             },
+            // The kind of something the library makes, or nothing for what it does not.
+            "made" => Ok(match self.kind_made(&next()) {
+                Some(kind) => Value::str(kind),
+                None => Value::Undef,
+            }),
             "is" => {
                 let value = next();
                 Ok(Value::Bool(match next() {
@@ -660,6 +666,11 @@ impl Program {
             "iterable" => match next() {
                 Value::Arr(_) | Value::Str(_) => Ok(Value::Bool(true)),
                 other if self.iterated(&other).is_some() => Ok(Value::Bool(true)),
+                // Of what the library makes, how an effect ended is an effect, which a
+                // generator yields: the rest hold nothing to loop over.
+                other @ Value::Obj(_) if self.kind_made(&other).is_some() => {
+                    Ok(Value::Bool(self.kind_made(&other) == Some("Exit")))
+                }
                 Value::Obj(obj) => Ok(Value::Bool(self.piped(&obj))),
                 Value::Lib(_) => unread(line, "whether something of the library can be looped over"),
                 _ => Ok(Value::Bool(false)),
@@ -791,7 +802,9 @@ impl Program {
                 Value::Num(number)
                     if number.is_finite()
                         && number.fract() == 0.0
-                        && number.abs() < 9.007_199_254_740_992e15 =>
+                        // A whole number is held as it is: every one this size is one a
+                        // number writes without rounding.
+                        && number.abs() < 1.329e36 =>
                 {
                     Ok(Value::Big(number as i128))
                 }

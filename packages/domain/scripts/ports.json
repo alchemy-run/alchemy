@@ -3482,6 +3482,228 @@
         "same": false
       }
     },
+    "Duration": {
+      "abs": {
+        "source": "3ee70582763302a4",
+        "same": false
+      },
+      "between": {
+        "source": "a566ec7c8c53bd62",
+        "same": true
+      },
+      "clamp": {
+        "source": "a1a035fc5bebd7d3",
+        "same": true
+      },
+      "CombinerMax": {
+        "source": "84a19209827e7f98",
+        "same": true
+      },
+      "CombinerMin": {
+        "source": "722acf177a3f8b52",
+        "same": true
+      },
+      "days": {
+        "source": "462353589931bf2e",
+        "same": true
+      },
+      "divide": {
+        "source": "8f479ae7fc7566da",
+        "same": false
+      },
+      "divideUnsafe": {
+        "source": "e624fd0956244325",
+        "same": false
+      },
+      "equals": {
+        "source": "2bcb10b726ee014b",
+        "same": true
+      },
+      "Equivalence": {
+        "source": "19ccc0f4c6713c9a",
+        "same": true
+      },
+      "format": {
+        "source": "52b6acebb91ef3be",
+        "same": true
+      },
+      "formatIso": {
+        "source": "f9a5176905c17daa",
+        "same": false
+      },
+      "fromInput": {
+        "source": "bfcacac3a3a70c8c",
+        "same": false
+      },
+      "fromInputUnsafe": {
+        "source": "541a8cb853431eda",
+        "same": false
+      },
+      "fromIso": {
+        "source": "ac3be92a6a5e56c4",
+        "same": false
+      },
+      "hours": {
+        "source": "02668a53a748648a",
+        "same": true
+      },
+      "infinity": {
+        "source": "787114bcc818d7ed",
+        "same": true
+      },
+      "isDuration": {
+        "source": "748b2ecad032f229",
+        "same": false
+      },
+      "isFinite": {
+        "source": "73c6d3c1794218f4",
+        "same": true
+      },
+      "isGreaterThan": {
+        "source": "6b5e4d54ffeaad3e",
+        "same": true
+      },
+      "isGreaterThanOrEqualTo": {
+        "source": "169296a1d6ddd0f7",
+        "same": true
+      },
+      "isLessThan": {
+        "source": "d4293faa77fe08ee",
+        "same": true
+      },
+      "isLessThanOrEqualTo": {
+        "source": "ff0a9df1fe36dd26",
+        "same": true
+      },
+      "isNegative": {
+        "source": "a0b6e7951b88b33c",
+        "same": false
+      },
+      "isPositive": {
+        "source": "6c425adba47cb807",
+        "same": false
+      },
+      "isZero": {
+        "source": "2de6eb294568e123",
+        "same": false
+      },
+      "match": {
+        "source": "d1d880e8163558f5",
+        "same": true
+      },
+      "matchPair": {
+        "source": "0055e0f58ef8d30a",
+        "same": true
+      },
+      "max": {
+        "source": "3a2fae86f78f67d1",
+        "same": true
+      },
+      "micros": {
+        "source": "bcf6b2a8929936b1",
+        "same": false
+      },
+      "millis": {
+        "source": "430ec693c42f7463",
+        "same": true
+      },
+      "min": {
+        "source": "68e3b6740633140c",
+        "same": true
+      },
+      "minutes": {
+        "source": "da2e12d933fc5882",
+        "same": true
+      },
+      "nanos": {
+        "source": "2fc770179893c0dd",
+        "same": true
+      },
+      "negate": {
+        "source": "552de9f302080d22",
+        "same": false
+      },
+      "negativeInfinity": {
+        "source": "9188265563241938",
+        "same": true
+      },
+      "Order": {
+        "source": "874c831b27196e8a",
+        "same": false
+      },
+      "parts": {
+        "source": "fa975e3274b05e65",
+        "same": false
+      },
+      "ReducerSum": {
+        "source": "32a032915244de13",
+        "same": true
+      },
+      "seconds": {
+        "source": "3655ba58388012e9",
+        "same": true
+      },
+      "subtract": {
+        "source": "fae420c9d5605396",
+        "same": true
+      },
+      "sum": {
+        "source": "d1ba2034e3351b42",
+        "same": false
+      },
+      "times": {
+        "source": "32d7cc841e0ad2fa",
+        "same": false
+      },
+      "toDays": {
+        "source": "6b7946b43851dccc",
+        "same": true
+      },
+      "toHours": {
+        "source": "e68d0eb61f19eac0",
+        "same": true
+      },
+      "toHrTime": {
+        "source": "0263d439de904d9c",
+        "same": true
+      },
+      "toMicros": {
+        "source": "e706f6aa0a5efa24",
+        "same": true
+      },
+      "toMillis": {
+        "source": "afb897d74aa5410e",
+        "same": true
+      },
+      "toMinutes": {
+        "source": "9953414f45b4989e",
+        "same": true
+      },
+      "toNanos": {
+        "source": "328506157f6ca365",
+        "same": false
+      },
+      "toNanosUnsafe": {
+        "source": "cbef1ae9dda08d57",
+        "same": true
+      },
+      "toSeconds": {
+        "source": "42d0643068e9124e",
+        "same": true
+      },
+      "toWeeks": {
+        "source": "eb5ec115cc149274",
+        "same": true
+      },
+      "weeks": {
+        "source": "9f3185806f26a596",
+        "same": true
+      },
+      "zero": {
+        "source": "eb802ea5c7b9321d",
+        "same": true
+      }
+    },
     "Iterable": {
       "append": {
         "source": "02dfa16ce533f725",

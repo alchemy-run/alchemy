@@ -20,8 +20,10 @@ export const try_ = (evaluate) => {
   }
   return succeed(evaluate.try());
 };
+// How an effect ended is tagged as a result is, and is none.
 export const isResult = (input) =>
-  Internal.tagged(input, "Success") || Internal.tagged(input, "Failure");
+  Internal.made(input) === undefined &&
+  (Internal.tagged(input, "Success") || Internal.tagged(input, "Failure"));
 export const getSuccess = (self) => (isFailure(self) ? option_.none() : option_.some(self.success));
 export const getFailure = (self) => (isSuccess(self) ? option_.none() : option_.some(self.failure));
 export const makeEquivalence = (success, failure) =>

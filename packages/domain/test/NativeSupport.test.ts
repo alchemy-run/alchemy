@@ -5,6 +5,7 @@ import * as Native from "@alchemy.run/domain/Native";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, beforeAll, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -372,6 +373,30 @@ const literal = (value: unknown): string | undefined => {
   if (Result.isResult(value)) {
     const held = literal(Result.isSuccess(value) ? value.success : value.failure);
     return held && `Result.${Result.isSuccess(value) ? "succeed" : "fail"}(${held})`;
+  }
+  // A copy of what the library made, field by field, is not what it made: no model writes it.
+  if (
+    Object.getPrototypeOf(value) === Object.prototype &&
+    (Cause.isCause(value) ||
+      Exit.isExit(value) ||
+      Cause.isReason(value) ||
+      Duration.isDuration(value))
+  ) {
+    return undefined;
+  }
+  // A length of time, as the library makes one that holds the same.
+  if (Duration.isDuration(value)) {
+    const held = value.value;
+    // One made of what is no number is not one a model writes.
+    if (held._tag === "Millis") {
+      return typeof held.millis === "number"
+        ? `Duration.millis(${written(held.millis)})`
+        : undefined;
+    }
+    if (held._tag === "Nanos") {
+      return typeof held.nanos === "bigint" ? `Duration.nanos(${written(held.nanos)})` : undefined;
+    }
+    return held._tag === "Infinity" ? "Duration.infinity" : "Duration.negativeInfinity";
   }
   // How an effect ended, and why it failed: each reason as the library makes it.
   if (Cause.isCause(value)) {

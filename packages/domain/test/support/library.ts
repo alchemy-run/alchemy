@@ -19,6 +19,7 @@ export const modules = [
   "Brand",
   "Cause",
   "Data",
+  "Duration",
   "Exit",
   "Iterable",
   "Redacted",
@@ -77,6 +78,8 @@ const done = Exit.succeed(1);
 const lost = Exit.fail("e");
 const dead = Exit.die("d");
 const secret = Redacted.make("s3cret");
+const shown = (d) => (Duration.isDuration(d) ? [d.value._tag, d.value.millis, d.value.nanos] : d);
+const lengths = [Duration.zero, Duration.millis(1500), Duration.millis(-90061001), Duration.nanos(1n), Duration.nanos(-1500000001n), Duration.millis(1.5), Duration.infinity, Duration.negativeInfinity, Duration.days(400)];
 `;
 
 /** A function written both ways: `f(self, ...args)` and `pipe(self, f(...args))`. */
@@ -935,7 +938,33 @@ const wholes: ReadonlyArray<string> = [
   "[BigInt.CombinerMax.combine(1n, 2n), BigInt.CombinerMin.combine(1n, 2n)]",
 ];
 
+/** Lengths of time. Each is shown by what it holds: a model writes none of them down. */
+const durations: ReadonlyArray<string> = [
+  "[Duration.zero, Duration.infinity, Duration.negativeInfinity].map(shown)",
+  "[Duration.nanos(5n), Duration.nanos(0n), Duration.micros(5n), Duration.millis(5), Duration.millis(1.5), Duration.millis(0 / 0), Duration.millis(1 / 0), Duration.millis(-1 / 0), Duration.seconds(1.5), Duration.minutes(2), Duration.hours(-3), Duration.days(1), Duration.weeks(2), Duration.millis(0.0000004)].map(shown)",
+  `[5, 1.5, 7n, "Infinity", "-Infinity", "1 nano", "2.5 nanos", "-2.5 nanos", "3 micros", "1.0005 micros", "10 millis", "1.5 millis", "2 seconds", "0.1 seconds", "-1.25 seconds", "3 minutes", "1 hour", "2.5 hours", "1 day", "2 weeks", "12   days", "0.0000001 millis", [1, 500], [-1, 5], [1.5, 2], [0 / 0, 1], [1 / 0, 0], [1, -1 / 0], Duration.seconds(1), { seconds: 2 }, { weeks: 1, days: 2, hours: 3, minutes: 4, seconds: 5, milliseconds: 6 }, { milliseconds: 1.5 }, { microseconds: 5 }, { seconds: 1, nanoseconds: 7 }, { microseconds: 1.5 }, { hours: 1 / 0 }, {}].map((input) => shown(Duration.fromInputUnsafe(input)))`,
+  `["x", "1", "1 sec", "1.seconds", ".5 seconds", "1seconds", " 1 seconds", "1 seconds ", "--1 seconds", "1. seconds", "+1 seconds", "1e3 millis", null, undefined, true, [1], [1, 2, 3], [1, "a"], "2 seconds", 5, [1, 2]].map((input) => Option.map(Duration.fromInput(input), shown))`,
+  "[Duration.isDuration(Duration.zero), Duration.isDuration(1), Duration.isDuration({ value: { _tag: 'Millis', millis: 0 } })]",
+  "lengths.map((d) => [Duration.isFinite(d), Duration.isZero(d), Duration.isNegative(d), Duration.isPositive(d)])",
+  "lengths.map((d) => [shown(Duration.abs(d)), shown(Duration.negate(d))])",
+  "lengths.map((d) => [Duration.toMicros(d), Duration.toMillis(d), Duration.toSeconds(d), Duration.toMinutes(d), Duration.toHours(d), Duration.toDays(d), Duration.toWeeks(d)])",
+  '[Duration.toMillis("2 seconds"), Duration.toSeconds(1500), Duration.toNanosUnsafe("1 micro"), Duration.toHrTime(2500)]',
+  "lengths.map((d) => [Duration.toNanos(d), Duration.toHrTime(d), Duration.parts(d), Duration.format(d), Duration.formatIso(d)])",
+  '[Duration.toNanos("x"), Duration.toNanos("1 milli"), Duration.toNanos(1 / 0)]',
+  "lengths.map((d) => Duration.match(d, { onMillis: (n) => `m${n}`, onNanos: (n) => `n${n}`, onInfinity: () => 'inf', onNegativeInfinity: () => '-inf' }))",
+  "lengths.map((d) => pipe(d, Duration.match({ onMillis: (n) => `m${n}`, onNanos: (n) => `n${n}`, onInfinity: () => 'inf' })))",
+  "lengths.flatMap((a) => lengths.map((b) => Duration.matchPair(a, b, { onMillis: (x, y) => `m${x}:${y}`, onNanos: (x, y) => `n${x}:${y}`, onInfinity: (x, y) => x.value._tag + y.value._tag })))",
+  "lengths.flatMap((a) => lengths.map((b) => [Duration.Order(a, b), Duration.Equivalence(a, b), Duration.equals(a, b), Duration.equals(b)(a), Equal.equals(a, b)]))",
+  "lengths.flatMap((a) => lengths.map((b) => [Duration.isLessThan(a, b), Duration.isLessThanOrEqualTo(a, b), Duration.isGreaterThan(a, b), Duration.isGreaterThanOrEqualTo(a, b), pipe(a, Duration.isLessThan(b)), pipe(a, Duration.isGreaterThanOrEqualTo(b))]))",
+  "lengths.flatMap((a) => lengths.map((b) => [Duration.min(a, b), Duration.max(a, b), Duration.sum(a, b), Duration.subtract(a, b), pipe(a, Duration.sum(b)), pipe(a, Duration.subtract(b)), pipe(a, Duration.min(b)), pipe(a, Duration.max(b))].map(shown)))",
+  "lengths.map((d) => [Duration.between(d, { minimum: Duration.zero, maximum: Duration.seconds(2) }), pipe(d, Duration.between({ minimum: Duration.zero, maximum: Duration.seconds(2) })), shown(Duration.clamp(d, { minimum: Duration.zero, maximum: Duration.seconds(2) })), shown(pipe(d, Duration.clamp({ minimum: Duration.zero, maximum: Duration.seconds(2) })))])",
+  "[2, -2, 0.5, 3.7, 0, 0 * -1, 1 / 0, 0 / 0, 1e-7].flatMap((by) => lengths.map((d) => [Option.map(Duration.divide(d, by), shown), Option.map(pipe(d, Duration.divide(by)), shown), shown(Duration.divideUnsafe(d, by)), shown(pipe(d, Duration.divideUnsafe(by))), shown(Duration.times(d, by)), shown(pipe(d, Duration.times(by)))]))",
+  `["PT0S", "P1D", "P1W", "P1W2DT3H4M5S", "PT1.5S", "PT1,5S", "PT0.000000001S", "-PT2H", "+PT2M", "PT1.5H", "PT1.5M", "PT1.5H2M", "PT1.5M2S", "P", "PT", "P1DT", "P1M", "PT1S ", " PT1S", "PT1.0000000001S", "PT.5S", "PT1.S", "P1.5D", "P1D2W", "PT1S1M", "pt1s", "P0D", "PT36H", "P1Y", "PT1H2M3.004S", "PT00000000000000000000001S"].map((text) => Option.map(Duration.fromIso(text), shown))`,
+  "[shown(Duration.ReducerSum.combine(Duration.seconds(1), Duration.millis(5))), shown(Duration.ReducerSum.initialValue), shown(Duration.ReducerSum.combineAll([Duration.seconds(1), Duration.nanos(5n)])), shown(Duration.CombinerMax.combine(Duration.seconds(1), Duration.millis(5))), shown(Duration.CombinerMin.combine(Duration.seconds(1), Duration.millis(5)))]",
+];
+
 export const library: ReadonlyArray<string> = [
+  ...durations,
   ...wholes,
   ...exits,
   ...lazily,
@@ -971,6 +1000,13 @@ export const pool: ReadonlyArray<string> = [
   "(0 / 0)",
   "0n",
   "2n",
+  "Duration.seconds(90)",
+  "Duration.nanos(5n)",
+  "Cause.fail(1)",
+  "Exit.succeed(1)",
+  'Exit.fail("e")',
+  "Redacted.make(1)",
+  '"2 hours"',
   "(-3n)",
   '""',
   '"ab"',
