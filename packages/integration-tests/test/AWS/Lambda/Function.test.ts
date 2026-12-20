@@ -852,6 +852,57 @@ test.provider(
   { tags: ["provider:aws", "provider:aws:lambda", "live"], timeout: 240_000 },
 );
 
+test.provider(
+  "an over-budget update leaves the deployed Lambda revision intact",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const deploy = (maxEnvironmentBytes?: number) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const fn = yield* AWS.Lambda.Function("BudgetFn", {
+              main: asyncHandlerPath,
+              functionUrl: false,
+              maxEnvironmentBytes,
+              env: { SECRET: Redacted.make("private-token".repeat(100)), COUNT: 42 },
+            });
+            yield* fn.bind`Marker`({ env: { MARKER: "é" } });
+            return fn;
+          }),
+        );
+
+      const { functionName } = yield* deploy();
+      const before = yield* Lambda.getFunctionConfiguration({ FunctionName: functionName });
+      const variables = Object.fromEntries(
+        Object.entries(before.Environment?.Variables ?? {}).map(([key, value]) => [
+          key,
+          envValue(value),
+        ]),
+      );
+      expect(variables.SECRET).toBeUndefined();
+      expect(variables.ALCHEMY_SECRET_ENV).toMatch(/:\d+$/);
+      expect(variables.MARKER).toBe("é");
+      expect(variables.COUNT).toBe("42");
+      const sizeBytes = new TextEncoder().encode(JSON.stringify(variables)).byteLength;
+      const error = yield* Effect.flip(deploy(sizeBytes - 1));
+      expect(error).toMatchObject({
+        _tag: "LambdaEnvironmentTooLarge",
+        sizeBytes,
+        limitBytes: sizeBytes - 1,
+      });
+      const after = yield* Lambda.getFunctionConfiguration({ FunctionName: functionName });
+      expect(before.RevisionId).toBeDefined();
+      expect(after.RevisionId).toBe(before.RevisionId);
+
+      yield* stack.destroy();
+      yield* assertFunctionDeleted(functionName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  {
+    tags: ["provider:aws", "provider:aws:iam", "provider:aws:lambda", "provider:aws:ssm", "live"],
+    timeout: 180_000,
+  },
+);
+
 // #2659: `read` must observe every setting reconcile converges — environment,
 // tracing, code, URL auth/CORS, log retention, execution-role policies — or
 // an out-of-band change reads as `unchanged` and drift never repairs it.

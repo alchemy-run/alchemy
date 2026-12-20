@@ -380,6 +380,14 @@ export interface FunctionCommonProps extends PlatformProps {
    */
   env?: Record<string, any>;
   /**
+   * Budget in bytes for the serialized Lambda environment, including bindings
+   * and runtime variables. Set a lower budget to reserve room for growth.
+   * Must be a positive integer up to Lambda's 4096-byte limit.
+   *
+   * @default 4096
+   */
+  maxEnvironmentBytes?: number;
+  /**
    * Attach the function to a VPC for private AWS connectivity such as Aurora.
    */
   vpc?: {
@@ -758,6 +766,52 @@ export const toTimeoutSeconds = (timeout: Duration.Duration | undefined): number
   const seconds = Duration.toSeconds(input);
   return Number.isFinite(seconds) ? Math.max(1, Math.ceil(seconds)) : undefined;
 };
+
+/** Lambda's aggregate environment variable limit in bytes. */
+export const LambdaEnvironmentMaxBytes = 4096;
+
+/** Size of the compact JSON Variables map, including quotes, escapes and separators. */
+export const lambdaEnvironmentSize = (variables: Record<string, string>) =>
+  new TextEncoder().encode(JSON.stringify(variables)).byteLength;
+
+/** Only sizes and keys may appear in diagnostics, never environment values. */
+export class LambdaEnvironmentTooLarge extends Data.TaggedError("LambdaEnvironmentTooLarge")<{
+  readonly sizeBytes: number;
+  readonly limitBytes: number;
+  readonly largestEntries: ReadonlyArray<{ key: string; bytes: number }>;
+}> {
+  override get message() {
+    const largest = this.largestEntries.map(({ key, bytes }) => `${key} (${bytes} bytes)`);
+    return `Lambda environment exceeds its ${this.limitBytes}-byte budget (${this.sizeBytes} bytes). Largest entries: ${largest.join(", ")}.`;
+  }
+}
+
+/** @internal */
+export const validateLambdaEnvironment = Effect.fn(function* (
+  variables: Record<string, string>,
+  limitBytes = LambdaEnvironmentMaxBytes,
+) {
+  if (!Number.isInteger(limitBytes) || limitBytes < 1 || limitBytes > LambdaEnvironmentMaxBytes) {
+    return yield* new LambdaFunctionInvalidProps({
+      message: `maxEnvironmentBytes must be an integer between 1 and ${LambdaEnvironmentMaxBytes}.`,
+    });
+  }
+  const sizeBytes = lambdaEnvironmentSize(variables);
+  if (sizeBytes > limitBytes) {
+    return yield* new LambdaEnvironmentTooLarge({
+      sizeBytes,
+      limitBytes,
+      largestEntries: Object.entries(variables)
+        .map(([key, value]) => ({
+          key,
+          // Exclude the enclosing braces from an individual entry's contribution.
+          bytes: lambdaEnvironmentSize({ [key]: value }) - 2,
+        }))
+        .sort((a, b) => b.bytes - a.bytes || a.key.localeCompare(b.key))
+        .slice(0, 5),
+    });
+  }
+});
 
 export interface Function extends Resource<
   FunctionTypeId,
@@ -1885,32 +1939,19 @@ export const FunctionProvider = () =>
       const attachBindings = Effect.fn(function* ({
         roleName,
         policyName,
-        // functionArn,
         functionName,
-        bindings,
+        bindings: activeBindings,
+        hasSecrets,
         destinations,
-        userEnv,
       }: {
         roleName: string;
         policyName: string;
-        functionArn: string;
         functionName: string;
-        /** The `env` prop, which joins the bindings' env. */
-        userEnv: Record<string, unknown> | undefined;
+        hasSecrets: boolean;
         bindings: ResourceBinding<Function["Binding"]>[];
         /** Async invocation destinations, which Lambda sends to as the function's role. */
         destinations: ReadonlyArray<string>;
       }) {
-        const activeBindings = bindings.filter(
-          (binding: ResourceBinding<Function["Binding"]> & { action?: string }) =>
-            binding.action !== "delete",
-        );
-        const env: Record<string, unknown> = {
-          ...activeBindings
-            .map((binding) => binding?.data?.env)
-            .reduce((acc, env) => ({ ...acc, ...env }), {}),
-          ...userEnv,
-        };
         const policyStatements = activeBindings.flatMap(
           (binding) =>
             binding?.data?.policyStatements?.map((stmt: IAM.PolicyStatement) => ({
@@ -1920,7 +1961,7 @@ export const FunctionProvider = () =>
         );
         // A secret env value lives in the function's SSM parameter, which
         // its role reads at start.
-        if (Object.values(env).some(Redacted.isRedacted)) {
+        if (hasSecrets) {
           const { accountId, region } = yield* AWSEnvironment.current;
           policyStatements.push(
             secretEnvStatement(
@@ -1980,25 +2021,7 @@ export const FunctionProvider = () =>
             .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.void));
         }
 
-        return { env, vpc, fileSystemConfigs };
-      });
-
-      /**
-       * Move the env's secret values to the function's SSM parameter, and
-       * name it, version-pinned, in their place: a new secret is a new
-       * configuration, so new environments start with it.
-       */
-      const separateSecretEnv = Effect.fn(function* (
-        functionName: string,
-        env: Record<string, unknown>,
-      ) {
-        const { plain, secret } = splitSecretEnv(env);
-        const ref = yield* syncSecretEnv(
-          secretEnvParameterName(functionName),
-          secret,
-          `Secret environment of the Lambda function ${functionName}`,
-        );
-        return ref === undefined ? plain : { ...plain, [SECRET_ENV]: ref };
+        return { vpc, fileSystemConfigs };
       });
 
       const xrayWriteAccessPolicyName = "AWSXRayDaemonWriteAccess";
@@ -2331,6 +2354,31 @@ export const FunctionProvider = () =>
         normalizeFunctionUrl(url)?.invokeMode === "RESPONSE_STREAM"
           ? { [RESPONSE_STREAM_ENV]: "true" }
           : {};
+
+      const prepareEnvironment = Effect.fn(function* (
+        id: string,
+        news: FunctionProps,
+        env: Record<string, string>,
+      ) {
+        const timeout = yield* lambdaTimeoutOf({
+          id,
+          timeout: news.timeout,
+          timeoutMargin: news.timeoutMargin,
+          interrupt: interruptsAtTimeout(news),
+        });
+        const variables: Record<string, string> = {
+          ...(isFunctionImageProps(news) ? env : withNodeSourceMaps(env, news)),
+          ...alchemyEnv,
+          ...timeoutGraceEnv(timeout.graceMs),
+          ...responseStreamEnv(news.functionUrl),
+        };
+        // A cycle can leave the custom budget unresolved until reconcile.
+        yield* validateLambdaEnvironment(
+          variables,
+          isResolved(news.maxEnvironmentBytes) ? news.maxEnvironmentBytes : undefined,
+        );
+        return { variables, timeoutSeconds: timeout.timeoutSeconds };
+      });
 
       const retryFunctionMutation = Effect.retry({
         while: (e: any) =>
@@ -2702,7 +2750,7 @@ export const FunctionProvider = () =>
         news,
         roleArn,
         code,
-        env,
+        environment,
         functionName,
         preferUpdate,
         fileSystemConfigs,
@@ -2714,7 +2762,7 @@ export const FunctionProvider = () =>
         news: FunctionProps;
         roleArn: string;
         code: FunctionDeploymentCode;
-        env: Record<string, string> | undefined;
+        environment: { variables: Record<string, string>; timeoutSeconds: number };
         functionName: string;
         preferUpdate?: boolean;
         // Resolved EFS mounts. `undefined` leaves the function's existing
@@ -2779,13 +2827,6 @@ export const FunctionProvider = () =>
           } as const;
         });
         const codeLocation = yield* resolveCodeLocation;
-        const runtimeEnv = isFunctionImageProps(news) ? env : withNodeSourceMaps(env, news);
-        const lambdaTimeout = yield* lambdaTimeoutOf({
-          id,
-          timeout: news.timeout,
-          timeoutMargin: news.timeoutMargin,
-          interrupt: interruptsAtTimeout(news),
-        });
 
         // Unresolved while precreating a stub inside a dependency cycle;
         // reconcile attaches the capacity provider once it resolves.
@@ -2845,20 +2886,16 @@ export const FunctionProvider = () =>
             isFunctionImageProps(news) || layers === undefined
               ? undefined
               : layers.map(layerVersionArnOf),
-          // Lambda marks every environment value sensitive; the variables
-          // are built here from the env prop, the bindings and Alchemy's own.
           Environment: {
             Variables: Object.fromEntries(
-              Object.entries({
-                ...runtimeEnv,
-                ...alchemyEnv,
-                ...timeoutGraceEnv(lambdaTimeout.graceMs),
-                ...responseStreamEnv(news.functionUrl),
-              }).map(([key, value]) => [key, Redacted.make(value)]),
+              Object.entries(environment.variables).map(([key, value]) => [
+                key,
+                Redacted.make(value),
+              ]),
             ),
           },
           Tags: tags,
-          Timeout: lambdaTimeout.timeoutSeconds,
+          Timeout: environment.timeoutSeconds,
           // Always explicit so removing the `tracing` prop converges back to
           // the AWS default on update.
           TracingConfig: { Mode: news.tracing ?? "PassThrough" },
@@ -3720,6 +3757,7 @@ export const FunctionProvider = () =>
           const { accountId, region } = yield* AWSEnvironment.current;
           const { roleName, functionName, roleArn } = yield* createNames(id, news.functionName);
 
+          const environment = yield* prepareEnvironment(id, news, {});
           const prepared = yield* Effect.gen(function* () {
             const role = yield* createRoleIfNotExists({
               id,
@@ -3748,7 +3786,7 @@ export const FunctionProvider = () =>
               roleArn: role.Role.Arn,
               code: prepared.deployment,
               functionName,
-              env: alchemyEnv,
+              environment,
               session,
               // `observe` (or `read`) has already admitted an existing function.
               preferUpdate: true,
@@ -3796,6 +3834,23 @@ export const FunctionProvider = () =>
             const functionArn = output?.functionArn ?? generated.functionArn;
             const policyName = generated.policyName;
 
+            const activeBindings = bindings.filter(
+              (binding: ResourceBinding<Function["Binding"]> & { action?: string }) =>
+                binding.action !== "delete",
+            );
+            const { plain, secret } = splitSecretEnv({
+              ...activeBindings.reduce((acc, binding) => ({ ...acc, ...binding.data?.env }), {}),
+              ...news.env,
+            });
+            const hasSecrets = Object.keys(secret).length > 0;
+            const parameter = secretEnvParameterName(functionName);
+            // Reject even the shortest possible SSM reference before provisioning.
+            // The exact version is known only after syncing the parameter.
+            const environment = yield* prepareEnvironment(id, news, {
+              ...envStrings(plain),
+              ...(hasSecrets ? { [SECRET_ENV]: `${parameter}:1` } : {}),
+            });
+
             // State is only a cache: the execution role may have been removed
             // out-of-band (or by a previously interrupted cleanup) while the
             // function output remains persisted. Always observe/ensure the
@@ -3815,29 +3870,22 @@ export const FunctionProvider = () =>
             // The prop and every binding's request converge on one config.
             const invokeConfig = yield* mergeEventInvokeConfig(
               news.eventInvokeConfig,
-              bindings.flatMap(
-                (binding: ResourceBinding<Function["Binding"]> & { action?: string }) =>
-                  binding.action !== "delete" && binding.data?.eventInvokeConfig
-                    ? [binding.data.eventInvokeConfig]
-                    : [],
+              activeBindings.flatMap((binding) =>
+                binding.data?.eventInvokeConfig ? [binding.data.eventInvokeConfig] : [],
               ),
             );
-            const {
-              env,
-              vpc: bindingVpc,
-              fileSystemConfigs: bindingFileSystemConfigs,
-            } = yield* attachBindings({
-              roleName,
-              policyName,
-              functionArn,
-              functionName,
-              bindings,
-              userEnv: news.env,
-              destinations: [
-                invokeConfig?.destinationConfig?.OnSuccess?.Destination,
-                invokeConfig?.destinationConfig?.OnFailure?.Destination,
-              ].filter((arn): arn is string => typeof arn === "string"),
-            });
+            const { vpc: bindingVpc, fileSystemConfigs: bindingFileSystemConfigs } =
+              yield* attachBindings({
+                roleName,
+                policyName,
+                functionName,
+                bindings: activeBindings,
+                hasSecrets,
+                destinations: [
+                  invokeConfig?.destinationConfig?.OnSuccess?.Destination,
+                  invokeConfig?.destinationConfig?.OnFailure?.Destination,
+                ].filter((arn): arn is string => typeof arn === "string"),
+              });
 
             // Both VPC paths (the `vpc` prop and binding-channel requests)
             // converge on one Lambda VPC config: set-union of subnets and
@@ -3928,12 +3976,21 @@ export const FunctionProvider = () =>
             });
             const capacityProviderArn = capacityProviderArnOf(news.capacityProvider);
 
+            const ref = yield* syncSecretEnv(
+              parameter,
+              secret,
+              `Secret environment of the Lambda function ${functionName}`,
+            );
+            if (ref !== undefined) {
+              environment.variables[SECRET_ENV] = ref;
+              yield* validateLambdaEnvironment(environment.variables, news.maxEnvironmentBytes);
+            }
             yield* createOrUpdateFunction({
               id,
               news,
               roleArn,
               code: prepared.deployment,
-              env: envStrings(yield* separateSecretEnv(functionName, env)),
+              environment,
               functionName,
               // On update an omitted VpcConfig means "leave as-is"; detach
               // explicitly so a VPC attached out-of-band is removed. Managed
