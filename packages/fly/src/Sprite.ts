@@ -518,13 +518,13 @@ const writeRemoteFile = (input: { name: string; path: string; body: Uint8Array; 
 const runExec = (input: { name: string; cmd: string[]; env?: string[] }) =>
   Effect.gen(function* () {
     const result = yield* retryTransient(
-      collectExec(
-        sprites.execCommand({
+      sprites
+        .execCommand({
           name: input.name,
           cmd: input.cmd,
           env: input.env,
-        }),
-      ),
+        })
+        .pipe(collectExec),
     );
     if (result.exit_code !== 0) {
       return yield* new SpriteExecFailed({
