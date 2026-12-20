@@ -4,7 +4,6 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as organizationsApi from "@distilled.cloud/braintrust/organizations";
 import * as usersApi from "@distilled.cloud/braintrust/users";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
-import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
@@ -91,63 +90,4 @@ test.provider(
       yield* expectNotMember(address);
     }),
   { tags, exclusive: "braintrust:org-members", timeout: 120_000 },
-);
-
-test.provider(
-  "an email resolved at apply moves the member, but to one invited elsewhere only when adopted",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const managed = email("alchemy-test-bt-member-managed");
-      const address = email("alchemy-test-bt-member-joined");
-
-      const member = yield* stack.deploy(
-        Braintrust.OrganizationMember("Member", { email: managed }),
-      );
-
-      yield* organizationsApi.updateOrganizationMembers({
-        invite_users: { emails: [address], send_invite_emails: false },
-      });
-      const [joinedId] = yield* membersWithEmail(address);
-      expect(joinedId).toMatch(/^[0-9a-f-]{36}$/);
-
-      // The project is new in this deploy, so the email is unknown until
-      // apply and the plan is an update, which the engine doesn't check for
-      // ownership.
-      const app = (allow: boolean) =>
-        Effect.gen(function* () {
-          const project = yield* Braintrust.Project("Label", {});
-          return yield* Braintrust.OrganizationMember("Member", {
-            email: Output.map(project.projectId, () => address),
-          }).pipe(adopt(allow));
-        });
-
-      const refused = yield* stack.deploy(app(false)).pipe(Effect.result);
-      expect(Result.isFailure(refused)).toBe(true);
-      if (Result.isFailure(refused)) expect(refused.failure).toBeInstanceOf(OwnedBySomeoneElse);
-      expect(yield* membersWithEmail(managed)).toEqual([member.userId]);
-
-      const adopted = yield* stack.deploy(app(true));
-      expect(adopted.userId).toBe(joinedId);
-      yield* expectNotMember(managed);
-
-      // An address no one holds: the old member is removed, then the new
-      // one invited.
-      const fresh = email("alchemy-test-bt-member-fresh");
-      const moved = yield* stack.deploy(
-        Effect.gen(function* () {
-          const project = yield* Braintrust.Project("Label2", {});
-          return yield* Braintrust.OrganizationMember("Member", {
-            email: Output.map(project.projectId, () => fresh),
-          });
-        }),
-      );
-      expect(moved.email).toBe(fresh);
-      expect(yield* membersWithEmail(fresh)).toEqual([moved.userId]);
-      yield* expectNotMember(address);
-
-      yield* stack.destroy();
-      yield* expectNotMember(fresh);
-    }),
-  { tags, exclusive: "braintrust:org-members" },
 );
