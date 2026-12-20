@@ -1226,6 +1226,51 @@ impl Program {
                             shape: shape.map(Arc::new),
                         }))))
                     }
+                    // A value a field that is left out reads as, given alone, waits for the
+                    // field it is put on.
+                    (
+                        "Schema",
+                        "withDecodingDefault"
+                        | "withDecodingDefaultKey"
+                        | "withDecodingDefaultType"
+                        | "withDecodingDefaultTypeKey",
+                    ) => {
+                        if args.len() == 1 {
+                            return match &**callee {
+                                Lib::Member(module, member) => Ok(lib(Lib::Partial(*module, *member, args))),
+                                _ => unread(line, format!("Schema.{member} of nothing")),
+                            };
+                        }
+                        let given = match args.get(1) {
+                            Some(Value::Lib(effect)) => match &**effect {
+                                Lib::Effect(Effect::Succeed(value)) => Some(value.clone()),
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        let shape = self.shaped(&args[0]).zip(given).and_then(|(inner, given)| {
+                            matches!(inner, Shape::Optional(_)).then(|| {
+                                Shape::Default(
+                                    Box::new(inner),
+                                    given,
+                                    member.contains("Type"),
+                                    member.ends_with("Key"),
+                                )
+                            })
+                        });
+                        Ok(lib(Lib::Schema(Arc::new(Described {
+                            ty: Type::Any,
+                            tag: None,
+                            cases: Vec::new(),
+                            shape: shape.map(Arc::new),
+                        }))))
+                    }
+                    // `Schema.Opaque<Self>()(schema)` is the schema itself.
+                    ("Schema", "Opaque") => match (args.as_slice(), &**callee) {
+                        ([], Lib::Member(module, member)) => Ok(lib(Lib::Partial(*module, *member, args))),
+                        ([schema], _) => Ok(schema.clone()),
+                        _ => unread(line, "Schema.Opaque of more than a schema"),
+                    },
                     // A schema held to a guard, and one read after another: given alone, each
                     // waits for the schema it is put on.
                     ("Schema", "refine" | "decodeTo" | "encodeTo" | "decode" | "encode") => {
@@ -2419,6 +2464,11 @@ impl Program {
                     "Trim" => Some(Shape::Codec(Codec::Trim)),
                     "BooleanFromBit" => Some(Shape::Codec(Codec::BooleanFromBit)),
                     "BooleanLiterals" => Some(Shape::Codec(Codec::BooleanLiterals)),
+                    "StringFromBase64" => Some(Shape::Codec(Codec::Base64(false))),
+                    "StringFromBase64Url" => Some(Shape::Codec(Codec::Base64(true))),
+                    "StringFromHex" => Some(Shape::Codec(Codec::Hex)),
+                    "StringFromUriComponent" => Some(Shape::Codec(Codec::Uri)),
+                    "UnknownFromJsonString" => Some(Shape::Codec(Codec::Json)),
                     "BigIntFromString" => Some(Shape::Codec(Codec::BigIntFromString)),
                     "Never" => Some(Shape::Union(Vec::new())),
                     "ObjectKeyword" => Some(Shape::Object),
@@ -2618,6 +2668,10 @@ impl Program {
                 Box::new(self.shaped(&args[0])?),
                 member == "RedactedFromValue",
             ))),
+            "fromJsonString" if args.len() == 1 => Some(Shape::Compose(
+                Box::new(Shape::Codec(Codec::Json)),
+                Box::new(self.shaped(&args[0])?),
+            )),
             "makeFilter" => match args {
                 [filter @ Value::Fn(_)] => Some(Shape::Check(Check::Call(filter.clone(), false))),
                 _ => None,
@@ -4379,7 +4433,7 @@ fn inside_of<'a>(value: &'a Value, names: &Names) -> Option<Option<&'a Value>> {
 
 /// A value read or written by a schema that changes it: nothing where the schema refuses
 /// it, and nothing at all where what it comes to is not followed.
-fn coded(codec: Codec, value: &Value, way: Way) -> Option<Option<Value>> {
+fn coded(codec: Codec, value: &Value, way: Way, names: &Names) -> Option<Option<Value>> {
     let blank = |c: char| matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ');
     let reads = matches!(way, Way::Decode | Way::Encoded);
     Some(match (codec, value) {
@@ -4424,6 +4478,32 @@ fn coded(codec: Codec, value: &Value, way: Way) -> Option<Option<Value>> {
             Way::Encode => Value::Num(if *truth { 1.0 } else { 0.0 }),
             _ => value.clone(),
         }),
+        // A text written another way: the text written is the side it is read from.
+        (Codec::Base64(_) | Codec::Hex | Codec::Uri, Value::Str(text)) => match way {
+            Way::Is | Way::Encoded => Some(value.clone()),
+            Way::Decode => match codec {
+                Codec::Base64(url) => base64_decoded(text, url)?.map(|bytes| text_of(&bytes)),
+                Codec::Hex => hex_decoded(text).map(|bytes| text_of(&bytes)),
+                _ => uri_decoded(text).map(|text| Value::str(&text)),
+            },
+            Way::Encode => Some(Value::str(&match codec {
+                Codec::Base64(url) => base64_written(text.as_bytes(), url),
+                Codec::Hex => text.bytes().map(|byte| format!("{byte:02x}")).collect(),
+                _ => uri_written(text),
+            })),
+        },
+        (Codec::Json, value) => match way {
+            Way::Is => Some(value.clone()),
+            Way::Encoded => match value {
+                Value::Str(_) => Some(value.clone()),
+                _ => None,
+            },
+            Way::Decode => match value {
+                Value::Str(text) => json_parsed(text, names)?,
+                _ => None,
+            },
+            Way::Encode => json_written(value, names, true)?.map(|text| Value::str(&text)),
+        },
         (Codec::BooleanLiterals, Value::Str(text)) if reads => {
             let truth = match &**text {
                 "true" | "yes" | "on" | "1" | "y" => true,
@@ -4460,6 +4540,234 @@ fn coded(codec: Codec, value: &Value, way: Way) -> Option<Option<Value>> {
         }),
         _ => None,
     })
+}
+
+/// Bytes read as UTF-8, as a decoder that is not fatal reads them: what is no character is
+/// the character that stands for one, and a mark of the order of bytes is kept.
+fn text_of(bytes: &[u8]) -> Value {
+    Value::str(&String::from_utf8_lossy(bytes))
+}
+
+const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// The bytes base64 writes, as the library reads them: nothing where it refuses them, and
+/// nothing at all where it reads them by the platform's own decoder (a long text, or one
+/// with a line break), which is not followed.
+fn base64_decoded(text: &str, url: bool) -> Option<Option<Vec<u8>>> {
+    if text.len() >= 128 || text.contains(['\n', '\r']) {
+        return None;
+    }
+    let alphabet = if url { BASE64_URL } else { BASE64 };
+    let code = |byte: u8| {
+        alphabet
+            .iter()
+            .position(|letter| *letter == byte)
+            .map(|at| at as u32)
+    };
+    let padded = text.ends_with('=');
+    let body = text.trim_end_matches('=');
+    let padding = text.len() - body.len();
+    let refused = if url {
+        (padded && !text.len().is_multiple_of(4)) || (!padded && text.len() % 4 == 1) || padding > 2
+    } else {
+        !text.len().is_multiple_of(4) || padding > 2
+    };
+    if refused || body.bytes().any(|byte| code(byte).is_none()) {
+        return Some(None);
+    }
+    let codes: Vec<u32> = body.bytes().filter_map(code).collect();
+    let mut out = Vec::with_capacity(codes.len() * 3 / 4);
+    for chunk in codes.chunks(4) {
+        let joined = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |all, (at, code)| all | code << (18 - 6 * at as u32));
+        let count = match chunk.len() {
+            4 => 3,
+            3 => 2,
+            2 => 1,
+            _ => return Some(None),
+        };
+        for at in 0..count {
+            out.push((joined >> (16 - 8 * at)) as u8);
+        }
+    }
+    Some(Some(out))
+}
+
+/// What base64 writes of bytes: with its padding, and without it in the letters of a web
+/// address.
+fn base64_written(bytes: &[u8], url: bool) -> String {
+    let alphabet = if url { BASE64_URL } else { BASE64 };
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let joined = chunk.iter().enumerate().fold(0u32, |all, (at, byte)| {
+            all | (*byte as u32) << (16 - 8 * at as u32)
+        });
+        for at in 0..=chunk.len() {
+            out.push(alphabet[((joined >> (18 - 6 * at)) & 63) as usize] as char);
+        }
+        if !url {
+            out.push_str(&"=".repeat(3 - chunk.len()));
+        }
+    }
+    out
+}
+
+/// The bytes hex writes: nothing where it is not an even count of hex digits.
+fn hex_decoded(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || !text.is_ascii() {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).ok())
+        .collect()
+}
+
+/// A text as `decodeURIComponent` reads it: nothing where a `%` is not followed by two hex
+/// digits, or what they write is no UTF-8.
+fn uri_decoded(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' {
+            let digits = text.get(at + 1..at + 3)?;
+            if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return None;
+            }
+            out.push(u8::from_str_radix(digits, 16).ok()?);
+            at += 3;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// A text as `encodeURIComponent` writes it.
+fn uri_written(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Whether a key is one an object of the language puts first, in the order of the number
+/// it writes.
+fn index_key(key: &str) -> bool {
+    key.parse::<u32>()
+        .is_ok_and(|number| number < u32::MAX && number.to_string() == key)
+}
+
+/// A JSON text as `JSON.parse` reads it: nothing where it refuses it, and nothing at all
+/// where what it makes is not followed (a nought with a sign, a key the language puts
+/// first, a half of a character escaped alone).
+fn json_parsed(text: &str, names: &Names) -> Option<Option<Value>> {
+    if text.contains("-0") || text.contains("__proto__") {
+        return None;
+    }
+    let parsed: serde_json::Value = match serde_json::from_str(text) {
+        Ok(parsed) => parsed,
+        Err(_) if text.contains("\\u") => return None,
+        Err(_) => return Some(None),
+    };
+    fn value(json: &serde_json::Value, names: &Names) -> Option<Value> {
+        Some(match json {
+            serde_json::Value::Null => Value::Null,
+            serde_json::Value::Bool(truth) => Value::Bool(*truth),
+            serde_json::Value::Number(number) => Value::Num(number.as_f64()?),
+            serde_json::Value::String(text) => Value::str(text),
+            serde_json::Value::Array(items) => Value::Arr(Arc::new(
+                items
+                    .iter()
+                    .map(|item| value(item, names))
+                    .collect::<Option<_>>()?,
+            )),
+            serde_json::Value::Object(fields) => {
+                if fields.keys().any(|key| index_key(key)) {
+                    return None;
+                }
+                Value::Obj(Arc::new(Obj {
+                    class: None,
+                    fields: fields
+                        .iter()
+                        .map(|(key, held)| Some((names.met(key), value(held, names)?)))
+                        .collect::<Option<_>>()?,
+                }))
+            }
+        })
+    }
+    Some(Some(value(&parsed, names)?))
+}
+
+/// A value as `JSON.stringify` writes it: nothing where it writes nothing (`undefined`),
+/// and nothing at all where what it writes is not followed (something the library makes,
+/// which writes itself its own way, a bigint, which it refuses by throwing).
+fn json_written(value: &Value, names: &Names, top: bool) -> Option<Option<String>> {
+    Some(Some(match value {
+        Value::Undef | Value::Fn(_) if top => return Some(None),
+        Value::Undef | Value::Fn(_) => return Some(None),
+        Value::Null => "null".into(),
+        Value::Bool(truth) => truth.to_string(),
+        Value::Num(number) if number.is_finite() => written(*number),
+        Value::Num(_) => "null".into(),
+        Value::Str(text) => {
+            let mut out = String::from("\"");
+            for c in text.chars() {
+                match c {
+                    '"' => out.push_str("\\\""),
+                    '\\' => out.push_str("\\\\"),
+                    '\u{8}' => out.push_str("\\b"),
+                    '\u{c}' => out.push_str("\\f"),
+                    '\n' => out.push_str("\\n"),
+                    '\r' => out.push_str("\\r"),
+                    '\t' => out.push_str("\\t"),
+                    c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+                    c => out.push(c),
+                }
+            }
+            out.push('"');
+            out
+        }
+        Value::Arr(items) => {
+            let mut written = Vec::with_capacity(items.len());
+            for item in items.iter() {
+                written.push(json_written(item, names, false)?.unwrap_or_else(|| "null".into()));
+            }
+            format!("[{}]", written.join(","))
+        }
+        Value::Obj(obj) => {
+            if obj.class.is_some()
+                || library_made(obj, names)
+                || obj.fields.iter().any(|(key, _)| {
+                    let key = names.text(*key);
+                    key.starts_with('\u{1}') || index_key(key)
+                })
+            {
+                return None;
+            }
+            let mut written = Vec::with_capacity(obj.fields.len());
+            for (key, held) in &obj.fields {
+                if let Some(held) = json_written(held, names, false)? {
+                    written.push(format!(
+                        "{}:{held}",
+                        json_written(&Value::str(names.text(*key)), names, false)??
+                    ));
+                }
+            }
+            format!("{{{}}}", written.join(","))
+        }
+        Value::Big(_) | Value::Lib(_) => return None,
+    }))
 }
 
 /// Whether an object is one the library made, or a class did: it holds keys that are not
@@ -4535,6 +4843,7 @@ fn changes(shape: &Shape) -> bool {
         Shape::Made(Made::Each(.., of)) | Shape::Made(Made::Redacted(of, false)) => changes(of),
         Shape::Made(_)
         | Shape::Codec(_)
+        | Shape::Default(..)
         | Shape::OptionFrom(..)
         | Shape::OptionNullish(_)
         | Shape::OptionField(..)
@@ -4747,6 +5056,14 @@ fn field(shape: &Shape, held: Option<&Value>, names: &Names, way: Way, cx: &mut 
                 (Way::Decode | Way::Is, None) => Slot::Refused,
             }
         }
+        (Shape::Default(inner, given, typed, key), held) => {
+            let missing = held.is_none() || (!*key && matches!(held, Some(Value::Undef)));
+            match way {
+                Way::Decode if missing && *typed => Slot::Kept(given.clone()),
+                Way::Decode if missing => kept(keep(inner, given, names, way, cx)?),
+                _ => field(inner, held, names, way, cx)?,
+            }
+        }
         (Shape::TagOmit(tag), held) => {
             let is = matches!(held, Some(Value::Str(held)) if **held == **tag);
             match (way, held) {
@@ -4914,7 +5231,7 @@ fn keep(shape: &Shape, value: &Value, names: &Names, way: Way, cx: &mut Cx) -> O
         },
         (Shape::TypeOf(inner), value) => keep(inner, value, names, Way::Is, cx),
         (Shape::EncodedOf(inner), value) => keep(inner, value, names, Way::Encoded, cx),
-        (Shape::Codec(codec), value) => coded(*codec, value, way),
+        (Shape::Codec(codec), value) => coded(*codec, value, way, names),
         (Shape::OptionOf(inner), value) => match inside_of(value, names) {
             Some(None) => Some(Some(value.clone())),
             Some(Some(inside)) => {
@@ -5004,7 +5321,7 @@ fn keep(shape: &Shape, value: &Value, names: &Names, way: Way, cx: &mut Cx) -> O
             }
         }
         // These are fields of a struct: alone, what they take is not followed.
-        (Shape::OptionField(..) | Shape::TagOmit(_), _) => None,
+        (Shape::OptionField(..) | Shape::TagOmit(_) | Shape::Default(..), _) => None,
         (Shape::Json, value) => Some(json(value, names)?.then(|| value.clone())),
         (Shape::StructRest(fields, rest), Value::Obj(obj)) => {
             if obj.class.is_some() || library_made(obj, names) {

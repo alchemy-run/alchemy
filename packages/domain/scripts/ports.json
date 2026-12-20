@@ -1680,6 +1680,10 @@
         "source": "2e45eaa8d1ba69ce",
         "same": "native"
       },
+      "fromJsonString": {
+        "source": "f2d7c6c909c3e3d1",
+        "same": "native"
+      },
       "HashMap": {
         "source": "d840542517f5c578",
         "same": "native"
@@ -1952,6 +1956,10 @@
         "source": "ce869d6328070a6e",
         "same": "native"
       },
+      "Opaque": {
+        "source": "fd43da3be0f88ec5",
+        "same": "native"
+      },
       "Option": {
         "source": "5b63e137de140d9e",
         "same": "native"
@@ -2046,6 +2054,22 @@
       },
       "StringForLiteralAutocomplete": {
         "source": "66e0214660ed71d4",
+        "same": "native"
+      },
+      "StringFromBase64": {
+        "source": "e9b9575659d6f033",
+        "same": "native"
+      },
+      "StringFromBase64Url": {
+        "source": "4438b5fce7297f68",
+        "same": "native"
+      },
+      "StringFromHex": {
+        "source": "3afa25f33eedcad6",
+        "same": "native"
+      },
+      "StringFromUriComponent": {
+        "source": "f3b5ff54e0ec5e5b",
         "same": "native"
       },
       "Struct": {
@@ -2144,8 +2168,28 @@
         "source": "fd28124d2dd8c5d4",
         "same": "native"
       },
+      "UnknownFromJsonString": {
+        "source": "43b9504aa85c58be",
+        "same": "native"
+      },
       "Void": {
         "source": "7a26485f84e34a45",
+        "same": "native"
+      },
+      "withDecodingDefault": {
+        "source": "cf65a59060692726",
+        "same": "native"
+      },
+      "withDecodingDefaultKey": {
+        "source": "7d662e64408f159b",
+        "same": "native"
+      },
+      "withDecodingDefaultType": {
+        "source": "287a2f3ca13d1095",
+        "same": "native"
+      },
+      "withDecodingDefaultTypeKey": {
+        "source": "f79c08af3b1511e2",
         "same": "native"
       }
     },

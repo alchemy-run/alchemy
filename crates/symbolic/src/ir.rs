@@ -333,6 +333,11 @@ pub enum Shape {
     OptionField(bool, bool, Box<Shape>),
     /// A tag that may be left out of what is read, and is left out of what is written.
     TagOmit(Arc<str>),
+    /// A field that may be left out, read as a value where it is: the value is what the
+    /// field reads to where the first flag is set, and what it is read from where it is
+    /// not; only a field left out takes it where the second is set, and one that holds
+    /// `undefined` too where it is not.
+    Default(Box<Shape>, Value, bool, bool),
     /// What JSON writes: nothing, a text, a finite number, a truth, and lists and objects of
     /// them.
     Json,
@@ -382,6 +387,15 @@ pub enum Codec {
     BooleanLiterals,
     /// A whole number of any size from its digits.
     BigIntFromString,
+    /// A text from what base64 writes of its bytes: the letters of a web address where the
+    /// flag is set.
+    Base64(bool),
+    /// A text from what hex writes of its bytes.
+    Hex,
+    /// A text from what `encodeURIComponent` writes of it.
+    Uri,
+    /// Anything from the JSON text of it.
+    Json,
 }
 
 /// What a schema is asked of a value: whether it is one, whether it is what one is read
