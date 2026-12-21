@@ -251,6 +251,9 @@ export const AclProvider = () =>
               ),
             );
         }),
+        // An ACL carries nothing that says who made it, so `alchemy unsafe
+        // nuke` finds none; it goes with the group, account or object it names.
+        list: () => Effect.succeed([]),
       };
     }),
   );
