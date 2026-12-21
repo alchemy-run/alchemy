@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -15,6 +16,7 @@ import {
   userTags,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -224,7 +226,8 @@ export const VirtualMachineExtensionProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         !sameId(news.resourceGroup, output.resourceGroup) ||
         !sameId(news.virtualMachine, output.virtualMachine) ||
@@ -281,8 +284,7 @@ export const VirtualMachineExtensionProvider = () =>
         forceUpdateTag: news.forceUpdateTag,
         suppressFailures: news.suppressFailures,
       };
-      const protectedSettings =
-        news.protectedSettings === undefined ? undefined : Redacted.value(news.protectedSettings);
+      const protectedSettings = reveal(news.protectedSettings);
 
       // Observe.
       let observed = yield* get;

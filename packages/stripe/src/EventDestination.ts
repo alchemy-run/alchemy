@@ -241,10 +241,9 @@ const userMetadata = (
 ): Record<string, string> => stripInternalMetadata(tagRecord(metadata));
 
 const redactSecret = (
-  secret: string | Redacted.Redacted<string> | undefined,
+  secret: Redacted.Redacted<string> | undefined,
 ): Redacted.Redacted<string> | undefined => {
   if (secret === undefined) return undefined;
-  if (typeof secret === "string") return Redacted.make(secret);
   // Distilled and alchemy can resolve different `effect` copies, so a
   // SDK-wrapped Redacted is not readable via alchemy's WeakMap. Unwrap
   // with distilled first, then wrap with ours so state encoding works.

@@ -40,9 +40,18 @@ export type EffectUIProps = FrameworkSiteProps<
  * installed in your project. Input files are content-hashed so unchanged
  * projects skip the build and deploy entirely.
  *
- * During `alchemy dev` the site is the project's own Vite dev server, which
+ * By default, `alchemy dev` runs the project's own Vite dev server, which
  * `HtmlServerVite` renders pages in, and no AWS resources are created.
  * `Alchemy.remote()` opts back into the full deployment.
+ *
+ * ### Previewing the Production Build
+ * **Example:** Serve the built site in floci without HMR
+ * ```typescript
+ * const site = yield* AWS.Website.EffectUI("Web", {
+ *   output: "server",
+ *   dev: { mode: "preview" },
+ * });
+ * ```
  *
  * ### Creating Effect UI Sites
  * **Example:** Browser-only SPA

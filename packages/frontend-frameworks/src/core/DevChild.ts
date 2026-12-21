@@ -192,6 +192,7 @@ export const runDevChild = (
         try: (): DevChildHandle => {
           const child = NodeChildProcess.spawn(executable, args, {
             cwd: options.rootDir,
+            // oxlint-disable-next-line node/no-process-env -- a dev child gets this process's whole environment plus its own; node's spawn can't merge them
             env: options.env === undefined ? process.env : { ...process.env, ...options.env },
             stdio: ["ignore", "pipe", "pipe"],
             detached: false,

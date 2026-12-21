@@ -113,6 +113,21 @@ export const optionsPlugin = createPlugin<"options", OptionsApi>("options", (plu
       // the Worker environments get theirs.
       configResolved(config) {
         restoreWorkerEntryInput(config);
+        // Pre-bundling takes entry fields from its own options: use the
+        // environment's `resolve.mainFields` plus `main`, as
+        // `@cloudflare/vite-plugin` does. Vite's server default leaves `main`
+        // out, so a package directory with no `index.js` wouldn't resolve.
+        for (const name of parseViteEnvironments(pluginOptions)) {
+          const environment = config.environments[name];
+          if (!environment) continue;
+          const { optimizeDeps, resolve } = environment;
+          const options = this.meta.rolldownVersion
+            ? ((optimizeDeps.rolldownOptions ??= {}).resolve ??= {})
+            : (optimizeDeps.esbuildOptions ??= {});
+          options.mainFields ??= resolve.mainFields.includes("main")
+            ? [...resolve.mainFields]
+            : [...resolve.mainFields, "main"];
+        }
         if (this.meta.rolldownVersion || config.esbuild === false) return;
         const esbuild = {
           ...config.esbuild,
@@ -147,6 +162,7 @@ export const optionsPlugin = createPlugin<"options", OptionsApi>("options", (plu
         };
         const define = getDefine(
           pluginOptions,
+          // oxlint-disable-next-line node/no-process-env -- runs in Vite's config hook, outside Effect, and mirrors Vite's own NODE_ENV handling
           process.env.NODE_ENV || userConfig.mode || "production",
           "vite",
         );
@@ -195,7 +211,6 @@ export const optionsPlugin = createPlugin<"options", OptionsApi>("options", (plu
                       platform: "neutral",
                       resolve: {
                         conditionNames: [...DEFAULT_RESOLVE_CONDITION_NAMES, "development"],
-                        mainFields: DEFAULT_RESOLVE_MAIN_FIELDS,
                         extensions: DEFAULT_RESOLVE_EXTENSIONS,
                       },
                       transform: {
@@ -209,7 +224,6 @@ export const optionsPlugin = createPlugin<"options", OptionsApi>("options", (plu
                       platform: "neutral",
                       conditions: [...DEFAULT_RESOLVE_CONDITION_NAMES, "development"],
                       resolveExtensions: DEFAULT_RESOLVE_EXTENSIONS,
-                      mainFields: DEFAULT_RESOLVE_MAIN_FIELDS,
                       target: ESBUILD_TARGET,
                       supported: ESBUILD_SUPPORTED,
                       define,

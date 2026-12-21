@@ -91,10 +91,10 @@ Application uploads receive random UUIDs under an encoded owner prefix; user-sup
 ## Sign the upload
 
 ```diff lang="typescript"
-+const url = yield* files.presignPut(key, { contentType: input.contentType, expiresIn: 120 });
++const { url } = yield* files.presignPut(key, { ContentType: input.contentType, expiresIn: 120 });
 ```
 
-The browser must PUT with that exact content type before the two-minute expiry. Do not log signed URLs or store them as permanent file addresses.
+The options are S3's `PutObject` fields, and each one is signed: the browser must PUT with that exact content type before the two-minute expiry. Do not log signed URLs or store them as permanent file addresses.
 
 ## Persist the pending record
 
@@ -157,7 +157,7 @@ After validating the UUID, require the row's owner to match the caller. Return 4
 ## Sign a private download
 
 ```diff lang="typescript"
-+const url = yield* files.presignGet(row.object_key, { expiresIn: 60 });
++const { url } = yield* files.presignGet(row.object_key, { expiresIn: 60 });
 ```
 
 Only an authorized, processed row receives a one-minute download capability; this does not make the bucket public.

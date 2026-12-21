@@ -44,7 +44,7 @@ describe("makeNodeTarget", () => {
     expect(SERVER_ENTRY_NAME).toBe("serve-node.mjs");
     expect(node).toContain(NEXT_PRODUCTION_APP_SOURCE);
     expect(node).toContain('import * as fs from "node:fs"');
-    expect(node).toContain("/health");
+    expect(node).toContain("/__alchemy/health");
     expect(node).toContain("process.env.PORT");
     expect(node).not.toContain("opennext");
     expect(node).not.toContain("cloudflare");
@@ -136,7 +136,7 @@ describe("Next.js Node serve entry", { concurrent: false }, () => {
           const server = yield* serve(path.join(root, SERVER_ENTRY_NAME), port);
           const get = (pathname: string, init?: RequestInit) =>
             Effect.tryPromise(() => fetch(`http://127.0.0.1:${port}${pathname}`, init));
-          const health = yield* get("/health").pipe(
+          const health = yield* get("/__alchemy/health").pipe(
             Effect.retry({
               schedule: Schedule.spaced("250 millis"),
               times: 80,

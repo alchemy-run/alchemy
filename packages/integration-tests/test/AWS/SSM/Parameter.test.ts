@@ -11,9 +11,6 @@ import { driftOf, repairDrift, waitForDrift } from "../drift.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 class ParameterStillExists extends Data.TaggedError("ParameterStillExists")<{
   readonly name: string;
 }> {}
@@ -38,7 +35,7 @@ test.provider(
       const parameter = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Parameter("ConfigParam", {
-            value: "v1",
+            value: Redacted.make("v1"),
             description: "test config value",
             tags: { Environment: "test" },
           });
@@ -55,14 +52,14 @@ test.provider(
       const created = yield* ssm.getParameter({
         Name: parameter.parameterName,
       });
-      expect(plain(created.Parameter?.Value)).toBe("v1");
+      expect(created.Parameter?.Value?.pipe(Redacted.value)).toBe("v1");
       expect(created.Parameter?.Type).toBe("String");
 
       // update the value (new version) and add a tag
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Parameter("ConfigParam", {
-            value: "v2",
+            value: Redacted.make("v2"),
             description: "test config value",
             tags: { Environment: "test", Extra: "1" },
           });
@@ -74,7 +71,7 @@ test.provider(
       const afterUpdate = yield* ssm.getParameter({
         Name: parameter.parameterName,
       });
-      expect(plain(afterUpdate.Parameter?.Value)).toBe("v2");
+      expect(afterUpdate.Parameter?.Value?.pipe(Redacted.value)).toBe("v2");
 
       const tags = yield* ssm.listTagsForResource({
         ResourceType: "Parameter",
@@ -89,7 +86,7 @@ test.provider(
       const noop = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Parameter("ConfigParam", {
-            value: "v2",
+            value: Redacted.make("v2"),
             description: "test config value",
             tags: { Environment: "test", Extra: "1" },
           });
@@ -101,7 +98,7 @@ test.provider(
       yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Parameter("ConfigParam", {
-            value: "v2",
+            value: Redacted.make("v2"),
             description: "test config value",
             tags: { Environment: "test" },
           });
@@ -146,7 +143,7 @@ test.provider(
         Name: parameter.parameterName,
         WithDecryption: true,
       });
-      expect(plain(decrypted.Parameter?.Value)).toBe("super-secret-v1");
+      expect(decrypted.Parameter?.Value?.pipe(Redacted.value)).toBe("super-secret-v1");
       expect(decrypted.Parameter?.Type).toBe("SecureString");
 
       // rotate the value
@@ -163,7 +160,7 @@ test.provider(
         Name: parameter.parameterName,
         WithDecryption: true,
       });
-      expect(plain(afterRotate.Parameter?.Value)).toBe("super-secret-v2");
+      expect(afterRotate.Parameter?.Value?.pipe(Redacted.value)).toBe("super-secret-v2");
 
       yield* stack.destroy();
       yield* assertParameterDeleted(parameter.parameterName);
@@ -181,7 +178,7 @@ test.provider(
       const parameter = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Parameter("TypeChangeParam", {
-            value: "plain-value",
+            value: Redacted.make("plain-value"),
           });
         }),
       );
@@ -206,7 +203,7 @@ test.provider(
         WithDecryption: true,
       });
       expect(observed.Parameter?.Type).toBe("SecureString");
-      expect(plain(observed.Parameter?.Value)).toBe("now-encrypted");
+      expect(observed.Parameter?.Value?.pipe(Redacted.value)).toBe("now-encrypted");
 
       yield* stack.destroy();
       yield* assertParameterDeleted(parameter.parameterName);
@@ -225,7 +222,7 @@ test.provider(
         Effect.gen(function* () {
           return yield* Parameter("PathParam", {
             name: "/alchemy-test/ssm/path-param-a",
-            value: "a",
+            value: Redacted.make("a"),
           });
         }),
       );
@@ -237,7 +234,7 @@ test.provider(
         Effect.gen(function* () {
           return yield* Parameter("PathParam", {
             name: "/alchemy-test/ssm/path-param-b",
-            value: "b",
+            value: Redacted.make("b"),
           });
         }),
       );
@@ -246,7 +243,7 @@ test.provider(
       const observed = yield* ssm.getParameter({
         Name: "/alchemy-test/ssm/path-param-b",
       });
-      expect(plain(observed.Parameter?.Value)).toBe("b");
+      expect(observed.Parameter?.Value?.pipe(Redacted.value)).toBe("b");
       yield* assertParameterDeleted("/alchemy-test/ssm/path-param-a");
 
       yield* stack.destroy();
@@ -265,7 +262,7 @@ test.provider(
 
       const param = yield* stack.deploy(
         Parameter("DriftParam", {
-          value: "declared",
+          value: Redacted.make("declared"),
           description: "declared",
           tags: { team: "declared" },
         }),

@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -151,7 +152,7 @@ export type CertificateTemplateProps = {
    * Location of the template (`us-central1`, …). Immutable — changing it
    * replaces the template. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -487,22 +488,6 @@ const toPredefinedValues = (
   };
 };
 
-const stable = (value: unknown): unknown => {
-  if (value === null || value === undefined) return null;
-  if (Array.isArray(value)) return value.map(stable);
-  if (typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, nested]) => nested !== undefined)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, nested]) => [key, stable(nested)]),
-    );
-  }
-  return value;
-};
-
-const fingerprint = (value: unknown) => JSON.stringify(stable(value));
-
 const toAttrs = (template: privateca.CertificateTemplate, project: string) => {
   const name = template.name ?? "";
   const parsed = parseName(name);
@@ -705,14 +690,14 @@ export const CertificateTemplateProvider = () =>
       const descriptionChanged = (observed.description ?? "") !== (news.description ?? "");
       const lifetimeChanged = (observed.maximumLifetime ?? "") !== (news.maximumLifetime ?? "");
       const identityChanged =
-        fingerprint(observed.identityConstraints) !==
-        fingerprint(toIdentityConstraints(news.identityConstraints));
+        stableJson(observed.identityConstraints) !==
+        stableJson(toIdentityConstraints(news.identityConstraints));
       const passthroughChanged =
-        fingerprint(observed.passthroughExtensions) !==
-        fingerprint(toPassthroughExtensions(news.passthroughExtensions));
+        stableJson(observed.passthroughExtensions) !==
+        stableJson(toPassthroughExtensions(news.passthroughExtensions));
       const predefinedChanged =
-        fingerprint(observed.predefinedValues) !==
-        fingerprint(toPredefinedValues(news.predefinedValues));
+        stableJson(observed.predefinedValues) !==
+        stableJson(toPredefinedValues(news.predefinedValues));
 
       if (
         labelsChanged ||

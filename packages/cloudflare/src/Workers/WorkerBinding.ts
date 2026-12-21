@@ -1,8 +1,8 @@
 import type * as workers from "@distilled.cloud/cloudflare/workers";
 import type * as Output from "alchemy/Output";
 import type { Rpc } from "alchemy/Rpc";
-import { unwrapRedacted } from "alchemy/Util/data";
 import { isYieldableEffectLike } from "alchemy/Util/effect";
+import { reveal, revealDeep } from "alchemy/Util/Redaction";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -18,7 +18,6 @@ import { SendEmail } from "../Email/SendEmail.ts";
 import type { App as FlagshipApp } from "../Flagship/App.ts";
 import type { Connection as Hyperdrive } from "../Hyperdrive/Connection.ts";
 import type { ImagesBinding } from "../Images/ImagesBinding.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
 import type { Stream as K2Stream } from "../K2/Stream.ts";
 import type { InstantNamespace } from "../KV/InstantNamespace.ts";
 import type { Namespace } from "../KV/Namespace.ts";
@@ -42,6 +41,7 @@ import type { AnyBindingEffect } from "./Binding.ts";
 import type { BrowserBinding } from "./BrowserBinding.ts";
 import cloudflare_workers from "./cloudflare_workers.ts";
 import type { DurableObjectLike } from "./DurableObject.ts";
+import type { FederatedCredentialBinding } from "./FederatedCredential.ts";
 import { declareServiceBinding } from "./internal/ServiceBinding.ts";
 import type { RateLimitBinding } from "./RateLimitBinding.ts";
 import { makeRpcStub } from "./Rpc.ts";
@@ -51,11 +51,9 @@ import type { URLEffect } from "./Worker.ts";
 import { Worker, WorkerEnvironment } from "./Worker.ts";
 import type { WorkerEntrypointBinding, WorkerEntrypointOptions } from "./WorkerEntrypoint.ts";
 import type { WorkerLoader } from "./WorkerLoader.ts";
+import { isEventHandlerMethod, type RpcMethods } from "./WorkerRuntime.ts";
 
-type DistilledWorkerBinding = Exclude<
-  workers.PutScriptRequest["metadata"]["bindings"],
-  undefined
->[number];
+type DistilledWorkerBinding = workers.PutScriptBinding;
 
 /**
  * The `durable_object_namespace` metadata binding extended with alchemy-only
@@ -149,7 +147,7 @@ export type QueueWorkerBinding = Extract<DistilledWorkerBinding, { type: "queue"
     /** The shim worker's workers.dev URL. */
     url: string | undefined;
     /** Bearer token the shim requires. */
-    token: Redacted.Redacted<string> | string;
+    token: Redacted.Redacted<string>;
   };
 };
 
@@ -181,8 +179,8 @@ type SecretKeyWorkerBinding = Omit<SecretKeyWireBinding, "keyBase64"> & {
 /** Reveal key material only for a Cloudflare upload or workerd configuration. */
 export const revealSecretKey = (binding: SecretKeyWorkerBinding): SecretKeyWireBinding => ({
   ...binding,
-  keyBase64: revealOptional(binding.keyBase64),
-  keyJwk: unwrapRedacted(binding.keyJwk),
+  keyBase64: reveal(binding.keyBase64),
+  keyJwk: revealDeep(binding.keyJwk),
 });
 
 /**
@@ -195,15 +193,35 @@ export type WireWorkerBinding =
       | SelfUrlWorkerBinding
       | SelfServiceWorkerBinding
       | R2S3CredentialsWorkerBinding
+      | SecretTextWorkerBinding
       | SecretKeyWorkerBinding
     >
+  | WireSecretTextWorkerBinding
   | SecretKeyWireBinding;
+
+/** The `secret_text` binding as the Cloudflare API takes it: the value in plain text. */
+export type WireSecretTextWorkerBinding = Extract<DistilledWorkerBinding, { type: "secret_text" }>;
+
+/**
+ * The `secret_text` metadata binding, with its value kept `Redacted`. Binding
+ * data is persisted in the Worker's state record, and a `StateEncryption`
+ * seals only `Redacted` values, so the secret stays `Redacted` until
+ * {@link toUploadBindings} reveals it for the script upload.
+ */
+export type SecretTextWorkerBinding = Omit<WireSecretTextWorkerBinding, "text"> & {
+  text: Redacted.Redacted<string>;
+};
 
 export type WorkerBinding =
   | Exclude<
       DistilledWorkerBinding,
-      { type: "durable_object_namespace" | "queue" | "service" | "secret_key" }
+      | { type: "durable_object_namespace" }
+      | { type: "queue" }
+      | { type: "service" }
+      | { type: "secret_text" }
+      | { type: "secret_key" }
     >
+  | SecretTextWorkerBinding
   | SecretKeyWorkerBinding
   | DurableObjectNamespaceWorkerBinding
   | QueueWorkerBinding
@@ -213,28 +231,32 @@ export type WorkerBinding =
   | R2S3CredentialsWorkerBinding;
 
 /**
- * Drop dev-only binding sentinels ({@link R2S3CredentialsWorkerBinding})
- * before a live upload. They are only emitted for Workers running locally,
- * so a live Worker never carries one; this narrows the type for the wire.
+ * Prepare a Worker's binding data for a live upload: drop dev-only binding
+ * sentinels ({@link R2S3CredentialsWorkerBinding}), which only Workers running
+ * locally carry, and reveal `secret_text` and `secret_key` only on the wire.
+ * Their binding data stays redacted in Worker state.
  */
-export const withoutDevOnlyBindings = <B extends WorkerBinding>(
-  bindings: ReadonlyArray<B>,
-): Array<Exclude<B, R2S3CredentialsWorkerBinding>> =>
-  bindings.filter(
-    (binding): binding is Exclude<B, R2S3CredentialsWorkerBinding> =>
-      binding.type !== "r2_s3_credentials",
+export const toUploadBindings = (bindings: ReadonlyArray<WorkerBinding>): Array<UploadBinding> =>
+  bindings.flatMap((binding): Array<UploadBinding> =>
+    binding.type === "r2_s3_credentials"
+      ? []
+      : binding.type === "secret_text"
+        ? [{ ...binding, text: reveal(binding.text) }]
+        : binding.type === "secret_key"
+          ? [revealSecretKey(binding)]
+          : [binding],
   );
 
-/** Prepare resolved descriptors at the boundary shared by all three upload paths. */
-export const toUploadBindings = (bindings: readonly WorkerBinding[]) =>
-  withoutDevOnlyBindings(bindings).map((binding) =>
-    binding.type === "secret_key" ? revealSecretKey(binding) : binding,
-  );
+/** A Worker binding as {@link toUploadBindings} prepares it for a live upload. */
+export type UploadBinding =
+  | Exclude<
+      WorkerBinding,
+      R2S3CredentialsWorkerBinding | SecretTextWorkerBinding | SecretKeyWorkerBinding
+    >
+  | WireSecretTextWorkerBinding
+  | SecretKeyWireBinding;
 
-export type WorkerSettingsBinding = Exclude<
-  workers.GetScriptScriptAndVersionSettingResponse["bindings"],
-  null | undefined
->[number];
+export type WorkerSettingsBinding = workers.BindingItemOutput;
 
 export type WorkerBindingResource =
   // Config values
@@ -265,6 +287,7 @@ export type WorkerBindingResource =
   | SendEmail
   | ArtifactsNamespace
   | RateLimitBinding
+  | FederatedCredentialBinding
   | SecretKeyBinding
   | BrowserBinding
   | FlagshipApp
@@ -329,7 +352,7 @@ const isHostWorker = (target: unknown, host: Worker): boolean => {
 export interface BindWorker {
   <Shape, Req = never>(
     worker: (Worker & Rpc<Shape>) | Effect.Effect<Worker & Rpc<Shape>, never, Req>,
-  ): Effect.Effect<Shape, never, Worker | Req>;
+  ): Effect.Effect<RpcMethods<Shape>, never, Worker | Req>;
   <Shape, Req = never>(
     worker: Worker | Effect.Effect<Worker, never, Req>,
     options: WorkerEntrypointOptions & { readonly entrypoint: string },
@@ -344,17 +367,28 @@ export interface BindWorker {
 export const bindWorkerSource = Effect.fn(function* <Req = never>(
   workerEff: Worker | Effect.Effect<Worker, never, Req>,
   entrypoint: string,
+  binding?: { name: string; props: Record<string, unknown> },
 ) {
   const self = yield* Worker;
   if (isHostWorker(workerEff, self)) {
     return cloudflare_workers.pipe(
-      Effect.map(({ exports }) => (exports as Record<string, unknown>)[entrypoint]),
+      Effect.map(({ exports }) => {
+        const loopback = (exports as Record<string, unknown>)[entrypoint];
+        return binding === undefined
+          ? loopback
+          : (loopback as (options: { props: unknown }) => unknown)({ props: binding.props });
+      }),
     );
   }
   const worker = isYieldableEffectLike(workerEff)
     ? yield* workerEff as Effect.Effect<Worker, never, Req>
     : workerEff;
-  const name = yield* declareServiceBinding(self, worker, { entrypoint });
+  const name = yield* declareServiceBinding(
+    self,
+    worker,
+    { entrypoint, props: binding?.props },
+    binding?.name,
+  );
   return WorkerEnvironment.pipe(Effect.map((env) => (env as Record<string, unknown>)[name]));
 });
 
@@ -369,7 +403,8 @@ export const bindWorker: BindWorker = Effect.fn(function* <Shape, Req = never>(
     // its own construction, and a service binding naming its own script is
     // unnecessary: workerd's `ctx.exports.<name>` is a loopback to this
     // Worker's entrypoint, so nothing is deployed for the binding.
-    return makeRpcStub<Shape>(
+    return workerRpcStub<Shape>(
+      entrypoint,
       cloudflare_workers.pipe(
         Effect.map(({ exports }) => {
           const loopback = (exports as Record<string, unknown>)[entrypoint ?? "default"];
@@ -393,5 +428,22 @@ export const bindWorker: BindWorker = Effect.fn(function* <Shape, Req = never>(
   const stubEff = WorkerEnvironment.pipe(
     Effect.map((env) => (env as Record<string, unknown>)[name]),
   );
-  return makeRpcStub<Shape>(stubEff);
+  return workerRpcStub<Shape>(entrypoint, stubEff);
 }) as BindWorker;
+
+/**
+ * A Worker's RPC stub. Bound without an `entrypoint`, its event handlers
+ * (`scheduled`, `email`, `queue`, …) handle the Worker's events and are not
+ * RPC methods, so they are hidden. With an `entrypoint`, the stub is typed by
+ * the caller's interface and every method on it stays RPC.
+ */
+const workerRpcStub = <Shape>(entrypoint: string | undefined, stubSource: unknown) => {
+  const stub = makeRpcStub<object>(stubSource);
+  if (entrypoint !== undefined) return stub as Shape;
+  return new Proxy(stub, {
+    get: (target, prop) =>
+      typeof prop === "string" && isEventHandlerMethod(prop)
+        ? undefined
+        : (target as Record<PropertyKey, unknown>)[prop],
+  }) as RpcMethods<Shape>;
+};

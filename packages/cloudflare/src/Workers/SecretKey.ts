@@ -4,8 +4,10 @@ import * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { isPlainData, mapPlainData } from "alchemy/Util/data";
 import { isEffectOf } from "alchemy/Util/effect";
+import { toRedacted } from "alchemy/Util/Redaction";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import * as Binding from "./Binding.ts";
 import type { SecretKeyBinding } from "./SecretKeyBinding.ts";
 
@@ -56,8 +58,26 @@ export interface SecretKeyJwk {
 }
 
 type KeyMaterial<A> = A | Redacted.Redacted<A>;
-type KeyInput<A> = Input<KeyMaterial<A>>;
-type ProtectedKey<A> = Redacted.Redacted<A> | Output.Output<Redacted.Redacted<A>>;
+type KeyInput<A> =
+  | Redacted.Redacted<A>
+  | Output.Output<KeyMaterial<A>, unknown>
+  | Config.Config<KeyMaterial<A>>;
+
+// Key material must be redacted when supplied literally. A deferred key
+// keeps its dependency visible and is redacted when its value resolves.
+type JwkInputs = Omit<SecretKeyJwk, "kty"> & {
+  readonly kty: Input<string>;
+  readonly oth?: KeyInput<unknown>;
+} & {
+  readonly [
+    K in "k" | "d" | "p" | "q" | "dp" | "dq" | "qi" | "n" | "e" | "x" | "y"
+  ]?: KeyInput<string>;
+};
+type JwkInput = KeyInput<SecretKeyJwk> | JwkInputs;
+type ProtectedKey<A> =
+  | Redacted.Redacted<A>
+  | Output.Output<Redacted.Redacted<A>, unknown>
+  | Config.Config<Redacted.Redacted<A>>;
 type ProtectedJwk =
   | ProtectedKey<SecretKeyJwk>
   | { readonly kty: ProtectedKey<string>; readonly [member: string]: unknown };
@@ -81,7 +101,7 @@ export type SecretKeyProps = {
       format: "raw" | "pkcs8" | "spki";
       /**
        * Base64-encoded key data (raw bytes, or DER for `pkcs8`/`spki`).
-       * Accepts a value or a resource Output, optionally redacted. The key
+       * Accepts a Redacted value or a resource Output. The key
        * stays redacted in Worker state until the binding is materialized.
        */
       keyBase64: KeyInput<string>;
@@ -94,7 +114,7 @@ export type SecretKeyProps = {
        * A JSON Web Key. The key itself or its members can come from other
        * resources; material stays redacted in Worker state.
        */
-      keyJwk: KeyInput<SecretKeyJwk>;
+      keyJwk: JwkInput;
       keyBase64?: never;
     }
 );
@@ -128,21 +148,19 @@ export interface SecretKeyPayload {
   keyJwk?: ProtectedJwk;
 }
 
-const protect = <A>(value: KeyMaterial<A>): Redacted.Redacted<A> =>
-  Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 // Keep dependencies visible to the engine until it has resolved them. A
 // fully known subtree (including a complete JWK) needs only one marker.
 function protectInput(value: KeyInput<string>): ProtectedKey<string>;
-function protectInput(value: KeyInput<SecretKeyJwk>): ProtectedJwk;
+function protectInput(value: JwkInput): ProtectedJwk;
 function protectInput(value: unknown, ancestors?: WeakSet<object>): unknown;
 function protectInput(value: unknown, ancestors = new WeakSet<object>()): unknown {
-  if (Output.isOutput(value)) return Output.map(value, protect);
-  if (isEffectOf(value)) return Output.fromEffect(Effect.map(value, protect));
+  if (Output.isOutput(value)) return Output.map(value, toRedacted);
+  if (Config.isConfig(value)) return value.pipe(Config.map(toRedacted));
+  if (isEffectOf(value)) return Output.fromEffect(Effect.map(value, toRedacted));
   if (isPlainData(value) && !isResolved(value)) {
     return mapPlainData(value, ancestors, (member) => protectInput(member, ancestors));
   }
-  return protect(value);
+  return toRedacted(value);
 }
 
 /**
@@ -170,7 +188,7 @@ function protectInput(value: unknown, ancestors = new WeakSet<object>()): unknow
  *       format: "raw",
  *       algorithm: { name: "HMAC", hash: "SHA-256" },
  *       usages: ["sign", "verify"],
- *       keyBase64: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+ *       keyBase64: Redacted.make("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
  *     });
  *
  *     return {

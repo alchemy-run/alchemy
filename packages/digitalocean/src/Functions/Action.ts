@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -117,14 +118,11 @@ const webUrl = (namespace: NamespaceRef, name: string) => {
   return `${namespace.apiHost}/api/v1/web/${namespace.namespaceId}/${pkg}/${fn}`;
 };
 
-const plain = (value: string | number | boolean | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const desiredOf = (news: ActionProps) => ({
   exec: { kind: news.runtime, code: news.code, main: news.main ?? "main" },
   parameters: Object.entries(news.parameters ?? {}).map(([key, value]) => ({
     key,
-    value: plain(value),
+    value: reveal(value),
   })),
   annotations: [{ key: "web-export", value: news.web ?? false }],
   limits: { timeout: news.timeoutMs ?? 3000, memory: news.memoryMb ?? 256 },

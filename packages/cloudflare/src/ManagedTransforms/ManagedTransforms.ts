@@ -258,7 +258,7 @@ export const ManagedTransformsProvider = () =>
       const responseDelta = delta(news.responseHeaders ?? {}, observed.managedResponseHeaders);
       if (requestDelta.length > 0 || responseDelta.length > 0) {
         observed = normalize(
-          yield* managedTransforms.patchManagedTransform({
+          yield* managedTransforms.updateManagedTransform({
             zoneId,
             managedRequestHeaders: requestDelta,
             managedResponseHeaders: responseDelta,
@@ -290,7 +290,7 @@ export const ManagedTransformsProvider = () =>
       );
       if (requestRestore.length > 0 || responseRestore.length > 0) {
         yield* managedTransforms
-          .patchManagedTransform({
+          .updateManagedTransform({
             zoneId: output.zoneId,
             managedRequestHeaders: requestRestore,
             managedResponseHeaders: responseRestore,
@@ -321,7 +321,7 @@ interface ObservedTransforms {
 const normalize = (
   response:
     | managedTransforms.ListManagedTransformsResponse
-    | managedTransforms.PatchManagedTransformResponse,
+    | managedTransforms.UpdateManagedTransformResponse,
 ): ObservedTransforms => ({
   managedRequestHeaders: response.managedRequestHeaders ?? [],
   managedResponseHeaders: response.managedResponseHeaders ?? [],

@@ -117,7 +117,7 @@ export default class Api extends Workerd.Worker<Api>()(
               await socket.close();
               return String.fromCharCode((value as Uint8Array)[0]!);
             });
-            const url = new URL(yield* database.connectionString);
+            const url = new URL(Redacted.value(yield* database.connectionString));
             return yield* HttpServerResponse.json({
               answer,
               user: url.username,

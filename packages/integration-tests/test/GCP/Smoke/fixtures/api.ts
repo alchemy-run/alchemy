@@ -123,11 +123,11 @@ export default class SmokeApi extends GCP.Function<SmokeApi>()(
                 });
           }
           if (request.method === "GET" && tail === "signed") {
-            const signedUrl = yield* signGetObjectUrl({
+            const { url } = yield* signGetObjectUrl({
               object: id,
               expiresIn: 300,
             });
-            return yield* HttpServerResponse.json({ url: signedUrl });
+            return yield* HttpServerResponse.json({ url });
           }
         }
 

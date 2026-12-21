@@ -10,7 +10,6 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 
 /**
  * How a Polar binding reaches the API from any host.
@@ -104,11 +103,9 @@ export const makeAccess = Effect.gen(function* () {
     const baseUrl = yield* bindToHost(apiBaseUrl, "POLAR_API_BASE_URL");
     const authorize = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       Effect.gen(function* () {
-        // A secret env value can come back unwrapped on some hosts.
-        const apiKey: Redacted.Redacted<string> | string = yield* token;
         return yield* withCredentials(
           {
-            apiKey: typeof apiKey === "string" ? Redacted.make(apiKey) : apiKey,
+            apiKey: yield* token,
             apiBaseUrl: yield* baseUrl,
           },
           effect,

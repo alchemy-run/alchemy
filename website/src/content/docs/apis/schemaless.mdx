@@ -127,7 +127,7 @@ const greeting = stub.greet(name);                  // value method — yield* i
 const firstFive = stub.tick(n).pipe(Stream.take(5)); // streaming method — pipe it as a Stream
 ```
 
-Streams are pulled lazily under backpressure: an infinite remote Stream can be `Stream.take(5)`-ed, and the server stops producing when the client stops consuming. A returned Stream can be piped through any `Stream.*` combinator, including straight onto an HTTP response. Byte streams (`Uint8Array`) round-trip alongside JSON object streams. A failure mid-stream travels as a trailing error marker and surfaces on the consumer as `RpcRemoteStreamError` with the encoded inner error on `.error`; values emitted before the failure are delivered.
+Streams are pulled lazily under backpressure: an infinite remote Stream can be `Stream.take(5)`-ed, and the server stops producing when the client stops consuming. A returned Stream can be piped through any `Stream.*` combinator, including straight onto an HTTP response. Byte streams (`Uint8Array`) round-trip alongside JSON object streams. A failure mid-stream travels as a trailing error marker and surfaces on the consumer as `RpcRemoteStreamError` with the encoded inner error on `.error`; values emitted before the failure are delivered. A stream that dies mid-stream (a defect or an interrupt) surfaces the same way, with an `RpcDefect` on `.error`; `isRpcDefect` from `alchemy/Rpc` tells it apart from a typed failure. The defect's cause stays on the server, which reports it to its `ErrorReporter`s or logs it, as it does an HTTP handler's: it can hold secrets, so it is never sent to the caller.
 
 ## Errors over the wire
 

@@ -1,7 +1,6 @@
 import * as hybridcompute from "@distilled.cloud/azure/hybridcompute";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
 import { canonicalJson, canonical } from "../internal/Json.ts";
 
@@ -38,10 +37,6 @@ export const sameValue = (a: unknown, b: unknown) =>
 /** Case-insensitive equality of ARM names and IDs. */
 export const sameId = (a: string | undefined, b: string | undefined) =>
   (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
-
-/** Reveal a possibly redacted secret. */
-export const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
 
 const segment = (armId: string, pattern: RegExp) => armId.match(pattern)?.[1];
 

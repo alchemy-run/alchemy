@@ -195,7 +195,7 @@ test.provider(
         });
       const secretBindings = (scriptName: string) =>
         wfp
-          .getDispatchNamespaceScriptSetting({
+          .getDispatchNamespaceScriptSettings({
             accountId,
             dispatchNamespace: secretsNamespaceName,
             scriptName,
@@ -213,12 +213,12 @@ test.provider(
         program({ DROPPED: Redacted.make("dropped"), KEPT: Redacted.make("kept") }),
       );
       expect(yield* secretBindings(v1.workerName)).toEqual(["DROPPED", "KEPT"]);
-      yield* wfp.putDispatchNamespaceScriptSecret({
+      yield* wfp.updateDispatchNamespaceScriptSecret({
         accountId,
         dispatchNamespace: secretsNamespaceName,
         scriptName: v1.workerName,
         name: "OUTSIDE",
-        text: "set-outside-alchemy",
+        text: Redacted.make("set-outside-alchemy"),
         type: "secret_text",
       });
 

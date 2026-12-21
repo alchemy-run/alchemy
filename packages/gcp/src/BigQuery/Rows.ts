@@ -1,4 +1,6 @@
 import type * as bigquery from "@distilled.cloud/gcp/bigquery_v2";
+import { base64ToBytes } from "alchemy/Util/base64";
+import { Base64 } from "effect/encoding";
 
 /**
  * Codec between BigQuery REST row payloads and plain JavaScript rows.
@@ -12,21 +14,6 @@ import type * as bigquery from "@distilled.cloud/gcp/bigquery_v2";
  * `BIGNUMERIC`, `DATE`, `TIME`, `DATETIME`, `GEOGRAPHY`, and everything else
  * stay strings.
  */
-
-const toBase64 = (bytes: Uint8Array): string => {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]!);
-  }
-  return btoa(binary);
-};
-
-const fromBase64 = (value: string): Uint8Array => {
-  const binary = atob(value);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-};
 
 const toInteger = (value: string): number | bigint => {
   const big = BigInt(value);
@@ -63,7 +50,7 @@ const decodeScalar = (field: bigquery.TableFieldSchema, value: unknown): unknown
         ? new Date(Number(BigInt(value) / BigInt(1000)))
         : new Date(Number(value) * 1000);
     case "BYTES":
-      return fromBase64(value);
+      return base64ToBytes(value);
     case "JSON":
       return JSON.parse(value);
     default:
@@ -99,7 +86,7 @@ export const encodeJson = (value: unknown): unknown => {
   if (value === undefined || value === null) return null;
   if (typeof value === "bigint") return value.toString();
   if (value instanceof Date) return value.toISOString();
-  if (value instanceof Uint8Array) return toBase64(value);
+  if (value instanceof Uint8Array) return Base64.encode(value);
   if (Array.isArray(value)) return value.map(encodeJson);
   if (typeof value === "object") {
     const out: Record<string, unknown> = {};

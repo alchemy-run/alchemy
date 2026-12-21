@@ -72,6 +72,7 @@ import {
   isDurableObjectLike,
   normalizeTransferredFrom,
 } from "./DurableObject.ts";
+import { isFederatedCredential } from "./FederatedCredential.ts";
 import { isRateLimit } from "./RateLimit.ts";
 import { isSecretKey } from "./SecretKey.ts";
 import { isVersionMetadata } from "./VersionMetadata.ts";
@@ -115,7 +116,7 @@ export const bindWorkerAsyncBindings = Effect.fn(function* (
     // then discriminate.
     const access = (
       isYieldableEffectLike(accessInput) && !Output.isOutput(accessInput)
-        ? yield* accessInput as Effect.Effect<unknown>
+        ? yield* yieldDeclared<unknown>(accessInput)
         : accessInput
     ) as AccessApplication | InputProps<WorkerAccessApplication>;
     const application = isApplication(access)
@@ -351,7 +352,14 @@ export const bindWorkerAsyncBindings = Effect.fn(function* (
   const refKeys = Object.keys(env).filter((key) => {
     const value = env[key];
     const target = isWorkerEntrypoint(value) ? value.worker : value;
-    return isWorker(target) && Output.isRefExpr(target);
+    return (
+      (isWorker(target) && Output.isRefExpr(target)) ||
+      // A federated credential names a role whose trust names this Worker's
+      // id. The binding carries the role, so the cycle runs through bindings
+      // too: the Worker is pre-created, the role trusts its id, and the
+      // upload then names the role.
+      isFederatedCredential(value)
+    );
   });
   if (refKeys.length > 0 && resource.Props?.env) {
     const kept = Object.fromEntries(
@@ -559,11 +567,13 @@ const toValueBinding = (
     };
   }
   if (Redacted.isRedacted(value)) {
+    // Keep the secret `Redacted`: the binding data is persisted in state,
+    // and a `StateEncryption` seals only `Redacted` values.
     const val = Redacted.value(value);
     return {
       type: "secret_text",
       name: bindingName,
-      text: typeof val === "string" ? val : JSON.stringify(val),
+      text: Redacted.make(typeof val === "string" ? val : JSON.stringify(val)),
     };
   }
   return {
@@ -636,6 +646,8 @@ const toBinding = (
       name: bindingName,
       dataset: binding.dataset,
     };
+  } else if (isFederatedCredential(binding)) {
+    return { ...binding.toWorkerBinding(), name: bindingName };
   } else if (isRateLimit(binding)) {
     return {
       type: "ratelimit",

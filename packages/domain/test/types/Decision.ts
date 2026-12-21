@@ -72,8 +72,19 @@ class Shut extends Domain.Decision(CloseBoth, {
   reads: { left: Door, right: Door },
   keyOf: (cmd) => ({ left: cmd.left, right: cmd.right }),
   decide: Effect.fn(function* ({ left, right }) {
-    return [left.record(Closed.make()), right.record(Closed.make())];
+    const door: Domain.Decision.Read<typeof Door> = left;
+    // @ts-expect-error one instance, not several
+    right.map(() => undefined);
+    return [door.record(Closed.make()), right.record(Closed.make())];
   }),
+}) {}
+
+// A name that reads several gets an array of ids, and one that reads one, one id.
+class Misread extends Domain.Decision(CloseBoth, {
+  reads: { left: Door, rest: Schema.Array(Door) },
+  // @ts-expect-error one id for a name that reads several
+  keyOf: (cmd) => ({ left: cmd.left, rest: cmd.right }),
+  decide: () => [],
 }) {}
 
 // An aggregate with a command says which instance each is for.
@@ -149,7 +160,7 @@ class Garage extends Domain.Aggregate("Garage", {
 
 /** One name for one instance, another for several. */
 class ShutAll extends Domain.Decision(CloseBoth, {
-  reads: { left: Door, rest: Door },
+  reads: { left: Door, rest: Schema.Array(Door) },
   keyOf: (cmd) => ({ left: cmd.left, rest: [cmd.right] }),
   decide: ({ left, rest }) => [
     left.record(Closed.make()),
@@ -202,5 +213,27 @@ export const program = Effect.gen(function* () {
   const shut = yield* Shut;
   // @ts-expect-error the command a decision implements, and no other
   yield* shut.send(OpenBoth.make({ left: "d-1", right: "w-1" }));
-  return [open, Untargeted, Shed, Undecided, Gate, ShutAll, Unkeyed, Miskeyed] as const;
+  return [open, Untargeted, Shed, Undecided, Gate, ShutAll, Unkeyed, Miskeyed, Misread] as const;
 });
+
+class OpenMany extends Domain.Command("OpenMany", {
+  input: { one: Schema.String, many: Schema.Array(Schema.String) },
+  events: [Opened],
+}) {}
+
+/** An `Effect.fn` decide keeps its read types with an unannotated `keyOf` (#4362). */
+class OpenAll extends Domain.Decision(OpenMany, {
+  reads: { one: Window, many: Schema.Array(Window) },
+  keyOf: (cmd) => ({ one: cmd.one, many: cmd.many }),
+  decide: Effect.fn(function* ({ one, many }) {
+    const single: Domain.Decision.Read<typeof Window> = one;
+    const several: ReadonlyArray<Domain.Decision.Read<typeof Window>> = many;
+    // @ts-expect-error several instances, not one
+    many.record(Opened.make());
+    // @ts-expect-error one instance, not several
+    one.map(() => undefined);
+    return [single.record(Opened.make()), ...several.map((window) => window.record(Opened.make()))];
+  }),
+}) {}
+
+export const decisions = [OpenAll] as const;

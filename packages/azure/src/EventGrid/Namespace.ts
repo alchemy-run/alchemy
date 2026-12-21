@@ -20,13 +20,13 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
   createEventGridName,
   identityDiffers,
   ipRulesDiffer,
-  redactKeys,
   sameName,
   setIfChanged,
   toIdentityInfo,
@@ -352,7 +352,7 @@ const toAttrs = (
   resourceGroup: string,
   name: string,
   namespace: ObservedNamespace,
-  keys: Parameters<typeof redactKeys>[0],
+  keys: eventgrid.NamespaceSharedAccessKeys | undefined,
 ): Namespace["Attributes"] => ({
   namespaceName: name,
   namespaceId: namespace.id ?? "",
@@ -364,7 +364,8 @@ const toAttrs = (
   topicsHostname: namespace.properties?.topicsConfiguration?.hostname,
   topicSpacesHostname: namespace.properties?.topicSpacesConfiguration?.hostname,
   principalId: namespace.identity?.principalId,
-  ...redactKeys(keys),
+  primaryKey: keys?.key1,
+  secondaryKey: keys?.key2,
   tags: userTags(namespace.tags),
 });
 
@@ -392,7 +393,8 @@ export const NamespaceProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         !sameName(news.resourceGroup, output.resourceGroup) ||
         (news.name !== undefined && news.name !== output.namespaceName) ||

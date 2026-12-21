@@ -18,3 +18,8 @@ SecretKey("Member", { ...options, format: "jwk", keyJwk: { kty: "oct", k: raw } 
 SecretKey("WrongFormat", { ...options, format: "raw", keyJwk: jwk });
 // @ts-expect-error a JWK requires the key type
 SecretKey("MissingType", { ...options, format: "jwk", keyJwk: { k: raw } });
+
+// @ts-expect-error raw literal material must be Redacted
+SecretKey("PlainRaw", { ...options, format: "raw", keyBase64: "plain" });
+// @ts-expect-error a literal JWK secret member must be Redacted
+SecretKey("PlainJwk", { ...options, format: "jwk", keyJwk: { kty: "oct", k: "plain" } });
