@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type { Checks, List, Provides } from "./Middleware.ts";
 import type { Sandbox, Sandboxes } from "./Sandbox.ts";
+import type { ThreadStateStore } from "./ThreadState.ts";
 
 const ToolTypeId = "~alchemy/AI/Tool" as const;
 
@@ -73,8 +74,9 @@ type FailureOf<Spec extends ToolSpec> = Spec["failure"] extends Schema.Top
 
 /**
  * A tool's implementation: one call's arguments in, its result out. A
- * handler runs in its harness and may use the call (`AI.ToolCall`) and the
- * sandbox of the call's conversation (`AI.Sandbox`).
+ * handler runs in its harness and may use the call (`AI.ToolCall`), the
+ * sandbox of the call's conversation (`AI.Sandbox`) and that session's
+ * state (`AI.ThreadState`).
  */
 export type ToolHandler<Spec extends ToolSpec> = (
   parameters: Spec["parameters"]["Type"],
@@ -84,12 +86,16 @@ export type ToolHandler<Spec extends ToolSpec> = (
 export type SandboxesFor<Uses> = [Uses] extends [never] ? never : Sandboxes;
 
 /** What a handler may require. */
-export type ToolServices = ToolCall | RuntimeContext | Sandbox;
+export type ToolServices = ToolCall | RuntimeContext | Sandbox | ThreadStateStore;
 
 /** A handler that leaves the conversation's sandbox alone. */
 export type PlainToolHandler<Spec extends ToolSpec> = (
   parameters: Spec["parameters"]["Type"],
-) => Effect.Effect<SuccessOf<Spec>, FailureOf<Spec>, ToolCall | RuntimeContext | ProvidesOf<Spec>>;
+) => Effect.Effect<
+  SuccessOf<Spec>,
+  FailureOf<Spec>,
+  ToolCall | RuntimeContext | ThreadStateStore | ProvidesOf<Spec>
+>;
 
 /**
  * What `make` takes: the handler, or an Effect that builds it. A handler
@@ -442,9 +448,61 @@ export interface ToolResult {
   readonly isError: boolean;
 }
 
-/** A tool's `parameters` as the JSON Schema a model is given. */
-export const parametersJsonSchema = (spec: ToolSpec): object =>
-  AiTool.getJsonSchemaFromSchema(spec.parameters) as object;
+/** The strings Effect also writes a number as for JSON: `"Infinity"`, `"-Infinity"`, `"NaN"`. */
+const isNumberString = (schema: unknown): boolean =>
+  schema !== null &&
+  typeof schema === "object" &&
+  (schema as { type?: unknown }).type === "string" &&
+  Array.isArray((schema as { enum?: unknown }).enum) &&
+  (schema as { enum: ReadonlyArray<unknown> }).enum.includes("NaN");
+
+const isNumber = (schema: unknown): boolean =>
+  schema !== null && typeof schema === "object" && (schema as { type?: unknown }).type === "number";
+
+/**
+ * A tool's arguments are decoded with its schema as it is, where a number
+ * is a number. Offered the strings too, Claude sends `"2"` for `2`, which
+ * does not decode: there the model is told a number is a number.
+ */
+const plainNumbers = (schema: unknown): unknown => {
+  if (Array.isArray(schema)) return schema.map(plainNumbers);
+  if (schema === null || typeof schema !== "object") return schema;
+  const record = schema as Readonly<Record<string, unknown>>;
+  const anyOf = record.anyOf;
+  if (Array.isArray(anyOf) && anyOf.some(isNumber) && anyOf.some(isNumberString)) {
+    const kept = anyOf.filter((member) => !isNumberString(member)).map(plainNumbers);
+    const { anyOf: _, ...rest } = record;
+    return kept.length === 1 ? { ...rest, ...(kept[0] as object) } : { ...rest, anyOf: kept };
+  }
+  return Object.fromEntries(
+    Object.entries(record).map(([key, value]) => [key, plainNumbers(value)]),
+  );
+};
+
+/**
+ * A tool's `parameters` as the JSON Schema a model is given. With
+ * `numbers: "plain"`, a number is offered as a number only: for a harness
+ * whose model answers the strings Effect also accepts (`"NaN"`,
+ * `"Infinity"`) with any number as a string. Other models are steered the
+ * wrong way by it, so it is the harness's to ask for. A tool that takes
+ * nothing is an object with no properties.
+ */
+export const parametersJsonSchema = (
+  spec: ToolSpec,
+  options?: { readonly numbers?: "plain" },
+): object => {
+  const ast = spec.parameters.ast;
+  // A struct with no fields is described as anything that is not null,
+  // which a service that checks the schema (Claude Managed Agents) refuses:
+  // a tool that takes nothing takes an object with no properties.
+  const schema =
+    ast._tag === "Objects" &&
+    ast.propertySignatures.length === 0 &&
+    ast.indexSignatures.length === 0
+      ? { type: "object", properties: {} }
+      : AiTool.getJsonSchemaFromSchema(spec.parameters);
+  return (options?.numbers === "plain" ? plainNumbers(schema) : schema) as object;
+};
 
 /** `value` without the object fields that are `null`, at any depth. */
 const withoutNulls = (value: unknown): unknown =>
@@ -559,7 +617,7 @@ export interface ToolTagClass<Self, Name extends string> extends Context.Service
    */
   make<const Spec extends ToolSpec & { readonly middleware?: never }, R = never>(
     spec: Spec,
-    impl: ToolImpl<Spec, ToolCall | RuntimeContext, R>,
+    impl: ToolImpl<Spec, ToolCall | RuntimeContext | ThreadStateStore, R>,
   ): Layer.Layer<Self, never, Exclude<R, Scope.Scope>>;
   make<const Spec extends ToolSpec & { readonly middleware?: never }, R = never>(
     spec: Spec,
@@ -620,7 +678,19 @@ export interface ToolGroup<Tools extends ReadonlyArray<unknown> = ReadonlyArray<
 export const isToolGroup = (u: unknown): u is ToolGroup =>
   typeof u === "object" && u !== null && ToolGroupTypeId in u;
 
-/** Group tools so one name lists them all. */
+/**
+ * Group tools so one name lists them all. In an `AI.Process` prompt,
+ * Domain commands and views expand to their tools, even inside nested groups.
+ *
+ * ### Reusing a group in a process
+ * **Example:** Offer the same tools directly and from a program
+ * ```typescript
+ * const notes = AI.ToolGroup(Pads.Note, Add);
+ * const ScribeLive = Scribe.toLayer({ description: "Take notes." })`
+ *   Use ${notes} for one note or ${AI.CodeMode(notes)} for a batch.
+ * `;
+ * ```
+ */
 export const ToolGroup = <const Tools extends ReadonlyArray<unknown>>(
   ...tools: Tools
 ): ToolGroup<Tools> => ({ [ToolGroupTypeId]: true, tools });

@@ -23,12 +23,18 @@ import { sandboxGatewayRoute } from "@alchemy.run/cloudflare/Workers/SandboxGate
 import type { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as SandboxApi from "alchemy/Sandbox";
+import { base64ToBytes } from "alchemy/Util/base64";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import { mountWorkspaces, openWorkspace, removeWorkspace } from "../internal/workspaces.ts";
 import { Sandboxes as SandboxesService, type SandboxHandle } from "../Sandbox.ts";
+import { type Workspaces } from "../Workspaces.ts";
+
+const USE = { platform: "AICloudflare.Sandboxes" };
 
 /** Options of {@link Sandboxes}. */
 export interface SandboxesOptions {
@@ -56,25 +62,12 @@ export interface SandboxesOptions {
    * @default "10 minutes"
    */
   readonly idleTimeout?: Duration.Input;
-  /**
-   * How a sandbox's files outlive its container. By default the whole
-   * filesystem is saved once no command has run for `after` (10 seconds),
-   * and restored when the sandbox next opens. `false` saves nothing: a
-   * stopped sandbox opens empty, apart from its `workspace`.
-   * @default {}
-   */
+}
+
+/** How a sandbox's files outlive its container: what its workspaces Layer said. */
+interface Kept {
   readonly snapshot?: false | { readonly after?: Duration.Input };
-  /**
-   * A directory kept in the sandbox's Durable Object storage as well, as a
-   * path or with the directory names to leave out. What a command changed
-   * is copied there as it ends, which lists the directory once per command:
-   * about 0.1 s for 1,000 files and 2 s for 10,000 on a `lite` instance
-   * (0.4 s on `standard-1`). `sync: "idle"` copies only when the sandbox is
-   * idle. Its files are read and written without starting the container
-   * while it is stopped.
-   * @default undefined (no workspace)
-   */
-  readonly workspace?: string | ContainerWorkspaceOptions;
+  readonly workspace?: ContainerWorkspaceOptions;
 }
 
 /** A command's options, as they cross to the sandbox's Durable Object. */
@@ -130,16 +123,6 @@ const TRUST_INTERCEPT_CA = {
   REQUESTS_CA_BUNDLE: INTERCEPT_CA,
 };
 
-const toBase64 = (bytes: Uint8Array) => {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-};
-
-const fromBase64 = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
-
 /** A shell line runs with the image's shell; an argument vector runs as it is. */
 const argv = (command: SandboxApi.Command): string[] =>
   typeof command === "string" ? ["sh", "-c", command] : [...command];
@@ -156,12 +139,13 @@ const wire = (options: SandboxApi.ExecOptions | undefined): WireOptions => ({
 const sandboxObject = (
   base: Container.Decl.Any,
   options: SandboxesOptions,
+  keep: Kept,
 ): Effect.Effect<Effect.Effect<SandboxObject, never, any>, never, any> =>
   Effect.gen(function* () {
     // Binds the container to this class. It starts with the first command.
     const container: ContainerClient = yield* base;
     /** Whether anything outlives the container. */
-    const kept = options.snapshot !== false || options.workspace !== undefined;
+    const kept = keep.snapshot !== false || keep.workspace !== undefined;
 
     return Effect.gen(function* () {
       // A sandbox with no internet still reaches its Worker's gateway: requests
@@ -180,19 +164,12 @@ const sandboxObject = (
           ? {}
           : { beforeStart: container.interceptOutboundHttps(gateway.host, gateway.fetcher) }),
         ...(options.idleTimeout === undefined ? {} : { idleTimeout: options.idleTimeout }),
-        ...(options.snapshot === false
+        ...(keep.snapshot === false
           ? { snapshot: false }
-          : options.snapshot?.after === undefined
+          : keep.snapshot?.after === undefined
             ? {}
-            : { after: options.snapshot.after }),
-        ...(options.workspace === undefined
-          ? {}
-          : {
-              workspace:
-                typeof options.workspace === "string"
-                  ? { directory: options.workspace }
-                  : options.workspace,
-            }),
+            : { after: keep.snapshot.after }),
+        ...(keep.workspace === undefined ? {} : { workspace: keep.workspace }),
       });
       /** The commands `start` left running, by the id this instance gave them. */
       const started = new Map<number, Pick<ContainerProcess, "kill">>();
@@ -234,7 +211,7 @@ const sandboxObject = (
               yield* Effect.addFinalizer(() => Effect.sync(() => void started.delete(id)));
               const piece = (fd: WireOutput["fd"]) => (data: Uint8Array) => ({
                 fd,
-                data: toBase64(data),
+                data: Base64.encode(data),
               });
               // The first piece crosses at once, so the caller isn't held until the command prints.
               return Stream.concat(
@@ -269,7 +246,7 @@ const handleOf = (object: SandboxObject): SandboxHandle => ({
             if (piece.id !== undefined) id = piece.id;
             return piece.data !== "";
           }),
-          Stream.map((piece) => ({ fd: piece.fd, data: fromBase64(piece.data) })),
+          Stream.map((piece) => ({ fd: piece.fd, data: base64ToBytes(piece.data) })),
         ),
         // Ending the output kills a command that has not said its id yet.
         kill: () => Effect.suspend(() => (id === undefined ? Effect.void : object.kill(id))),
@@ -308,13 +285,16 @@ const handleOf = (object: SandboxObject): SandboxHandle => ({
  * // src/Sandbox.ts
  * import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
  * import * as Cloudflare from "@alchemy.run/cloudflare";
+ * import * as Layer from "effect/Layer";
  *
  * export class Base extends Cloudflare.Container<Base>()("Base", {
  *   schedulingPolicy: "durable_object",
  *   image: "node:22-bookworm",
  * }) {}
  *
- * export const SandboxLive = AICloudflare.Sandboxes(Base);
+ * export const SandboxLive = AICloudflare.Sandboxes(Base).pipe(
+ *   Layer.provide(AICloudflare.SnapshotWorkspaces()),
+ * );
  * ```
  *
  * **Example:** A Durable Object of your own, and its Worker
@@ -367,7 +347,7 @@ const handleOf = (object: SandboxObject): SandboxHandle => ({
  *   instance: "standard-1",
  *   enableInternet: false,
  *   idleTimeout: "30 minutes",
- * });
+ * }).pipe(Layer.provide(AICloudflare.SnapshotWorkspaces()));
  * ```
  *
  * With `Cloudflare.Workers.SandboxGateway` beneath it, a sandbox with no
@@ -378,7 +358,9 @@ const handleOf = (object: SandboxObject): SandboxHandle => ({
  * **Example:** A sandbox that reaches its gateway and nothing else
  * ```typescript
  * export const SandboxLive = Layer.mergeAll(
- *   AICloudflare.Sandboxes(Base, { enableInternet: false }),
+ *   AICloudflare.Sandboxes(Base, { enableInternet: false }).pipe(
+ *     Layer.provide(AI.EphemeralWorkspaces),
+ *   ),
  *   GitHub.PushRepositoryHttp,
  * ).pipe(
  *   Layer.provide(
@@ -388,22 +370,30 @@ const handleOf = (object: SandboxObject): SandboxHandle => ({
  * ```
  *
  * ### Keeping files
- * A snapshot of the whole filesystem restores only onto the image it was
- * taken on, and expires 30 days after it was last restored. A `workspace`
- * is kept in the sandbox's Durable Object storage, for good: it outlives a
- * change of image, and is read and written without starting the container
- * while it is stopped.
+ * What a sandbox keeps is the `AI.Workspaces` it is given.
+ * `AICloudflare.SnapshotWorkspaces` saves the whole filesystem once the
+ * sandbox is idle, `AICloudflare.DurableObjectWorkspaces` keeps one directory
+ * in the sandbox's Durable Object, and `AI.EphemeralWorkspaces` keeps
+ * nothing: a stopped sandbox opens empty.
+ *
+ * **Example:** Keep the whole disk in a snapshot
+ * ```typescript
+ * export const SandboxLive = AICloudflare.Sandboxes(Base).pipe(
+ *   Layer.provide(AICloudflare.SnapshotWorkspaces()),
+ * );
+ * ```
  *
  * **Example:** Keep the source in storage and the rest in the snapshot
  * ```typescript
- * export const SandboxLive = AICloudflare.Sandboxes(Base, {
- *   workspace: { directory: "/workspace", exclude: ["node_modules", ".venv"] },
- * });
- * ```
- *
- * **Example:** Keep nothing
- * ```typescript
- * export const SandboxLive = AICloudflare.Sandboxes(Base, { snapshot: false });
+ * export const SandboxLive = AICloudflare.Sandboxes(Base).pipe(
+ *   Layer.provide(
+ *     AICloudflare.DurableObjectWorkspaces({
+ *       directory: "/workspace",
+ *       exclude: ["node_modules", ".venv"],
+ *       snapshot: true,
+ *     }),
+ *   ),
+ * );
  * ```
  *
  * @layer
@@ -413,20 +403,29 @@ const handleOf = (object: SandboxObject): SandboxHandle => ({
 export const Sandboxes = <Req = never>(
   base: Container.Decl<any, any, string, Req, any>,
   options: SandboxesOptions = {},
-): Layer.Layer<SandboxesService, never, Worker | Providers | Req> =>
+): Layer.Layer<SandboxesService, never, Worker | Providers | Workspaces | Req> =>
   Layer.effect(
     SandboxesService,
     Effect.gen(function* () {
+      // A container has no host to mount on: its workspaces say what it
+      // keeps, and where it works.
+      const workspaces = yield* mountWorkspaces(USE);
+      const keep = (workspaces.native?.options as Kept | undefined) ?? { snapshot: false };
       const namespace = yield* declareHostClass(
         `${base["~alchemy/Id"]}Sandbox`,
         {},
-        sandboxObject(base, options) as unknown as DurableObjectHostImpl,
+        sandboxObject(base, options, keep) as unknown as DurableObjectHostImpl,
       );
       const object = (key: string) => namespace.getByName(key) as unknown as SandboxObject;
       return {
-        open: (key) => Effect.sync(() => handleOf(object(key))),
+        open: (key) => openWorkspace(workspaces, key, handleOf(object(key))),
         suspend: (key) => object(key).suspend(),
-        remove: (key) => object(key).remove(),
+        remove: (key) =>
+          removeWorkspace(
+            workspaces,
+            key,
+            Effect.sync(() => handleOf(object(key))),
+          ).pipe(Effect.andThen(object(key).remove())),
       };
     }),
-  ) as Layer.Layer<SandboxesService, never, Worker | Providers | Req>;
+  ) as Layer.Layer<SandboxesService, never, Worker | Providers | Workspaces | Req>;

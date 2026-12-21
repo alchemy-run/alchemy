@@ -12,6 +12,7 @@ import { Unowned, stripUnowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -22,9 +23,11 @@ import {
   projectServices,
   waitUntilDeleted,
 } from "./GraphQL.ts";
+import { serviceLogs, serviceTail } from "./internal/Logs.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, projectEnvironmentIds, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
+import { readServiceRegion, syncServiceRegion } from "./ServiceRegion.ts";
 import { withEnvironmentConfigLock } from "./transient.ts";
 
 /**
@@ -105,7 +108,7 @@ export interface RedisProps {
    * password is generated on first create and kept. Never persisted in
    * attributes.
    */
-  password?: Redacted.Redacted<string> | string;
+  password?: Redacted.Redacted<string>;
 }
 
 export type Redis = Resource<
@@ -358,9 +361,6 @@ const resolveName = (id: string, name: string | undefined, existing?: string) =>
     return yield* createRailwayName(id);
   });
 
-const unwrapSecret = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const generatePassword = Effect.sync(() => {
   const bytes = randomBytes(24);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -509,7 +509,7 @@ const waitForDeployment = (environmentId: string, serviceId: string) =>
 
 const asVariableMap = (variables: unknown): Record<string, string> => {
   // distilled marks the variables map sensitive, so it arrives as Redacted.
-  const value = Redacted.isRedacted(variables) ? Redacted.value(variables) : variables;
+  const value = reveal(variables);
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -540,7 +540,7 @@ const upsertVariable = (input: {
     environmentId: input.environmentId,
     serviceId: input.serviceId,
     name: input.name,
-    value: input.value,
+    value: Redacted.make(input.value),
     skipDeploys: true,
   });
 
@@ -580,6 +580,7 @@ const syncVariables = Effect.fn(function* (input: {
 
 const toAttrs = (input: {
   service: CloudService;
+  region: string | undefined;
   instance: AttributeInstance | undefined;
   projectId: string;
   environmentId: string;
@@ -590,7 +591,7 @@ const toAttrs = (input: {
   projectId: input.projectId,
   environmentId: input.environmentId,
   image: input.instance?.source?.image ?? input.image,
-  region: input.instance?.region ?? undefined,
+  region: input.region,
   port: REDIS_PORT,
   privateHost: privateHostOf(input.service.name),
   deploymentId: input.instance?.latestDeployment?.id,
@@ -637,9 +638,16 @@ const readRedisAttributes = Effect.fn(function* ({
     environmentId ?? environmentIdOf(olds?.project) ?? output?.environmentId ?? "";
   const instance =
     resolvedEnvId.length > 0 ? yield* getInstance(resolvedEnvId, found.id) : undefined;
+  const region = yield* readServiceRegion({
+    environmentId: resolvedEnvId,
+    projectId: resolvedProjectId,
+    serviceId: found.id,
+    legacy: instance?.region,
+  });
   const attrs = toAttrs({
     service: found,
     instance,
+    region,
     projectId: resolvedProjectId,
     environmentId: resolvedEnvId,
     image: instance?.source?.image ?? olds?.image ?? DEFAULT_REDIS_IMAGE,
@@ -707,6 +715,7 @@ export const RedisProvider = () =>
                     toAttrs({
                       service,
                       instance,
+                      region: instance.region ?? undefined,
                       projectId: project.projectId,
                       environmentId,
                       image: image ?? DEFAULT_REDIS_IMAGE,
@@ -755,7 +764,7 @@ export const RedisProvider = () =>
         current !== undefined ? yield* listVariableMap(projectId, environmentId, current.id) : {};
       const password =
         props.password !== undefined
-          ? unwrapSecret(props.password)
+          ? Redacted.value(props.password)
           : existingVars[REDIS_PASSWORD_ENV] !== undefined &&
               existingVars[REDIS_PASSWORD_ENV].length > 0 &&
               !existingVars[REDIS_PASSWORD_ENV].includes("${{")
@@ -772,7 +781,7 @@ export const RedisProvider = () =>
           environmentId,
           name,
           source: { image },
-          variables: env,
+          variables: Redacted.make(env),
         }).pipe(Effect.catchTag("RailwayValidationError", () => Effect.undefined));
         current = created ?? (yield* findByName(projectId, name));
       }
@@ -796,22 +805,29 @@ export const RedisProvider = () =>
 
       const observedImage = instance?.source?.image ?? undefined;
       const imageChanged = !sameImage(observedImage, image);
-      const observedRegion = instance?.region ?? undefined;
-      const regionChanged = props.region !== undefined && props.region !== observedRegion;
       const observedStart = instance?.startCommand ?? undefined;
       const startChanged = (observedStart ?? undefined) !== startCommand;
-      if (imageChanged || regionChanged || startChanged) {
+      if (imageChanged || startChanged) {
         yield* withEnvironmentConfigLock(
           environmentId,
           serviceInstanceUpdate(environmentId, current.id, {
             ...(imageChanged ? { source: { image } } : {}),
-            ...(regionChanged ? { region: props.region } : {}),
             ...(startChanged ? { startCommand: startCommand ?? null } : {}),
           }),
         );
         needsDeploy = true;
         instance = (yield* getInstance(environmentId, current.id)) ?? instance;
       }
+
+      // Placement lives in `deploy.multiRegionConfig`; `ServiceInstance.region`
+      // is often null, so it can't be written or compared directly.
+      const region = yield* syncServiceRegion({
+        environmentId,
+        projectId,
+        serviceId: current.id,
+        region: props.region,
+        legacy: instance?.region,
+      });
 
       const envChanged = yield* syncVariables({
         projectId,
@@ -829,7 +845,7 @@ export const RedisProvider = () =>
 
       instance = (yield* waitForDeployment(environmentId, current.id)) ?? instance;
 
-      return toAttrs({ service: current, instance, projectId, environmentId, image });
+      return toAttrs({ service: current, instance, region, projectId, environmentId, image });
     }),
 
     delete: Effect.fn(function* ({ output }) {
@@ -853,4 +869,7 @@ export const RedisProvider = () =>
           : getById(serviceId).pipe(Effect.map((service) => service === undefined)),
       );
     }),
+
+    logs: ({ output, options }) => serviceLogs(output, options),
+    tail: ({ output }) => serviceTail(output),
   });

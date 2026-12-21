@@ -35,13 +35,13 @@ import { SECRET_ENV } from "./SecretEnv.ts";
  * before any class reads its config.
  */
 const loadSecretEnv = Effect.sync(() => {
-  // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the node's own env, written before any Config read
+  // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- the node's own env, written before any Config read
   const blob = process.env[SECRET_ENV];
   if (blob === undefined || blob === "") return;
-  // oxlint-disable-next-line effecttsgo/process-env-in-effect -- see above
+  // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- see above
   delete process.env[SECRET_ENV];
   for (const [name, value] of Object.entries(JSON.parse(blob) as Record<string, string>)) {
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- see above
+    // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- see above
     process.env[name] = value;
   }
 });

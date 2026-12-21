@@ -5,9 +5,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -40,7 +40,7 @@ export type ServiceConnectionTokenProps = {
   /**
    * Location (`us-central1`, …). Immutable — changing it replaces the
    * token. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -75,7 +75,7 @@ export type ServiceConnectionToken = Resource<
     /** VPC network resource path. */
     network: string | undefined;
     /** Automation-generated token value. */
-    token: string | undefined;
+    token: Redacted.Redacted<string> | undefined;
     /** RFC3339 expiry. */
     expireTime: string | undefined;
     /** User-provided description. */
@@ -139,7 +139,7 @@ const toAttrs = (
     project: parsed.project || project,
     location: parsed.location || region,
     network: token.network,
-    token: revealOptional(token.token),
+    token: token.token,
     expireTime: token.expireTime,
     description: token.description,
     labels: userLabels(token.labels),

@@ -1,5 +1,6 @@
 import { createPhysicalName } from "alchemy/PhysicalName";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -253,6 +254,16 @@ export class Docker extends Context.Service<
           engineContext?: Docker.Target;
           /** Registry auth for the build itself (base images, caches); publishes nothing. */
           credentials?: RegistryCredentials;
+          /**
+           * Load the built image into the local image store (`buildx build
+           * --load`), for a build that publishes nothing but whose image is
+           * used afterwards. A builder that runs outside the engine (the
+           * `docker-container`, `kubernetes` and `remote` drivers) otherwise
+           * keeps the result only in its build cache. Without a Buildx
+           * plugin the build always lands in the local store.
+           * @default false
+           */
+          load?: boolean;
         },
         session?: ScopedPlanStatusSession,
         registry?: RegistryCredentials,
@@ -1123,7 +1134,7 @@ const makeDocker = (options: DockerOptions) =>
       },
       image: {
         build: Effect.fn("Docker.image.build")(function* (
-          { context: buildContext, engineContext, args, credentials, secrets, ...options },
+          { context: buildContext, engineContext, args, credentials, secrets, load, ...options },
           session,
           registry,
         ) {
@@ -1132,8 +1143,12 @@ const makeDocker = (options: DockerOptions) =>
           const buildArgs = [buildContext, ...formatArgs(options), ...secret.args, ...(args ?? [])];
           const engine = dockerTargetArgs(engineContext);
           if (registry === undefined) {
+            const command =
+              load && (yield* publication) !== "legacy"
+                ? ["buildx", "build", "--load"]
+                : ["image", "build"];
             return yield* run(
-              [...engine, "image", "build", ...buildArgs],
+              [...engine, ...command, ...buildArgs],
               {
                 ...(credentials ? yield* registryEnvironment(credentials) : undefined),
                 ...secret.env,
@@ -1206,8 +1221,14 @@ const makeDocker = (options: DockerOptions) =>
         push,
       },
       volume: {
-        create: ({ context, ...options }) =>
-          run([...dockerTargetArgs(context), "volume", "create", ...formatArgs(options)]),
+        create: ({ context, name, ...options }) =>
+          run([
+            ...dockerTargetArgs(context),
+            "volume",
+            "create",
+            ...formatArgs(options),
+            ...(name ? [name] : []),
+          ]),
         remove: (name, context) => run([...dockerTargetArgs(context), "volume", "rm", name]),
         inspect: (name, context) =>
           runInspect<Docker.Volume>([...dockerTargetArgs(context), "volume", "inspect", name]),
@@ -1464,7 +1485,16 @@ const isMissingDockerResource = (args: string[], stderr: string): boolean => {
       /^get\s+\S+:\s+no such volume\b/i.test(diagnostic)
     );
   }
-  if (/^(?:Error:\s*)?no such (?:service|container|image|network|volume)\s*:/i.test(diagnostic)) {
+  // Podman quotes the name instead: `Error: no such volume "<name>"`.
+  if (
+    /^(?:Error:\s*)?no such (?:service|container|image|network|volume)\s*(?::|"[^"]*"\s*$)/i.test(
+      diagnostic,
+    )
+  ) {
+    return true;
+  }
+  // Podman ends a missing image with `failed to find image <ref>: <ref>: image not known`.
+  if (/^Error:\s.*:\s*image not known\s*$/i.test(diagnostic)) {
     return true;
   }
   return (
@@ -1543,7 +1573,7 @@ const buildSecrets = (secrets: Record<string, string | Redacted.Redacted<string>
   Object.entries(secrets ?? {}).forEach(([id, value], index) => {
     const variable = `ALCHEMY_BUILD_SECRET_${index}`;
     args.push("--secret", `id=${id},env=${variable}`);
-    env[variable] = Redacted.isRedacted(value) ? Redacted.value(value) : value;
+    env[variable] = reveal(value);
   });
   return { args, env };
 };

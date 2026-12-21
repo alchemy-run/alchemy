@@ -5,9 +5,10 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { stableJsonDocument } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import type { Providers } from "../Providers.ts";
-import { canonicalJson, syncSchemasTags } from "./internal.ts";
+import { syncSchemasTags } from "./internal.ts";
 
 export interface SchemaProps {
   /**
@@ -230,7 +231,7 @@ export const SchemaProvider = () =>
           // Content is compared canonically (sorted keys, no whitespace) so a
           // reformatted-but-equal document does not publish a new version.
           const contentChanged =
-            canonicalJson(news.content) !== canonicalJson(live.Content ?? "") ||
+            stableJsonDocument(news.content) !== stableJsonDocument(live.Content ?? "") ||
             desiredType !== (live.Type ?? "OpenApi3");
           const descriptionChanged = (news.description ?? "") !== (live.Description ?? "");
           if (contentChanged || descriptionChanged) {

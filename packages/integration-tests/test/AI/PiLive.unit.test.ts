@@ -1,9 +1,102 @@
+import { API, makeAssistant, promptOf } from "@alchemy.run/pi/internal/provider";
 import { inFlight, liveOf, stoppedOf, usageOf } from "@alchemy.run/pi/Live";
 import { describe, expect, test } from "@alchemy.run/test";
 import type { ConversationView } from "@earendil-works/pi-durable";
+import { Prompt, type Response } from "effect/ai";
 import * as Effect from "effect/Effect";
 
 const tags = ["unit", "provider:pi"];
+
+const answerFrom = (...parts: Response.StreamPartEncoded[]) => {
+  const { partial, onPart } = makeAssistant({ api: API, provider: "smart", id: "smart" }, () => {});
+  for (const part of parts) onPart(part);
+  return structuredClone(partial);
+};
+
+const replay = (answer: ReturnType<typeof answerFrom>, provider = "smart") =>
+  Prompt.make(promptOf([answer], provider)).content.flatMap((message) =>
+    message.role === "assistant"
+      ? message.content.map(({ type, options }) => ({ type, options }))
+      : [],
+  );
+
+describe("Pi transcript replay", { tags }, () => {
+  test.effect("keeps signed and redacted thinking separate from unsigned text", () =>
+    Effect.sync(() => {
+      const signed = { anthropic: { info: { type: "thinking" as const, signature: "sig" } } };
+      const redacted = {
+        anthropic: { info: { type: "redacted_thinking" as const, redactedData: "opaque" } },
+      };
+      const answer = answerFrom(
+        { type: "reasoning-start", id: "0" },
+        { type: "reasoning-delta", id: "0", delta: "Checking." },
+        { type: "reasoning-delta", id: "0", delta: "", metadata: signed },
+        { type: "reasoning-end", id: "0" },
+        { type: "reasoning-start", id: "1", metadata: redacted },
+        { type: "reasoning-end", id: "1" },
+        { type: "text-start", id: "0" },
+        { type: "text-delta", id: "0", delta: "Done." },
+        { type: "text-end", id: "0" },
+      );
+      expect(replay(answer)).toEqual([
+        { type: "reasoning", options: signed },
+        { type: "reasoning", options: redacted },
+        { type: "text", options: {} },
+      ]);
+    }),
+  );
+
+  test.effect("merges item metadata across stream parts only for the originating provider", () =>
+    Effect.sync(() => {
+      const answer = answerFrom(
+        { type: "reasoning-start", id: "rs", metadata: { openai: { itemId: "rs" } } },
+        { type: "reasoning-end", id: "rs", metadata: { openai: { encryptedContent: "opaque" } } },
+        { type: "text-start", id: "msg", metadata: { openai: { itemId: "msg" } } },
+        { type: "text-end", id: "msg", metadata: { openai: { annotations: [] } } },
+        {
+          type: "tool-params-start",
+          id: "call",
+          name: "lookup",
+          metadata: { openai: { itemId: "fc" } },
+        },
+        { type: "tool-params-end", id: "call" },
+        { type: "tool-call", id: "call", name: "lookup", params: {} },
+      );
+      const unsigned = ["reasoning", "text", "tool-call"].map((type) => ({ type, options: {} }));
+      expect(replay(answer, "fast")).toEqual(unsigned);
+      expect(replay({ ...answer, api: "openai-responses" })).toEqual(unsigned);
+      expect(replay(answer)).toEqual([
+        { type: "reasoning", options: { openai: { itemId: "rs", encryptedContent: "opaque" } } },
+        { type: "text", options: { openai: { itemId: "msg", annotations: [] } } },
+        { type: "tool-call", options: { openai: { itemId: "fc" } } },
+      ]);
+    }),
+  );
+
+  test.effect("replays Gemini signatures but ignores foreign or malformed signatures", () =>
+    Effect.sync(() => {
+      const text = { google: { thoughtSignature: "text" } };
+      const call = { google: { thoughtSignature: "call" } };
+      const answer = answerFrom(
+        { type: "text-start", id: "0" },
+        { type: "text-end", id: "0", metadata: text },
+        { type: "tool-call", id: "0", name: "lookup", params: {}, metadata: call },
+      );
+      answer.content.push(
+        { type: "thinking", thinking: "", thinkingSignature: "{not json" },
+        { type: "text", text: "Foreign", textSignature: '{"v":1,"id":"msg_9"}' },
+        { type: "text", text: "Invalid", textSignature: JSON.stringify({ [API]: "invalid" }) },
+      );
+      expect(replay(answer)).toEqual([
+        { type: "text", options: text },
+        { type: "tool-call", options: call },
+        { type: "reasoning", options: {} },
+        { type: "text", options: {} },
+        { type: "text", options: {} },
+      ]);
+    }),
+  );
+});
 
 /** A conversation as Pi publishes it, with `live` as its `pi.live` document. */
 const view = (live: unknown, entries: ReadonlyArray<unknown> = []) =>

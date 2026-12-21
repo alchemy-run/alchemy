@@ -153,7 +153,7 @@ test.provider(
             timeout: "15 seconds",
             label: "streaming tail producer (poll)",
           });
-          const keys = yield* kv.listNamespaceKeys({
+          const keys = yield* kv.listKeys({
             accountId,
             namespaceId: v1.events.namespaceId,
             prefix: "evt:",
@@ -171,7 +171,7 @@ test.provider(
         // The recorded session is a full onset → log → outcome stream from
         // one producer invocation, carrying the producer's log marker.
         const session = yield* kv
-          .getNamespaceValue({
+          .getKey({
             accountId,
             namespaceId: v1.events.namespaceId,
             keyName: eventKeys[0],

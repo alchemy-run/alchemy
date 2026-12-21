@@ -1,7 +1,7 @@
 import { CurrentRuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import type { Cluster } from "./Cluster.ts";
 import { Connect, ConnectionStringMissing, type ConnectClient } from "./Connect.ts";
 import type { ConnectionPool } from "./ConnectionPool.ts";
@@ -39,22 +39,18 @@ export const ConnectHttp = Layer.succeed(
     // Read in the construction phase, where the host's runtime context is
     // present; request handlers close over the values.
     const runtime = globalThis.__ALCHEMY_RUNTIME__ ? yield* CurrentRuntimeContext : undefined;
-    const lookup = Effect.fn(function* (key: string) {
-      return runtime === undefined
-        ? undefined
-        : yield* runtime.get<string | Redacted.Redacted<string>>(key);
-    });
-    const boundPublic = yield* lookup(keys.public);
-    const boundPrivate = yield* lookup(keys.private);
-    const boundCa = yield* lookup(keys.ca);
-    const read = (value: string | Redacted.Redacted<string> | undefined) =>
-      value === undefined || value === ""
-        ? Effect.fail(new ConnectionStringMissing({ resourceName: target.LogicalId }))
-        : Effect.succeed(typeof value === "string" ? Redacted.make(value) : value);
+    const lookup = <T>(key: string) =>
+      runtime === undefined ? Effect.succeed(undefined) : runtime.get<T>(key);
+    const boundPublic = yield* lookup<Redacted.Redacted<string>>(keys.public);
+    const boundPrivate = yield* lookup<Redacted.Redacted<string>>(keys.private);
+    const boundCa = yield* lookup<string>(keys.ca);
+    const missing = new ConnectionStringMissing({ resourceName: target.LogicalId });
+    const read = <A>(value: A | undefined) =>
+      value === undefined || value === "" ? Effect.fail(missing) : Effect.succeed(value);
     return {
       connectionString: read(boundPublic),
       privateConnectionString: read(boundPrivate),
-      caCertificate: Effect.map(read(boundCa), Redacted.value),
+      caCertificate: read(boundCa),
     } satisfies ConnectClient;
   }),
 );

@@ -1,3 +1,5 @@
+import type * as S3 from "@distilled.cloud/s3";
+import type * as Presign from "@distilled.cloud/s3/Presign";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
@@ -187,31 +189,22 @@ export type ListResult =
       truncated: false;
     };
 
-export interface PresignGetOptions {
-  /**
-   * Seconds the minted URL stays valid.
-   * @default 900
-   */
-  expiresIn?: number;
-  /**
-   * `Content-Type` the response is served with, signed into the URL as a
-   * `response-content-type` override. The downloader sends nothing extra.
-   */
-  contentType?: string;
-}
+/**
+ * Fields of S3's `GetObject` input a presigned download signs, besides the
+ * key, plus `expiresIn` (seconds, 900 by default). Query fields (`VersionId`,
+ * the `Response*` overrides) go into the URL; header fields (`Range`, ...)
+ * come back in `headers`, which the downloader must send as they are.
+ */
+export type PresignGetOptions = Omit<Presign.PresignInput<S3.GetObjectRequest>, "Bucket" | "Key">;
 
-export interface PresignPutOptions {
-  /**
-   * Seconds the minted URL stays valid.
-   * @default 900
-   */
-  expiresIn?: number;
-  /**
-   * `Content-Type` signed into the URL. An uploader using the presigned PUT
-   * URL must send exactly this `Content-Type` or the signature check fails.
-   */
-  contentType?: string;
-}
+/**
+ * Fields of S3's `PutObject` input a presigned upload signs, besides the
+ * key, plus `expiresIn` (seconds, 900 by default). `x-amz-*` fields
+ * (`Metadata`, ...) go into the URL; the others (`ContentType`,
+ * `ContentLength`, `IfNoneMatch`, ...) come back in `headers`, which the
+ * uploader must send as they are or the upload is rejected.
+ */
+export type PresignPutOptions = Omit<Presign.PresignInput<S3.PutObjectRequest>, "Bucket" | "Key">;
 
 /**
  * Accessors for the values a bound `Prisma.BucketAccessKey` carries into the

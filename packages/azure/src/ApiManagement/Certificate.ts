@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
@@ -13,6 +14,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createEntityName, isParentOwned, sameName } from "./Common.ts";
@@ -48,12 +50,12 @@ export interface CertificateProps {
    * Exactly one of `data` and `keyVault` must be set.
    * @default not set
    */
-  data?: string | Redacted.Redacted<string>;
+  data?: Redacted.Redacted<string>;
   /**
    * Password of the PFX in `data`.
    * @default no password
    */
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /**
    * Key Vault reference; the service identity needs `get` access to the secret.
    * @default not set
@@ -146,9 +148,6 @@ const getCertificate = (
     }),
   );
 
-const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
 const toAttrs = (
   resourceGroup: string,
   serviceName: string,
@@ -174,7 +173,8 @@ export const CertificateProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         !sameName(news.resourceGroup, output.resourceGroup) ||
         !sameName(news.serviceName, output.serviceName)
@@ -186,7 +186,7 @@ export const CertificateProvider = () =>
         // renamed certificate with unchanged content must be deleted first.
         const sameContent =
           olds !== undefined &&
-          reveal(olds.data) === reveal(news.data) &&
+          sameValue(olds.data, news.data) &&
           olds.keyVault?.secretIdentifier === news.keyVault?.secretIdentifier;
         return { action: "replace", deleteFirst: sameContent } as const;
       }
@@ -224,8 +224,8 @@ export const CertificateProvider = () =>
       const inSync =
         observed !== undefined &&
         olds !== undefined &&
-        reveal(olds.data) === reveal(news.data) &&
-        reveal(olds.password) === reveal(news.password) &&
+        sameValue(olds.data, news.data) &&
+        sameValue(olds.password, news.password) &&
         (news.keyVault === undefined
           ? keyVault?.secretIdentifier === undefined
           : keyVault?.secretIdentifier === news.keyVault.secretIdentifier &&
@@ -239,8 +239,12 @@ export const CertificateProvider = () =>
           serviceName,
           certificateId: name,
           properties: {
-            data: news.keyVault !== undefined ? undefined : reveal(news.data),
-            password: news.keyVault !== undefined ? undefined : reveal(news.password),
+            // The certificate data field is a plain string in the API.
+            data:
+              news.keyVault !== undefined || news.data === undefined
+                ? undefined
+                : Redacted.value(news.data),
+            password: news.keyVault !== undefined ? undefined : news.password,
             keyVault: news.keyVault,
           },
         });

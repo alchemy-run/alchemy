@@ -43,7 +43,12 @@ import { WorkloadIdentityProvider } from "./IAM/WorkloadIdentityProvider.ts";
  *   it through a workload identity pool that trusts the organization's Fly
  *   OIDC issuer. The host exchanges its Machine's OIDC token; no key is
  *   created;
- * - any other host (a Cloudflare Worker): Alchemy creates a
+ * - the host's platform issues OIDC tokens for an audience it declares at
+ *   deploy (a Cloudflare Worker's `oidc_token` binding): Alchemy creates a
+ *   service account, grants the roles to it, and lets that host alone
+ *   impersonate it through a workload identity pool that trusts the
+ *   platform's issuer. The host exchanges its token; no key is created;
+ * - any other host (a Worker under `alchemy dev`): Alchemy creates a
  *   service account and key for it, grants the roles to that account, and
  *   binds the key into the host's env;
  * - no host (a script or deploy-time Action): nothing is bound and calls use
@@ -184,6 +189,26 @@ export const runsOnFlyMachines = (host: ResourceLike): boolean => host.Type === 
 const FLY_PROVIDER_ID = "alchemy-fly";
 
 /**
+ * Id of the provider for hosts whose platform issues OIDC tokens for a
+ * declared audience (a Cloudflare Worker), fixed for the same reason as
+ * {@link AWS_PROVIDER_ID}.
+ */
+const OIDC_PROVIDER_ID = "alchemy-oidc";
+
+/**
+ * The `aud` of the tokens such a host exchanges, which its provider allows.
+ * Fixed, so the host declares it before the pool exists: a host that can't
+ * issue tokens in this run (`alchemy dev`) then creates no pool.
+ */
+const OIDC_AUDIENCE = "sts.googleapis.com";
+
+/**
+ * Maps a token to its subject, so a grant to `subject/<sub>` matches one
+ * host, e.g. `worker:<id>`.
+ */
+const OIDC_ATTRIBUTE_MAPPING = { "google.subject": "assertion.sub" };
+
+/**
  * Maps a Fly token to its App, so a grant to `attribute.fly_app/<app>`
  * matches every Machine of that App. `sub` is `<org>:<app>:<machine>`.
  */
@@ -259,6 +284,9 @@ type BindTarget = {
  * - a host that runs as a service account takes the roles on that account;
  * - a host that runs as an AWS IAM role gets a service account the role may
  *   impersonate through a workload identity pool; the account takes the roles;
+ * - a host whose platform issues OIDC tokens for a declared audience (a
+ *   Cloudflare Worker) gets a service account it may impersonate through a
+ *   workload identity pool; the account takes the roles;
  * - any other host gets a service account and key; the account takes the
  *   roles and the key is bound into the host's env.
  *
@@ -380,6 +408,43 @@ export const Bind: Effect.Effect<BindHost> = Effect.gen(function* () {
         return;
       }
 
+      // The host's platform issues tokens for an audience it declares at
+      // deploy: a Cloudflare Worker adds an `oidc_token` binding. One pool
+      // serves every such host in the stack; its provider trusts the
+      // platform's issuer, and each grant names one host's subject.
+      const oidc =
+        runtime.oidcAudience === undefined
+          ? undefined
+          : yield* runtime.oidcAudience({ name: "GCP", audience: OIDC_AUDIENCE });
+      if (oidc !== undefined) {
+        const pool = yield* GcpWorkloadIdentityPool("OidcWorkloadIdentityPool", {
+          displayName: "Alchemy OIDC hosts",
+        });
+        yield* GcpWorkloadIdentityProvider("OidcWorkloadIdentityProvider", {
+          workloadIdentityPoolId: pool.workloadIdentityPoolId,
+          workloadIdentityPoolProviderId: OIDC_PROVIDER_ID,
+          displayName: "Alchemy OIDC hosts",
+          oidc: { issuerUri: oidc.issuer, allowedAudiences: [OIDC_AUDIENCE] },
+          attributeMapping: OIDC_ATTRIBUTE_MAPPING,
+        });
+        yield* GcpMember(`${host.LogicalId}WorkloadIdentityUser`, {
+          kind: "iam.serviceAccount",
+          name: Output.interpolate`projects/${account.project}/serviceAccounts/${account.email}`,
+          role: "roles/iam.workloadIdentityUser",
+          member: Output.interpolate`principal://iam.googleapis.com/${pool.name}/subject/${oidc.subject}`,
+        });
+        yield* runtime.set(
+          FEDERATION_ENV.audience,
+          Output.interpolate`//iam.googleapis.com/${pool.name}/providers/${OIDC_PROVIDER_ID}`,
+        );
+        yield* runtime.set(FEDERATION_ENV.email, account.email);
+        yield* runtime.set(FEDERATION_ENV.project, account.project);
+        for (const [name, value] of Object.entries(data.env ?? {})) {
+          yield* runtime.set(name, Output.isOutput(value) ? value : Output.literal(value));
+        }
+        return;
+      }
+
       const key = yield* GcpServiceAccountKey(`${host.LogicalId}ServiceAccountKey`, {
         serviceAccount: account.email,
       });
@@ -434,8 +499,8 @@ const awsSubjectToken = (audience: string) =>
     );
   }).pipe(Effect.provide(FetchHttpClient.layer));
 
-/** The Machine's Fly OIDC token for `audience`, minted on every token refresh. */
-const flyOidcToken = (runtime: BaseRuntimeContext, audience: string) =>
+/** The host's OIDC token for `audience` (a Fly Machine's, a Cloudflare Worker's), minted on every token refresh. */
+const hostOidcToken = (runtime: BaseRuntimeContext, audience: string) =>
   runtime.oidcToken !== undefined
     ? runtime.oidcToken(audience)
     : Effect.fail(
@@ -474,13 +539,37 @@ export const withCredentials: <Op>(operation: Effect.Effect<Op, never, any>) => 
         ...(globalThis.__ALCHEMY_HOST_IDENTITY__ === "Fly.OIDC"
           ? {
               // A Fly token whose audience names the provider.
-              subjectToken: flyOidcToken(runtime, audience),
+              subjectToken: hostOidcToken(runtime, audience),
               subjectTokenType: "urn:ietf:params:oauth:token-type:jwt",
             }
           : {
               subjectToken: awsSubjectToken(audience),
               subjectTokenType: "urn:ietf:params:aws:token-type:aws4_request",
             }),
+      });
+      const credentials = Context.get(
+        yield* Layer.build(federated).pipe(Effect.scoped),
+        Credentials,
+      );
+      return yield* (operation as Effect.Effect<Op>).pipe(
+        Effect.provide(
+          Layer.mergeAll(Layer.succeed(Credentials, credentials), FetchHttpClient.layer),
+        ),
+      );
+    }
+    // A host whose platform issues OIDC tokens (a Cloudflare Worker)
+    // exchanges one; `Bind` set the audience on that path only.
+    const oidcAudience =
+      globalThis.__ALCHEMY_RUNTIME__ && runtime?.oidcToken !== undefined
+        ? yield* runtime.get<string>(FEDERATION_ENV.audience)
+        : undefined;
+    if (runtime !== undefined && oidcAudience !== undefined) {
+      const federated = fromWorkloadIdentity({
+        audience: oidcAudience,
+        serviceAccountEmail: (yield* runtime.get<string>(FEDERATION_ENV.email))!,
+        project: yield* runtime.get<string>(FEDERATION_ENV.project),
+        subjectToken: hostOidcToken(runtime, OIDC_AUDIENCE),
+        subjectTokenType: "urn:ietf:params:oauth:token-type:jwt",
       });
       const credentials = Context.get(
         yield* Layer.build(federated).pipe(Effect.scoped),
@@ -499,12 +588,12 @@ export const withCredentials: <Op>(operation: Effect.Effect<Op, never, any>) => 
     if (runtime === undefined || email === undefined) {
       return yield* operation as Effect.Effect<Op>;
     }
-    const privateKey = yield* runtime.get<string | Redacted.Redacted<string>>(KEY_ENV.privateKey);
+    const privateKey = yield* runtime.get<Redacted.Redacted<string>>(KEY_ENV.privateKey);
     const key = fromServiceAccountKey({
       clientEmail: email,
       project: (yield* runtime.get<string>(KEY_ENV.project))!,
       privateKeyId: (yield* runtime.get<string>(KEY_ENV.privateKeyId))!,
-      privateKey: Redacted.isRedacted(privateKey) ? privateKey : Redacted.make(privateKey ?? ""),
+      privateKey: privateKey ?? Redacted.make(""),
     });
     const credentials = Context.get(yield* Layer.build(key).pipe(Effect.scoped), Credentials);
     return yield* (operation as Effect.Effect<Op>).pipe(

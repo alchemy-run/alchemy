@@ -3,9 +3,9 @@ import { getEnv, getEnvRedactedRequired } from "alchemy/Auth/Env";
 import {
   makeStoredAuthProvider,
   storedSecret,
-  storedValueText,
   type StoredAuthConfig,
 } from "alchemy/Auth/StoredAuthProvider";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -36,7 +36,7 @@ const hetznerAuth = makeStoredAuthProvider<HetznerResolvedCredentials>({
   toResolved: (values) => ({
     type: "token",
     token: storedSecret(values.token) ?? Redacted.make(""),
-    apiBaseUrl: storedValueText(values.apiBaseUrl) ?? DEFAULT_API_BASE_URL,
+    apiBaseUrl: reveal(values.apiBaseUrl) ?? DEFAULT_API_BASE_URL,
     source: { type: "stored" },
   }),
   readEnvironment: Effect.all({

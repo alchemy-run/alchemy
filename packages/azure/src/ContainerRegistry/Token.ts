@@ -13,7 +13,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createRegistryName, registryOwnedByStage, sameName } from "./Common.ts";
@@ -176,7 +176,8 @@ export const TokenProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup"]);
       if (
         !sameName(news.resourceGroup, output.resourceGroup) ||
         !sameName(news.registry, output.registry) ||
@@ -295,7 +296,7 @@ export const TokenProvider = () =>
           expiry: spec.expiry,
         });
         const value = result.passwords?.find((p) => p.name === spec.name)?.value;
-        values.set(spec.name, secret(value));
+        values.set(spec.name, value);
         generated = true;
       }
       if (generated) observed = yield* waitReady;

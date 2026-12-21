@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -22,7 +23,6 @@ import {
   normalizeLocation,
   projectOf,
   resourceNameFromOperation,
-  stableJson,
   toDisplayName,
   toLabels,
   userLabels,
@@ -33,7 +33,7 @@ export type IndexProps = {
   /**
    * Vertex AI location (`us-central1`, …). Immutable — changing it
    * replaces the index.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**

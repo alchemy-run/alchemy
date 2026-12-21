@@ -255,7 +255,7 @@ export const AccountDnsSettingsProvider = () =>
     // nothing is being managed yet).
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const observed = yield* dns.getSettingAccount({ accountId });
+      const observed = yield* dns.getSettingsForAccount({ accountId });
       const snapshot = toSnapshot(observed);
       return [
         {
@@ -280,7 +280,7 @@ export const AccountDnsSettingsProvider = () =>
     read: Effect.fn(function* ({ output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
-      const observed = yield* dns.getSettingAccount({ accountId: acct });
+      const observed = yield* dns.getSettingsForAccount({ accountId: acct });
       const snapshot = toSnapshot(observed);
       // Settings are a singleton that always exists with Cloudflare
       // defaults — there is nothing to "own", so a cold read adopts
@@ -298,7 +298,7 @@ export const AccountDnsSettingsProvider = () =>
       const { accountId } = yield* yield* CloudflareEnvironment;
 
       // 1. Observe — the settings object always exists for an account.
-      const observed = yield* dns.getSettingAccount({ accountId });
+      const observed = yield* dns.getSettingsForAccount({ accountId });
       let snapshot = toSnapshot(observed);
 
       // 2. Capture — the pre-management snapshot, restored on destroy.
@@ -313,7 +313,7 @@ export const AccountDnsSettingsProvider = () =>
       //    differs from the desired one; skip the API on no delta.
       const delta = computeDelta(news, snapshot);
       if (delta !== undefined) {
-        const patched = yield* dns.patchSettingAccount({
+        const patched = yield* dns.editSettingsForAccount({
           accountId,
           ...delta,
         });
@@ -333,11 +333,11 @@ export const AccountDnsSettingsProvider = () =>
       // Observe, then restore only the fields this resource managed,
       // and only the ones that still differ (idempotent re-delete after
       // a crash).
-      const observed = yield* dns.getSettingAccount({ accountId });
+      const observed = yield* dns.getSettingsForAccount({ accountId });
       const snapshot = toSnapshot(observed);
       const restore = computeRestore(managedKeys, initialSettings, snapshot);
       if (restore === undefined) return;
-      yield* dns.patchSettingAccount({ accountId, ...restore });
+      yield* dns.editSettingsForAccount({ accountId, ...restore });
     }),
   });
 
@@ -345,9 +345,9 @@ export const AccountDnsSettingsProvider = () =>
 // Snapshot + diff helpers
 // ---------------------------------------------------------------------------
 
-type SettingsResponse = dns.GetSettingAccountResponse | dns.PatchSettingAccountResponse;
+type SettingsResponse = dns.GetSettingsForAccountResponse | dns.EditSettingsForAccountResponse;
 
-type PatchBody = Omit<dns.PatchSettingAccountRequest, "accountId">;
+type PatchBody = Omit<dns.EditSettingsForAccountRequest, "accountId">;
 type ZoneDefaultsPatch = NonNullable<PatchBody["zoneDefaults"]>;
 
 const undef = <T>(v: T | null | undefined): T | undefined => (v == null ? undefined : v);

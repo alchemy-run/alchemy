@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -12,7 +13,6 @@ import type { Providers } from "../Providers.ts";
 import {
   collectPages,
   encodeOwnershipLine,
-  fingerprint,
   forEachSource,
   hasOwnershipMarker,
   normalizeLocation,
@@ -42,7 +42,7 @@ export type SourcesUtilizationReportProps = {
   source: string;
   /**
    * Region used when `source` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -223,8 +223,8 @@ export const SourcesUtilizationReportProvider = () =>
       const nextFrame = news.timeFrame ?? previousFrame;
       const extra =
         previousFrame !== nextFrame ||
-        fingerprint(news.vms?.map((vmInfo) => vmInfo.vmId)) !==
-          fingerprint((olds?.vms ?? output?.vms)?.map((vmInfo) => vmInfo.vmId));
+        stablePrunedJson(news.vms?.map((vmInfo) => vmInfo.vmId)) !==
+          stablePrunedJson((olds?.vms ?? output?.vms)?.map((vmInfo) => vmInfo.vmId));
       return replaceOnIdentity({
         previousId: olds?.utilizationReportId ?? output?.utilizationReportId,
         nextId:

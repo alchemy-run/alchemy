@@ -173,7 +173,7 @@ export const SecuritySettingsProvider = () =>
       if (observedEnabled === desired) {
         return { zoneId, enabled: observedEnabled, initialEnabled };
       }
-      const updated = yield* aiSecurity.putAiSecurity({
+      const updated = yield* aiSecurity.updateAiSecurity({
         zoneId,
         enabled: desired,
       });
@@ -196,7 +196,7 @@ export const SecuritySettingsProvider = () =>
       // matches (idempotent re-delete after a crashed run).
       if ((observed.enabled ?? false) === initialEnabled) return;
       yield* aiSecurity
-        .putAiSecurity({ zoneId, enabled: initialEnabled })
+        .updateAiSecurity({ zoneId, enabled: initialEnabled })
         .pipe(Effect.catchTag("ZoneNotAuthorized", () => Effect.void));
     }),
   });

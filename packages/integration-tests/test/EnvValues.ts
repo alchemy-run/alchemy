@@ -1,5 +1,8 @@
+import { expect } from "@alchemy.run/test";
+import type { ScratchStack } from "@alchemy.run/test/Core";
 import * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as State from "alchemy/State";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -117,6 +120,23 @@ export const bindEnvOutputs = (source: Output.Output<unknown>) =>
       RuntimeContext
     >;
   });
+
+/**
+ * Assert the secret {@link bindEnvOutputs} binds is stored as a `Redacted`
+ * in the host's `env` props, so the state store encrypts it rather than
+ * keeping it as a plain packed string.
+ */
+export const expectBoundSecretStoredRedacted = (
+  stack: Pick<ScratchStack, "name" | "stage" | "state">,
+  fqn: string,
+) =>
+  Effect.gen(function* () {
+    const state = yield* yield* State.State;
+    const row = yield* state.get({ stack: stack.name, stage: stack.stage, fqn });
+    const env = State.isResourceState(row) ? row.props?.env : undefined;
+    expect(Redacted.isRedacted(env?.ENV_BOUND_SECRET)).toBe(true);
+    expect(Redacted.isRedacted(env?.[BOUND_PLAIN])).toBe(false);
+  }).pipe(Effect.provide(stack.state));
 
 class NotReady extends Data.TaggedError("NotReady")<{ status: number; body?: string }> {
   override get message() {

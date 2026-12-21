@@ -1,9 +1,14 @@
+import { HostRole, hostRoleCredentials } from "@alchemy.run/aws/AWSBindings";
 import * as EC2 from "@alchemy.run/aws/EC2";
 import * as ECS from "@alchemy.run/aws/ECS";
 import * as SecretsManager from "@alchemy.run/aws/SecretsManager";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
+import { toWireSeconds } from "alchemy/Util/Duration";
+import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 import { GATEWAY_PORT, RUNNER_PORT } from "../internal/Gateway.ts";
 import { makePoolLayer, RUNNER_DOCKERFILE, type PoolSettings } from "../internal/PoolHost.ts";
@@ -68,6 +73,18 @@ export interface EcsPoolOptions<R = never> extends PoolSettings {
    * database is in a VPC.
    */
   network?: NetworkInput<EcsPoolNetwork, never, R>;
+  /**
+   * How long ECS waits after `SIGTERM` before it kills a runner. Runners
+   * that need longer to drain their entities on a deploy also need an
+   * `ENTITY_TERMINATION_TIMEOUT` below it. At most 120 seconds on Fargate.
+   * @default "30 seconds"
+   */
+  stopTimeout?: Duration.Input;
+  /**
+   * The service's ECS deployment configuration: rolling update
+   * percentages, circuit breaker, alarms.
+   */
+  deploymentConfiguration?: ECS.ServiceProps["deploymentConfiguration"];
 }
 
 /** A security group for a pool's runners, which reach each other on the runner port. */
@@ -161,6 +178,15 @@ const runnerSecret = Effect.fn(function* (
  * }).pipe(Layer.provide(Database));
  * ```
  *
+ * ### Draining on deploy
+ * **Example:** Two minutes for runners to finish their work
+ * ```typescript
+ * export const Default = ClusterAWS.EcsPool("Default", {
+ *   stopTimeout: "120 seconds",
+ *   deploymentConfiguration: { minimumHealthyPercent: 100, maximumPercent: 200 },
+ * }).pipe(Layer.provide(Database));
+ * ```
+ *
  * ### Running beside a database by URL
  * Runners join the `securityGroupId`, which must reach the database; without
  * one, the pool creates a group the database must admit.
@@ -196,8 +222,25 @@ const runnerSecret = Effect.fn(function* (
  *
  * @primitive
  */
-export const EcsPool = <R = never>(id: string, options: EcsPoolOptions<R> = {}) =>
-  makePoolLayer({
+export const EcsPool = <R = never>(id: string, options: EcsPoolOptions<R> = {}) => {
+  // The service the runners are tasks of, once the pool has declared it.
+  let service: ECS.Service | undefined;
+  type Bind = (...args: unknown[]) => (data: unknown) => Effect.Effect<void>;
+  // What classes bound before then, to bind once it is declared: an
+  // entity's own Construction runs before its pool's service exists.
+  const waiting: Array<(bind: Bind) => Effect.Effect<void>> = [];
+  // The classes the pool hosts run in its tasks: a binding of theirs
+  // grants the tasks' own role.
+  const tasks: HostRole["Service"] = {
+    runs: (host) => host.Type.startsWith("Cluster."),
+    bind:
+      (...args) =>
+      (data) =>
+        service === undefined
+          ? Effect.sync(() => void waiting.push((bind) => bind(...args)(data)))
+          : (service as unknown as { bind: Bind }).bind(...args)(data),
+  };
+  const pool = makePoolLayer({
     label: "ClusterAWS.EcsPool",
     id,
     settings: options,
@@ -238,18 +281,20 @@ export const EcsPool = <R = never>(id: string, options: EcsPoolOptions<R> = {}) 
           `${id}SecretEnv`,
           secrets.pipe(Output.map((s) => s[SECRET_ENV])),
         );
-        yield* ECS.Service(`${id}Pool`, {
+        service = yield* ECS.Service(`${id}Pool`, {
           cluster,
           context: program.pipe(Output.map((p) => p.dir)) as unknown as string,
           // Other runners reach the runner port; the load balancer, the gateway.
           container: {
             name: "runner",
+            stopTimeout: toWireSeconds(options.stopTimeout),
             portMappings: [
               { containerPort: RUNNER_PORT, hostPort: RUNNER_PORT, protocol: "tcp" },
               { containerPort: GATEWAY_PORT, hostPort: GATEWAY_PORT, protocol: "tcp" },
             ],
           },
           desiredCount: options.replicas ?? 2,
+          deploymentConfiguration: options.deploymentConfiguration,
           cpu: options.cpu ?? 512,
           memory: options.memory ?? 1024,
           runtimePlatform: {
@@ -274,5 +319,20 @@ export const EcsPool = <R = never>(id: string, options: EcsPoolOptions<R> = {}) 
             [SECRET_ENV]: secretEnv,
           },
         });
+        // What the pool's classes bound before the service was declared.
+        const declared = service as unknown as { bind: Bind };
+        for (const bind of waiting.splice(0)) yield* bind(declared.bind);
       }),
+    hostServices: {
+      deploy: Effect.succeed(Context.make(HostRole, tasks) as Context.Context<never>),
+      // A runner signs as its task role, read from the container's credentials endpoint.
+      runner: hostRoleCredentials(),
+    },
   });
+  // The same goes for what a class's own Construction is provided: at
+  // deploy, what its bindings grant; on a runner, the task role's credentials.
+  const beside: Layer.Layer<never> = globalThis.__ALCHEMY_RUNTIME__
+    ? (Layer.orDie(hostRoleCredentials()) as unknown as Layer.Layer<never>)
+    : (Layer.succeed(HostRole, tasks) as unknown as Layer.Layer<never>);
+  return Layer.merge(pool, beside);
+};

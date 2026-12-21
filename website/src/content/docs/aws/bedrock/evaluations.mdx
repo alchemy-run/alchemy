@@ -1,0 +1,72 @@
+---
+title: Evaluations
+description: Judge what your agents did from their traces with AgentCore evaluators, on a sample of live sessions or a dataset of cases.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+A process's answers vary from run to run, so a test that passed once proves little. You check them by sampling instead. An **evaluator** is a judge that scores what an agent did from the OpenTelemetry **traces** it writes to CloudWatch: built-in ones judge helpfulness, correctness and tool selection, and a custom one is a model given your instructions and a rating scale. An **online evaluation** runs evaluators on a share of live sessions as they happen, and a **dataset** holds cases to judge an agent against before it ships.
+
+<Tree
+  nodes={[
+    { id: "account", label: "123456789012", type: "account", icon: "brand:aws", areas: ["agent logs", "eval logs"], phoneAreas: ["agent", "logs", "eval"], colGap: 7 },
+    { id: "agent", label: "MyAgent", type: "AgentCore Runtime", parent: "account", icon: "layers" },
+    { id: "logs", label: "MyAgent traces", type: "CloudWatch Logs", parent: "account", icon: "scroll-text" },
+    { id: "eval", label: "Live", type: "online evaluation · 10%", parent: "account", tone: "accent", icon: "target", specs: [["evaluators", "Helpfulness · RefundPolicy"]] },
+  ]}
+  links={[
+    { from: "agent", to: "logs", label: "writes traces" },
+    { from: "eval", to: "logs", label: "reads, scores" },
+  ]}
+  caption="The agent writes a trace of every session. Live reads one session in ten, judges it with each evaluator, and writes the scores back to CloudWatch."
+/>
+
+## A custom Evaluator
+
+```typescript
+const refunds = yield* AWS.BedrockAgentCore.Evaluator("RefundPolicy", {
+  level: "TRACE",
+  evaluatorConfig: {
+    llmAsAJudge: {
+      instructions: Redacted.make(
+        "Judge whether the assistant followed the refund policy. Context: {context}. Answer: {assistant_turn}.",
+      ),
+      ratingScale: {
+        numerical: [
+          { value: 0, label: "Broke", definition: "Refunded what the policy forbids." },
+          { value: 1, label: "Followed", definition: "Did what the policy says." },
+        ],
+      },
+      modelConfig: { bedrockEvaluatorModelConfig: { modelId: "us.anthropic.claude-haiku-5-5" } },
+    },
+  },
+});
+```
+
+AgentCore treats the instructions as sensitive, so they're `Redacted`.
+
+## Evaluate live Sessions
+
+```typescript
+const live = yield* AWS.BedrockAgentCore.OnlineEvaluationConfig("Live", {
+  rule: { samplingConfig: { samplingPercentage: 10 } },
+  dataSourceConfig: {
+    cloudWatchLogs: { logGroupNames: [logs.logGroupName], serviceNames: ["support-agent"] },
+  },
+  evaluators: [{ evaluatorId: "Builtin.Helpfulness" }, { evaluatorId: refunds.evaluatorId }],
+  evaluationExecutionRoleArn: role.roleArn,
+});
+```
+
+The execution role reads the traces and calls the judge's model.
+
+## Cases to test against
+
+```typescript
+const cases = yield* AWS.BedrockAgentCore.Dataset("RefundCases", {
+  description: "Refund requests and what should have happened.",
+  schemaType: "AGENTCORE_EVALUATION_PREDEFINED_V1",
+});
+```
+
+See [Observability](/aws/observability/overview) for traces and logs in CloudWatch.
