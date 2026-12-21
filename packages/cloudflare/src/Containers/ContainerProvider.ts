@@ -991,19 +991,27 @@ export const LiveContainerProvider = () =>
         // the Durable Object class; drop the identity so deleting this
         // Container never deletes the class's application.
         if (output.applicationId !== "") {
-          return { action: "update" as const, stables: ["accountId"] };
+          return {
+            action: "update" as const,
+            reason: "legacy-application",
+            stables: ["accountId"],
+          };
         }
         // State written before the handle passed env to start() has none.
-        if (output.runtimeEnv === undefined) return { action: "update" } as const;
+        if (output.runtimeEnv === undefined) {
+          return { action: "update", reason: "runtime-env-unrecorded" } as const;
+        }
         // Image content (a Dockerfile, a context file) can change without any
         // prop changing, so compare content hashes as well.
         const image = yield* computeDurableObjectImage(id, news);
-        if (
-          image?.imageHash !== output.hash?.image ||
-          (image !== undefined && output.image === undefined) ||
-          !deepEqual(image?.dev, output.dev)
-        ) {
-          return { action: "update" } as const;
+        if (image?.imageHash !== output.hash?.image) {
+          return { action: "update", reason: "image-input-differs" } as const;
+        }
+        if (image !== undefined && output.image === undefined) {
+          return { action: "update", reason: "image-unrecorded" } as const;
+        }
+        if (!deepEqual(image?.dev, output.dev)) {
+          return { action: "update", reason: "dev-differs" } as const;
         }
         return undefined;
       });
@@ -1408,7 +1416,11 @@ export const LiveContainerProvider = () =>
           // an update so reconcile creates the live application.
           if (!isLiveId(output.applicationId)) {
             // Override stables to only include the accountId because the applicationId is going to change.
-            return { action: "update", stables: ["accountId"] } as const;
+            return {
+              action: "update",
+              reason: "placeholder-application",
+              stables: ["accountId"],
+            } as const;
           }
 
           const application = yield* Containers.getApplication({
@@ -1431,7 +1443,11 @@ export const LiveContainerProvider = () =>
             !hasDurableObjects &&
             !hasUnresolvedAttachment
           ) {
-            return { action: "update", stables: ["accountId"] } as const;
+            return {
+              action: "update",
+              reason: "namespace-detach",
+              stables: ["accountId"],
+            } as const;
           }
 
           if (
@@ -1439,7 +1455,7 @@ export const LiveContainerProvider = () =>
             news.instances !== undefined &&
             toAttributes(application).instances !== news.instances
           ) {
-            return { action: "update" } as const;
+            return { action: "update", reason: "instances-differ" } as const;
           }
 
           const { imageHash, dev } = yield* computeImage(
@@ -1447,19 +1463,28 @@ export const LiveContainerProvider = () =>
             news,
             makeContainerEnv(news, accountId, newBindings),
           );
-          if (imageHash !== output.hash?.image || !deepEqual(dev, output.dev)) {
-            return { action: "update" } as const;
+          if (imageHash !== output.hash?.image) {
+            return { action: "update", reason: "image-input-differs" } as const;
+          }
+          if (!deepEqual(dev, output.dev)) {
+            return { action: "update", reason: "dev-differs" } as const;
           }
           // Current inputs don't prove the live image is current: an
           // out-of-band rollout leaves every saved hash intact. Compare the
           // live image's digest with the one this resource published.
-          const liveImage = application && toAttributes(application).configuration.image;
-          if (!liveImage || !output.hash?.digest || !isRegistryDigest(output.hash.digest)) {
-            return { action: "update" } as const;
+          if (!application) {
+            return { action: "update", reason: "application-not-found" } as const;
+          }
+          const liveImage = toAttributes(application).configuration.image;
+          if (!liveImage) {
+            return { action: "update", reason: "running-image-missing" } as const;
+          }
+          if (!output.hash?.digest || !isRegistryDigest(output.hash.digest)) {
+            return { action: "update", reason: "digest-unrecorded" } as const;
           }
           const observed = yield* resolvePublishedImageRef(news, liveImage);
           if (observed.digest !== output.hash.digest) {
-            return { action: "update" } as const;
+            return { action: "update", reason: "running-digest-differs" } as const;
           }
         }),
         observe: Effect.fn(function* ({ id, news = {}, previous }) {
