@@ -13,6 +13,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as mm from "@distilled.cloud/aws/mailmanager";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -141,7 +142,7 @@ test.provider(
                     StringExpression: {
                       Evaluate: { Attribute: "SUBJECT" },
                       Operator: "CONTAINS",
-                      Values: ["secret"],
+                      Values: [Redacted.make("secret")],
                     },
                   },
                 ],

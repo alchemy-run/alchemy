@@ -75,7 +75,7 @@ const withStagedPassword = <A, E, R>(
   return Effect.acquireUseRelease(
     Effect.gen(function* () {
       const data = yield* Effect.sync(() =>
-        Buffer.from(options.password, "utf8").toString("base64"),
+        Redacted.make(Buffer.from(options.password, "utf8").toString("base64")),
       );
       yield* secretmanager
         .createProjectsLocationsSecrets({
@@ -284,7 +284,7 @@ export const runDatabaseMigrations = Effect.fn(function* (options: {
   stamped: StampedMigrationsState;
   transport: MigrationsTransport | undefined;
   user: string | undefined;
-  password: string | Redacted.Redacted<string> | undefined;
+  password: Redacted.Redacted<string> | undefined;
   labels: Record<string, string>;
 }) {
   const { project, instance, database } = options;
@@ -298,9 +298,7 @@ export const runDatabaseMigrations = Effect.fn(function* (options: {
     });
   }
   const user = options.user;
-  const password = Redacted.isRedacted(options.password)
-    ? Redacted.value(options.password)
-    : options.password;
+  const password = Redacted.value(options.password);
   const dataApi = live.settings?.dataApiAccess === "ALLOW_DATA_API";
   const transport = options.transport ?? (dataApi ? "data-api" : "connector");
 

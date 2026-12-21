@@ -10,7 +10,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
-import type { BaseRuntimeContext } from "alchemy/RuntimeContext";
+import { envStrings, type BaseRuntimeContext } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { zipFiles } from "alchemy/Util/zip";
 import * as Data from "effect/Data";
@@ -30,6 +30,7 @@ import {
 } from "../Arm.ts";
 import { syncBindingAssignments } from "../ContainerApps/ContainerApp.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { runsLocal, stackResourceGroup, stackResourceGroupName } from "../StackResourceGroup.ts";
 import { BlobContainer } from "../Storage/BlobContainer.ts";
@@ -39,7 +40,6 @@ import { getSite } from "../Web/Site.ts";
 import {
   collectBindings,
   deployPackage,
-  envString,
   HOST_STORAGE_ROLES,
   makeBundler,
   makeFunctionsRuntimeContext,
@@ -704,7 +704,8 @@ export const FunctionProvider = () =>
         nuke: { dependsOn: ["Azure.Resources.ResourceGroup", "Azure.Web.AppServicePlan"] },
 
         diff: Effect.fn(function* ({ news, output }) {
-          if (!isResolved(news) || output === undefined) return undefined;
+          if (output === undefined) return undefined;
+          if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
           const props = news as FunctionProps;
           const managed = props.app === undefined;
           if (
@@ -807,9 +808,7 @@ export const FunctionProvider = () =>
           desired.ALCHEMY_STACK_NAME = stack.name;
           desired.ALCHEMY_STAGE = stack.stage;
           desired.ALCHEMY_PHASE = "runtime";
-          for (const [key, value] of Object.entries({ ...collected.env, ...news.env })) {
-            if (value !== undefined) desired[key] = envString(value);
-          }
+          Object.assign(desired, envStrings({ ...collected.env, ...news.env }));
 
           // Observe.
           let site = yield* getSite(subscriptionId, resourceGroup, name);

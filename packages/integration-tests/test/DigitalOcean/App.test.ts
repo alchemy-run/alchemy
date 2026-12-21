@@ -5,6 +5,7 @@ import { getApp, listAppAlerts } from "@distilled.cloud/digitalocean";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
+import { expectSourceChangeUpdates } from "../Utils/SourceChange.ts";
 import EffectApp from "./fixtures/app/effect-app.ts";
 import { TestRegistry } from "./fixtures/app/shared.ts";
 import { accountEmail, isGone, logLevel, skipSlow, waitForAppHost } from "./support.ts";
@@ -67,5 +68,20 @@ test.provider.skipIf(skipSlow)(
       expect(yield* isGone(getApp({ id: effectAppId }))).toBe(true);
       expect(yield* isGone(getApp({ id: asyncAppId }))).toBe(true);
     }).pipe(logLevel),
+  { tags: LIVE_TAGS, timeout: 2_700_000, exclusive: "digitalocean:registry" },
+);
+
+test.provider(
+  "Effect-native App updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change-app", import.meta.url),
+        resource: "SourceChangeApp",
+      });
+      expect(updated.code.hash).not.toBe(created.code.hash);
+      yield* stack.destroy();
+    }).pipe(Effect.asVoid),
   { tags: LIVE_TAGS, timeout: 2_700_000, exclusive: "digitalocean:registry" },
 );

@@ -9,30 +9,12 @@
  * arrive as plain strings. Node's HTTP server serves `fetch` on `PORT`.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { revealEnvValue } from "alchemy/Util/EnvValue";
 
 /** The shape an async handler file default-exports. */
 export interface AsyncHandler {
   fetch?: (request: Request, env: any) => Response | Promise<Response>;
 }
-
-// Must stay in step with `packEnvValue` in `alchemy/RuntimeContext`.
-const decode = (raw: string | undefined): unknown => {
-  if (raw === undefined || !/^[\x20\t\r\n]*["{[0-9tfn-]/.test(raw)) return raw;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      (parsed as { _tag?: unknown })._tag === "Redacted" &&
-      typeof (parsed as { value?: unknown }).value === "string"
-    ) {
-      return (parsed as { value: string }).value;
-    }
-    return parsed;
-  } catch {
-    return raw;
-  }
-};
 
 const readBody = (req: IncomingMessage) =>
   new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
@@ -67,7 +49,9 @@ const send = async (res: ServerResponse, response: Response, head: boolean) => {
 /** Serve `handler.fetch` on `PORT` (default 8080) for every request. */
 export const serve = (handler: AsyncHandler, envKeys: readonly string[]) => {
   const env: Record<string, unknown> = {};
-  for (const key of envKeys) env[key] = decode(process.env[key]);
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: the async entry gives the user's handler its env, with no Effect runtime
+  for (const key of envKeys) env[key] = revealEnvValue(process.env[key]);
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: the async entry gives the user's handler its env, with no Effect runtime
   const port = Number(process.env.PORT ?? "8080");
   createServer((req, res) => {
     const fetch = handler.fetch;

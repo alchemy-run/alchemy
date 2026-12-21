@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -12,7 +13,6 @@ import {
   DEFAULT_LOCATION,
   DlpNotResolved,
   encodeDisplayName,
-  fingerprint,
   hasOwnershipMarker,
   lastSegment,
   locationParentsOf,
@@ -319,14 +319,15 @@ export const OrganizationsLocationsDiscoveryConfigProvider = () =>
       const currentName = current.name ?? name;
       const displayChanged = !sameText(current.displayName, displayName);
       const statusChanged = !sameText(current.status, status);
-      const orgChanged = fingerprint(current.orgConfig) !== fingerprint(orgConfig);
-      const targetsChanged = fingerprint(current.targets) !== fingerprint(targets);
+      const orgChanged = stablePrunedJson(current.orgConfig) !== stablePrunedJson(orgConfig);
+      const targetsChanged = stablePrunedJson(current.targets) !== stablePrunedJson(targets);
       const templatesChanged =
-        fingerprint(current.inspectTemplates) !== fingerprint(inspectTemplates);
+        stablePrunedJson(current.inspectTemplates) !== stablePrunedJson(inspectTemplates);
       const processingChanged =
-        fingerprint(current.processingLocation) !== fingerprint(processingLocation);
+        stablePrunedJson(current.processingLocation) !== stablePrunedJson(processingLocation);
       const otherChanged =
-        fingerprint(current.otherCloudStartingLocation) !== fingerprint(otherCloudStartingLocation);
+        stablePrunedJson(current.otherCloudStartingLocation) !==
+        stablePrunedJson(otherCloudStartingLocation);
       const updateMask = updateMaskOf(
         displayChanged ? "displayName" : undefined,
         statusChanged ? "status" : undefined,

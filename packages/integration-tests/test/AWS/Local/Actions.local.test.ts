@@ -38,6 +38,7 @@ import * as Alchemy from "alchemy";
  * absence). Requires Docker (floci runs as a container).
  */
 import { Action } from "alchemy/Action";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -170,7 +171,7 @@ test.provider(
       const outputs = yield* stack.deploy(
         Effect.gen(function* () {
           const source = yield* AWS.SSM.Parameter("ActionsSource", {
-            value: "region-a",
+            value: Redacted.make("region-a"),
           });
           // Read one parameter through its binding, derive a value, and
           // hand the Action's Output to a second resource's props.
@@ -181,14 +182,14 @@ test.provider(
               return Effect.fn(function* () {
                 const current = yield* getParameter({ WithDecryption: true });
                 const raw = current.Parameter?.Value;
-                const value = typeof raw === "string" ? raw : Redacted.value(raw!);
+                const value = reveal(raw);
                 return { derived: `${value}:derived` };
               });
             }).pipe(Effect.provide(AWS.SSM.GetParameterHttp)),
           );
           const derived = yield* Derive({});
           const target = yield* AWS.SSM.Parameter("ActionsTarget", {
-            value: derived.derived,
+            value: Redacted.make(derived.derived),
           });
           return { sourceArn: source.parameterArn, target };
         }),
@@ -203,7 +204,7 @@ test.provider(
         Name: outputs.target.parameterName,
       }).pipe(Effect.provide(flociServices()));
       const value = stored.Parameter?.Value;
-      expect(typeof value === "string" ? value : Redacted.value(value!)).toBe("region-a:derived");
+      expect(reveal(value)).toBe("region-a:derived");
 
       yield* stack.destroy();
     }),

@@ -1,3 +1,12 @@
+import type { Interpreter } from "@alchemy.run/symbolic/Interpreter";
+import type { Model } from "@alchemy.run/symbolic/Kit";
+import * as Plugin from "@alchemy.run/symbolic/Plugin";
+import * as Smt from "@alchemy.run/symbolic/Smt";
+import * as Solve from "@alchemy.run/symbolic/Solve";
+import type * as Source from "@alchemy.run/symbolic/Source";
+import * as Symbolic from "@alchemy.run/symbolic/Symbolic";
+import type { Eval, Module, Node, Site, V } from "@alchemy.run/symbolic/Value";
+import * as Value from "@alchemy.run/symbolic/Value";
 import { isContextOf } from "alchemy/RequestContext";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -9,22 +18,21 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Aggregate from "../../Aggregate.ts";
+import type * as CompactionClass from "../../Compaction.ts";
 import type * as Decision from "../../Decision.ts";
 import * as ExternalSystem from "../../ExternalSystem.ts";
 import * as Implemented from "../../Implemented.ts";
 import * as Key from "../../Key.ts";
 import * as Check from "../../Prove/internal/Check.ts";
 import * as Decide from "../../Prove/internal/Decide.ts";
+import * as Engine from "../../Prove/internal/Engine.ts";
+import * as History from "../../Prove/internal/History.ts";
 import * as Induction from "../../Prove/internal/Induction.ts";
-import type { Interpreter } from "../../Prove/internal/Interpreter.ts";
 import * as Paths from "../../Prove/internal/Paths.ts";
 import * as Relations from "../../Prove/internal/Relations.ts";
-import * as Smt from "../../Prove/internal/Smt.ts";
-import type * as Source from "../../Prove/internal/Source.ts";
 import * as Suggest from "../../Prove/internal/Suggest.ts";
-import * as Symbolic from "../../Prove/internal/Symbolic.ts";
-import type { Eval, Module, Node, Site, V } from "../../Prove/internal/Value.ts";
-import * as Value from "../../Prove/internal/Value.ts";
+import * as Whole from "../../Prove/internal/Whole.ts";
+import type * as RewriteClass from "../../Rewrite.ts";
 import type { Move } from "./Search.ts";
 import { lift, stateTags, tagOf } from "./Search.ts";
 
@@ -123,6 +131,38 @@ export interface Found {
   readonly sequences: number;
   /** The states whose invariants were checked. */
   readonly states: number;
+  /**
+   * The sequences not run further, because each left the model as an earlier
+   * one of as many commands did: what follows one follows the other.
+   */
+  readonly merged: number;
+  /** A policy sent or scheduled a command for another instance than the one whose event it reacted to. */
+  readonly crossed: boolean;
+  /**
+   * For the search of one instance among any others: the rules about each
+   * instance of its aggregate that it kept, where what it saw of the one is
+   * all any of them does. `undefined` where it is not.
+   */
+  readonly focused?: {
+    readonly rules: ReadonlyArray<string>;
+    readonly eventually: ReadonlyArray<string>;
+  };
+  /** For a worker: what its share of the longest sequences came to. */
+  readonly shared?: Shared;
+  /**
+   * How many processes ran the longest sequences between them: none when the
+   * search ran them itself. Whether one of the longest can happen is asked
+   * only when a story is wanted of it, and each process wants its own, so the
+   * counts of sequences and states differ a little with how many there are.
+   * What is found does not.
+   */
+  readonly shares: number;
+  /**
+   * No sequence was stopped for having the most commands: each one either changed
+   * nothing, or left the model as an earlier one did. What the search found then
+   * holds of the sequences of any length, with as many instances as it made.
+   */
+  readonly exhausted: boolean;
   readonly truncated: boolean;
   /** The most commands in a sequence for which every sequence was run. */
   readonly complete: number;
@@ -168,6 +208,14 @@ export interface Found {
   readonly eventually: ReadonlyArray<{
     readonly name: string;
     readonly broken: Story | undefined;
+    /**
+     * It holds in the end of every sequence, on any number of instances: the
+     * search ran every sequence of any length, the rule says one thing of
+     * each instance, and no instance has anything to do with another.
+     */
+    readonly proved: boolean;
+    /** For one that says one thing of each instance and is not proved: why one instance does not stand for all. */
+    readonly unproved?: string;
     readonly states: number;
   }>;
   /**
@@ -282,7 +330,63 @@ export interface Options {
   };
   /** Longer sequences to run after every short one: how many, of how many commands, from which seed. */
   readonly walks: { readonly count: number; readonly length: number; readonly seed: number };
+  /** Run a sequence no further when an earlier one of as many commands left the same model. */
+  readonly merge: boolean;
+  /** Look at a rule in every sequence though it is proved: a sequence that breaks one says the proof is wrong. */
+  readonly recheck?: boolean;
+  /** The search of one instance by itself, which starts no other. */
+  readonly alone?: boolean;
+  /**
+   * The search of one instance of this aggregate among any others: callers
+   * send commands to it alone, and every other instance a reaction reaches is
+   * in any state its rules allow, anew at each command.
+   */
+  readonly focus?: string;
+  /**
+   * One share of the longest sequences: what a worker runs. It runs every
+   * shorter sequence as the whole search does, to know what the longest go on
+   * from, and then each of the longest that falls to it.
+   */
+  readonly share?: { readonly index: number; readonly of: number };
+  /**
+   * Has the longest sequences run in shares, by workers: `undefined` when it
+   * could not, and the search runs them itself. Asked only when there are
+   * enough of them to be worth it.
+   */
+  readonly dispatch?: () => Effect.Effect<ReadonlyArray<Shared> | undefined>;
 }
+
+/** One move from one sequence: where a share found something to keep. */
+export interface Place {
+  /** The sequence it went on from, by its place among those of as many commands. */
+  readonly from: number;
+  /** The move, by its place among the moves from there. */
+  readonly move: number;
+}
+
+/** What one share of the longest sequences came to. */
+export interface Shared {
+  readonly sequences: number;
+  readonly states: number;
+  readonly merged: number;
+  readonly unsettled: number;
+  /** How often each rule was looked at, and each reason the solver gave up. */
+  readonly looked: ReadonlyArray<readonly [string, number]>;
+  readonly undecided: ReadonlyArray<readonly [string, number]>;
+  readonly truncated: boolean;
+  /** A sequence could have gone on. */
+  readonly stoppedShort: boolean;
+  /** Where it found something the search keeps: the search runs each of these again itself. */
+  readonly found: ReadonlyArray<Place>;
+  /**
+   * It read something of the instances' past the whole search had not, or
+   * left a policy out: it ran other sequences than its share, and counts for nothing.
+   */
+  readonly diverged: boolean;
+}
+
+/** A share that ran other sequences than the whole search gave it. */
+export class Diverged extends Data.TaggedError("Diverged")<{}> {}
 
 /** A model, as far as the explorer reads it. */
 export interface ModelLike {
@@ -294,6 +398,8 @@ export interface ModelLike {
     readonly policies: ReadonlyArray<unknown>;
     readonly projections?: ReadonlyArray<unknown>;
     readonly streams?: ReadonlyArray<unknown>;
+    readonly rewrites?: ReadonlyArray<RewriteClass.Any>;
+    readonly compactions?: ReadonlyArray<CompactionClass.Any>;
   };
   readonly sagas?: ReadonlyArray<unknown>;
   readonly queries?: ReadonlyArray<unknown>;
@@ -414,6 +520,8 @@ interface SagaImpl {
   readonly module: Module;
   /** The handler's construction: the argument of `toLayer`. */
   readonly node: Node;
+  /** The aggregates its handler names, so may send to: `undefined` when it names a saga. */
+  readonly writes: ReadonlySet<unknown> | undefined;
 }
 
 /** What an activity gave when it ran. A run that resumes reads it and does not run the activity again. */
@@ -455,6 +563,8 @@ interface Instance {
   readonly id: V;
   readonly state: V;
   readonly version: number;
+  /** One the sequence knows nothing of: it holds any number of events. */
+  readonly any?: boolean;
 }
 
 /** What a decision did to one of the instances it read. */
@@ -487,6 +597,8 @@ interface Entry {
   readonly emitted: Array<{ readonly view: ViewImpl; readonly tags: ReadonlyArray<string> }>;
   /** Sent by a policy handling an event again, or by a saga running a step again. */
   readonly again: boolean;
+  /** It ran in a sequence where a caller's command landed before what reacted to an earlier one. */
+  readonly behind?: boolean;
   /** The saga step that sent it. */
   readonly step: string | undefined;
   /** The commands still scheduled when it ran: when each was scheduled, and its delay. */
@@ -971,7 +1083,7 @@ export const locate = Effect.fn(function* (
   }
 
   /** The aggregates a handler's code names. Two handlers that name none in common cannot write the same instance. */
-  const writesOf = Effect.fnUntraced(function* (module: Module, node: Node) {
+  const writesOf = Effect.fnUntraced(function* (module: Module, node: Node, self?: unknown) {
     const names = new Map<string, Node>();
     walk(node, (inner) => {
       if (inner.type === "Identifier" && typeof inner.name === "string")
@@ -984,7 +1096,7 @@ export const locate = Effect.fn(function* (
         .pipe(Effect.result);
       if (Result.isFailure(value) || value.success._tag !== "Host") continue;
       const host = value.success.value;
-      if ((model.sagas ?? []).includes(host)) return undefined;
+      if (host !== self && (model.sagas ?? []).includes(host)) return undefined;
       if (aggregates.some((agg) => agg.cls === host)) writes.add(host);
       // A decision it names writes to every aggregate the decision reads.
       for (const decision of decisions)
@@ -1042,6 +1154,7 @@ export const locate = Effect.fn(function* (
         rejects: (cls.definition.rejects ?? []).map((rejection) => rejection.tag),
         module: handler.module,
         node: handler.node,
+        writes: yield* writesOf(handler.module, handler.node, cls),
       });
   }
   unread.push(
@@ -1072,6 +1185,25 @@ export const locate = Effect.fn(function* (
       real: relation.holds as unknown as Relations.Relation["real"],
     });
   }
+  // An invariant that says one thing of each instance of one aggregate is proved as a
+  // relation over that aggregate is: from any state the rules allow, through every command.
+  const each = new Set<string>();
+  for (const name of declared ? Paths.invariantNames(declared) : []) {
+    const said = Paths.eachOf(declared!, name);
+    const agg = said && aggregates.find((agg) => agg.name === said.aggregate);
+    const real = (model.invariants as Record<string, ((model: unknown) => boolean) | undefined>)?.[
+      name
+    ];
+    if (!agg || !real || relations.some((relation) => relation.name === name)) continue;
+    each.add(name);
+    relations.push({
+      name,
+      over: { each: { cls: agg.cls, definition: agg.definition, initial: agg.initial } },
+      aggs: [agg],
+      // The real invariant, on a model that holds the one instance.
+      real: (on) => real({ [agg.name]: [on.each] }),
+    });
+  }
   /** A relation on what a real model holds: every choice of instances, no two the same. */
   const everywhere =
     (relation: (typeof relations)[number]) =>
@@ -1089,16 +1221,71 @@ export const locate = Effect.fn(function* (
           : lists[at]!.every((one) => chosen.includes(one) || go(at + 1, [...chosen, one]));
       return go(0, []);
     };
+  /** Every class of event an instance of an aggregate can hold: what its commands and the decisions record. */
+  const eventsOf = (agg: Agg): ReadonlyArray<Whole.EventClass> => [
+    ...new Set([
+      ...[...agg.commands, ...decisions.map((decision) => decision.command)].flatMap(
+        (command) => command.events,
+      ),
+      // The events it holds that no command records: a roll-up, or one imported.
+      ...((agg.cls.definition as { readonly events?: ReadonlyArray<unknown> }).events ?? []),
+    ] as unknown as ReadonlyArray<Whole.EventClass>),
+  ];
+  const rewrites = (model.definitions.rewrites ?? []).flatMap(
+    (rewrite): ReadonlyArray<Whole.Rewrite> => {
+      const written = History.rewriteIn(modules, rewrite);
+      const agg = aggregates.find((agg) => agg.cls === rewrite.definition.of);
+      return written && agg
+        ? [
+            {
+              name: rewrite.rewriteName,
+              agg: agg.name,
+              deletes: rewrite.definition.delete === true,
+              written,
+              fields: (rewrite as unknown as { readonly fields: Readonly<Record<string, unknown>> })
+                .fields,
+              events: eventsOf(agg),
+            },
+          ]
+        : [];
+    },
+  );
+  const compactions = (model.definitions.compactions ?? []).flatMap((compaction) => {
+    const agg = aggregates.find((agg) => agg.cls === compaction.definition.of);
+    return agg ? [{ name: compaction.compactionName, agg: agg.name }] : [];
+  });
   const rules = {
     definition: declared,
     names: [
       ...(declared ? Paths.invariantNames(declared) : []),
-      ...relations.map((relation) => relation.name),
+      ...relations.flatMap((relation) => (each.has(relation.name) ? [] : [relation.name])),
     ],
     relations,
+    /** The relations that are invariants about each instance of one aggregate. */
+    each,
+    /** The views and projections a rule is given a list of, by name. */
+    lists: views.map((view) => view.name),
+    /** The projections given each event as its instance records it, under the instance's own id. */
+    given: views.flatMap((view): ReadonlyArray<Whole.Projection> =>
+      view.kind === "projection" &&
+      Paths.property(view.definition, "keyOf") === undefined &&
+      [...view.sources.keys()].every((source) => aggregates.some((agg) => agg.cls === source))
+        ? [{ name: view.name, sources: [...view.sources.values()], on: view.on }]
+        : [],
+    ),
+    rewrites,
+    compactions,
+    /** A rewrite or a compaction the prover found no definition of: what it does to events is not known. */
+    unread:
+      rewrites.length < (model.definitions.rewrites ?? []).length ||
+      compactions.length < (model.definitions.compactions ?? []).length ||
+      (declared !== undefined &&
+        (model.definitions.rewrites ?? []).length + (model.definitions.compactions ?? []).length ===
+          0 &&
+        ["rewrites", "compactions"].some((key) => Paths.property(declared, key) !== undefined)),
     real: {
-      ...((model.invariants ?? {}) as unknown as Record<string, (model: unknown) => boolean>),
       ...Object.fromEntries(relations.map((relation) => [relation.name, everywhere(relation)])),
+      ...((model.invariants ?? {}) as unknown as Record<string, (model: unknown) => boolean>),
     },
     later: declared ? Paths.namesOf(declared, "eventually") : [],
     realLater: (model.eventually ?? {}) as unknown as Record<string, (model: unknown) => boolean>,
@@ -1171,12 +1358,205 @@ export type Located = Effect.Success<ReturnType<typeof locate>>;
  * a model with nothing in it. After each command the policies react, and their
  * commands run before the next one a caller sends.
  */
-export const search = Effect.fn(function* (
+const searchAll = Effect.fn(function* (
   solver: Smt.Solver,
-  interpreter: Interpreter,
+  proving: Interpreter,
+  loader: Source.Loader,
   located: Located,
   external: ReadonlyArray<unknown>,
   options: Options,
+) {
+  // What the code read of an instance's past after sequences that differ only in that
+  // were taken for one: every sequence is run again, told apart by it. Twice at most.
+  // A share reads the instances' past as the search that asked for it does, up to the
+  // longest sequences: both start here, and run the same sequences to there.
+  const history: History = { read: false, versions: false, late: false };
+  for (;;) {
+    history.late = false;
+    const found = yield* searchWith(solver, proving, loader, located, external, options, history);
+    // A share that would start over in its own sequences says so, and counts for nothing.
+    if (!history.late || found.shared) return found;
+  }
+});
+
+/**
+ * Run every sequence of commands callers can send, up to `depth` of them, on
+ * a model with nothing in it. After each command the policies react, and their
+ * commands run before the next one a caller sends.
+ */
+export const search = Effect.fn(function* (
+  solver: Smt.Solver,
+  proving: Interpreter,
+  loader: Source.Loader,
+  located: Located,
+  external: ReadonlyArray<unknown>,
+  options: Options,
+) {
+  {
+    const whole = yield* searchAll(solver, proving, loader, located, external, options);
+    const found = yield* amongOthers(solver, proving, loader, located, external, options, whole);
+    // What holds in the end, where the search did not run every sequence: one instance of
+    // each aggregate is searched by itself, as far as it goes. Where that runs out, and no
+    // instance has anything to do with another, what it saw of one is all any of them does.
+    const open = found.eventually.filter((rule) => !rule.broken && !rule.proved);
+    if (
+      open.length === 0 ||
+      found.shared ||
+      options.share ||
+      options.alone ||
+      located.views.length > 0 ||
+      located.sagas.length > 0 ||
+      located.decisions.length > 0 ||
+      !located.rules.definition ||
+      !open.some(
+        (rule) => Paths.eachOf(located.rules.definition!, rule.name, "eventually") !== undefined,
+      )
+    )
+      return found;
+    const { dispatch: _, ...rest } = options;
+    const one = yield* asFarAsItGoes(options.budget, (budget) =>
+      searchAll(solver, proving, loader, located, external, {
+        ...rest,
+        alone: true,
+        depth: ALONE_DEPTH,
+        instances: 1,
+        budget,
+        walks: { ...options.walks, count: 0 },
+      }),
+    );
+    return {
+      ...found,
+      eventually: found.eventually.map((rule) => ({
+        ...rule,
+        proved:
+          rule.proved ||
+          (!rule.broken &&
+            one.eventually.some((other) => other.name === rule.name && other.proved)),
+        ...(rule.broken ||
+        rule.proved ||
+        one.eventually.some((other) => other.name === rule.name && other.proved) ||
+        Paths.eachOf(located.rules.definition!, rule.name, "eventually") === undefined
+          ? {}
+          : {
+              unproved: one.crossed
+                ? "a policy sends or schedules a command for another instance than the one whose event it reacted to, so one instance by itself does not stand for all of them"
+                : "one instance by itself was not run to the end of what it does",
+            }),
+      })),
+    };
+  }
+});
+
+/**
+ * A rule about each instance of one aggregate, where the search did not prove
+ * it: one instance of the aggregate is searched among any others, as far as it
+ * goes. Callers send commands to it alone. Every other instance its reactions
+ * reach starts in any state its rules allow, and is any again at the next
+ * command, so whatever the rest of the model does to them is covered. Where
+ * that runs out, and nothing but the one's own reactions writes to it, what it
+ * saw of the one is all any of them does.
+ */
+const amongOthers = Effect.fn(function* (
+  solver: Smt.Solver,
+  proving: Interpreter,
+  loader: Source.Loader,
+  located: Located,
+  external: ReadonlyArray<unknown>,
+  options: Options,
+  found: Found,
+) {
+  const definition = located.rules.definition;
+  if (!definition || found.shared || options.share || options.alone || options.focus) return found;
+  const open = new Map<string, { rules: Array<string>; eventually: Array<string> }>();
+  const on = (aggregate: string) => {
+    if (!open.has(aggregate)) open.set(aggregate, { rules: [], eventually: [] });
+    return open.get(aggregate)!;
+  };
+  for (const rule of found.rules) {
+    const each = rule.broken || rule.proved ? undefined : Paths.eachOf(definition, rule.name);
+    if (each) on(each.aggregate).rules.push(rule.name);
+  }
+  for (const rule of found.eventually) {
+    const each =
+      rule.broken || rule.proved ? undefined : Paths.eachOf(definition, rule.name, "eventually");
+    if (each) on(each.aggregate).eventually.push(rule.name);
+  }
+  const rules = new Set<string>();
+  const eventually = new Set<string>();
+  const { dispatch: _, ...rest } = options;
+  for (const aggregate of open.keys()) {
+    const one = yield* asFarAsItGoes(options.budget, (budget) =>
+      searchAll(solver, proving, loader, located, external, {
+        ...rest,
+        focus: aggregate,
+        depth: ALONE_DEPTH,
+        budget,
+        walks: { ...options.walks, count: 0 },
+      }),
+    );
+    for (const name of one.focused?.rules ?? []) rules.add(name);
+    for (const name of one.focused?.eventually ?? []) eventually.add(name);
+  }
+  if (rules.size + eventually.size === 0) return found;
+  return {
+    ...found,
+    rules: found.rules.map((rule) =>
+      rules.has(rule.name) && !rule.broken ? { ...rule, proved: true, unproved: undefined } : rule,
+    ),
+    eventually: found.eventually.map((rule) =>
+      eventually.has(rule.name) && !rule.broken ? { ...rule, proved: true } : rule,
+    ),
+  };
+});
+
+/** How many commands one instance by itself is searched for: far more than any that runs out takes. */
+const ALONE_DEPTH = 64;
+
+/** The most sequences that search runs before it is given up. */
+const ALONE_BUDGET = 5_000;
+
+/** The sequences it is given first: several times what any search that ran out has taken. */
+const ALONE_FIRST = 1_000;
+
+/**
+ * A search of one instance, given few sequences first. One that runs out does so by
+ * leaving models it has left before, more and more often: where the first sequences
+ * mostly left new ones, the rest would too, and it is given up there. A search that is
+ * running out is run again with all it may have.
+ */
+const asFarAsItGoes = Effect.fn(function* <E, R>(
+  most: number,
+  search: (budget: number) => Effect.Effect<Found, E, R>,
+) {
+  const all = Math.min(most, ALONE_BUDGET);
+  const first = Math.min(all, ALONE_FIRST);
+  const tried = yield* search(first);
+  const runningOut = tried.merged * 3 >= tried.sequences;
+  if (first === all || tried.exhausted || tried.sequences < first || !runningOut) return tried;
+  return yield* search(all);
+});
+
+/**
+ * Whether a rule of the model has read the events an instance recorded. Until
+ * one does, two sequences that left the same states are one, whatever events
+ * led there: a rule that never reads them cannot tell.
+ */
+interface History {
+  read: boolean;
+  /** Whether any code has read how many events an instance holds: its version, or an event's place. */
+  versions: boolean;
+  /** One did only after sequences were merged without them: the search starts over. */
+  late: boolean;
+}
+
+const searchWith = Effect.fn(function* (
+  solver: Smt.Solver,
+  proving: Interpreter,
+  loader: Source.Loader,
+  located: Located,
+  external: ReadonlyArray<unknown>,
+  options: Options,
+  history: History,
 ) {
   const aggs = located.aggregates;
   const byClass = new Map<unknown, Agg>(aggs.map((agg) => [agg.cls, agg]));
@@ -1200,7 +1580,7 @@ export const search = Effect.fn(function* (
   // rules, and its own, from any states their schemas allow.
   const decisionRows = new Map<Decided, Induction.DecisionRow>();
   for (const decision of decisions) {
-    const row = yield* Induction.decisionRow(solver, interpreter, decision);
+    const row = yield* Induction.decisionRow(solver, proving, decision);
     decisionRows.set(decision, row);
     unkept.push(...Induction.unkept([row]));
     if (row.accepted === false) dead.push(decision.name);
@@ -1214,7 +1594,7 @@ export const search = Effect.fn(function* (
     const rows =
       agg.invariants.length === 0 && readers(agg).length === 0
         ? []
-        : yield* Induction.rows(solver, interpreter, agg.cls, agg.definition);
+        : yield* Induction.rows(solver, proving, agg.cls, agg.definition);
     ownRows.set(agg, rows);
     unkept.push(...Induction.unkept(rows).map((line) => `${agg.name}.${line}`));
     for (const row of rows) if (row.accepted === false) dead.push(`${agg.name}.${row.command}`);
@@ -1238,7 +1618,7 @@ export const search = Effect.fn(function* (
       )
         suggested.set(
           `${agg.name}.${name}`,
-          yield* Suggest.suggest(solver, interpreter, agg.cls, agg.definition, name),
+          yield* Suggest.suggest(solver, proving, agg.cls, agg.definition, name),
         );
   }
   /** The command a rule's proof fails on, and what it fails with. */
@@ -1303,7 +1683,7 @@ export const search = Effect.fn(function* (
       .every((name) => provedBy(agg.name, name));
   const relationRows =
     located.rules.relations.length > 0 && located.rules.definition
-      ? yield* Relations.rows(solver, interpreter, {
+      ? yield* Relations.rows(solver, proving, {
           model: located.rules.definition,
           relations: located.rules.relations,
           decisions,
@@ -1417,6 +1797,9 @@ export const search = Effect.fn(function* (
     const look = (name: string) => looked.set(name, (looked.get(name) ?? 0) + 1);
     let unsettled = 0;
     let sequences = 0;
+    let merged = 0;
+    /** A sequence could have gone on, and did not only because it had the most commands. */
+    let stoppedShort = false;
     let truncated = false;
 
     /**
@@ -1447,6 +1830,12 @@ export const search = Effect.fn(function* (
       readonly timers: ReadonlyArray<Timer>;
       /** The commands callers sent and the schedules that came due. */
       readonly length: number;
+      /**
+       * The reactions that have not run yet: a caller's next command lands
+       * before them, as it can on a real platform, where a reaction runs some
+       * time after the event it reacts to.
+       */
+      readonly held?: ReadonlyArray<Trigger | Resume>;
     }
 
     const begin = (from: Open): Sequence => ({
@@ -1458,7 +1847,7 @@ export const search = Effect.fn(function* (
       receipts: new Map(from.receipts),
       armed: new Map(from.armed),
       decisions: new Map(from.decisions),
-      queue: [],
+      queue: [...(from.held ?? [])],
       sagas: [...from.sagas],
       timers: [...from.timers],
       failures: [],
@@ -1509,9 +1898,154 @@ export const search = Effect.fn(function* (
           /** Rejections already reported as a failure. */
           readonly flagged: Set<V>;
           waiting: string | undefined;
+          /** It stopped after a step so that something else may run before the next. */
+          paused?: boolean;
+          /** What it sends can land where a caller's command does: see `meets`. */
+          readonly meets: boolean;
         }
       | undefined;
+    /**
+     * Whether what reacts to a command may be left to run after the caller's
+     * next one. Set for each move: not for the last command of a sequence,
+     * after which everything has to have run for the rules to be looked at.
+     */
+    let holding = false;
+    /**
+     * Whether a reaction that writes these aggregates can write an instance a
+     * caller's command also lands on. One that cannot gives the same whether
+     * it runs before the caller's next command or after, so only the others
+     * are left to wait.
+     */
+    const reaches = (writes: ReadonlySet<unknown> | undefined): boolean =>
+      writes === undefined ||
+      (focus
+        ? writes.has(focus.cls)
+        : externals.some(({ agg }) => writes.has(agg.cls)) ||
+          decided.some((decision) =>
+            Object.values(decision.aggs).some((agg) => writes.has(agg.cls)),
+          ));
+    const meets = (item: Trigger | Resume): boolean =>
+      "resume" in item
+        ? reaches(sequence.sagas[item.resume]?.saga.writes)
+        : reaches(item.policy.writes);
     let stopped: Value.Stop | undefined;
+    /** The instance whose event a policy is reacting to: its aggregate, and its id as text. */
+    let origin: { readonly agg: unknown; readonly id: string | undefined } | undefined;
+    /** A policy sent or scheduled a command for another instance than the one it reacted to. */
+    let crossed = false;
+    /** The aggregate one instance of which is searched among any others. */
+    const focus = options.focus ? aggs.find((agg) => agg.name === options.focus) : undefined;
+    /** In the sequence being run: why the one instance does not stand for every one. */
+    let strayed: string | undefined;
+    /**
+     * Set while a proof follows a step's reactions: the state each instance they
+     * reached past the step's own was in before, in the order they were reached.
+     */
+    let further: Array<V> | undefined;
+    /**
+     * The commands some reaction sent to an instance other than the one whose
+     * event started it: another reaction may send one to an instance at any time.
+     */
+    const strays = new Set<string>();
+    /** The commands a proof took for sent only to the instance whose event started the reaction. */
+    const relied = new Set<string>();
+    let foreigners = 0;
+    /** How often a proof's step met an instance again that something else could have changed. */
+    let split = 0;
+    /**
+     * Whether something other than the reactions to one command can change an
+     * instance in this state: a caller, a decision, or a reaction to another
+     * command. It is asked of the solver, command by command, on the inputs of
+     * the path that asks.
+     */
+    const changeable = (agg: Agg, id: V, state: V): Effect.Effect<boolean> =>
+      Effect.gen(function* () {
+        // A decision records on it by reading it with others: nothing here says when it cannot.
+        if (decided.some((decision) => Object.values(decision.aggs).includes(agg))) return true;
+        const outer = interpreter.current.run;
+        try {
+          for (const command of agg.commands) {
+            const sent =
+              externals.some((each) => each.command === command) || strays.has(command.tag);
+            if (!sent) {
+              relied.add(command.tag);
+              continue;
+            }
+            let prefix: ReadonlyArray<number> | undefined = [];
+            let paths = 0;
+            while (prefix) {
+              if (++paths > 64) return true;
+              const run = outer.fork(prefix);
+              interpreter.current.run = run;
+              const label = `foreign#${foreigners++}.`;
+              const version = run.constant(`${label}version`, "Int");
+              const stepped = yield* Paths.step(
+                interpreter,
+                agg.definition,
+                command,
+                state,
+                { _tag: "Term", term: version },
+                label,
+                { id },
+              ).pipe(Effect.result);
+              prefix = Value.nextPrefix(run.taken);
+              if (Result.isFailure(stepped)) {
+                // Code the prover does not read: it may record something.
+                if (stepped.failure._tag === "NotTranslated") return true;
+                continue;
+              }
+              if (stepped.success.applied._tag !== "Changed") continue;
+              const reached = yield* Solve.solve(solver, run, "false").pipe(
+                Effect.orElseSucceed(() => ({ _tag: "Sat" }) as const),
+              );
+              if (reached._tag !== "Unsat") return true;
+            }
+          }
+          return false;
+        } finally {
+          interpreter.current.run = outer;
+          interpreter.current.run.label = outer.label;
+        }
+      });
+    /** The same, of a sequence that can happen. */
+    let foreign: string | undefined;
+    /** The rules about each instance of the aggregate, which are the ones looked at. */
+    const eachOn = (key: "invariants" | "eventually", names: ReadonlyArray<string>) =>
+      new Set(
+        focus && located.rules.definition
+          ? names.filter(
+              (name) =>
+                Paths.eachOf(located.rules.definition!, name, key)?.aggregate === focus.name,
+            )
+          : [],
+      );
+    const focusRules = eachOn("invariants", located.rules.names);
+    const focusLater = eachOn("eventually", located.rules.later);
+    const brokenInFocus = new Set<string>();
+    /**
+     * What makes one instance stand for every one: only its own events' reactions
+     * write to its aggregate. A policy that may send to the aggregate reacts to it,
+     * and no decision reads it. That each such reaction keeps to the instance whose
+     * event it reacted to is seen as the sequences run.
+     */
+    const focusable =
+      focus !== undefined &&
+      skipped.size === 0 &&
+      located.skipped.length === 0 &&
+      aggs.every(settled) &&
+      decisions.every((decision) => !Object.values(decision.aggs).includes(focus)) &&
+      policies.every(
+        (policy) =>
+          policy.from === focus.cls ||
+          (policy.writes !== undefined && !policy.writes.has(focus.cls)),
+      );
+    /**
+     * Set while a proof folds a step's events into the views: the keys it
+     * folded into, each with what the view held under it before.
+     */
+    let anyModel:
+      | Array<{ readonly view: ViewImpl; readonly key: V; readonly state: V | undefined }>
+      | undefined;
 
     /**
      * A value built from other inputs, as an input of its own that equals it:
@@ -1692,7 +2226,28 @@ export const search = Effect.fn(function* (
           continue;
         }
         const context = { key: ref, source, state, envelope, at: entry.inputs.now };
-        const where = sequence.views.findIndex((slot) => slot.view === view && same(slot.key, key));
+        let where = sequence.views.findIndex((slot) => slot.view === view && same(slot.key, key));
+        // A proof starts from any model: a key no step has folded into yet is one the view
+        // held already, in any state its schema allows, or one it did not hold.
+        if (where < 0 && anyModel && view.stateful) {
+          const held = interpreter.current.run.choose(2) === 0;
+          const ast = Symbolic.typeOf(view.definition.state);
+          const state =
+            held && ast
+              ? Symbolic.symbolic(
+                  ast,
+                  focus
+                    ? `${view.name}#${interpreter.current.run.declarations.size}.any.state`
+                    : `${view.name}#${anyModel.length + 1}.state`,
+                  interpreter.current.run,
+                )
+              : undefined;
+          anyModel.push({ view, key, state });
+          if (state !== undefined) {
+            sequence.views.push({ view, key, state });
+            where = sequence.views.length - 1;
+          }
+        }
         const current = where < 0 ? undefined : sequence.views[where]!.state;
         const before = view.stateful ? (current ?? view.initial) : Value.nil;
         const evolve = view.stateful
@@ -1771,7 +2326,13 @@ export const search = Effect.fn(function* (
       const call = `${cls.systemName}.${op}`;
       if (!ast)
         return Effect.fail(Value.notTranslated(site, `${call} answers something with no schema`));
-      const value = Symbolic.symbolic(ast, `answer${sequence.calls.length + 1}.${call}`, run);
+      const value = Symbolic.symbolic(
+        ast,
+        focus
+          ? `answer#${run.declarations.size}.${call}`
+          : `answer${sequence.calls.length + 1}.${call}`,
+        run,
+      );
       sequence.calls.push({
         at: sequence.trail.length,
         by: reacting,
@@ -1877,7 +2438,7 @@ export const search = Effect.fn(function* (
           agg.definition,
           command,
           instance.state,
-          Value.num(instance.version),
+          versionOf(instance),
           label,
           {
             id: instance.id,
@@ -1963,26 +2524,91 @@ export const search = Effect.fn(function* (
     );
 
     /** The instance a policy's command goes to: one there already, or a new one. */
-    const resolve = (agg: Agg, address: V, text: string): number => {
-      const run = interpreter.current.run;
-      for (const [index, instance] of sequence.instances.entries()) {
-        if (instance.agg !== agg) continue;
-        const other = textOf(instance.id)!;
-        if (text === other) return index;
-        if (address._tag === "Str" && instance.id._tag === "Str") continue;
-        if (run.branch(`(= ${text} ${other})`)) return index;
-      }
-      const made = sequence.instances.filter((instance) => instance.agg === agg).length + 1;
-      const ast = Symbolic.typeOf(agg.cls.definition.id);
-      if (ast) run.assume(Symbolic.fitAll([[address, ast]], run));
-      sequence.instances.push({
-        agg,
-        id: pin(address, `${agg.name}#${made}.id`),
-        state: agg.initial,
-        version: 0,
+    const resolve = (agg: Agg, address: V, text: string): Eval<number> =>
+      Effect.gen(function* () {
+        const run = interpreter.current.run;
+        let met: number | undefined;
+        for (const [index, instance] of sequence.instances.entries()) {
+          if (instance.agg !== agg) continue;
+          const other = textOf(instance.id)!;
+          if (text === other) {
+            met = index;
+            break;
+          }
+          if (address._tag === "Str" && instance.id._tag === "Str") continue;
+          if (run.branch(`(= ${text} ${other})`)) {
+            met = index;
+            break;
+          }
+        }
+        if (met !== undefined && further && reacting !== undefined) {
+          // A proof's step meets an instance again, some time after it last did. Where
+          // something else could have changed it since, it is in any state its rules
+          // allow: it is taken as another instance from here, so that what the step did
+          // to it before and what it does now are each counted from where they started.
+          const id = textOf(sequence.instances[met]!.id);
+          for (let later = sequence.instances.length - 1; later > met; later--)
+            if (
+              sequence.instances[later]!.agg === agg &&
+              textOf(sequence.instances[later]!.id) === id
+            ) {
+              met = later;
+              break;
+            }
+          const instance = sequence.instances[met]!;
+          if (yield* changeable(agg, instance.id, instance.state)) {
+            const name = `${agg.name}#${run.declarations.size}.again`;
+            const state = yield* Paths.assumed(interpreter, agg.definition, `${name}.state`);
+            sequence.instances.push({ agg, id: instance.id, state, version: 0, any: true });
+            further.push(state);
+            split++;
+            return sequence.instances.length - 1;
+          }
+        }
+        if (met !== undefined) return met;
+        const made = sequence.instances.filter((instance) => instance.agg === agg).length + 1;
+        const ast = Symbolic.typeOf(agg.cls.definition.id);
+        if (ast) run.assume(Symbolic.fitAll([[address, ast]], run));
+        if (further) {
+          // A proof's step reaches an instance it did not start from: in any state its rules allow.
+          const name = `${agg.name}#${run.declarations.size}.reached`;
+          const state = yield* Paths.assumed(interpreter, agg.definition, `${name}.state`);
+          sequence.instances.push({
+            agg,
+            id: pin(address, `${name}.id`),
+            state,
+            version: 0,
+            any: true,
+          });
+          further.push(state);
+          return sequence.instances.length - 1;
+        }
+        if (focus) {
+          // Another instance of the aggregate itself: what the one does reaches past it.
+          if (agg === focus)
+            strayed = `a reaction sends a command to another ${focus.name} than the one whose event it reacted to`;
+          // Any other instance is one the sequence knows nothing of: in any state its rules allow.
+          const name = `${agg.name}#${run.declarations.size}.any`;
+          sequence.instances.push({
+            agg,
+            id: pin(address, `${name}.id`),
+            state:
+              agg === focus
+                ? agg.initial
+                : yield* Paths.assumed(interpreter, agg.definition, `${name}.state`),
+            version: 0,
+            any: agg !== focus,
+          });
+          return sequence.instances.length - 1;
+        }
+        sequence.instances.push({
+          agg,
+          id: pin(address, `${agg.name}#${made}.id`),
+          state: agg.initial,
+          version: 0,
+        });
+        return sequence.instances.length - 1;
       });
-      return sequence.instances.length - 1;
-    };
 
     /** Decide one command across the instances it names, in the run of the current sequence. */
     const applyDecision: (
@@ -2016,7 +2642,7 @@ export const search = Effect.fn(function* (
               site,
               `${decision.name} reads ${name} by something that is not an id`,
             );
-          const index = resolve(agg, id, text);
+          const index = yield* resolve(agg, id, text);
           if (
             capped &&
             sequence.instances.filter((instance) => instance.agg === agg).length > options.instances
@@ -2027,7 +2653,7 @@ export const search = Effect.fn(function* (
             definition: agg.definition,
             id: instance.id,
             state: instance.state,
-            version: Value.num(instance.version),
+            version: versionOf(instance),
           };
           return { index, slot };
         });
@@ -2229,7 +2855,8 @@ export const search = Effect.fn(function* (
     const send: (agg: Agg, command: V | undefined, site: Site) => Eval<V> = Effect.fnUntraced(
       function* (agg: Agg, command: V | undefined, site: Site) {
         const to = yield* addressed(agg, command, site, "sends");
-        const index = resolve(agg, to.address, to.text);
+        if (origin?.agg !== agg.cls || origin.id !== to.text) crossed = true;
+        const index = yield* resolve(agg, to.address, to.text);
         // A command's id comes from the delivery and its place in it: the instance that
         // took it once gives the same answer again, and does nothing more.
         const scope = scopeOf();
@@ -2252,7 +2879,7 @@ export const search = Effect.fn(function* (
         if (applied._tag === "Rejected")
           return yield* new Value.Rejected({ rejection: applied.rejection });
         return Value.obj({
-          version: Value.num(sequence.instances[index]!.version),
+          version: versionOf(sequence.instances[index]!),
           events: { _tag: "Arr", items: applied._tag === "Changed" ? applied.events : [] },
           reply: Value.undef,
         });
@@ -2272,6 +2899,7 @@ export const search = Effect.fn(function* (
       site: Site,
     ) {
       const to = yield* addressed(agg, command, site, "schedules");
+      if (origin?.agg !== agg.cls || origin.id !== to.text) crossed = true;
       // The same arming again, by a policy handling its event again: it stays as it is.
       const scope = scopeOf();
       const slot = scope ? `${scope.key}#${scope.ordinal++}` : undefined;
@@ -2458,6 +3086,13 @@ export const search = Effect.fn(function* (
         );
       const index = runOf(saga, key);
       const existing = index === undefined ? undefined : sequence.sagas[index];
+      // A proof's step starts from any model: a run under this key may have started long
+      // before, and starting it again does nothing. Whether it had is a side of the path.
+      if (further && existing === undefined) {
+        const run = interpreter.current.run;
+        const before = run.constant(`${saga.name}#${run.declarations.size}.ran before`, "Bool");
+        if (run.branch(before.text)) return Effect.succeed(handle(saga, key));
+      }
       if (existing?.input === undefined) {
         const at = index ?? sequence.sagas.length;
         sequence.sagas[at] = {
@@ -2496,7 +3131,10 @@ export const search = Effect.fn(function* (
       ]),
     );
 
-    interpreter.hooks.service = (host) => {
+    // What the explorer adds to the prover: clients of the model's aggregates, decisions and
+    // sagas, and the workflow functions a saga calls.
+    const models = new Map<string, Model>();
+    const services: NonNullable<Plugin.Plugin["services"]> = (host) => {
       const agg = byClass.get(host);
       if (agg) return clients.get(agg);
       const decision = decisions.find((decision) => decision.cls === host);
@@ -2519,7 +3157,7 @@ export const search = Effect.fn(function* (
     };
 
     // An activity runs once: a run that goes on after a signal reads what it gave.
-    interpreter.hooks.models.set("effect/workflow:Activity.make", ([given], site) => {
+    models.set("effect/workflow:Activity.make", ([given], site) => {
       const fields = given?._tag === "Obj" ? given.fields : undefined;
       const name = fields?.name;
       const execute = fields?.execute;
@@ -2585,6 +3223,12 @@ export const search = Effect.fn(function* (
             const result = made.result;
             if (Result.isSuccess(result)) {
               frame.journal.set(name.value, { _tag: "Success", value: result.success });
+              // A saga's next step runs some time after this one: the run stops here, and
+              // goes on from what it kept when its turn comes.
+              if (holding && focus !== undefined && frame.meets) {
+                frame.paused = true;
+                return yield* new Value.Rejected({ rejection: SUSPENDED });
+              }
               return result.success;
             }
             const error = result.failure;
@@ -2603,7 +3247,7 @@ export const search = Effect.fn(function* (
         }),
       );
     });
-    interpreter.hooks.models.set("effect/workflow:DurableDeferred.await", ([deferred], site) => {
+    models.set("effect/workflow:DurableDeferred.await", ([deferred], site) => {
       const name = signalOf(deferred);
       if (name === undefined)
         return Effect.fail(
@@ -2622,7 +3266,7 @@ export const search = Effect.fn(function* (
         }),
       );
     });
-    interpreter.hooks.models.set("effect/workflow:Workflow.addFinalizer", ([finalizer], site) =>
+    models.set("effect/workflow:Workflow.addFinalizer", ([finalizer], site) =>
       Effect.succeed(
         effect(() => {
           if (!working || !finalizer)
@@ -2632,11 +3276,11 @@ export const search = Effect.fn(function* (
         }),
       ),
     );
-    interpreter.hooks.models.set("effect/Exit:isSuccess", ([exit]) =>
+    models.set("effect/Exit:isSuccess", ([exit]) =>
       Effect.succeed(Value.bool(exit !== undefined && tagOf(exit) === "Success")),
     );
     // `Saga.withCompensation(undo)`: when the step it wraps has run and the saga then fails, `undo` runs.
-    interpreter.hooks.host = (value, [compensate], site) => {
+    const calls: NonNullable<Plugin.Plugin["calls"]> = (value, [compensate], site) => {
       // `Maintainer.context(name)`: what a policy starts a session as. A session
       // told something changes nothing by itself, so the context is not followed.
       if (isContextOf(value)) return Effect.succeed(Value.undef);
@@ -2675,6 +3319,9 @@ export const search = Effect.fn(function* (
         }),
       );
     };
+    const interpreter = yield* Engine.interpreter(loader).pipe(
+      Effect.provide(Plugin.layer({ services, calls, models: Object.fromEntries(models) })),
+    );
 
     /** Run a saga from its first line: the activities that ran before give what they gave then. */
     const resume: (index: number) => Eval<void> = Effect.fnUntraced(function* (index: number) {
@@ -2690,6 +3337,7 @@ export const search = Effect.fn(function* (
         finalizers: [],
         flagged: new Set(),
         waiting: undefined,
+        meets: reaches(saga.writes),
       };
       working = frame;
       reacting = saga.name;
@@ -2717,7 +3365,10 @@ export const search = Effect.fn(function* (
         ),
       );
       sequence.ran.sagas.add(saga.name);
-      if (exit === SUSPENDED) {
+      if (exit === SUSPENDED && frame.paused) {
+        sequence.sagas[index] = { ...entry, journal: frame.journal };
+        sequence.queue.push({ resume: index });
+      } else if (exit === SUSPENDED) {
         sequence.sagas[index] = { ...entry, journal: frame.journal, waiting: frame.waiting };
         sequence.endings.push({
           saga: saga.name,
@@ -2768,6 +3419,17 @@ export const search = Effect.fn(function* (
     const drain: () => Eval<void> = Effect.fnUntraced(function* () {
       let reactions = 0;
       while (sequence.queue.length > 0) {
+        // What is left to react may wait for the caller's next command.
+        // A search to a depth leaves everything that reacts to a command, or nothing: the
+        // caller's next command lands before any of it. One instance searched for a proof
+        // is left at every point, between any two reactions.
+        if (
+          holding &&
+          (focus !== undefined || reactions === 0) &&
+          meets(sequence.queue[0]!) &&
+          interpreter.current.run.choose(2) === 1
+        )
+          return;
         const next = sequence.queue.shift()!;
         if (++reactions > MAX_REACTIONS) {
           sequence.unsettled = true;
@@ -2808,6 +3470,7 @@ export const search = Effect.fn(function* (
         const parent = sequence.trail[trigger.parent]!;
         const source = trigger.source;
         reacting = policy.name;
+        origin = { agg: policy.from, id: textOf(trigger.id) };
         const delivery = {
           key: trigger.key,
           again: trigger.again === true,
@@ -2863,7 +3526,7 @@ export const search = Effect.fn(function* (
     });
 
     /** The solver's values as real commands, run one after another on the real code. */
-    const replay = Effect.fn(function* (played: Sequence, run: Value.Run, model: Check.Model) {
+    const replay = Effect.fn(function* (played: Sequence, run: Value.Run, model: Solve.Model) {
       const build = (what: string, value: V) => {
         const built = Symbolic.concretize(value, model, run.lists);
         return "value" in built
@@ -3082,12 +3745,14 @@ export const search = Effect.fn(function* (
           asked: after(at),
           again: entry.again,
           step: entry.step,
-          late: entry.pending.some((waiting) => {
-            const since = model.get(waiting.since);
-            return (
-              typeof since === "number" && since + waiting.millis <= DateTime.toEpochMillis(now)
-            );
-          }),
+          late:
+            entry.behind === true ||
+            entry.pending.some((waiting) => {
+              const since = model.get(waiting.since);
+              return (
+                typeof since === "number" && since + waiting.millis <= DateTime.toEpochMillis(now)
+              );
+            }),
         };
         if (ran._tag === "Rejected") {
           story.push({
@@ -3302,7 +3967,7 @@ export const search = Effect.fn(function* (
      * asked for first, where the sequence allows them.
      */
     const values = Effect.fn(function* (played: Sequence, run: Value.Run, condition: string) {
-      const answer = yield* Check.solve(solver, run, condition);
+      const answer = yield* Solve.solve(solver, run, condition);
       if (answer._tag !== "Sat") return answer;
       // A scheduled command is the one step that needs time to pass.
       const still = played.trail
@@ -3331,7 +3996,7 @@ export const search = Effect.fn(function* (
         ? [[...still, ...named, ...prompt], [...still, ...prompt], still]
         : [[...still, ...named], still]) {
         if (wishes.length === 0) continue;
-        const again = yield* Check.solve(
+        const again = yield* Solve.solve(
           solver,
           run,
           `(or ${condition} (not (and ${wishes.join(" ")})))`,
@@ -3341,8 +4006,23 @@ export const search = Effect.fn(function* (
       return answer;
     });
 
-    const attempt = (played: Sequence, run: Value.Run, model: Check.Model) =>
-      replay(played, run, model).pipe(
+    /** How much the search has found to keep: a share says where this grew. */
+    let finds = 0;
+    const findings = (): number =>
+      finds +
+      followed.size +
+      started.size +
+      called.size +
+      repeated.size +
+      unread.size +
+      disagreements.size +
+      endings.size +
+      failures.size;
+    const attempt = (played: Sequence, run: Value.Run, model: Solve.Model) =>
+      Effect.suspend(() => {
+        finds++;
+        return replay(played, run, model);
+      }).pipe(
         Effect.catchTag("Disagreement", (error) =>
           Effect.sync(() => {
             disagreements.add(error.reason);
@@ -3418,7 +4098,7 @@ export const search = Effect.fn(function* (
       if (canGoOn || wants.length > 0) {
         const answer = yield* wants.length > 0
           ? values(played, run, "false")
-          : Check.solve(solver, run, "false");
+          : Solve.solve(solver, run, "false");
         if (answer._tag === "Unsat") feasible = false;
         if (answer._tag === "Unknown") gaveUp(answer.reason);
         if (answer._tag === "Sat" && wants.length > 0) {
@@ -3549,8 +4229,99 @@ export const search = Effect.fn(function* (
       return true;
     });
 
+    /**
+     * The same for the search of one instance among any others: whether the
+     * sequence can happen, and which rules about the one it breaks. There is
+     * no story to tell of it: the other instances started in no state a
+     * sequence put them in.
+     */
+    const glance = Effect.fn(function* (run: Value.Run, played: Sequence) {
+      const answer = yield* Solve.solve(solver, run, "false");
+      if (answer._tag === "Unsat") return false;
+      if (answer._tag === "Unknown") gaveUp(answer.reason);
+      if (played.unsettled) unsettled++;
+      if (strayed !== undefined) {
+        foreign = strayed;
+        truncated = true;
+      }
+      for (const [mark, checks] of [
+        [" ", played.rules],
+        ["~", played.later],
+      ] as const)
+        for (const check of checks) {
+          if (Result.isFailure(check.condition)) {
+            const error = check.condition.failure;
+            unread.set(`${error.file}:${error.line}`, error);
+            brokenInFocus.add(`${mark}${check.name}`);
+            continue;
+          }
+          if (check.condition.success === "true") {
+            // A rule left out is given as kept without a look.
+            if ((mark === " " ? focusRules : focusLater).has(check.name))
+              look(`${mark}${check.name}`);
+            continue;
+          }
+          look(`${mark}${check.name}`);
+          if (brokenInFocus.has(`${mark}${check.name}`)) continue;
+          const broke = yield* Solve.solve(solver, run, check.condition.success);
+          if (broke._tag !== "Unsat") brokenInFocus.add(`${mark}${check.name}`);
+        }
+      return true;
+    });
+
     /** Every instance in a sequence, by aggregate, with its state and the events it recorded. */
-    const world = (played: Sequence): V =>
+    /** The events one instance recorded, first to last. */
+    const recorded = (trail: ReadonlyArray<Entry>, index: number): ReadonlyArray<V> =>
+      trail.flatMap((entry) =>
+        entry.decided
+          ? entry.decided.parts.flatMap((part) => (part.instance === index ? part.events : []))
+          : entry.instance === index && entry.applied._tag === "Changed"
+            ? entry.applied.events
+            : [],
+      );
+
+    /**
+     * How many events an instance holds, for the code that reads it. Looking at it
+     * is what makes it part of what a sequence left.
+     */
+    const versionOf = (instance: Instance): V => {
+      if (instance.any) {
+        const run = interpreter.current.run;
+        const term = run.constant(
+          `${instance.agg.name}#${run.declarations.size}.any.version`,
+          "Int",
+        );
+        run.assume(`(>= ${term.text} 0)`);
+        return { _tag: "Term", term };
+      }
+      const version = instance.version;
+      return Object.defineProperties({} as { _tag: "Num"; value: number }, {
+        _tag: {
+          enumerable: true,
+          get: () => {
+            if (!history.versions) {
+              history.versions = true;
+              if (merged > 0) history.late = true;
+            }
+            return "Num";
+          },
+        },
+        value: { enumerable: true, value: version },
+      });
+    };
+
+    const world = (played: Sequence): V => {
+      /** The instances that have recorded something. */
+      const there = new Set<number>();
+      for (const entry of played.trail) {
+        if (entry.decided)
+          for (const part of entry.decided.parts)
+            if (part.events.length > 0) there.add(part.instance);
+        if (entry.applied._tag === "Changed") there.add(entry.instance);
+      }
+      return worldOf(played, there);
+    };
+    const worldOf = (played: Sequence, there: ReadonlySet<number>): V =>
       Value.obj({
         ...Object.fromEntries(
           located.views.map((view) => [
@@ -3578,24 +4349,27 @@ export const search = Effect.fn(function* (
             {
               _tag: "Arr",
               items: played.instances.flatMap((instance, index) =>
-                instance.agg === agg
+                // An instance whose every command was refused has recorded nothing: there is
+                // no such instance yet.
+                instance.agg === agg && (instance.any || there.has(index))
                   ? [
-                      Value.obj({
-                        id: instance.id,
-                        state: instance.state,
-                        events: {
-                          _tag: "Arr",
-                          items: played.trail.flatMap((entry) =>
-                            entry.decided
-                              ? entry.decided.parts.flatMap((part) =>
-                                  part.instance === index ? part.events : [],
-                                )
-                              : entry.instance === index && entry.applied._tag === "Changed"
-                                ? entry.applied.events
-                                : [],
-                          ),
-                        },
-                      }),
+                      Value.obj(
+                        Object.defineProperty(
+                          { id: instance.id, state: instance.state } as Record<string, V>,
+                          "events",
+                          {
+                            enumerable: true,
+                            // Reading it is what makes the events part of what a sequence left.
+                            get: (): V => {
+                              if (!history.read) {
+                                history.read = true;
+                                if (merged > 0) history.late = true;
+                              }
+                              return { _tag: "Arr", items: recorded(played.trail, index) };
+                            },
+                          },
+                        ),
+                      ),
                     ]
                   : [],
               ),
@@ -3603,6 +4377,309 @@ export const search = Effect.fn(function* (
           ]),
         ),
       });
+
+    /**
+     * What a sequence left, as text: two sequences with the same text left the
+     * same model, and whatever follows one follows the other. `undefined`
+     * where the text would not say everything, and the sequence is its own.
+     *
+     * It holds everything a later command can read: each instance with the
+     * events it recorded, the views, what projections were given, the answers
+     * of external systems, the sagas, the schedules, and what the path
+     * requires of the inputs those are made of. An input a state does not
+     * hold, and that nothing ties to one it holds, is left out: no later
+     * command can tell what it was.
+     */
+    const identities = new WeakMap<object, number>();
+    let known = 0;
+    const identity = (held: object): string => {
+      if (!identities.has(held)) identities.set(held, known++);
+      return `#${identities.get(held)}`;
+    };
+    const left = (next: Open): string | undefined => {
+      const run = next.run;
+      // A function the prover does not read is one symbol every use of it shares: it keeps
+      // its name, and what it was applied to is part of what was left.
+      const functions = new Set<string>();
+      for (const [name, declaration] of run.declarations) {
+        if (declaration.startsWith("(declare-const ")) continue;
+        if (!declaration.startsWith("(declare-fun ")) return undefined;
+        functions.add(name);
+      }
+
+      // Two inputs a condition says are equal are one input: the later gives way to the earlier.
+      const order = new Map<string, number>();
+      for (const name of run.declarations.keys()) order.set(name, order.size);
+      const alias = new Map<string, string>();
+      const find = (name: string): string => {
+        let at = name;
+        for (let to = alias.get(at); to !== undefined; to = alias.get(at)) at = to;
+        return at;
+      };
+      const rest: Array<string> = [];
+      for (const written of run.conditions) {
+        // The side of a test that failed twice over is the test.
+        let condition = written;
+        while (condition.startsWith("(not (not ") && condition.endsWith("))"))
+          condition = condition.slice(10, -2);
+        const match = /^\(= (\|[^|]+\|) (\|[^|]+\|)\)$/.exec(condition);
+        const [a, b] = match ? [find(match[1]!), find(match[2]!)] : [undefined, undefined];
+        if (
+          a === undefined ||
+          b === undefined ||
+          !order.has(a) ||
+          !order.has(b) ||
+          run.bigs.has(a) !== run.bigs.has(b)
+        ) {
+          rest.push(condition);
+          continue;
+        }
+        if (a === b) continue;
+        const [early, late] = order.get(a)! < order.get(b)! ? [a, b] : [b, a];
+        alias.set(late, early);
+      }
+      // What an opaque function was applied to, and what was read of what it gave: each is
+      // kept with the conditions, where it bears on an input the state holds.
+      for (const text of run.applications.keys()) rest.push(`(applied ${text})`);
+      for (const [key, test] of run.tests)
+        rest.push(`(tested ${JSON.stringify(key)} ${test.term.text})`);
+      // A formula with each input that gave way written as the one it gave way to. Text in quotes is a string.
+      const rewrite = (formula: string): string =>
+        alias.size === 0
+          ? formula
+          : formula.replace(/"(?:[^"]|"")*"|\|[^|]+\|/g, (token) =>
+              token.startsWith('"') ? token : find(token),
+            );
+
+      const within = new Set<object>();
+      const write = (held: unknown): string => {
+        if (held === null) return "null";
+        // Quoted as the solver quotes: text between quotes is never taken for an input.
+        if (typeof held === "string") return `"${held.replaceAll('"', '""')}"`;
+        if (typeof held === "bigint") return `${held}n`;
+        if (typeof held === "function") return identity(held);
+        if (typeof held === "symbol") return held.description ?? "";
+        if (typeof held !== "object") return `${held as number | boolean | undefined}`;
+        if (within.has(held)) throw new Error("a value that holds itself");
+        within.add(held);
+        try {
+          if (Array.isArray(held)) return `[${held.map(write).join(",")}]`;
+          if (held instanceof Map)
+            return `map(${[...held].map(([key, value]) => `${write(key)}=>${write(value)}`).join(",")})`;
+          if (held instanceof Set) return `set(${[...held].map(write).join(",")})`;
+          const proto = Object.getPrototypeOf(held);
+          // Anything that is not plain data is itself: a class, a schema, a node of the source.
+          if (proto !== Object.prototype && proto !== null) return identity(held);
+          const fields = held as Record<string, unknown>;
+          const keys = Object.keys(fields);
+          // A term of the solver.
+          if (
+            keys.length === 2 &&
+            typeof fields.sort === "string" &&
+            typeof fields.text === "string"
+          )
+            return `<${fields.sort} ${rewrite(fields.text)}>`;
+          return `{${keys
+            .filter((key) => fields[key] !== undefined)
+            .map((key) =>
+              // The schema of an input and the source it was read at are themselves.
+              (key === "ast" || key === "node" || key === "env" || key === "module") &&
+              typeof fields[key] === "object" &&
+              fields[key] !== null
+                ? `${key}:${identity(fields[key])}`
+                : // A time is held as the input it is.
+                  (key === "since" || key === "now") &&
+                    typeof fields[key] === "string" &&
+                    run.declarations.has(fields[key])
+                  ? `${key}:${find(fields[key])}`
+                  : `${key}:${write(fields[key])}`,
+            )
+            .join(",")}}`;
+        } finally {
+          within.delete(held);
+        }
+      };
+
+      const last = next.trail.at(-1);
+      let state: string;
+      try {
+        state = write({
+          instances: next.instances.map((instance, index) => ({
+            agg: instance.agg.name,
+            id: instance.id,
+            state: instance.state,
+            // How many events each holds, once any code has read it of any.
+            version: history.versions ? instance.version : undefined,
+            // What each instance recorded, once a rule of the model has read it of any.
+            events: history.read ? recorded(next.trail, index) : undefined,
+          })),
+          views: next.views.map((slot) => ({ view: slot.view, key: slot.key, state: slot.state })),
+          fed: next.fed,
+          calls: next.calls,
+          receipts: next.receipts,
+          armed: next.armed,
+          decisions: next.decisions,
+          // A run that has ended is never read again: what its steps gave makes no difference.
+          sagas: next.sagas.map((saga) =>
+            saga.done ? { saga: saga.saga.name, key: saga.key, done: true } : saga,
+          ),
+          timers: next.timers,
+          // What has not reacted yet, by what it is: the place it was queued from is left out.
+          held: (next.held ?? []).map((item) =>
+            "resume" in item
+              ? { resume: item.resume }
+              : {
+                  policy: item.policy.name,
+                  id: item.id,
+                  event: item.event,
+                  state: item.state,
+                  again: item.again === true,
+                },
+          ),
+          // The time of the last command: the next is no earlier.
+          now: last ? Smt.symbol(`${last.label}now`) : "",
+          lists: run.lists,
+          bounds: run.bounds,
+          orders: run.orders,
+        });
+      } catch {
+        return undefined;
+      }
+
+      const symbols = (formula: string): ReadonlyArray<string> =>
+        (formula.match(/"(?:[^"]|"")*"|\|[^|]+\|/g) ?? []).filter(
+          (token) => token.startsWith("|") && !functions.has(token),
+        );
+      const held = new Set(symbols(state));
+      let conditions = [...new Set(rest.map(rewrite))];
+      // An input the state does not hold, that the path only puts between others, is
+      // left out with what it was put between: the time of an earlier command says
+      // only that the last one came no sooner. Some value for it is there exactly
+      // when each thing it is no less than is no more than each it is no more than.
+      const BOUND = /^\((>=|<=) (\|[^|]+\||\d+) (\|[^|]+\||\d+)\)$/;
+      for (let more = true; more;) {
+        more = false;
+        const about = new Map<string, Array<string>>();
+        for (const condition of conditions)
+          for (const name of new Set(symbols(condition))) {
+            const own = about.get(name);
+            if (own) own.push(condition);
+            else about.set(name, [condition]);
+          }
+        for (const [name, own] of about) {
+          // A whole number a `number` holds: so is each it is put between, or the
+          // limits of one would be lost with it.
+          if (
+            held.has(name) ||
+            run.bigs.has(name) ||
+            run.declarations.get(name) !== `(declare-const ${name} Int)`
+          )
+            continue;
+          const least: Array<string> = [];
+          const most: Array<string> = [];
+          let between = true;
+          for (const condition of own) {
+            const bound = BOUND.exec(condition);
+            if (!bound) {
+              between = false;
+              break;
+            }
+            const [high, low] = bound[1] === ">=" ? [bound[2]!, bound[3]!] : [bound[3]!, bound[2]!];
+            if (high === low) continue;
+            const other = high === name ? low : high;
+            if (
+              other.startsWith("|")
+                ? run.bigs.has(other) ||
+                  run.declarations.get(other) !== `(declare-const ${other} Int)`
+                : BigInt(other) > BigInt(Number.MAX_SAFE_INTEGER)
+            ) {
+              between = false;
+              break;
+            }
+            if (high === name) least.push(low);
+            else most.push(high);
+          }
+          if (!between) continue;
+          const made: Array<string> = [];
+          for (const low of least)
+            for (const high of most) {
+              if (low === high) continue;
+              const numbers = !low.startsWith("|") && !high.startsWith("|");
+              // Two numbers the wrong way round: no value is between them, and the path says so itself.
+              if (numbers && BigInt(high) < BigInt(low)) between = false;
+              if (!numbers) made.push(`(>= ${high} ${low})`);
+            }
+          if (!between) continue;
+          conditions = [
+            ...new Set([...conditions.filter((condition) => !own.includes(condition)), ...made]),
+          ];
+          more = true;
+          break;
+        }
+      }
+      // An input written as itself, where only its term would have been rewritten, is still tied to the one it gave way to.
+      for (const name of held) {
+        const to = find(name);
+        if (to !== name) conditions.push(`(= ${name} ${to})`);
+      }
+      // What the path requires of the inputs the state holds, and of any input tied to one of them.
+      const bearing = new Set<string>();
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const condition of conditions) {
+          if (bearing.has(condition)) continue;
+          const names = symbols(condition);
+          if (!names.some((name) => held.has(name))) continue;
+          bearing.add(condition);
+          for (const name of names) held.add(name);
+          grew = true;
+        }
+      }
+      // An input is named by where the state first holds it, not by the command that
+      // brought it: two commands sent in either order to instances that have nothing
+      // to do with each other leave the same model. Each input gets a name of its own,
+      // so the same text is still the same model with its inputs renamed.
+      const names = new Map<string, string>();
+      const TOKEN = /"(?:[^"]|"")*"|\|[^|]+\|/g;
+      const rename = (text: string): string =>
+        text.replace(TOKEN, (token) => {
+          if (token.startsWith('"') || functions.has(token)) return token;
+          let name = names.get(token);
+          if (name === undefined) {
+            name = `|$${names.size}|`;
+            names.set(token, name);
+          }
+          return name;
+        });
+      const body = rename(state);
+      // Then by the conditions, in the order of their text with the inputs not yet named left out.
+      const masked = [...bearing].map(
+        (condition) =>
+          [
+            condition.replace(TOKEN, (token) =>
+              token.startsWith('"') || functions.has(token) ? token : (names.get(token) ?? "|?|"),
+            ),
+            condition,
+          ] as const,
+      );
+      masked.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+      const required = masked.map(([, condition]) => rename(condition)).sort();
+      // What each input is: a text, a number, a bigint, which has no largest value.
+      const sorts = [...names].map(
+        ([name, renamed]) =>
+          `${renamed}:${run.declarations.get(name)?.slice(name.length + 16, -1) ?? "?"}${run.bigs.has(name) ? " big" : ""}`,
+      );
+      return `${body}\n${required.join("\n")}\n${sorts.join(" ")}`;
+    };
+    const lefts = new Set<string>();
+    /** Whether an earlier sequence left what this one did. */
+    const met = (next: Open): boolean => {
+      const text = left(next);
+      if (text === undefined) return false;
+      if (lefts.has(text)) return true;
+      lefts.add(text);
+      return false;
+    };
 
     /** Every way one move can go from a sequence, with the reactions to it. */
     const play: (
@@ -3628,18 +4705,39 @@ export const search = Effect.fn(function* (
     ) {
       let prefix: ReadonlyArray<number> | undefined = [];
       while (prefix) {
-        if (!pick && sequences >= options.budget) {
+        if (history.late) return;
+        // One instance by itself has reached another: it stands for nothing more, and stops.
+        if (
+          (!pick && sequences >= options.budget) ||
+          (options.alone && crossed) ||
+          foreign !== undefined
+        ) {
           truncated = true;
           return;
         }
         const run = from.run.fork(prefix, pick);
         interpreter.current.run = run;
-        interpreter.hooks.provided.clear();
+        interpreter.current.provided.clear();
         sequence = begin(from);
         reacting = undefined;
         delivering = undefined;
         working = undefined;
         stopped = undefined;
+        strayed = undefined;
+        // Every key of a view is one the sequence knows nothing of.
+        if (focus) anyModel = [];
+        // One instance among any is searched for a proof: there reactions are left to wait
+        // as often as they can be. A search to a depth leaves them once in a sequence, as
+        // it runs one event twice and one reaction late: the sequences that take two
+        // commands landing early are many, and far fewer rules need them.
+        holding =
+          !ending &&
+          !pick &&
+          from.length + 1 < options.depth &&
+          (focus !== undefined ||
+            (options.faults.reorder &&
+              (from.held?.length ?? 0) === 0 &&
+              !from.trail.some((entry) => entry.behind)));
         const ran = yield* Effect.suspend(() => move(run)).pipe(
           Effect.flatMap(() => drain()),
           Effect.result,
@@ -3649,11 +4747,13 @@ export const search = Effect.fn(function* (
           const error = ran.failure;
           if (error._tag === "NotTranslated") {
             // A path no input takes says nothing of the code: what stopped the prover on it is never met.
-            const reached = yield* Check.solve(solver, run, "false");
+            const reached = yield* Solve.solve(solver, run, "false");
             if (reached._tag === "Unsat") {
               sequences++;
               continue;
             }
+            // Code the search did not read: what follows it was not run.
+            stoppedShort = true;
             // Code of a policy's or saga's own, not of a command it sent: leave it out.
             if (reacting !== undefined && stopped !== error)
               return yield* new PolicyUnread({ policy: reacting, error });
@@ -3663,19 +4763,75 @@ export const search = Effect.fn(function* (
           continue;
         }
         const played = sequence;
+        holding = false;
+        // A story sends each command once everything before it has reacted: a sequence
+        // where one landed sooner is not one it can run.
+        if ((from.held?.length ?? 0) > 0 || from.trail.some((entry) => entry.behind))
+          for (let at = from.trail.length; at < played.trail.length; at++)
+            played.trail[at] = { ...played.trail[at]!, behind: true };
+        // Reactions left for after the next command: nothing is looked at until they have run.
+        const waits = played.queue.length > 0;
+        if (focus) {
+          anyModel = undefined;
+          // Only the one instance is kept, with what is still to happen to it: every other
+          // instance, and every view, is anything again at the next command.
+          const id = played.instances[0] ? textOf(played.instances[0].id) : undefined;
+          for (const saga of played.sagas)
+            if (
+              textOf(saga.key) !== id &&
+              (saga.saga.writes === undefined || saga.saga.writes.has(focus.cls))
+            )
+              strayed = `${saga.saga.name}, which may send to ${focus.name}, runs under another key than the ${focus.name} whose event started it`;
+          played.instances.length = Math.min(played.instances.length, 1);
+          played.views.length = 0;
+          played.fed.length = 0;
+          played.calls.length = 0;
+          // What another instance answered is forgotten with it: asked again, it answers as any would.
+          for (const [slot, receipt] of played.receipts)
+            if (receipt.instance !== 0) played.receipts.delete(slot);
+          played.decisions.clear();
+          const kept = played.sagas.filter((saga) => textOf(saga.key) === id);
+          // A run left to go on is found again by where it now is among the ones kept.
+          const places = played.queue.splice(0).flatMap((item): Array<Trigger | Resume> => {
+            if (!("resume" in item)) return [item];
+            const at = kept.indexOf(played.sagas[item.resume]!);
+            return at < 0 ? [] : [{ resume: at }];
+          });
+          played.queue.push(...places);
+          played.sagas.length = 0;
+          played.sagas.push(...kept);
+          played.timers = played.timers.filter((timer) => timer.agg === focus);
+        }
         const changed = played.trail
           .slice(from.trail.length)
           .some((entry) => entry.applied._tag === "Changed");
+        // A schedule that came due and changed nothing still left less to come: what follows
+        // is run from there too, and its end looked at.
+        const moved = changed || played.timers.length !== from.timers.length;
         // Nothing is left to react: this is where the model's invariants are looked at.
         const rules =
-          changed && !played.unsettled && located.rules.definition
+          changed && !played.unsettled && !waits && located.rules.definition
             ? yield* Effect.gen(function* () {
                 const made = [
-                  ...(yield* Paths.checks(interpreter, located.rules.definition!, world(played))),
+                  // A proof holds of every sequence: a rule that has one is not looked at again.
+                  ...(yield* Paths.checks(
+                    interpreter,
+                    located.rules.definition!,
+                    world(played),
+                    undefined,
+                    focus
+                      ? new Set(located.rules.names.filter((name) => !focusRules.has(name)))
+                      : options.recheck
+                        ? undefined
+                        : provedRelations,
+                  )),
                 ];
+                if (focus) return made;
                 // A relation that is not proved, on every choice of the instances there are.
                 for (const relation of located.rules.relations) {
-                  if (provedRelations.has(relation.name)) continue;
+                  // An invariant about each instance is looked at with the invariants, above.
+                  if (provedRelations.has(relation.name) || located.rules.each.has(relation.name))
+                    continue;
                   const names = Object.keys(relation.over);
                   /** Every choice of instances for its names, no two the same. */
                   const choices: Array<ReadonlyArray<Instance>> = [];
@@ -3717,8 +4873,9 @@ export const search = Effect.fn(function* (
         // Nothing is scheduled either: the sequence has run its course.
         const later =
           !played.unsettled &&
+          !waits &&
           played.timers.length === 0 &&
-          (changed || ending) &&
+          (moved || ending) &&
           located.rules.definition &&
           located.rules.later.length > 0
             ? yield* Paths.checks(
@@ -3726,14 +4883,18 @@ export const search = Effect.fn(function* (
                 located.rules.definition,
                 world(played),
                 undefined,
-                undefined,
+                focus
+                  ? new Set(located.rules.later.filter((name) => !focusLater.has(name)))
+                  : undefined,
                 "eventually",
               ).pipe(Effect.result)
             : Result.succeed([]);
         // What can happen is looked at wherever the invariants are.
         const possible =
+          !focus &&
           changed &&
           !played.unsettled &&
+          !waits &&
           located.rules.definition &&
           located.rules.possible.length > 0
             ? yield* Paths.checks(
@@ -3747,6 +4908,7 @@ export const search = Effect.fn(function* (
             : Result.succeed([]);
         prefix = Value.nextPrefix(run.taken);
         if (Result.isFailure(rules) || Result.isFailure(later) || Result.isFailure(possible)) {
+          stoppedShort = true;
           sequences++;
           continue;
         }
@@ -3757,16 +4919,28 @@ export const search = Effect.fn(function* (
         if (pick) prefix = undefined;
         const canGoOn = ending
           ? !played.unsettled && played.timers.length > 0
-          : changed && !played.unsettled && (pick !== undefined || from.length + 1 < options.depth);
+          : waits
+            ? !played.unsettled && (moved || played.queue.length !== (from.held?.length ?? 0))
+            : moved && !played.unsettled && (pick !== undefined || from.length + 1 < options.depth);
         moving = from.length + 1;
-        const feasible = yield* visit(run, played, from.trail.length, canGoOn);
+        const feasible = focus
+          ? yield* glance(run, played)
+          : yield* visit(run, played, from.trail.length, canGoOn);
+        if (
+          feasible &&
+          !ending &&
+          !pick &&
+          moved &&
+          (played.unsettled || from.length + 1 >= options.depth)
+        )
+          stoppedShort = true;
         const fresh =
           [...played.ran.policies].some((name) => !followed.has(name)) ||
           [...played.ran.sagas].some((name) => !started.has(name)) ||
           [...played.ran.systems].some((name) => !called.has(name)) ||
           [...played.ran.repeated].some((name) => !repeated.has(name));
         // Something ran here for the first time: it counts when the sequence can happen.
-        if (feasible && fresh && (yield* Check.solve(solver, run, "false"))._tag === "Sat") {
+        if (feasible && fresh && (yield* Solve.solve(solver, run, "false"))._tag === "Sat") {
           for (const name of played.ran.policies) followed.add(name);
           for (const name of played.ran.sagas) started.add(name);
           for (const name of played.ran.systems) called.add(name);
@@ -3785,8 +4959,12 @@ export const search = Effect.fn(function* (
           sagas: played.sagas,
           timers: played.timers,
           length: from.length + 1,
+          ...(waits ? { held: [...played.queue] } : {}),
         };
-        if (feasible && canGoOn) longer.push(next);
+        // One that left the model as an earlier one did is not run further.
+        const again = options.merge && feasible && canGoOn && !ending && !pick && met(next);
+        if (again) merged++;
+        if (feasible && canGoOn && !again) longer.push(next);
         else sequences++;
         // What is still scheduled comes due, one after another, and the end is looked at.
         if (
@@ -3794,6 +4972,7 @@ export const search = Effect.fn(function* (
           !ending &&
           !pick &&
           !played.unsettled &&
+          !waits &&
           changed &&
           played.timers.length > 0 &&
           located.rules.later.length > 0
@@ -3815,8 +4994,10 @@ export const search = Effect.fn(function* (
                 further,
                 () => {
                   sequence.timers = sequence.timers.slice(1);
-                  const index = resolve(timer.agg, timer.address, textOf(timer.address)!);
-                  return apply(timer.agg, index, timer.cls, timer.command, timer);
+                  return Effect.flatMap(
+                    resolve(timer.agg, timer.address, textOf(timer.address)!),
+                    (index) => apply(timer.agg, index, timer.cls, timer.command, timer),
+                  );
                 },
                 true,
               );
@@ -3830,15 +5011,43 @@ export const search = Effect.fn(function* (
     });
 
     /** Each move that can follow a sequence: a caller's command, or a schedule that comes due. */
-    const moves = (from: Open): ReadonlyArray<(run: Value.Run) => Eval<unknown>> => [
+    const moves = (from: Open): ReadonlyArray<(run: Value.Run) => Eval<unknown>> => {
+      // Reactions were left to wait for this command. One on an aggregate none of them
+      // sends to leaves the same model as it would after them, which is a sequence
+      // already run: only a command that can land where they do is sent.
+      const waiting = focus ? undefined : touchedBy(from.held ?? [], from.sagas);
+      return movesOf(from, waiting);
+    };
+    /** The aggregates the reactions left to wait may send to: `undefined` for none waiting, or any. */
+    const touchedBy = (
+      held: ReadonlyArray<Trigger | Resume>,
+      sagasOf?: ReadonlyArray<SagaRun>,
+    ): ReadonlySet<unknown> | undefined => {
+      if (held.length === 0) return undefined;
+      const touched = new Set<unknown>();
+      for (const item of held) {
+        const writes = "resume" in item ? sagasOf?.[item.resume]?.saga.writes : item.policy.writes;
+        if (writes === undefined) return undefined;
+        for (const cls of writes) touched.add(cls);
+      }
+      return touched;
+    };
+    const movesOf = (
+      from: Open,
+      waiting: ReadonlySet<unknown> | undefined,
+    ): ReadonlyArray<(run: Value.Run) => Eval<unknown>> => [
       ...externals.flatMap(({ agg, command }) => {
+        if (waiting && !waiting.has(agg.cls)) return [];
+        // Callers send to the one instance alone: a new one first, then that one.
+        if (focus && agg !== focus) return [];
         const existing = from.instances.flatMap((instance, index) =>
           instance.agg === agg ? [index] : [],
         );
-        const targets: ReadonlyArray<number | undefined> = [
-          ...existing,
-          ...(existing.length < options.instances ? [undefined] : []),
-        ];
+        const targets: ReadonlyArray<number | undefined> = focus
+          ? existing.length > 0
+            ? [0]
+            : [undefined]
+          : [...existing, ...(existing.length < options.instances ? [undefined] : [])];
         return targets.map((target) => (run: Value.Run) => {
           let index = target;
           if (index === undefined) {
@@ -3855,11 +5064,17 @@ export const search = Effect.fn(function* (
           return apply(agg, index, command, undefined);
         });
       }),
-      ...decided.map((decision) => () => applyDecision(decision, undefined, true)),
+      ...(focus ? [] : decided)
+        .filter(
+          (decision) =>
+            !waiting || Object.values(decision.aggs).some((agg) => waiting.has(agg.cls)),
+        )
+        .map((decision) => () => applyDecision(decision, undefined, true)),
       ...from.timers.map((timer, at) => () => {
         sequence.timers = sequence.timers.filter((_, index) => index !== at);
-        const index = resolve(timer.agg, timer.address, textOf(timer.address)!);
-        return apply(timer.agg, index, timer.cls, timer.command, timer);
+        return Effect.flatMap(resolve(timer.agg, timer.address, textOf(timer.address)!), (index) =>
+          apply(timer.agg, index, timer.cls, timer.command, timer),
+        );
       }),
     ];
 
@@ -3871,17 +5086,389 @@ export const search = Effect.fn(function* (
       }
     });
 
+    // An invariant about many instances at once, across each command and each decision
+    // from any model the rules allow. It counts where every aggregate's own rules are
+    // proved, since the proof starts each instance from a state they allow.
+    const stateful = located.views.filter((view) => view.kind === "view" && view.stateful);
+    /** Whether a proof follows the policies and the sagas they start: there are some, and each one is read. */
+    const canReact = policies.length > 0 && skipped.size === 0 && located.skipped.length === 0;
+    let reacting_ = canReact;
+    // One instance searched among any others proves nothing of the model's other rules:
+    // the search that asked for it has been through them.
+    const wholeOf = (names: ReadonlyArray<string>) =>
+      !focus && located.rules.definition && aggs.every(settled)
+        ? Whole.rows(solver, proving, {
+            model: located.rules.definition,
+            names,
+            lemmas: Paths.invariantNames(located.rules.definition).filter((name) =>
+              provedRelations.has(name),
+            ),
+            aggs,
+            decisions,
+            rewrites: located.rules.rewrites,
+            compactions: located.rules.compactions,
+            unread: located.rules.unread,
+            projections: located.rules.given,
+            views: located.rules.lists.filter(
+              (name) =>
+                !located.rules.given.some((projection) => projection.name === name) &&
+                !stateful.some((view) => view.name === name),
+            ),
+            folded: stateful.map((view) => ({
+              name: view.name,
+              any: (name, run) => {
+                const ast = Symbolic.typeOf(view.definition.state);
+                return ast ? Symbolic.symbolic(ast, name, run) : Value.undef;
+              },
+            })),
+            // Every command a caller cannot send is sent by a policy, where there are no sagas
+            // and none was left out: a step is then a caller's command with what reacts to it.
+            ...(reacting_
+              ? {
+                  callers: new Set([
+                    ...externals.map(({ command }) => command.tag),
+                    ...decided.map((decision) => decision.command.tag),
+                  ]),
+                }
+              : {}),
+            // The events go to the views as a sequence gives them: by the same code, in the proof's run.
+            follow: (recorded, at) =>
+              Effect.gen(function* () {
+                const before = interpreter.current.run;
+                interpreter.current.run = proving.current.run;
+                sequence = begin({ ...nothing, run: proving.current.run });
+                anyModel = [];
+                const slots = anyModel;
+                const befores: Array<V> = [];
+                return yield* Effect.gen(function* () {
+                  for (const [index, one] of recorded.entries()) {
+                    const agg = aggs.find((agg) => agg.name === one.agg)!;
+                    sequence.instances.push({ agg, id: one.id, state: one.state, version: 0 });
+                    sequence.trail.push({
+                      agg,
+                      instance: index,
+                      command: agg.commands[0]!,
+                      label: "",
+                      inputs: {
+                        state: Value.undef,
+                        command: Value.undef,
+                        id: one.id,
+                        commandId: at.commandId,
+                        version: Value.undef,
+                        now: at.now,
+                      },
+                      applied: { _tag: "Unchanged" },
+                      checks: [],
+                      by: undefined,
+                      after: undefined,
+                      emitted: [],
+                      again: false,
+                      step: undefined,
+                      pending: [],
+                    });
+                    const entry = sequence.trail.length - 1;
+                    for (const [nth, event] of one.events.entries()) {
+                      // The policies that react to it, where the proof follows them.
+                      const cls = event._tag === "Obj" ? event.brand?.cls : undefined;
+                      if (reacting_)
+                        for (const policy of policies)
+                          if (policy.from === agg.cls && policy.on.includes(cls))
+                            sequence.queue.push({
+                              policy,
+                              source: Value.obj({ aggregate: Value.str(agg.name), id: one.id }),
+                              id: one.id,
+                              event,
+                              parent: entry,
+                              key: `${entry}/${nth}/${policy.name}`,
+                            });
+                      for (const view of located.views)
+                        if (view.sources.has(agg.cls))
+                          yield* fold(
+                            view,
+                            agg.cls,
+                            Value.obj({ aggregate: Value.str(agg.name), id: one.id }),
+                            Value.undef,
+                            event,
+                            entry,
+                          );
+                    }
+                  }
+                  const first = sequence.trail.length;
+                  further = befores;
+                  split = 0;
+                  if (reacting_) yield* drain();
+                  else sequence.queue.length = 0;
+                  const eventsOf = (index: number) =>
+                    sequence.trail
+                      .slice(first)
+                      .flatMap((entry) =>
+                        entry.decided
+                          ? entry.decided.parts.flatMap((part) =>
+                              part.instance === index ? part.events : [],
+                            )
+                          : entry.instance === index && entry.applied._tag === "Changed"
+                            ? entry.applied.events
+                            : [],
+                      );
+                  // Where each command of the step landed, in order: the caller's on the
+                  // instances the step started from, then each a reaction sent.
+                  const landed: Array<{ readonly index: number; readonly state: V }> = recorded.map(
+                    (one, index) => ({ index, state: one.state }),
+                  );
+                  for (const entry of sequence.trail.slice(first)) {
+                    if (entry.decided) {
+                      for (const part of entry.decided.parts)
+                        landed.push({ index: part.instance, state: part.state });
+                      continue;
+                    }
+                    if (entry.by !== undefined && entry.instance >= recorded.length)
+                      strays.add(entry.command.tag);
+                    landed.push({
+                      index: entry.instance,
+                      state:
+                        entry.applied._tag === "Changed"
+                          ? entry.applied.state
+                          : sequence.instances[entry.instance]!.state,
+                    });
+                  }
+                  // A reaction runs some time after the event it reacts to, and a saga's steps
+                  // some time apart. Anything can land in between.
+                  const between = { mover: true, serial: true };
+                  if (reacting_ && split > 0) between.serial = false;
+                  else if (reacting_ && landed.length > recorded.length) {
+                    const shut: Array<boolean | undefined> = landed.map(() => undefined);
+                    const shutAfter = (at: number) =>
+                      Effect.gen(function* () {
+                        if (shut[at] === undefined) {
+                          const instance = sequence.instances[landed[at]!.index]!;
+                          shut[at] = !(yield* changeable(
+                            instance.agg,
+                            instance.id,
+                            landed[at]!.state,
+                          ));
+                        }
+                        return shut[at]!;
+                      });
+                    const firsts = landed.map(
+                      (one, at) => !landed.slice(0, at).some((other) => other.index === one.index),
+                    );
+                    // The whole step is as good as done at once where all but one of its
+                    // commands land on an instance nothing else can change meanwhile: an
+                    // instance met again was found unchanged where it was met, and one met for
+                    // the first time after that one is in a state nothing vouches for.
+                    between.serial = false;
+                    for (let pivot = 0; pivot < landed.length && !between.serial; pivot++) {
+                      let fits = true;
+                      for (let at = 0; at < pivot && fits; at++) fits = yield* shutAfter(at);
+                      for (let at = pivot + 1; at < landed.length && fits; at++) {
+                        fits = !firsts[at];
+                        for (let earlier = pivot; earlier < at && fits; earlier++)
+                          if (landed[earlier]!.index === landed[at]!.index)
+                            fits = yield* shutAfter(earlier);
+                      }
+                      between.serial = fits;
+                    }
+                  }
+                  // What the proof has no model for: a reaction that reaches an instance in a
+                  // state it does not know, and one that leaves something to happen later.
+                  const stopped = !reacting_
+                    ? undefined
+                    : sequence.sagas.some((saga) => !saga.done)
+                      ? "a saga is left waiting"
+                      : sequence.timers.length > 0
+                        ? "a policy schedules a command for later"
+                        : sequence.unsettled
+                          ? "the policies were still reacting after the most reactions followed"
+                          : undefined;
+                  return {
+                    slots: slots.map((slot) => ({
+                      view: slot.view.name,
+                      key: slot.key,
+                      before: slot.state,
+                      after: sequence.views.find(
+                        (held) => held.view === slot.view && held.key === slot.key,
+                      )?.state,
+                    })),
+                    instances: recorded.map((_, index) => ({
+                      state: sequence.instances[index]!.state,
+                      events: sequence.trail
+                        .slice(first)
+                        .flatMap((entry) =>
+                          entry.decided
+                            ? entry.decided.parts.flatMap((part) =>
+                                part.instance === index ? part.events : [],
+                              )
+                            : entry.instance === index && entry.applied._tag === "Changed"
+                              ? entry.applied.events
+                              : [],
+                        ),
+                    })),
+                    between,
+                    // The instances the reactions reached past the step's own.
+                    reached: sequence.instances.slice(recorded.length).map((instance, index) => ({
+                      agg: instance.agg.name,
+                      id: instance.id,
+                      before: befores[index]!,
+                      state: instance.state,
+                      events: eventsOf(recorded.length + index),
+                    })),
+                    stopped,
+                  };
+                }).pipe(
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      further = undefined;
+                      anyModel = undefined;
+                      interpreter.current.run = before;
+                      sequence = begin(nothing);
+                    }),
+                  ),
+                );
+              }),
+          })
+        : Effect.succeed([]);
+    // First with each caller's command and what reacts to it as one step. A rule that way
+    // leaves unproved is tried with every command a step by itself and no reaction followed:
+    // more steps than happen, so what they all keep is kept.
+    // First with every command a step by itself, and no reaction followed. What every
+    // command keeps holds after each one, whatever lands between a command and what reacts
+    // to it. A rule that leaves unproved is tried with each caller's command and what
+    // reacts to it as one step, which holds only where nothing is left to react.
+    reacting_ = false;
+    const apart = yield* wholeOf(
+      located.rules.definition
+        ? Paths.invariantNames(located.rules.definition).filter(
+            (name) => !provedRelations.has(name),
+          )
+        : [],
+    );
+    for (const row of apart) if (row.proved) provedRelations.add(row.name);
+    reacting_ = canReact;
+    let together: typeof apart = [];
+    if (canReact)
+      for (;;) {
+        relied.clear();
+        together = yield* wholeOf(apart.filter((row) => !row.proved).map((row) => row.name));
+        // A proof took a command for one only a reaction to the same instance sends, and
+        // another step sends it elsewhere: it is done again, knowing that.
+        if (![...relied].some((tag) => strays.has(tag))) break;
+      }
+    reacting_ = false;
+    for (const row of together) if (row.proved) provedRelations.add(row.name);
+    const wholeRows = apart.map(
+      // One that neither round proved says why the second did not: that one got further.
+      (row) => (row.proved ? row : (together.find((other) => other.name === row.name) ?? row)),
+    );
+
+    // Something else may write to the one instance: searching it says nothing of the others.
+    if (focus && !focusable) truncated = true;
     let open: Array<Open> = [nothing];
     let complete = 0;
-    while (open.length > 0 && !truncated) {
+    let shared: Shared | undefined;
+    let ranIn = 0;
+    while (open.length > 0 && !truncated && !history.late) {
       const longer: Array<Open> = [];
-      for (const from of open) {
-        yield* extend(from, longer);
-        if (truncated) break;
+      // The longest sequences: nothing goes on from them, so each can be run by itself.
+      const last = open[0]!.length + 1 >= options.depth;
+      if (last && options.share) {
+        // What is counted from here is the share's own.
+        sequences = 0;
+        states = 0;
+        merged = 0;
+        unsettled = 0;
+        looked.clear();
+        undecided.clear();
+        stoppedShort = false;
+        const places: Array<Place> = [];
+        let unit = 0;
+        for (const [at, from] of open.entries()) {
+          for (const [nth, move] of moves(from).entries()) {
+            if (unit++ % options.share.of !== options.share.index) continue;
+            const before = findings();
+            yield* play(from, longer, move);
+            if (findings() !== before) places.push({ from: at, move: nth });
+            if (truncated || history.late) break;
+          }
+          if (truncated || history.late) break;
+        }
+        shared = {
+          sequences,
+          states,
+          merged,
+          unsettled,
+          looked: [...looked],
+          undecided: [...undecided],
+          truncated,
+          stoppedShort,
+          found: places,
+          // It read something of the past that makes the whole search start over.
+          diverged: history.late,
+        };
+        break;
       }
+      const shares: ReadonlyArray<Shared> | undefined =
+        last && options.dispatch && open.length > 1 ? yield* options.dispatch() : undefined;
+      if (shares && shares.every((share) => !share.diverged)) {
+        // What a share found to keep is run again here, where it is kept: the counts are the shares'.
+        const counted: {
+          readonly sequences: number;
+          readonly states: number;
+          readonly merged: number;
+          readonly unsettled: number;
+          readonly looked: ReadonlyArray<readonly [string, number]>;
+          readonly undecided: ReadonlyArray<readonly [string, number]>;
+          readonly stoppedShort: boolean;
+        } = {
+          sequences,
+          states,
+          merged,
+          unsettled,
+          looked: [...looked],
+          undecided: [...undecided],
+          stoppedShort,
+        };
+        ranIn = shares.length;
+        // In the order the search would have come to them: the first story found is the one kept.
+        const places = shares
+          .flatMap((share) => share.found)
+          .sort((a, b) => a.from - b.from || a.move - b.move);
+        for (const place of places) {
+          const from = open[place.from];
+          const move = from && moves(from)[place.move];
+          if (from && move) yield* play(from, longer, move);
+        }
+        sequences = counted.sequences;
+        states = counted.states;
+        merged = counted.merged;
+        unsettled = counted.unsettled;
+        stoppedShort = counted.stoppedShort;
+        looked.clear();
+        for (const [name, times] of counted.looked) looked.set(name, times);
+        undecided.clear();
+        for (const [reason, times] of counted.undecided) undecided.set(reason, times);
+        for (const share of shares) {
+          sequences += share.sequences;
+          states += share.states;
+          merged += share.merged;
+          unsettled += share.unsettled;
+          for (const [name, times] of share.looked)
+            looked.set(name, (looked.get(name) ?? 0) + times);
+          for (const [reason, times] of share.undecided)
+            undecided.set(reason, (undecided.get(reason) ?? 0) + times);
+          if (share.truncated) truncated = true;
+          if (share.stoppedShort) stoppedShort = true;
+        }
+        longer.length = 0;
+      } else
+        for (const from of open) {
+          yield* extend(from, longer);
+          if (truncated) break;
+        }
       if (!truncated) complete++;
       open = longer;
     }
+    // Nothing was left to run before the most commands were sent: the longer ones are run too.
+    if (!truncated && !stoppedShort && !history.late) complete = options.depth;
 
     // Past the sequences every one of which was run: walks, each a command picked at
     // random after another, as far as `length`. A rule that takes many commands to
@@ -3895,7 +5482,14 @@ export const search = Effect.fn(function* (
       longest: 0,
       stories: [] as Array<Story>,
     };
-    for (let walk = 0; walk < options.walks.count && !truncated; walk++) {
+    // A search that ran every sequence there is leaves a walk nothing to find.
+    // A share runs its share and nothing else.
+    const ranAll = (!truncated && !stoppedShort) || shared !== undefined;
+    for (
+      let walk = 0;
+      walk < options.walks.count && !truncated && !history.late && !ranAll;
+      walk++
+    ) {
       let at = nothing;
       let sent = 0;
       // A move that cannot happen, or that changes nothing, is not a step: another is tried.
@@ -3939,9 +5533,57 @@ export const search = Effect.fn(function* (
       )
         atStart.add(name);
 
+    // A proof says a rule holds of every sequence. A sequence that breaks one it proved
+    // means the proof is wrong, and the report says so before anything else.
+    for (const [name, story] of ruled)
+      if (story && provedRelations.has(name))
+        disagreements.add(
+          `${name} is proved for every sequence, and a sequence of ${story.length} commands breaks it: the proof is wrong`,
+        );
+    // Each instance by itself: nothing the model does reaches from one instance to another,
+    // and the search ran every sequence there is of the instances it made. What it saw of
+    // one instance is then all any instance does, however many there are, and a rule that
+    // says one thing of each instance holds of them all.
+    const apartFromEachOther =
+      !truncated &&
+      !stoppedShort &&
+      !history.late &&
+      !crossed &&
+      shared === undefined &&
+      located.views.length === 0 &&
+      located.sagas.length === 0 &&
+      decisions.length === 0 &&
+      skipped.size === 0 &&
+      located.skipped.length === 0;
+    const eachEventually = new Set(
+      located.rules.definition
+        ? located.rules.later.filter(
+            (name) => Paths.eachOf(located.rules.definition!, name, "eventually") !== undefined,
+          )
+        : [],
+    );
+    // One instance among any others: it ran every sequence there is of the one, nothing
+    // but its own events' reactions wrote to it.
+    const focused =
+      focus && focusable && !truncated && !stoppedShort && !history.late && foreign === undefined
+        ? {
+            rules: [...focusRules].filter(
+              (name) => !brokenInFocus.has(` ${name}`) && (looked.get(` ${name}`) ?? 0) > 0,
+            ),
+            eventually: [...focusLater].filter(
+              (name) => !brokenInFocus.has(`~${name}`) && (looked.get(`~${name}`) ?? 0) > 0,
+            ),
+          }
+        : undefined;
     const found: Found = {
+      ...(shared ? { shared } : {}),
+      ...(focused ? { focused } : {}),
+      crossed,
+      shares: ranIn,
       sequences,
       states,
+      merged,
+      exhausted: !truncated && !stoppedShort,
       truncated,
       complete,
       invariants: [...broken.values()].map((entry) => ({
@@ -3964,31 +5606,40 @@ export const search = Effect.fn(function* (
       decisions: decisions.map((decision) => decision.name),
       rules: [...ruled].map(([name, story]) => {
         const row = relationRows.find((row) => row.name === name);
-        const isRelation = located.rules.relations.some((relation) => relation.name === name);
+        const whole = wholeRows.find((row) => row.name === name);
+        const isRelation = located.rules.relations.some(
+          (relation) => relation.name === name && !located.rules.each.has(name),
+        );
         return {
           name,
           kind: isRelation ? ("relation" as const) : ("invariant" as const),
           broken: story,
           proved: !story && provedRelations.has(name),
           unproved:
-            row && !provedRelations.has(name)
+            whole && !whole.proved && !story
               ? {
-                  by: row.by ?? "a rule it starts from",
-                  verdict:
-                    row.verdict._tag === "Proved"
-                      ? ({
-                          _tag: "Unknown",
-                          reason: "an invariant of an aggregate it reads is not proved",
-                        } as const)
-                      : row.verdict,
+                  by: whole.by ?? "a step",
+                  verdict: { _tag: "Unknown", reason: whole.why ?? "it is not proved" } as const,
                 }
-              : undefined,
+              : row && !provedRelations.has(name)
+                ? {
+                    by: row.by ?? "a rule it starts from",
+                    verdict:
+                      row.verdict._tag === "Proved"
+                        ? ({
+                            _tag: "Unknown",
+                            reason: "an invariant of an aggregate it reads is not proved",
+                          } as const)
+                        : row.verdict,
+                  }
+                : undefined,
           states: looked.get(` ${name}`) ?? 0,
         };
       }),
       eventually: [...ended].map(([name, story]) => ({
         name,
         broken: story,
+        proved: !story && apartFromEachOther && eachEventually.has(name),
         states: looked.get(`~${name}`) ?? 0,
       })),
       sometimes: [...got].map(([name, story]) => ({
@@ -4036,6 +5687,10 @@ export const search = Effect.fn(function* (
   const skipped = new Map<string, Skipped>();
   while (true) {
     const found = yield* pass(skipped).pipe(
+      // A share that leaves a policy out runs other sequences than its share.
+      Effect.catchTag("PolicyUnread", (unread) =>
+        options.share ? Effect.die(new Diverged()) : Effect.fail(unread),
+      ),
       Effect.catchTag("PolicyUnread", (unread) =>
         Effect.sync(() => {
           skipped.set(unread.policy, {

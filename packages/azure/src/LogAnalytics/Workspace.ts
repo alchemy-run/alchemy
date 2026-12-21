@@ -21,6 +21,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { sameText } from "./Common.ts";
@@ -426,9 +427,6 @@ const getWorkspace = (subscriptionId: string, resourceGroupName: string, workspa
     }),
   );
 
-const secret = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 const toAttrs = (
   resourceGroup: string,
   name: string,
@@ -444,8 +442,8 @@ const toAttrs = (
   retentionInDays: workspace.properties?.retentionInDays ?? undefined,
   dailyQuotaGb: workspace.properties?.workspaceCapping?.dailyQuotaGb,
   principalId: workspace.identity?.principalId,
-  primarySharedKey: secret(keys?.primarySharedKey),
-  secondarySharedKey: secret(keys?.secondarySharedKey),
+  primarySharedKey: keys?.primarySharedKey,
+  secondarySharedKey: keys?.secondarySharedKey,
   tags: userTags(workspace.tags),
 });
 
@@ -572,7 +570,8 @@ export const WorkspaceProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         !sameText(news.resourceGroup, output.resourceGroup) ||
         (news.name !== undefined && !sameText(news.name, output.workspaceName)) ||

@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import path from "pathe";
 import { RDSDataInfra } from "./infra.ts";
 
@@ -87,7 +88,7 @@ export default RDSDataTestFunction.make(
             port: info.port,
             database: info.database,
             username: info.username,
-            hasPassword: typeof info.password === "string" && info.password.length > 0,
+            hasPassword: info.password !== undefined && Redacted.value(info.password).length > 0,
             ssl: info.ssl,
           });
         }

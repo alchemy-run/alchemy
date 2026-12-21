@@ -6,9 +6,9 @@ import {
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Lambda from "@distilled.cloud/aws/lambda";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import ProvisionedCacheDataPlaneLive, {
   ProvisionedCacheDataPlaneFunction,
@@ -54,7 +54,7 @@ test.provider.skipIf(!!process.env.FAST)(
       const env = config.Environment?.Variables ?? {};
       const envValue = (key: string) => {
         const value = env[key];
-        return value === undefined || typeof value === "string" ? value : Redacted.value(value);
+        return reveal(value);
       };
       const valkeyPrefix = replicationGroupConnectEnvPrefix("Valkey");
       expect(envValue(`${valkeyPrefix}_HOST`)).toBeTruthy();

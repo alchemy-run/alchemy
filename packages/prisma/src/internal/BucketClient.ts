@@ -4,8 +4,11 @@
  * (`ReadBucket.ts`, `WriteBucket.ts`, `ReadWriteBucket.ts`) build their public
  * clients on top of these primitives.
  */
-import { Credentials, Endpoint, Presign, Region } from "@distilled.cloud/aws";
-import type * as S3 from "@distilled.cloud/aws/s3";
+import * as S3 from "@distilled.cloud/s3";
+import * as Credentials from "@distilled.cloud/s3/Credentials";
+import * as Endpoint from "@distilled.cloud/s3/Endpoint";
+import * as Presign from "@distilled.cloud/s3/Presign";
+import * as Region from "@distilled.cloud/s3/Region";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -19,6 +22,8 @@ import {
   type BucketObject,
   type BucketObjectBody,
   type BucketRange,
+  type PresignGetOptions,
+  type PresignPutOptions,
 } from "../BucketTypes.ts";
 
 /**
@@ -29,21 +34,8 @@ import {
  */
 export const BUCKET_SIGNING_REGION = "auto";
 
-export type PresignRequest =
-  | {
-      method: "GET";
-      key: string;
-      expiresIn?: number | undefined;
-      /** Signed `response-content-type` override for the download. */
-      responseContentType?: string | undefined;
-    }
-  | {
-      method: "PUT";
-      key: string;
-      expiresIn?: number | undefined;
-      /** `Content-Type` header the uploader must send, signed into the URL. */
-      contentType?: string | undefined;
-    };
+const presignGetObject = Presign.presignOperation(S3.getObject);
+const presignPutObject = Presign.presignOperation(S3.putObject);
 
 /**
  * The transport a capability client is built against: the resolved bucket
@@ -55,7 +47,14 @@ export interface BucketAccess {
   authorize: <A, E>(
     effect: Effect.Effect<A, E, Credentials.Credentials | Region.Region | HttpClient>,
   ) => Effect.Effect<A, E, RuntimeContext>;
-  presign: (request: PresignRequest) => Effect.Effect<string, BucketError, RuntimeContext>;
+  presignGet: (
+    key: string,
+    options?: PresignGetOptions,
+  ) => Effect.Effect<Presign.PresignedRequest, BucketError, RuntimeContext>;
+  presignPut: (
+    key: string,
+    options?: PresignPutOptions,
+  ) => Effect.Effect<Presign.PresignedRequest, BucketError, RuntimeContext>;
 }
 
 export const toBucketError = (error: unknown): BucketError =>
@@ -98,18 +97,17 @@ export const makeBucketAccess = (credentials: BucketCredentials): BucketAccess =
   return {
     bucketName: credentials.bucketName,
     authorize: (effect) => context.pipe(Effect.flatMap((layer) => Effect.provide(effect, layer))),
-    presign: (request) =>
+    presignGet: (key, options = {}) =>
       Effect.all([context, credentials.bucketName]).pipe(
         Effect.flatMap(([layer, bucket]) =>
-          Presign.presignS3Url({
-            method: request.method,
-            bucket,
-            key: request.key,
-            region: BUCKET_SIGNING_REGION,
-            expiresIn: request.expiresIn,
-            contentType: request.method === "PUT" ? request.contentType : undefined,
-            responseContentType: request.method === "GET" ? request.responseContentType : undefined,
-          }).pipe(Effect.provide(layer)),
+          presignGetObject({ ...options, Bucket: bucket, Key: key }).pipe(Effect.provide(layer)),
+        ),
+        Effect.mapError(toBucketError),
+      ),
+    presignPut: (key, options = {}) =>
+      Effect.all([context, credentials.bucketName]).pipe(
+        Effect.flatMap(([layer, bucket]) =>
+          presignPutObject({ ...options, Bucket: bucket, Key: key }).pipe(Effect.provide(layer)),
         ),
         Effect.mapError(toBucketError),
       ),

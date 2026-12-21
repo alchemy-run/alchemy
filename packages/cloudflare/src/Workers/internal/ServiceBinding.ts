@@ -21,10 +21,17 @@ export const declareServiceBinding = Effect.fn(function* (
   host: Worker,
   target: Worker,
   options: WorkerEntrypointOptions | undefined,
+  bindingName?: string,
 ) {
   const entrypoint = options?.entrypoint;
-  const name = serviceBindingName(target.LogicalId, entrypoint);
-  yield* (entrypoint === undefined ? host.bind`${target}` : host.bind`${target}#${entrypoint}`)({
+  const name = bindingName ?? serviceBindingName(target.LogicalId, entrypoint);
+  const bind =
+    bindingName !== undefined
+      ? host.bind`${target}#binding#${bindingName}`
+      : entrypoint === undefined
+        ? host.bind`${target}`
+        : host.bind`${target}#${entrypoint}`;
+  yield* bind({
     bindings: [
       {
         type: "service",

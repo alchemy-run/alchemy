@@ -54,7 +54,7 @@ export type ModelProps = {
   /**
    * Regions where the model is deployed. Only one region is supported.
    * Immutable — changing it replaces the model.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   regions?: string[];
   /**

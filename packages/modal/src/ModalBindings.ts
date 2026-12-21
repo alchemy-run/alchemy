@@ -212,7 +212,7 @@ const operationContext = Effect.gen(function* () {
   const runtime = yield* CurrentRuntimeContext;
   if (globalThis.__ALCHEMY_RUNTIME__ && runtime !== undefined) {
     const tokenId = yield* runtime.get<string>(TOKEN_ENV.id);
-    const tokenSecret = yield* runtime.get<string | Redacted.Redacted<string>>(TOKEN_ENV.secret);
+    const tokenSecret = yield* runtime.get<Redacted.Redacted<string>>(TOKEN_ENV.secret);
     if (tokenId !== undefined && tokenSecret !== undefined) {
       const serverUrl = yield* runtime.get<string>(TOKEN_ENV.serverUrl);
       return yield* Layer.build(
@@ -220,9 +220,7 @@ const operationContext = Effect.gen(function* () {
           withAuthTokens(
             credentials({
               tokenId: Redacted.make(tokenId),
-              tokenSecret: Redacted.isRedacted(tokenSecret)
-                ? tokenSecret
-                : Redacted.make(tokenSecret),
+              tokenSecret,
               apiBaseUrl: serverUrl,
             }),
           ),
@@ -319,5 +317,5 @@ export const streamRouter =
 /** A task's command router: its URL and JWT, from `sandboxGetCommandRouterAccess`. */
 export interface RouterAccess {
   readonly url: string;
-  readonly jwt: string;
+  readonly jwt: Redacted.Redacted<string>;
 }

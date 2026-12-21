@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -22,6 +23,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -29,7 +31,6 @@ import {
   COSMOS_POSTGRES_NAMESPACE,
   generatePassword,
   getCluster,
-  reveal,
   whileClusterBusy,
 } from "./common.ts";
 
@@ -484,7 +485,8 @@ export const ClusterProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, olds, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       const before: Partial<ClusterProps> = olds ?? {};
       if (
         lower(news.resourceGroup) !== lower(output.resourceGroup) ||
@@ -552,7 +554,7 @@ export const ClusterProvider = () =>
       let password = news.administratorLoginPassword ?? applied;
       let passwordPending =
         news.administratorLoginPassword !== undefined &&
-        reveal(news.administratorLoginPassword) !== reveal(applied);
+        !sameValue(news.administratorLoginPassword, applied);
 
       // Observe.
       const observed = yield* get;

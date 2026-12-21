@@ -2,7 +2,7 @@
   // The prover's tests, their fixtures, and the package one of them reads from.
   // `types/` compiles on its own, the way a strict consumer compiles.
   "extends": "../../../tsconfig.base.json",
-  "include": ["**/*.ts", "../vitest.config.ts"],
+  "include": ["**/*.ts", "../bench/**/*.ts", "../vitest.config.ts"],
   "exclude": ["types/**", "**/node_modules/**"],
   "compilerOptions": {
     "noEmit": true,
