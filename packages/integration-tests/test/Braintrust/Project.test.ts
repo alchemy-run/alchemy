@@ -9,6 +9,7 @@ import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { testName } from "../names.ts";
 import { eventually, expectFound, ownersGroupOf } from "./lookup.ts";
 
@@ -252,6 +253,13 @@ test.provider(
       // Made outside the stack, so the stack never deletes it if the test fails.
       yield* Effect.addFinalizer(() =>
         projectsApi.deleteProject({ project_id: foreign.id }).pipe(Effect.ignore),
+      );
+
+      // The list Alchemy finds projects by lags a create by a moment; a
+      // project someone made in the UI has long been listed.
+      yield* eventually(
+        Stream.runCollect(projectsApi.listProjects.items({ project_name: name })),
+        (projects) => expect(projects.map((project) => project.id)).toContain(foreign.id),
       );
 
       const app = (allow: boolean) =>
