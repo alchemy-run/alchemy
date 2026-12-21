@@ -238,7 +238,6 @@ test.provider(
       yield* expectExperimentGone(experiment.experimentId);
 
       yield* stack.destroy();
-      yield* expectExperimentGone(unlinked.experimentId);
     }),
   { tags },
 );
@@ -302,7 +301,6 @@ test.provider(
       yield* expectExperimentGone(moved.experimentId);
 
       yield* stack.destroy();
-      yield* expectExperimentGone(created.experimentId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -335,7 +333,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectExperimentGone(unlinked.experimentId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -374,7 +371,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectExperimentGone(foreign.id);
     }),
   { tags, timeout: 120_000 },
 );

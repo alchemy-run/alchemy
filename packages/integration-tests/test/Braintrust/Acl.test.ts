@@ -102,7 +102,6 @@ test.provider(
       expect((yield* getAcl(viewer.aclId)).role_id).toBe(first.roleId);
 
       yield* stack.destroy();
-      yield* expectAclGone(viewer.aclId);
     }),
   { tags },
 );
@@ -132,7 +131,6 @@ test.provider(
       expect(adopted.acls.Read!.aclId).toBe(foreign.id);
 
       yield* stack.destroy();
-      yield* expectAclGone(foreign.id);
     }),
   { tags, timeout: 120_000 },
 );

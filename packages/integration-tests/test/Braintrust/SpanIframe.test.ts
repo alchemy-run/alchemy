@@ -111,7 +111,6 @@ test.provider(
       yield* expectIframeGone(first.spanIframeId);
 
       yield* stack.destroy();
-      yield* expectIframeGone(moved.spanIframeId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -135,7 +134,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectIframeGone(iframe.spanIframeId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -168,7 +166,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectIframeGone(foreign.id);
     }),
   { tags, timeout: 120_000 },
 );

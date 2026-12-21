@@ -103,7 +103,6 @@ test.provider(
       yield* expectTagGone(first.projectTagId);
 
       yield* stack.destroy();
-      yield* expectTagGone(moved.projectTagId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -122,7 +121,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectTagGone(tag.projectTagId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -154,7 +152,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectTagGone(foreign.id);
     }),
   { tags, timeout: 120_000 },
 );

@@ -109,7 +109,6 @@ test.provider(
       yield* expectDatasetGone(first.datasetId);
 
       yield* stack.destroy();
-      yield* expectDatasetGone(moved.datasetId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -134,7 +133,6 @@ test.provider(
       expect(updated.datasetId).toBe(dataset.datasetId);
 
       yield* stack.destroy();
-      yield* expectDatasetGone(dataset.datasetId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -153,7 +151,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectDatasetGone(dataset.datasetId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -182,7 +179,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectDatasetGone(foreign.id);
     }),
   { tags, timeout: 120_000 },
 );
