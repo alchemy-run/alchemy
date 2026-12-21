@@ -149,7 +149,15 @@ export const ApiTokenProvider = () =>
         read: Effect.fn(function* ({ output }) {
           if (!output?.id) return undefined;
           return yield* get({ id: output.id }).pipe(
-            Effect.map((current) => ({ ...current, token: output.token })),
+            Effect.map((current) => ({
+              ...current,
+              token: output.token,
+              // Axiom advances `apiLastUsed` and `ingestLastUsed` on every
+              // request made with the token; keep the recorded values so drift
+              // detection only flags real configuration changes.
+              apiLastUsed: output.apiLastUsed,
+              ingestLastUsed: output.ingestLastUsed,
+            })),
             Effect.catchTag("NotFound", () => Effect.undefined),
           );
         }),
