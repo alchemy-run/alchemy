@@ -35,9 +35,10 @@ const instanceProbes = Effect.gen(function* () {
   const readWrite = yield* GCP.Redis.ReadWriteRedis(Cache);
   return {
     getInstance: getInstance(),
+    // Only whether there is one: the probe route is public.
     getAuthString: getAuthString().pipe(
       Effect.map(({ authString }) => ({
-        authString: authString === undefined ? undefined : Redacted.value(authString),
+        hasAuthString: authString !== undefined && Redacted.value(authString).length > 0,
       })),
     ),
     writeRedis: Effect.gen(function* () {
