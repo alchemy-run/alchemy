@@ -180,7 +180,8 @@ export async function makeShell(
 async function bounded(response: Response, maxBytes: number) {
   const reader = response.body?.getReader();
   if (!reader) return "";
-  const chunks: Uint8Array[] = [];
+  const decoder = new TextDecoder();
+  let body = "";
   let size = 0;
   for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
     size += chunk.value.byteLength;
@@ -188,9 +189,9 @@ async function bounded(response: Response, maxBytes: number) {
       await reader.cancel();
       return undefined;
     }
-    chunks.push(chunk.value);
+    body += decoder.decode(chunk.value, { stream: true });
   }
-  return new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
+  return body + decoder.decode();
 }
 
 function parseResult(body: string): RunnerResult | undefined {
