@@ -10,10 +10,34 @@ import { Press, handlers } from "./Backend.ts";
 import { Diagnostics, HealthLive } from "./Diagnostics.ts";
 import { Health, HealthLive as StatusLive, HttpOnly } from "./HttpOnly.ts";
 import { Library as MixedLibrary } from "./Library.ts";
+import { Print } from "./print.ts";
 import { Publish } from "./publish.ts";
-import { ReadLive } from "./read.ts";
+import { Read, ReadLive } from "./read.ts";
 
 export const typeChecks = () => {
+  // Each native service is specific to the calling function, even when the
+  // SDK objects have overlapping fields.
+  // @ts-expect-error a query cannot acquire a mutation context
+  Layer.succeed(Read, () => Effect.as(Convex.MutationCtx, { title: "", headlines: [] }));
+  // @ts-expect-error a mutation only receives the mutation key
+  Layer.succeed(Publish, () => Effect.asVoid(Convex.QueryCtx));
+  // @ts-expect-error a mutation cannot acquire an action context
+  Layer.succeed(Publish, () => Effect.asVoid(Convex.ActionCtx));
+  // @ts-expect-error a Node action cannot acquire a database context
+  Layer.succeed(Print, () => Effect.as(Convex.QueryCtx, "printed"));
+  // @ts-expect-error an HTTP action cannot acquire a database context
+  Layer.succeed(Health, () => Effect.as(Convex.MutationCtx, "ok"));
+  // @ts-expect-error the native query database is read-only
+  Convex.QueryCtx.useSync((ctx) => ctx.db.insert("headlines", { headline: "wrong" }));
+  // @ts-expect-error an action can only access the database through other functions
+  Convex.ActionCtx.useSync((ctx) => ctx.db);
+  const Early = Convex.Server("Early", { functions: [], http: [Health] });
+  const early = Layer.effect(
+    Health,
+    Effect.as(Convex.ActionCtx, () => Effect.succeed("ok")),
+  );
+  // @ts-expect-error the handler Layer is initialized outside of any invocation
+  Early.make({ main: import.meta.url }, early);
   class Item extends Convex.HttpAction<Item>()({
     method: "GET",
     path: "/items/:id",

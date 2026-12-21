@@ -6,6 +6,9 @@ import type {
   GenericActionCtx,
   GenericDatabaseReader,
   GenericDatabaseWriter,
+  GenericDataModel,
+  GenericMutationCtx,
+  GenericQueryCtx,
   OptionalRestArgs,
   Scheduler as ConvexScheduler,
   UserIdentity,
@@ -23,6 +26,22 @@ import * as Schema from "effect/Schema";
 export type Codec = Schema.Codec<any, any, never, never>;
 
 export type FunctionKind = "query" | "mutation" | "action";
+
+/** The original Convex query context for this invocation. Its database is read-only. */
+export class QueryCtx extends Context.Service<QueryCtx, GenericQueryCtx<GenericDataModel>>()(
+  "Convex.QueryCtx",
+) {}
+
+/** The original Convex mutation context. Use a Table's methods for schema-checked writes. */
+export class MutationCtx extends Context.Service<
+  MutationCtx,
+  GenericMutationCtx<GenericDataModel>
+>()("Convex.MutationCtx") {}
+
+/** The original Convex action context, also available in Node.js and HTTP actions. */
+export class ActionCtx extends Context.Service<ActionCtx, GenericActionCtx<GenericDataModel>>()(
+  "Convex.ActionCtx",
+) {}
 
 /** The database, as a query or mutation reads it. Yield a {@link Table}'s methods rather than this. */
 export class Reader extends Context.Service<Reader, GenericDatabaseReader<any>>()(
@@ -78,10 +97,10 @@ export class MutationRunner extends Context.Service<
  * type-check.
  */
 export type ServicesOf<Kind extends FunctionKind> = Kind extends "query"
-  ? Reader | Auth | QueryRunner
+  ? QueryCtx | Reader | Auth | QueryRunner
   : Kind extends "mutation"
-    ? Reader | Writer | Scheduler | Auth | QueryRunner | MutationRunner
-    : Runner | Scheduler | Auth | RuntimeContext | QueryRunner | MutationRunner;
+    ? MutationCtx | Reader | Writer | Scheduler | Auth | QueryRunner | MutationRunner
+    : ActionCtx | Runner | Scheduler | Auth | RuntimeContext | QueryRunner | MutationRunner;
 
 type ValueOf<S> = S extends Codec ? S["Type"] : void;
 type FailureOf<S> = S extends Codec ? S["Type"] : never;

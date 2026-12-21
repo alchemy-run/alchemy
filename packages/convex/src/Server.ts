@@ -24,6 +24,9 @@ export { type CronJob, cronJob } from "./CronJob.ts";
 export {
   type Codec,
   type FunctionKind,
+  QueryCtx,
+  MutationCtx,
+  ActionCtx,
   Reader,
   Writer,
   Scheduler,

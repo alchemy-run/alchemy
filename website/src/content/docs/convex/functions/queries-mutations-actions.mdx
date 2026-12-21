@@ -71,6 +71,26 @@ export const ListMessagesLive = Layer.succeed(
 
 A handler may only use what its kind allows. A query that inserts or schedules doesn't type-check.
 
+## Use the native Convex context
+
+Inside a handler, yield the context for that invocation. A query gets `Convex.QueryCtx`, a mutation gets `Convex.MutationCtx`, and an action gets `Convex.ActionCtx`. Node.js and HTTP actions also use `Convex.ActionCtx`. An HTTP handler still receives its request as an argument.
+
+For example, a mutation can use the SDK to read function metadata and the typed table to store a message in the same transaction.
+
+```typescript
+const ctx = yield* Convex.MutationCtx;
+const { name } = yield* Effect.promise(() => ctx.meta.getFunctionMetadata());
+const id = yield* Messages.insert({ channel, body: `[${name}] ${body}` });
+```
+
+The value of `ctx` is the original object Convex supplied. You can pass it to a native helper. Its asynchronous methods return Promises, so wrap the call in `Effect.promise` or use `Effect.tryPromise` to handle a rejection as a typed failure.
+
+The SDK context uses `GenericDataModel`. TypeScript checks which operations are available, such as read-only database access in a query. Use the table methods for checks on document fields and indexes, and `Convex.run` for calls that should use a declaration’s schemas.
+
+Read the context in the handler body. The Layer constructor can run at deploy time and may be shared by many invocations. Each invocation gets its own context, including in a mounted component.
+
+This design draws on [RJ Dellecese’s Confect](https://github.com/rjdellecese/confect), which exposes the native Convex context alongside focused Effect services.
+
 ## Construct it once
 
 `Layer.effect` gives the handler a constructor. It runs once per Convex isolate, before the first call, and `Config` there reads the deployment's environment variables:

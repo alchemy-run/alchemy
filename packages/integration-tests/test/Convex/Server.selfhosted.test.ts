@@ -141,8 +141,8 @@ test.provider(
           (await fetch(backend.siteUrl + "/diagnostics/health")).json(),
         ),
       ).toBe("available");
-      expect(yield* read("/am")).toEqual({ label: "Breakfast", items: ["Sunrise"] });
-      expect(yield* read("/pm")).toEqual({ label: "Dinner", items: ["Sunset"] });
+      expect(yield* read("/am")).toEqual({ label: "Breakfast", items: ["morning: Sunrise"] });
+      expect(yield* read("/pm")).toEqual({ label: "Dinner", items: ["evening: Sunset"] });
       yield* stack.destroy();
     }),
   options,

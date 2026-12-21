@@ -14,7 +14,10 @@ export const SubmitLive = Layer.succeed(
   Submit,
   Effect.fn(function* (entry) {
     const headline = yield* Archive.run(Copy, entry);
-    yield* Headlines.insert({ headline });
-    return true;
+    // A native read sees the Effect write in the same uncommitted transaction.
+    const id = yield* Headlines.insert({ headline });
+    const ctx = yield* Convex.MutationCtx;
+    const row = yield* Effect.promise(() => ctx.db.get("headlines", id));
+    return row?.headline === headline;
   }),
 );

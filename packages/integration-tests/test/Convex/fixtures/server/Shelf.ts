@@ -23,7 +23,10 @@ const SaveLive = Layer.succeed(
 const ListLive = Layer.succeed(
   List,
   Effect.fn(function* () {
-    return (yield* Headlines.query().collect).map((row) => row.headline);
+    const ctx = yield* Convex.QueryCtx;
+    const { componentPath } = yield* Effect.promise(() => ctx.meta.getFunctionMetadata());
+    const rows = yield* Headlines.query().collect;
+    return rows.map((row) => componentPath + ": " + row.headline);
   }),
 );
 
@@ -35,7 +38,9 @@ export class Items extends Convex.HttpAction<Items>()({
 const ItemsLive = Layer.succeed(Items, () =>
   Effect.gen(function* () {
     const label = yield* Config.String("LABEL");
-    return { label, items: yield* Convex.run(List, {}) };
+    const ctx = yield* Convex.ActionCtx;
+    const items = yield* Effect.promise(() => ctx.runQuery(Convex.reference(List), {}));
+    return { label, items };
   }).pipe(Effect.orDie),
 );
 

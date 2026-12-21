@@ -8,7 +8,10 @@ import { Read } from "./read.ts";
 export const PrintLive = Layer.succeed(
   Print,
   Effect.fn(function* () {
-    const { title, headlines } = yield* Convex.run(Read, {});
+    const ctx = yield* Convex.ActionCtx;
+    const { title, headlines } = yield* Effect.promise(() =>
+      ctx.runQuery(Convex.reference(Read), {}),
+    );
     return createHash("sha256")
       .update([title, ...headlines].join("\n"))
       .digest("hex");

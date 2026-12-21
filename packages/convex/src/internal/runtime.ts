@@ -5,11 +5,12 @@ import {
   sanitizeKey,
   unwrapRedactedMarker,
 } from "alchemy/RuntimeContext";
-import type { GenericActionCtx } from "convex/server";
+import type { GenericActionCtx, GenericDataModel } from "convex/server";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import {
+  ActionCtx,
   Auth,
   MutationRunner,
   QueryRunner,
@@ -64,8 +65,11 @@ export const runtimeContext: BaseRuntimeContext = {
 };
 
 /** HTTP actions and ordinary actions run with the same Convex services. */
-export const actionServices = (ctx: GenericActionCtx<any>): Context.Context<ServicesOf<"action">> =>
+export const actionServices = (
+  ctx: GenericActionCtx<GenericDataModel>,
+): Context.Context<ServicesOf<"action">> =>
   Context.make(Auth, ctx.auth).pipe(
+    Context.add(ActionCtx, ctx),
     Context.add(Scheduler, ctx.scheduler),
     Context.add(Runner, {
       runQuery: (reference, args) => ctx.runQuery(reference, args),
