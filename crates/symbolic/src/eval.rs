@@ -1379,14 +1379,6 @@ impl Program {
                             (None, None) => Value::Lib(callee.clone()),
                         })
                     }
-                    // `Predicate.isTagged(value, tag)`, or with the tag alone, what asks it.
-                    ("Predicate", "isTagged") => match (args.len(), first(&mut args), first(&mut args)) {
-                        (1, Value::Str(tag), _) => Ok(lib(Lib::Tagged(vec![tag], false))),
-                        (2.., value, Value::Str(tag)) => {
-                            Ok(Value::Bool(self.tag_of(&value).is_some_and(|held| held == tag)))
-                        }
-                        _ => unread(line, "Predicate.isTagged of something that is no tag"),
-                    },
                     // A relation is what it is declared with: what it is over, and when it holds.
                     ("Domain", "Relation") => Ok(first(&mut args)),
                     ("Domain" | "Layer", _) => Ok(Value::Undef),

@@ -1798,17 +1798,20 @@ impl<'m> Run<'m> {
                             let body = S::Val(body.clone());
                             self.call(&body, all, line)
                         }
-                        // `Predicate.isTagged(value, tag)`.
-                        Lib::Member(module, member)
-                            if self.program.names.text(*module) == "Predicate"
-                                && self.program.names.text(*member) == "isTagged" =>
-                        {
-                            match args.as_slice() {
-                                [value, S::Val(Value::Str(tag))] => {
-                                    self.tagged(value, std::slice::from_ref(tag))
+                        // `typeof value`: the kind a value the solver knows a part of is.
+                        Lib::Native("typeof") => {
+                            let kind = match args.first() {
+                                Some(S::Obj(_) | S::Arr(_) | S::List(_) | S::Dec(..) | S::Effect(..)) => {
+                                    "object"
                                 }
-                                _ => Err(gave_up()),
-                            }
+                                Some(S::Num(..)) => "number",
+                                Some(S::Big(_)) => "bigint",
+                                Some(S::Str(_)) => "string",
+                                Some(S::Bool(_)) => "boolean",
+                                Some(S::Fn(..)) => "function",
+                                _ => return Err(gave_up()),
+                            };
+                            Ok(S::Val(Value::str(kind)))
                         }
                         // A function of `effect/BigDecimal` given a decimal the solver knows:
                         // what its contract makes of the number and the scale.

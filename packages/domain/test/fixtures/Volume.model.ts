@@ -1,6 +1,7 @@
 import * as Domain from "@alchemy.run/domain";
 import * as Number from "effect/Number";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -47,6 +48,10 @@ export class Volume extends Domain.Aggregate("Volume", {
       ),
     ReadBackFails: (volume) =>
       Result.isFailure(Result.fromNullishOr(Option.getOrUndefined(volume.last), () => "never")),
+    // A tag asked of the option, with the value first and with the tag alone.
+    TaggedTurn: (volume) =>
+      Predicate.isTagged(volume.last, "Some") || Predicate.isTagged("None")(volume.last),
+    TaggedTurnOnce: (volume) => Predicate.isTagged(volume.last, "None"),
     // `Number.between` has no contract: a proof does not follow it.
     BetweenBounds: (volume) => Number.between(volume.at, { minimum: 0, maximum: 10 }),
   },

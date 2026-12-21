@@ -1014,196 +1014,6 @@
         "same": "native"
       }
     },
-    "Predicate": {
-      "and": {
-        "source": "67b0397131bf4fd2",
-        "same": true
-      },
-      "compose": {
-        "source": "694dc1d35579a437",
-        "same": true
-      },
-      "eqv": {
-        "source": "7b3c75e53df80c8e",
-        "same": true
-      },
-      "every": {
-        "source": "f639f828613562da",
-        "same": true
-      },
-      "hasProperty": {
-        "source": "705a4ee9f83004d5",
-        "same": false
-      },
-      "implies": {
-        "source": "49aa89de3dd45a0c",
-        "same": true
-      },
-      "isBigInt": {
-        "source": "cb065c51dbe5ee15",
-        "same": true
-      },
-      "isBoolean": {
-        "source": "3e188341502017f5",
-        "same": true
-      },
-      "isDate": {
-        "source": "05076d13dbf98239",
-        "same": false
-      },
-      "isError": {
-        "source": "9b13e667a2c4e70f",
-        "same": false
-      },
-      "isFunction": {
-        "source": "83abd35da6b7c3ab",
-        "same": true
-      },
-      "isIterable": {
-        "source": "ace36912676c889f",
-        "same": false
-      },
-      "isMap": {
-        "source": "5d89c27970eee197",
-        "same": false
-      },
-      "isNever": {
-        "source": "4dcf302f0690ef78",
-        "same": true
-      },
-      "isNotNull": {
-        "source": "c12697c27070b4ae",
-        "same": true
-      },
-      "isNotNullish": {
-        "source": "95deed61aa64ecf8",
-        "same": true
-      },
-      "isNotUndefined": {
-        "source": "1e3c2e0c408e2fd4",
-        "same": true
-      },
-      "isNull": {
-        "source": "afd8de9e92779c7e",
-        "same": true
-      },
-      "isNullish": {
-        "source": "49bd94e0e612b26c",
-        "same": true
-      },
-      "isNumber": {
-        "source": "cab821eb9fc47052",
-        "same": true
-      },
-      "isObject": {
-        "source": "a37e2cf93c58b6b8",
-        "same": true
-      },
-      "isObjectKeyword": {
-        "source": "9a73573f7d9689fd",
-        "same": true
-      },
-      "isObjectOrArray": {
-        "source": "fa89e52a305adc29",
-        "same": true
-      },
-      "isPromise": {
-        "source": "26082ac87862e1cb",
-        "same": false
-      },
-      "isPromiseLike": {
-        "source": "931aa293c7ea7522",
-        "same": false
-      },
-      "isPropertyKey": {
-        "source": "ff4592bf24fad603",
-        "same": true
-      },
-      "isReadonlyObject": {
-        "source": "9637e223b84e7870",
-        "same": true
-      },
-      "isRegExp": {
-        "source": "747f9f77a2b0ba49",
-        "same": false
-      },
-      "isSet": {
-        "source": "222a7bc5d6e58d37",
-        "same": false
-      },
-      "isString": {
-        "source": "0815d71942c1016b",
-        "same": true
-      },
-      "isSymbol": {
-        "source": "ea11b7247399fb13",
-        "same": true
-      },
-      "isTagged": {
-        "source": "30c964c32980dc36",
-        "same": "native"
-      },
-      "isTruthy": {
-        "source": "4e466a15e553bc67",
-        "same": true
-      },
-      "isTupleOf": {
-        "source": "d54bbbe6a419c79a",
-        "same": true
-      },
-      "isTupleOfAtLeast": {
-        "source": "ed965af9a8fc1e60",
-        "same": true
-      },
-      "isUint8Array": {
-        "source": "10452f690f09cdb4",
-        "same": false
-      },
-      "isUndefined": {
-        "source": "0c8aca71b6a8cae8",
-        "same": true
-      },
-      "isUnknown": {
-        "source": "9f3b9580fe641e92",
-        "same": true
-      },
-      "mapInput": {
-        "source": "f09b723d95842fe3",
-        "same": true
-      },
-      "nand": {
-        "source": "51afa189c19d16fb",
-        "same": true
-      },
-      "nor": {
-        "source": "62433d76ef8967e6",
-        "same": true
-      },
-      "not": {
-        "source": "c53ec19443bc1b09",
-        "same": true
-      },
-      "or": {
-        "source": "c04c3c8f34a2a51e",
-        "same": true
-      },
-      "some": {
-        "source": "4a7702a674248f86",
-        "same": true
-      },
-      "Struct": {
-        "source": "87ceef58f590fb8a",
-        "same": false
-      },
-      "Tuple": {
-        "source": "3d6e4d9d6c19a512",
-        "same": true
-      },
-      "xor": {
-        "source": "8e29e230453ea783",
-        "same": true
-      }
-    },
     "Optic": {
       "entries": {
         "source": "30a532ee050a5dfe",
@@ -2198,6 +2008,196 @@
       },
       "min": {
         "source": "843bad99caf257d9",
+        "same": true
+      }
+    },
+    "Predicate": {
+      "and": {
+        "source": "67b0397131bf4fd2",
+        "same": true
+      },
+      "compose": {
+        "source": "694dc1d35579a437",
+        "same": true
+      },
+      "eqv": {
+        "source": "7b3c75e53df80c8e",
+        "same": true
+      },
+      "every": {
+        "source": "f639f828613562da",
+        "same": true
+      },
+      "hasProperty": {
+        "source": "705a4ee9f83004d5",
+        "same": false
+      },
+      "implies": {
+        "source": "49aa89de3dd45a0c",
+        "same": true
+      },
+      "isBigInt": {
+        "source": "cb065c51dbe5ee15",
+        "same": true
+      },
+      "isBoolean": {
+        "source": "3e188341502017f5",
+        "same": true
+      },
+      "isDate": {
+        "source": "05076d13dbf98239",
+        "same": false
+      },
+      "isError": {
+        "source": "9b13e667a2c4e70f",
+        "same": false
+      },
+      "isFunction": {
+        "source": "83abd35da6b7c3ab",
+        "same": true
+      },
+      "isIterable": {
+        "source": "ace36912676c889f",
+        "same": false
+      },
+      "isMap": {
+        "source": "5d89c27970eee197",
+        "same": false
+      },
+      "isNever": {
+        "source": "4dcf302f0690ef78",
+        "same": true
+      },
+      "isNotNull": {
+        "source": "c12697c27070b4ae",
+        "same": true
+      },
+      "isNotNullish": {
+        "source": "95deed61aa64ecf8",
+        "same": true
+      },
+      "isNotUndefined": {
+        "source": "1e3c2e0c408e2fd4",
+        "same": true
+      },
+      "isNull": {
+        "source": "afd8de9e92779c7e",
+        "same": true
+      },
+      "isNullish": {
+        "source": "49bd94e0e612b26c",
+        "same": true
+      },
+      "isNumber": {
+        "source": "cab821eb9fc47052",
+        "same": true
+      },
+      "isObject": {
+        "source": "a37e2cf93c58b6b8",
+        "same": true
+      },
+      "isObjectKeyword": {
+        "source": "9a73573f7d9689fd",
+        "same": true
+      },
+      "isObjectOrArray": {
+        "source": "fa89e52a305adc29",
+        "same": true
+      },
+      "isPromise": {
+        "source": "26082ac87862e1cb",
+        "same": false
+      },
+      "isPromiseLike": {
+        "source": "931aa293c7ea7522",
+        "same": false
+      },
+      "isPropertyKey": {
+        "source": "ff4592bf24fad603",
+        "same": true
+      },
+      "isReadonlyObject": {
+        "source": "9637e223b84e7870",
+        "same": true
+      },
+      "isRegExp": {
+        "source": "747f9f77a2b0ba49",
+        "same": false
+      },
+      "isSet": {
+        "source": "222a7bc5d6e58d37",
+        "same": false
+      },
+      "isString": {
+        "source": "0815d71942c1016b",
+        "same": true
+      },
+      "isSymbol": {
+        "source": "ea11b7247399fb13",
+        "same": true
+      },
+      "isTagged": {
+        "source": "30c964c32980dc36",
+        "same": "contract"
+      },
+      "isTruthy": {
+        "source": "4e466a15e553bc67",
+        "same": true
+      },
+      "isTupleOf": {
+        "source": "d54bbbe6a419c79a",
+        "same": true
+      },
+      "isTupleOfAtLeast": {
+        "source": "ed965af9a8fc1e60",
+        "same": true
+      },
+      "isUint8Array": {
+        "source": "10452f690f09cdb4",
+        "same": false
+      },
+      "isUndefined": {
+        "source": "0c8aca71b6a8cae8",
+        "same": true
+      },
+      "isUnknown": {
+        "source": "9f3b9580fe641e92",
+        "same": true
+      },
+      "mapInput": {
+        "source": "f09b723d95842fe3",
+        "same": true
+      },
+      "nand": {
+        "source": "51afa189c19d16fb",
+        "same": true
+      },
+      "nor": {
+        "source": "62433d76ef8967e6",
+        "same": true
+      },
+      "not": {
+        "source": "c53ec19443bc1b09",
+        "same": true
+      },
+      "or": {
+        "source": "c04c3c8f34a2a51e",
+        "same": true
+      },
+      "some": {
+        "source": "4a7702a674248f86",
+        "same": true
+      },
+      "Struct": {
+        "source": "87ceef58f590fb8a",
+        "same": false
+      },
+      "Tuple": {
+        "source": "3d6e4d9d6c19a512",
+        "same": true
+      },
+      "xor": {
+        "source": "8e29e230453ea783",
         "same": true
       }
     },

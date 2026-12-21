@@ -320,11 +320,6 @@ pub const ROWS: &[Row] = &[
     runs("library", "Stream.runHead", ""),
     runs("library", "Stream.runCollect", ""),
     runs("library", "Stream.runDrain", ""),
-    runs(
-        "library",
-        "Predicate.isTagged",
-        "with the value first, or the tag alone",
-    ),
     runs("library", "Optic.id", ""),
     runs("library", "Optic.makeIso", ""),
     runs("library", "Optic.makeLens", ""),

@@ -6,6 +6,7 @@ import * as EffectBigDecimal from "effect/BigDecimal";
 import * as EffectDateTime from "effect/DateTime";
 import * as EffectNumber from "effect/Number";
 import * as EffectOption from "effect/Option";
+import * as EffectPredicate from "effect/Predicate";
 import * as EffectResult from "effect/Result";
 
 // The engine reads a few functions of `effect` from a contract (`crates/symbolic/contracts`):
@@ -277,6 +278,20 @@ it("each function of a contract gives what effect gives, on every value at an ed
       clamp: [decimals, ranges],
       between: [decimals, ranges],
     })),
+    ...(await holds("Predicate", EffectPredicate as unknown as Record<string, unknown>, {
+      isTagged: [
+        [
+          ...values,
+          { _tag: "A" },
+          { _tag: "B", a: 1 },
+          { _tag: 1 },
+          Object.assign(() => 1, { _tag: "A" }),
+          EffectOption.some(1),
+          EffectResult.fail("A"),
+        ],
+        ["A", "Some", "Failure", 1, ""],
+      ],
+    })),
     ...(await holds("Number", EffectNumber as unknown as Record<string, unknown>, {
       clamp: [
         numbers,
@@ -296,7 +311,7 @@ it("each function of a contract gives what effect gives, on every value at an ed
 
 it("every contract is held to effect here", () => {
   // A contract no case above calls is not checked against effect: say so.
-  const held = new Set(["Option", "Number", "Result", "DateTime", "BigDecimal"]);
+  const held = new Set(["Option", "Number", "Result", "DateTime", "BigDecimal", "Predicate"]);
   const written = fs
     .readdirSync(contracts)
     .filter((file) => file.endsWith(".ts"))

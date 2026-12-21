@@ -325,6 +325,8 @@ it.effect(
         "Volume.NeverTurned": "broken",
         "Volume.ReadBackInRange": "proved",
         "Volume.ReadBackFails": "broken",
+        "Volume.TaggedTurn": "proved",
+        "Volume.TaggedTurnOnce": "broken",
         // A function of the library with no contract is run only on what is known whole: the
         // rule is held by the search alone.
         "Volume.BetweenBounds": "checked",
