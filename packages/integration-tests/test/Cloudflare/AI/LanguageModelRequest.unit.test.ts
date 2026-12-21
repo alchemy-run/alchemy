@@ -192,7 +192,7 @@ describe("Workers AI request preparation", () => {
   );
 
   test.effect(
-    "generateObject sends OpenAI's json_schema wrapper by default",
+    "generateObject sends the json_schema wrapper and decodes its null optionals",
     () => {
       // A model answering the sent schema returns `null` for the optional field.
       const { requests, layer } = capture(undefined, {
@@ -210,7 +210,7 @@ describe("Workers AI request preparation", () => {
         expect(result.value).toEqual({ mood: "sad" });
         expect(requests[0]?.response_format).toEqual({
           type: "json_schema",
-          json_schema: { name: "mood_report", schema: MoodJsonSchema, strict: true },
+          json_schema: { name: "mood_report", schema: MoodJsonSchema },
         });
       }).pipe(Effect.provide(layer));
     },
@@ -218,17 +218,21 @@ describe("Workers AI request preparation", () => {
   );
 
   test.effect(
-    "generateObject sends the bare JSON Schema to JSON mode models",
+    "older models get the same wrapper and answer in the native response field",
     () => {
       const { requests, layer } = capture(undefined, {
         response: { response: { mood: "happy", note: "sunny" } },
       });
       return Effect.gen(function* () {
-        const result = yield* LanguageModel.generateObject({ prompt: "hi", schema: Mood });
+        const result = yield* LanguageModel.generateObject({
+          prompt: "hi",
+          schema: Mood,
+          objectName: "mood_report",
+        });
         expect(result.value).toEqual({ mood: "happy", note: "sunny" });
         yield* LanguageModel.generateText({ prompt: "hi" });
         expect(requests.map((r) => r.response_format)).toEqual([
-          { type: "json_schema", json_schema: MoodJsonSchema },
+          { type: "json_schema", json_schema: { name: "mood_report", schema: MoodJsonSchema } },
           undefined,
         ]);
       }).pipe(Effect.provide(layer));

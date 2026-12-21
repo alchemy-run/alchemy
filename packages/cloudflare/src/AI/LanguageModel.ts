@@ -112,7 +112,6 @@ export const makeLanguageModel = ({
       generateText: (options) =>
         Effect.gen(function* () {
           const body = yield* toRequestBody({
-            model,
             options,
             parameters,
             stream: false,
@@ -130,7 +129,6 @@ export const makeLanguageModel = ({
           Effect.gen(function* () {
             const idGen = yield* IdGenerator.IdGenerator;
             const body = yield* toRequestBody({
-              model,
               options,
               parameters,
               stream: true,
@@ -184,8 +182,7 @@ type WorkersAiToolChoice =
 
 interface WorkersAiResponseFormat {
   readonly type: "json_schema";
-  /** `{ name, schema, strict }`, or the bare JSON Schema for {@link BARE_JSON_SCHEMA_MODELS}. */
-  readonly json_schema: unknown;
+  readonly json_schema: { readonly name: string; readonly schema: unknown };
 }
 
 interface WorkersAiInputs {
@@ -361,31 +358,11 @@ const prepareTools = (
 // ---------------------------------------------------------------------------
 
 /**
- * Models whose `response_format.json_schema` is the JSON Schema itself, as in
- * the Workers AI JSON mode docs. Every other model takes OpenAI's
- * `{ name, schema, strict }` wrapper and rejects a bare schema for lacking
- * `name`. Sources: each model's input schema in Cloudflare's model catalog
- * (cloudflare-docs `src/content/workers-ai-models/*.json`) and the JSON mode
- * docs' supported-model list.
+ * Workers AI's `response_format`. Every `@cf/` model takes OpenAI's
+ * `{ name, schema }` wrapper, without the OpenAI-only `strict` flag, as
+ * Cloudflare's Agents SDK sends it through the same `env.AI.run` call.
  */
-const BARE_JSON_SCHEMA_MODELS: ReadonlySet<string> = new Set([
-  "@cf/aisingapore/gemma-sea-lion-v4-27b-it",
-  "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
-  "@cf/ibm-granite/granite-4.0-h-micro",
-  "@cf/meta/llama-3-8b-instruct",
-  "@cf/meta/llama-3.1-8b-instruct",
-  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-  "@cf/meta/llama-4-scout-17b-16e-instruct",
-  "@cf/mistral/mistral-7b-instruct-v0.2-lora",
-  "@cf/openai/gpt-oss-120b",
-  "@cf/openai/gpt-oss-20b",
-  "@cf/qwen/qwen2.5-coder-32b-instruct",
-  "@hf/nousresearch/hermes-2-pro-mistral-7b",
-  "@hf/thebloke/deepseek-coder-6.7b-instruct-awq",
-]);
-
 const toResponseFormat = (
-  model: string,
   responseFormat: AiLanguageModel.ProviderOptions["responseFormat"],
   method: "generateText" | "streamText",
 ): Effect.Effect<WorkersAiResponseFormat | undefined, AiError.AiError> => {
@@ -406,28 +383,24 @@ const toResponseFormat = (
   }).pipe(
     Effect.map((schema) => ({
       type: "json_schema" as const,
-      json_schema: BARE_JSON_SCHEMA_MODELS.has(model)
-        ? schema
-        : { name: responseFormat.objectName, schema, strict: true },
+      json_schema: { name: responseFormat.objectName, schema },
     })),
   );
 };
 
 const toRequestBody = ({
-  model,
   options,
   parameters,
   stream,
   method,
 }: {
-  readonly model: string;
   readonly options: AiLanguageModel.ProviderOptions;
   readonly parameters: LanguageModelOptions["parameters"];
   readonly stream: boolean;
   readonly method: "generateText" | "streamText";
 }): Effect.Effect<WorkersAiInputs, AiError.AiError> =>
   Effect.gen(function* () {
-    const response_format = yield* toResponseFormat(model, options.responseFormat, method);
+    const response_format = yield* toResponseFormat(options.responseFormat, method);
     const messages = convertPromptToMessages(options.prompt);
     const { tools, tool_choice } = prepareTools(options.tools, options.toolChoice);
     return {
