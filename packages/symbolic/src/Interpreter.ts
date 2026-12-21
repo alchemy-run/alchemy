@@ -2290,9 +2290,12 @@ export const makeUnsafe = (
       if (setter && !Object.hasOwn(object.fields, name))
         return Effect.asVoid(call(bound(setter, object), [value], site));
       (object.fields as Record<string, V>)[name] = value;
-    } else if (typeof key.value === "number" && Number.isInteger(key.value) && key.value >= 0)
+    } else if (typeof key.value === "number" && Number.isInteger(key.value) && key.value >= 0) {
+      // A place past the end leaves a hole before it, which the array's methods skip.
+      if (key.value > object.items.length)
+        return fail(site, "writes an array past its end, which leaves a hole");
       (object.items as Array<V>)[key.value] = value;
-    else return fail(site, "writes an array at a place that is not an index");
+    } else return fail(site, "writes an array at a place that is not an index");
     return Effect.void;
   };
 
