@@ -1,4 +1,5 @@
 import type * as workers from "@distilled.cloud/cloudflare/workers";
+import { Debug as DistilledDebug } from "@distilled.cloud/core/telemetry";
 import type * as Output from "alchemy/Output";
 import type { Rpc } from "alchemy/Rpc";
 import { isYieldableEffectLike } from "alchemy/Util/effect";
@@ -246,6 +247,18 @@ export const toUploadBindings = (bindings: ReadonlyArray<WorkerBinding>): Array<
           ? [revealSecretKey(binding)]
           : [binding],
   );
+
+/**
+ * The SDK's debug hooks can log upload metadata before serialization.
+ * Its secret_key wire schema does not mark the key material sensitive.
+ * Keep normal operation tracing but omit SDK debug hooks for these uploads.
+ */
+export const withoutSecretKeyUploadDebug =
+  (bindings: ReadonlyArray<{ readonly type: string }> | undefined) =>
+  <A, E, R>(upload: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    bindings?.some((binding) => binding.type === "secret_key")
+      ? Effect.provideService(upload, DistilledDebug, undefined)
+      : upload;
 
 /** A Worker binding as {@link toUploadBindings} prepares it for a live upload. */
 export type UploadBinding =

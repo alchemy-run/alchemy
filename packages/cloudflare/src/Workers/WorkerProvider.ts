@@ -84,6 +84,7 @@ import {
   type WorkerBinding,
   type WorkerSettingsBinding,
   toUploadBindings,
+  withoutSecretKeyUploadDebug,
 } from "./WorkerBinding.ts";
 import { createWorkerName } from "./WorkerName.ts";
 class MissingDurableObjects extends Data.TaggedError("MissingDurableObjects")<{
@@ -1029,7 +1030,7 @@ export const putWorkerScript = (params: {
         Effect.tapError(warnScriptStartupCpuLimit(params.scriptName)),
         Effect.retry({ while: retryableScriptPut, schedule: bindingTargetNotFoundRetrySchedule() }),
       );
-  });
+  }).pipe(withoutSecretKeyUploadDebug(params.metadata.bindings));
 
 /**
  * The shape a dispatch-namespace Worker's upload records as its
@@ -3047,6 +3048,7 @@ export const LiveWorkerProvider = () =>
             files: bundle.files,
           })
           .pipe(
+            withoutSecretKeyUploadDebug(metadataBindings),
             Effect.tapError(warnScriptStartupCpuLimit(parentName)),
             Effect.retry({
               while: retryableScriptVersion,
@@ -4235,6 +4237,7 @@ export const LiveWorkerProvider = () =>
               files: bundle.files,
             })
             .pipe(
+              withoutSecretKeyUploadDebug(metadata.bindings),
               Effect.tapError(warnScriptStartupCpuLimit(name)),
               Effect.retry({
                 while: retryableScriptVersion,
