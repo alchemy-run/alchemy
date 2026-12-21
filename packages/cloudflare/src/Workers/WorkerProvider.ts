@@ -335,6 +335,20 @@ const bindingsToPreviewEnv = (bindings: WireWorkerBinding[]): workersUnstable.Wo
   return env;
 };
 
+/** Upload a preview with the same secret binding debug policy as a normal Worker. */
+export const putWorkerPreviewDeployment = (
+  request: Omit<workersUnstable.CreatePreviewDeploymentRequest, "metadata"> & {
+    metadata: Omit<workersUnstable.CreatePreviewDeploymentMetadata, "bindings" | "env">;
+  },
+  bindings: WireWorkerBinding[],
+) =>
+  workersUnstable
+    .createPreviewDeployment({
+      ...request,
+      metadata: { ...request.metadata, env: bindingsToPreviewEnv(bindings) },
+    })
+    .pipe(withoutSecretKeyUploadDebug(bindings));
+
 /** A Preview's cache options: the Preview API requires `enabled`. */
 const previewCacheOptions = (
   cache: WorkerCache | undefined,
@@ -3472,28 +3486,30 @@ export const LiveWorkerProvider = () =>
         yield* session.note(`Uploading Preview ${previewName} of ${parentName} ...`, {
           kind: "status",
         });
-        const deployment = yield* workersUnstable.createPreviewDeployment({
-          accountId,
-          workerId: parentName,
-          previewId: previewResource.id,
-          metadata: {
-            mainModule: bundle.main!,
-            assets: metadataAssets,
-            compatibilityDate: compatibility.date,
-            compatibilityFlags: compatibility.flags,
-            cacheOptions: previewCacheOptions(news.cache ?? getCacheBinding(bindings)),
-            annotations,
-            migrations,
-            containers: containers.length > 0 ? containers : undefined,
-            limits: news.limits,
-            placement: news.placement,
-            exports: nonEmptyExports(
-              yield* workerEntrypointExports(parentName, news.entrypoints, classNames),
-            ),
-            env: bindingsToPreviewEnv(metadataBindings),
+        const deployment = yield* putWorkerPreviewDeployment(
+          {
+            accountId,
+            workerId: parentName,
+            previewId: previewResource.id,
+            metadata: {
+              mainModule: bundle.main!,
+              assets: metadataAssets,
+              compatibilityDate: compatibility.date,
+              compatibilityFlags: compatibility.flags,
+              cacheOptions: previewCacheOptions(news.cache ?? getCacheBinding(bindings)),
+              annotations,
+              migrations,
+              containers: containers.length > 0 ? containers : undefined,
+              limits: news.limits,
+              placement: news.placement,
+              exports: nonEmptyExports(
+                yield* workerEntrypointExports(parentName, news.entrypoints, classNames),
+              ),
+            },
+            files: bundle.files,
           },
-          files: bundle.files,
-        });
+          metadataBindings,
+        );
 
         const durableObjectNamespaces =
           classNames.length > 0

@@ -2,7 +2,10 @@ import {
   toUploadBindings,
   withoutSecretKeyUploadDebug,
 } from "@alchemy.run/cloudflare/Workers/WorkerBinding";
-import { putWorkerScript } from "@alchemy.run/cloudflare/Workers/WorkerProvider";
+import {
+  putWorkerPreviewDeployment,
+  putWorkerScript,
+} from "@alchemy.run/cloudflare/Workers/WorkerProvider";
 import { expect, test } from "@alchemy.run/test";
 import { apiTokenCredentials, Credentials } from "@distilled.cloud/cloudflare/Credentials";
 import * as workers from "@distilled.cloud/cloudflare/workers";
@@ -40,7 +43,16 @@ test.effect(
               success: true,
               errors: [],
               messages: [],
-              result: { id: "test-version" },
+              result: new URL(request.url).pathname.includes("/previews/")
+                ? {
+                    id: "test-preview-deployment",
+                    author_email: "",
+                    author_id: "fixture",
+                    created_on: "2026-01-01T00:00:00Z",
+                    number: 1,
+                    urls: [],
+                  }
+                : { id: "test-version" },
             }),
           );
         }),
@@ -74,6 +86,13 @@ test.effect(
         },
       };
       const exposesKey = () => records.some((text) => text.includes(raw) || text.includes(jwk));
+      const preview = {
+        accountId: upload.accountId,
+        workerId: upload.scriptName,
+        previewId: "preview-fixture",
+        files: upload.files,
+        metadata: { mainModule: upload.metadata.mainModule },
+      };
       yield* Effect.gen(function* () {
         // Negative control: the pin's default debug schemas lack secret_key sensitivity.
         yield* workers.updateLegacyScript(upload);
@@ -85,10 +104,18 @@ test.effect(
         yield* workers
           .createLegacyScriptVersion(upload)
           .pipe(withoutSecretKeyUploadDebug(upload.metadata.bindings));
+        const deployment = yield* putWorkerPreviewDeployment(preview, upload.metadata.bindings);
+        expect(deployment.id).toBe("test-preview-deployment");
         expect(exposesKey()).toBe(false);
-        expect(wire.slice(1, 4).map(({ raw, jwk }) => raw && jwk)).toEqual([true, true, true]);
+        expect(wire.slice(1, 5).map(({ raw, jwk }) => raw && jwk)).toEqual([
+          true,
+          true,
+          true,
+          true,
+        ]);
         expect(wire[2]?.route.includes("/dispatch/namespaces/dispatch-fixture/")).toBe(true);
         expect(wire[3]?.route.endsWith("/versions")).toBe(true);
+        expect(wire[4]?.route.endsWith("/previews/preview-fixture/deployments")).toBe(true);
 
         yield* putWorkerScript({
           ...upload,
@@ -98,6 +125,13 @@ test.effect(
             bindings: [{ type: "plain_text", name: "ORDINARY", text: visible }],
           },
         });
+        expect(records.some((text) => text.includes(visible))).toBe(true);
+        expect(exposesKey()).toBe(false);
+
+        records.length = 0;
+        yield* putWorkerPreviewDeployment(preview, [
+          { type: "plain_text", name: "ORDINARY", text: visible },
+        ]);
         expect(records.some((text) => text.includes(visible))).toBe(true);
         expect(exposesKey()).toBe(false);
       }).pipe(
