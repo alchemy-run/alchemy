@@ -72,9 +72,10 @@ test.provider(
       const plan = yield* stack.plan(inProject({}));
       expect(plan.resources.IngestKey.action).toBe("noop");
 
-      // An unchanged redeploy keeps the same key.
-      const again = yield* stack.deploy(inProject({}));
+      // A forced redeploy runs reconcile, which keeps the same key.
+      const again = yield* stack.deploy(inProject({}), { force: true });
       expect(again.ingestKeyId).toBe(key.ingestKeyId);
+      expect(again.url ? Redacted.value(again.url) : "").toBe(url);
 
       // Delete it while its project stays: a deleted project hides what was in it.
       yield* stack.deploy(Braintrust.Project("Project", {}));
