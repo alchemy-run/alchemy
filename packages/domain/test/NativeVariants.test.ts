@@ -218,5 +218,7 @@ it.effect(
       expect(proved).toBeGreaterThan(300);
       expect(broken).toBeGreaterThan(300);
     }).pipe(Effect.provide(NodeServices.layer)),
-  1_800_000,
+  // A rule that joins lists by id is followed through every command, where it was given up
+  // on before: under coverage on a slow runner this takes past half an hour.
+  2_700_000,
 );
