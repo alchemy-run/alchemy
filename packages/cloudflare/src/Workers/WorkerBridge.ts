@@ -47,6 +47,8 @@ const buildOptions: SharedBuildOptions = {
 
 /**
  * Makes the WorkerEntrypoint class and bridges to Effect fetch and RPC calls.
+ * Pass `observe` from a hand-written entry (`isExternal: true`) to trace build
+ * and cleanup phases. The generated entry leaves observation off.
  */
 export const makeWorkerBridge = (
   Base: typeof WorkerEntrypoint | typeof DurableObject,
@@ -83,6 +85,8 @@ export const makeWorkerBridge = (
  * is the class the generated entry exports as `Gateway`. Each call runs
  * through the same per-event pipeline as the default export (a request
  * scope, telemetry, `WorkerExecutionContext` with this call's `ctx.props`).
+ * A hand-written entry (`isExternal: true`) can pass `observe` here to trace
+ * calls to its named entrypoints. The generated entry leaves observation off.
  */
 export const makeEntrypointBridge = (
   Base: typeof WorkerEntrypoint,
