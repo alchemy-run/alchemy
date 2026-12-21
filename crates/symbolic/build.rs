@@ -132,7 +132,7 @@ fn declared(source: &str) -> HashMap<String, Vec<&str>> {
 
 /// A contract as the prelude takes it: its text, with what it imports from `effect/<Module>`
 /// taken from the module of the prelude, and the names it exports.
-fn contracted(text: &str) -> (String, Vec<String>) {
+fn contracted(text: &str, own: &str) -> (String, Vec<String>) {
     let mut out = String::with_capacity(text.len());
     let mut names = Vec::new();
     for line in text.lines() {
@@ -143,6 +143,10 @@ fn contracted(text: &str) -> (String, Vec<String>) {
             Some(at) if line.starts_with("import ") => {
                 let rest = &line[at + "from \"effect/".len()..];
                 let module = rest.split('"').next().unwrap_or("");
+                // What the contract takes from the module it is merged into is there already.
+                if module == own {
+                    continue;
+                }
                 format!("{}from \"./{module}.ts\";", &line[..at])
             }
             _ => line.to_string(),
@@ -200,7 +204,7 @@ fn main() {
         let port = fs::read_to_string(&file).expect("a port");
         // What a contract says a function does takes the place of the port's own.
         let contract = fs::read_to_string(manifest.join("contracts").join(format!("{module}.ts")))
-            .map(|text| contracted(&text))
+            .map(|text| contracted(&text, module))
             .unwrap_or_default();
         let replaced: std::collections::HashSet<&str> = contract.1.iter().map(String::as_str).collect();
         written_by_contracts.extend(contract.1.iter().map(|name| (module.to_string(), name.clone())));

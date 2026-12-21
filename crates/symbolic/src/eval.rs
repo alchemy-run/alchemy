@@ -5686,6 +5686,8 @@ pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
                 && at(xmax, |a, b| a < b)?
         }
         (Type::Big { .. }, _) => false,
+        (Type::Decimal, Value::Obj(obj)) => obj.class.is_some_and(|class| names.text(class) == "#BigDecimal"),
+        (Type::Decimal, _) => false,
         (Type::Struct { fields, .. }, Value::Obj(obj)) => {
             let mut is = Some(true);
             for (name, inner) in fields {

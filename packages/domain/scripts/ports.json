@@ -4306,11 +4306,11 @@
     "BigDecimal": {
       "abs": {
         "source": "780b1aafc57f1a95",
-        "same": true
+        "same": "contract"
       },
       "between": {
         "source": "a566ec7c8c53bd62",
-        "same": true
+        "same": "contract"
       },
       "ceil": {
         "source": "74112c1804c92a11",
@@ -4318,7 +4318,7 @@
       },
       "clamp": {
         "source": "a1a035fc5bebd7d3",
-        "same": true
+        "same": "contract"
       },
       "digitAt": {
         "source": "ab71747c33c724c7",
@@ -4334,11 +4334,11 @@
       },
       "equals": {
         "source": "2bcb10b726ee014b",
-        "same": true
+        "same": "contract"
       },
       "Equivalence": {
         "source": "d92a67600f96dbc5",
-        "same": true
+        "same": "contract"
       },
       "floor": {
         "source": "1fa6ab7a9b74a83e",
@@ -4374,11 +4374,11 @@
       },
       "isGreaterThan": {
         "source": "6b5e4d54ffeaad3e",
-        "same": true
+        "same": "contract"
       },
       "isGreaterThanOrEqualTo": {
         "source": "169296a1d6ddd0f7",
-        "same": true
+        "same": "contract"
       },
       "isInteger": {
         "source": "2076d17227320d2c",
@@ -4386,23 +4386,23 @@
       },
       "isLessThan": {
         "source": "d4293faa77fe08ee",
-        "same": true
+        "same": "contract"
       },
       "isLessThanOrEqualTo": {
         "source": "ff0a9df1fe36dd26",
-        "same": true
+        "same": "contract"
       },
       "isNegative": {
         "source": "32d0631d5762aaf4",
-        "same": true
+        "same": "contract"
       },
       "isPositive": {
         "source": "e459642671f3b2d3",
-        "same": true
+        "same": "contract"
       },
       "isZero": {
         "source": "1da6f95b50027748",
-        "same": true
+        "same": "contract"
       },
       "make": {
         "source": "1a153e91a0b4578d",
@@ -4414,15 +4414,15 @@
       },
       "max": {
         "source": "3a2fae86f78f67d1",
-        "same": true
+        "same": "contract"
       },
       "min": {
         "source": "68e3b6740633140c",
-        "same": true
+        "same": "contract"
       },
       "multiply": {
         "source": "8674bf05a7f167b8",
-        "same": true
+        "same": "contract"
       },
       "multiplyAll": {
         "source": "2ab70586bc4f1ca2",
@@ -4430,7 +4430,7 @@
       },
       "negate": {
         "source": "db82cfd6c8f18973",
-        "same": true
+        "same": "contract"
       },
       "normalize": {
         "source": "903516ce2ceb1774",
@@ -4438,7 +4438,7 @@
       },
       "Order": {
         "source": "347a09641ddefd4a",
-        "same": true
+        "same": "contract"
       },
       "remainder": {
         "source": "fac8bf1b55a3a898",
@@ -4462,15 +4462,15 @@
       },
       "sign": {
         "source": "da822ae2728b03c2",
-        "same": true
+        "same": "contract"
       },
       "subtract": {
         "source": "5f36cc786d5404b6",
-        "same": true
+        "same": "contract"
       },
       "sum": {
         "source": "a2a49252b41ee32a",
-        "same": true
+        "same": "contract"
       },
       "sumAll": {
         "source": "c8aa388db1dc9962",

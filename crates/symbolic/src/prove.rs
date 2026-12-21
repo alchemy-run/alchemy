@@ -43,6 +43,9 @@ enum S {
     Num(String, bool),
     /// A `bigint` the solver knows as a whole number of any size.
     Big(String),
+    /// A `BigDecimal` the solver knows as the exact number it is, and its scale: what the
+    /// contract of `effect/BigDecimal` says each function makes of the two.
+    Dec(String, String),
     Str(String),
     Obj(Arc<SObj>),
     Arr(Arc<Vec<S>>),
@@ -719,6 +722,13 @@ impl<'m> Run<'m> {
         if let (Some(a), Some(b)) = (self.bigint(then), self.bigint(otherwise)) {
             return Some(S::Big(format!("(ite {test} {a} {b})")));
         }
+        if matches!(then, S::Dec(..)) || matches!(otherwise, S::Dec(..)) {
+            let ((a, x), (b, y)) = (self.decimal_of(then)?, self.decimal_of(otherwise)?);
+            return Some(S::Dec(
+                format!("(ite {test} {a} {b})"),
+                format!("(ite {test} {x} {y})"),
+            ));
+        }
         None
     }
 
@@ -821,6 +831,16 @@ impl<'m> Run<'m> {
                 }
                 S::Big(name)
             }
+            // Any number at all, held exactly: a proof of it holds of every decimal.
+            Type::Decimal => {
+                let (worth, scale) = (
+                    self.name(&format!("{hint}.worth")),
+                    self.name(&format!("{hint}.scale")),
+                );
+                self.declared.push(format!("(declare-const {worth} Real)"));
+                self.declared.push(format!("(declare-const {scale} Int)"));
+                S::Dec(worth, scale)
+            }
             Type::Struct { fields, .. } => {
                 let mut made = Vec::with_capacity(fields.len());
                 for (key, inner) in fields {
@@ -889,6 +909,7 @@ impl<'m> Run<'m> {
             S::Num(term, _) | S::Big(term) => Truth::Term(format!("(not (= {term} 0))")),
             S::Str(term) => Truth::Term(format!("(not (= {term} \"\"))")),
             S::Obj(_)
+            | S::Dec(..)
             | S::Arr(_)
             | S::Fn(..)
             | S::Effect(..)
@@ -912,6 +933,115 @@ impl<'m> Run<'m> {
             S::Val(Value::Num(value)) => number(*value),
             _ => None,
         }
+    }
+
+    /// A decimal as the exact number it is and its scale, each a term: one the solver knows,
+    /// or one made of a `bigint` the solver knows at a scale that is known.
+    fn decimal_of(&self, value: &S) -> Option<(String, String)> {
+        let made =
+            |class: Option<Sym>| class.is_some_and(|class| self.program.names.text(class) == "#BigDecimal");
+        let (digits, scale) = match value {
+            S::Dec(worth, scale) => return Some((worth.clone(), scale.clone())),
+            S::Val(Value::Obj(obj)) if made(obj.class) => (
+                S::Val(obj.get(self.program.names.find("value")?)?.clone()),
+                obj.get(self.program.names.find("scale")?)?.clone(),
+            ),
+            S::Obj(obj) if made(obj.class) => match obj.get(self.program.names.find("scale")?)? {
+                S::Val(scale) => (obj.get(self.program.names.find("value")?)?.clone(), scale.clone()),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let Value::Num(scale) = scale else { return None };
+        if scale.fract() != 0.0 || scale.abs() > 400.0 {
+            return None;
+        }
+        let digits = self.bigint(&digits)?;
+        let power = whole_term(&num_traits::Pow::pow(Whole::from(10u8), scale.abs() as u32));
+        let worth = if scale >= 0.0 {
+            format!("(/ (to_real {digits}) {power}.0)")
+        } else {
+            format!("(to_real (* {digits} {power}))")
+        };
+        Some((worth, whole_term(&Whole::from(scale as i64))))
+    }
+
+    /// `BigDecimal.<member>(...args)` where a decimal given is one the solver knows: what the
+    /// contract makes of each decimal's exact number and scale. A function the contract says
+    /// nothing of this way, or one given only part of what it takes, is not followed.
+    fn decimals(&mut self, member: &str, args: &[S]) -> P<S> {
+        let decimal = |run: &Self, at: usize| {
+            args.get(at)
+                .and_then(|arg| run.decimal_of(arg))
+                .ok_or_else(gave_up)
+        };
+        let bounds = |run: &Self| -> P<((String, String), (String, String))> {
+            let options = args.get(1).ok_or_else(gave_up)?;
+            let field = |name: &str| -> P<(String, String)> {
+                let key = run.program.names.find(name).ok_or_else(gave_up)?;
+                run.decimal_of(&run.member(options, key)?).ok_or_else(gave_up)
+            };
+            Ok((field("minimum")?, field("maximum")?))
+        };
+        let compare = |(a, _): &(String, String), (b, _): &(String, String)| {
+            format!("(ite (< {a} {b}) (- 1) (ite (> {a} {b}) 1 0))")
+        };
+        let pick = |test: String, (a, x): &(String, String), (b, y): &(String, String)| {
+            S::Dec(format!("(ite {test} {a} {b})"), format!("(ite {test} {x} {y})"))
+        };
+        let unary = matches!(
+            member,
+            "negate" | "abs" | "sign" | "isZero" | "isNegative" | "isPositive"
+        );
+        if !unary && args.len() < 2 {
+            return Err(gave_up());
+        }
+        let (a, x) = decimal(self, 0)?;
+        Ok(match member {
+            "negate" => S::Dec(format!("(- {a})"), x),
+            "abs" => S::Dec(format!("(ite (< {a} 0.0) (- {a}) {a})"), x),
+            "sign" => S::Num(format!("(ite (< {a} 0.0) (- 1) (ite (> {a} 0.0) 1 0))"), true),
+            "isZero" => S::Bool(format!("(= {a} 0.0)")),
+            "isNegative" => S::Bool(format!("(< {a} 0.0)")),
+            "isPositive" => S::Bool(format!("(> {a} 0.0)")),
+            "clamp" => {
+                let (least, most) = bounds(self)?;
+                let low = pick(format!("(>= {a} {})", least.0), &(a.clone(), x.clone()), &least);
+                let low = self.decimal_of(&low).ok_or_else(gave_up)?;
+                pick(format!("(<= {} {})", low.0, most.0), &low, &most)
+            }
+            "between" => {
+                let (least, most) = bounds(self)?;
+                S::Bool(format!("(and (>= {a} {}) (<= {a} {}))", least.0, most.0))
+            }
+            _ => {
+                let (b, y) = decimal(self, 1)?;
+                let larger = format!("(ite (>= {x} {y}) {x} {y})");
+                match member {
+                    "sum" => S::Dec(
+                        format!("(+ {a} {b})"),
+                        format!("(ite (= {b} 0.0) {x} (ite (= {a} 0.0) {y} {larger}))"),
+                    ),
+                    "subtract" => S::Dec(
+                        format!("(- {a} {b})"),
+                        format!("(ite (= {b} 0.0) {x} (ite (= {a} 0.0) {y} {larger}))"),
+                    ),
+                    "multiply" => S::Dec(
+                        format!("(* {a} {b})"),
+                        format!("(ite (or (= {a} 0.0) (= {b} 0.0)) 0 (+ {x} {y}))"),
+                    ),
+                    "Order" => S::Num(compare(&(a, x), &(b, y)), true),
+                    "Equivalence" | "equals" => S::Bool(format!("(= {a} {b})")),
+                    "isLessThan" => S::Bool(format!("(< {a} {b})")),
+                    "isLessThanOrEqualTo" => S::Bool(format!("(<= {a} {b})")),
+                    "isGreaterThan" => S::Bool(format!("(> {a} {b})")),
+                    "isGreaterThanOrEqualTo" => S::Bool(format!("(>= {a} {b})")),
+                    "min" => pick(format!("(<= {a} {b})"), &(a, x), &(b, y)),
+                    "max" => pick(format!("(>= {a} {b})"), &(a, x), &(b, y)),
+                    _ => return Err(gave_up()),
+                }
+            }
+        })
     }
 
     /// A `bigint` as a term, where it is one.
@@ -940,7 +1070,14 @@ impl<'m> Run<'m> {
             // Something made is never nothing, a text, a number or a truth. Whether it is another
             // thing made is whether they are one and the same, which is not followed.
             (
-                S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) | S::Eff(_) | S::Op(_),
+                S::Obj(_)
+                | S::Dec(..)
+                | S::Arr(_)
+                | S::Fn(..)
+                | S::Effect(..)
+                | S::Modify(..)
+                | S::Eff(_)
+                | S::Op(_),
                 S::Val(
                     Value::Null
                     | Value::Undef
@@ -967,10 +1104,18 @@ impl<'m> Run<'m> {
                 | S::Num(..)
                 | S::Big(_)
                 | S::Str(_),
-                S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) | S::Eff(_) | S::Op(_),
+                S::Obj(_)
+                | S::Dec(..)
+                | S::Arr(_)
+                | S::Fn(..)
+                | S::Effect(..)
+                | S::Modify(..)
+                | S::Eff(_)
+                | S::Op(_),
             ) => S::Val(Value::Bool(false)),
             (
                 S::Obj(_)
+                | S::Dec(..)
                 | S::Arr(_)
                 | S::Fn(..)
                 | S::Effect(..)
@@ -983,6 +1128,7 @@ impl<'m> Run<'m> {
             | (
                 _,
                 S::Obj(_)
+                | S::Dec(..)
                 | S::Arr(_)
                 | S::Fn(..)
                 | S::Effect(..)
@@ -1168,6 +1314,15 @@ impl<'m> Run<'m> {
                 self.program.names.text(key),
                 "formatIsoDate" | "formatIsoDateUtc" | "toEpochMillis"
             )
+        {
+            return Ok(S::Val(Value::Lib(Arc::new(Lib::Member(*module, key)))));
+        }
+        // And what is asked of a decimal the solver knows, by what its contract makes of the
+        // number and the scale.
+        if let S::Val(Value::Lib(of)) = object
+            && let Lib::Module(module) = &**of
+            && self.program.names.text(*module) == "BigDecimal"
+            && DECIMALS.contains(&self.program.names.text(key))
         {
             return Ok(S::Val(Value::Lib(Arc::new(Lib::Member(*module, key)))));
         }
@@ -1654,6 +1809,22 @@ impl<'m> Run<'m> {
                                 }
                                 _ => Err(gave_up()),
                             }
+                        }
+                        // A function of `effect/BigDecimal` given a decimal the solver knows:
+                        // what its contract makes of the number and the scale.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "BigDecimal"
+                                && args.iter().any(|arg| {
+                                    self.decimal_of(arg).is_some() && self.whole(arg).is_none()
+                                }) =>
+                        {
+                            let member = self.program.names.text(*member).to_string();
+                            self.decimals(&member, &args)
+                        }
+                        // What the contract of `effect/BigDecimal` makes of anything else in
+                        // part known is not followed: its code aligns scales by powers of ten.
+                        Lib::Member(module, _) if self.program.names.text(*module) == "BigDecimal" => {
+                            Err(gave_up())
                         }
                         // Any other function a contract writes: the contract, run on what is
                         // known of what it is given, as the model's own code is. The rest of
@@ -3247,6 +3418,10 @@ impl<'m> Run<'m> {
                     Ok(Some(vec![format!("(= {a} {b})")]))
                 }
                 _ => no,
+            },
+            Type::Decimal => match self.decimal_of(value) {
+                Some(_) => yes,
+                None => no,
             },
             Type::Big { min, max, xmin, xmax } => {
                 let Some(term) = self.bigint(value) else {
@@ -10563,6 +10738,30 @@ fn big_bounds(
         .collect()
 }
 
+/// The functions of `effect/BigDecimal` a proof reads of a decimal the solver knows.
+const DECIMALS: &[&str] = &[
+    "sum",
+    "subtract",
+    "multiply",
+    "negate",
+    "abs",
+    "sign",
+    "isZero",
+    "isNegative",
+    "isPositive",
+    "Order",
+    "Equivalence",
+    "equals",
+    "isLessThan",
+    "isLessThanOrEqualTo",
+    "isGreaterThan",
+    "isGreaterThanOrEqualTo",
+    "min",
+    "max",
+    "clamp",
+    "between",
+];
+
 /// A whole number of any size as the solver writes it.
 fn whole_term(whole: &Whole) -> String {
     if whole.sign() == num_bigint::Sign::Minus {
@@ -11329,6 +11528,10 @@ fn words(state: &S) -> Option<Vec<(String, &'static str)>> {
             S::Bool(term) => out.push((term.clone(), "Bool")),
             S::Num(term, whole) => out.push((term.clone(), if *whole { "Int" } else { "Real" })),
             S::Big(term) => out.push((term.clone(), "Int")),
+            S::Dec(worth, scale) => {
+                out.push((worth.clone(), "Real"));
+                out.push((scale.clone(), "Int"));
+            }
             S::Str(term) => out.push((term.clone(), "String")),
             S::Val(Value::Bool(known)) => out.push((known.to_string(), "Bool")),
             S::Val(Value::Num(known)) => {

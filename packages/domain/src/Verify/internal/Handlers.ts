@@ -1,3 +1,4 @@
+import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -91,6 +92,12 @@ const canon = (value: unknown): Held<unknown> => {
   if (typeof value === "bigint") return Result.succeed({ $bigint: value.toString() });
   if (typeof value !== "object") return no(typeof value);
   if (Array.isArray(value)) return Result.all(value.map(canon));
+  // A decimal by the number it is: a state is kept through its schema, which writes a
+  // decimal without the zeros after its point. What it caches of itself refers back to it.
+  if (BigDecimal.isBigDecimal(value)) {
+    const normal = BigDecimal.normalize(value);
+    return Result.succeed({ $decimal: [normal.value.toString(), normal.scale] });
+  }
   if (Option.isOption(value)) {
     return Option.isSome(value)
       ? Result.map(canon(value.value), (held) => ({ _tag: "Some", value: held }))

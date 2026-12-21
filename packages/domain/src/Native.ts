@@ -623,7 +623,8 @@ interface Writer {
 
 /** What a schema says a value is, as far as the engine's proofs read it. */
 type Type =
-  | { readonly t: "string" | "bool" | "null" | "undef" | "any" }
+  /** `decimal` is a `BigDecimal`: a proof reads it as the exact number it is, and its scale. */
+  | { readonly t: "string" | "bool" | "null" | "undef" | "decimal" | "any" }
   /** A list: `of` is what each thing in it is, or anything where its places differ. */
   | { readonly t: "list"; readonly of: Type }
   | { readonly t: "lit"; readonly value: string | number | boolean | null }
@@ -805,6 +806,8 @@ const typeOf = (ast: unknown): Type => {
             },
           ],
         };
+      if (node.annotations?.representation?.id === "effect/schema/BigDecimal")
+        return { t: "decimal" };
       return { t: "any" };
     default:
       return { t: "any" };
@@ -932,6 +935,11 @@ const shapeOf = (ast: unknown): Shape => {
       };
     case "TemplateLiteral":
       return { k: "template", parts: (node.parts ?? []).map(shapeOf) };
+    case "Declaration":
+      return (node.annotations as { readonly representation?: { readonly id?: string } })
+        ?.representation?.id === "effect/schema/BigDecimal"
+        ? { k: "decimal", ...given, ...((node.checks ?? []).length > 0 ? { opaque: true } : {}) }
+        : { k: "unknown", ...given };
     default:
       return { k: "unknown", ...given };
   }

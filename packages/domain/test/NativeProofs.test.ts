@@ -8,6 +8,7 @@ import { Jars, JarsApi, Safes, SafesApi } from "./fixtures/Cents.model.ts";
 import { Tallies, TalliesApi } from "./fixtures/Counted.model.ts";
 import { Faces, FacesApi } from "./fixtures/Face.model.ts";
 import { Stalls, StallsApi } from "./fixtures/Stalls.model.ts";
+import { Meters, MetersApi, Tabs, TabsApi } from "./fixtures/Tab.model.ts";
 import { Volumes, VolumesApi } from "./fixtures/Volume.model.ts";
 
 // What a proof follows, each with a rule beside it that is not so: one proved where the
@@ -353,6 +354,36 @@ it.effect(
       expect(said(jars)).toEqual({
         "Jar.NeverNegative": "broken",
         "Jar.WholeAfterHalving": "proved",
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a rule over decimals is proved of the exact numbers they are",
+  () =>
+    Effect.gen(function* () {
+      const tabs = yield* Native.check(Tabs, {
+        source: fixture("Tab.model.ts"),
+        apis: [TabsApi],
+        proofs: true,
+        // A tab doubled without end has no last state: the search goes this far.
+        limit: 20_000,
+      });
+      expect(tabs.unread ?? []).toEqual([]);
+      expect(said(tabs)).toEqual({
+        "Tab.NeverNegative": "proved",
+        "Tab.AtMostOneAndAHalf": "broken",
+      });
+      const meters = yield* Native.check(Meters, {
+        source: fixture("Tab.model.ts"),
+        apis: [MetersApi],
+        proofs: true,
+        limit: 20_000,
+      });
+      expect(said(meters)).toEqual({
+        "Meter.InRange": "proved",
+        "Meter.BelowTen": "broken",
       });
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,

@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "@effect/vitest";
+import * as EffectBigDecimal from "effect/BigDecimal";
 import * as EffectDateTime from "effect/DateTime";
 import * as EffectNumber from "effect/Number";
 import * as EffectOption from "effect/Option";
@@ -29,8 +30,13 @@ afterAll(() => fs.rmSync(copies, { recursive: true, force: true }));
 const load = (module: string) =>
   import(path.join(copies, `${module}.ts`)) as Promise<Record<string, unknown>>;
 
-/** A value as two of them are compared: an option by its tag, and a number by `Object.is`. */
+/**
+ * A value as two of them are compared: an option by its tag, a number by `Object.is`, and a
+ * decimal by its digits and its scale.
+ */
 const canon = (value: unknown): unknown => {
+  if (typeof value === "bigint") return `${value}n`;
+  if (EffectBigDecimal.isBigDecimal(value)) return { value: `${value.value}n`, scale: value.scale };
   if (typeof value === "number")
     return Object.is(value, -0) ? "-0" : Number.isNaN(value) ? "NaN" : value;
   if (Array.isArray(value)) return value.map(canon);
@@ -48,12 +54,12 @@ const canon = (value: unknown): unknown => {
   return value;
 };
 
-/** What a call came to: a value, or that it threw. */
+/** What a call came to: a value, or the kind of error it threw. */
 const ran = (call: () => unknown) => {
   try {
     return { value: canon(call()) };
   } catch (error) {
-    return { threw: String(error) };
+    return { threw: error instanceof Error ? error.name : String(error) };
   }
 };
 
@@ -123,6 +129,29 @@ const results = [
   ...values.map((value) => EffectResult.succeed(value)),
   ...values.map((value) => EffectResult.fail(value)),
   EffectResult.succeed(EffectResult.fail(1)),
+];
+const decimal = EffectBigDecimal.make;
+/** Nothing at two scales, the same number at two, below nothing, past a number, and a scale below nothing. */
+const decimals = [
+  decimal(0n, 0),
+  decimal(0n, 3),
+  decimal(1n, 0),
+  decimal(10n, 1),
+  decimal(-5n, 1),
+  decimal(15n, 1),
+  decimal(1n, -2),
+  decimal(123456789012345678901234567890n, 20),
+  // Scales too far apart to align, and far apart enough to be compared by their digits.
+  decimal(1n, -20_001),
+  decimal(-3n, 20_001),
+  decimal(7n, 150),
+];
+/** And what is no decimal, as effect's own functions are given in the engine's tests. */
+const notDecimals = ["", 1, {}, [1, 2], null];
+const ranges = [
+  { minimum: decimal(0n, 0), maximum: decimal(10n, 0) },
+  { minimum: decimal(10n, 1), maximum: decimal(15n, 1) },
+  { minimum: decimal(1n, 0), maximum: decimal(0n, 0) },
 ];
 const options = [
   EffectOption.none(),
@@ -215,6 +244,39 @@ it("each function of a contract gives what effect gives, on every value at an ed
         ],
       ],
     })),
+    ...(await holds("BigDecimal", EffectBigDecimal as unknown as Record<string, unknown>, {
+      ...Object.fromEntries(
+        ["negate", "abs", "sign", "isZero", "isNegative", "isPositive"].map((name) => [
+          name,
+          [decimals],
+        ]),
+      ),
+      // Arithmetic is held on decimals: of anything else, both throw, each its own way.
+      ...Object.fromEntries(
+        ["sum", "subtract", "multiply"].map((name) => [name, [decimals, decimals]]),
+      ),
+      ...Object.fromEntries(
+        [
+          "Order",
+          "Equivalence",
+          "equals",
+          "isLessThan",
+          "isLessThanOrEqualTo",
+          "isGreaterThan",
+          "isGreaterThanOrEqualTo",
+          "min",
+          "max",
+        ].map((name) => [
+          name,
+          [
+            [...decimals, ...notDecimals],
+            [...decimals, ...notDecimals],
+          ],
+        ]),
+      ),
+      clamp: [decimals, ranges],
+      between: [decimals, ranges],
+    })),
     ...(await holds("Number", EffectNumber as unknown as Record<string, unknown>, {
       clamp: [
         numbers,
@@ -234,7 +296,7 @@ it("each function of a contract gives what effect gives, on every value at an ed
 
 it("every contract is held to effect here", () => {
   // A contract no case above calls is not checked against effect: say so.
-  const held = new Set(["Option", "Number", "Result", "DateTime"]);
+  const held = new Set(["Option", "Number", "Result", "DateTime", "BigDecimal"]);
   const written = fs
     .readdirSync(contracts)
     .filter((file) => file.endsWith(".ts"))

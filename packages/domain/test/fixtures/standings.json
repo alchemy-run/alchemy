@@ -819,6 +819,16 @@
     "Coffer.NeverOverdrawn": "broken",
     "Coffer.CountsItsDeposits": "checked (unbounded-whole-number): a step is not shown to leave a state its schema allows"
   },
+  "Tab.Tabs": {
+    "Tab.NeverNegative": "proved",
+    "Tab.AtMostOneAndAHalf": "broken",
+    "models reached": 24
+  },
+  "Tab.Meters": {
+    "Meter.InRange": "proved",
+    "Meter.BelowTen": "broken",
+    "models reached": 466
+  },
   "Tally.Tally": {
     "AnOpenRoundScoresTwo": "broken",
     "models reached": 21

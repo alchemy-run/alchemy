@@ -162,6 +162,8 @@ pub enum Type {
         xmin: Option<f64>,
         xmax: Option<f64>,
     },
+    /// A `BigDecimal`: a proof reads it as the exact number it is, and its scale.
+    Decimal,
     /// A `bigint`, and the bounds its schema holds it to, each a whole number written out.
     Big {
         min: Option<String>,

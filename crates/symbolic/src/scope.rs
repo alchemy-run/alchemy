@@ -473,6 +473,22 @@ impl Plan {
             "string" => self.texts(shape, place, field, first),
             "number" => self.numbers(shape, place, field),
             "bigint" => self.bigints(shape, place),
+            // A decimal: nothing, one, and a half, each made as the library makes one.
+            "decimal" => {
+                if let Some(examples) = examples(shape) {
+                    return examples;
+                }
+                if shape.get("opaque").is_some() {
+                    self.note(format!(
+                        "{place} is held to something no value is made for, and nothing with it is sent: give its schema `examples`, and they are what is tried"
+                    ));
+                    return Vec::new();
+                }
+                [("0", 0), ("1", 0), ("5", 1)]
+                    .into_iter()
+                    .map(|(digits, scale)| json!({ "$library": ["BigDecimal", "make"], "args": [{ "$bigint": digits }, scale] }))
+                    .collect()
+            }
             "boolean" => vec![json!(false), json!(true)],
             "null" => vec![Json::Null],
             "literal" => shape.get("value").cloned().into_iter().collect(),
