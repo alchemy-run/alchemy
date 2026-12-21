@@ -284,7 +284,7 @@
     "models reached": 132
   },
   "Journal.Journal": {
-    "EveryNoteIsLogged": "checked (not-followed): the proof is not followed through Write: line 78, `.some(…)` is something only a search runs",
+    "EveryNoteIsLogged": "checked (not-followed): the proof is not followed through Redact: line 78, `.some(…)` is something only a search runs",
     "Note.EditsAreCounted": "proved",
     "not run": [
       "what compacts Note is not run in a search: a view or a projection is built from its events"
@@ -454,11 +454,11 @@
   },
   "Mall.Mall": {
     "TakingsAreTheSales": "checked (not-followed): the proof is not followed through Sell: line 109, `.reduce(…)` is something only a search runs",
-    "AShopWithASaleHasTakings": "checked (not-followed): the proof is not followed through Sell: line 126, `.some(…)` is something only a search runs",
+    "AShopWithASaleHasTakings": "proved",
     "BestIsAtLeastNow": "checked (not-followed): the proof is not followed through Sell: line 130, `.some(…)` is something only a search runs",
-    "EverySaleHasAReceipt": "checked (not-followed): the proof is not followed through Sell: line 136, `.some(…)` is something only a search runs",
+    "EverySaleHasAReceipt": "proved",
     "TakingsNeverFall": "broken",
-    "models reached": 630
+    "models reached": 420
   },
   "Meter.Meters": {
     "NeverOverTheCapInAll": "broken",
@@ -597,10 +597,10 @@
     "TheMostIsNow": "broken"
   },
   "Parcel.Post": {
-    "APrintedLabelHasAShippedParcel": "checked (not-followed): the proof is not followed through Lose: line 72, `.some(…)` is something only a search runs",
+    "APrintedLabelHasAShippedParcel": "proved",
     "APrintedLabelHasAParcelThatIsNotLost": "broken",
     "EveryParcelButTwoIsShipped": "checked (not-inductive): Lose is not shown to keep it",
-    "models reached": 48
+    "models reached": 47
   },
   "Patient.Patient": {
     "APlacedOrderIsHeld": "checked (not-inductive): Place is not shown to keep it",
@@ -736,10 +736,9 @@
   },
   "Shop.Shop": {
     "OnlyBigOrdersAreHeld": "checked (not-inductive): Hold is not shown to keep it",
-    "SpendIsTheTotal": "checked (not-followed): the proof is not followed through Place: line 131, `.some(…)` is something only a search runs",
+    "SpendIsTheTotal": "proved",
     "NoOrderIsBig": "broken",
-    "NoOrderIsHeld": "broken",
-    "models reached": 194
+    "NoOrderIsHeld": "broken"
   },
   "Shop.Hasty": {
     "OnlyBigOrdersAreHeld": "broken",

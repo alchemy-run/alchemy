@@ -105,6 +105,9 @@ struct Folded {
 enum Other {
     Instance(Sym, Vec<S>),
     Row(usize, Vec<S>),
+    /// A row a projection was given before the step: an event of one of the kinds it takes,
+    /// under the id of the instance that recorded it. Many rows can be under one id.
+    Given(usize),
 }
 
 /// How a view's rows are keyed, where it is one a proof follows.
@@ -4348,6 +4351,12 @@ impl Run<'_> {
             S::Val(Value::Fn(closure)) => closure.function.params.len() <= 1,
             _ => true,
         };
+        if matches!(method.as_str(), "every" | "some")
+            && !list.rests.is_empty()
+            && let Some(made) = self.keyed(list, &function, method == "every", line)?
+        {
+            return Ok(made);
+        }
         match method.as_str() {
             "map" | "filter" | "flatMap" | "every" | "some" => {
                 // What it makes of the parts that are not known is taken as one thing: it has
@@ -4742,7 +4751,7 @@ impl Run<'_> {
         }
         // What each projection was given: a row for each event it takes, under the id of the
         // instance that recorded it. Every row given before is a part that is not known.
-        for projection in model.projections.iter().filter(|one| one.plain) {
+        for (place, projection) in model.projections.iter().enumerate().filter(|(_, one)| one.plain) {
             let name = names.text(projection.name).to_string();
             let mut items = Vec::new();
             for (of, id, state, _, recorded) in hand {
@@ -4788,16 +4797,16 @@ impl Run<'_> {
                 (_, Some(of)) if projection.from.contains(&of) => "⟲rolled".to_string(),
                 _ => String::new(),
             };
-            fields.push((
-                projection.name,
-                S::List(Arc::new(SList {
-                    items,
-                    rests: parts
-                        .iter()
-                        .map(|part| format!("{name} rows{part}{moved}"))
-                        .collect(),
-                })),
-            ));
+            let rests: Vec<String> = parts
+                .iter()
+                .map(|part| format!("{name} rows{part}{moved}"))
+                .collect();
+            if let ([rest], [""], true) = (rests.as_slice(), parts, moved.is_empty())
+                && !self.others.iter().any(|(known, _)| known == rest)
+            {
+                self.others.push((rest.clone(), Other::Given(place)));
+            }
+            fields.push((projection.name, S::List(Arc::new(SList { items, rests }))));
         }
         S::Obj(Arc::new(SObj { class: None, fields }))
     }
@@ -4806,7 +4815,17 @@ impl Run<'_> {
     /// ids a step is on, in any state its proved rules allow, or a row under none of the
     /// keys, holding anything. Nothing where there can be no other.
     fn another(&mut self, rest: &str) -> P<Option<S>> {
-        if let Some((_, item)) = self.generic.iter().find(|(name, _)| name == rest) {
+        self.another_under(rest, None)
+    }
+
+    /// The same, under a key that is given: the one other item, if there is one, whose id
+    /// is that key. It is the same item before the step and after it.
+    fn another_under(&mut self, rest: &str, key: Option<&str>) -> P<Option<S>> {
+        let memo = match key {
+            Some(key) => format!("{rest}@{key}"),
+            None => rest.to_string(),
+        };
+        if let Some((_, item)) = self.generic.iter().find(|(name, _)| *name == memo) {
             return Ok(item.clone());
         }
         let model = self.model;
@@ -4821,11 +4840,17 @@ impl Run<'_> {
         // something only where there is one: taken of one that is not there, it would be
         // taken of the instances in hand too, which it says nothing of.
         if self.choose(2) == 1 {
-            self.generic.push((rest.to_string(), None));
+            self.generic.push((memo, None));
             return Ok(None);
         }
-        let id = self.name("other.id");
-        self.declared.push(format!("(declare-const {id} String)"));
+        let id = match key {
+            Some(key) => key.to_string(),
+            None => {
+                let id = self.name("other.id");
+                self.declared.push(format!("(declare-const {id} String)"));
+                id
+            }
+        };
         let (apart, item) = match spec {
             Other::Instance(of, ids) => {
                 let aggregate = model
@@ -4834,7 +4859,7 @@ impl Run<'_> {
                     .find(|one| one.name == of)
                     .ok_or_else(gave_up)?;
                 let Some(state) = self.allowed(aggregate)? else {
-                    self.generic.push((rest.to_string(), None));
+                    self.generic.push((memo, None));
                     return Ok(None);
                 };
                 let events = S::List(Arc::new(SList {
@@ -4850,6 +4875,41 @@ impl Run<'_> {
                             (names.met("state"), state),
                             (names.met("events"), events),
                         ],
+                    })),
+                )
+            }
+            Other::Given(place) => {
+                let projection = model.projections.get(place).ok_or_else(gave_up)?;
+                let kinds: Vec<(Sym, Sym, Type)> = model
+                    .aggregates
+                    .iter()
+                    .filter(|one| projection.from.contains(&one.name))
+                    .flat_map(|one| one.events.iter().cloned())
+                    .filter(|(class, ..)| projection.on.contains(class))
+                    .collect();
+                if kinds.is_empty() {
+                    return Err(gave_up());
+                }
+                let (class, tag, ty) = kinds[self.choose(kinds.len() as u32) as usize].clone();
+                let S::Obj(made) = self.any(&ty, "given", true)? else {
+                    return Err(gave_up());
+                };
+                let mut fields: Vec<(Sym, S)> = made
+                    .fields
+                    .iter()
+                    .filter(|(key, _)| *key != self.program.tag)
+                    .cloned()
+                    .collect();
+                fields.push((self.program.tag, S::Val(Value::Str(names.text(tag).into()))));
+                let event = S::Obj(Arc::new(SObj {
+                    class: Some(class),
+                    fields,
+                }));
+                (
+                    Vec::new(),
+                    S::Obj(Arc::new(SObj {
+                        class: None,
+                        fields: vec![(self.program.id, S::Str(id.clone())), (names.met("event"), event)],
                     })),
                 )
             }
@@ -4873,8 +4933,80 @@ impl Run<'_> {
             };
             self.path.push(format!("(not (= {id} {term}))"));
         }
-        self.generic.push((rest.to_string(), Some(item.clone())));
+        self.generic.push((memo, Some(item.clone())));
         Ok(Some(item))
+    }
+
+    /// `list.some((item) => item.id === key && …)`, and `list.every((item) => item.id !==
+    /// key || …)`, of a list only part of which is known: of the part that is not, only the
+    /// one item under that key can make it so, and that one, if it is there, is the same
+    /// before a step and after. Nothing where the function is not of that shape.
+    fn keyed(&mut self, list: &SList, function: &S, every: bool, line: u32) -> P<Option<S>> {
+        let S::Fn(inner, scope) = function else {
+            return Ok(None);
+        };
+        let ([Pattern::Name(item)], Body::Expr(body)) = (inner.params.as_slice(), &inner.body) else {
+            return Ok(None);
+        };
+        // The first of what is joined: `a && b && c` is `(a && b) && c`.
+        let mut first = body;
+        while let (Expr::And(left, _), false) | (Expr::Or(left, _), true) = (first, every) {
+            first = left;
+        }
+        let wanted = if every { Binary::Ne } else { Binary::Eq };
+        let Expr::Binary(operator, left, right) = first else {
+            return Ok(None);
+        };
+        let is_id = |expr: &Expr| matches!(expr, Expr::Member(of, key) if matches!(&**of, Expr::Var(name, _) if name == item) && *key == self.program.id);
+        let key = match (is_id(left), is_id(right)) {
+            (true, false) => right,
+            (false, true) => left,
+            _ => return Ok(None),
+        };
+        if *operator != wanted || mentions(key, *item) {
+            return Ok(None);
+        }
+        if !list
+            .rests
+            .iter()
+            .all(|rest| self.others.iter().any(|(name, _)| name == rest))
+        {
+            return Ok(None);
+        }
+        let key = match self.expr(key, scope)? {
+            S::Str(term) => term,
+            S::Val(Value::Str(known)) => text(&known),
+            _ => return Ok(None),
+        };
+        let mut terms = Vec::new();
+        for known in list.items.iter().cloned() {
+            let held = self.call(function, vec![known], line)?;
+            match self.truth(&held) {
+                Truth::Known(known) if known == every => {}
+                Truth::Known(known) => return Ok(Some(S::Val(Value::Bool(known)))),
+                Truth::Term(term) => terms.push(term),
+            }
+        }
+        for rest in &list.rests {
+            let Some(partner) = self.another_under(rest, Some(&key))? else {
+                continue;
+            };
+            let held = self.call(function, vec![partner], line)?;
+            match self.truth(&held) {
+                Truth::Known(known) if known == every => {}
+                Truth::Known(known) => return Ok(Some(S::Val(Value::Bool(known)))),
+                Truth::Term(term) => terms.push(term),
+            }
+        }
+        Ok(Some(match terms.len() {
+            0 => S::Val(Value::Bool(every)),
+            1 => S::Bool(terms.remove(0)),
+            _ => S::Bool(format!(
+                "({} {})",
+                if every { "and" } else { "or" },
+                terms.join(" ")
+            )),
+        }))
     }
 
     /// The rows of each view a step is on: what each key held before, and holds once every

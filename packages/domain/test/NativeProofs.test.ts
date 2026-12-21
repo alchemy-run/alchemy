@@ -8,6 +8,9 @@ import { Jars, JarsApi, Safes, SafesApi } from "./fixtures/Cents.model.ts";
 import { Tallies, TalliesApi } from "./fixtures/Counted.model.ts";
 import { Cubbies, CubbiesApi, Grabby, GrabbyApi } from "./fixtures/Cubby.model.ts";
 import { Faces, FacesApi } from "./fixtures/Face.model.ts";
+import { Mall, MallApi } from "./fixtures/Mall.model.ts";
+import { Post, PostApi } from "./fixtures/Parcel.model.ts";
+import { Shop, ShopApi } from "./fixtures/Shop.model.ts";
 import { Stalls, StallsApi } from "./fixtures/Stalls.model.ts";
 import { Meters, MetersApi, Tabs, TabsApi } from "./fixtures/Tab.model.ts";
 import { Volumes, VolumesApi } from "./fixtures/Volume.model.ts";
@@ -418,4 +421,37 @@ it.effect(
       expect(said(grabby)).toEqual({ "GrabbyCubby.NeverNegative": "broken" });
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
+);
+
+it.effect(
+  "a rule that joins two lists by id is proved of the one item under each id",
+  () =>
+    Effect.gen(function* () {
+      const standing = (report: Pick<Native.Report, "rules">, name: string) =>
+        said(report)[name]?.split(":")[0];
+      // Between two aggregates: a printed label has a shipped parcel under its id.
+      const post = yield* Native.check(Post, {
+        source: fixture("Parcel.model.ts"),
+        apis: [PostApi],
+        proofs: true,
+      });
+      expect(standing(post, "APrintedLabelHasAShippedParcel")).toBe("proved");
+      expect(standing(post, "APrintedLabelHasAParcelThatIsNotLost")).toBe("broken");
+      // Between an aggregate and a view, and an aggregate and what a projection was given.
+      const mall = yield* Native.check(Mall, {
+        source: fixture("Mall.model.ts"),
+        apis: [MallApi],
+        proofs: true,
+      });
+      expect(standing(mall, "AShopWithASaleHasTakings")).toBe("proved");
+      expect(standing(mall, "EverySaleHasAReceipt")).toBe("proved");
+      // Between a view and an aggregate.
+      const shop = yield* Native.check(Shop, {
+        source: fixture("Shop.model.ts"),
+        apis: [ShopApi],
+        proofs: true,
+      });
+      expect(standing(shop, "SpendIsTheTotal")).toBe("proved");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  300_000,
 );
