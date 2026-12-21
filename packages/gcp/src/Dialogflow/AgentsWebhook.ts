@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
@@ -14,7 +15,6 @@ import {
   DEFAULT_LOCATION,
   encodeOwnershipLine,
   expandAgent,
-  fingerprint,
   hasOwnershipMarker,
   internalLabels,
   lastSegment,
@@ -431,9 +431,11 @@ export const AgentsWebhookProvider = () =>
       const timeoutChanged = !sameText(current.timeout, news.timeout);
       const disabledChanged = (current.disabled === true) !== disabled;
       const genericChanged =
-        fingerprint(genericOf(current.genericWebService)) !== fingerprint(news.genericWebService);
+        stablePrunedJson(genericOf(current.genericWebService)) !==
+        stablePrunedJson(news.genericWebService);
       const directoryChanged =
-        fingerprint(directoryOf(current.serviceDirectory)) !== fingerprint(news.serviceDirectory);
+        stablePrunedJson(directoryOf(current.serviceDirectory)) !==
+        stablePrunedJson(news.serviceDirectory);
 
       if (
         displayChanged ||

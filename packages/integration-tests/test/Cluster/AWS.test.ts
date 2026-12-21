@@ -26,19 +26,31 @@ let baseUrl = "";
 const aws = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Core.withProviders(effect, testOptions, sharedStack.name);
 
-/** The task definition of every runner service the stack deployed, from its state. */
-const runnerTaskDefinitions = Effect.gen(function* () {
+interface RunnerService {
+  fqn: string;
+  serviceName: string;
+  clusterArn: string;
+  taskDefinitionArn: string;
+}
+
+/** Every runner service the stack deployed, from its state. */
+const runnerServices = Effect.gen(function* () {
   const state = yield* yield* State.State;
   const at = { stack: sharedStack.name, stage: sharedStack.stage };
-  const arns: string[] = [];
+  const services: RunnerService[] = [];
   for (const fqn of yield* state.list(at)) {
     const row = yield* state.get({ ...at, fqn });
     if (State.isResourceState(row) && row.resourceType === "AWS.ECS.Service" && row.attr) {
-      arns.push((row.attr as { taskDefinitionArn: string }).taskDefinitionArn);
+      services.push({ fqn, ...(row.attr as Omit<RunnerService, "fqn">) });
     }
   }
-  return arns;
+  return services;
 }).pipe(Effect.provide(sharedStack.state));
+
+/** The task definition of every runner service the stack deployed, from its state. */
+const runnerTaskDefinitions = runnerServices.pipe(
+  Effect.map((services) => services.map((service) => service.taskDefinitionArn)),
+);
 
 // The Effect Cluster conformance cases, against Postgres on RDS and runners
 // on ECS Fargate, called from a Lambda function through the public gateways.
@@ -132,6 +144,51 @@ describe.skipIf(!!process.env.FAST)(
               "TEST_TOKEN",
             ]),
           );
+        }),
+      ),
+      { timeout: 120_000 },
+    );
+
+    test(
+      "a pool's stopTimeout and deploymentConfiguration reach its ECS service",
+      aws(
+        Effect.gen(function* () {
+          const services = yield* runnerServices;
+          const pool = (name: string) => {
+            const service = services.find((s) => s.fqn.includes(`${name}Pool`));
+            expect(service).toBeDefined();
+            return service!;
+          };
+          const observe = Effect.fn(function* (service: RunnerService) {
+            const { services: [described] = [] } = yield* ecs.describeServices({
+              cluster: service.clusterArn,
+              services: [service.serviceName],
+            });
+            const { taskDefinition } = yield* ecs.describeTaskDefinition({
+              taskDefinition: service.taskDefinitionArn,
+            });
+            return {
+              deploymentConfiguration: described?.deploymentConfiguration,
+              stopTimeout: taskDefinition?.containerDefinitions?.find((c) => c.name === "runner")
+                ?.stopTimeout,
+            };
+          });
+
+          // Legacy sets both.
+          const legacy = yield* observe(pool("Legacy"));
+          expect(legacy.stopTimeout).toBe(90);
+          expect(legacy.deploymentConfiguration?.maximumPercent).toBe(300);
+          expect(legacy.deploymentConfiguration?.deploymentCircuitBreaker).toMatchObject({
+            enable: true,
+            rollback: true,
+          });
+
+          // Default leaves both to ECS: no stop timeout (30 seconds) and the
+          // service's defaults, without a circuit breaker.
+          const fallback = yield* observe(pool("Default"));
+          expect(fallback.stopTimeout).toBeUndefined();
+          expect(fallback.deploymentConfiguration?.maximumPercent).toBe(200);
+          expect(fallback.deploymentConfiguration?.deploymentCircuitBreaker?.enable).toBe(false);
         }),
       ),
       { timeout: 120_000 },

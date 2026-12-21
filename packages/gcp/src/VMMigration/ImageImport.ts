@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -13,7 +14,6 @@ import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
   encodeOwnership,
-  fingerprint,
   hasAlchemyLabelMap,
   hasOwnershipMarker,
   locationParent,
@@ -284,11 +284,12 @@ export const ImageImportProvider = () =>
         (news.cloudStorageUri !== undefined &&
           (olds?.cloudStorageUri ?? output?.cloudStorageUri) !== undefined &&
           news.cloudStorageUri !== (olds?.cloudStorageUri ?? output?.cloudStorageUri)) ||
-        fingerprint(news.encryption) !== fingerprint(olds?.encryption ?? output?.encryption) ||
-        fingerprint(news.diskImageTargetDefaults) !==
-          fingerprint(olds?.diskImageTargetDefaults ?? output?.diskImageTargetDefaults) ||
-        fingerprint(news.machineImageTargetDefaults) !==
-          fingerprint(olds?.machineImageTargetDefaults ?? output?.machineImageTargetDefaults);
+        stablePrunedJson(news.encryption) !==
+          stablePrunedJson(olds?.encryption ?? output?.encryption) ||
+        stablePrunedJson(news.diskImageTargetDefaults) !==
+          stablePrunedJson(olds?.diskImageTargetDefaults ?? output?.diskImageTargetDefaults) ||
+        stablePrunedJson(news.machineImageTargetDefaults) !==
+          stablePrunedJson(olds?.machineImageTargetDefaults ?? output?.machineImageTargetDefaults);
       return replaceOnIdentity({
         previousId: olds?.imageImportId ?? output?.imageImportId,
         nextId: news.imageImportId ?? olds?.imageImportId ?? output?.imageImportId,

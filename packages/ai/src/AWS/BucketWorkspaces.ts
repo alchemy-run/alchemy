@@ -6,8 +6,10 @@
 import * as S3 from "@alchemy.run/aws/S3";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { MountedWorkspaces, type Workspaces } from "../Workspaces.ts";
-import { DEFAULT_WORKSPACES_PATH, type WorkspacesOptions } from "./WorkspacesOptions.ts";
+import { workspacesFromMount } from "../internal/workspaces.ts";
+import type { Workspaces } from "../Workspaces.ts";
+import { DEFAULT_WORKSPACES_PATH } from "./internal/workspaces.ts";
+import type { WorkspacesOptions } from "./WorkspacesOptions.ts";
 
 /**
  * Keep each session's files in an S3 bucket, under a prefix of the
@@ -48,7 +50,7 @@ export const BucketWorkspaces = <E, R>(
     readonly prefix?: string;
   } = {},
 ): Layer.Layer<Workspaces, never, R> =>
-  MountedWorkspaces(
+  workspacesFromMount(
     Effect.flatMap(bucket, (target) =>
       S3.MountBucket(target, {
         path: options.path ?? DEFAULT_WORKSPACES_PATH,

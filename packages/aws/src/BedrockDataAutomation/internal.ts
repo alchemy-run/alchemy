@@ -1,5 +1,6 @@
 import * as bda from "@distilled.cloud/aws/bedrock-data-automation";
 import { diffTags } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 
 /**
@@ -54,20 +55,4 @@ export const syncBdaTags = Effect.fn(function* (
  * may fill defaulted fields the user never specified — a mismatch then just
  * re-applies the idempotent PUT.
  */
-export const bdaConfigEquals = (a: unknown, b: unknown): boolean =>
-  stableStringify(a) === stableStringify(b);
-
-const stableStringify = (value: unknown): string => JSON.stringify(sortKeysDeep(value));
-
-const sortKeysDeep = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(sortKeysDeep);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, v]) => v !== undefined)
-        .sort(([l], [r]) => l.localeCompare(r))
-        .map(([k, v]) => [k, sortKeysDeep(v)] as const),
-    );
-  }
-  return value;
-};
+export const bdaConfigEquals = (a: unknown, b: unknown): boolean => stableJson(a) === stableJson(b);

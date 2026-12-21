@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -12,7 +13,6 @@ import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "..
 import type { Providers } from "../Providers.ts";
 import {
   fieldMask,
-  fingerprint,
   listAtNested,
   listLabeledPages,
   normalizeLocation,
@@ -311,7 +311,7 @@ const resourceName = (volume: string, replicationId: string) =>
 const desiredSchedule = (value: string | undefined) => (value ?? DEFAULT_SCHEDULE).toUpperCase();
 
 const destFingerprint = (params: DestinationVolumeParameters | undefined) =>
-  fingerprint({
+  stablePrunedJson({
     storagePool: params?.storagePool,
     volumeId: params?.volumeId,
     shareName: params?.shareName,

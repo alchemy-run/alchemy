@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson, stablePrunedValue } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -286,29 +287,6 @@ const toId = (id: string, caPoolId: string | undefined, existing?: string) =>
     );
   });
 
-const canonical = (value: unknown): unknown => {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === "boolean" || typeof value === "number") return value;
-  if (typeof value === "string") {
-    return value.length === 0 ? undefined : value;
-  }
-  if (Array.isArray(value)) {
-    const items = value.map(canonical).filter((item) => item !== undefined);
-    return items.length === 0 ? undefined : items;
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .map(([key, item]) => [key, canonical(item)] as const)
-      .filter(([, item]) => item !== undefined)
-      .sort(([left], [right]) => left.localeCompare(right));
-    if (entries.length === 0) return undefined;
-    return Object.fromEntries(entries);
-  }
-  return undefined;
-};
-
-const fingerprint = (value: unknown): string => JSON.stringify(canonical(value) ?? null);
-
 const encodingOf = (value: string | undefined) => {
   if (value === undefined || value === "" || value === "ENCODING_FORMAT_UNSPECIFIED") {
     return undefined;
@@ -327,7 +305,7 @@ const toPublishingOptions = (
 const publishingFingerprint = (
   options: PublishingOptions | privateca.PublishingOptions | undefined,
 ) =>
-  fingerprint({
+  stablePrunedJson({
     publishCaCert: options?.publishCaCert === true,
     publishCrl: options?.publishCrl === true,
     encodingFormat: encodingOf(options?.encodingFormat) ?? "PEM",
@@ -343,7 +321,7 @@ const toEncryptionSpec = (
 
 const toIssuancePolicy = (policy: IssuancePolicy | undefined): IssuancePolicy | undefined => {
   if (policy === undefined) return undefined;
-  const next = canonical(policy);
+  const next = stablePrunedValue(policy);
   return next === undefined ? undefined : (next as IssuancePolicy);
 };
 
@@ -563,7 +541,8 @@ export const CaPoolProvider = () =>
       const desiredIssuance = toIssuancePolicy(news.issuancePolicy);
       const issuanceChanged =
         news.issuancePolicy !== undefined &&
-        fingerprint(desiredIssuance) !== fingerprint(toIssuancePolicy(current.issuancePolicy));
+        stablePrunedJson(desiredIssuance) !==
+          stablePrunedJson(toIssuancePolicy(current.issuancePolicy));
 
       if (labelsChanged || publishingChanged || issuanceChanged) {
         const updateMask = [

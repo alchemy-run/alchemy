@@ -33,9 +33,13 @@ const dir = new URL("./.generated/", import.meta.url);
 const modelOf = (name: string, rules: ReadonlyArray<string>, opposite: boolean) => `// @ts-nocheck
 import * as Domain from "@alchemy.run/domain";
 import * as Array from "effect/Array";
+import * as Arr from "effect/Array";
+import * as Optic from "effect/Optic";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
 ${helpers}
 export class Lit extends Domain.Event("Lit", {}) {}
 export class Light extends Domain.Command("Light", {

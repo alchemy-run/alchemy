@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stableValue } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -407,19 +408,6 @@ const desiredPolicy = (policy: AutoscalingPolicyProps): compute.AutoscalingPolic
   scalingSchedules: policy.scalingSchedules,
 });
 
-const sortedValue = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(sortedValue);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, entry]) => entry !== undefined)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, entry]) => [key, sortedValue(entry)]),
-    );
-  }
-  return value;
-};
-
 const canonCpu = (cpu: compute.AutoscalingPolicyCpuUtilization | undefined) => {
   if (cpu === undefined) return undefined;
   const predictive =
@@ -434,7 +422,7 @@ const canonCpu = (cpu: compute.AutoscalingPolicyCpuUtilization | undefined) => {
 
 const canonPolicy = (policy: compute.AutoscalingPolicy | undefined) => {
   if (policy === undefined) return undefined;
-  return sortedValue({
+  return stableValue({
     maxNumReplicas: policy.maxNumReplicas,
     minNumReplicas: policy.minNumReplicas ?? DEFAULT_MIN_REPLICAS,
     coolDownPeriodSec: policy.coolDownPeriodSec ?? DEFAULT_COOL_DOWN_SEC,

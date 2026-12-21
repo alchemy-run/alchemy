@@ -7,6 +7,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import { reveal } from "alchemy/Util/Redaction";
+import { stableJsonDocument } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -428,28 +429,6 @@ const serializeDefinition = (props: {
 };
 
 /**
- * Canonicalize an ASL JSON string for drift comparison (whitespace/key-order
- * insensitive). Falls back to the raw string when unparsable.
- */
-const normalizeDefinition = (definition: string): string => {
-  try {
-    const stable = (value: unknown): unknown =>
-      Array.isArray(value)
-        ? value.map(stable)
-        : value !== null && typeof value === "object"
-          ? Object.fromEntries(
-              Object.entries(value as Record<string, unknown>)
-                .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-                .map(([k, v]) => [k, stable(v)]),
-            )
-          : value;
-    return JSON.stringify(stable(JSON.parse(definition)));
-  } catch {
-    return definition;
-  }
-};
-
-/**
  * Extract every Lambda function ARN referenced in a serialized definition so
  * the auto-created execution role can be granted `lambda:InvokeFunction`.
  */
@@ -737,7 +716,9 @@ export const StateMachineProvider = () =>
           { concurrency: "unbounded" },
         );
         return {
-          definition: machine.definition.pipe(Redacted.value, normalizeDefinition),
+          definition: machine.definition.pipe(Redacted.value, (definition) =>
+            stableJsonDocument(definition),
+          ),
           logging:
             level === "OFF"
               ? { level }
@@ -904,8 +885,9 @@ export const StateMachineProvider = () =>
             // 3. SYNC — diff OBSERVED cloud state against desired and issue
             //    a single update only when something actually drifted.
             const drifted =
-              observed.definition.pipe(Redacted.value, normalizeDefinition) !==
-                normalizeDefinition(definition) ||
+              observed.definition.pipe(Redacted.value, (definition) =>
+                stableJsonDocument(definition),
+              ) !== stableJsonDocument(definition) ||
               observed.roleArn !== roleArn ||
               loggingDrifted(observed.loggingConfiguration, desiredLogging) ||
               (observed.tracingConfiguration?.enabled ?? false) !== desiredTracing.enabled;
@@ -927,8 +909,9 @@ export const StateMachineProvider = () =>
                   schedule: Schedule.fixed("1 second"),
                   until: (machine) =>
                     machine === undefined ||
-                    machine.definition.pipe(Redacted.value, normalizeDefinition) ===
-                      normalizeDefinition(definition),
+                    machine.definition.pipe(Redacted.value, (definition) =>
+                      stableJsonDocument(definition),
+                    ) === stableJsonDocument(definition),
                   times: 20,
                 }),
               );
