@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Baskets, BasketsApi } from "./fixtures/Basket.model.ts";
+import { Jars, JarsApi, Safes, SafesApi } from "./fixtures/Cents.model.ts";
 import { Tallies, TalliesApi } from "./fixtures/Counted.model.ts";
 import { Faces, FacesApi } from "./fixtures/Face.model.ts";
 import { Stalls, StallsApi } from "./fixtures/Stalls.model.ts";
@@ -326,6 +327,32 @@ it.effect(
         // A function of the library with no contract is run only on what is known whole: the
         // rule is held by the search alone.
         "Volume.BetweenBounds": "checked",
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a rule over a bigint is proved for every whole number, past what a number holds",
+  () =>
+    Effect.gen(function* () {
+      const safes = yield* Native.check(Safes, {
+        source: fixture("Cents.model.ts"),
+        apis: [SafesApi],
+        proofs: true,
+      });
+      expect(safes.unread ?? []).toEqual([]);
+      expect(said(safes)).toEqual({ "Safe.NeverNegative": "proved" });
+      // A fee taken from an empty jar leaves it below nothing: a proof cannot keep the
+      // rule, and a search breaks it.
+      const jars = yield* Native.check(Jars, {
+        source: fixture("Cents.model.ts"),
+        apis: [JarsApi],
+        proofs: true,
+      });
+      expect(said(jars)).toEqual({
+        "Jar.NeverNegative": "broken",
+        "Jar.WholeAfterHalving": "proved",
       });
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,

@@ -42,6 +42,15 @@
     "Glass.ThreeGlassesAreNeverFiftySeven": "broken",
     "Clock.NeverSeven": "proved, assuming CountIsNotBelowNothing, what the solver found"
   },
+  "Cents.Jars": {
+    "Jar.NeverNegative": "broken",
+    "Jar.WholeAfterHalving": "proved",
+    "models reached": 9
+  },
+  "Cents.Safes": {
+    "Safe.NeverNegative": "proved",
+    "models reached": 1
+  },
   "Checkout.Checkout": {
     "NoPaymentIsCharged": "broken",
     "NoPaymentIsRefused": "broken",

@@ -162,6 +162,13 @@ pub enum Type {
         xmin: Option<f64>,
         xmax: Option<f64>,
     },
+    /// A `bigint`, and the bounds its schema holds it to, each a whole number written out.
+    Big {
+        min: Option<String>,
+        max: Option<String>,
+        xmin: Option<String>,
+        xmax: Option<String>,
+    },
     Struct {
         fields: indexmap::IndexMap<String, Type>,
         /// Each field's name as the program knows it, in order: found once, where it is

@@ -637,6 +637,14 @@ type Type =
       readonly xmin?: number;
       readonly xmax?: number;
     }
+  /** A `bigint`, with each bound its schema holds it to written out in full. */
+  | {
+      readonly t: "big";
+      readonly min?: string;
+      readonly max?: string;
+      readonly xmin?: string;
+      readonly xmax?: string;
+    }
   | { readonly t: "struct"; readonly fields: Readonly<Record<string, Type>> }
   | { readonly t: "union"; readonly of: ReadonlyArray<Type> };
 
@@ -722,6 +730,31 @@ const typeOf = (ast: unknown): Type => {
         }
       }
       return type;
+    }
+    case "BigInt": {
+      const bounds: { min?: bigint; max?: bigint; xmin?: bigint; xmax?: bigint } = {};
+      const tighter = (key: keyof typeof bounds, given: unknown, below: boolean) => {
+        if (typeof given !== "string" && typeof given !== "bigint") return;
+        const bound = BigInt(given);
+        const held = bounds[key];
+        bounds[key] = held === undefined || (below ? bound > held : bound < held) ? bound : held;
+      };
+      for (const check of node.checks ?? []) {
+        const { id, payload } = check.annotations?.representation ?? {};
+        if (!id?.endsWith("BigInt")) continue;
+        tighter("min", payload?.minimum, true);
+        tighter("xmin", payload?.exclusiveMinimum, true);
+        tighter("max", payload?.maximum, false);
+        tighter("xmax", payload?.exclusiveMaximum, false);
+      }
+      const written = (bound: bigint | undefined) => (bound === undefined ? undefined : `${bound}`);
+      return {
+        t: "big",
+        ...(bounds.min === undefined ? {} : { min: written(bounds.min) }),
+        ...(bounds.max === undefined ? {} : { max: written(bounds.max) }),
+        ...(bounds.xmin === undefined ? {} : { xmin: written(bounds.xmin) }),
+        ...(bounds.xmax === undefined ? {} : { xmax: written(bounds.xmax) }),
+      };
     }
     case "Union":
       return { t: "union", of: (node.types ?? []).map(typeOf) };
@@ -848,6 +881,13 @@ const shapeOf = (ast: unknown): Shape => {
       );
       const { t: _, ...bounds } = type as { readonly t: string };
       return { k: "number", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) };
+    }
+    case "BigInt": {
+      const { t: _, ...bounds } = typeOf(ast) as { readonly t: string };
+      const opaque = (node.checks ?? []).some(
+        (check) => !(check.annotations?.representation?.id ?? "").endsWith("BigInt"),
+      );
+      return { k: "bigint", ...bounds, ...given, ...(opaque ? { opaque: true } : {}) };
     }
     case "Boolean":
       return { k: "boolean" };

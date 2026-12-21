@@ -5675,6 +5675,17 @@ pub fn allows(ty: &Type, value: &Value, names: &Names) -> Option<bool> {
                 && xmax.is_none_or(|bound| *held < bound)
         }
         (Type::Num { .. }, _) => false,
+        (Type::Big { min, max, xmin, xmax }, Value::Big(held)) => {
+            let at = |bound: &Option<String>, keep: fn(&Whole, &Whole) -> bool| match bound {
+                None => Some(true),
+                Some(bound) => bound.parse::<Whole>().ok().map(|bound| keep(held, &bound)),
+            };
+            at(min, |a, b| a >= b)?
+                && at(max, |a, b| a <= b)?
+                && at(xmin, |a, b| a > b)?
+                && at(xmax, |a, b| a < b)?
+        }
+        (Type::Big { .. }, _) => false,
         (Type::Struct { fields, .. }, Value::Obj(obj)) => {
             let mut is = Some(true);
             for (name, inner) in fields {

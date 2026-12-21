@@ -41,6 +41,8 @@ enum S {
     /// whether it is whole.
     Bool(String),
     Num(String, bool),
+    /// A `bigint` the solver knows as a whole number of any size.
+    Big(String),
     Str(String),
     Obj(Arc<SObj>),
     Arr(Arc<Vec<S>>),
@@ -714,6 +716,9 @@ impl<'m> Run<'m> {
             let (a, b, whole) = self.numbers(then, otherwise).ok()?;
             return Some(S::Num(format!("(ite {test} {a} {b})"), whole));
         }
+        if let (Some(a), Some(b)) = (self.bigint(then), self.bigint(otherwise)) {
+            return Some(S::Big(format!("(ite {test} {a} {b})")));
+        }
         None
     }
 
@@ -806,6 +811,16 @@ impl<'m> Run<'m> {
                 }
                 S::Num(name, whole)
             }
+            Type::Big { min, max, xmin, xmax } => {
+                let name = self.name(hint);
+                self.declared.push(format!("(declare-const {name} Int)"));
+                if checked {
+                    for (term, operator) in big_bounds(min, max, xmin, xmax) {
+                        self.path.push(format!("({operator} {name} {term})"));
+                    }
+                }
+                S::Big(name)
+            }
             Type::Struct { fields, .. } => {
                 let mut made = Vec::with_capacity(fields.len());
                 for (key, inner) in fields {
@@ -871,7 +886,7 @@ impl<'m> Run<'m> {
         match value {
             S::Val(value) => Truth::Known(value.truthy()),
             S::Bool(term) => Truth::Term(term.clone()),
-            S::Num(term, _) => Truth::Term(format!("(not (= {term} 0))")),
+            S::Num(term, _) | S::Big(term) => Truth::Term(format!("(not (= {term} 0))")),
             S::Str(term) => Truth::Term(format!("(not (= {term} \"\"))")),
             S::Obj(_)
             | S::Arr(_)
@@ -899,6 +914,15 @@ impl<'m> Run<'m> {
         }
     }
 
+    /// A `bigint` as a term, where it is one.
+    fn bigint(&self, value: &S) -> Option<String> {
+        match value {
+            S::Big(term) => Some(term.clone()),
+            S::Val(Value::Big(whole)) => Some(whole_term(whole)),
+            _ => None,
+        }
+    }
+
     /// Two numbers as terms of one kind.
     fn numbers(&self, left: &S, right: &S) -> P<(String, String, bool)> {
         let (a, whole_a) = self.numeric(left).ok_or_else(gave_up)?;
@@ -917,15 +941,31 @@ impl<'m> Run<'m> {
             // thing made is whether they are one and the same, which is not followed.
             (
                 S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) | S::Eff(_) | S::Op(_),
-                S::Val(Value::Null | Value::Undef | Value::Bool(_) | Value::Num(_) | Value::Str(_))
+                S::Val(
+                    Value::Null
+                    | Value::Undef
+                    | Value::Bool(_)
+                    | Value::Num(_)
+                    | Value::Big(_)
+                    | Value::Str(_),
+                )
                 | S::Bool(_)
                 | S::Num(..)
+                | S::Big(_)
                 | S::Str(_),
             )
             | (
-                S::Val(Value::Null | Value::Undef | Value::Bool(_) | Value::Num(_) | Value::Str(_))
+                S::Val(
+                    Value::Null
+                    | Value::Undef
+                    | Value::Bool(_)
+                    | Value::Num(_)
+                    | Value::Big(_)
+                    | Value::Str(_),
+                )
                 | S::Bool(_)
                 | S::Num(..)
+                | S::Big(_)
                 | S::Str(_),
                 S::Obj(_) | S::Arr(_) | S::Fn(..) | S::Effect(..) | S::Modify(..) | S::Eff(_) | S::Op(_),
             ) => S::Val(Value::Bool(false)),
@@ -959,6 +999,13 @@ impl<'m> Run<'m> {
                 let (a, b, _) = self.numbers(left, right)?;
                 S::Bool(format!("(= {a} {b})"))
             }
+            (S::Big(_), S::Big(_) | S::Val(Value::Big(_))) | (S::Val(Value::Big(_)), S::Big(_)) => {
+                let (a, b) = (
+                    self.bigint(left).ok_or_else(gave_up)?,
+                    self.bigint(right).ok_or_else(gave_up)?,
+                );
+                S::Bool(format!("(= {a} {b})"))
+            }
             (S::Str(a), S::Str(b)) => S::Bool(format!("(= {a} {b})")),
             (S::Str(a), S::Val(Value::Str(b))) | (S::Val(Value::Str(b)), S::Str(a)) => {
                 S::Bool(format!("(= {a} {})", text(b)))
@@ -984,6 +1031,9 @@ impl<'m> Run<'m> {
         }
         if let (S::Val(a), S::Val(b)) = (&left, &right) {
             return binary(operator, a, b).map(S::Val).ok_or_else(gave_up);
+        }
+        if matches!(left, S::Big(_)) || matches!(right, S::Big(_)) {
+            return self.wholes(operator, &left, &right);
         }
         match operator {
             Binary::Eq => self.equal(&left, &right),
@@ -1029,6 +1079,72 @@ impl<'m> Run<'m> {
             // Dividing rounds, and by nothing gives a number that is none to the solver.
             Binary::Div => Err(gave_up()),
         }
+    }
+
+    /// `left <operator> right`, where one of them is a `bigint` the solver knows: a whole
+    /// number of any size, as JavaScript has it. Arithmetic with a number is a `TypeError`
+    /// there, and is not followed.
+    fn wholes(&mut self, operator: Binary, left: &S, right: &S) -> P<S> {
+        let comparison = match operator {
+            Binary::Lt => Some("<"),
+            Binary::Le => Some("<="),
+            Binary::Gt => Some(">"),
+            Binary::Ge => Some(">="),
+            _ => None,
+        };
+        if matches!(operator, Binary::Eq | Binary::Ne) {
+            let same = self.equal(left, right)?;
+            return Ok(match (operator, same) {
+                (Binary::Ne, S::Bool(term)) => S::Bool(format!("(not {term})")),
+                (Binary::Ne, S::Val(Value::Bool(known))) => S::Val(Value::Bool(!known)),
+                (_, same) => same,
+            });
+        }
+        let (Some(a), Some(b)) = (self.bigint(left), self.bigint(right)) else {
+            // A `bigint` is compared with a number by what each is.
+            let written = comparison.ok_or_else(gave_up)?;
+            let side = |run: &Self, value: &S| match run.bigint(value) {
+                Some(term) => Some(format!("(to_real {term})")),
+                None => run.numeric(value).map(|(term, whole)| real(&term, whole)),
+            };
+            let (a, b) = (
+                side(self, left).ok_or_else(gave_up)?,
+                side(self, right).ok_or_else(gave_up)?,
+            );
+            return Ok(S::Bool(format!("({written} {a} {b})")));
+        };
+        if let Some(written) = comparison {
+            return Ok(S::Bool(format!("({written} {a} {b})")));
+        }
+        // Dividing by a `bigint` that is not known to be something is not followed: by
+        // nothing it throws.
+        let by = || match right {
+            S::Val(Value::Big(by)) if **by != Whole::from(0u8) => Ok(by.clone()),
+            _ => Err(gave_up()),
+        };
+        Ok(S::Big(match operator {
+            Binary::Add => format!("(+ {a} {b})"),
+            Binary::Sub => format!("(- {a} {b})"),
+            Binary::Mul => format!("(* {a} {b})"),
+            // Rounded toward nothing.
+            Binary::Div => {
+                let by = by()?;
+                let size = whole_term(&by.magnitude().clone().into());
+                let (up, down) = (format!("(div {a} {size})"), format!("(div (- {a}) {size})"));
+                if by.sign() == num_bigint::Sign::Minus {
+                    format!("(ite (>= {a} 0) (- {up}) {down})")
+                } else {
+                    format!("(ite (>= {a} 0) {up} (- {down}))")
+                }
+            }
+            // With the sign of what is divided.
+            Binary::Rem => {
+                let by = by()?;
+                let size = whole_term(&by.magnitude().clone().into());
+                format!("(ite (>= {a} 0) (mod {a} {size}) (- (mod (- {a}) {size})))")
+            }
+            _ => return Err(gave_up()),
+        }))
     }
 
     /// A function of the library called with values known whole: its own code, run.
@@ -2766,6 +2882,8 @@ impl<'m> Run<'m> {
             Expr::Neg(inner) => match self.expr(inner, scope)? {
                 S::Val(Value::Num(value)) => Ok(S::Val(Value::Num(-value))),
                 S::Num(term, whole) => Ok(S::Num(format!("(- {term})"), whole)),
+                S::Val(Value::Big(whole)) => Ok(S::Val(Value::big(-(*whole).clone()))),
+                S::Big(term) => Ok(S::Big(format!("(- {term})"))),
                 _ => Err(gave_up()),
             },
             Expr::Binary(operator, left, right) => {
@@ -2830,7 +2948,7 @@ impl<'m> Run<'m> {
                         S::Val(value) => Ok(value.text().ok_or_else(gave_up)?),
                         S::Str(term) => Err(term),
                         S::Bool(term) => Err(format!("(ite {term} \"true\" \"false\")")),
-                        S::Num(term, true) => Err(format!(
+                        S::Num(term, true) | S::Big(term) => Err(format!(
                             "(ite (< {term} 0) (str.++ \"-\" (int.to.str (- {term}))) (int.to.str {term}))"
                         )),
                         _ => return Err(gave_up()),
@@ -3130,6 +3248,17 @@ impl<'m> Run<'m> {
                 }
                 _ => no,
             },
+            Type::Big { min, max, xmin, xmax } => {
+                let Some(term) = self.bigint(value) else {
+                    return no;
+                };
+                Ok(Some(
+                    big_bounds(min, max, xmin, xmax)
+                        .into_iter()
+                        .map(|(bound, operator)| format!("({operator} {term} {bound})"))
+                        .collect(),
+                ))
+            }
             Type::Num {
                 int,
                 min,
@@ -10417,6 +10546,32 @@ mod strides {
     }
 }
 
+/// The bounds a schema holds a `bigint` to, each with how a value is held to it. A bound
+/// that is not a whole number written out is left out: what is proved then holds of more.
+fn big_bounds(
+    min: &Option<String>,
+    max: &Option<String>,
+    xmin: &Option<String>,
+    xmax: &Option<String>,
+) -> Vec<(String, &'static str)> {
+    [(min, ">="), (max, "<="), (xmin, ">"), (xmax, "<")]
+        .into_iter()
+        .filter_map(|(bound, operator)| {
+            let whole: Whole = bound.as_deref()?.parse().ok()?;
+            Some((whole_term(&whole), operator))
+        })
+        .collect()
+}
+
+/// A whole number of any size as the solver writes it.
+fn whole_term(whole: &Whole) -> String {
+    if whole.sign() == num_bigint::Sign::Minus {
+        format!("(- {})", -whole)
+    } else {
+        whole.to_string()
+    }
+}
+
 /// Every whole number a value holds that is a name for one.
 fn whole_numbers(value: &S, found: &mut Vec<String>) {
     match value {
@@ -11173,6 +11328,7 @@ fn words(state: &S) -> Option<Vec<(String, &'static str)>> {
         match value {
             S::Bool(term) => out.push((term.clone(), "Bool")),
             S::Num(term, whole) => out.push((term.clone(), if *whole { "Int" } else { "Real" })),
+            S::Big(term) => out.push((term.clone(), "Int")),
             S::Str(term) => out.push((term.clone(), "String")),
             S::Val(Value::Bool(known)) => out.push((known.to_string(), "Bool")),
             S::Val(Value::Num(known)) => {
@@ -11747,7 +11903,7 @@ impl Run<'_> {
                     .collect::<P<_>>()?,
             ),
             S::Val(value @ (Value::Num(_) | Value::Str(_) | Value::Bool(_))) => Tree::Lit(value.clone()),
-            S::Num(term, _) | S::Str(term) | S::Bool(term) => Tree::Term(term.clone()),
+            S::Num(term, _) | S::Big(term) | S::Str(term) | S::Bool(term) => Tree::Term(term.clone()),
             S::Obj(obj) => Tree::Rec(
                 obj.fields
                     .iter()
@@ -12724,7 +12880,8 @@ pub fn said(
             let text = match value {
                 S::Val(Value::Num(value)) => number(value).ok_or_else(gave_up)?.0,
                 S::Val(Value::Bool(value)) => value.to_string(),
-                S::Bool(term) | S::Num(term, _) => term,
+                S::Bool(term) | S::Num(term, _) | S::Big(term) => term,
+                S::Val(Value::Big(whole)) => whole_term(&whole),
                 _ => return Err(gave_up()),
             };
             // What it comes to has to be said without a name for something not known.
