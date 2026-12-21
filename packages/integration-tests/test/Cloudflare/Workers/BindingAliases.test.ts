@@ -99,13 +99,13 @@ test.provider(
         // Inspect the real uploaded Worker settings, not just the local plan
         // or the WorkerEnvironment projection exposed by our test route.
         const aliasSettings = yield* workers
-          .getScriptScriptAndVersionSetting({
+          .getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: deployed.aliasName,
           })
           .pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 10 }));
         const defaultSettings = yield* workers
-          .getScriptScriptAndVersionSetting({
+          .getLegacyScriptAndVersionSettings({
             accountId,
             scriptName: deployed.defaultName,
           })
