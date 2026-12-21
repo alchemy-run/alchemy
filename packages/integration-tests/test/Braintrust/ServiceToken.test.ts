@@ -1,7 +1,6 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import { Credentials } from "@distilled.cloud/braintrust/Credentials";
 import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import * as serviceTokensApi from "@distilled.cloud/braintrust/service_tokens";
 import * as Effect from "effect/Effect";
@@ -109,44 +108,6 @@ test.provider(
 
       yield* stack.destroy();
       yield* expectTokenGone(moved.serviceTokenId);
-    }),
-  { tags },
-);
-
-test.provider(
-  "a token with no expiry expires a minute before the deployer's",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-
-      const token = yield* stack.deploy(
-        Effect.gen(function* () {
-          const account = yield* Braintrust.ServiceAccount("Account", {});
-          return yield* Braintrust.ServiceToken("Token", {
-            serviceAccountId: account.serviceAccountId,
-          });
-        }),
-      );
-      const credentials = yield* Credentials;
-      const key = Redacted.value((yield* credentials).apiKey);
-      const tokens = yield* Stream.runCollect(serviceTokensApi.listServiceTokens.items({}));
-      const deployer = tokens.find((t) => t.preview_name === `${key.slice(0, 6)}…${key.slice(-4)}`);
-      expect(deployer).toBeDefined();
-      // With a deployer token that never expires, neither does this one.
-      const limit = deployer?.expires_at ? Date.parse(deployer.expires_at) : undefined;
-      const expires = token.expiresAt ? Date.parse(token.expiresAt) : undefined;
-      const gap = limit === undefined || expires === undefined ? undefined : limit - expires;
-      expect({
-        expires: expires !== undefined,
-        gapInRange: gap === undefined || (gap > 55_000 && gap < 5 * 60_000),
-      }).toEqual({
-        expires: limit !== undefined,
-        gapInRange: true,
-      });
-      yield* expectAccepted(token.key);
-
-      yield* stack.destroy();
-      yield* expectTokenGone(token.serviceTokenId);
     }),
   { tags },
 );

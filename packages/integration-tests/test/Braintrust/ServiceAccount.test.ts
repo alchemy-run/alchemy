@@ -20,10 +20,9 @@ const withProbeGroup = <A, E, R>(use: (groupId: string) => Effect.Effect<A, E, R
     groupsApi.createGroup({ name: testName("alchemy-test-bt-sa-probe") }),
     (group) => use(group.id),
     (group) =>
-      groupsApi.deleteGroup({ group_id: group.id }).pipe(
-        Effect.catchTag("ResourceInaccessible", () => Effect.void),
-        Effect.ignore,
-      ),
+      groupsApi
+        .deleteGroup({ group_id: group.id })
+        .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.void)),
   );
 
 const watch = (groupId: string, serviceAccountId: string) =>
