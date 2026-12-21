@@ -144,6 +144,54 @@ Alchemy deploys the Worker, `POST /<name>` creates the repo, and
 `GET /<name>` mints a clone token. With the `remote` and `token` you
 can `git clone` against the repo right away.
 
+## Declare a repo in your Stack
+
+Create repos at runtime when your app makes one per user or per agent.
+When a repo is part of your infrastructure, declare it:
+
+```typescript
+// src/Site.ts
+import * as Cloudflare from "@alchemy.run/cloudflare";
+
+export const Site = Cloudflare.Artifacts.Repository("Site", {
+  namespace: "my-app",
+  name: "site",
+});
+```
+
+The repo and its history stay on Cloudflare when you destroy the Stack.
+Pipe it through `destroy()` from `alchemy/RemovalPolicy` to delete it too.
+
+Cloudflare can't change a repo's `description`, `defaultBranch` or
+`readOnly` after it is created, so changing one fails the deploy.
+
+## Push to it with git
+
+`PushRepository` gives a program the repo as a git remote. It mints a token
+for that one repo and passes it to `git` in the environment:
+
+```typescript
+const repo = yield* Cloudflare.Artifacts.PushRepository(Site);
+// in a request:
+const { url, env } = yield* repo.remote;
+yield* ChildProcess.make("git", ["clone", url, "work"], { env, extendEnv: true }).pipe(
+  ChildProcess.exitCode,
+);
+```
+
+Provide `Cloudflare.Artifacts.PushRepositoryHttp`. For an agent's sandbox,
+put a [gateway](/ai/sandbox-gateway) beneath it, and the token never enters
+the sandbox:
+
+```typescript
+Cloudflare.Artifacts.PushRepositoryHttp.pipe(
+  Layer.provide(Cloudflare.Workers.SandboxGateway),
+);
+```
+
+It works wherever `GitHub.PushRepository` does, so an agent can push to
+Artifacts, to GitHub, or to both.
+
 ## Where to go next
 
 From here you can layer on the things a real Git host needs:

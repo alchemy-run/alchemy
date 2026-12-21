@@ -1,12 +1,19 @@
 import * as Gateway from "alchemy/Gateway";
 import { SandboxGrantTypeId } from "alchemy/Sandbox";
 import { Self } from "alchemy/Self";
+import {
+  gitConfig,
+  gitHeaderEntries,
+  gitInsteadOfEntries,
+  isGitRequest,
+  type GitRemote,
+} from "alchemy/Util/GitRemote";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { PersonalAccessToken } from "./PersonalAccessToken.ts";
-import { PushRepository, type GitRemote } from "./PushRepository.ts";
+import { PushRepository } from "./PushRepository.ts";
 import type { Repository } from "./Repository.ts";
 
 /** A binding was asked to give a sandbox its credential with no gateway to keep it in. */
@@ -14,37 +21,6 @@ export class SandboxNeedsGateway extends Data.TaggedError("SandboxNeedsGateway")
   readonly binding: string;
   readonly message: string;
 }> {}
-
-/**
- * `env` with the entries added to git's configuration. git reads it from
- * numbered variables (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`,
- * `GIT_CONFIG_VALUE_n`), so entries already there keep their numbers and
- * these follow them. A key may repeat.
- */
-const gitConfig = (
-  entries: ReadonlyArray<readonly [key: string, value: string]>,
-  env: Readonly<Record<string, string>> = {},
-) => {
-  const count = Number(env.GIT_CONFIG_COUNT ?? 0);
-  return {
-    ...env,
-    GIT_CONFIG_COUNT: String(count + entries.length),
-    ...Object.fromEntries(
-      entries.flatMap(([key, value], index) => [
-        [`GIT_CONFIG_KEY_${count + index}`, key],
-        [`GIT_CONFIG_VALUE_${count + index}`, value],
-      ]),
-    ),
-    // Never fall back to asking for a password.
-    GIT_TERMINAL_PROMPT: "0",
-  };
-};
-
-/** The entries that send `headers` to `url` only. */
-const headerEntries = (url: string, headers: Readonly<Record<string, string>>) =>
-  Object.entries(headers).map(
-    ([name, value]) => [`http.${url}.extraHeader`, `${name}: ${value}`] as const,
-  );
 
 /** The ways a repository's URL is written: with and without `.git`, over HTTPS and SSH. */
 const spellings = (cloneUrl: string) => {
@@ -61,20 +37,6 @@ const spellings = (cloneUrl: string) => {
       `ssh://git@${host}/${path}.git`,
     ],
   };
-};
-
-/** git's smart HTTP protocol: what a clone, a fetch and a push send. */
-const gitRequests = (request: {
-  readonly method: string;
-  readonly path: string;
-  readonly search: string;
-}) => {
-  const service = new URLSearchParams(request.search).get("service");
-  return request.method === "GET"
-    ? request.path === "info/refs" &&
-        (service === "git-upload-pack" || service === "git-receive-pack")
-    : request.method === "POST" &&
-        (request.path === "git-upload-pack" || request.path === "git-receive-pack");
 };
 
 /**
@@ -122,12 +84,12 @@ export const PushRepositoryHttp = Layer.effect(
         const origin = yield* Gateway.proxy(
           `GitHub.PushRepository(${repo.LogicalId})`,
           // The gateway forwards git's own requests for the repository, and nothing else.
-          Effect.map(upstream, (origin) => ({ ...origin, allow: gitRequests })),
+          Effect.map(upstream, (origin) => ({ ...origin, allow: isGitRequest })),
         );
         return {
           remote: Effect.map(origin, ({ url, headers }): GitRemote => ({
             url,
-            env: gitConfig(headerEntries(url, headers)),
+            env: gitConfig(gitHeaderEntries(url, headers)),
           })),
           [SandboxGrantTypeId]: {
             mention,
@@ -136,10 +98,8 @@ export const PushRepositoryHttp = Layer.effect(
               Effect.map(Effect.all([origin, cloneUrl]), ([{ url, headers }, cloned]) => ({
                 env: gitConfig(
                   [
-                    ...spellings(cloned).all.map(
-                      (written) => [`url.${url}.insteadOf`, written] as const,
-                    ),
-                    ...headerEntries(url, headers),
+                    ...gitInsteadOfEntries(url, spellings(cloned).all),
+                    ...gitHeaderEntries(url, headers),
                   ],
                   env,
                 ),
@@ -150,7 +110,7 @@ export const PushRepositoryHttp = Layer.effect(
       return {
         remote: Effect.map(upstream, ({ url, headers }): GitRemote => ({
           url,
-          env: gitConfig(headerEntries(url, headers)),
+          env: gitConfig(gitHeaderEntries(url, headers)),
         })),
         [SandboxGrantTypeId]: {
           mention,
