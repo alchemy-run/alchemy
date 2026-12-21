@@ -14,12 +14,12 @@ import { ProxyCompletions, type ProxyCompletionsClient } from "./ProxyCompletion
  * import * as Config from "effect/Config";
  *
  * Effect.gen(function* () {
- *   const openai = yield* Braintrust.AiSecret("OpenAI", {
- *     type: "openai",
+ *   const together = yield* Braintrust.AiSecret("Together", {
+ *     type: "together",
  *     // No `yield*`, so the key stays in Braintrust, not the Worker.
- *     secret: Config.Redacted("OPENAI_API_KEY"),
+ *     secret: Config.Redacted("TOGETHER_API_KEY"),
  *   });
- *   const complete = yield* Braintrust.ProxyCompletions(openai);
+ *   const complete = yield* Braintrust.ProxyCompletions(together);
  *   // ...
  * }).pipe(Effect.provide(Braintrust.ProxyCompletionsHttp))
  * ```
