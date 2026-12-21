@@ -2,7 +2,6 @@ import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as experimentsApi from "@distilled.cloud/braintrust/experiments";
-import * as groupsApi from "@distilled.cloud/braintrust/groups";
 import * as projectGroupsApi from "@distilled.cloud/braintrust/project_groups";
 import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
@@ -79,7 +78,7 @@ test.provider(
 );
 
 test.provider(
-  "manage every project setting and reset removed ones",
+  "manage every managed project setting, reset removed ones, and keep the rest",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -89,6 +88,12 @@ test.provider(
       const baseline = yield* experimentsApi.createExperiment({
         project_id: project.projectId,
         name: testName("alchemy-test-bt-settings-baseline"),
+      });
+      // A setting Alchemy doesn't manage, set in the UI: a settings PATCH
+      // replaces them all, so every deploy below must send it back.
+      yield* projectsApi.updateProject({
+        project_id: project.projectId,
+        settings: { pattern_alert_min_severity: "high" },
       });
 
       const settings: Braintrust.ProjectSettings = {
@@ -133,6 +138,7 @@ test.provider(
           // Sent as a preprocessor: Braintrust would store a `scorer` and
           // then refuse every later settings write.
           default_preprocessor: { type: "global", name: "thread", function_type: "preprocessor" },
+          pattern_alert_min_severity: "high",
         });
       });
       const plan = yield* stack.plan(Braintrust.Project("Project", { settings }));
@@ -145,8 +151,12 @@ test.provider(
       );
       expect(reset.settings).toEqual({ comparisonKey: "metadata.case_id" });
       yield* eventually(getProject(project.projectId), (after) => {
-        const { comparison_key, ...rest } = after.settings as Record<string, unknown>;
+        const { comparison_key, pattern_alert_min_severity, ...rest } = after.settings as Record<
+          string,
+          unknown
+        >;
         expect(comparison_key).toBe("metadata.case_id");
+        expect(pattern_alert_min_severity).toBe("high");
         expect(Object.values(rest).filter((value) => value != null)).toEqual([]);
       });
 
@@ -172,6 +182,9 @@ test.provider(
           return { project, groupId: group.projectGroupId };
         }),
       );
+      // Braintrust adds an owners group that outlives the project group; this
+      // registers its cleanup before anything can fail.
+      yield* ownersGroupOf(groupId);
       expect(project.settings?.blindReviews).toBe(true);
       expect(project.projectGroupIds).toEqual([groupId]);
       const detect = () => Drift.detect(stack).pipe(Effect.provide(stack.state));
@@ -192,13 +205,10 @@ test.provider(
       yield* eventually(getProject(project.projectId), (observed) => {
         expect(observed.settings?.blind_reviews).toBe(true);
       });
-      expect(
-        (yield* projectGroupsApi.getProjectGroup({ project_group_id: groupId })).member_projects,
-      ).toEqual([project.projectId]);
+      yield* eventually(projectGroupsApi.getProjectGroup({ project_group_id: groupId }), (group) =>
+        expect(group.member_projects).toEqual([project.projectId]),
+      );
 
-      // Braintrust's owners group outlives the project group; this registers
-      // its cleanup.
-      yield* ownersGroupOf(groupId);
       yield* stack.destroy();
       yield* expectProjectGone(project.projectId);
     }),

@@ -180,6 +180,9 @@ test.provider(
       const systemId = yield* systemRoleId("Engineer");
       expect(systemId).toMatch(/^[0-9a-f-]{36}$/);
 
+      // The name has to be a system role's, so unlike every other test name it
+      // can't be per user: two processes running this test against one org at
+      // once collide. The `exclusive` label only covers one process.
       const role = yield* stack.deploy(
         Braintrust.Role("Role", { name: "Engineer", description: "org role" }),
       );

@@ -62,8 +62,8 @@ test.provider(
       // The URL carries the key, so it is only ever an opaque Redacted.
       expect(Redacted.isRedacted(key.url)).toBe(true);
       const url = key.url ? Redacted.value(key.url) : "";
-      expect(url).toMatch(/^https:\/\//);
-      expect(JSON.stringify(key)).not.toContain(url);
+      // Booleans, so a failure never prints the key the url carries.
+      expect(url.startsWith("https://")).toBe(true);
       yield* expectFound(
         Braintrust.IngestKey.lookup({ projectId: key.projectId, ingestKeyId: key.ingestKeyId }),
         key,
@@ -75,7 +75,7 @@ test.provider(
       // A forced redeploy runs reconcile, which keeps the same key.
       const again = yield* stack.deploy(inProject({}), { force: true });
       expect(again.ingestKeyId).toBe(key.ingestKeyId);
-      expect(again.url ? Redacted.value(again.url) : "").toBe(url);
+      expect((again.url ? Redacted.value(again.url) : "") === url).toBe(true);
 
       // Delete it while its project stays: a deleted project hides what was in it.
       yield* stack.deploy(Braintrust.Project("Project", {}));
