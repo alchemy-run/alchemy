@@ -6,7 +6,7 @@
 import type * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import type { AiSecret } from "../AiSecret.ts";
-import { type BraintrustAuth, type Grant, makeHttpBinding } from "../BraintrustBindings.ts";
+import { type BraintrustAccess, type Grant, makeHttpBinding } from "../BraintrustBindings.ts";
 
 const aiSecretId = (secret: AiSecret) => secret.aiSecretId;
 
@@ -20,7 +20,7 @@ const AI_SECRET_READ: Grant = { objectType: "ai_secret", permission: "read" };
  */
 export const makePinnedProxyBinding = <Client>(
   binding: string,
-  client: (auth: BraintrustAuth, endpointName: Effect.Effect<string>) => Client,
+  client: (auth: BraintrustAccess, endpointName: Effect.Effect<string>) => Client,
 ) =>
   Effect.fn(function* (secret: AiSecret) {
     const endpointName = yield* (secret.name as Output.Output<string, never>).asEffect();

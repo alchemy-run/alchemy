@@ -5,7 +5,7 @@
  */
 import * as datasetsApi from "@distilled.cloud/braintrust/datasets";
 import * as Effect from "effect/Effect";
-import type { BraintrustAuth, Grant } from "../BraintrustBindings.ts";
+import type { BraintrustAccess, Grant } from "../BraintrustBindings.ts";
 import type { Dataset } from "../Dataset.ts";
 import type { DatasetFeedbackClient } from "../DatasetFeedback.ts";
 import type { FetchDatasetEventsClient } from "../FetchDatasetEvents.ts";
@@ -21,7 +21,7 @@ export const DATASET_UPDATE: Grant = { objectType: "dataset", permission: "updat
 export const DATASET_DELETE: Grant = { objectType: "dataset", permission: "delete" };
 
 /** Every client method on the dataset, each sending the bound id. */
-export const datasetClients = (auth: BraintrustAuth, id: Effect.Effect<string>) => ({
+export const datasetClients = (auth: BraintrustAccess, id: Effect.Effect<string>) => ({
   insert: ((request) =>
     Effect.flatMap(id, (dataset_id) =>
       auth.authorize(datasetsApi.insertDatasetEvents({ ...request, dataset_id })),

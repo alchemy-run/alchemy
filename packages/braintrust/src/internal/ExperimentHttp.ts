@@ -5,7 +5,7 @@
  */
 import * as experimentsApi from "@distilled.cloud/braintrust/experiments";
 import * as Effect from "effect/Effect";
-import type { BraintrustAuth, Grant } from "../BraintrustBindings.ts";
+import type { BraintrustAccess, Grant } from "../BraintrustBindings.ts";
 import type { Experiment } from "../Experiment.ts";
 import type { ExperimentFeedbackClient } from "../ExperimentFeedback.ts";
 import type { FetchExperimentEventsClient } from "../FetchExperimentEvents.ts";
@@ -18,7 +18,7 @@ export const EXPERIMENT_READ: Grant = { objectType: "experiment", permission: "r
 export const EXPERIMENT_UPDATE: Grant = { objectType: "experiment", permission: "update" };
 
 /** Every client method on the experiment, each sending the bound id. */
-export const experimentClients = (auth: BraintrustAuth, id: Effect.Effect<string>) => ({
+export const experimentClients = (auth: BraintrustAccess, id: Effect.Effect<string>) => ({
   insert: ((request) =>
     Effect.flatMap(id, (experiment_id) =>
       auth.authorize(experimentsApi.insertExperimentEvents({ ...request, experiment_id })),

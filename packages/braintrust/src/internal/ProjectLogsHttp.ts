@@ -5,7 +5,7 @@
  */
 import * as logsApi from "@distilled.cloud/braintrust/logs";
 import * as Effect from "effect/Effect";
-import type { BraintrustAuth, Grant } from "../BraintrustBindings.ts";
+import type { BraintrustAccess, Grant } from "../BraintrustBindings.ts";
 import type { FetchProjectLogsClient } from "../FetchProjectLogs.ts";
 import type { InsertProjectLogsClient } from "../InsertProjectLogs.ts";
 import type { Project } from "../Project.ts";
@@ -17,7 +17,7 @@ export const PROJECT_LOG_READ: Grant = { objectType: "project_log", permission: 
 export const PROJECT_LOG_UPDATE: Grant = { objectType: "project_log", permission: "update" };
 
 /** Every client method on the project's logs, each sending the bound id. */
-export const projectClients = (auth: BraintrustAuth, id: Effect.Effect<string>) => ({
+export const projectClients = (auth: BraintrustAccess, id: Effect.Effect<string>) => ({
   insert: ((request) =>
     Effect.flatMap(id, (project_id) =>
       auth.authorize(logsApi.insertProjectLogEvents({ ...request, project_id })),

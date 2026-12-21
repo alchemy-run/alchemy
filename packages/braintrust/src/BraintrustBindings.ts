@@ -57,7 +57,7 @@ export interface Grant {
   readonly restrictObjectType?: aclsApi.AclObjectType;
 }
 
-export interface BraintrustAuth {
+export interface BraintrustAccess {
   /** Runs a distilled call with the host's token and an HTTP client. */
   readonly authorize: <A, E>(
     effect: Effect.Effect<A, E, Credentials | HttpClient.HttpClient>,
@@ -103,7 +103,7 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
       return {
         authorize: (effect) => effect.pipe(Effect.provide(ambient)),
         authorizeStream: (stream) => stream.pipe(Stream.provide(ambient)),
-      } satisfies BraintrustAuth;
+      } satisfies BraintrustAccess;
     }
     // Yielding the resource classes erases their `Providers` requirement;
     // the stack satisfies it at plan time.
@@ -150,7 +150,7 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
   return {
     authorize: (effect) => effect.pipe(Effect.provide(services)),
     authorizeStream: (stream) => stream.pipe(Stream.provide(services)),
-  } satisfies BraintrustAuth;
+  } satisfies BraintrustAccess;
 });
 
 /**
@@ -164,7 +164,7 @@ export const makeHttpBinding = <Target extends { readonly LogicalId: string }, C
   /** The bound object's id, e.g. `experiment.experimentId`. */
   readonly id: (target: Target) => Output.Output<string>;
   readonly grants: ReadonlyArray<Grant>;
-  readonly client: (auth: BraintrustAuth, id: Effect.Effect<string>) => Client;
+  readonly client: (auth: BraintrustAccess, id: Effect.Effect<string>) => Client;
 }) =>
   Effect.fn(function* (target: Target) {
     const objectId = options.id(target);
