@@ -451,21 +451,27 @@ export const PromptProvider = () =>
           if (environments !== undefined || unassigned.length > 0) {
             const current = prompt;
             const assigned = yield* assignmentsOf(current.id);
-            for (const environment of environments ?? []) {
-              if (assigned.get(environment) === current._xact_id) continue;
-              yield* session.note(`Assigning prompt ${slug} to ${environment}...`);
-              yield* environmentsApi.replaceEnvironmentObject({
-                object_type: "prompt",
-                object_id: current.id,
-                environment_slug: environment,
-                object_version: current._xact_id,
-              });
-            }
-            for (const environment of unassigned) {
-              if (!assigned.has(environment)) continue;
-              yield* session.note(`Unassigning prompt ${slug} from ${environment}...`);
-              yield* unassign(current.id, environment);
-            }
+            yield* Effect.forEach(
+              (environments ?? []).filter((e) => assigned.get(e) !== current._xact_id),
+              Effect.fn(function* (environment) {
+                yield* session.note(`Assigning prompt ${slug} to ${environment}...`);
+                yield* environmentsApi.replaceEnvironmentObject({
+                  object_type: "prompt",
+                  object_id: current.id,
+                  environment_slug: environment,
+                  object_version: current._xact_id,
+                });
+              }),
+              { concurrency: 4, discard: true },
+            );
+            yield* Effect.forEach(
+              unassigned.filter((e) => assigned.has(e)),
+              Effect.fn(function* (environment) {
+                yield* session.note(`Unassigning prompt ${slug} from ${environment}...`);
+                yield* unassign(current.id, environment);
+              }),
+              { concurrency: 4, discard: true },
+            );
           }
 
           return toAttributes(prompt, environments);
@@ -477,8 +483,10 @@ export const PromptProvider = () =>
               Effect.succeed(new Map<string, string>()),
             ),
           );
-          yield* Effect.forEach(assigned.keys(), (environment) =>
-            unassign(output.promptId, environment),
+          yield* Effect.forEach(
+            assigned.keys(),
+            (environment) => unassign(output.promptId, environment),
+            { concurrency: 4, discard: true },
           );
           yield* promptsApi
             .deletePrompt({ prompt_id: output.promptId })
