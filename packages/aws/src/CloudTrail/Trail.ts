@@ -328,6 +328,8 @@ const retryThroughBucketPropagation = <A, E extends { _tag: string }, R>(
     while: (e) =>
       e._tag === "InsufficientS3BucketPolicyException" ||
       e._tag === "S3BucketDoesNotExistException" ||
+      e._tag === "InvalidCloudWatchLogsLogGroupArnException" ||
+      e._tag === "InvalidCloudWatchLogsRoleArnException" ||
       e._tag === "ConflictException",
     schedule: Schedule.max([Schedule.fixed("3 seconds"), Schedule.recurs(10)]),
   });
