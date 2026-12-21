@@ -130,13 +130,13 @@ export const ownersGroupOf = (projectGroupId: string) =>
       (acls) => expect(ownerGroupIds(acls)).toHaveLength(1),
     );
     const [groupId] = ownerGroupIds(acls);
-    const group = yield* groupsApi.getGroup({ group_id: groupId });
-    expect(group.name).toMatch(/ owners( \(\d+\))?$/);
-    expect(group.description).toMatch(/^Owners of the .+ project group$/);
     // Alchemy leaves the owners group behind and nuke can't find it, so the
     // test that caused it removes it, even when it fails.
     yield* Effect.addFinalizer(() =>
       groupsApi.deleteGroup({ group_id: groupId }).pipe(Effect.ignore),
     );
+    const group = yield* groupsApi.getGroup({ group_id: groupId });
+    expect(group.name).toMatch(/ owners( \(\d+\))?$/);
+    expect(group.description).toMatch(/^Owners of the .+ project group$/);
     return groupId;
   });

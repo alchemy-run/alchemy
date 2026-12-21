@@ -6,7 +6,7 @@ import * as projectsApi from "@distilled.cloud/braintrust/projects";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
 import type { InputProps } from "alchemy/Input";
-import { reveal } from "alchemy/Util/Redaction";
+import { reveal, revealDeep } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
@@ -36,13 +36,14 @@ const expectEnvVarGone = (envVarId: string) =>
  * A read by id previews the stored value as its first and last five
  * characters, which is how a test can tell which value Braintrust holds.
  */
-const expectStoredValue = Effect.fn(function* (envVarId: string, value: string) {
-  const { preview_secret } = yield* getEnvVar(envVarId);
-  const preview = reveal(preview_secret) ?? "";
-  expect(preview.slice(0, 5)).toBe(value.slice(0, 5));
-  expect(preview.slice(-5)).toBe(value.slice(-5));
-  expect(preview).not.toContain(value);
-});
+// A read right after a write can still return the old value, so poll.
+const expectStoredValue = (envVarId: string, value: string) =>
+  eventually(getEnvVar(envVarId), ({ preview_secret }) => {
+    const preview = reveal(preview_secret) ?? "";
+    expect(preview.slice(0, 5)).toBe(value.slice(0, 5));
+    expect(preview.slice(-5)).toBe(value.slice(-5));
+    expect(preview.includes(value)).toBe(false);
+  });
 
 const inProject = (props: InputProps<Omit<Braintrust.EnvVarProps, "objectType" | "objectId">>) =>
   Effect.gen(function* () {
@@ -80,7 +81,7 @@ test.provider(
       yield* expectStoredValue(envVar.envVarId, first);
       // Only the masked preview is an attribute, and it stays Redacted.
       expect(Redacted.isRedacted(envVar.previewSecret)).toBe(true);
-      expect(JSON.stringify(envVar)).not.toContain(first);
+      expect(JSON.stringify(revealDeep(envVar)).includes(first)).toBe(false);
       yield* expectFound(
         Braintrust.EnvVar.lookup({
           objectType: "project",
@@ -197,7 +198,7 @@ test.provider(
       );
       yield* projectsApi.deleteProject({ project_id: envVar.objectId });
       // Once its project is gone, every call on the variable answers 403, the
-      // delete included, so destroy can only confirm it is unreachable.
+      // delete included. Wait for that, so destroy meets the 403.
       yield* expectEnvVarGone(envVar.envVarId);
 
       yield* stack.destroy();
