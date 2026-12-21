@@ -1,5 +1,6 @@
 import * as ingestKeysApi from "@distilled.cloud/braintrust/ingest_keys";
 import * as projectsApi from "@distilled.cloud/braintrust/projects";
+import * as Retry from "@distilled.cloud/braintrust/Retry";
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -216,13 +217,16 @@ export const IngestKeyProvider = () =>
           let key: IngestKeyObject | undefined =
             existing ?? (generated ? yield* findByName(news.projectId, name) : undefined);
           if (!key) {
-            // Every POST issues a new key, even under a name in use.
+            // Every POST issues a new key, even under a name in use, so a
+            // replayed request would leave a key no state holds.
             yield* session.note(`Creating ingest key ${name}...`);
-            key = yield* ingestKeysApi.createIngestKey({ project_id: news.projectId, name });
+            key = yield* ingestKeysApi
+              .createIngestKey({ project_id: news.projectId, name })
+              .pipe(Retry.none);
           }
 
-          // A create retried after a lost reply issues a second key; revoke
-          // every key under a generated name but the one kept.
+          // An earlier deploy that lost its reply left a second key; under a
+          // generated name, revoke every key but the one kept.
           if (generated) {
             const kept = key.id;
             const strays = (yield* keysNamed(news.projectId, name)).filter(

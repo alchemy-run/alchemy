@@ -1,4 +1,5 @@
 import { Credentials } from "@distilled.cloud/braintrust/Credentials";
+import * as Retry from "@distilled.cloud/braintrust/Retry";
 import * as serviceTokensApi from "@distilled.cloud/braintrust/service_tokens";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -184,16 +185,20 @@ export const ServiceTokenProvider = () =>
               expiresInSeconds = Math.max(1, Math.floor((expires - now) / 1000) - 60);
             }
           }
-          const created = yield* serviceTokensApi.createServiceToken({
-            name,
-            service_account_id: news.serviceAccountId,
-            expires_in_seconds: expiresInSeconds,
-          });
+          // Never replayed: every create mints a token, so a retry would leave
+          // a live key no state holds.
+          const created = yield* serviceTokensApi
+            .createServiceToken({
+              name,
+              service_account_id: news.serviceAccountId,
+              expires_in_seconds: expiresInSeconds,
+            })
+            .pipe(Retry.none);
 
-          // Every create mints a token, so a retried one whose reply was lost,
-          // or an earlier deploy's, leaves a live key no state holds. A
-          // generated name carries this instance's suffix, so every other
-          // token under it is one of those; an explicit name may be anyone's.
+          // An earlier deploy that lost its reply left a live key no state
+          // holds. A generated name carries this instance's suffix, so every
+          // other token under it is one of those; an explicit name may be
+          // anyone's.
           if (news.name === undefined) {
             const tokens = yield* Stream.runCollect(serviceTokensApi.listServiceTokens.items({}));
             const extra = tokens.filter(
