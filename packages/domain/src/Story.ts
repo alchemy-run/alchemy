@@ -227,6 +227,11 @@ export interface Probed {
   readonly control: InMemory.Control;
   /** The instances that have committed so far, read again: a probe that sends commands makes more. */
   readonly committed: () => ReadonlyArray<{ readonly aggregate: string; readonly id: string }>;
+  /**
+   * Move the clock forward by `millis`: later commands are stamped with it. Nothing is run
+   * for it: what reacts runs when the probe drives it.
+   */
+  readonly advance: (millis: number) => void;
 }
 
 /** The step with this `_tag`. */
@@ -861,8 +866,9 @@ export const probe = (run: (probed: Probed) => Effect.Effect<void, string>): Ste
 });
 
 /**
- * From here on a command may be rejected without a step that says so: the
- * steps before changed what the ones after meet.
+ * From here on a command may be rejected, and an external system asked,
+ * without a step that says so: the steps before changed what the ones after
+ * meet.
  *
  * @internal
  */
@@ -1427,7 +1433,7 @@ const make = <
               readonly make: NonNullable<StepOf<"Provide">["make"]>;
             }
           >();
-          // Set by `loose`: a rejection no step asserts is no longer a failure.
+          // Set by `loose`: a rejection or an external system's call no step asserts is no longer a failure.
           let lenient = false;
           const assertedDeaths = new Set<string>();
 
@@ -1600,6 +1606,9 @@ const make = <
                     instances: committed(),
                     control: platform.control,
                     committed,
+                    advance: (millis) => {
+                      clockState.now += millis;
+                    },
                   })
                   .pipe(Effect.result);
                 if (result._tag === "Failure") return yield* fail(result.failure);
@@ -2097,7 +2106,7 @@ const make = <
               message: `saga ${death.saga.slice(`${domain.modelName}/`.length)} run ${death.executionId} died with ${String(death.defect)}, which no step asserts`,
             });
           }
-          if (observed.length > 0) {
+          if (observed.length > 0 && !lenient) {
             return yield* new StepFailed({
               step: steps.length,
               atEnd: true,

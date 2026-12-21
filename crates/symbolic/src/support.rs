@@ -13,8 +13,26 @@ pub struct Row {
     pub name: &'static str,
     /// Run as JavaScript runs it, or refused and reported.
     pub runs: bool,
-    /// What it is, in a few words: for a row that is refused, what to write instead.
+    /// What it is, in a few words: for a row that is refused, what to write instead, after
+    /// a colon where there is something.
     pub what: &'static str,
+}
+
+impl Row {
+    /// What to write in place of something refused: what its row says after the colon.
+    pub fn instead(&self) -> Option<&'static str> {
+        if self.runs {
+            return None;
+        }
+        self.what.split_once(": ").map(|(_, instead)| instead)
+    }
+}
+
+/// What to write in place of something the engine refuses, where its row says.
+pub fn instead(kind: &str, name: &str) -> Option<&'static str> {
+    ROWS.iter()
+        .find(|row| row.kind == kind && row.name == name)
+        .and_then(Row::instead)
 }
 
 const fn runs(kind: &'static str, name: &'static str, what: &'static str) -> Row {
@@ -156,7 +174,7 @@ pub const ROWS: &[Row] = &[
         "!=",
         "between two things that are not nothing: write !==",
     ),
-    refused("binary", "**", "a power"),
+    refused("binary", "**", "a power: multiply it out, a * a"),
     refused("binary", "&", "bits"),
     refused("binary", "|", "bits"),
     refused("binary", "^", "bits"),
@@ -193,6 +211,7 @@ pub const ROWS: &[Row] = &[
     runs("method", "reduce", "list.reduce((sum, item, at) => ..., from)"),
     runs("method", "includes", "list.includes(item)"),
     runs("method", "concat", "list.concat(other)"),
+    runs("method", "slice", "list.slice(from, to)"),
     runs("method", "length", "list.length, text.length"),
     // What a text is asked.
     runs("method", "startsWith", "text.startsWith(other)"),
@@ -221,6 +240,18 @@ pub const ROWS: &[Row] = &[
     runs("library", "Array.fromOption", ""),
     runs(
         "library",
+        "Array.contains",
+        "Array.contains(list, value), by what the values are",
+    ),
+    runs("library", "Array.append", "Array.append(list, value)"),
+    runs("library", "Array.takeRight", "Array.takeRight(list, count)"),
+    runs(
+        "library",
+        "Array.dedupe",
+        "each value once, by what the values are",
+    ),
+    runs(
+        "library",
         "Array.map",
         "Array.map(list, f): what a list is asked, with the list first",
     ),
@@ -243,6 +274,12 @@ pub const ROWS: &[Row] = &[
     runs("library", "Result.fail", ""),
     runs("library", "Result.isSuccess", ""),
     runs("library", "Result.isFailure", ""),
+    runs(
+        "library",
+        "Result.match",
+        "Result.match(result, { onFailure, onSuccess })",
+    ),
+    runs("library", "Result.getOrElse", "Result.getOrElse(result, orElse)"),
     runs("library", "Exit.isSuccess", ""),
     runs("library", "Exit.isFailure", ""),
     runs("library", "Effect.gen", ""),
@@ -264,6 +301,8 @@ pub const ROWS: &[Row] = &[
     runs("library", "Effect.orDie", ""),
     runs("library", "Effect.ignore", ""),
     runs("library", "Effect.catchTag", ""),
+    runs("library", "Effect.mapError", ""),
+    runs("library", "Effect.fromResult", ""),
     runs("library", "Effect.catch", ""),
     runs("library", "Effect.orElseSucceed", ""),
     runs("library", "Effect.filterOrFail", ""),
@@ -295,8 +334,30 @@ pub const ROWS: &[Row] = &[
     runs("library", "Stream.runHead", ""),
     runs("library", "Stream.runCollect", ""),
     runs("library", "Stream.runDrain", ""),
+    runs(
+        "library",
+        "Predicate.isTagged",
+        "with the value first, or the tag alone",
+    ),
     runs("library", "Optic.id", ""),
+    runs("library", "Optic.makeIso", ""),
+    runs("library", "Optic.makeLens", ""),
+    runs("library", "Optic.makePrism", ""),
+    runs("library", "Optic.makeOptional", ""),
+    runs("library", "Optic.fromChecks", "checks of numbers, and guards"),
+    runs("library", "Optic.entries", ""),
+    runs("library", "Optic.some", ""),
+    runs("library", "Optic.none", ""),
+    runs("library", "Optic.success", ""),
+    runs("library", "Optic.failure", ""),
+    runs("library", "Optic.get", ""),
+    runs("library", "Optic.getResult", ""),
+    runs("library", "Optic.set", ""),
     runs("library", "Optic.replace", ""),
+    runs("library", "Optic.replaceResult", ""),
+    runs("library", "Optic.modify", ""),
+    runs("library", "Optic.getAll", ""),
+    runs("library", "Optic.modifyAll", ""),
     runs("library", "DateTime.formatIsoDate", ""),
     runs("library", "DateTime.formatIsoDateUtc", ""),
     runs("library", "DateTime.toEpochMillis", ""),
@@ -331,6 +392,7 @@ pub fn json() -> serde_json::Value {
                     "name": row.name,
                     "runs": row.runs,
                     "what": row.what,
+                    "instead": row.instead(),
                 })
             })
             .collect(),

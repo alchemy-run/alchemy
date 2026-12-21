@@ -8,6 +8,7 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import type * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import { workspaceAction, workspaceRequest } from "../../workspaces/app.ts";
 
 /** What a desk answers: every `AI.Sandboxes` call, for the sandbox of one key. */
 export interface Desk {
@@ -25,6 +26,11 @@ export interface Desk {
   read(key: string, path: string): Effect.Effect<{ base64: string }, unknown, RuntimeContext>;
   suspend(key: string): Effect.Effect<unknown, unknown, RuntimeContext>;
   remove(key: string): Effect.Effect<unknown, unknown, RuntimeContext>;
+  /** One action of the workspaces conformance cases. */
+  workspace(
+    action: string,
+    key: string,
+  ): Effect.Effect<Record<string, unknown> | undefined, unknown, RuntimeContext>;
 }
 
 /** A Durable Object that uses the sandboxes of the Layer it is given, as a harness does. */
@@ -68,10 +74,18 @@ export const desk = <E, R>(sandboxes: Layer.Layer<AI.Sandboxes, E, R>) =>
         ),
       suspend: (key) => service.suspend(key),
       remove: (key) => service.remove(key),
+      workspace: (action, key) =>
+        workspaceAction(service, action, key).pipe(
+          // A tagged error does not cross the call to the Worker: say what it was.
+          Effect.catchCause((cause) => Effect.die(new Error(Cause.pretty(cause)))),
+        ),
     } satisfies Desk);
   }).pipe(Effect.provide(sandboxes));
 
-/** `POST /<key>/<action>` with the action's arguments as JSON, on the desk the Worker hosts. */
+/**
+ * `POST /<key>/<action>` with the action's arguments as JSON, on the desk the
+ * Worker hosts, and the workspaces conformance routes.
+ */
 export const api = <E, R>(desks: Effect.Effect<{ getByName(name: string): Desk }, E, R>) =>
   Effect.gen(function* () {
     const namespace = yield* desks;
@@ -79,10 +93,19 @@ export const api = <E, R>(desks: Effect.Effect<{ getByName(name: string): Desk }
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
-        const [, key, action] = new URL(request.url, "http://api").pathname.split("/");
-        if (key === undefined) return HttpServerResponse.text("not found", { status: 404 });
+        const url = new URL(request.url, "http://api");
         // One desk serves every key, as one harness serves every conversation.
         const object = namespace.getByName("desk");
+        // `GET /workspace/<action>?key=`, the workspaces conformance cases.
+        const conformance = workspaceRequest(url);
+        if (conformance !== undefined) {
+          const answer = yield* object.workspace(conformance.action, conformance.key);
+          return answer === undefined
+            ? HttpServerResponse.text("not found", { status: 404 })
+            : yield* HttpServerResponse.json(answer);
+        }
+        const [, key, action] = url.pathname.split("/");
+        if (key === undefined) return HttpServerResponse.text("not found", { status: 404 });
         const body = (yield* request.json) as Record<string, any>;
         switch (action) {
           case "exec":

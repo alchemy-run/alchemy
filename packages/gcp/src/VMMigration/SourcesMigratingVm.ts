@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   collectPages,
   fieldMask,
-  fingerprint,
   forEachSource,
   hasAlchemyLabelMap,
   normalizeLocation,
@@ -378,13 +378,13 @@ export const SourcesMigratingVmProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const displayNameChanged = (current.displayName ?? "") !== displayName;
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
-      const policyChanged = fingerprint(current.policy) !== fingerprint(news.policy);
+      const policyChanged = stablePrunedJson(current.policy) !== stablePrunedJson(news.policy);
       const vmTargetChanged =
-        fingerprint(userVmTarget(current.computeEngineTargetDefaults)) !==
-        fingerprint(userVmTarget(news.computeEngineTargetDefaults));
+        stablePrunedJson(userVmTarget(current.computeEngineTargetDefaults)) !==
+        stablePrunedJson(userVmTarget(news.computeEngineTargetDefaults));
       const disksTargetChanged =
-        fingerprint(userDisksTarget(current.computeEngineDisksTargetDefaults)) !==
-        fingerprint(userDisksTarget(news.computeEngineDisksTargetDefaults));
+        stablePrunedJson(userDisksTarget(current.computeEngineDisksTargetDefaults)) !==
+        stablePrunedJson(userDisksTarget(news.computeEngineDisksTargetDefaults));
       const mask = fieldMask([
         labelsChanged && "labels",
         displayNameChanged && "displayName",

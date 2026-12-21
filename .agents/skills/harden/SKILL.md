@@ -142,8 +142,8 @@ Each of these looked like a flaky test and was fixed in the provider:
   `pnpm exec tsrs -b --force` — a plain `-b` keeps the stale build state.
 - **Credentials expire mid-run.** A suite that also deploys to another cloud
   (Cloudflare bindings on an AWS Lambda) fails its teardown when that cloud's
-  session expires, and leaks its resources. Refresh sessions (`aws sso login`)
-  before each round, and rerun the file to clean up.
+  session expires, and leaks its resources. Refresh OAuth logins before each
+  round, and rerun the file to clean up.
 - **An error with an empty message hides the cause.** Give the tagged error a
   `message` getter naming what failed, so the next occurrence is diagnosable.
 
