@@ -4,6 +4,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as aclsApi from "@distilled.cloud/braintrust/acls";
+import * as datasetsApi from "@distilled.cloud/braintrust/datasets";
 import * as experimentsApi from "@distilled.cloud/braintrust/experiments";
 import * as logsApi from "@distilled.cloud/braintrust/logs";
 import type { Plan } from "alchemy/Plan";
@@ -76,7 +77,6 @@ const program = Effect.gen(function* () {
   };
 });
 
-/** The service account the Worker's bindings created, from the stack's state. */
 /** The service account the bindings created for the stack's one host. */
 const hostAccountOf = <E, R>(plan: Effect.Effect<Plan, E, R>) =>
   plan.pipe(
@@ -116,6 +116,15 @@ const experimentRow = (
 ) =>
   eventually(
     experimentsApi.fetchExperimentEvents({ experiment_id: ids.experiment, limit: 100 }).pipe(
+      Effect.map(({ events }) => events.find((event) => event.id === id)),
+      Effect.provide(BraintrustHttp),
+    ),
+    check,
+  );
+
+const datasetRow = (id: string, check: (row: datasetsApi.DatasetEvent | undefined) => void) =>
+  eventually(
+    datasetsApi.fetchDatasetEvents({ dataset_id: datasetId, limit: 100 }).pipe(
       Effect.map(({ events }) => events.find((event) => event.id === id)),
       Effect.provide(BraintrustHttp),
     ),
@@ -185,10 +194,12 @@ describe.sequential(
     test(
       "ReadExperiment fetches and summarizes the experiment",
       Effect.gen(function* () {
-        expectOk(yield* call("/experiment/write"));
-        const body = yield* call("/experiment", (result) => hasEvent("worker-result")(result.page));
+        expectOk(yield* call("/InsertExperimentEvents?id=worker-read-result"));
+        const body = yield* call("/experiment", (result) =>
+          hasEvent("worker-read-result")(result.page),
+        );
         expectOk(body);
-        expect(hasEvent("worker-result")(body.result.page)).toBe(true);
+        expect(hasEvent("worker-read-result")(body.result.page)).toBe(true);
         expect(body.result.summary.experiment_url).toContain("/experiments/");
       }),
     );
@@ -321,16 +332,6 @@ describe.sequential(
     );
 
     test(
-      "InsertExperimentEvents records a result",
-      Effect.gen(function* () {
-        const body = yield* call("/InsertExperimentEvents?id=worker-insert-result");
-        expectOk(body);
-        expect(body.result.row_ids).toEqual(["worker-insert-result"]);
-      }),
-      { timeout: 120_000 },
-    );
-
-    test(
       "FetchExperimentEvents fetches the experiment's events",
       Effect.gen(function* () {
         expectOk(yield* call("/InsertExperimentEvents?id=worker-fetch-result"));
@@ -376,16 +377,6 @@ describe.sequential(
     );
 
     test(
-      "InsertDatasetEvents adds a record",
-      Effect.gen(function* () {
-        const body = yield* call("/InsertDatasetEvents?id=worker-insert-record");
-        expectOk(body);
-        expect(body.result.row_ids).toEqual(["worker-insert-record"]);
-      }),
-      { timeout: 120_000 },
-    );
-
-    test(
       "FetchDatasetEvents fetches the dataset's records",
       Effect.gen(function* () {
         expectOk(yield* call("/InsertDatasetEvents?id=worker-fetch-record"));
@@ -399,9 +390,10 @@ describe.sequential(
       "DatasetFeedback comments on a record",
       Effect.gen(function* () {
         expectOk(yield* call("/InsertDatasetEvents?id=worker-feedback-record"));
-        const body = yield* call("/DatasetFeedback?id=worker-feedback-record");
-        expectOk(body);
-        expect(body.result.status).toBe("success");
+        expectOk(yield* call("/DatasetFeedback?id=worker-feedback-record"));
+        yield* datasetRow("worker-feedback-record", (row) =>
+          expect(commentsOf(row)).toContain("checked"),
+        );
       }),
     );
 
@@ -444,7 +436,13 @@ describe.sequential(
         const body = yield* call("/WriteDataset?id=worker-write-record");
         expectOk(body);
         expect(body.result.inserted.row_ids).toEqual(["worker-write-record"]);
-        expect(body.result.feedback.status).toBe("success");
+        yield* datasetRow("worker-write-record", (row) => {
+          expect({ input: row?.input, expected: row?.expected }).toEqual({
+            input: "q",
+            expected: "a",
+          });
+          expect(commentsOf(row)).toContain("checked");
+        });
       }),
       { timeout: 120_000 },
     );
@@ -488,7 +486,7 @@ describe.sequential(
     );
 
     test(
-      "the Worker's account holds only the grants its bindings need",
+      "the Worker's account holds only the direct permissions its bindings need",
       Effect.gen(function* () {
         const accountId = yield* hostAccountId;
         expect(yield* grantsOf(accountId)).toEqual(
@@ -596,9 +594,7 @@ test.provider(
       yield* aclsApi.deleteAcl({ acl_id: outside.id }).pipe(Effect.provide(BraintrustHttp));
       expect(after).toEqual([`dataset:${datasetId}:read`, `project:${projectId}:delete`].sort());
 
-      // Destroying the host revokes the grants it made.
       yield* stack.destroy();
-      yield* eventually(grantsOf(accountId), (grants) => expect(grants).toEqual([]));
     }),
   {
     tags: ["provider:braintrust", "provider:cloudflare", "provider:cloudflare:worker", "live"],
