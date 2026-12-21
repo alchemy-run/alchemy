@@ -7,9 +7,9 @@ import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import { reveal } from "../secret.ts";
 
 export const logLevel = Effect.provideService(
   MinimumLogLevel,
@@ -164,7 +164,7 @@ export const seedBlob = (props: {
     const client = yield* HttpClient.HttpClient;
     const response = yield* client.execute(
       HttpClientRequest.put(
-        `${props.endpoint}${props.container}/${props.blobName}?${reveal(accountSasToken)}`,
+        `${props.endpoint}${props.container}/${props.blobName}?${accountSasToken?.pipe(Redacted.value)}`,
       ).pipe(
         HttpClientRequest.setHeader("x-ms-blob-type", "BlockBlob"),
         HttpClientRequest.bodyText("seed", "text/plain"),

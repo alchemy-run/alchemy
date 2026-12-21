@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -14,7 +15,6 @@ import type { Providers } from "../Providers.ts";
 import { waitForOperation } from "./operations.ts";
 import {
   DataplexNotResolved,
-  fingerprint,
   hasAlchemyLabelMap,
   isPendingState,
   listAssets,
@@ -82,7 +82,7 @@ export type LakesAssetProps = {
   /**
    * Region used when constructing names. Taken from `zone` when it is a
    * full resource name.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -451,7 +451,7 @@ export const LakesAssetProvider = () =>
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const discoveryChanged =
         discoverySpec !== undefined &&
-        fingerprint(current.discoverySpec) !== fingerprint(discoverySpec);
+        stablePrunedJson(current.discoverySpec) !== stablePrunedJson(discoverySpec);
       const readModeChanged =
         (news.resourceSpec.readAccessMode ?? "") !== (current.resourceSpec?.readAccessMode ?? "");
 

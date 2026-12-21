@@ -4,7 +4,7 @@ import type * as web from "@distilled.cloud/azure/web";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import type { Input, InputProps } from "alchemy/Input";
 import * as Namespace from "alchemy/Namespace";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
@@ -12,7 +12,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource, ResourceBinding } from "alchemy/Resource";
 import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import type { ServerHost } from "alchemy/Runtime/ServerHost";
-import { packEnvValue } from "alchemy/RuntimeContext";
+import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { sha256Object } from "alchemy/Util/sha256";
 import { zipFiles } from "alchemy/Util/zip";
@@ -678,9 +678,6 @@ const makeBundler = Effect.gen(function* () {
   });
 });
 
-const envString = (value: unknown): string =>
-  typeof value === "string" ? value : packEnvValue(value);
-
 const collectBindings = (bindings: ResourceBinding<WebAppBinding>[]) => {
   const env: Record<string, unknown> = {};
   const grants = new Map<string, HostRoleAssignment>();
@@ -782,7 +779,8 @@ export const WebAppProvider = () =>
           return sites.map((site): WebAppAttributes => ({ ...site, codeHash: undefined }));
         }),
 
-        diff: Effect.fn(function* ({ news, olds, output }) {
+        diff: Effect.fn(function* ({ news: desired, olds, output }) {
+          const news = stripExportEffects(desired);
           const replace = yield* lifecycle.diff({
             news: news as Input<SiteProps>,
             olds: asSiteProps(olds),
@@ -834,9 +832,7 @@ export const WebAppProvider = () =>
             appSettings.ALCHEMY_STAGE = stack.stage;
             appSettings.ALCHEMY_PHASE = "runtime";
           }
-          for (const [key, value] of Object.entries({ ...collected.env, ...news.env })) {
-            if (value !== undefined) appSettings[key] = envString(value);
-          }
+          Object.assign(appSettings, envStrings({ ...collected.env, ...news.env }));
           Object.assign(appSettings, news.appSettings);
 
           // Observe, ensure, and sync the site, its config, settings, and identity.

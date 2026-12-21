@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as containerregistry from "@distilled.cloud/azure/containerregistry";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { basicRegistry, getRegistry, logLevel, subscription, tags, waitGone } from "./util.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
@@ -26,7 +27,9 @@ const program = (props: { target: string; withCredentials: boolean }) =>
       registry: registry.registryName,
       loginServer: "docker.io",
       usernameSecretIdentifier: "https://alchemy-test.vault.azure.net/secrets/hub-user",
-      passwordSecretIdentifier: "https://alchemy-test.vault.azure.net/secrets/hub-token",
+      passwordSecretIdentifier: Redacted.make(
+        "https://alchemy-test.vault.azure.net/secrets/hub-token",
+      ),
     });
     const rule = yield* Azure.ContainerRegistry.CacheRule("Cache", {
       resourceGroup: group.resourceGroupName,

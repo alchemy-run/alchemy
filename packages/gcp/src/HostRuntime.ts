@@ -14,6 +14,7 @@ import {
   hostServiceAccountEmail,
   hostServiceAccountId,
   serviceAccountUniqueId,
+  type ServiceAgent,
   syncHostIam,
   type AppliedIamGrant,
   type GcpHostBinding,
@@ -85,6 +86,8 @@ export const resolveHostIdentity = Effect.fn(function* (options: {
    * They don't decide whether Alchemy mints the account.
    */
   grants?: readonly GcpIamGrant[];
+  /** Service agents that may run the host as a minted account. @default ["serverless-robot-prod"] */
+  actAs?: readonly ServiceAgent[];
 }) {
   const hasGrants = options.bindings.some((binding) => (binding.data?.iam?.length ?? 0) > 0);
   const userSa =
@@ -104,6 +107,7 @@ export const resolveHostIdentity = Effect.fn(function* (options: {
       project: options.project,
       hostType: options.hostType,
       resourceName: options.resourceName,
+      actAs: options.actAs,
     });
     serviceAccount = ensured.email;
     created = ensured.created;

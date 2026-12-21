@@ -51,9 +51,8 @@ export const makeEntraRedis = <E, R>(
 
   const url = Effect.gen(function* () {
     const { host, port } = yield* endpoint;
-    const redacted = yield* redisToken;
-    const token = Redacted.value(redacted);
-    const objectId = yield* objectIdOf(token);
+    const token = yield* redisToken;
+    const objectId = yield* objectIdOf(Redacted.value(token));
     return Redis.connectionUrl({ host, port, username: objectId, password: token, tls: true });
   });
 

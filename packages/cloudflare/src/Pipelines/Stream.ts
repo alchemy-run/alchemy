@@ -6,6 +6,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceClass } from "alchemy/Resource";
 import { isEffectOf } from "alchemy/Util/effect";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
 import * as Predicate from "effect/Predicate";
@@ -519,7 +520,7 @@ export const StreamProvider = () =>
       // 3. Sync — http and workerBinding are the only mutable aspects.
       //    Diff observed cloud state against the declared desired state
       //    and PATCH only the delta; skip the API entirely on a no-op.
-      const patch: pipelines.PatchStreamRequest = {
+      const patch: pipelines.UpdateStreamRequest = {
         accountId,
         streamId: observed.id,
       };
@@ -542,7 +543,7 @@ export const StreamProvider = () =>
         dirty = true;
       }
       if (dirty) {
-        observed = yield* pipelines.patchStream(patch);
+        observed = yield* pipelines.updateStream(patch);
       }
 
       return toAttributes(observed, accountId);
@@ -727,16 +728,7 @@ const sameOrigins = (
  * Key-order-insensitive structural equality for plain JSON-ish prop
  * values (schemas, formats).
  */
-const stableEquals = (a: unknown, b: unknown): boolean => stableStringify(a) === stableStringify(b);
-
-const stableStringify = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([x], [y]) => x.localeCompare(y)),
-        )
-      : v,
-  ) ?? "undefined";
+const stableEquals = (a: unknown, b: unknown): boolean => stableJson(a) === stableJson(b);
 
 const toAttributes = (observed: ObservedStream, accountId: string): StreamAttributes => ({
   streamId: observed.id,

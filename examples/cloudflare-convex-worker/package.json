@@ -19,7 +19,7 @@
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/convex": "workspace:*",
     "alchemy": "workspace:*",
-    "convex": "1.49.0",
+    "convex": "1.51.2",
     "effect": "catalog:"
   },
   "devDependencies": {

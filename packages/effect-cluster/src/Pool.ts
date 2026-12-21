@@ -1,5 +1,6 @@
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import type { packEnvValueKeepRedacted } from "alchemy/RuntimeContext";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
@@ -27,10 +28,14 @@ export interface PoolEntity {
   program?: string;
 }
 
+/** Runner bindings are packed before the pool collects them. */
+export type PoolEnvironment = Record<string, ReturnType<typeof packEnvValueKeepRedacted>>;
+
 /** Data the entities a pool hosts bind onto it. */
 export interface PoolBindingContract {
   entities?: PoolEntity[];
-  env?: Record<string, unknown>;
+  /** Packed bindings collected during hosted class construction. */
+  env?: PoolEnvironment;
 }
 
 export interface PoolProps {
@@ -44,7 +49,7 @@ export interface PoolAttributes {
   /** The entity classes the pool hosts, sorted by type. */
   entities: PoolEntity[];
   /** Environment values the hosted classes need, merged. */
-  env: Record<string, unknown>;
+  env: PoolEnvironment;
 }
 
 export interface Pool extends Resource<
@@ -79,7 +84,7 @@ export const PoolProvider = () =>
     reconcile: ({ id, news, bindings }) =>
       Effect.gen(function* () {
         const entities = new Map<string, PoolEntity>();
-        const env: Record<string, unknown> = {};
+        const env: PoolEnvironment = {};
         for (const { data } of bindings) {
           for (const entity of data.entities ?? []) entities.set(entity.name, entity);
           Object.assign(env, data.env);

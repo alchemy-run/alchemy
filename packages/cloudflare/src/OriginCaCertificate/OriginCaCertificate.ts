@@ -1,4 +1,4 @@
-import * as originCa from "@distilled.cloud/cloudflare/origin-ca-certificates";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -177,7 +177,7 @@ export const OriginCaCertificateProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          originCa.listOriginCaCertificates.pages({ zoneId: zone.id }).pipe(
+          ssl.listOriginCaCertificates.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -252,7 +252,7 @@ export const OriginCaCertificateProvider = () =>
       // PEM comes back in the create response. Ids are server-assigned, so
       // there is no AlreadyExists race to tolerate.
       if (!observed) {
-        const created = yield* originCa.createOriginCaCertificate({
+        const created = yield* ssl.createOriginCaCertificate({
           csr: news.csr,
           hostnames: news.hostnames,
           requestType: news.requestType,
@@ -282,7 +282,7 @@ export const OriginCaCertificateProvider = () =>
       // transient failure, then read back: a revoked/absent certificate
       // counts as deleted; a still-live one re-raises so the leak is never
       // silent.
-      yield* originCa.deleteOriginCaCertificate({ certificateId: output.certificateId }).pipe(
+      yield* ssl.deleteOriginCaCertificate({ certificateId: output.certificateId }).pipe(
         Effect.retry({
           while: (e) => e._tag === "CertificateRevocationFailed",
           schedule: Schedule.exponential("500 millis"),
@@ -308,7 +308,7 @@ const DEFAULT_VALIDITY = 5475;
  * an already-revoked certificate (`revokedAt` set).
  */
 const getCertificate = (certificateId: string) =>
-  originCa.getOriginCaCertificate({ certificateId }).pipe(
+  ssl.getOriginCaCertificate({ certificateId }).pipe(
     Effect.map((cert) => (cert.revokedAt ? undefined : cert)),
     Effect.catchTag("CertificateNotFound", () => Effect.undefined),
   );
@@ -326,7 +326,7 @@ const findByHostnames = (hostnames: string[]) =>
     const hostname = hostnames[0].replace(/^\*\./, "");
     const zoneId = yield* resolveZoneIdForHostname(accountId, hostname);
     if (!zoneId) return [];
-    const certs = yield* originCa.listOriginCaCertificates.items({ zoneId }).pipe(
+    const certs = yield* ssl.listOriginCaCertificates.items({ zoneId }).pipe(
       Stream.filter((cert) => sameHostnames([...(cert.hostnames ?? [])], hostnames)),
       Stream.runCollect,
     );

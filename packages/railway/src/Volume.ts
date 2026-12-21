@@ -11,6 +11,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -62,6 +63,33 @@ export type VolumeEnvironment = { readonly environmentId: string };
 export type VolumeService = { readonly serviceId: string };
 
 export interface VolumeProps {
+  /**
+   * ID of an existing volume to adopt, e.g. one created in the Railway
+   * dashboard. The ID is consent to take the volume over: the first deploy
+   * adopts it without `--adopt`, keeping its ID, data and existing name
+   * (unless {@link name} is also set), and converges `mountPath` and
+   * `service` in place. An ID that does not exist in this project and
+   * environment fails with `Railway.AdoptedVolumeNotFound` rather than
+   * creating a new volume.
+   *
+   * While `volumeId` is set it pins the volume: a `project`, `environment`
+   * or `region` that differs from the adopted volume's fails the plan with
+   * `Railway.AdoptedVolumeMismatch` instead of replacing it. Changing
+   * `volumeId` once a volume is tracked fails with `Railway.VolumeIdChanged`
+   * rather than swapping volumes, which would delete the tracked one. To
+   * adopt another volume as well, declare a second `Railway.Volume` for it;
+   * renaming or removing this one deletes the volume it tracks. If a
+   * replacement from an earlier deploy is still pending, pinning the volume
+   * it replaces fails with `Railway.PinnedVolumeReplacement` instead of
+   * letting it be deleted.
+   *
+   * Destroying the stack deletes the adopted volume and its data in every
+   * environment: Railway's API deletes a whole volume (`volumeDelete`) and
+   * has no call that removes only one environment's instance. An adopted
+   * volume keeps its foreign name, so `alchemy nuke` (which lists volumes
+   * by Alchemy's generated names) does not see it.
+   */
+  volumeId?: string;
   /**
    * Volume name. Unique per project. If omitted, a unique name is
    * generated from the stack, stage and logical ID. Changing it renames
@@ -341,6 +369,28 @@ const VolumeResource = Resource<Volume>("Railway.Volume");
  * });
  * ```
  *
+ * ### Adopting an existing volume
+ * Pass `volumeId` to take over a volume created in the Railway dashboard or
+ * by another tool. The first deploy adopts it in place, keeping its ID, data
+ * and existing name (unless `name` is also passed), and converges `mountPath`
+ * and `service`.
+ *
+ * **Example:** Adopt a dashboard volume by ID
+ * ```typescript
+ * const data = yield* Railway.Volume("Data", {
+ *   project: site,
+ *   volumeId: "c9d0e1f2-…",
+ *   mountPath: "/data",
+ * });
+ * ```
+ *
+ * :::caution[Destroying deletes the adopted volume]
+ * Railway can only delete a whole volume, so destroying the stack deletes
+ * it and its data in every environment. While `volumeId` is set, changing
+ * `project`, `environment` or `region` fails with
+ * `Railway.AdoptedVolumeMismatch` instead of replacing the volume.
+ * :::
+ *
  * ### Looking up an existing volume
  * `Volume.lookup` references a volume Alchemy doesn't manage (created in
  * the Railway dashboard or by another stack). It is read during
@@ -368,6 +418,44 @@ export class VolumeNotCreated extends Data.TaggedError("Railway.VolumeNotCreated
   resourceName: string;
   projectId: string;
 }> {}
+
+export class AdoptedVolumeNotFound extends Data.TaggedError("Railway.AdoptedVolumeNotFound")<{
+  readonly volumeId: string;
+  readonly projectId: string;
+  readonly environmentId: string;
+}> {
+  override get message() {
+    return `Railway volume '${this.volumeId}' does not exist in environment ${this.environmentId} of project ${this.projectId}.`;
+  }
+}
+
+export class AdoptedVolumeMismatch extends Data.TaggedError("Railway.AdoptedVolumeMismatch")<{
+  readonly volumeId: string;
+  readonly property: "project" | "environment" | "region";
+  readonly observed: string | undefined;
+  readonly desired: string;
+}> {
+  override get message() {
+    return `Railway volume '${this.volumeId}' is pinned by volumeId and its ${this.property} is ${this.observed ?? "unset"}, not ${this.desired}. A volume cannot move: set ${this.property} to match it, or leave ${this.property} out.`;
+  }
+}
+
+export class VolumeIdChanged extends Data.TaggedError("Railway.VolumeIdChanged")<{
+  readonly tracked: string;
+  readonly desired: string;
+}> {
+  override get message() {
+    return `Railway.Volume tracks volume '${this.tracked}', but volumeId is now '${this.desired}'. Swapping volumes would delete the tracked one; set volumeId back. To adopt '${this.desired}' as well, declare a second Railway.Volume for it (renaming or removing this one deletes '${this.tracked}').`;
+  }
+}
+
+export class PinnedVolumeReplacement extends Data.TaggedError("Railway.PinnedVolumeReplacement")<{
+  readonly volumeId: string;
+}> {
+  override get message() {
+    return `A replacement of Railway volume '${this.volumeId}' is still pending from an earlier deploy, and finishing it would delete the volume volumeId pins. Remove volumeId to let the replacement finish with a new volume.`;
+  }
+}
 
 export class VolumeProjectRequired extends Data.TaggedError("Railway.VolumeProjectRequired")<{
   message: string;
@@ -663,10 +751,12 @@ const readVolumeAttributes = Effect.fn(function* ({
   id,
   olds,
   output,
+  previous,
 }: {
   id: string;
   olds?: VolumeProps;
   output?: Partial<Volume["Attributes"]>;
+  previous?: Volume["Attributes"];
 }) {
   const projectId =
     output?.projectId ?? (olds !== undefined ? projectIdOf(olds.project) : undefined);
@@ -675,6 +765,48 @@ const readVolumeAttributes = Effect.fn(function* ({
     (olds !== undefined
       ? (environmentIdOf(olds.environment) ?? environmentIdOf(olds.project))
       : undefined);
+
+  // A volume named by `volumeId` is adopted on purpose: the ID is the consent.
+  // `diff` never replaces while `volumeId` is set, but a replacement left
+  // pending by an earlier deploy resumes regardless. If the pin names the
+  // generation being replaced, creating a new one would get it deleted, so
+  // refuse instead.
+  if (
+    output === undefined &&
+    olds?.volumeId !== undefined &&
+    olds.volumeId === previous?.volumeId
+  ) {
+    return yield* new PinnedVolumeReplacement({ volumeId: olds.volumeId });
+  }
+  const adopting = output === undefined && olds?.volumeId !== undefined;
+  if (adopting) {
+    if (projectId === undefined || environmentId === undefined) return undefined;
+    const adopted = yield* findInEnvironment(
+      environmentId,
+      projectId,
+      (instance) => instance.volumeId === olds.volumeId,
+    );
+    if (adopted === undefined) {
+      return yield* new AdoptedVolumeNotFound({
+        volumeId: olds.volumeId!,
+        projectId,
+        environmentId,
+      });
+    }
+    const attrs = toAttrs(adopted);
+    // `diff` only sees a tracked volume, so a first adoption whose props
+    // resolved late is checked here, before anything is written.
+    if (olds.region !== undefined && olds.region !== attrs.region) {
+      return yield* new AdoptedVolumeMismatch({
+        volumeId: olds.volumeId!,
+        property: "region",
+        observed: attrs.region,
+        desired: olds.region,
+      });
+    }
+    return attrs;
+  }
+
   const name = yield* resolveName(id, olds?.name, output?.name);
 
   const byInstance =
@@ -709,17 +841,34 @@ export const VolumeProvider = () =>
     nuke: { dependsOn: ["Railway.Project"] },
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (news === undefined || !isResolved(news)) return undefined;
-      if (output === undefined) return undefined;
-      const nextProject = projectIdOf(news.project);
-      const projectChanged = nextProject !== undefined && nextProject !== output.projectId;
-      const nextEnv = environmentIdOf(news.environment);
-      const environmentChanged = nextEnv !== undefined && nextEnv !== output.environmentId;
-      const regionChanged = news.region !== undefined && news.region !== output.region;
-      if (projectChanged || environmentChanged || regionChanged) {
-        return { action: "replace" as const };
+      if (news === undefined || output === undefined) return undefined;
+      // Checked before the resolved guard: an unresolved neighbouring prop
+      // must not let a volumeId change through as an update.
+      const pinned =
+        Predicate.hasProperty(news, "volumeId") && Predicate.isString(news.volumeId)
+          ? news.volumeId
+          : undefined;
+      if (pinned !== undefined && output.volumeId !== undefined && pinned !== output.volumeId) {
+        return yield* new VolumeIdChanged({ tracked: output.volumeId, desired: pinned });
       }
-      return undefined;
+      if (!isResolved(news)) return undefined;
+      const nextProject = projectIdOf(news.project);
+      const nextEnv = environmentIdOf(news.environment);
+      const moved =
+        nextProject !== undefined && nextProject !== output.projectId
+          ? { property: "project" as const, observed: output.projectId, desired: nextProject }
+          : nextEnv !== undefined && nextEnv !== output.environmentId
+            ? { property: "environment" as const, observed: output.environmentId, desired: nextEnv }
+            : news.region !== undefined && news.region !== output.region
+              ? { property: "region" as const, observed: output.region, desired: news.region }
+              : undefined;
+      if (moved === undefined) return undefined;
+      // A pinned volume can't move, and replacing it would delete the volume
+      // the user pinned.
+      if (news.volumeId !== undefined) {
+        return yield* new AdoptedVolumeMismatch({ volumeId: news.volumeId, ...moved });
+      }
+      return { action: "replace" as const };
     }),
 
     lookup: ({ projectId, environmentId, volumeId }) =>

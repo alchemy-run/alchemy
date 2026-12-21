@@ -5,6 +5,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as auditmanager from "@distilled.cloud/aws/auditmanager";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { ensureRegistered } from "./registration.ts";
 
@@ -82,7 +83,7 @@ describe(
             stack.deploy(
               Effect.gen(function* () {
                 const control = yield* Control("EvidenceControl", {
-                  description: props.controlDescription,
+                  description: Redacted.make(props.controlDescription),
                   controlMappingSources: [
                     {
                       sourceName: "manual-evidence",
@@ -96,7 +97,7 @@ describe(
 
                 const framework = yield* Framework("ComplianceFramework", {
                   description: props.frameworkDescription,
-                  complianceType: "Internal",
+                  complianceType: Redacted.make("Internal"),
                   controlSets: [{ name: "Operations", controls: [{ id: control.controlId }] }],
                   tags: { fixture: "auditmanager" },
                 });
@@ -117,7 +118,7 @@ describe(
                 });
 
                 const assessment = yield* Assessment("Quarterly", {
-                  description: props.assessmentDescription,
+                  description: Redacted.make(props.assessmentDescription),
                   frameworkId: framework.frameworkId,
                   assessmentReportsDestination: {
                     destination: Output.interpolate`s3://${reports.bucketName}`,

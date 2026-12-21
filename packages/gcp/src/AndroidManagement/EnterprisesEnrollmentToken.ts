@@ -3,8 +3,8 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_DURATION,
@@ -83,7 +83,7 @@ export type EnterprisesEnrollmentToken = Resource<
     /** Additional data exposed on the enrolled device. */
     additionalData: string | undefined;
     /** Token value passed to the device. */
-    value: string | undefined;
+    value: Redacted.Redacted<string> | undefined;
     /** QR code payload for enrollment. */
     qrCode: string | undefined;
     /** RFC3339 expiration timestamp. */
@@ -157,7 +157,7 @@ const toAttrs = (
     oneTimeOnly: extras?.oneTimeOnly ?? token.oneTimeOnly,
     duration: extras?.duration ?? token.duration,
     additionalData: extras?.additionalData ?? token.additionalData,
-    value: revealOptional(token.value),
+    value: token.value,
     qrCode: token.qrCode,
     expirationTimestamp: token.expirationTimestamp,
   };

@@ -163,7 +163,7 @@ export const PipelineProvider = () =>
       // statement first so bad SQL fails the plan, not the deploy. Tables
       // created in the same deploy are not visible yet, so a missing table
       // is not a validation failure.
-      yield* pipelines.validateSqlPipeline({ accountId, sql: news.sql }).pipe(
+      yield* pipelines.validatePipelineSql({ accountId, sql: news.sql }).pipe(
         Effect.catchTags({
           TableNotFound: () => Effect.void,
           InvalidSql: (error) =>
@@ -248,7 +248,7 @@ export const PipelineProvider = () =>
       //    no sync step: the SQL is immutable, so changes arrive as
       //    replacements (diff).
       if (!observed) {
-        observed = yield* pipelines.createV1Pipeline({ accountId, name, sql }).pipe(
+        observed = yield* pipelines.createPipeline({ accountId, name, sql }).pipe(
           Effect.retry({
             while: (e) => e._tag === "TableNotFound",
             schedule: Schedule.max([Schedule.exponential("500 millis"), Schedule.recurs(6)]),
@@ -273,7 +273,7 @@ export const PipelineProvider = () =>
     // Attributes shape `read` returns.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* pipelines.listV1Pipeline.pages({ accountId }).pipe(
+      return yield* pipelines.listPipelines.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -339,7 +339,7 @@ const pipelineName = (id: string, name: string | undefined) =>
  * error code 1000) to `undefined`.
  */
 const getPipeline = (accountId: string, pipelineId: string) =>
-  pipelines.getV1Pipeline({ accountId, pipelineId }).pipe(
+  pipelines.getPipeline({ accountId, pipelineId }).pipe(
     Effect.map((p): ObservedPipeline | undefined => p),
     Effect.catchTag("PipelineNotExists", () => Effect.undefined),
   );
@@ -349,11 +349,11 @@ const getPipeline = (accountId: string, pipelineId: string) =>
  */
 const deletePipeline = (accountId: string, pipelineId: string) =>
   pipelines
-    .deleteV1Pipeline({ accountId, pipelineId })
+    .deletePipeline({ accountId, pipelineId })
     .pipe(Effect.catchTag("PipelineNotExists", () => Effect.void));
 
 const findPipelineByName = (accountId: string, name: string) =>
-  pipelines.listV1Pipeline.items({ accountId }).pipe(
+  pipelines.listPipelines.items({ accountId }).pipe(
     Stream.runCollect,
     Effect.map((chunk): ObservedPipeline | undefined =>
       Array.from(chunk).find((p) => p.name === name),

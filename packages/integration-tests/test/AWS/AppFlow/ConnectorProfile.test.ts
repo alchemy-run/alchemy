@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as appflow from "@distilled.cloud/aws/appflow";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -29,8 +30,8 @@ test.provider(
             },
             connectorProfileCredentials: {
               Salesforce: {
-                accessToken: "bogus-access-token",
-                refreshToken: "bogus-refresh-token",
+                accessToken: Redacted.make("bogus-access-token"),
+                refreshToken: Redacted.make("bogus-refresh-token"),
               },
             },
           },
@@ -79,8 +80,8 @@ test.provider.skipIf(!process.env.AWS_TEST_APPFLOW_CONNECTOR)(
           },
           connectorProfileCredentials: {
             Salesforce: {
-              accessToken: process.env.APPFLOW_SALESFORCE_ACCESS_TOKEN!,
-              refreshToken: process.env.APPFLOW_SALESFORCE_REFRESH_TOKEN!,
+              accessToken: Redacted.make(process.env.APPFLOW_SALESFORCE_ACCESS_TOKEN!),
+              refreshToken: Redacted.make(process.env.APPFLOW_SALESFORCE_REFRESH_TOKEN!),
             },
           },
         },

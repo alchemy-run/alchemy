@@ -17,6 +17,8 @@ export interface Stats {
   rowsRead: number;
   /** When set, counts what each put writes: the key's and the value's JSON length. */
   bytesWritten?: number;
+  /** When set, counts the rows each put writes and each delete removes, as Durable Object billing does. */
+  rowsWritten?: number;
 }
 
 /** Answers true for a key a put should fail to write, as a storage error would. */
@@ -35,6 +37,7 @@ const makeStorage = (
     if (stats.bytesWritten !== undefined) {
       stats.bytesWritten += key.length + (value === undefined ? 0 : JSON.stringify(value).length);
     }
+    if (stats.rowsWritten !== undefined) stats.rowsWritten += 1;
     data.set(key, clone(value));
   };
   const storage: DurableObjects.ObjectStorage = {
@@ -52,10 +55,15 @@ const makeStorage = (
       })) as DurableObjects.ObjectStorage["put"],
     delete: ((keyOrKeys: string | ReadonlyArray<string>) =>
       Effect.sync(() => {
-        if (typeof keyOrKeys === "string") return data.delete(keyOrKeys);
+        const remove = (key: string) => {
+          const had = data.delete(key);
+          if (had && stats.rowsWritten !== undefined) stats.rowsWritten += 1;
+          return had;
+        };
+        if (typeof keyOrKeys === "string") return remove(keyOrKeys);
         // And at most 128 a delete.
         if (keyOrKeys.length > 128) throw new Error("more than 128 keys");
-        return keyOrKeys.filter((key) => data.delete(key)).length;
+        return keyOrKeys.filter(remove).length;
       })) as DurableObjects.ObjectStorage["delete"],
     list: <T>(options: DurableObjects.ListOptions = {}) =>
       Effect.sync(() => {
@@ -174,44 +182,43 @@ export const simHost = (
       scopes.set(id, scope);
       const services = Effect.gen(function* () {
         let timer: { readonly at: number; readonly fiber: Fiber.Fiber<void> } | undefined;
-        const set = (at: number) =>
-          Effect.gen(function* () {
-            const previous = timer;
-            // Due at `at` on the instance's clock, also when a test moves that clock on.
-            const due: Effect.Effect<void> = Effect.gen(function* () {
-              const now = yield* Clock.currentTimeMillis;
-              if (now < at) yield* Effect.andThen(Effect.sleep(Math.min(at - now, 50)), due);
-            });
-            const fiber = yield* due.pipe(
-              Effect.andThen(
-                Effect.suspend(() => {
-                  timer = undefined;
-                  // Like Cloudflare's, the alarm stays until its handler returns: an object
-                  // evicted while it runs gets it again.
-                  return asCall(callbacks.fire).pipe(
-                    Effect.tap(() =>
-                      Effect.sync(() => {
-                        if (saved.alarm === at) saved.alarm = undefined;
-                      }),
-                    ),
-                  );
-                }),
-              ),
-              // A host's own storage is set inside its transaction: the alarm is an
-              // event of its own, as a host delivers it, and inherits none of that.
-              options.storage === undefined
-                ? Effect.forkIn(scope)
-                : (alarm) =>
-                    Effect.tap(
-                      // Started after `timer` is set below: a fiber run here starts at once.
-                      Effect.sync(() => Effect.runFork(Effect.andThen(Effect.yieldNow, alarm))),
-                      (forked) => Scope.addFinalizer(scope, Fiber.interrupt(forked)),
-                    ),
-            );
-            timer = { at, fiber };
-            saved.alarm = at;
-            if (previous) yield* Fiber.interrupt(previous.fiber);
+        const set = Effect.fn(function* (at: number) {
+          const previous = timer;
+          // Due at `at` on the instance's clock, also when a test moves that clock on.
+          const due: Effect.Effect<void> = Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            if (now < at) yield* Effect.andThen(Effect.sleep(Math.min(at - now, 50)), due);
           });
+          const fiber = yield* due.pipe(
+            Effect.andThen(
+              Effect.suspend(() => {
+                timer = undefined;
+                // Like Cloudflare's, the alarm stays until its handler returns: an object
+                // evicted while it runs gets it again.
+                return asCall(callbacks.fire).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      if (saved.alarm === at) saved.alarm = undefined;
+                    }),
+                  ),
+                );
+              }),
+            ),
+            // A host's own storage is set inside its transaction: the alarm is an
+            // event of its own, as a host delivers it, and inherits none of that.
+            options.storage === undefined
+              ? Effect.forkIn(scope)
+              : (alarm) =>
+                  Effect.tap(
+                    // Started after `timer` is set below: a fiber run here starts at once.
+                    Effect.sync(() => Effect.runFork(Effect.andThen(Effect.yieldNow, alarm))),
+                    (forked) => Scope.addFinalizer(scope, Fiber.interrupt(forked)),
+                  ),
+          );
+          timer = { at, fiber };
+          saved.alarm = at;
+          if (previous) yield* Fiber.interrupt(previous.fiber);
+        });
         const callbacks = storageCallbacks(storage, {
           get: Effect.sync(() => timer?.at ?? null),
           set,

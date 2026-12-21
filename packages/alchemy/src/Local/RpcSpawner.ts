@@ -94,9 +94,20 @@ export type RpcSpawnerOptions = Pick<RpcServerEnvironment, "profile" | "envFile"
    * process's entire environment.
    */
   readonly omitEnv?: ReadonlyArray<string>;
+  /**
+   * Variables every sidecar process gets on top of what it inherits, e.g.
+   * the CAs `alchemy dev` trusts. This process's own environment is left as
+   * it is.
+   */
+  readonly env?: Readonly<Record<string, string>>;
 };
 
-export const make = Effect.fn(function* ({ profile, envFile, omitEnv = [] }: RpcSpawnerOptions) {
+export const make = Effect.fn(function* ({
+  profile,
+  envFile,
+  omitEnv = [],
+  env = {},
+}: RpcSpawnerOptions) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const scope = yield* Effect.scope;
   const cache = yield* Cache.makeWith(
@@ -185,6 +196,7 @@ export const make = Effect.fn(function* ({ profile, envFile, omitEnv = [] }: Rpc
         // (workerd, emulators) instead of orphaning them.
         env: {
           ...(omitEnv.length > 0 ? yield* inheritedEnv(omitEnv) : {}),
+          ...env,
           [RPC_SERVER_ENVIRONMENT_KEY]: JSON.stringify(environment),
           // Its startup joins the trace of the call that spawned it; each
           // provider call then carries its caller's span (RpcSerialization).
@@ -193,7 +205,7 @@ export const make = Effect.fn(function* ({ profile, envFile, omitEnv = [] }: Rpc
           [LOG_FORMAT_ENV]: "json",
           // Tools further down (vite, workerd) still style their own output;
           // records keep that text as written.
-          ...pipedColorEnv(),
+          ...(yield* pipedColorEnv),
         },
         // With variables to withhold, the full environment is built above.
         extendEnv: omitEnv.length === 0,
@@ -380,6 +392,7 @@ export const make = Effect.fn(function* ({ profile, envFile, omitEnv = [] }: Rpc
 const inheritedEnv = (omitEnv: ReadonlyArray<string>) =>
   Effect.sync(() =>
     Object.fromEntries(
+      // oxlint-disable-next-line node/no-process-env -- withholding variables by prefix means listing the whole environment, which Config can't do
       Object.entries(process.env).filter(
         ([key]) => !omitEnv.some((prefix) => key.startsWith(prefix)),
       ),

@@ -1,7 +1,7 @@
 import type * as Redacted from "effect/Redacted";
 
 /** A Communication Services user access token (from `IssueAccessToken` or `CreateIdentity`). */
-export type UserAccessToken = string | Redacted.Redacted<string>;
+export type UserAccessToken = Redacted.Redacted<string>;
 
 /** A chat request: the distilled request minus `endpoint`, plus the caller's user access token. */
 export type ChatRequest<I> = Omit<I, "endpoint"> & {

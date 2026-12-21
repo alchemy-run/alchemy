@@ -20,7 +20,7 @@
     "@tanstack/react-router": "catalog:",
     "@tanstack/react-start": "catalog:",
     "alchemy": "workspace:*",
-    "convex": "1.49.0",
+    "convex": "1.51.2",
     "effect": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:"

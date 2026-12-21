@@ -7,7 +7,7 @@ import * as Exit from "effect/Exit";
 import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import type { Pipeable } from "effect/Pipeable";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import { SingleShotGen } from "effect/Utils";
 import { ArtifactStore } from "./Artifacts.ts";
 import { getRefMetadata, isRef, type Ref } from "./Ref.ts";
@@ -1031,6 +1031,48 @@ export const references = (
   return Array.isArray(value)
     ? value.flatMap((item, index) => references(item, [...path, index], nested))
     : Object.entries(value).flatMap(([key, item]) => references(item, [...path, key], nested));
+};
+
+/**
+ * Rewrite every `Redacted` that wraps an Output into an Output of the
+ * redacted value: `Redacted.make(key.keyArn)` becomes
+ * `key.keyArn.pipe(Output.map(Redacted.make))`.
+ *
+ * A `Redacted` is a leaf to every walker in the engine (see `isPlainData`),
+ * so an Output inside one was never resolved and added no dependency: the
+ * provider received the Output itself, and a bucket could be created before
+ * the KMS key it names. Applied where props, lookup props and binding data
+ * enter the engine, so the walkers only ever see an ordinary Output. Values
+ * with nothing to lift are returned as they are, not copied.
+ */
+export const liftRedacted = <A>(value: A, ancestors: WeakSet<object> = new WeakSet()): A => {
+  if (Redacted.isRedacted(value)) {
+    const inner: unknown = Redacted.value(value);
+    return isExpr(inner) || isResource(inner)
+      ? (map(
+          isResource(inner) ? (of(inner) as Output<unknown>) : (inner as Output<unknown>),
+          (resolved) => Redacted.make(resolved, { label: value.label }),
+        ) as unknown as A)
+      : value;
+  }
+  if (isExpr(value) || isResource(value) || !isPlainData(value) || ancestors.has(value)) {
+    return value;
+  }
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const lifted = value.map((item) => liftRedacted(item, ancestors));
+      return lifted.some((item, index) => item !== value[index]) ? (lifted as A) : value;
+    }
+    const entries = Object.entries(value).map(
+      ([key, child]) => [key, liftRedacted(child, ancestors)] as const,
+    );
+    return entries.some(([key, child]) => child !== (value as Record<string, unknown>)[key])
+      ? (Object.fromEntries(entries) as A)
+      : value;
+  } finally {
+    ancestors.delete(value);
+  }
 };
 
 export const hasOutputs = (value: any): value is Output<any, any> =>

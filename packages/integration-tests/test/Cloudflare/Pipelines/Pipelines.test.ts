@@ -85,7 +85,7 @@ const getSink = (accountId: string, sinkId: string) =>
   pipelines.getSink({ accountId, sinkId }).pipe(Effect.retry(forbiddenBlips));
 
 const getPipeline = (accountId: string, pipelineId: string) =>
-  pipelines.getV1Pipeline({ accountId, pipelineId }).pipe(Effect.retry(forbiddenBlips));
+  pipelines.getPipeline({ accountId, pipelineId }).pipe(Effect.retry(forbiddenBlips));
 
 const expectStreamGone = (accountId: string, streamId: string) =>
   getStream(accountId, streamId).pipe(

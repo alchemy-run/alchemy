@@ -1,5 +1,6 @@
 import * as iotw from "@distilled.cloud/aws/iot-wireless";
 import { diffTags, tagRecord } from "alchemy/Tags";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 
 /**
@@ -31,23 +32,4 @@ export const syncIotWirelessTags = Effect.fn(function* (
   }
 });
 
-/**
- * Deep structural equality on JSON-ish values with key order and
- * `undefined`-valued members normalized away. Used to compare desired
- * LoRaWAN config structs against observed cloud state.
- */
-const normalize = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(normalize);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, v]) => v !== undefined)
-        .sort(([l], [r]) => l.localeCompare(r))
-        .map(([k, v]) => [k, normalize(v)]),
-    );
-  }
-  return value;
-};
-
-export const sameShape = (l: unknown, r: unknown) =>
-  JSON.stringify(normalize(l)) === JSON.stringify(normalize(r));
+export const sameShape = (l: unknown, r: unknown) => stableJson(l) === stableJson(r);

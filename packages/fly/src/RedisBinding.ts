@@ -34,9 +34,7 @@ const asPlain = (value: unknown): string | undefined => {
   return undefined;
 };
 
-const redisUrlFromEnv = Config.Redacted(REDIS_URL_ENV).pipe(
-  Effect.map((value) => Redacted.value(value)),
-);
+const redisUrlFromEnv = Config.Redacted(REDIS_URL_ENV);
 
 export const makeRedisBinding = <Client>(options: { makeClient: (url: Url) => Client }) =>
   Effect.succeed(
@@ -55,8 +53,8 @@ export const makeRedisBinding = <Client>(options: { makeClient: (url: Url) => Cl
         resourceName: asPlain(redis.name) ?? redis.LogicalId,
       });
       const url: Url = Effect.gen(function* () {
-        const fromOutput = asPlain(yield* urlFromResource);
-        if (fromOutput !== undefined) return fromOutput;
+        const fromOutput = yield* urlFromResource;
+        if (fromOutput !== undefined && Redacted.value(fromOutput).length > 0) return fromOutput;
         return yield* redisUrlFromEnv.pipe(Effect.mapError(() => missing));
       });
       return options.makeClient(url);

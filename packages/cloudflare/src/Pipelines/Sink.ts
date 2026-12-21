@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
@@ -751,8 +752,8 @@ const toRequestConfig = (accountId: string, news: SinkProps) => {
       accountId,
       bucket: bucketNameOf(c.bucket),
       credentials: {
-        accessKeyId: Redacted.value(c.credentials.accessKeyId),
-        secretAccessKey: Redacted.value(c.credentials.secretAccessKey),
+        accessKeyId: c.credentials.accessKeyId,
+        secretAccessKey: c.credentials.secretAccessKey,
       },
       path: c.path,
       partitioning: c.partitioning,
@@ -767,7 +768,7 @@ const toRequestConfig = (accountId: string, news: SinkProps) => {
     bucket: t.bucket,
     tableName: t.tableName,
     namespace: t.namespace,
-    token: Redacted.value(t.token),
+    token: t.token,
     rollingPolicy: t.rollingPolicy,
   };
 };
@@ -831,16 +832,7 @@ const canonicalSink = (props: SinkProps): unknown => {
  * Key-order-insensitive structural equality for plain JSON-ish prop
  * values.
  */
-const stableEquals = (a: unknown, b: unknown): boolean => stableStringify(a) === stableStringify(b);
-
-const stableStringify = (value: unknown): string =>
-  JSON.stringify(value, (_key, v) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).sort(([x], [y]) => x.localeCompare(y)),
-        )
-      : v,
-  ) ?? "undefined";
+const stableEquals = (a: unknown, b: unknown): boolean => stableJson(a) === stableJson(b);
 
 const toAttributes = (observed: ObservedSink, accountId: string): SinkAttributes => {
   const cfg = observed.config ?? undefined;

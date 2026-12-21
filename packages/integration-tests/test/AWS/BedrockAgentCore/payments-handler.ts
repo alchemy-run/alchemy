@@ -1,12 +1,12 @@
 import * as AgentCore from "@alchemy.run/aws/BedrockAgentCore";
 import { Role } from "@alchemy.run/aws/IAM/Role";
 import * as Lambda from "@alchemy.run/aws/Lambda";
+import { reveal } from "alchemy/Util/Redaction";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "payments-handler.ts");
@@ -128,11 +128,7 @@ export default AgentCorePaymentsFunction.make(
               parentOrigin: "https://example.com",
             }).pipe(
               Effect.map((r) => ({
-                hasUrl:
-                  (Redacted.isRedacted(r.buyerApprovalUrl)
-                    ? Redacted.value(r.buyerApprovalUrl)
-                    : r.buyerApprovalUrl
-                  ).length > 0,
+                hasUrl: reveal(r.buyerApprovalUrl).length > 0,
               })),
             ),
           );
