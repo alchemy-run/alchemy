@@ -904,7 +904,8 @@ export const makeUnsafe = (
     keptOf: (value) => kept.get(value),
     services,
     stepper: (value) => stepper(value),
-    array: (name, items, fn, initial, site) => arrayMethods[name]!(items, fn, initial, site),
+    array: (name, items, fn, initial, site, self) =>
+      arrayMethods[name]!(items, fn, initial, site, self),
   });
 
   /**
@@ -965,41 +966,53 @@ export const makeUnsafe = (
       });
   };
 
+  /**
+   * What an array's method hands its function: what it is given (the item and its place,
+   * after the total for `reduce`), and then the array itself, as the language's own methods
+   * do. Where no array is given, as for effect's `Array.filter` or `Array.from`'s function,
+   * the function is handed the rest alone.
+   */
+  const handed = (self: V | undefined, ...args: Array<V>): ReadonlyArray<V> =>
+    self ? [...args, self] : args;
+
   /** The array methods that take a function. The items are known; what the function gives may not be. */
   const arrayMethods: Record<
     string,
-    (items: ReadonlyArray<V>, fn: V, initial: V | undefined, at: Site) => Eval<V>
+    (items: ReadonlyArray<V>, fn: V, initial: V | undefined, at: Site, self?: V) => Eval<V>
   > = {
-    find: Effect.fnUntraced(function* (items, fn, _initial, at) {
-      for (const item of items) if (yield* decide(yield* call(fn, [item], at), at)) return item;
+    find: Effect.fnUntraced(function* (items, fn, _initial, at, self) {
+      for (const [index, item] of items.entries())
+        if (yield* decide(yield* call(fn, handed(self, item, Value.num(index)), at), at))
+          return item;
       return Value.undef;
     }),
-    filter: Effect.fnUntraced(function* (items, fn, _initial, at) {
+    filter: Effect.fnUntraced(function* (items, fn, _initial, at, self) {
       const kept: Array<V> = [];
       for (const [index, item] of items.entries())
-        if (yield* decide(yield* call(fn, [item, Value.num(index)], at), at)) kept.push(item);
+        if (yield* decide(yield* call(fn, handed(self, item, Value.num(index)), at), at))
+          kept.push(item);
       return { _tag: "Arr", items: kept } as V;
     }),
-    map: Effect.fnUntraced(function* (items, fn, _initial, at) {
+    map: Effect.fnUntraced(function* (items, fn, _initial, at, self) {
       const made: Array<V> = [];
       for (const [index, item] of items.entries())
-        made.push(yield* call(fn, [item, Value.num(index)], at));
+        made.push(yield* call(fn, handed(self, item, Value.num(index)), at));
       return { _tag: "Arr", items: made } as V;
     }),
-    flatMap: Effect.fnUntraced(function* (items, fn, _initial, at) {
+    flatMap: Effect.fnUntraced(function* (items, fn, _initial, at, self) {
       const made: Array<V> = [];
       for (const [index, item] of items.entries()) {
-        const given = yield* call(fn, [item, Value.num(index)], at);
+        const given = yield* call(fn, handed(self, item, Value.num(index)), at);
         if (given._tag === "Arr") made.push(...given.items);
         else made.push(given);
       }
       return { _tag: "Arr", items: made } as V;
     }),
     // `every` and `some` give one formula over all the items, so a rule over a list does not split the path.
-    every: Effect.fnUntraced(function* (items, fn, _initial, at) {
+    every: Effect.fnUntraced(function* (items, fn, _initial, at, self) {
       const parts: Array<string> = [];
       for (const [index, item] of items.entries()) {
-        const t = yield* truthOf(yield* call(fn, [item, Value.num(index)], at), at);
+        const t = yield* truthOf(yield* call(fn, handed(self, item, Value.num(index)), at), at);
         if (t === false || t === "false") return Value.bool(false);
         if (t !== true && t !== "true") parts.push(t);
       }
@@ -1007,10 +1020,10 @@ export const makeUnsafe = (
         parts.length === 0 ? true : parts.length === 1 ? parts[0]! : `(and ${parts.join(" ")})`,
       );
     }),
-    some: Effect.fnUntraced(function* (items, fn, _initial, at) {
+    some: Effect.fnUntraced(function* (items, fn, _initial, at, self) {
       const parts: Array<string> = [];
       for (const [index, item] of items.entries()) {
-        const t = yield* truthOf(yield* call(fn, [item, Value.num(index)], at), at);
+        const t = yield* truthOf(yield* call(fn, handed(self, item, Value.num(index)), at), at);
         if (t === true || t === "true") return Value.bool(true);
         if (t !== false && t !== "false") parts.push(t);
       }
@@ -1018,45 +1031,45 @@ export const makeUnsafe = (
         parts.length === 0 ? false : parts.length === 1 ? parts[0]! : `(or ${parts.join(" ")})`,
       );
     }),
-    findIndex: Effect.fnUntraced(function* (items, fn, _initial, at) {
+    findIndex: Effect.fnUntraced(function* (items, fn, _initial, at, self) {
       for (const [index, item] of items.entries())
-        if (yield* decide(yield* call(fn, [item, Value.num(index)], at), at))
+        if (yield* decide(yield* call(fn, handed(self, item, Value.num(index)), at), at))
           return Value.num(index);
       return Value.num(-1);
     }),
-    findLast: Effect.fnUntraced(function* (items, fn, _initial, at) {
+    findLast: Effect.fnUntraced(function* (items, fn, _initial, at, self) {
       for (let index = items.length - 1; index >= 0; index--)
-        if (yield* decide(yield* call(fn, [items[index]!, Value.num(index)], at), at))
+        if (yield* decide(yield* call(fn, handed(self, items[index]!, Value.num(index)), at), at))
           return items[index]!;
       return Value.undef;
     }),
-    findLastIndex: Effect.fnUntraced(function* (items, fn, _initial, at) {
+    findLastIndex: Effect.fnUntraced(function* (items, fn, _initial, at, self) {
       for (let index = items.length - 1; index >= 0; index--)
-        if (yield* decide(yield* call(fn, [items[index]!, Value.num(index)], at), at))
+        if (yield* decide(yield* call(fn, handed(self, items[index]!, Value.num(index)), at), at))
           return Value.num(index);
       return Value.num(-1);
     }),
-    forEach: Effect.fnUntraced(function* (items, fn, _initial, at) {
+    forEach: Effect.fnUntraced(function* (items, fn, _initial, at, self) {
       for (const [index, item] of [...items].entries())
-        yield* call(fn, [item, Value.num(index)], at);
+        yield* call(fn, handed(self, item, Value.num(index)), at);
       return Value.undef;
     }),
-    reduceRight: Effect.fnUntraced(function* (items, fn, initial, at) {
+    reduceRight: Effect.fnUntraced(function* (items, fn, initial, at, self) {
       if (items.length === 0 && initial === undefined)
         return yield* fail(at, "reduces an empty array with no first value");
       let from = items.length - 1;
       let total = initial ?? items[from--]!;
       for (let index = from; index >= 0; index--)
-        total = yield* call(fn, [total, items[index]!, Value.num(index)], at);
+        total = yield* call(fn, handed(self, total, items[index]!, Value.num(index)), at);
       return total;
     }),
-    reduce: Effect.fnUntraced(function* (items, fn, initial, at) {
+    reduce: Effect.fnUntraced(function* (items, fn, initial, at, self) {
       if (initial === undefined && items.length === 0)
         return yield* fail(at, "reduces an empty array with no first value");
       let total = initial ?? items[0]!;
       for (const [index, item] of items.entries()) {
         if (initial === undefined && index === 0) continue;
-        total = yield* call(fn, [total, item, Value.num(index)], at);
+        total = yield* call(fn, handed(self, total, item, Value.num(index)), at);
       }
       return total;
     }),
@@ -1075,6 +1088,20 @@ export const makeUnsafe = (
           at,
           "changes a value it was given: the prover reads code that changes only what it wrote itself",
         );
+
+  /** An array's method that takes a function, called on `self`, whose items are `items`. */
+  const handing = (key: string, items: ReadonlyArray<V>, self: V): V => {
+    const method = arrayMethods[key]!;
+    return {
+      _tag: "Native",
+      name: key,
+      call: Effect.fnUntraced(function* (args: ReadonlyArray<V>, at: Site) {
+        const fn = args[0];
+        if (!fn) return yield* fail(at, `calls ${key} without a function`);
+        return yield* method(items, fn, args[1], at, self);
+      }),
+    };
+  };
 
   const arrayOwn: Record<
     string,
@@ -1844,6 +1871,9 @@ export const makeUnsafe = (
             }),
           };
         }
+        // An array's method hands its function the list itself, which `===` sees as the list.
+        if (Object.hasOwn(arrayMethods, key))
+          return handing(key, (forced(value) as V & { readonly _tag: "Arr" }).items, value);
         return yield* member(forced(value), key, site);
       case "Arr":
         if (key === "length") return Value.num(value.items.length);
@@ -1855,18 +1885,7 @@ export const makeUnsafe = (
             call: (args: ReadonlyArray<V>, at: Site) => method(value, args, at),
           };
         }
-        if (Object.hasOwn(arrayMethods, key)) {
-          const method = arrayMethods[key]!;
-          return {
-            _tag: "Native",
-            name: key,
-            call: Effect.fnUntraced(function* (args: ReadonlyArray<V>, at: Site) {
-              const fn = args[0];
-              if (!fn) return yield* fail(at, `calls ${key} without a function`);
-              return yield* method(value.items, fn, args[1], at);
-            }),
-          };
-        }
+        if (Object.hasOwn(arrayMethods, key)) return handing(key, value.items, value);
         // A place the array does not have, such as `-1` or `1.5`, holds nothing.
         return /^\d+$/.test(key)
           ? (value.items[Number(key)] ?? Value.undef)

@@ -477,6 +477,7 @@ items.toReversed();
 [...items.keys()];
 
 items.map((n, i) => n * 2 + i);
+items.map((n, i, all) => all.length - i); // each function is handed the item, its place and the list
 items.filter((n) => n > a);
 items.flatMap((n) => [n, n + a]);
 items.find((n) => n > a);
