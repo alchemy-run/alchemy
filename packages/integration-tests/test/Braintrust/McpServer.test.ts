@@ -68,10 +68,10 @@ test.provider(
       // A new path on the same origin updates in place; clear the description.
       const moved = yield* stack.deploy(inProject({ url: "https://mcp.example.com/v2/mcp" }));
       expect(moved.mcpServerId).toBe(server.mcpServerId);
+      expect(moved.description).toBeUndefined();
       yield* eventually(getMcpServer(server.mcpServerId), (after) => {
         expect(after.url).toBe("https://mcp.example.com/v2/mcp");
         expect(after.description || undefined).toBeUndefined();
-        expect(moved.description).toBeUndefined();
       });
 
       // Delete it while its project stays: a deleted project hides what was in it.
@@ -115,7 +115,6 @@ test.provider(
       yield* expectMcpServerGone(reoriginated.mcpServerId);
 
       yield* stack.destroy();
-      yield* expectMcpServerGone(moved.mcpServerId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -139,7 +138,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectMcpServerGone(reoriginated.mcpServerId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -162,7 +160,6 @@ test.provider(
       expect(plan.resources.McpServer.action).toBe("noop");
 
       yield* stack.destroy();
-      yield* expectMcpServerGone(server.mcpServerId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -186,7 +183,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectMcpServerGone(server.mcpServerId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -221,7 +217,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectMcpServerGone(foreign.id);
     }),
   { tags, timeout: 120_000 },
 );

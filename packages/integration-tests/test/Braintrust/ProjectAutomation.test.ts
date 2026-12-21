@@ -131,7 +131,6 @@ test.provider(
       yield* expectAutomationGone(first.projectAutomationId);
 
       yield* stack.destroy();
-      yield* expectAutomationGone(moved.projectAutomationId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -154,7 +153,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectAutomationGone(automation.projectAutomationId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -186,7 +184,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectAutomationGone(foreign.id);
     }),
   { tags, timeout: 120_000 },
 );

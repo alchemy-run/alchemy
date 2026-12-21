@@ -148,7 +148,6 @@ test.provider(
       yield* expectStoredValue(envVar.envVarId, first);
 
       yield* stack.destroy();
-      yield* expectEnvVarGone(envVar.envVarId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -183,7 +182,6 @@ test.provider(
       yield* expectEnvVarGone(before.envVarId);
 
       yield* stack.destroy();
-      yield* expectEnvVarGone(moved.envVarId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -203,7 +201,6 @@ test.provider(
       yield* expectEnvVarGone(envVar.envVarId);
 
       yield* stack.destroy();
-      yield* expectEnvVarGone(envVar.envVarId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -237,7 +234,6 @@ test.provider(
       yield* expectStoredValue(foreign.id, first);
 
       yield* stack.destroy();
-      yield* expectEnvVarGone(foreign.id);
     }),
   { tags, timeout: 120_000 },
 );

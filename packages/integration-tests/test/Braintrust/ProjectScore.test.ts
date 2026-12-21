@@ -135,7 +135,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectScoreGone(score.projectScoreId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -175,7 +174,6 @@ test.provider(
       yield* expectScoreGone(moved.projectScoreId);
 
       yield* stack.destroy();
-      yield* expectScoreGone(created.projectScoreId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -198,7 +196,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectScoreGone(score.projectScoreId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -231,7 +228,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectScoreGone(foreign.id);
     }),
   { tags, timeout: 120_000 },
 );

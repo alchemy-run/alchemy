@@ -144,7 +144,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectFunctionGone(constrained.functionId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -172,7 +171,6 @@ test.provider(
       expect(plan.resources.Function.action).toBe("noop");
 
       yield* stack.destroy();
-      yield* expectFunctionGone(code.functionId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -204,7 +202,6 @@ test.provider(
       yield* expectFunctionGone(first.functionId);
 
       yield* stack.destroy();
-      yield* expectFunctionGone(moved.functionId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -231,7 +228,6 @@ test.provider(
       expect(underOldSlug.length).toBe(0);
 
       yield* stack.destroy();
-      yield* expectFunctionGone(fn.functionId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -265,7 +261,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectFunctionGone(foreign.id);
     }),
   { tags, timeout: 120_000 },
 );

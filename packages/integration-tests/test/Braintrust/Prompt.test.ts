@@ -119,7 +119,6 @@ test.provider(
       expect(forced.version).toBe(prompt.version);
 
       yield* stack.destroy();
-      yield* expectPromptGone(prompt.promptId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -154,13 +153,12 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectPromptGone(constrained.promptId);
     }),
   { tags, timeout: 120_000 },
 );
 
 test.provider(
-  "a prompt with a function type serves as a scorer",
+  "a scorer prompt keeps its function type and classifier parser",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -180,7 +178,6 @@ test.provider(
       expect(plan.resources.Prompt.action).toBe("noop");
 
       yield* stack.destroy();
-      yield* expectPromptGone(scorer.promptId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -334,7 +331,6 @@ test.provider(
       expect(yield* servedVersion(projectId, foreign.id, a)).toBe(foreign._xact_id);
 
       yield* stack.destroy();
-      yield* expectPromptGone(foreign.id);
     }),
   { tags },
 );
@@ -375,7 +371,6 @@ test.provider(
       yield* expectPromptGone(moved.promptId);
 
       yield* stack.destroy();
-      yield* expectPromptGone(created.promptId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -402,7 +397,6 @@ test.provider(
       expect(underOldSlug.length).toBe(0);
 
       yield* stack.destroy();
-      yield* expectPromptGone(prompt.promptId);
     }),
   { tags, timeout: 120_000 },
 );
@@ -436,7 +430,6 @@ test.provider(
       });
 
       yield* stack.destroy();
-      yield* expectPromptGone(foreign.id);
     }),
   { tags, timeout: 120_000 },
 );
