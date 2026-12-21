@@ -8,7 +8,7 @@ export const PdfRange = Schema.Struct({ first: Schema.Int, last: Schema.Int });
 // Run both Poppler programs in one sandbox. Binary output stays off the
 // command log and outside the mounted workspace.
 const render = String.raw`
-import base64, json, os, pathlib, shutil, subprocess, sys, tempfile
+import base64, json, math, os, pathlib, shutil, subprocess, sys, tempfile
 
 path = pathlib.Path(sys.argv[1]).resolve()
 if not path.is_relative_to("/workspace") or not path.is_file():
@@ -23,7 +23,7 @@ fields = dict(line.split(b":", 1) for line in info.stdout.splitlines() if b":" i
 count = int(fields[b"Pages"])
 if count < 1:
     sys.exit("PDF has no pages")
-budget = 3 * 1024**2
+budget = 2 * 1024**2
 if len(sys.argv) == 2 and count <= 10 and size <= budget:
     with path.open("rb") as f:
         data = f.read(budget + 1)
@@ -36,16 +36,19 @@ else:
         sys.exit(f"PDF has {count} pages. Select up to 20 pages within 1-{count}.")
     with tempfile.TemporaryDirectory() as temp:
         prefix = pathlib.Path(temp) / "page"
-        edge = "1600" if first == last else "1200"
-        rendered = subprocess.run(["pdftoppm", "-f", str(first), "-l", str(last), "-scale-to", edge,
+        pages = last - first + 1
+        edge = 1600 if pages == 1 else min(1200, math.isqrt(10 * 1200**2 // pages))
+        rendered = subprocess.run(["pdftoppm", "-f", str(first), "-l", str(last), "-scale-to", str(edge),
                                  "-jpeg", "-jpegopt", "quality=70", path, prefix], stderr=subprocess.DEVNULL)
         if rendered.returncode:
             sys.exit(f"Could not render PDF pages {first}-{last} of {count}.")
         files = sorted(prefix.parent.glob("page-*.jpg"), key=lambda f: int(f.stem.split("-")[1]))
-        if len(files) != last - first + 1:
+        if len(files) != pages:
             sys.exit("Poppler did not produce every requested page")
-        if sum(f.stat().st_size for f in files) > budget:
-            sys.exit("Rendered pages exceed the 4 MiB encoded image budget. Read fewer pages.")
+        rendered_size = sum(f.stat().st_size for f in files)
+        if rendered_size > budget:
+            sys.exit(f"Pages {first}-{last} use {rendered_size} JPEG bytes, over the {budget}-byte limit. "
+                     "Request fewer pages or use Python to crop the original.")
         result = dict(images=[base64.b64encode(f.read_bytes()).decode("ascii") for f in files])
 with open("/tmp/nanocode-pages.json", "x") as out:
     json.dump(dict(pageCount=count, **result), out)

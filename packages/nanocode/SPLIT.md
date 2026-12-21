@@ -130,7 +130,7 @@ Put the returned path in the prompt. Python can read the original in place.
 For Claude, set `workspace.pdf: true` with a `PythonCommand` image containing
 `poppler-utils` and a Nanocode SDK supporting `WorkspaceHost.readPdf`.
 Claude's `Read` returns the first ten pages of long PDFs as images and
-accepts `pages` for later ranges. Short documents up to 3 MiB and ten
+accepts `pages` for later ranges. Short documents up to 2 MiB and ten
 pages stay native. Older SDKs ignore this setting.
 The R2 route accepts PDFs up to 20 MiB and other files up to 5 MiB. Inline
 attachment limits remain model-specific. Session deletion removes that

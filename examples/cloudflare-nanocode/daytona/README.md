@@ -42,8 +42,8 @@ const turn = {
 
 With a Nanocode SDK that implements `WorkspaceHost.readPdf`, `pdf: true` lets Claude's existing `Read` tool use Poppler in the runner image. Older SDKs ignore this setting. Both `Read` and Python see the path returned by the upload.
 
-- With no page range, a PDF of at most 10 pages and 3 MiB stays a native document. Larger PDFs return up to ten labeled page images. When more pages remain, the result suggests the next range.
-- `Read({ file_path: upload.path, pages: "11-12" })` requests just those two pages. A range can include up to 20 pages. The runner limits each result to 3 MiB of JPEG data. If it exceeds that budget, the tool reports an error and the agent can choose a smaller range.
+- With no page range, a PDF of at most 10 pages and 2 MiB stays a native document. Larger PDFs return up to ten labeled page images. When more pages remain, the result suggests the next range.
+- `Read({ file_path: upload.path, pages: "11-12" })` requests just those two pages. A range can include up to 20 pages. Longer ranges share the pixel budget of ten pages. The runner limits each result to 2 MiB of JPEG data. If it exceeds that budget, the tool reports an error and the agent can choose a smaller range.
 - Page rendering runs without network access. The original stays in R2 for further reads or ordinary scripts.
 
 For Codex, use `codex_orchestration: "direct"` with your Codex model. Keep the usual turns and events transport. Read an artifact with `GET /sessions/{encodedSession}/files/workspace/report.html`. The client should apply its own policy before rendering generated HTML.
