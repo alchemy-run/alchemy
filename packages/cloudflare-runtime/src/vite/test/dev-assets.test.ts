@@ -130,6 +130,14 @@ test("a Worker reads HTML and binary files in Vite's publicDir through ASSETS", 
   expect(page.headers.get("content-type")).toContain("text/html");
   expect(await page.text()).toBe("<html><body>public page</body></html>");
 
+  // Deployed asset paths are case-sensitive; a case-insensitive file system
+  // must not serve `about.html` for `/About` in dev only.
+  const wrongCase = await fetch(new URL("/read/About", url), {
+    signal: AbortSignal.timeout(5_000),
+  });
+  expect(wrongCase.status).toBe(404);
+  await wrongCase.arrayBuffer();
+
   const image = await fetch(new URL("/read/og.png", url), { signal: AbortSignal.timeout(5_000) });
   expect(image.status).toBe(200);
   expect(image.headers.get("content-type")).toBe("image/png");

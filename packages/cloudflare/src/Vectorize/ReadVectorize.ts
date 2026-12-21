@@ -39,13 +39,13 @@ export interface ReadVectorizeClient {
     name: string,
   ): Effect.Effect<
     VectorizeIndexInfo | undefined,
-    vectorize.GetIndexError | SecretError,
+    vectorize.GetVectorizeError | SecretError,
     RuntimeContext
   >;
   /** List the account's indexes, every page. */
   listIndexes(): Effect.Effect<
     VectorizeIndexInfo[],
-    vectorize.ListIndexesError | SecretError,
+    vectorize.ListVectorizeError | SecretError,
     RuntimeContext
   >;
 }

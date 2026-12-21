@@ -10,6 +10,7 @@ import {
   Tool,
 } from "effect/ai";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
 import * as Sse from "effect/encoding/Sse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -184,25 +185,10 @@ interface WorkersAiInputs {
 // Prompt → Workers AI messages (pure, no .push mutation)
 // ---------------------------------------------------------------------------
 
-const uint8ArrayToBase64 = (bytes: Uint8Array): string => {
-  // Keep older Workers and no_nodejs_compat deployments working without a
-  // Node import. The native web API encodes only this view's byte range.
-  const toBase64 = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
-  if (typeof toBase64 === "function") return toBase64.call(bytes);
-
-  let binary = "";
-  const chunkSize = 8192;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
-    binary += String.fromCharCode(...chunk);
-  }
-  return btoa(binary);
-};
-
 const fileToImageUrl = (data: string | Uint8Array | URL, mediaType: string): string => {
   if (data instanceof URL) return data.toString();
   if (data instanceof Uint8Array) {
-    return `data:${mediaType};base64,${uint8ArrayToBase64(data)}`;
+    return `data:${mediaType};base64,${Base64.encode(data)}`;
   }
   if (data.startsWith("data:") || data.startsWith("http")) return data;
   return `data:${mediaType};base64,${data}`;

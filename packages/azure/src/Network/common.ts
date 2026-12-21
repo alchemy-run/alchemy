@@ -1,5 +1,6 @@
 import type * as network from "@distilled.cloud/azure/network";
 import { createPhysicalName } from "alchemy/PhysicalName";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -9,19 +10,15 @@ export { canonical };
 
 // Shared Microsoft.Network helpers. Internal: not exported from index.ts.
 
-/** Unwrap a secret prop that may be given as plain text or `Redacted`. */
-export const reveal = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /**
  * Whether a write-only secret changed since the previous deploy (always
  * true on adoption, when there is no previous deploy).
  */
 export const secretChanged = (
-  next: string | Redacted.Redacted<string> | undefined,
-  prev: string | Redacted.Redacted<string> | undefined,
+  next: Redacted.Redacted<string> | undefined,
+  prev: Redacted.Redacted<string> | undefined,
   hasOlds: boolean,
-) => next !== undefined && (!hasOlds || reveal(next) !== reveal(prev));
+) => next !== undefined && (!hasOlds || !sameValue(next, prev));
 
 export const lower = (value: string | undefined) => value?.toLowerCase();
 
@@ -120,7 +117,7 @@ export const waitNetworkGone = <A, E, R>(label: string, get: Effect.Effect<A | u
  * replace the whole subnet collection, so they must carry every observed
  * subnet with its associations intact.
  */
-export const subnetInput = (subnet: network.Subnet_6): network.SubnetInput_4 => {
+export const subnetInput = (subnet: network.Subnet): network.SubnetInput => {
   const p = subnet.properties;
   return {
     id: subnet.id,

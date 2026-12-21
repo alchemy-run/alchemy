@@ -140,7 +140,7 @@ export const ApiTokenProvider = () =>
           }
           return {
             ...result,
-            token: Redacted.isRedacted(result.token) ? result.token : Redacted.make(result.token),
+            token: result.token,
           };
         }),
         delete: Effect.fn(function* ({ output }) {

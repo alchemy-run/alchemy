@@ -12,6 +12,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import EgressGateway, { API_KEY, GATEWAY_TOKEN } from "./fixtures/gateway.ts";
 import { expectFound } from "./lookup.ts";
+import { getObjectText } from "./objects.ts";
 
 const { test } = Test.make({
   providers: Layer.mergeAll(Archil.providers(), Cloudflare.providers()),
@@ -135,8 +136,8 @@ test.provider(
         expect({ exit: result.exitCode, stderr: result.stderr }).toEqual({ exit: 0, stderr: "" });
       }
       for (const name of ["a", "b"]) {
-        const text = yield* Objects.getObjectText({ disk: team.diskId }, `out/${name}.txt`).pipe(
-          Effect.provide(Objects.ObjectCredentialsFromApiKey),
+        const text = yield* getObjectText(team.diskId, `out/${name}.txt`).pipe(
+          Effect.provide(Objects.layerS3()),
         );
         expect(text.trim()).toBe(name);
       }

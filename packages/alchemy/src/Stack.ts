@@ -303,16 +303,23 @@ export const StartStateEarly: Context.Reference<boolean> = Context.Reference(
  * in the state layer's scope, so a provider or program failure that ends the
  * build interrupts it, and its own failure only surfaces when the planner
  * joins it.
+ *
+ * Everything else the state layer builds passes through unchanged:
+ * `AWS.state()` merges the AWS environment (credentials, region) into the
+ * stack, and providers read it from there during plan.
  */
 const startedEarly = (state: Layer.Layer<State, never, StackServices>) =>
-  Layer.effect(
-    State,
-    Effect.gen(function* () {
-      const init = yield* State;
-      const fiber = yield* Effect.forkScoped(init);
-      return Fiber.join(fiber);
-    }),
-  ).pipe(Layer.provide(state));
+  state.pipe(
+    Layer.flatMap((context) =>
+      Layer.effectContext(
+        context.pipe(
+          Context.get(State),
+          Effect.forkScoped,
+          Effect.map((fiber) => context.pipe(Context.add(State, Fiber.join(fiber)))),
+        ),
+      ),
+    ),
+  );
 
 /**
  * Build a stack's providers, state store, secrets config and `Stack` spec,

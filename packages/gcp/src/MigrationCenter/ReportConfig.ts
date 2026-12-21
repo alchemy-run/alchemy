@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   encodeOwnership,
   expandParent,
-  fingerprint,
   hasOwnershipMarker,
   locationParent,
   normalizeLocation,
@@ -46,7 +46,7 @@ export type ReportConfigProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * config. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, else the profile
+   * @default the stack's GCP region (`GCP.region`, else the profile
    *   region, else `us-central1`)
    */
   location?: string;
@@ -241,12 +241,12 @@ export const ReportConfigProvider = () =>
       if (!isResolved(news)) return undefined;
       const env = yield* GcpEnvironment.current;
       const payloadChanged =
-        fingerprint({
+        stablePrunedJson({
           assignments: news.groupPreferencesetAssignments,
           displayName: news.displayName,
           description: news.description,
         }) !==
-        fingerprint({
+        stablePrunedJson({
           assignments: olds?.groupPreferencesetAssignments ?? output?.groupPreferencesetAssignments,
           displayName: olds?.displayName ?? output?.displayName,
           description: olds?.description ?? output?.description,

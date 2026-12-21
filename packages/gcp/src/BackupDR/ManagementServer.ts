@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -11,7 +12,6 @@ import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   networkName,
@@ -73,7 +73,7 @@ export type ManagementServerProps = {
    * Region (`us-central1`, `us-east1`, …). Immutable — changing it
    * replaces the server. `US-CENTRAL1` is accepted and normalized to
    * `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -283,9 +283,9 @@ export const ManagementServerProvider = () =>
       if (!isResolved(news)) return undefined;
       const env = yield* GcpEnvironment.current;
       const previousType = olds?.type ?? output?.type;
-      const previousNetworks = fingerprint(olds?.networks ?? output?.networks);
+      const previousNetworks = stablePrunedJson(olds?.networks ?? output?.networks);
       const nextNetworks =
-        news.networks === undefined ? previousNetworks : fingerprint(news.networks);
+        news.networks === undefined ? previousNetworks : stablePrunedJson(news.networks);
       return replaceOnIdentity({
         previousId: olds?.managementServerId ?? output?.managementServerId,
         nextId: news.managementServerId ?? olds?.managementServerId ?? output?.managementServerId,

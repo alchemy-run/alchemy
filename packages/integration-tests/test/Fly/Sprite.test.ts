@@ -5,7 +5,9 @@ import * as sprites from "@distilled.cloud/fly-io/sprites";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Path from "effect/Path";
 import { MinimumLogLevel } from "effect/References";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import Box from "./fixtures/sprite.ts";
 import { flyApi } from "./limit.ts";
@@ -112,12 +114,14 @@ describe.concurrent("Sprite", () => {
         const body = yield* fetchSpriteJson(deployed.url);
         expect(body.ok).toEqual(true);
 
-        const echoed = yield* sprites.execCommand({
-          name: deployed.name,
-          cmd: ["echo", "sprite-exec"],
-        });
-        expect(echoed.exit_code ?? 0).toEqual(0);
-        expect(echoed.stdout ?? "").toContain("sprite-exec");
+        const echoed = yield* Fly.collectExec(
+          sprites.execCommand({
+            name: deployed.name,
+            cmd: ["echo", "sprite-exec"],
+          }),
+        );
+        expect(echoed.exit_code).toEqual(0);
+        expect(echoed.stdout).toContain("sprite-exec");
 
         const events = yield* sprites.createCheckpoint({
           name: deployed.name,
@@ -131,5 +135,168 @@ describe.concurrent("Sprite", () => {
         expect(gone).toEqual("gone");
       }).pipe(logLevel),
     { tags: ["provider:fly", "provider:fly:sprite", "live"], timeout: 180_000 },
+  );
+
+  test.provider(
+    "single-quotes env file at mode 0600, preserves PORT, and redeploys on env and port changes",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const path = yield* Path.Path;
+        const spriteEnvMain = path.resolve(import.meta.dirname, "fixtures/sprite-env.ts");
+        const deployEnvSprite = (opts: { port: number; env: Record<string, string> }) => {
+          class EnvBox extends Fly.Sprite<EnvBox>()(
+            "EnvBox",
+            {
+              main: spriteEnvMain,
+              urlAuth: "public",
+              port: opts.port,
+              env: opts.env,
+              build: {
+                input: {
+                  // Function-valued `external` must not crash Sprite bundling.
+                  external: (id) => id === "node:test",
+                },
+              },
+            },
+            Effect.gen(function* () {
+              return {};
+            }),
+          ) {}
+          return stack.deploy(
+            Effect.gen(function* () {
+              return yield* EnvBox;
+            }),
+          );
+        };
+
+        const fetchEnv = (url: string) =>
+          HttpClient.get(`${url}/env`).pipe(
+            Effect.flatMap((res) =>
+              res.status === 200
+                ? res.json
+                : Effect.fail(new Error(`sprite returned ${res.status}`)),
+            ),
+            Effect.retry({
+              schedule: Schedule.exponential("500 millis"),
+              times: 20,
+            }),
+            Effect.map(
+              (value) =>
+                value as {
+                  DOLLAR: string | null;
+                  CMD: string | null;
+                  QUOTE: string | null;
+                  MULTI: string | null;
+                  PORT: string | null;
+                  EXTRA: string | null;
+                },
+            ),
+          );
+
+        const baseEnv = {
+          DOLLAR: "a$b$HOME",
+          CMD: "$(echo PWNED)",
+          QUOTE: "it's",
+          MULTI: "line1\nline2",
+          PORT: "9999",
+        };
+        const first = yield* deployEnvSprite({ port: 3000, env: baseEnv });
+
+        const modeResult = yield* Fly.collectExec(
+          sprites.execCommand({
+            name: first.name,
+            cmd: ["stat", "-c", "%a", "/home/sprite/alchemy/env"],
+          }),
+        );
+        expect(modeResult.exit_code).toEqual(0);
+        expect(modeResult.stdout.trim()).toEqual("600");
+
+        const firstEnv = yield* fetchEnv(first.url);
+        expect(firstEnv).toEqual({
+          DOLLAR: "a$b$HOME",
+          CMD: "$(echo PWNED)",
+          QUOTE: "it's",
+          MULTI: "line1\nline2",
+          PORT: "3000",
+          EXTRA: null,
+        });
+
+        // Updating only `env` must change `code.hash` and redeploy the service.
+        const second = yield* deployEnvSprite({
+          port: 3000,
+          env: { ...baseEnv, EXTRA: "updated-env" },
+        });
+        expect(second.code.hash).not.toEqual(first.code.hash);
+        const secondEnv = yield* fetchEnv(second.url).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("2 seconds"),
+            until: (env) => env.EXTRA === "updated-env",
+            times: 15,
+          }),
+        );
+        expect(secondEnv.EXTRA).toEqual("updated-env");
+        expect(secondEnv.PORT).toEqual("3000");
+
+        // Updating only `port` must change `code.hash`, update http_port, and restart.
+        const third = yield* deployEnvSprite({
+          port: 3001,
+          env: { ...baseEnv, EXTRA: "updated-env" },
+        });
+        expect(third.code.hash).not.toEqual(second.code.hash);
+        const thirdEnv = yield* fetchEnv(third.url).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("2 seconds"),
+            until: (env) => env.PORT === "3001",
+            times: 15,
+          }),
+        );
+        expect(thirdEnv.PORT).toEqual("3001");
+
+        const services = yield* sprites.listServices({ name: third.name });
+        const alchemyService = services.find((service) => service.name === "alchemy");
+        expect(alchemyService?.http_port).toEqual(3001);
+
+        yield* stack.destroy();
+        expect(yield* waitUntilGone(first.name)).toEqual("gone");
+      }).pipe(logLevel),
+    { tags: ["provider:fly", "provider:fly:sprite", "live"], timeout: 240_000 },
+  );
+
+  test.provider(
+    "rejects invalid Sprite env keys before creating a Sprite",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const path = yield* Path.Path;
+        const spriteEnvMain = path.resolve(import.meta.dirname, "fixtures/sprite-env.ts");
+        class BadEnvBox extends Fly.Sprite<BadEnvBox>()(
+          "BadEnvBox",
+          {
+            main: spriteEnvMain,
+            env: { "BAD-KEY": "1" },
+          },
+          Effect.gen(function* () {
+            return {};
+          }),
+        ) {}
+
+        const failed = yield* Effect.result(
+          stack.deploy(
+            Effect.gen(function* () {
+              return yield* BadEnvBox;
+            }),
+          ),
+        );
+        expect(Result.isFailure(failed)).toBe(true);
+        if (Result.isFailure(failed)) {
+          expect(failed.failure).toMatchObject({ _tag: "Fly.InvalidSpriteEnvKey", key: "BAD-KEY" });
+        }
+
+        yield* stack.destroy();
+      }).pipe(logLevel),
+    { tags: ["provider:fly", "provider:fly:sprite", "live"], timeout: 60_000 },
   );
 });

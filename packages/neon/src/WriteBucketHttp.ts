@@ -15,7 +15,7 @@ export const makeWriteBucketClient = (
   abortMultipartUpload: client.abortMultipartUpload,
   listMultipartUploads: client.listMultipartUploads,
   listParts: client.listParts,
-  presignPut: (key, options) => client.presign(key, "PUT", options),
+  presignPut: client.presignPut,
 });
 
 /**

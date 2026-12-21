@@ -1,0 +1,74 @@
+---
+title: Ontology
+description: Gather classes and properties into one ontology. It names the store that keeps its facts, carries the rules for who may read, and gives every term an address.
+---
+
+An **ontology** is every class and property of one subject, gathered under one name. It is what a store is laid out from and what a read is asked of.
+
+## Gather the terms
+
+`Ontology.Graph` takes the classes and properties you list, and every named term they mention. `Overdrawn` mentions `Account` and `Balance`, so both are part of the ontology whether you list them or not.
+
+```typescript title="src/BankOntology.ts"
+import * as Ontology from "@alchemy.run/ontology";
+
+export class BankOntology extends Ontology.Graph("Bank", {
+  classes: [Overdrawn, PremiumCustomer, SavingsAccount, CheckingAccount],
+  properties: [HeldBy, Balance],
+}) {}
+```
+
+A name stated in several places is one term carrying everything said of it: `Account` used bare in one expression and with `subClassOf` in another is one class.
+
+## Reach its store
+
+An ontology has one store, a service named after it. Yield it to state and read facts:
+
+```typescript title="src/audit.ts"
+const store = yield* BankOntology.Store;
+const overdrawn = yield* store.members(Overdrawn);
+```
+
+A program that uses the store requires it, and a Layer provides it:
+
+```typescript title="src/main.ts"
+program.pipe(Effect.provide(Ontology.MemoryStore(BankOntology)));
+```
+
+See [Store](/ontology/store) for what a store does, and [Relational database](/ontology/relational-database), [Data lake](/ontology/data-lake), [Data warehouse](/ontology/data-warehouse) or [Graph database](/ontology/graph-database) for where one can keep its facts.
+
+## Say who may read
+
+`readable` lists a rule per kind of thing. The guarded reads apply them; a kind with no rule is read by nobody.
+
+```typescript title="src/BankOntology.ts"
+export class BankOntology extends Ontology.Graph("Bank", {
+  classes: [Overdrawn, PremiumCustomer],
+  properties: [HeldBy, Balance],
+  readable: [AccountReadable, CustomerReadable],
+}) {}
+```
+
+See [Reading and access rules](/ontology/reading).
+
+## Give its terms addresses
+
+Every term has an IRI, the address other ontologies and tools know it by. It is the ontology's `namespace` followed by the term's name:
+
+```typescript title="src/BankOntology.ts"
+export class BankOntology extends Ontology.Graph("Bank", {
+  namespace: "https://acme.example/bank#",
+  classes: [Overdrawn],
+  properties: [HeldBy, Balance],
+}) {}
+
+Ontology.iriOf(BankOntology, Overdrawn); // https://acme.example/bank#Overdrawn
+```
+
+Without a namespace it is `urn:Bank#`. A term that already has an address elsewhere takes its own `iri`:
+
+```typescript title="src/Open.class.ts"
+export class Open extends Ontology.Class("Open", { iri: "https://schema.example/Open" }) {}
+```
+
+The addresses matter when you [export OWL](/ontology/owl).

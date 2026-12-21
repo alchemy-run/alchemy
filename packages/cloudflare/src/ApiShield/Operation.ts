@@ -1,4 +1,4 @@
-import * as apiGateway from "@distilled.cloud/cloudflare/api-gateway";
+import * as webAssets from "@distilled.cloud/cloudflare/web-assets";
 import { Unowned } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -207,7 +207,7 @@ export const OperationProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          apiGateway.listOperations.pages({ zoneId: zone.id }).pipe(
+          webAssets.listOperations.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -300,7 +300,7 @@ export const OperationProvider = () =>
       // 2. Ensure — Cloudflare upserts by identity: registering an existing
       //    `(method, host, endpoint)` tuple returns the existing operation,
       //    so there is no AlreadyExists race to tolerate.
-      const created = yield* apiGateway.createOperation({
+      const created = yield* webAssets.createOperation({
         zoneId,
         method: news.method,
         host: news.host,
@@ -311,7 +311,7 @@ export const OperationProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      yield* apiGateway
+      yield* webAssets
         .deleteOperation({
           zoneId: output.zoneId,
           operationId: output.operationId,
@@ -321,7 +321,7 @@ export const OperationProvider = () =>
   });
 
 type ObservedOperation = Pick<
-  apiGateway.GetOperationResponse,
+  webAssets.GetOperationResponse,
   "operationId" | "method" | "host" | "endpoint" | "lastUpdated"
 >;
 
@@ -342,7 +342,7 @@ export const normalizeEndpoint = (endpoint: string): string => {
  * error code 10404) to `undefined`.
  */
 const getOperation = (zoneId: string, operationId: string) =>
-  apiGateway.getOperation({ zoneId, operationId }).pipe(
+  webAssets.getOperation({ zoneId, operationId }).pipe(
     Effect.map((op): ObservedOperation | undefined => op),
     Effect.catchTag("OperationNotFound", () => Effect.undefined),
   );
@@ -353,7 +353,7 @@ const getOperation = (zoneId: string, operationId: string) =>
  * comparison uses Cloudflare's normalized form.
  */
 const findByTuple = (zoneId: string, tuple: { method: string; host: string; endpoint: string }) =>
-  apiGateway.listOperations.items({ zoneId, host: [tuple.host], method: [tuple.method] }).pipe(
+  webAssets.listOperations.items({ zoneId, host: [tuple.host], method: [tuple.method] }).pipe(
     Stream.runCollect,
     Effect.map((chunk) =>
       Array.from(chunk).find(

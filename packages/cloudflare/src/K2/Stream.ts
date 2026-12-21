@@ -1,4 +1,4 @@
-import * as k2 from "@distilled.cloud/cloudflare/k2";
+import * as k2 from "@distilled.cloud/cloudflare/unstable/k2";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import type { PropsInput } from "alchemy/Input";
@@ -397,8 +397,8 @@ interface ObservedStream {
   name: string;
   retentionSeconds: number;
   endpoint: string;
-  http: k2.StreamHttpInput;
-  workerBinding: k2.StreamWorkerBindingInput;
+  http: k2.K2StreamHttpInput;
+  workerBinding: k2.K2StreamWorkerBindingInput;
   createdAt: string;
   modifiedAt: string;
 }
@@ -434,7 +434,7 @@ const findStreamByName = (accountId: string, name: string) =>
   );
 
 const desiredState = (props: StreamProps) => {
-  const http: k2.StreamHttpInput =
+  const http: k2.K2StreamHttpInput =
     props.http === undefined || props.http === false
       ? { enabled: false }
       : props.http === true
@@ -451,7 +451,7 @@ const desiredState = (props: StreamProps) => {
   };
 };
 
-const sameHttp = (desired: k2.StreamHttpInput, observed: k2.StreamHttpInput) => {
+const sameHttp = (desired: k2.K2StreamHttpInput, observed: k2.K2StreamHttpInput) => {
   if (!desired.enabled && !observed.enabled) return true;
   if (desired.enabled !== observed.enabled) return false;
   if ((desired.authentication ?? false) !== (observed.authentication ?? false)) return false;

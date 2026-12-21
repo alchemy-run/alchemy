@@ -15,6 +15,7 @@ import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { AsyncAppContainer, AsyncFunctionApp } from "./fixtures/async-function-app-stack.ts";
 import EffectFunctionApp, { AppStorage } from "./fixtures/effect-function-app.ts";
 
@@ -137,8 +138,7 @@ const connectionString = (resourceGroupName: string, accountName: string) =>
       resourceGroupName,
       accountName,
     });
-    const key = keys?.[0]?.value as string | Redacted.Redacted<string>;
-    const value = Redacted.isRedacted(key) ? Redacted.value(key) : key;
+    const value = keys?.[0]?.value?.pipe(Redacted.value);
     return `DefaultEndpointsProtocol=https;AccountName=${accountName};AccountKey=${value};EndpointSuffix=core.windows.net`;
   });
 
@@ -519,5 +519,21 @@ test.provider(
       const body = JSON.parse(yield* fetchOk(`${out.url}/blob?key=${key}&value=still-here`));
       expect(body).toEqual({ ok: true, result: { text: "still-here" } });
     }),
+  { tags: ["provider:azure", "provider:azure:web", "live"], timeout: 900_000 },
+);
+
+test.provider(
+  "Effect-native Function App updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change-function-app", import.meta.url),
+        resource: "SourceChangeFunctionApp",
+      });
+      expect(updated.name).toBe(created.name);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
+    }).pipe(logLevel),
   { tags: ["provider:azure", "provider:azure:web", "live"], timeout: 900_000 },
 );

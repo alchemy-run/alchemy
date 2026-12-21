@@ -40,11 +40,7 @@ export interface InvokeAgentRequest extends Omit<
  * const answer = events
  *   .map((event) =>
  *     event.chunk?.bytes !== undefined
- *       ? decoder.decode(
- *           Redacted.isRedacted(event.chunk.bytes)
- *             ? Redacted.value(event.chunk.bytes)
- *             : event.chunk.bytes,
- *         )
+ *       ? decoder.decode(Redacted.value(event.chunk.bytes))
  *       : "",
  *   )
  *   .join("");

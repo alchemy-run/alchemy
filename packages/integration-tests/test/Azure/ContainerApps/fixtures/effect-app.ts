@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import {
   APP_LOCATION,
   AppAudit,
@@ -27,6 +28,13 @@ const respond = (effect: Effect.Effect<unknown, unknown, RuntimeContext>) =>
       HttpServerResponse.json({ ok: false, error: Cause.pretty(cause) }, { status: 500 }),
     ),
   );
+
+/**
+ * The secret {@link EffectApp} reads with `Config.Redacted`. Only the deploy
+ * is given it, so the app gets it through its binding, as a Container Apps
+ * secret.
+ */
+export const EFFECT_APP_TOKEN = "t0ken-effect";
 
 const idOf = (body: unknown) => (body as { id?: unknown } | undefined)?.id;
 
@@ -56,6 +64,7 @@ export default class EffectApp extends Azure.ContainerApps.ContainerApp<EffectAp
     };
   }),
   Effect.gen(function* () {
+    const token = yield* Config.Redacted("AZURE_CA_EFFECT_TOKEN");
     const resultsContainer = yield* AppResults;
     const jobsQueue = yield* AppJobs;
     const ordersQueue = yield* AppOrders;
@@ -92,6 +101,8 @@ export default class EffectApp extends Azure.ContainerApps.ContainerApp<EffectAp
         switch (url.pathname) {
           case "/hello":
             return text(`${process.env.GREETING ?? "missing"} from container apps`);
+          case "/token":
+            return text(Redacted.value(token) === EFFECT_APP_TOKEN ? "match" : "mismatch");
           case "/result": {
             const found = yield* results.get(key).pipe(Effect.orDie);
             return found === undefined ? text("missing", 404) : text(found.text());
