@@ -9,7 +9,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { testName } from "../names.ts";
-import { expectFound } from "./lookup.ts";
+import { eventually, expectFound } from "./lookup.ts";
 
 const { test } = Test.make({ providers: Braintrust.providers() });
 
@@ -73,8 +73,17 @@ test.provider(
       yield* organizationsApi.updateOrganizationMembers({
         invite_users: { emails: [address], send_invite_emails: false },
       });
-      const [foreignId] = yield* membersWithEmail(address);
+      // The member list lags the invite by a moment.
+      const [foreignId] = yield* eventually(membersWithEmail(address), (ids) =>
+        expect(ids).toHaveLength(1),
+      );
       expect(foreignId).toMatch(/^[0-9a-f-]{36}$/);
+      // Invited outside the stack, so the stack never removes them if the test fails.
+      yield* Effect.addFinalizer(() =>
+        organizationsApi
+          .updateOrganizationMembers({ remove_users: { ids: [foreignId] } })
+          .pipe(Effect.ignore),
+      );
 
       const app = (allow: boolean) =>
         Braintrust.OrganizationMember("Member", { email: address }).pipe(adopt(allow));

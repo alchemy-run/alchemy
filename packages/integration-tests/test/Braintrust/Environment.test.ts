@@ -101,6 +101,10 @@ test.provider(
       yield* stack.destroy();
       const slug = testName("alchemy-test-bt-foreign-env");
       const foreign = yield* environmentsApi.createEnvironment({ name: "Foreign", slug });
+      // Made outside the stack, so the stack never deletes it if the test fails.
+      yield* Effect.addFinalizer(() =>
+        environmentsApi.deleteEnvironment({ environment_id: foreign.id }).pipe(Effect.ignore),
+      );
 
       const app = (allow: boolean) =>
         Braintrust.Environment("Foreign", { slug, description: "adopted" }).pipe(adopt(allow));

@@ -175,6 +175,10 @@ test.provider(
         type: "openai",
         secret: Redacted.make("sk-test-foreign-00000"),
       });
+      // Made outside the stack, so the stack never deletes it if the test fails.
+      yield* Effect.addFinalizer(() =>
+        aiSecretsApi.deleteAiSecret({ ai_secret_id: foreign.id }).pipe(Effect.ignore),
+      );
 
       const app = (allow: boolean) =>
         Braintrust.AiSecret("Foreign", {

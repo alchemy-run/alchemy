@@ -148,6 +148,10 @@ test.provider(
       yield* stack.destroy();
       const name = testName("alchemy-test-bt-foreign-role");
       const foreign = yield* rolesApi.createRole({ name });
+      // Made outside the stack, so the stack never deletes it if the test fails.
+      yield* Effect.addFinalizer(() =>
+        rolesApi.deleteRole({ role_id: foreign.id }).pipe(Effect.ignore),
+      );
 
       const app = (allow: boolean) =>
         Braintrust.Role("Role", { name, description: "adopted" }).pipe(adopt(allow));
@@ -193,5 +197,5 @@ test.provider(
       expect(system.description ?? undefined).not.toBe("org role");
       expect(system.deleted_at ?? undefined).toBeUndefined();
     }),
-  { tags, timeout: 120_000 },
+  { tags, exclusive: "braintrust:role-engineer", timeout: 120_000 },
 );
