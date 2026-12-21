@@ -6,8 +6,10 @@
 import * as EFS from "@alchemy.run/aws/EFS";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { MountedWorkspaces, type Workspaces } from "../Workspaces.ts";
-import { DEFAULT_WORKSPACES_PATH, type WorkspacesOptions } from "./WorkspacesOptions.ts";
+import { workspacesFromMount } from "../internal/workspaces.ts";
+import type { Workspaces } from "../Workspaces.ts";
+import { DEFAULT_WORKSPACES_PATH } from "./internal/workspaces.ts";
+import type { WorkspacesOptions } from "./WorkspacesOptions.ts";
 
 /**
  * Keep each session's files on Amazon EFS: a POSIX file system that lasts
@@ -17,7 +19,7 @@ import { DEFAULT_WORKSPACES_PATH, type WorkspacesOptions } from "./WorkspacesOpt
  * It mounts the access point where the sandboxes run and grants that
  * host's role the mount: the AgentCore Runtime, Lambda Function or ECS Task
  * the program deploys to under `AI.LocalSandboxes`, the Runtime the
- * sandboxes start from under `AIAWS.Sandboxes`. On AgentCore, a runtime in `PUBLIC` network mode
+ * sandboxes start from under `AIAWS.AgentCoreSandboxes`. On AgentCore, a runtime in `PUBLIC` network mode
  * mounts it through EFS's regional endpoint, so it needs no VPC and no
  * mount target; that mode is in Preview. Lambda and ECS reach it through a
  * mount target in their VPC.
@@ -63,7 +65,7 @@ export const EfsWorkspaces = <E, R>(
   accessPoint: Effect.Effect<EFS.AccessPoint, E, R>,
   options: WorkspacesOptions = {},
 ): Layer.Layer<Workspaces, never, R> =>
-  MountedWorkspaces(
+  workspacesFromMount(
     Effect.flatMap(accessPoint, (target) =>
       EFS.Mount(target, { path: options.path ?? DEFAULT_WORKSPACES_PATH }),
     ),

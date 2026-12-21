@@ -49,7 +49,7 @@ enum S {
     Effect(Arc<Function>, Scope, Vec<S>),
     /// `optic.modify(change)`, where `change` was written where it is used: called with a
     /// value, it changes the part the optic leads to.
-    Modify(Vec<Focus>, Box<S>),
+    Modify(Vec<Step>, Box<S>),
     /// A list only part of which is known: the model's instances, or what one recorded.
     List(Arc<SList>),
     /// Something a reaction does, not yet done, and a step given to `pipe`.
@@ -329,6 +329,11 @@ struct Query {
     text: String,
     /// What was being run when it was asked: the command, where it is one.
     by: Option<Sym>,
+    /// The way through it the question is of, as a report says it: `records Paid`.
+    way: Option<String>,
+    /// The rules nobody declared it leans on in a way the solver is not asked to name: one
+    /// said inside something else that is asserted.
+    leans: Vec<usize>,
 }
 
 /// The most a whole number is and is still held exactly: `Number.MAX_SAFE_INTEGER`.
@@ -432,6 +437,9 @@ struct Run<'m> {
     /// Where a step is being written out for `kept_by_what_is_found`: each way through a
     /// command that records, as what the instance held and what it was left holding.
     steps: Option<Vec<Stepped>>,
+    /// How many times a rule nobody declared was said on this way: each is said under a
+    /// name of its own, for the solver to say which it used.
+    named: u32,
 }
 
 /// One way through a command, as a step from one state to another: what was named on the
@@ -1196,6 +1204,55 @@ impl<'m> Run<'m> {
                             let given = args.into_iter().next().ok_or_else(gave_up)?;
                             self.member(&given, self.program.names.met("execute"))
                         }
+                        // `Option.some(value)`, of a value that is a name for one.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Option"
+                                && self.program.names.text(*member) == "some" =>
+                        {
+                            let value = args.into_iter().next().ok_or_else(gave_up)?;
+                            Ok(S::Obj(Arc::new(SObj {
+                                class: None,
+                                fields: vec![
+                                    (self.program.tag, S::Val(Value::str("Some"))),
+                                    (self.program.names.met("value"), value),
+                                ],
+                            })))
+                        }
+                        // `Option.isSome(option)` and `Option.isNone(option)`: by its tag.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Option"
+                                && matches!(self.program.names.text(*member), "isSome" | "isNone") =>
+                        {
+                            let tag = match self.program.names.text(*member) {
+                                "isSome" => "Some",
+                                _ => "None",
+                            };
+                            let given = args.into_iter().next().ok_or_else(gave_up)?;
+                            self.tagged(&given, &[Arc::from(tag)])
+                        }
+                        // `Option.getOrElse(option, orElse)`: what it holds, or what the other gives.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Option"
+                                && self.program.names.text(*member) == "getOrElse"
+                                && args.len() == 2 =>
+                        {
+                            let mut args = args.into_iter();
+                            let (Some(given), Some(other)) = (args.next(), args.next()) else {
+                                return Err(gave_up());
+                            };
+                            if !matches!(given, S::Obj(_) | S::Val(Value::Obj(_))) {
+                                return Err(gave_up());
+                            }
+                            match self.member(&given, self.program.tag)? {
+                                S::Val(Value::Str(tag)) if &*tag == "Some" => {
+                                    self.member(&given, self.program.names.met("value"))
+                                }
+                                S::Val(Value::Str(tag)) if &*tag == "None" => {
+                                    self.call(&other, Vec::new(), line)
+                                }
+                                _ => Err(gave_up()),
+                            }
+                        }
                         // `Option.getOrUndefined(read)`: what was read, where anything was.
                         Lib::Member(module, member)
                             if self.program.names.text(*module) == "Option"
@@ -1342,7 +1399,9 @@ impl<'m> Run<'m> {
                                 _ => SOp::CatchAll(first),
                             })))
                         }
-                        Lib::Method(Value::Lib(of), name) if self.program.names.text(*name) == "make" => {
+                        Lib::Method(Value::Lib(of), name)
+                            if self.program.names.text(*name) == "make" && matches!(&**of, Lib::Class(_)) =>
+                        {
                             match &**of {
                                 Lib::Class(class) => self.construct(*class, args.into_iter().next()),
                                 _ => Err(gave_up()),
@@ -1394,7 +1453,7 @@ impl<'m> Run<'m> {
                             }
                         }
                         // `optic.modify(change)(whole)`: the part the optic leads to, changed.
-                        Lib::Modify(path, change) => {
+                        Lib::Modify(path, change, false) => {
                             let whole = args.into_iter().next().unwrap_or(S::Val(Value::Undef));
                             let change = S::Val(change.clone());
                             self.focus(path, &whole, &mut |run, part| run.call(&change, vec![part], line))
@@ -1418,6 +1477,86 @@ impl<'m> Run<'m> {
                             S::Val(Value::Num(*slot as f64)),
                             args.into_iter().next().unwrap_or(S::Val(Value::Undef)),
                         ]))),
+                        // `union.match(value, cases)` and `union.matchOrElse(value, cases, other)`.
+                        Lib::Method(Value::Lib(of), name)
+                            if matches!(&**of, Lib::Schema(described) if !described.cases.is_empty())
+                                && matches!(
+                                    (self.program.names.text(*name), args.len()),
+                                    ("match", 2) | ("matchOrElse", 3)
+                                ) =>
+                        {
+                            let mut args = args.into_iter();
+                            let (Some(value), Some(cases)) = (args.next(), args.next()) else {
+                                return Err(gave_up());
+                            };
+                            self.matched(value, &cases, args.next(), line)
+                        }
+                        // `union.match(cases)(value)`, with the cases known whole.
+                        Lib::Match(cases, other) => {
+                            let value = args.into_iter().next().ok_or_else(gave_up)?;
+                            self.matched(value, &S::Val(cases.clone()), other.clone().map(S::Val), line)
+                        }
+                        // `schema.make(fields)`: the fields its schema declares, in that order,
+                        // with the tag the schema gives.
+                        Lib::Method(Value::Lib(of), name)
+                            if matches!(&**of, Lib::Schema(_))
+                                && matches!(self.program.names.text(*name), "make" | "makeUnsafe") =>
+                        {
+                            let Lib::Schema(described) = &**of else {
+                                return Err(gave_up());
+                            };
+                            let (Type::Struct { fields, .. }, Some(S::Obj(given))) =
+                                (&described.ty, args.into_iter().next())
+                            else {
+                                return Err(gave_up());
+                            };
+                            let mut made = Vec::with_capacity(fields.len());
+                            for name in fields.keys() {
+                                let key = self.program.names.met(name);
+                                match (given.get(key), &described.tag) {
+                                    (Some(held), _) => made.push((key, held.clone())),
+                                    (None, Some(tag)) if key == self.program.tag => {
+                                        made.push((key, S::Val(Value::Str(tag.clone()))));
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            Ok(S::Obj(Arc::new(SObj {
+                                class: None,
+                                fields: made,
+                            })))
+                        }
+                        // `union.guards.Case(value)`: whether the value is what the case says.
+                        Lib::Is(described) => {
+                            let value = args.into_iter().next().ok_or_else(gave_up)?;
+                            // Asked exactly: a whole number is held to its bounds here, however
+                            // loosely a state is held to its schema.
+                            let lax = std::mem::replace(&mut self.lax, false);
+                            let fits = self.fits(&value, &described.ty);
+                            self.lax = lax;
+                            Ok(match fits? {
+                                None => S::Val(Value::Bool(false)),
+                                Some(goals) if goals.is_empty() => S::Val(Value::Bool(true)),
+                                Some(goals) => S::Bool(format!("(and {})", goals.join(" "))),
+                            })
+                        }
+                        // `union.isAnyOf(tags)(value)` and `Predicate.isTagged(tag)(value)`.
+                        Lib::Tagged(tags, _) => {
+                            let value = args.into_iter().next().ok_or_else(gave_up)?;
+                            self.tagged(&value, tags)
+                        }
+                        // `Predicate.isTagged(value, tag)`.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Predicate"
+                                && self.program.names.text(*member) == "isTagged" =>
+                        {
+                            match args.as_slice() {
+                                [value, S::Val(Value::Str(tag))] => {
+                                    self.tagged(value, std::slice::from_ref(tag))
+                                }
+                                _ => Err(gave_up()),
+                            }
+                        }
                         _ => Err(gave_up()),
                     },
                     _ => Err(gave_up()),
@@ -1425,6 +1564,44 @@ impl<'m> Run<'m> {
             }
             _ => Err(gave_up()),
         }
+    }
+
+    /// Whether something made carries one of these tags.
+    fn tagged(&self, value: &S, tags: &[Arc<str>]) -> P<S> {
+        if !matches!(value, S::Obj(_) | S::Val(Value::Obj(_))) {
+            return Err(gave_up());
+        }
+        Ok(match self.member(value, self.program.tag)? {
+            S::Val(Value::Str(held)) => S::Val(Value::Bool(tags.contains(&held))),
+            S::Str(term) => match tags {
+                [] => S::Val(Value::Bool(false)),
+                tags => S::Bool(format!(
+                    "(or false {})",
+                    tags.iter()
+                        .map(|tag| format!("(= {term} {})", text(tag)))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )),
+            },
+            S::Val(_) => S::Val(Value::Bool(false)),
+            _ => return Err(gave_up()),
+        })
+    }
+
+    /// The case of a tagged union a value's tag names, called with the value: the other
+    /// where no case is written for it.
+    fn matched(&mut self, value: S, cases: &S, other: Option<S>, line: u32) -> P<S> {
+        if !matches!(value, S::Obj(_) | S::Val(Value::Obj(_))) {
+            return Err(gave_up());
+        }
+        let S::Val(Value::Str(tag)) = self.member(&value, self.program.tag)? else {
+            return Err(gave_up());
+        };
+        let case = match self.member(cases, self.program.names.met(&tag))? {
+            S::Val(Value::Undef | Value::Null) => other.ok_or_else(gave_up)?,
+            case => case,
+        };
+        self.call(&case, vec![value], line)
     }
 
     /// Run an effect: what `yield*` gives. A rejection yielded, or an effect that fails,
@@ -1696,6 +1873,33 @@ impl<'m> Run<'m> {
     /// a name has to be said whichever way is taken, and a choice among kinds has to hold
     /// of every one.
     fn held(&mut self, rule: &Value, args: Vec<S>) -> P<S> {
+        let made = self.held_folded(rule, args)?;
+        // A rule nobody declared is said under a name: where the solver is asked whether
+        // something follows, it says which names it used, and a report says which such
+        // rules a proof leans on without proving anything a second time.
+        let helper = self.model.checks.iter().position(|check| {
+            check.helper
+                && match (&check.rule, rule) {
+                    (Value::Fn(one), Value::Fn(other)) => Arc::ptr_eq(one, other),
+                    _ => false,
+                }
+        });
+        let Some(at) = helper else { return Ok(made) };
+        Ok(match made {
+            S::Bool(term) => {
+                self.named += 1;
+                S::Bool(format!("(! {term} :named h{at}_{})", self.named))
+            }
+            // False of a state that is known: a way is left out for it, and no solver is asked.
+            S::Val(Value::Bool(false)) => {
+                leans_on(usize::MAX, &[at]);
+                made
+            }
+            other => other,
+        })
+    }
+
+    fn held_folded(&mut self, rule: &Value, args: Vec<S>) -> P<S> {
         // Already being put together as one value: it is run as it is. So is a rule of the
         // model, which is run for more than what it comes to: what it counts and adds up
         // is noted way by way, and each way is one of the step's.
@@ -2689,14 +2893,32 @@ impl<'m> Run<'m> {
             text.push_str(line);
             text.push('\n');
         }
-        for assumed in &self.path {
-            text.push_str(&format!("(assert {assumed})\n"));
+        // A rule nobody declared that is asserted by itself is asserted under a name, one
+        // to a question: the solver says which it used. One said inside something else is
+        // said plainly, and the question is taken to lean on it.
+        let mut leans = Vec::new();
+        for (count, assumed) in self.path.iter().enumerate() {
+            match named(assumed) {
+                Some((inner, at)) => {
+                    text.push_str(&format!("(assert (! {} :named h{at}_{count}))\n", unnamed(inner)));
+                }
+                None => {
+                    names_in(assumed, &mut leans);
+                    text.push_str(&format!("(assert {})\n", unnamed(assumed)));
+                }
+            }
         }
-        text.push_str(&format!("(assert (not {goal}))\n"));
+        // What is asked is no assumption: one inside what is asked may be.
+        if named(&goal).is_none() {
+            names_in(&goal, &mut leans);
+        }
+        text.push_str(&format!("(assert (not {}))\n", unnamed(&goal)));
         queries.push(Query {
             check,
             text,
             by: None,
+            way: None,
+            leans,
         });
     }
 
@@ -3128,6 +3350,14 @@ impl<'m> Run<'m> {
                 check.of == aggregate.name && (check.transition || assumed.contains(at))
             })
             .collect();
+        // The way taken, as a report says it: what it records.
+        let mut recorded: Vec<String> = Vec::new();
+        for event in &events {
+            if let Ok(S::Val(Value::Str(tag))) = self.member(event, program.tag) {
+                recorded.push(tag.to_string());
+            }
+        }
+        let first = queries.len();
         for at in asked {
             let check = &self.model.checks[at];
             let given = if check.transition {
@@ -3146,6 +3376,11 @@ impl<'m> Run<'m> {
             let held = self.held(&check.rule, vec![given])?;
             let held = self.truth(&held);
             self.ask(at, held, queries);
+        }
+        if !recorded.is_empty() {
+            for query in &mut queries[first..] {
+                query.way = Some(format!("records {}", recorded.join(", ")));
+            }
         }
         if self.given.related.iter().any(|at| {
             self.model.relations[*at]
@@ -7822,7 +8057,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
     // Why none of the rules still tried is proved: said of each.
     let none = |rules: &[usize], said: String| {
         for at in rules {
-            why(Whom::Rule(*at), Reason::Said(said.clone()));
+            why(Whom::Rule(*at), Reason::Said(Code::NotFollowed, said.clone()));
         }
         Vec::new()
     };
@@ -7886,7 +8121,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
             if !held {
                 why(
                     Whom::Rule(*at),
-                    Reason::Said("it does not hold of a model nothing has recorded in".to_string()),
+                    Reason::Said(Code::StartsFalse, "it does not hold of a model nothing has recorded in".to_string()),
                 );
             }
             held
@@ -7918,7 +8153,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
                         ));
                         why(
                             Whom::Rule(*at),
-                            Reason::Said(unstepped(program.names.text(command.class))),
+                            Reason::Said(Code::NotFollowed, unstepped(program.names.text(command.class))),
                         );
                     }
                     ran
@@ -7934,7 +8169,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
                 if !ran {
                     why(
                         Whom::Rule(*at),
-                        Reason::Said(unstepped(program.names.text(decision.name))),
+                        Reason::Said(Code::NotFollowed, unstepped(program.names.text(decision.name))),
                     );
                 }
                 ran
@@ -8061,6 +8296,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
                     Whom::Rule(*at),
                     Reason::Open {
                         by: query.by,
+                        way: query.way.clone(),
                         text: query.text.clone(),
                         schema: false,
                     },
@@ -8112,10 +8348,30 @@ fn shape<'a>(program: &Program, ty: &'a Type, state: &S) -> Option<&'a indexmap:
     }
 }
 
+/// One step into a value a proof follows: its variant by tag, or a field.
+enum Focus {
+    Tag(Arc<str>),
+    Key(Sym),
+}
+
 impl Run<'_> {
     /// Change the part of a value an optic leads to. A value the optic does not lead into is
     /// left as it is: one of another kind, or without the field.
-    fn focus(&mut self, path: &[Focus], whole: &S, change: &mut dyn FnMut(&mut Self, S) -> P<S>) -> P<S> {
+    fn focus(&mut self, path: &[Step], whole: &S, change: &mut dyn FnMut(&mut Self, S) -> P<S>) -> P<S> {
+        // The fields on the way in and the kinds by tag are followed: any other step of an
+        // optic is only run.
+        let mut flat = Vec::with_capacity(path.len());
+        for step in path {
+            match step {
+                Step::Path(keys) => flat.extend(keys.iter().map(|key| Focus::Key(*key))),
+                Step::Tag(tag) => flat.push(Focus::Tag(tag.clone())),
+                _ => return Err(gave_up()),
+            }
+        }
+        self.focused(&flat, whole, change)
+    }
+
+    fn focused(&mut self, path: &[Focus], whole: &S, change: &mut dyn FnMut(&mut Self, S) -> P<S>) -> P<S> {
         let Some((step, rest)) = path.split_first() else {
             return change(self, whole.clone());
         };
@@ -8124,7 +8380,7 @@ impl Run<'_> {
         };
         match step {
             Focus::Tag(tag) => match self.member(whole, self.program.tag)? {
-                S::Val(Value::Str(own)) if own == *tag => self.focus(rest, whole, change),
+                S::Val(Value::Str(own)) if own == *tag => self.focused(rest, whole, change),
                 S::Val(_) => Ok(whole.clone()),
                 // Which kind it is, is the solver's to say: that is not followed.
                 _ => Err(gave_up()),
@@ -8133,12 +8389,16 @@ impl Run<'_> {
                 let Some((_, part)) = fields.iter().find(|(name, _)| name == key) else {
                     return Ok(whole.clone());
                 };
-                let changed = self.focus(rest, part, change)?;
                 let class = match whole {
                     S::Obj(obj) => obj.class,
                     S::Val(Value::Obj(obj)) => obj.class,
                     _ => None,
                 };
+                // A write into an instance of a class throws when it runs.
+                if class.is_some() {
+                    return Err(gave_up());
+                }
+                let changed = self.focused(rest, part, change)?;
                 Ok(S::Obj(Arc::new(SObj {
                     class,
                     fields: fields
@@ -8817,6 +9077,7 @@ fn every(
         mapped: Vec::new(),
         typed: Vec::new(),
         steps: None,
+        named: 0,
     };
     let mut taken = 0usize;
     loop {
@@ -8934,7 +9195,7 @@ static UNRUN: std::sync::Mutex<Option<Sym>> = std::sync::Mutex::new(None);
 /// Whose proof a reason is of: one rule's, by its place among the model's checks, or
 /// everything an aggregate declares, by the aggregate's place.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Whom {
+pub enum Whom {
     Check(usize),
     Aggregate(usize),
     /// One of the model's own rules, by its place among them.
@@ -8946,21 +9207,143 @@ enum Whom {
 /// Why a proof was not had.
 #[derive(Clone)]
 enum Reason {
-    /// Something of the model the proof does not follow, said as it is reported.
-    Said(String),
+    /// Something of the model the proof does not follow, said as it is reported, with what
+    /// kind of reason it is.
+    Said(Code, String),
     /// The solver did not say the rule is kept here: what was being run, and what it was
     /// asked. `schema` where what is not kept is what the state's schema says.
     Open {
         by: Option<Sym>,
         text: String,
         schema: bool,
+        way: Option<String>,
     },
+}
+
+/// What kind of reason a proof was not had for: what a report's `why.reason` says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Code {
+    /// One step does not keep the rule, from a state the rules proved allow.
+    NotInductive,
+    /// A step is not shown to leave a state the schema allows.
+    SchemaNotKept,
+    /// It is false of where an instance starts.
+    StartsFalse,
+    /// Code a proof does not follow: only a search runs it.
+    NotFollowed,
+    /// A whole number a step can take past the ones JavaScript holds exactly.
+    UnboundedWholeNumber,
+    /// The solver gave no answer.
+    SolverGaveUp,
+}
+
+impl Code {
+    pub fn text(self) -> &'static str {
+        match self {
+            Code::NotInductive => "not-inductive",
+            Code::SchemaNotKept => "schema-not-kept",
+            Code::StartsFalse => "starts-false",
+            Code::NotFollowed => "not-followed",
+            Code::UnboundedWholeNumber => "unbounded-whole-number",
+            Code::SolverGaveUp => "solver-gave-up",
+        }
+    }
 }
 
 /// Whether a proof may take whole numbers to stay ones held exactly where no step is shown
 /// to keep them so. It may not, unless the request says so: such a proof is of numbers the
 /// real code does not have.
 pub static LENIENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The rules nobody declared that are left untried, each by its place among the model's
+/// checks: how it is found out which of them a proof needs.
+static WITHOUT: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+/// Leave these rules nobody declared untried, in every proof from here on.
+pub fn without(helpers: Vec<usize>) {
+    *WITHOUT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = helpers;
+}
+
+/// The rules the last proofs took of the state a command finds, each by its place.
+static TAKEN: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+pub fn taken() -> Vec<usize> {
+    TAKEN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// What the solver found a rule rests on: the rule's place among the model's checks, the
+/// solver's own words for it, and each word of the state it is said of, as the fields that
+/// lead to it.
+type Found = (usize, String, Vec<Vec<Sym>>);
+static FOUND: std::sync::Mutex<Vec<Found>> = std::sync::Mutex::new(Vec::new());
+
+pub fn found() -> Vec<Found> {
+    FOUND
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// What the proofs have said so far of why, and of whole numbers: kept to be given back
+/// once proofs tried only to learn something have been.
+pub struct Kept {
+    why: Vec<(Whom, Reason)>,
+    loose: Vec<(usize, Option<Sym>, String)>,
+    grows: Vec<(usize, usize)>,
+    found: Vec<Found>,
+}
+
+pub fn hold() -> Kept {
+    Kept {
+        why: WHY
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone(),
+        loose: LOOSE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone(),
+        grows: GROWS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone(),
+        found: found(),
+    }
+}
+
+pub fn give_back(kept: &Kept) {
+    *WHY.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = kept.why.clone();
+    *LOOSE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = kept.loose.clone();
+    *GROWS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = kept.grows.clone();
+    *FOUND.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = kept.found.clone();
+}
+
+/// Forget why: the next proofs say it anew.
+pub fn forget() {
+    WHY.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+}
+
+/// Why the last proofs did not prove one rule, where they said.
+pub fn told(model: &Model, solver: &str, whom: Whom) -> Option<Told> {
+    let all = WHY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let reason = all
+        .iter()
+        .find(|(known, _)| *known == whom)
+        .map(|(_, reason)| reason)?;
+    let of = match whom {
+        Whom::Check(at) => Some(model.checks[at].of),
+        _ => None,
+    };
+    reported(model, solver, vec![Some((reason, of))]).pop().flatten()
+}
 
 /// The first reason found for each: what comes later was found with less assumed.
 static WHY: std::sync::Mutex<Vec<(Whom, Reason)>> = std::sync::Mutex::new(Vec::new());
@@ -8979,6 +9362,7 @@ fn open(model: &Model, query: &Query) {
         by: query.by,
         text: query.text.clone(),
         schema,
+        way: query.way.clone(),
     };
     if query.check < model.checks.len() {
         why(Whom::Check(query.check), reason(false));
@@ -9137,17 +9521,83 @@ pub fn tried_by_proofs(model: &Model, solver: &str) -> Vec<(Sym, Option<String>,
     found
 }
 
+/// The states the proofs failed from, for a search to say whether each is reached: one for
+/// each rule the solver did not say a command keeps, of the aggregate the command is of.
+pub fn watches(model: &Model, solver: &str) -> Vec<crate::model::Watch> {
+    let all = WHY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let open: Vec<(Sym, &str)> = all
+        .iter()
+        .filter_map(|(_, reason)| match reason {
+            Reason::Open {
+                by: Some(by),
+                text,
+                schema: false,
+                ..
+            } => Some((*by, text.as_str())),
+            _ => None,
+        })
+        .collect();
+    let texts: Vec<&str> = open.iter().map(|(_, text)| *text).collect();
+    let names = &model.program.names;
+    let mut found: Vec<crate::model::Watch> = Vec::new();
+    for ((by, text), given) in open.iter().zip(examples(solver, &texts)) {
+        let Some(given) = given else { continue };
+        let Some(aggregate) = model
+            .aggregates
+            .iter()
+            .find(|aggregate| aggregate.commands.iter().any(|command| command.class == *by))
+        else {
+            continue;
+        };
+        let (state, _) = example(text, &given);
+        if state.is_empty() {
+            continue;
+        }
+        let said = crate::feedback::fields(&state);
+        if found
+            .iter()
+            .any(|known| known.aggregate == aggregate.name && known.said == said)
+        {
+            continue;
+        }
+        let mut exact = true;
+        let mut fields = Vec::new();
+        for (field, value) in said.as_object().into_iter().flatten() {
+            let value = match value {
+                serde_json::Value::Number(number) => number.as_f64().map(Value::Num),
+                serde_json::Value::String(text) => Some(Value::str(text)),
+                serde_json::Value::Bool(truth) => Some(Value::Bool(*truth)),
+                _ => None,
+            };
+            match (names.find(field), value) {
+                (Some(field), Some(value)) => fields.push((field, value)),
+                _ => exact = false,
+            }
+        }
+        found.push(crate::model::Watch {
+            aggregate: aggregate.name,
+            state: fields,
+            exact,
+            said,
+        });
+    }
+    found
+}
+
 /// Why each of the model's checks is not proved, where a reason was found: one for each
 /// of `model.checks`, in order. Said of a rule that is left `checked`. Where the solver
 /// did not say a rule is kept, it is asked for a state and a command that would break it:
 /// a state the rules proved allow, which need not be one that is ever reached.
-pub fn unproved(model: &Model, solver: &str, of: &[usize]) -> Vec<Option<String>> {
+pub fn unproved(model: &Model, solver: &str, of: &[usize]) -> Vec<Option<Told>> {
     let all = WHY
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
     let place = |name: Sym| model.aggregates.iter().position(|one| one.name == name);
-    let found: Vec<Option<&Reason>> = (0..model.checks.len())
+    let found: Vec<Option<(&Reason, Option<Sym>)>> = (0..model.checks.len())
         .map(|at| {
             if !of.contains(&at) {
                 return None;
@@ -9157,7 +9607,7 @@ pub fn unproved(model: &Model, solver: &str, of: &[usize]) -> Vec<Option<String>
             all.iter()
                 .find(|(whom, _)| Some(*whom) == whole)
                 .or_else(|| all.iter().find(|(whom, _)| *whom == Whom::Check(at)))
-                .map(|(_, reason)| reason)
+                .map(|(_, reason)| (reason, Some(model.checks[at].of)))
         })
         .collect();
     let mut all = reported(model, solver, found);
@@ -9175,12 +9625,60 @@ pub fn unproved(model: &Model, solver: &str, of: &[usize]) -> Vec<Option<String>
         };
         // The state the solver gave is of numbers that are any at all: it is no example of
         // what the real code does, and is not said.
-        if let Some((first, _)) = said.split_once('\n') {
-            *said = first.to_string();
+        if let Some((first, _)) = said.text.split_once('\n') {
+            said.text = first.to_string();
         }
-        said.push_str(&rounds(model, model.checks[at].of, *by));
+        said.text.push_str(&rounds(model, model.checks[at].of, *by));
+        said.why.reason = Code::UnboundedWholeNumber.text();
+        said.why.example.state = None;
+        said.why.example.input = None;
+        said.why.fixes = bounds(model, *by);
     }
     all
+}
+
+/// A reason as it is reported: in words, and as data.
+pub struct Told {
+    pub text: String,
+    pub why: crate::model::Why,
+}
+
+/// What to give a most, for whole numbers to stay exact: each whole number a command takes
+/// that its schema gives none.
+fn bounds(model: &Model, by: Option<Sym>) -> Vec<crate::model::Fix> {
+    let names = &model.program.names;
+    let (stride, _) = STRIDES[STRIDES.len() - 1];
+    let commands = model
+        .aggregates
+        .iter()
+        .flat_map(|aggregate| &aggregate.commands)
+        .chain(model.decisions.iter().map(|decision| &decision.command));
+    let mut fixes = Vec::new();
+    for command in commands.filter(|command| Some(command.class) == by) {
+        let Some(Type::Struct { fields, .. }) = &command.input else {
+            continue;
+        };
+        for (field, ty) in fields {
+            if let Type::Num {
+                int: true,
+                max: None,
+                xmax: None,
+                ..
+            } = ty
+            {
+                fixes.push(crate::model::Fix::Bound {
+                    command: names.text(command.class).to_string(),
+                    field: field.clone(),
+                    check: format!("Schema.isLessThanOrEqualTo({stride})"),
+                });
+            }
+        }
+    }
+    fixes.push(crate::model::Fix::Rewrite {
+        at: None,
+        instead: Some("refuse in `decide` what would take a whole number past a limit".to_string()),
+    });
+    fixes
 }
 
 /// What is said with a rule left unproved of an aggregate whose whole numbers a step can
@@ -9202,7 +9700,7 @@ pub fn unproved_whole(
     solver: &str,
     rules: &[usize],
     relations: &[usize],
-) -> (Vec<Option<String>>, Vec<Option<String>>) {
+) -> (Vec<Option<Told>>, Vec<Option<Told>>) {
     let all = WHY
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -9212,33 +9710,43 @@ pub fn unproved_whole(
             .find(|(known, _)| *known == whom)
             .map(|(_, reason)| reason)
     };
-    let mut found: Vec<Option<&Reason>> = (0..model.rules.len())
-        .map(|at| rules.contains(&at).then(|| of(Whom::Rule(at))).flatten())
+    let mut found: Vec<Option<(&Reason, Option<Sym>)>> = (0..model.rules.len())
+        .map(|at| {
+            rules
+                .contains(&at)
+                .then(|| of(Whom::Rule(at)))
+                .flatten()
+                .map(|reason| (reason, None))
+        })
         .collect();
     found.extend((0..model.relations.len()).map(|at| {
         if !relations.contains(&at) {
             return None;
         }
         // What stops every proof of an aggregate it is over stops this one too.
-        of(Whom::Relation(at)).or_else(|| {
-            model.relations[at].over.iter().find_map(|(_, over)| {
-                let place = model.aggregates.iter().position(|one| one.name == *over)?;
-                of(Whom::Aggregate(place))
+        of(Whom::Relation(at))
+            .or_else(|| {
+                model.relations[at].over.iter().find_map(|(_, over)| {
+                    let place = model.aggregates.iter().position(|one| one.name == *over)?;
+                    of(Whom::Aggregate(place))
+                })
             })
-        })
+            .map(|reason| (reason, None))
     }));
     let mut all = reported(model, solver, found);
     let related = all.split_off(model.rules.len());
     (all, related)
 }
 
-/// Each reason as it is reported: one the solver left open is asked for an example.
-fn reported(model: &Model, solver: &str, found: Vec<Option<&Reason>>) -> Vec<Option<String>> {
+/// Each reason as it is reported: one the solver left open is asked for an example. With
+/// each reason goes the aggregate the rule is of, where it is of one.
+fn reported(model: &Model, solver: &str, found: Vec<Option<(&Reason, Option<Sym>)>>) -> Vec<Option<Told>> {
+    use crate::model::{Example, Fix, Why};
     let names = &model.program.names;
     let texts: Vec<&str> = found
         .iter()
         .filter_map(|reason| match reason {
-            Some(Reason::Open { text, .. }) => Some(text.as_str()),
+            Some((Reason::Open { text, .. }, _)) => Some(text.as_str()),
             _ => None,
         })
         .collect();
@@ -9246,9 +9754,43 @@ fn reported(model: &Model, solver: &str, found: Vec<Option<&Reason>>) -> Vec<Opt
     found
         .into_iter()
         .map(|reason| {
-            Some(match reason? {
-                Reason::Said(said) => said.clone(),
-                Reason::Open { by, text, schema } => {
+            let (reason, of) = reason?;
+            let aggregate = of
+                .filter(|of| model.aggregates.iter().any(|one| one.name == *of))
+                .map(|of| names.text(of).to_string());
+            Some(match reason {
+                Reason::Said(code, said) => {
+                    let at = crate::feedback::at(model, said);
+                    let fixes = match code {
+                        Code::StartsFalse => aggregate
+                            .clone()
+                            .map(|aggregate| Fix::Initial { aggregate })
+                            .into_iter()
+                            .collect(),
+                        Code::SolverGaveUp => vec![Fix::Solver],
+                        Code::UnboundedWholeNumber => vec![Fix::Rewrite {
+                            at: None,
+                            instead: Some(
+                                "give the whole numbers the commands take a most, or refuse in `decide` what would take one past a limit"
+                                    .to_string(),
+                            ),
+                        }],
+                        _ => vec![Fix::Rewrite {
+                            instead: at.as_ref().and_then(|at| crate::feedback::instead(&at.code)),
+                            at: at.clone(),
+                        }],
+                    };
+                    Told {
+                        text: said.clone(),
+                        why: Why {
+                            reason: code.text(),
+                            at,
+                            fixes,
+                            ..Why::default()
+                        },
+                    }
+                }
+                Reason::Open { by, text, schema, way } => {
                     let by = by.map_or("a step".to_string(), |by| names.text(by).to_string());
                     let kept = if *schema {
                         "leave a state its schema allows"
@@ -9256,15 +9798,30 @@ fn reported(model: &Model, solver: &str, found: Vec<Option<&Reason>>) -> Vec<Opt
                         "keep it"
                     };
                     let mut said = format!("{by} is not shown to {kept}");
+                    let mut why = Why {
+                        reason: if *schema {
+                            Code::SchemaNotKept.text()
+                        } else {
+                            Code::NotInductive.text()
+                        },
+                        example: Example {
+                            by: Some(by.clone()),
+                            way: way.clone(),
+                            ..Example::default()
+                        },
+                        ..Why::default()
+                    };
                     match models.next().flatten() {
                         Some(model) => {
                             let (state, command) = example(text, &model);
                             let mut from = Vec::new();
                             if !state.is_empty() {
                                 from.push(format!("a state with {}", state.join(", ")));
+                                why.example.state = Some(crate::feedback::fields(&state));
                             }
                             if !command.is_empty() {
                                 from.push(format!("a command with {}", command.join(", ")));
+                                why.example.input = Some(crate::feedback::fields(&command));
                             }
                             if !from.is_empty() {
                                 said.push_str(&format!("\nfrom {}", from.join(", by ")));
@@ -9272,10 +9829,32 @@ fn reported(model: &Model, solver: &str, found: Vec<Option<&Reason>>) -> Vec<Opt
                                     "\nthe rules proved allow that state: it need not be one that is reached",
                                 );
                             }
+                            if *schema {
+                                why.fixes.push(Fix::Rewrite {
+                                    at: None,
+                                    instead: Some(format!(
+                                        "refuse in `decide` what would take the state outside what its schema allows, or say in the schema of what {by} is given what it can be"
+                                    )),
+                                });
+                            } else {
+                                if let Some(aggregate) = &aggregate {
+                                    why.fixes.push(Fix::Declare {
+                                        aggregate: aggregate.clone(),
+                                        name: None,
+                                        rule: None,
+                                        excludes: why.example.state.clone(),
+                                    });
+                                }
+                                why.fixes.push(Fix::Search { option: "depth" });
+                            }
                         }
-                        None => said.push_str(": the solver gave no answer in time"),
+                        None => {
+                            said.push_str(": the solver gave no answer in time");
+                            why.reason = Code::SolverGaveUp.text();
+                            why.fixes.push(Fix::Solver);
+                        }
                     }
-                    said
+                    Told { text: said, why }
                 }
             })
         })
@@ -9284,6 +9863,36 @@ fn reported(model: &Model, solver: &str, found: Vec<Option<&Reason>>) -> Vec<Opt
 
 /// For each question, a model the solver gave of it: none where it gave no answer.
 fn examples(solver: &str, questions: &[&str]) -> Vec<Option<String>> {
+    // A question is answered once: asked again beside other questions, a solver may give
+    // another example, and a report says one state of a rule wherever it speaks of it.
+    static GIVEN: std::sync::Mutex<Vec<(String, Option<String>)>> = std::sync::Mutex::new(Vec::new());
+    let known = |question: &str| {
+        let given = GIVEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        given
+            .iter()
+            .find(|(asked, _)| asked == question)
+            .map(|(_, model)| model.clone())
+    };
+    let mut asked: Vec<&str> = Vec::new();
+    for question in questions {
+        if known(question).is_none() && !asked.contains(question) {
+            asked.push(question);
+        }
+    }
+    let answered = examples_asked(solver, &asked);
+    {
+        let mut given = GIVEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        for (question, model) in asked.iter().zip(answered) {
+            given.push((question.to_string(), model));
+        }
+    }
+    questions
+        .iter()
+        .map(|question| known(question).flatten())
+        .collect()
+}
+
+fn examples_asked(solver: &str, questions: &[&str]) -> Vec<Option<String>> {
     let none = vec![None; questions.len()];
     if questions.is_empty() {
         return none;
@@ -9331,11 +9940,14 @@ fn proved_by(model: &Model, decision: &crate::model::Decision, solver: &str) -> 
         for at in &asked {
             why(
                 Whom::Check(*at),
-                Reason::Said(format!(
-                    "the proof is not followed through {}{}",
-                    model.program.names.text(decision.name),
-                    stopped_at
-                )),
+                Reason::Said(
+                    Code::NotFollowed,
+                    format!(
+                        "the proof is not followed through {}{}",
+                        model.program.names.text(decision.name),
+                        stopped_at
+                    ),
+                ),
             );
         }
     }
@@ -9421,17 +10033,141 @@ fn answers(solver: &str, queries: &[Query]) -> Option<Vec<bool>> {
     let said = asked(solver, &fresh)?;
     let mut known = ANSWERED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let known = known.get_or_insert_with(Default::default);
+    let mut used = USED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let used = used.get_or_insert_with(Default::default);
     let mut kept = String::new();
-    for (query, (no, sure)) in fresh.iter().zip(said) {
+    for (query, (no, sure, core)) in fresh.iter().zip(said) {
         let print = print_of(&query.text);
         known.insert(print, no);
         // An answer is kept for another run where it is one: giving up in time is not.
         if sure {
-            kept.push_str(&format!("{print:032x} {}\n", u8::from(no)));
+            let names: Vec<String> = core.iter().map(usize::to_string).collect();
+            let with = if names.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", names.join(","))
+            };
+            kept.push_str(&format!("{print:032x} {}{with}\n", u8::from(no)));
+        }
+        if !core.is_empty() {
+            used.insert(print, core);
         }
     }
     keep(&kept);
+    // What followed, followed from the rules nobody declared that the solver named, and
+    // from each one said where it is not asked to name it.
+    for (query, print) in queries.iter().zip(&prints) {
+        if known.get(print).copied() == Some(true) {
+            leans_on(query.check, &query.leans);
+            if let Some(named) = used.get(print) {
+                leans_on(query.check, named);
+            }
+        }
+    }
     prints.iter().map(|print| known.get(print).copied()).collect()
+}
+
+/// For each question the solver said no to, the rules nobody declared it named as used.
+static USED: std::sync::Mutex<Option<rustc_hash::FxHashMap<u128, Vec<usize>>>> = std::sync::Mutex::new(None);
+
+/// What each thing that followed so far followed from, of the rules nobody declared: what
+/// was asked, by the place it is asked under, and the rule, by its place among the model's
+/// checks.
+static LEANED: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
+
+fn leans_on(asked: usize, helpers: &[usize]) {
+    if helpers.is_empty() {
+        return;
+    }
+    let mut all = LEANED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for at in helpers {
+        if !all.contains(&(asked, *at)) {
+            all.push((asked, *at));
+        }
+    }
+}
+
+/// The rules nobody declared that some proof of something else leaned on, each by its
+/// place among the model's checks. One of them that is kept only by another leans on that
+/// one too. A rule that is not here is one nothing the model declares needed.
+pub fn leaned(model: &Model) -> Vec<usize> {
+    let all = LEANED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let helper = |at: usize| model.checks.get(at).is_some_and(|check| check.helper);
+    let mut found: Vec<usize> = Vec::new();
+    for (asked, at) in &all {
+        if !helper(*asked) && !found.contains(at) {
+            found.push(*at);
+        }
+    }
+    let mut at = 0;
+    while at < found.len() {
+        for (asked, other) in &all {
+            if *asked == found[at] && !found.contains(other) {
+                found.push(*other);
+            }
+        }
+        at += 1;
+    }
+    found
+}
+
+/// A term said under a name, `(! term :named h3_1)`: the term, and the place among the
+/// model's checks of the rule nobody declared that it is.
+fn named(term: &str) -> Option<(&str, usize)> {
+    let inner = term.strip_prefix("(! ")?.strip_suffix(')')?;
+    let (inner, name) = inner.rsplit_once(" :named h")?;
+    let (at, count) = name.split_once('_')?;
+    if !count.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+    Some((inner, at.parse().ok()?))
+}
+
+/// A term with every name taken off it: `(! term :named h3_1)` is `term`, wherever it is.
+fn unnamed(term: &str) -> String {
+    let mut text = term.to_string();
+    while let Some(at) = text.rfind(" :named h") {
+        // The bracket that closes the name, and the one that opened `(! `.
+        let Some(close) = text[at..].find(')').map(|close| at + close) else {
+            break;
+        };
+        let (mut depth, mut quoted, mut open) = (0usize, false, None);
+        for (place, letter) in text[..at].char_indices().rev() {
+            match letter {
+                '"' => quoted = !quoted,
+                ')' if !quoted => depth += 1,
+                '(' if !quoted => {
+                    if depth == 0 {
+                        open = Some(place);
+                        break;
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
+        let Some(open) = open.filter(|open| text[*open..].starts_with("(! ")) else {
+            break;
+        };
+        let inner = text[open + 3..at].to_string();
+        text.replace_range(open..=close, &inner);
+    }
+    text
+}
+
+/// The rules nobody declared that are said by name anywhere in a term.
+fn names_in(term: &str, into: &mut Vec<usize>) {
+    for part in term.split(" :named h").skip(1) {
+        let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
+        if let Ok(at) = digits.parse::<usize>()
+            && !into.contains(&at)
+        {
+            into.push(at);
+        }
+    }
 }
 
 /// Where answers are kept from one run to the next: a file of one answer a line.
@@ -9459,11 +10195,18 @@ pub fn remember(directory: &str) {
             let (Ok(print), true) = (u128::from_str_radix(print, 16), print.len() == 32) else {
                 continue;
             };
+            // With a no, after it: the rules nobody declared the solver named as used.
+            let (no, core) = no.split_once(' ').unwrap_or((no, ""));
             match no {
                 "0" => known.insert(print, false),
                 "1" => known.insert(print, true),
                 _ => continue,
             };
+            let core: Vec<usize> = core.split(',').filter_map(|at| at.parse().ok()).collect();
+            if !core.is_empty() {
+                let mut used = USED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                used.get_or_insert_with(Default::default).insert(print, core);
+            }
         }
     }
     *KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(file);
@@ -9482,30 +10225,57 @@ fn keep(lines: &str) {
     }
 }
 
-/// Ask the solver each question: whether it said no, and whether what it said is an answer
-/// and not that it gave up, for each in order.
-fn asked(solver: &str, queries: &[&Query]) -> Option<Vec<(bool, bool)>> {
+/// Ask the solver each question: whether it said no, whether what it said is an answer and
+/// not that it gave up, and the rules nobody declared it named as what the no follows from,
+/// for each in order.
+fn asked(solver: &str, queries: &[&Query]) -> Option<Vec<(bool, bool, Vec<usize>)>> {
     if queries.is_empty() {
         return Some(Vec::new());
     }
+    let names = |query: &Query| query.text.contains(" :named h");
     let mut script = String::from("(set-option :timeout 5000)\n");
-    for query in queries {
-        script.push_str("(push)\n");
+    // Which assertions a no follows from is asked only where some are said by name.
+    if queries.iter().any(|query| names(query)) {
+        script.push_str("(set-option :produce-unsat-cores true)\n");
+        // The fewest it can do with: a rule it could have done without is not one a proof
+        // leans on, and each one named is a proof had again to find out.
+        script.push_str("(set-option :smt.core.minimize true)\n");
+    }
+    for (at, query) in queries.iter().enumerate() {
+        script.push_str(&format!("(echo \"; question {at}\")\n(push)\n"));
         script.push_str(&query.text);
-        script.push_str("(check-sat)\n(pop)\n");
+        script.push_str("(check-sat)\n");
+        if names(query) {
+            script.push_str("(get-unsat-core)\n");
+        }
+        script.push_str("(pop)\n");
     }
     let said = solved(solver, script)?;
-    let lines: Vec<&str> = said.lines().collect();
-    // One answer for each question, or the solver said something this does not read.
-    if lines.len() != queries.len() {
-        return None;
+    let mut found = Vec::new();
+    for (at, part) in said.split("; question ").skip(1).enumerate() {
+        let (place, rest) = part.split_once('\n')?;
+        // One answer for each question, in order, or the solver said something this does not read.
+        if place.trim().parse::<usize>().ok() != Some(at) {
+            return None;
+        }
+        let (answer, core) = rest.trim_start().split_once('\n').unwrap_or((rest.trim(), ""));
+        let no = answer.trim() == "unsat";
+        let mut used = Vec::new();
+        if no {
+            for name in core.split(|c: char| c == '(' || c == ')' || c.is_whitespace()) {
+                if let Some(at) = name
+                    .strip_prefix('h')
+                    .and_then(|rest| rest.split_once('_'))
+                    .and_then(|(at, _)| at.parse::<usize>().ok())
+                    && !used.contains(&at)
+                {
+                    used.push(at);
+                }
+            }
+        }
+        found.push((no, matches!(answer.trim(), "unsat" | "sat"), used));
     }
-    Some(
-        lines
-            .iter()
-            .map(|line| (line.trim() == "unsat", matches!(line.trim(), "unsat" | "sat")))
-            .collect(),
-    )
+    (found.len() == queries.len()).then_some(found)
 }
 
 /// What the solver says of a script: every question of it is asked here, and nowhere else.
@@ -9517,7 +10287,10 @@ fn solved(solver: &str, script: String) -> Option<String> {
     let said = read_by(solver, script)?;
     for line in said.lines() {
         // No model of a question that cannot hold is asked for as a matter of course.
-        if line.starts_with("(error ") && !line.contains("model is not available") {
+        if line.starts_with("(error ")
+            && !line.contains("model is not available")
+            && !line.contains("unsat core is not available")
+        {
             let mut unread = UNREAD.lock().unwrap_or_else(|held| held.into_inner());
             let line = line.to_string();
             if unread.len() < 8 && !unread.contains(&line) {
@@ -9601,6 +10374,46 @@ const GROWN: usize = 1 << 20;
 /// the events an instance that starts within the smallest stride is then exact for: a
 /// stride times its events is within `SAFE`. The smallest a step keeps to is the one said.
 const STRIDES: [(&str, &str); 2] = [("1048576", "4,294,967,296"), ("4294967296", "1,048,576")];
+
+#[cfg(test)]
+mod names {
+    use super::{named, names_in, unnamed};
+
+    #[test]
+    fn a_rule_nobody_declared_is_said_under_a_name_and_read_back() {
+        assert_eq!(
+            named("(! (<= held balance) :named h12_3)"),
+            Some(("(<= held balance)", 12))
+        );
+        // What is not one term under one name is not one.
+        assert_eq!(named("(<= held balance)"), None);
+        assert_eq!(named("(and (! a :named h1_1) b)"), None);
+        assert_eq!(named("(! a :named other)"), None);
+    }
+
+    #[test]
+    fn a_name_is_taken_off_wherever_it_is() {
+        assert_eq!(unnamed("(! (<= a b) :named h1_1)"), "(<= a b)");
+        assert_eq!(
+            unnamed("(=> g (and (! (<= a b) :named h1_1) (! (>= c 0) :named h2_2)))"),
+            "(=> g (and (<= a b) (>= c 0)))"
+        );
+        // One inside another, and a bracket inside a text.
+        assert_eq!(unnamed("(! (or (! p :named h1_1) q) :named h2_2)"), "(or p q)");
+        assert_eq!(unnamed("(! (= s \"a)b\") :named h3_1)"), "(= s \"a)b\")");
+        assert_eq!(unnamed("(<= a b)"), "(<= a b)");
+    }
+
+    #[test]
+    fn the_rules_said_by_name_in_a_term_are_found() {
+        let mut found = Vec::new();
+        names_in(
+            "(=> (! a :named h4_1) (and (! b :named h11_2) (! c :named h4_3)))",
+            &mut found,
+        );
+        assert_eq!(found, vec![4, 11]);
+    }
+}
 
 #[cfg(test)]
 mod strides {
@@ -9868,6 +10681,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         mapped: Vec::new(),
         typed: Vec::new(),
         steps: None,
+        named: 0,
     };
     // Every instance starts in a state the schema allows, or no proof has a place to start.
     let mut provable: Vec<bool> = model
@@ -9898,7 +10712,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             };
             match stops {
                 Some(stops) => {
-                    why(Whom::Aggregate(at), Reason::Said(stops));
+                    why(Whom::Aggregate(at), Reason::Said(Code::NotFollowed, stops));
                     false
                 }
                 None => true,
@@ -9906,9 +10720,16 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         })
         .collect();
     let place = |name: Sym| model.aggregates.iter().position(|one| one.name == name);
+    let without = WITHOUT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     let mut assumed: Vec<usize> = (0..model.checks.len())
         .filter(|at| {
             let check = &model.checks[*at];
+            if check.helper && without.contains(at) {
+                return false;
+            }
             let Some(aggregate) = place(check.of).filter(|at| provable[*at]) else {
                 return false;
             };
@@ -9926,14 +10747,20 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 Ok(_) => {
                     why(
                         Whom::Check(*at),
-                        Reason::Said("it does not hold of where an instance starts".to_string()),
+                        Reason::Said(
+                            Code::StartsFalse,
+                            "it does not hold of where an instance starts".to_string(),
+                        ),
                     );
                     false
                 }
                 Err(_) => {
                     why(
                         Whom::Check(*at),
-                        Reason::Said("the rule has something only a search runs".to_string()),
+                        Reason::Said(
+                            Code::NotFollowed,
+                            "the rule has something only a search runs".to_string(),
+                        ),
                     );
                     false
                 }
@@ -9977,7 +10804,10 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         }
         why(
             Whom::Check(*at),
-            Reason::Said(format!("the proof is not followed through the rule{}", stopped())),
+            Reason::Said(
+                Code::NotFollowed,
+                format!("the proof is not followed through the rule{}", stopped()),
+            ),
         );
         false
     });
@@ -9992,10 +10822,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             ));
             why(
                 Whom::Aggregate(at),
-                Reason::Said(format!(
-                    "a rewrite of {} is not read, so no proof speaks for what it leaves",
-                    model.program.names.text(*unread)
-                )),
+                Reason::Said(
+                    Code::NotFollowed,
+                    format!(
+                        "a rewrite of {} is not read, so no proof speaks for what it leaves",
+                        model.program.names.text(*unread)
+                    ),
+                ),
             );
             provable[at] = false;
         }
@@ -10017,10 +10850,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 ));
                 why(
                     Whom::Aggregate(at),
-                    Reason::Said(format!(
-                        "the proof does not follow the rewrite {}",
-                        model.program.names.text(rewrite.name)
-                    )),
+                    Reason::Said(
+                        Code::NotFollowed,
+                        format!(
+                            "the proof does not follow the rewrite {}",
+                            model.program.names.text(rewrite.name)
+                        ),
+                    ),
                 );
                 provable[at] = false;
             }
@@ -10034,10 +10870,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             ));
             why(
                 Whom::Aggregate(at),
-                Reason::Said(format!(
-                    "a compaction of {} is not read, so no proof speaks for what it leaves",
-                    model.program.names.text(*of)
-                )),
+                Reason::Said(
+                    Code::NotFollowed,
+                    format!(
+                        "a compaction of {} is not read, so no proof speaks for what it leaves",
+                        model.program.names.text(*of)
+                    ),
+                ),
             );
             provable[at] = false;
         }
@@ -10051,7 +10890,10 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             if over.len() != 2 {
                 why(
                     Whom::Relation(*at),
-                    Reason::Said("a proof of a relation is had only of one over two instances".to_string()),
+                    Reason::Said(
+                        Code::NotFollowed,
+                        "a proof of a relation is had only of one over two instances".to_string(),
+                    ),
                 );
                 return false;
             }
@@ -10060,10 +10902,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 if !held {
                     why(
                         Whom::Relation(*at),
-                        Reason::Said(format!(
-                            "nothing is proved of {}, which it is over",
-                            model.program.names.text(*of)
-                        )),
+                        Reason::Said(
+                            Code::NotFollowed,
+                            format!(
+                                "nothing is proved of {}, which it is over",
+                                model.program.names.text(*of)
+                            ),
+                        ),
                     );
                 }
                 held
@@ -10091,10 +10936,10 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                     ));
                     why(
                         Whom::Relation(at),
-                        Reason::Said(format!(
-                            "the proof is not followed through the relation{}",
-                            stopped()
-                        )),
+                        Reason::Said(
+                            Code::NotFollowed,
+                            format!("the proof is not followed through the relation{}", stopped()),
+                        ),
                     );
                     related.retain(|one| *one != at);
                     changed = true;
@@ -10123,17 +10968,20 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                         .take();
                     why(
                         Whom::Aggregate(at),
-                        Reason::Said(match unrun {
-                            Some(command) => format!(
-                                "the proof is not followed through {}{}",
-                                model.program.names.text(command),
-                                stopped()
-                            ),
-                            None => format!(
-                                "the proof does not follow a command of {}",
-                                model.program.names.text(aggregate.name)
-                            ),
-                        }),
+                        Reason::Said(
+                            Code::NotFollowed,
+                            match unrun {
+                                Some(command) => format!(
+                                    "the proof is not followed through {}{}",
+                                    model.program.names.text(command),
+                                    stopped()
+                                ),
+                                None => format!(
+                                    "the proof does not follow a command of {}",
+                                    model.program.names.text(aggregate.name)
+                                ),
+                            },
+                        ),
                     );
                     provable[at] = false;
                     changed = true;
@@ -10159,10 +11007,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 Err(_) => {
                     why(
                         Whom::Aggregate(*at),
-                        Reason::Said(format!(
-                            "the proof does not follow a rewrite of {}",
-                            model.program.names.text(aggregate.name)
-                        )),
+                        Reason::Said(
+                            Code::NotFollowed,
+                            format!(
+                                "the proof does not follow a rewrite of {}",
+                                model.program.names.text(aggregate.name)
+                            ),
+                        ),
                     );
                     provable[*at] = false;
                     changed = true;
@@ -10192,10 +11043,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                     ));
                     why(
                         Whom::Aggregate(at),
-                        Reason::Said(format!(
-                            "the proof does not follow the compaction of {}",
-                            model.program.names.text(*of)
-                        )),
+                        Reason::Said(
+                            Code::NotFollowed,
+                            format!(
+                                "the proof does not follow the compaction of {}",
+                                model.program.names.text(*of)
+                            ),
+                        ),
                     );
                     provable[at] = false;
                     changed = true;
@@ -10224,11 +11078,14 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                     for at in reads {
                         why(
                             Whom::Aggregate(at),
-                            Reason::Said(format!(
-                                "the proof is not followed through {}, which records on it{}",
-                                model.program.names.text(decision.name),
-                                stopped_at
-                            )),
+                            Reason::Said(
+                                Code::NotFollowed,
+                                format!(
+                                    "the proof is not followed through {}, which records on it{}",
+                                    model.program.names.text(decision.name),
+                                    stopped_at
+                                ),
+                            ),
                         );
                         changed |= provable[at];
                         provable[at] = false;
@@ -10241,7 +11098,10 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 for at in 0..model.aggregates.len() {
                     why(
                         Whom::Aggregate(at),
-                        Reason::Said("the solver gave no answer: is z3 installed?".to_string()),
+                        Reason::Said(
+                            Code::SolverGaveUp,
+                            "the solver gave no answer: is z3 installed?".to_string(),
+                        ),
                     );
                 }
                 return (
@@ -10360,6 +11220,20 @@ fn words(state: &S) -> Option<Vec<(String, &'static str)>> {
     Some(out)
 }
 
+/// The fields that lead to each word of a state, in the order `words` gives them.
+fn paths(value: &Value, at: &mut Vec<Sym>, out: &mut Vec<Vec<Sym>>) {
+    match value {
+        Value::Obj(obj) => {
+            for (name, field) in &obj.fields {
+                at.push(*name);
+                paths(field, at, out);
+                at.pop();
+            }
+        }
+        _ => out.push(at.clone()),
+    }
+}
+
 /// A word as the kind another is: a whole number where a fraction is held is written as one.
 fn as_kind(word: &(String, &'static str), kind: &str) -> Option<String> {
     match (word.1, kind) {
@@ -10440,6 +11314,8 @@ fn kept_by_what_is_found(
         let Some(start) = words(&S::Val(aggregate.initial.clone())) else {
             continue;
         };
+        let mut named = Vec::new();
+        paths(&aggregate.initial, &mut Vec::new(), &mut named);
         // What is proved of the aggregate already is taken of the state a step finds.
         let mine: Vec<usize> = assumed
             .iter()
@@ -10501,7 +11377,7 @@ fn kept_by_what_is_found(
                 written = false;
                 break;
             };
-            let held = step.path.join(" ");
+            let held = unnamed(&step.path.join(" "));
             clauses.push_str(&format!(
                 "(assert (forall ({all}) (=> (and (Reached {before}) {held}) (Reached {after}))))\n"
             ));
@@ -10545,7 +11421,7 @@ fn kept_by_what_is_found(
                 let broken = match held {
                     Truth::Known(true) => continue,
                     Truth::Known(false) => "true".to_string(),
-                    Truth::Term(term) => format!("(not {term})"),
+                    Truth::Term(term) => format!("(not {})", unnamed(term)),
                 };
                 let (Some(all), Some(state)) = (bound(declared), of_kinds(state)) else {
                     written = false;
@@ -10553,21 +11429,27 @@ fn kept_by_what_is_found(
                 };
                 script.push_str(&format!(
                     "(assert (forall ({all}) (=> (and (Reached {state}) {} {broken}) false)))\n",
-                    path.join(" ")
+                    unnamed(&path.join(" "))
                 ));
             }
             if !written {
                 continue;
             }
             // Asked as clauses, and not under a logic of them: a logic of clauses has no texts.
-            script.push_str("(check-sat-using horn)\n");
+            // What it found is asked for too: a report says it, as a rule to declare.
+            script.push_str("(check-sat-using horn)\n(get-model)\n");
             // `sat` is the solver's word for having found what holds at the start, is kept
             // by every step, and leaves no state the rule is false of.
-            if solved(solver, script).is_some_and(|said| said.trim() == "sat") {
+            if let Some(said) = solved(solver, script)
+                && let Some(what) = said.trim_start().strip_prefix("sat")
+            {
                 note(&format!(
                     "{}: kept by what the solver found",
                     model.checks[at].name
                 ));
+                let mut all = FOUND.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                all.retain(|(known, _, _)| *known != at);
+                all.push((at, what.to_string(), named.clone()));
                 found.push(at);
             }
         }
@@ -10599,6 +11481,7 @@ pub fn prove(model: &Model, solver: &str, only: Option<&[String]>) -> (Vec<bool>
     let tried = |pass: &str| only.is_none_or(|only| only.iter().any(|one| one == pass));
     let mut proved = vec![false; model.checks.len()];
     let (held, mut related, provable, assumed) = proved_of(model, solver);
+    *TAKEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = assumed.clone();
     if !tried("relations") {
         related.clear();
     }
@@ -10706,11 +11589,14 @@ pub fn prove(model: &Model, solver: &str, only: Option<&[String]>) -> (Vec<bool>
                 .iter()
                 .find(|(at, _, _)| model.aggregates[*at].name == of)
                 .and_then(|(_, by, _)| *by);
-            Reason::Said(format!(
-                "it reads {}, and is proved only of whole numbers that are exact{}",
-                names.text(of),
-                rounds(model, of, by)
-            ))
+            Reason::Said(
+                Code::UnboundedWholeNumber,
+                format!(
+                    "it reads {}, and is proved only of whole numbers that are exact{}",
+                    names.text(of),
+                    rounds(model, of, by)
+                ),
+            )
         };
         let rules: Vec<&(String, Value)> = model
             .rules
