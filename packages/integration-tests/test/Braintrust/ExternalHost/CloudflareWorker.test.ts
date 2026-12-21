@@ -44,8 +44,8 @@ const hasEvent = (id: string) => (page: { events: { id: string }[] }) =>
   page.events.some((event) => event.id === id);
 
 // The bound OpenAI key is fake, so OpenAI's own 401 (`Unauthorized`) proves the
-// proxy used it; without a usable secret the gateway refuses with
-// `AIProviderNotConfigured`.
+// proxy used it. The gateway's own refusals have their own tags: no usable
+// secret is `AIProviderNotConfigured`, a rejected host key `GatewayAuthFailed`.
 const reachedOpenAi = (result: { tag: string }) => result.tag === "Unauthorized";
 
 const program = Effect.gen(function* () {
