@@ -20,6 +20,9 @@
       "path": "../../submodules/distilled/packages/core/tsconfig.json"
     },
     {
+      "path": "../../submodules/distilled/packages/s3/tsconfig.json"
+    },
+    {
       "path": "../alchemy/tsconfig.json"
     },
     {
@@ -27,6 +30,9 @@
     },
     {
       "path": "../docker/tsconfig.json"
+    },
+    {
+      "path": "../sql/tsconfig.json"
     }
   ]
 }

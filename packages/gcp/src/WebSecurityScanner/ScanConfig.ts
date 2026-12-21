@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -42,7 +43,7 @@ export type ScanConfigGoogleAccount = {
    * Input-only Google account password. Stored encrypted by GCP and
    * never returned.
    */
-  password?: string;
+  password?: Redacted.Redacted<string>;
 };
 
 export type ScanConfigCustomAccount = {
@@ -54,7 +55,7 @@ export type ScanConfigCustomAccount = {
    * Input-only custom account password. Stored encrypted by GCP and
    * never returned.
    */
-  password?: string;
+  password?: Redacted.Redacted<string>;
   /**
    * Login form URL of the target site.
    */

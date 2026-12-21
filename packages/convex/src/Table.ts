@@ -1,21 +1,28 @@
 import type {
+  GenericSchema,
   GenericTableInfo,
   OrderedQuery,
   PaginationOptions,
   Query as ConvexQuery,
   QueryInitializer,
+  SchemaDefinition,
 } from "convex/server";
 import { defineSchema, defineTable, type TableDefinition } from "convex/server";
 import type { GenericId } from "convex/values";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Reader, Writer } from "./Function.ts";
-import { Id, validator, type ValidatorOf } from "./Value.ts";
+import { type Codec, Reader, Writer } from "./Function.ts";
+import { exact, Id, validator, type ValidatorOf } from "./Value.ts";
 
-/** An object schema whose fields Convex can store. */
-export type TableSchema = Schema.Struct<Schema.Struct.Fields> &
+type ObjectSchema = Schema.Struct<Schema.Struct.Fields> &
   Schema.Codec<any, Record<string, any>, never, never>;
+
+/** An object schema whose fields Convex can store, or a union of them for documents of several shapes. */
+export type TableSchema =
+  | ObjectSchema
+  | (Schema.Union<ReadonlyArray<ObjectSchema>> &
+      Schema.Codec<any, Record<string, any>, never, never>);
 
 type BaseDefinition<S extends TableSchema> = TableDefinition<ValidatorOf<S["Encoded"]>>;
 
@@ -38,6 +45,12 @@ export type TableInfo<Name extends string, Definition extends TableDefinition<an
 
 /** A stored document: the schema's type plus the fields Convex adds. */
 export type Document<Name extends string, S extends TableSchema> = S["Type"] & {
+  readonly _id: GenericId<Name>;
+  readonly _creationTime: number;
+};
+
+/** A document as Convex returns it to a client: the stored fields plus the fields Convex adds. */
+export type StoredDocument<Name extends string, S extends TableSchema> = S["Encoded"] & {
   readonly _id: GenericId<Name>;
   readonly _creationTime: number;
 };
@@ -77,7 +90,11 @@ export interface Table<
   /** An ID in this table. */
   readonly Id: Schema.Codec<GenericId<Name>, GenericId<Name>, never, never>;
   /** A stored document, with `_id` and `_creationTime`. */
-  readonly Document: Schema.Codec<Document<Name, S>, any, never, never>;
+  readonly Document: Schema.Codec<Document<Name, S>, StoredDocument<Name, S>, never, never>;
+  /** The ID in `value`, for text from outside such as a URL. None if it is not an ID of this table. */
+  readonly normalizeId: (
+    value: string,
+  ) => Effect.Effect<Option.Option<GenericId<Name>>, never, Reader>;
   /** The document with this ID, if it exists. */
   readonly get: (
     id: GenericId<Name>,
@@ -129,6 +146,19 @@ export interface Table<
  * export default Convex.schema(Messages);
  * ```
  *
+ * **Example:** Documents of several shapes
+ * ```typescript
+ * export const Invites = Convex.Table(
+ *   "invites",
+ *   Schema.Union([
+ *     Schema.Struct({ status: Schema.Literal("open"), code: Schema.String }),
+ *     Schema.Struct({ status: Schema.Literal("used"), by: Convex.Id("users") }),
+ *   ]),
+ *   (table) => table.index("by_code", ["code"]),
+ * );
+ * ```
+ * A document must match one shape exactly: a field of no shape is refused.
+ *
  * ### Reading and Writing
  * **Example:** Read by index, then insert
  * ```typescript
@@ -161,26 +191,53 @@ export function Table(
 ): Table<string, any, any> {
   const base = defineTable(validator(schema) as ValidatorOf<Record<string, unknown>>);
   const id = Id(name);
-  const DocumentSchema = Schema.Struct({
-    ...schema.fields,
-    _id: id,
-    _creationTime: Schema.Number,
-  }) as unknown as Schema.Codec<any, any, never, never>;
+  const shapes = "members" in schema ? schema.members : [schema];
+  const documents = shapes.map(({ fields }) =>
+    Schema.Struct({ ...fields, _id: id, _creationTime: Schema.Number }),
+  );
+  // Effect drops fields that a shape does not have, so a document could match
+  // the wrong shape and lose data. Convex's objects are exact too.
+  const several = shapes.length > 1;
+  const oneShape = (codec: Codec) => (several ? exact(codec) : codec);
+  const DocumentSchema = oneShape(
+    (documents.length === 1 ? documents[0] : Schema.Union(documents)) as Codec,
+  );
+  const stored = oneShape(schema);
   const decode = (document: unknown) =>
     Schema.decodeUnknownEffect(DocumentSchema)(document).pipe(Effect.orDie);
   const decodeAll = (documents: ReadonlyArray<unknown>) => Effect.forEach(documents, decode);
   const encode = (value: unknown) =>
-    Schema.encodeEffect(schema)(value) as Effect.Effect<Record<string, any>, Schema.SchemaError>;
+    Schema.encodeUnknownEffect(stored)(value) as Effect.Effect<
+      Record<string, any>,
+      Schema.SchemaError
+    >;
+  // Multi-shape patches encode the full document below.
+  const fields = (shapes[0]?.fields ?? {}) as Record<string, Schema.Codec<unknown>>;
   const encodeSome = (value: Record<string, unknown>) =>
     Effect.forEach(Object.entries(value), ([key, field]) =>
       field === undefined
         ? Effect.succeed([key, undefined] as const)
-        : (
-            Schema.encodeEffect(schema.fields[key] as Schema.Codec<any, any, never, never>)(
-              field,
-            ) as Effect.Effect<unknown, Schema.SchemaError>
-          ).pipe(Effect.map((encoded) => [key, encoded] as const)),
+        : Schema.encodeUnknownEffect(Object.hasOwn(fields, key) ? fields[key]! : Schema.Never)(
+            field,
+          ).pipe(Effect.map((encoded): readonly [string, unknown] => [key, encoded])),
     ).pipe(Effect.map(Object.fromEntries));
+  // The shape of a document decides how a field is stored, and a patch can
+  // move the document to another shape. So the whole document is encoded.
+  const patched = (documentId: GenericId<string>, value: Record<string, unknown>) =>
+    write((db) => db.get(name, documentId)).pipe(
+      Effect.flatMap((document) =>
+        document === null
+          ? Effect.die(new Error(`The table "${name}" has no document ${documentId} to patch.`))
+          : decode(document),
+      ),
+      Effect.flatMap(({ _id, _creationTime, ...fields }) =>
+        encode(
+          Object.fromEntries(
+            Object.entries({ ...fields, ...value }).filter(([, field]) => field !== undefined),
+          ),
+        ),
+      ),
+    );
   const read = <A>(use: (db: Reader["Service"]) => Promise<A>) =>
     Reader.use((db) => Effect.promise(() => use(db)));
   const write = <A>(use: (db: Writer["Service"]) => Promise<A>) =>
@@ -221,6 +278,8 @@ export function Table(
     definition: indexes === undefined ? base : indexes(base),
     Id: id,
     Document: DocumentSchema,
+    normalizeId: (value) =>
+      Reader.useSync((db) => Option.fromNullishOr(db.normalizeId(name, value))),
     get: (documentId) =>
       read((db) => db.get(name, documentId)).pipe(
         Effect.flatMap((document) =>
@@ -231,9 +290,13 @@ export function Table(
     insert: (value) =>
       encode(value).pipe(Effect.flatMap((encoded) => write((db) => db.insert(name, encoded)))),
     patch: (documentId, value) =>
-      encodeSome(value as Record<string, unknown>).pipe(
-        Effect.flatMap((encoded) => write((db) => db.patch(name, documentId, encoded))),
-      ),
+      several
+        ? patched(documentId, value).pipe(
+            Effect.flatMap((encoded) => write((db) => db.replace(name, documentId, encoded))),
+          )
+        : encodeSome(value).pipe(
+            Effect.flatMap((encoded) => write((db) => db.patch(name, documentId, encoded))),
+          ),
     replace: (documentId, value) =>
       encode(value).pipe(
         Effect.flatMap((encoded) => write((db) => db.replace(name, documentId, encoded))),
@@ -241,6 +304,18 @@ export function Table(
     delete: (documentId) => write((db) => db.delete(name, documentId)),
   };
 }
+
+/**
+ * The schema of an app or a component: its tables, or what Convex's own
+ * `defineSchema` returns. Use the second for the tables of a library.
+ *
+ * ```typescript
+ * schema: defineSchema({ ...authTables, messages: Messages.definition })
+ * ```
+ */
+export type SchemaInput =
+  | ReadonlyArray<Table<any, any, any>>
+  | SchemaDefinition<GenericSchema, boolean>;
 
 type TablesOf<Tables extends ReadonlyArray<Table<any, any, any>>> = {
   [T in Tables[number] as T["name"]]: T["definition"];

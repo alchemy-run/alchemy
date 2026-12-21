@@ -41,6 +41,7 @@ import {
   type TaskQuery,
   type TaskRecord,
 } from "@earendil-works/pi-durable";
+import { messageOf } from "alchemy/Util/error";
 import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -48,7 +49,6 @@ import * as Exit from "effect/Exit";
 import type { SqlClient } from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { PiError } from "../Errors.ts";
-import { messageOf } from "./promise.ts";
 
 type StoredTask = TaskRecord<JsonValue, JsonValue, JsonValue>;
 type Order = "ascending" | "descending";

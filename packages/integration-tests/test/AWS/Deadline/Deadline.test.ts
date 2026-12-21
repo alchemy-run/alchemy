@@ -6,6 +6,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as deadline from "@distilled.cloud/aws/deadline";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 
@@ -77,7 +78,7 @@ test.provider(
       const created = yield* stack.deploy(
         Effect.gen(function* () {
           const farm = yield* Farm("TestFarm", {
-            description: "alchemy deadline test farm",
+            description: Redacted.make("alchemy deadline test farm"),
             tags: { fixture: "deadline" },
           });
           const profile = yield* StorageProfile("LinuxHosts", {
@@ -87,7 +88,7 @@ test.provider(
           });
           const queue = yield* Queue("RenderQueue", {
             farmId: farm.farmId,
-            description: "alchemy deadline test queue",
+            description: Redacted.make("alchemy deadline test queue"),
             tags: { fixture: "deadline" },
           });
           const budget = yield* Budget("QueueBudget", {
@@ -128,7 +129,7 @@ test.provider(
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
           const farm = yield* Farm("TestFarm", {
-            description: "alchemy deadline test farm (updated)",
+            description: Redacted.make("alchemy deadline test farm (updated)"),
             costScaleFactor: 2,
             tags: { fixture: "deadline", phase: "two" },
           });
@@ -142,7 +143,7 @@ test.provider(
           });
           const queue = yield* Queue("RenderQueue", {
             farmId: farm.farmId,
-            description: "alchemy deadline test queue",
+            description: Redacted.make("alchemy deadline test queue"),
             allowedStorageProfileIds: [profile.storageProfileId],
             tags: { fixture: "deadline" },
           });
@@ -202,7 +203,7 @@ test.provider.skipIf(process.env.AWS_TEST_DEADLINE === "0")(
       const { farm, fleet } = yield* stack.deploy(
         Effect.gen(function* () {
           const farm = yield* Farm("FleetFarm", {
-            description: "alchemy deadline fleet test farm",
+            description: Redacted.make("alchemy deadline fleet test farm"),
           });
           const role = yield* Role("FleetWorkerRole", {
             assumeRolePolicyDocument: {

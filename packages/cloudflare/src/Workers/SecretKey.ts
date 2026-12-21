@@ -1,4 +1,5 @@
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { reveal } from "alchemy/Util/Redaction";
 import type * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Binding from "./Binding.ts";
@@ -69,21 +70,21 @@ export type SecretKeyProps = {
       format: "raw" | "pkcs8" | "spki";
       /**
        * Base64-encoded key data (raw bytes, or DER for `pkcs8`/`spki`).
-       * Accepts a `Redacted` value — it is unwrapped when the binding is
-       * registered, since the Cloudflare API accepts only the plain value.
+       * It is unwrapped when the binding is registered, since the
+       * Cloudflare API accepts only the plain value.
        */
-      keyBase64: string | Redacted.Redacted<string>;
+      keyBase64: Redacted.Redacted<string>;
       keyJwk?: never;
     }
   | {
       /** Data format of the key material — a JSON Web Key in `keyJwk`. */
       format: "jwk";
       /**
-       * Key data in JSON Web Key format. Accepts a `Redacted` value — it is
-       * unwrapped when the binding is registered, since the Cloudflare API
-       * accepts only the plain value.
+       * Key data in JSON Web Key format. It is unwrapped when the binding
+       * is registered, since the Cloudflare API accepts only the plain
+       * value.
        */
-      keyJwk: SecretKeyJwk | Redacted.Redacted<SecretKeyJwk>;
+      keyJwk: Redacted.Redacted<SecretKeyJwk>;
       keyBase64?: never;
     }
 );
@@ -112,9 +113,6 @@ export interface SecretKeyPayload {
   keyJwk?: SecretKeyJwk;
 }
 
-const unwrap = <A>(value: A | Redacted.Redacted<A> | undefined): A | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /**
  * A Cloudflare Workers Secret Key binding — key material uploaded once and
  * exposed to the Worker as a native, non-extractable
@@ -140,7 +138,7 @@ const unwrap = <A>(value: A | Redacted.Redacted<A> | undefined): A | undefined =
  *       format: "raw",
  *       algorithm: { name: "HMAC", hash: "SHA-256" },
  *       usages: ["sign", "verify"],
- *       keyBase64: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+ *       keyBase64: Redacted.make("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="),
  *     });
  *
  *     return {
@@ -166,11 +164,11 @@ const unwrap = <A>(value: A | Redacted.Redacted<A> | undefined): A | undefined =
  *   format: "jwk",
  *   algorithm: { name: "HMAC", hash: "SHA-256" },
  *   usages: ["sign", "verify"],
- *   keyJwk: {
+ *   keyJwk: Redacted.make({
  *     kty: "oct",
  *     k: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
  *     alg: "HS256",
- *   },
+ *   }),
  * });
  * ```
  *
@@ -229,8 +227,8 @@ export const SecretKey = Binding.Service<SecretKey, SecretKeyPayload>({
     usages: [...props.usages],
     // The wire shape is plain — Redacted key material is unwrapped at bind
     // time (same convention as Redacted env values → `secret_text`).
-    keyBase64: unwrap(props.keyBase64),
-    keyJwk: unwrap(props.keyJwk),
+    keyBase64: reveal(props.keyBase64),
+    keyJwk: reveal(props.keyJwk),
   }),
   toWorkerBinding: (binding) => ({
     type: "secret_key",

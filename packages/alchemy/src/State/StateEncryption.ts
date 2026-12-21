@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Semaphore from "effect/Semaphore";
 import { StateStoreError } from "./State.ts";
 import {
@@ -144,12 +145,9 @@ export interface StateCodec {
 /** Whether stored text is a sealed record. */
 export const isSealed = (text: string) => text.startsWith(SEALED_PREFIX);
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
 /** `{ [marker]: inner }` and nothing else, as `encodeState` writes it. */
 const isEnvelope = (value: unknown, marker: string): value is Record<string, unknown> => {
-  if (!isRecord(value)) return false;
+  if (!Predicate.isObject(value)) return false;
   const keys = Object.keys(value);
   return keys.length === 1 && keys[0] === marker;
 };
@@ -158,7 +156,7 @@ const isEnvelope = (value: unknown, marker: string): value is Record<string, unk
 const holdsSecret = (value: unknown): boolean => {
   if (isEnvelope(value, REDACTED_MARKER)) return true;
   if (Array.isArray(value)) return value.some(holdsSecret);
-  if (isRecord(value)) return Object.values(value).some(holdsSecret);
+  if (Predicate.isObject(value)) return Object.values(value).some(holdsSecret);
   return false;
 };
 
@@ -184,7 +182,7 @@ const mapEnvelopes = (
     return f.sealed(value[SEALED_MARKER], value);
   }
   if (Array.isArray(value)) return value.map((item) => mapEnvelopes(item, f));
-  if (isRecord(value)) {
+  if (Predicate.isObject(value)) {
     const result: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) result[k] = mapEnvelopes(v, f);
     return result;
@@ -245,7 +243,8 @@ const splitSealed = (text: string): (SealedHeader & { body: string }) | undefine
 
 /** A sealed JSON record's header, and its body without it. */
 const splitSealedJson = (json: unknown): (SealedHeader & { body: unknown }) | undefined => {
-  if (!isRecord(json) || !isRecord(json[SEALED_RECORD_MARKER])) return undefined;
+  if (!Predicate.isObject(json) || !Predicate.isObject(json[SEALED_RECORD_MARKER]))
+    return undefined;
   const { by, key, ...rest } = json[SEALED_RECORD_MARKER];
   if (typeof by !== "string" || typeof key !== "string") return undefined;
   if ("value" in rest) return { by, key, body: rest.value };
@@ -461,7 +460,7 @@ export const makeSealingCodec = (encryption: StateEncryptionService): StateCodec
       // A record keeps its top-level fields, so a store can still read its
       // status; any other value is carried in the header, as is a record
       // with a field of the header's name.
-      return isRecord(body) && !Object.hasOwn(body, SEALED_RECORD_MARKER)
+      return Predicate.isObject(body) && !Object.hasOwn(body, SEALED_RECORD_MARKER)
         ? { ...body, [SEALED_RECORD_MARKER]: header }
         : { [SEALED_RECORD_MARKER]: { ...header, value: body } };
     }),

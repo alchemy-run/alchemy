@@ -238,7 +238,7 @@ export const LoggingCli = Layer.effect(
           const { format } = yield* currentConsoleSettings;
           for (const line of formatPlanLines(plan, options)) yield* present(line);
           // A JSON console carries log records only: no prompt between them.
-          if (format !== "json" && canPromptOnStdin()) {
+          if (format !== "json" && (yield* canPromptOnStdin)) {
             return yield* confirm(
               plan.destroy === true
                 ? { message: "Destroy these resources?", initial: false }

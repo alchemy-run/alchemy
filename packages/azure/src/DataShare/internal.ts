@@ -1,6 +1,7 @@
 import * as datashare from "@distilled.cloud/azure/datashare";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
+import { stableJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
 
@@ -62,16 +63,6 @@ export const stringProp = (bag: Record<string, unknown>, key: string) => {
   return typeof value === "string" ? value : undefined;
 };
 
-const canonical = (value: unknown): unknown =>
-  Array.isArray(value)
-    ? value.map(canonical)
-    : typeof value === "object" && value !== null
-      ? Object.keys(value)
-          .sort()
-          .filter((key) => (value as Record<string, unknown>)[key] !== undefined)
-          .map((key) => [key, canonical((value as Record<string, unknown>)[key])])
-      : value;
-
 /**
  * Whether an immutable input changed. An unresolved input (an output of an
  * upstream resource being created or replaced) counts as changed: stable
@@ -86,5 +77,5 @@ export const immutableChanged = (
   if (options.caseInsensitive && typeof next === "string" && typeof prev === "string") {
     return next.toLowerCase() !== prev.toLowerCase();
   }
-  return JSON.stringify(canonical(next)) !== JSON.stringify(canonical(prev));
+  return stableJson(next) !== stableJson(prev);
 };

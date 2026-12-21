@@ -8,17 +8,18 @@ import * as Provider from "alchemy/Provider";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
 import { diffTags } from "alchemy/Tags";
+import { toRedacted } from "alchemy/Util/Redaction";
 import * as Arr from "effect/Array";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment, type AccountID } from "../Environment.ts";
 import { durationToDays } from "../IAM/common.ts";
-import type { PolicyStatement } from "../IAM/Policy.ts";
+import type { PolicyDocument, PolicyStatement } from "../IAM/Policy.ts";
 import { dnsSuffixOf, type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
@@ -35,10 +36,12 @@ export interface BucketEncryption {
    */
   sseAlgorithm: "AES256" | "aws:kms" | "aws:kms:dsse";
   /**
-   * KMS key id (or ARN) to use when `sseAlgorithm` is `aws:kms` or
-   * `aws:kms:dsse`. Ignored for `AES256`.
+   * KMS key id, ARN or alias to use when `sseAlgorithm` is `aws:kms` or
+   * `aws:kms:dsse`, e.g. a `KMS.Key`'s `keyArn`. Ignored for `AES256`.
+   * S3 treats the key id as sensitive, so a `Redacted` value is accepted
+   * too, and the bucket's `encryption` attribute reports it `Redacted`.
    */
-  kmsMasterKeyId?: string;
+  kmsMasterKeyId?: string | Redacted.Redacted<string>;
   /**
    * Whether to use an S3 Bucket Key for SSE-KMS to reduce KMS request costs.
    * @default false
@@ -268,12 +271,15 @@ export interface Bucket extends Resource<
     // is unset are not managed and are not observed.
     /** Tags on the bucket, as observed. */
     tags?: Record<string, string>;
-    /** Bucket policy document (explicit statements plus bindings), as observed. */
-    policy?: unknown;
+    /**
+     * Bucket policy document (explicit statements plus bindings), as observed.
+     * The raw text when S3 returns a policy that is not JSON.
+     */
+    policy?: PolicyDocument | string;
     /** Default encryption, as observed. */
     encryption?: {
       sseAlgorithm?: string;
-      kmsMasterKeyId?: string;
+      kmsMasterKeyId?: Redacted.Redacted<string>;
       bucketKeyEnabled: boolean;
       blockedEncryptionTypes: string[];
     };
@@ -883,16 +889,16 @@ export const BucketProvider = () =>
         return yield* written;
       });
 
-      const parsePolicy = (policy: string): unknown => {
+      const parsePolicy = (policy: string): PolicyDocument | string => {
         try {
-          return JSON.parse(policy);
+          return JSON.parse(policy) as PolicyDocument;
         } catch {
           return policy;
         }
       };
       const readBucketPolicy = (bucketName: string) =>
         s3.getBucketPolicy({ Bucket: bucketName }).pipe(
-          Effect.map((r): unknown => (r.Policy === undefined ? undefined : parsePolicy(r.Policy))),
+          Effect.map((r) => (r.Policy === undefined ? undefined : parsePolicy(r.Policy))),
           Effect.catchTag("NoSuchBucketPolicy", () => Effect.undefined),
         );
 
@@ -1933,10 +1939,7 @@ export const BucketProvider = () =>
             const observed = yield* readBucketEncryption(output.bucketName).pipe(
               Effect.catchTag("NoSuchBucket", () => Effect.undefined),
             );
-            if (
-              encryptionFingerprint(observed) !==
-              encryptionFingerprint(desiredEncryptionRule(news.encryption))
-            ) {
+            if (!sameEncryption(observed, desiredEncryptionRule(news.encryption))) {
               return { action: "update" } as const;
             }
             // Bindings hold peers' outputs during a cycle; compare against
@@ -2243,7 +2246,10 @@ const desiredEncryptionRule = (encryption?: BucketEncryption): s3.ServerSideEncr
   return {
     ApplyServerSideEncryptionByDefault: {
       SSEAlgorithm: algorithm,
-      KMSMasterKeyID: algorithm === "AES256" ? undefined : encryption?.kmsMasterKeyId,
+      KMSMasterKeyID:
+        algorithm === "AES256" || encryption?.kmsMasterKeyId === undefined
+          ? undefined
+          : toRedacted(encryption.kmsMasterKeyId),
     },
     BucketKeyEnabled: encryption?.bucketKeyEnabled ?? false,
     BlockedEncryptionTypes: {
@@ -2264,7 +2270,10 @@ export const objectEncryption = (
     ? { ServerSideEncryption: "AES256" }
     : {
         ServerSideEncryption: encryption.sseAlgorithm,
-        SSEKMSKeyId: encryption.kmsMasterKeyId,
+        SSEKMSKeyId:
+          encryption.kmsMasterKeyId === undefined
+            ? undefined
+            : toRedacted(encryption.kmsMasterKeyId),
         BucketKeyEnabled: encryption.bucketKeyEnabled ?? false,
       };
 
@@ -2273,7 +2282,7 @@ const projectEncryption = (rule: s3.ServerSideEncryptionRule | undefined) => {
   const key = rule?.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID;
   return {
     sseAlgorithm: rule?.ApplyServerSideEncryptionByDefault?.SSEAlgorithm,
-    kmsMasterKeyId: (Redacted.isRedacted(key) ? Redacted.value(key) : key) ?? undefined,
+    kmsMasterKeyId: key,
     bucketKeyEnabled: rule?.BucketKeyEnabled ?? false,
     blockedEncryptionTypes: [
       ...new Set(
@@ -2283,8 +2292,11 @@ const projectEncryption = (rule: s3.ServerSideEncryptionRule | undefined) => {
   };
 };
 
-const encryptionFingerprint = (rule: s3.ServerSideEncryptionRule | undefined) =>
-  JSON.stringify(projectEncryption(rule));
+/** Whether two rules project to the same settings; `deepEqual` compares the key ID by value. */
+const sameEncryption = (
+  a: s3.ServerSideEncryptionRule | undefined,
+  b: s3.ServerSideEncryptionRule | undefined,
+) => deepEqual(projectEncryption(a), projectEncryption(b));
 
 const readBucketEncryption = (bucket: string) =>
   s3
@@ -2294,10 +2306,7 @@ const readBucketEncryption = (bucket: string) =>
 /** Whether the bucket's default encryption already is `encryption`. */
 export const bucketEncryptionMatches = (bucket: string, encryption?: BucketEncryption) =>
   readBucketEncryption(bucket).pipe(
-    Effect.map(
-      (rule) =>
-        encryptionFingerprint(rule) === encryptionFingerprint(desiredEncryptionRule(encryption)),
-    ),
+    Effect.map((rule) => sameEncryption(rule, desiredEncryptionRule(encryption))),
   );
 
 /**
@@ -2317,7 +2326,7 @@ export const writeBucketEncryption = Effect.fn(function* (
   const desired = desiredEncryptionRule(encryption);
   const current = yield* readBucketEncryption(bucket);
   if (
-    encryptionFingerprint(current) === encryptionFingerprint(desired) &&
+    sameEncryption(current, desired) &&
     (previous === undefined || deepEqual(previous, projectEncryption(current)))
   ) {
     return false;

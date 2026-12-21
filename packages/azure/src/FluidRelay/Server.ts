@@ -20,6 +20,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { replaceOnMove } from "../internal/Diff.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -225,9 +226,6 @@ const getKeys = (subscriptionId: string, resourceGroup: string, fluidRelayServer
 const physicalName = (id: string) =>
   createPhysicalName({ id, maxLength: 50, lowercase: true, delimiter: "-" });
 
-const redact = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? value : Redacted.make(value);
-
 const toAttrs = (
   resourceGroup: string,
   name: string,
@@ -247,8 +245,8 @@ const toAttrs = (
     storagesku: observed.properties?.storagesku,
     principalId: observed.identity?.principalId,
     tenantId: observed.identity?.tenantId,
-    primaryKey: redact(keys?.key1),
-    secondaryKey: redact(keys?.key2),
+    primaryKey: keys?.key1,
+    secondaryKey: keys?.key2,
     tags: userTags(observed.tags),
   };
 };
@@ -334,7 +332,8 @@ export const ServerProvider = () =>
     }),
 
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news) || output === undefined) return undefined;
+      if (output === undefined) return undefined;
+      if (!isResolved(news)) return replaceOnMove(news, output, ["resourceGroup", "location"]);
       if (
         news.resourceGroup.toLowerCase() !== output.resourceGroup.toLowerCase() ||
         (news.name !== undefined && news.name.toLowerCase() !== output.serverName.toLowerCase()) ||

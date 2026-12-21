@@ -1,0 +1,143 @@
+---
+title: AWS
+description: Run AI processes on AWS. Pick a Bedrock model, a harness (Claude Managed Agents, an AgentCore Harness or Claude Code), a host, sandboxes and workspaces, each a Layer that signs with an IAM role.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+A process runs on AWS the way it runs anywhere: its prose, tools and models stay as they are, and Layers say where each part runs. `@alchemy.run/ai/AWS` has a Layer for each part, built on Amazon Bedrock and AgentCore. Every one signs with the IAM role of the host it runs on, so there's no key to keep.
+
+<PackageManagers add="@alchemy.run/ai @alchemy.run/aws" />
+
+## One program
+
+Take an `Engineer` process that fixes pull requests, with Claude Code running in a microVM for each session and its checkout kept on EFS:
+
+```typescript title="src/Sessions.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as ClaudeCode from "@alchemy.run/ai/ClaudeCode";
+import * as Layer from "effect/Layer";
+import { EngineerLive } from "./Engineer.process.ts";
+import { Smart } from "./Models.ts";
+import { Root } from "./Files.ts";
+
+const Live = EngineerLive.pipe(
+  Layer.provide(
+    // the harness: Claude Code, with its own coding tools
+    Layer.mergeAll(ClaudeCode.Harness(), ClaudeCode.CodingTools, AI.DefaultModel(Smart)).pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          // the sandbox: the session's own microVM, working in a directory on EFS
+          AI.LocalSandboxes().pipe(Layer.provide(AIAWS.EfsWorkspaces(Root))),
+          // the model: Claude on Bedrock, granted to the host's role
+          AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
+        ),
+      ),
+    ),
+  ),
+);
+
+// the host: an AgentCore Runtime, a microVM for each session
+export default AIAWS.AgentCoreSessions(
+  "Engineers",
+  {
+    main: import.meta.filename,
+    docker: {
+      base: "node:22-bookworm",
+      setup: ["npm install -g bun @anthropic-ai/claude-code && npm cache clean --force"],
+    },
+  },
+  Live,
+);
+```
+
+Your app provides `Sessions` and reaches a session by its key: `engineer.get("pr-142").prompt(...)`. [AgentCore Runtime](/aws/bedrock/agentcore-runtime) walks through it, and each part below can be swapped on its own.
+
+## The Model
+
+`AIAWS.Model` backs a model class with one Bedrock hosts, and grants the host's role that model alone. Every harness on this page needs one.
+
+```typescript
+export const SmartLive = AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" });
+```
+
+See [Models](/aws/bedrock/models).
+
+## The Harness
+
+Three harnesses run the agent loop on Bedrock, from the least you run to the most:
+
+```typescript
+// Bedrock runs Claude's loop; Claude's commands run in a tool runner you own
+AIAWS.ManagedAgentsHarness({ tools: MyTools });
+// AWS's own loop, declared as an AWS.BedrockAgentCore.Harness
+AIAWS.AgentCoreHarness({ agent: MyAgent });
+// Claude Code itself, in the sandbox you give it
+ClaudeCode.Harness();
+```
+
+The first two keep your program, and your tools, on any host with an IAM role, such as a Lambda Function. Each maps the coding tools onto the agent's own with a Layer (`AIAWS.ManagedAgentsCodingTools`, `AIAWS.AgentCoreCodingTools`), and keeps transcripts in a table with `AIAWS.TableStorage`.
+
+See [Claude Managed Agents](/aws/bedrock/managed-agents) and [AgentCore Harness](/aws/bedrock/agentcore-harness).
+
+## The Host
+
+`AIAWS.AgentCoreSessions` hosts every process in a Layer on an AgentCore Runtime, each session in a microVM of its own, with your program and its harness inside. Without it, the program runs where you provide the Layer, such as a Lambda Function, and a session lives as long as the harness keeps it.
+
+See [AgentCore Runtime](/aws/bedrock/agentcore-runtime#host-the-processes-on-the-runtime) and [Where sessions run](/ai/hosting).
+
+## The Sandboxes
+
+On a Runtime, `AI.LocalSandboxes` makes the session's own microVM its sandbox. From any other host, give each sandbox a session of a Runtime or a task on ECS:
+
+```typescript
+AI.LocalSandboxes(); // in the session's microVM, on AIAWS.AgentCoreSessions
+AIAWS.AgentCoreSandboxes(MyBase); // a Runtime session per sandbox, from any host
+AIAWS.EcsSandboxes(MyCapacity, MyTask); // an ECS task per sandbox, in your VPC
+```
+
+`AIAWS.EcsSandboxes` runs each sandbox as one run of a Task on a capacity provider, in a Nitro Sandbox of its own when the Task is `isolation: "isolated"`. The host reaches it at its private address, so a Lambda host is attached to the capacity's subnets:
+
+```typescript title="src/Sandboxes.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AIAWS from "@alchemy.run/ai/AWS";
+import * as AWS from "@alchemy.run/aws";
+import * as Layer from "effect/Layer";
+import { MyCapacity } from "./Capacity.ts";
+
+const MyTask = AWS.ECS.Task("MyTask", {
+  image: "node:22-bookworm",
+  cpu: 1024,
+  memory: 2048,
+  isolation: "isolated",
+});
+
+export const Sandboxes = AIAWS.EcsSandboxes(MyCapacity, MyTask).pipe(
+  Layer.provide(AI.EphemeralWorkspaces),
+);
+```
+
+A task's disk goes when the task stops. Give the sandboxes `AIAWS.EfsWorkspaces` and `suspend` stops the task, which stops paying for it, and the next `open` starts a new one with the same files. EFS needs a mount target in each of the capacity's subnets.
+
+See [AgentCore Runtime](/aws/bedrock/agentcore-runtime#use-a-runtime-as-another-harnesss-sandboxes) and [ECS Sandboxes](/aws/compute/ecs-sandboxes), or [Sandboxes](/ai/sandboxes) for other platforms' sandboxes.
+
+## The Workspaces
+
+Every `Sandboxes` Layer takes a workspaces Layer, which says where each session's files live and mounts that storage on whatever the sandboxes run on:
+
+```typescript
+AIAWS.AgentCoreWorkspaces(); // a disk of each session's own; a new version resets it
+AIAWS.EfsWorkspaces(Root); // EFS, kept across every deploy; also under EcsSandboxes
+AIAWS.S3FilesWorkspaces(Root); // S3 Files, whose files are objects too
+AIAWS.BucketWorkspaces(Outputs); // a bucket folder per session, for what it produces
+AI.EphemeralWorkspaces; // the sandbox's own disk, gone when it stops
+```
+
+See [Workspaces](/aws/bedrock/workspaces), and [Workspaces](/ai/workspaces) for the concept.
+
+## What the Tools reach
+
+A tool of yours runs in your program, with its bindings, whichever harness calls it. On AWS that's where a process reaches the rest of Bedrock: keys kept in AgentCore Identity, documents in a knowledge base, code run in the Code Interpreter, and what it remembers in AgentCore Memory.
+
+See [Identity and Keys](/aws/bedrock/identity), [Knowledge Bases](/aws/bedrock/knowledge-bases), [Code Interpreter and Browser](/aws/bedrock/code-interpreter-and-browser) and [Memory](/aws/bedrock/memory). Start from [What is Bedrock?](/aws/bedrock/what-is-bedrock) to learn the services themselves.

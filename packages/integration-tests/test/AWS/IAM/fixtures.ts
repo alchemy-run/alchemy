@@ -1,3 +1,6 @@
+import type { PolicyDocument } from "@alchemy.run/aws/IAM/Policy";
+import * as Schema from "effect/Schema";
+
 export const testCertificateBody = `-----BEGIN CERTIFICATE-----
 MIICuDCCAaACCQDB190ctLeLgjANBgkqhkiG9w0BAQsFADAeMRwwGgYDVQQDDBNh
 bGNoZW15LWVmZmVjdC10ZXN0MB4XDTI2MDMxMjE4NTczOVoXDTI3MDMxMjE4NTcz
@@ -91,3 +94,33 @@ export const testOidcGithubUrl = "https://example.com/alchemy-oidc-github";
 export const testOidcGithubHost = testOidcGithubUrl.replace(/^https?:\/\//, "");
 export const testOidcThumbprintA = "1111111111111111111111111111111111111111";
 export const testOidcThumbprintB = "2222222222222222222222222222222222222222";
+
+/** The inline/managed policy the reconciliation tests declare first. */
+export const declaredPolicyDocument = (
+  action: "s3:ListBucket" | "s3:GetObject",
+): PolicyDocument => ({
+  Version: "2012-10-17",
+  Statement: [{ Effect: "Allow", Action: [action], Resource: "*" }],
+});
+
+/**
+ * The same policy as `declaredPolicyDocument("s3:ListBucket")`, written with
+ * its keys in another order and `Resource` as a one-item list. IAM stores a
+ * document as it is written, so a rewrite shows up as `Resource: ["*"]`.
+ */
+export const reformattedPolicyDocument: PolicyDocument = {
+  Statement: [{ Resource: ["*"], Action: ["s3:ListBucket"], Effect: "Allow" }],
+  Version: "2012-10-17",
+};
+
+const iamPolicyDocumentJson = Schema.fromJsonString(
+  Schema.StructWithRest(
+    Schema.Struct({ Statement: Schema.NonEmptyArray(Schema.Record(Schema.String, Schema.Json)) }),
+    [Schema.Record(Schema.String, Schema.Json)],
+  ),
+);
+
+/** Decode the URL-encoded policy document IAM returns. */
+export const decodeIamPolicyDocument = Schema.decodeSync(
+  Schema.StringFromUriComponent.pipe(Schema.decodeTo(iamPolicyDocumentJson)),
+);

@@ -30,7 +30,7 @@ const program = (props: {
       resourceGroup: group.resourceGroupName,
       registry: registry.registryName,
       name: props.name,
-      serviceUri: props.serviceUri,
+      serviceUri: Redacted.make(props.serviceUri),
       customHeaders: { Authorization: Redacted.make(props.token) },
       actions: props.actions,
       scope: "app:*",

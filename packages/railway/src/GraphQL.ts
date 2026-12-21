@@ -2,6 +2,7 @@ import { Query } from "@distilled.cloud/core/query";
 import {
   Railway,
   type Bucket,
+  type EnvironmentConfig,
   type Group,
   type Service,
   type ServiceInstance,
@@ -52,7 +53,7 @@ export const environmentPatchCommit = Query.fn(
   (input: {
     environmentId: string;
     commitMessage: string;
-    patch: unknown;
+    patch: EnvironmentConfig;
     skipDeploys?: boolean;
   }) => Railway.environmentPatchCommit(input),
 );
