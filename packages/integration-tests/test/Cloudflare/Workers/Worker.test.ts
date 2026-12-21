@@ -3819,6 +3819,67 @@ export default { fetch: () => new Response("ok") };
 `;
 
     test.provider(
+      "a cross-script Durable Object leaves the hosted namespace stable on a Worker update",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const program = (revision: string) =>
+            Effect.gen(function* () {
+              const host = yield* Cloudflare.Worker("Host", {
+                main: doMain,
+                env: { Meter: Cloudflare.DurableObject("Meter") },
+              });
+              const worker = yield* Cloudflare.Worker("Mixed", {
+                script: counterScript,
+                env: {
+                  REVISION: revision,
+                  Counter: Cloudflare.DurableObject("Counter"),
+                  Meter: Cloudflare.DurableObject("Meter", { scriptName: host.workerName }),
+                },
+              });
+              const consumer = yield* Cloudflare.Worker("Consumer", {
+                script: 'export default { fetch: () => new Response("ok") };',
+                env: { COUNTER_ID: worker.durableObjectNamespaces.Counter },
+              });
+              return { host, worker, consumer };
+            });
+
+          const first = yield* stack.deploy(program("one"));
+          const namespaces = first.worker.durableObjectNamespaces;
+          expect(namespaces.Counter).toBeDefined();
+          expect(namespaces.Meter).toBeDefined();
+          expect(namespaces.Meter).toBe(first.host.durableObjectNamespaces.Meter);
+          const plan = yield* stack.plan(program("two"));
+          expect(plan.resources.Mixed.action).toBe("update");
+          expect(plan.resources.Consumer.action).toBe("noop");
+
+          const second = yield* stack.deploy(program("two"));
+          expect(second.worker.durableObjectNamespaces).toEqual(namespaces);
+          const settings = yield* workers.getLegacyScriptAndVersionSettings({
+            accountId,
+            scriptName: second.worker.workerName,
+          });
+          expect(settings.bindings).toContainEqual(
+            expect.objectContaining({
+              type: "durable_object_namespace",
+              name: "Meter",
+              scriptName: first.host.workerName,
+              namespaceId: namespaces.Meter,
+            }),
+          );
+          const unchanged = yield* stack.plan(program("two"));
+          expect(unchanged.resources.Mixed.action).toBe("noop");
+          expect(unchanged.resources.Consumer.action).toBe("noop");
+          yield* stack.destroy();
+          for (const worker of Object.values(second)) {
+            yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+          }
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 120_000 },
+    );
+
+    test.provider(
       "a plan names neither a class renamed with renamedFrom nor one moved to another Worker as deleted",
       (stack) =>
         Effect.gen(function* () {
