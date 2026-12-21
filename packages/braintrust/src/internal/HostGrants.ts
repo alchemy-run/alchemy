@@ -14,7 +14,7 @@ export interface HostGrantsProps {
 
 export interface HostGrantsAttributes {
   serviceAccountId: string;
-  /** The account's direct-permission ACLs, as sorted grant keys. */
+  /** The ACLs Alchemy granted the account, as sorted grant keys. */
   grants: string[];
 }
 
@@ -34,12 +34,11 @@ export interface HostGrantsBinding {
 /**
  * The ACLs a host's bindings grant its service account, as one set.
  *
- * Bindings create the account for the host, so its direct-permission ACLs
- * are this resource's state, as GCP syncs an Alchemy-minted account's IAM
- * against what it observes (`syncHostIam`): every reconcile lists them,
- * creates what a binding asks for and revokes the rest. A deploy that fails
- * between two ACLs converges on the next one. The account is its own
- * resource, so a failed grant never loses it.
+ * Like GCP's `syncHostIam` for grants on other resources, it records the
+ * grants the bindings ask for and revokes only recorded ones no binding asks
+ * for any more, so an ACL added to the account outside Alchemy survives. A
+ * grant already held is recorded rather than created again, so a deploy that
+ * fails between two ACLs converges on the next one.
  */
 export type HostGrants = Resource<
   "Braintrust.HostGrants",
@@ -87,6 +86,13 @@ export class HostGrantsNotRevoked extends Data.TaggedError("HostGrantsNotRevoked
   }
 }
 
+/** The ids of the held ACLs among these grant keys. */
+const aclIdsOf = (observed: Map<string, string>, keys: ReadonlyArray<string>) =>
+  keys.flatMap((key) => {
+    const aclId = observed.get(key);
+    return aclId ? [aclId] : [];
+  });
+
 const revoke = Effect.fn(function* (serviceAccountId: string, aclIds: ReadonlyArray<string>) {
   if (aclIds.length === 0) return;
   yield* Effect.forEach(
@@ -122,34 +128,37 @@ export const HostGrantsProvider = () =>
           const serviceAccountId = output?.serviceAccountId ?? olds?.serviceAccountId;
           if (!serviceAccountId) return undefined;
           const observed = yield* held(serviceAccountId);
-          return { serviceAccountId, grants: [...observed.keys()].sort() };
+          return {
+            serviceAccountId,
+            grants: (output?.grants ?? []).filter((key) => observed.has(key)),
+          };
         }),
-        reconcile: Effect.fn(function* ({ news, bindings }) {
+        reconcile: Effect.fn(function* ({ news, output, bindings }) {
           const { serviceAccountId } = news;
           const desired = new Map<string, HostGrant>();
           for (const binding of bindings) {
             for (const grant of binding.data.grants) desired.set(grantKey(grant), grant);
           }
           const observed = yield* held(serviceAccountId);
-          for (const [key, grant] of desired) {
-            if (observed.has(key)) continue;
-            yield* aclsApi.createAcl({
-              object_type: grant.objectType,
-              object_id: grant.objectId,
-              user_id: serviceAccountId,
-              permission: grant.permission,
-              restrict_object_type: grant.restrictObjectType,
-            });
-          }
-          yield* revoke(
-            serviceAccountId,
-            [...observed].filter(([key]) => !desired.has(key)).map(([, aclId]) => aclId),
+          yield* Effect.forEach(
+            [...desired].filter(([key]) => !observed.has(key)),
+            ([, grant]) =>
+              aclsApi.createAcl({
+                object_type: grant.objectType,
+                object_id: grant.objectId,
+                user_id: serviceAccountId,
+                permission: grant.permission,
+                restrict_object_type: grant.restrictObjectType,
+              }),
+            { concurrency: 4, discard: true },
           );
+          const stale = (output?.grants ?? []).filter((key) => !desired.has(key));
+          yield* revoke(serviceAccountId, aclIdsOf(observed, stale));
           return { serviceAccountId, grants: [...desired.keys()].sort() };
         }),
         delete: Effect.fn(function* ({ output }) {
           const observed = yield* held(output.serviceAccountId);
-          yield* revoke(output.serviceAccountId, [...observed.values()]);
+          yield* revoke(output.serviceAccountId, aclIdsOf(observed, output.grants));
         }),
       };
     }),
