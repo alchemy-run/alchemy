@@ -312,7 +312,7 @@ Assumed
 
 **Reached** is the answer to a `sometimes` rule: the commands that get there, with what reacted to each. An account's id is one only the bank's policy makes, of the customer's. The search found it by running the policy.
 
-**Checked** is what a rule gets when it is neither proved nor broken: it held in every model the search reached. The search stops when nothing new is left to reach, or at `limit`, and the report says which.
+**Checked** is what a rule gets when it is neither proved nor broken: it held in every model the search reached. The search stops when nothing new is left to reach, or at `limit`, and the report says which. A checked rule says why it isn't proved and what would change that: see [Refine the model from its report](#refine-the-model-from-its-report).
 
 **It did not run** names code the engine could not run: a handler written with something it has no model for, or a field read of `null`, which throws. The report says nothing of that code, so the verification fails on it. A rule it could not run is named there too, and is never reported as checked. What the options leave out on purpose, such as what an operator runs, is listed under **Assumed** instead. **Assumed** is what a pass takes for granted. Read it once. It's where a rule that verifies can still be wrong in production.
 
@@ -352,7 +352,7 @@ A rule a command breaks until a policy has reacted is proved where the policy al
 
 A rule that reads a view is proved through the view's own `evolve`, and a projection is a row for each event it was given.
 
-A rule often holds only because something nobody wrote down holds too. The engine tries the same rule of each other kind of state, and keeps what every command keeps. Where that carries nothing, it asks the solver to find what the rule rests on: a counter that steps in twos is never on five because it is always even, and the engine proves that without being told.
+A rule often holds only because something nobody wrote down holds too. The engine tries the same rule of each other kind of state, and keeps what every command keeps. Where that carries nothing, it asks the solver to find what the rule rests on: a counter that steps in twos is never on five because it is always even, and the engine proves that without being told. The report names every rule a proof leaned on this way, as a line to paste: see [Pin a proof that rests on an inferred rule](#pin-a-proof-that-rests-on-an-inferred-rule).
 
 A proof is of numbers that are finite. `Schema.Number` lets `NaN` and both infinities through, and every comparison with `NaN` is false, so a guard written for numbers lets it by:
 
@@ -375,6 +375,168 @@ A rule a command with such a field can change is searched for and not proved. `S
 ```
 
 `proofs: false` turns the proofs off, and every rule is then searched for.
+
+## Refine the model from its report
+
+A rule that isn't plainly proved says what would change that. Verify, read the report, change the model, and verify again, until every rule is proved or you've decided one stays checked.
+
+### Pin a proof that rests on an inferred rule
+
+A wallet spends only what is held of it, and holds no more than it has. Its one rule is proved, and the report says what the proof leaned on:
+
+```text
+  ✓ Wallet.NeverOverdrawn: proved, assuming 1 inferred rule
+      ▸ inferred  HeldIsNotAboveBalance: (wallet) => wallet.held <= wallet.balance
+        without it, Spend, where it records Spent, breaks the rule from balance = 0, held = 1, by id = "", amount = 1
+        declare it under Wallet's invariants to pin the proof
+```
+
+Nobody declared `held <= balance`. The engine tried it, found every command keeps it, and used it. Paste the line, under a name that says what it means to the business:
+
+```diff lang="typescript" title="packages/domain/src/Wallet.aggregate.ts"
+ invariants: {
+   NeverOverdrawn: (wallet) => wallet.balance >= 0,
++  HoldsAreCovered: (wallet) => wallet.held <= wallet.balance,
+ },
+```
+
+```text
+  ✓ Wallet.NeverOverdrawn: proved, of every state and every input
+  ✓ Wallet.HoldsAreCovered: proved, of every state and every input
+```
+
+The proof no longer depends on what the engine happens to try, and a change that breaks `HoldsAreCovered` now fails by name.
+
+### Refine a rule the solver found
+
+Where no simple rule carries a proof, the solver looks for one, and the report prints what it found in the solver's own words:
+
+```text
+  ✓ Stride.NeverOnFive: proved, resting on a rule the solver found
+      ▸ solver found  (stride) => stride.at !== 5 && stride.at !== 3 && stride.at !== 1
+        this is the solver's wording, and another solver may word it otherwise: refine it
+        without it, Step, where it records Stepped, breaks the rule from at = 3, by id = ""
+        declare it under Stride's invariants, or a simpler rule that implies it, to pin the proof
+```
+
+It rules out exactly the states this proof needs gone, and another version of z3 may write it differently. Declare the rule it is a clumsy way of saying:
+
+```diff lang="typescript" title="packages/domain/src/Stride.aggregate.ts"
+ invariants: {
+   NeverOnFive: (stride) => stride.at !== 5,
++  AlwaysEven: (stride) => stride.at % 2 === 0,
+ },
+```
+
+A rule that is true and says too little leaves the `▸ solver found` line in the report, so you can tell the proof isn't pinned yet.
+
+### Rule out a state that is never reached
+
+A proof starts from any state the proved rules allow, and most of those never happen. A clock that counts in twos and stops at twenty is never on seven, and the proof fails from five:
+
+```text
+  ✓ Clock.NeverSeven: checked, not proved: one step does not keep it
+      ▸ fails from  count = 5, by Tick with id = "", where it records Ticked
+        that state is not reached: the search reached every model its values make (249), and it is none of them
+        in the search, count was 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20
+        no inferred rule rules it out: these hold, and allow it: (clock) => clock.count >= 0
+        to prove it: declare a rule of Clock that rules that state out
+```
+
+The state isn't reached, so the rule holds and a second rule is missing. The values the search saw say which one:
+
+```diff lang="typescript" title="packages/domain/src/Clock.aggregate.ts"
+ invariants: {
+   NeverSeven: (clock) => clock.count !== 7,
++  AlwaysEven: (clock) => clock.count % 2 === 0,
+ },
+```
+
+### Find out whether a state is reached
+
+Where the search stopped before it ran out of models, the report doesn't say the state is never reached:
+
+```text
+  ✓ Pacer.NeverOnAThousand: checked, not proved: one step does not keep it
+      ▸ fails from  at = 999, by Pace with id = "", where it records Paced
+        not known to be reached: the search stopped 3 commands deep, at 10 models
+        in the search, at was 0, 1, 2, 3
+        to prove it: declare a rule of Pacer that rules that state out
+        or: search further to see whether it breaks: raise `depth` or `limit`, or leave `depth` out
+```
+
+Nothing in `0, 1, 2, 3` suggests why 999 would be impossible, so search further before writing a rule. Here the rule is false, a thousand commands in, and a search with no `depth` breaks it. Fix the model or drop the rule.
+
+### Give a whole number a most
+
+```text
+  ✓ Board.PointsNeedPlays: checked, not proved: a whole number has no most
+        to prove it: give Score a most for points: Schema.Int.check(Schema.isLessThanOrEqualTo(4294967296))
+        or: refuse in `decide` what would take a whole number past a limit
+```
+
+The report names the command, the field and the check. See [Keep whole numbers exact](#keep-whole-numbers-exact).
+
+### Write code a proof follows
+
+```text
+  ✓ Tag.NeverLong: checked, not proved: the proof does not follow some of the code
+      the proof is not followed through the rule: line 43, `.length` is something only a search runs
+        to prove it: how long a text is is not followed: compare the text itself, or keep the count in the state as a whole number
+```
+
+A search still runs that code, so the rule is checked. Rewrite the line it names, or accept checked for a rule that needs it. Code the engine doesn't run at all is listed under **It did not run**, with what to write where the engine knows:
+
+```text
+It did not run
+  - Letter.aggregate.ts:12: the operator **
+      instead: multiply it out, a * a
+```
+
+### Reach what the model says can happen
+
+```text
+  – Bells.ABellIsRungFiveHundredTimes: not reached
+      the search reached every model its values make (18), and none makes it
+      tried Ring with id = "bell-1" | "bell-2", times = 1 | 1000
+        to reach it: name the values that make it with `values`, or a schema's `examples`: or the model can never get there, and the rule is wrong
+```
+
+The search sent `times` as 1 and 1000, and the rule needs 500. Name it with `values: { times: [500] }`. Where no value could make it, the `sometimes` rule has found a command the model always refuses.
+
+### Read the report as data
+
+`Verify.report` returns the same as data, so an agent doesn't parse text. A proved rule that leaned on something has `inferred`, and a rule that is checked or unreached has `why`:
+
+```typescript title="packages/domain/test/Bank.verify.test.ts"
+const report = yield* Verify.report(Bank, { apis: [CustomerApi, SupportApi] });
+for (const rule of report.rules) {
+  for (const one of rule.inferred ?? []) {
+    // { aggregate: "Wallet", name: "HeldIsNotAboveBalance",
+    //   rule: "(wallet) => wallet.held <= wallet.balance", from: "guess", without: { ... } }
+    console.log(`declare under ${one.aggregate}: ${one.rule}`);
+  }
+  if (rule.why !== undefined) {
+    // { reason: "not-inductive", by: "Tick", way: "records Ticked", state: { count: 5 },
+    //   reached: false, seen: { count: { values: [0, 2, 4] } }, fixes: [...] }
+    console.log(rule.name, rule.why.reason, rule.why.fixes);
+  }
+}
+```
+
+`why.reason` is one of a fixed set of codes:
+
+| `reason` | What it means | What to do |
+| --- | --- | --- |
+| `not-inductive` | One step breaks the rule from `state`, which the proved rules allow | `reached: false`: declare a rule that excludes `state`. `reached` left out: search further first |
+| `unbounded-whole-number` | A command can take a whole number past what JavaScript holds exactly | Add the `bound` fix's `check` to the field |
+| `not-followed` | The proof doesn't follow the code at `at` | Write what the `rewrite` fix says, or accept checked |
+| `starts-false` | The rule is false of `initial` | Change `initial`, or say the rule only of the states it's for |
+| `schema-not-kept` | A step isn't shown to leave a state the schema allows | Refuse the input in `decide`, or bound it |
+| `solver-gave-up` | The solver gave no answer | Say the rule more simply, or accept checked |
+| `unreached` | Nothing the search sent makes a `sometimes` rule true | Name values, or fix the rule |
+
+`inferred[].from` is `guess` or `kind` for a rule the engine tried, whose text pastes as it is, and `solver` for one to refine. `report.notRun` lists code the engine didn't run with its file, line and what to write instead.
 
 ## Keep a rule proved
 

@@ -122,7 +122,7 @@ A [tool](/ai/tools) of yours, an [MCP server](/ai/mcp-servers)'s tools and [code
 
 ## Use a Runtime as another Harness's Sandboxes
 
-To keep your program on a Lambda Function, give its harness sandboxes on a Runtime instead. `AIAWS.Sandboxes` makes each sandbox one session of the Runtime, a microVM started from its image the first time it is used:
+To keep your program on a Lambda Function, give its harness sandboxes on a Runtime instead. `AIAWS.AgentCoreSandboxes` makes each sandbox one session of the Runtime, a microVM started from its image the first time it is used:
 
 ```typescript title="src/Sandboxes.ts"
 import * as AI from "@alchemy.run/ai";
@@ -134,7 +134,7 @@ const Base = AWS.Bedrock.ToolRunner("MyBase", {
   packages: ["git", "curl", "nodejs", "npm"],
 });
 
-export const Sandboxes = AIAWS.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
+export const Sandboxes = AIAWS.AgentCoreSandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
 Provide it where the harness's sandboxes come from, in place of [another platform's](/ai/sandboxes). Claude Code then runs in the sandbox one command at a time, and your tools stay in the Function. A started command's output is followed over one request and takes no input.
@@ -151,8 +151,8 @@ const Base = AWS.Bedrock.ToolRunner("MyBase", {
   packages: ["git", "curl", "nodejs", "npm"],
 });
 
--export const Sandboxes = AIAWS.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
-+export const Sandboxes = AIAWS.Sandboxes(Base).pipe(Layer.provide(AIAWS.AgentCoreWorkspaces()));
+-export const Sandboxes = AIAWS.AgentCoreSandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces));
++export const Sandboxes = AIAWS.AgentCoreSandboxes(Base).pipe(Layer.provide(AIAWS.AgentCoreWorkspaces()));
 ```
 
 The workspace is mounted on `MyBase`, the Runtime the sandboxes run on, not on the Function. `suspend` then stops the session, which stops paying for it, and its files are there when it is opened again. `remove` deletes the sandbox's directory before it stops the session. Any [workspaces Layer](/aws/bedrock/workspaces) fits here, `AIAWS.EfsWorkspaces` included.

@@ -1,8 +1,10 @@
 import * as Native from "@alchemy.run/domain/Native";
+import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Baskets, BasketsApi } from "./fixtures/Basket.model.ts";
+import { Tallies, TalliesApi } from "./fixtures/Counted.model.ts";
 import { Faces, FacesApi } from "./fixtures/Face.model.ts";
 import { Stalls, StallsApi } from "./fixtures/Stalls.model.ts";
 
@@ -12,7 +14,7 @@ import { Stalls, StallsApi } from "./fixtures/Stalls.model.ts";
 
 const fixture = (name: string) => new URL(`./fixtures/${name}`, import.meta.url);
 
-const said = (report: Native.Report) =>
+const said = (report: Pick<Native.Report, "rules">) =>
   Object.fromEntries(
     report.rules.map((rule) => [
       rule.name,
@@ -277,4 +279,21 @@ it.effect(
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
+);
+
+it.effect(
+  "a state made by its schema from fields the command checked is proved, not stopped where `make` refuses",
+  () =>
+    Effect.gen(function* () {
+      // #4019: `Last.make` refuses a name too long, but the command already checked it, so
+      // no input reaches that side, and it does not keep the rule from being proved.
+      const report = yield* Verify.model(Tallies, {
+        source: fixture("Counted.model.ts"),
+        apis: [TalliesApi],
+        depth: 1,
+      });
+      expect(report.unread).toEqual([]);
+      expect(said(report)).toEqual({ "Tally.ATallyIsNeverNegative": "proved" });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
 );

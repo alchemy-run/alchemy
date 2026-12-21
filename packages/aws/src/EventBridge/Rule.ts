@@ -12,10 +12,10 @@ import {
   hasAlchemyTags,
   tagRecord,
 } from "alchemy/Tags";
+import { stableJsonDocument } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { AWSEnvironment, type AccountID } from "../Environment.ts";
-import { canonicalJson } from "../internal/Observe.ts";
 import { type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
@@ -330,7 +330,7 @@ export const RuleProvider = () =>
           );
         return {
           description: described.Description || undefined,
-          eventPattern: canonicalJson(described.EventPattern),
+          eventPattern: stableJsonDocument(described.EventPattern),
           scheduleExpression: described.ScheduleExpression,
           state: described.State,
           roleArn: described.RoleArn,

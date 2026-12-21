@@ -3,18 +3,13 @@ import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
-import {
-  controlIdOf,
-  expandDataStore,
-  fingerprint,
-  parseResourceName,
-  toPhysical,
-} from "./internal.ts";
+import { controlIdOf, expandDataStore, parseResourceName, toPhysical } from "./internal.ts";
 
 export type DataStoresControlQueryTerm = {
   /** Query value to match. Must be lowercase UTF-8. */
@@ -357,14 +352,14 @@ export const DataStoresControlProvider = () =>
       if (previousKind !== "none" && nextKind !== previousKind) {
         return { action: "replace" as const, deleteFirst: true };
       }
-      const previousAction = fingerprint({
+      const previousAction = stablePrunedJson({
         redirectAction: olds?.redirectAction,
         filterAction: olds?.filterAction,
         synonymsAction: olds?.synonymsAction,
         boostAction: olds?.boostAction,
         promoteAction: olds?.promoteAction,
       });
-      const nextAction = fingerprint({
+      const nextAction = stablePrunedJson({
         redirectAction: news.redirectAction,
         filterAction: news.filterAction,
         synonymsAction: news.synonymsAction,
@@ -427,9 +422,10 @@ export const DataStoresControlProvider = () =>
       const desired = toBody(news, displayName);
       const displayChanged = (current.displayName ?? "") !== displayName;
       const useCasesChanged =
-        fingerprint([...(current.useCases ?? [])].sort()) !==
-        fingerprint([...(desired.useCases ?? [])].sort());
-      const conditionsChanged = fingerprint(current.conditions) !== fingerprint(desired.conditions);
+        stablePrunedJson([...(current.useCases ?? [])].sort()) !==
+        stablePrunedJson([...(desired.useCases ?? [])].sort());
+      const conditionsChanged =
+        stablePrunedJson(current.conditions) !== stablePrunedJson(desired.conditions);
       if (displayChanged || useCasesChanged || conditionsChanged) {
         current = yield* discoveryengine.patchProjectsLocationsDataStoresControls({
           ...desired,

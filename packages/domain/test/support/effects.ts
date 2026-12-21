@@ -97,6 +97,24 @@ export const effectCases: ReadonlyArray<EffectCase> = [
       'one.pipe(Effect.catchTag("Nope", () => Effect.succeed(2)), Effect.map((n) => "untouched" + n))',
   },
   {
+    rows: ["library:Effect.mapError"],
+    effect:
+      'nope.pipe(Effect.mapError((error) => "mapped " + error._tag), Effect.catch((error) => Effect.succeed(error)))',
+  },
+  {
+    rows: ["library:Effect.mapError"],
+    effect: 'one.pipe(Effect.mapError(() => "never"), Effect.map((n) => "kept" + n))',
+  },
+  {
+    rows: ["library:Effect.fromResult", "library:Result.succeed"],
+    effect: 'Effect.fromResult(Result.succeed("held"))',
+  },
+  {
+    rows: ["library:Effect.fromResult", "library:Result.fail"],
+    effect:
+      'Effect.fromResult(Result.fail("failed")).pipe(Effect.catch((error) => Effect.succeed("caught " + error)))',
+  },
+  {
     rows: ["library:Effect.catch"],
     effect: 'nope.pipe(Effect.catch((error) => Effect.succeed("any " + error._tag)))',
   },

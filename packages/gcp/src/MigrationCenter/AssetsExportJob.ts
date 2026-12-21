@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -12,7 +13,6 @@ import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
-  fingerprint,
   hasAlchemyLabelMap,
   locationParent,
   normalizeLocation,
@@ -268,7 +268,7 @@ export const AssetsExportJobProvider = () =>
       if (!isResolved(news)) return undefined;
       const env = yield* GcpEnvironment.current;
       const payloadChanged =
-        fingerprint({
+        stablePrunedJson({
           fileFormat: news.fileFormat ?? DEFAULT_FORMAT,
           filter: news.filter,
           showHidden: news.showHidden === true,
@@ -277,7 +277,7 @@ export const AssetsExportJobProvider = () =>
           performanceDataMaxDays: news.performanceDataMaxDays,
           labels: news.labels ?? {},
         }) !==
-        fingerprint({
+        stablePrunedJson({
           fileFormat: olds?.fileFormat ?? output?.fileFormat ?? DEFAULT_FORMAT,
           filter: olds?.filter ?? output?.filter,
           showHidden: (olds?.showHidden ?? output?.showHidden) === true,
