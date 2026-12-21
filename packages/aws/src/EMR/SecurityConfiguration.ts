@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stableJsonDocument } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
@@ -113,31 +114,6 @@ export const SecurityConfiguration = Resource<SecurityConfiguration>(
 const toDocument = (doc: Record<string, unknown> | string): string =>
   typeof doc === "string" ? doc : JSON.stringify(doc);
 
-/** Key-order-insensitive canonical form for content comparison. */
-const stableStringify = (value: unknown): string => {
-  if (Array.isArray(value)) {
-    return `[${value.map(stableStringify).join(",")}]`;
-  }
-  if (value !== null && typeof value === "object") {
-    return `{${Object.keys(value as Record<string, unknown>)
-      .sort()
-      .map(
-        (key) =>
-          `${JSON.stringify(key)}:${stableStringify((value as Record<string, unknown>)[key])}`,
-      )
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
-};
-
-const canonicalDocument = (doc: string): string => {
-  try {
-    return stableStringify(JSON.parse(doc));
-  } catch {
-    return doc;
-  }
-};
-
 export const SecurityConfigurationProvider = () =>
   Provider.effect(
     SecurityConfiguration,
@@ -202,7 +178,7 @@ export const SecurityConfigurationProvider = () =>
           //      race, not a failure.
           if (
             observed?.SecurityConfiguration !== undefined &&
-            canonicalDocument(observed.SecurityConfiguration) !== canonicalDocument(desired)
+            stableJsonDocument(observed.SecurityConfiguration) !== stableJsonDocument(desired)
           ) {
             yield* emr
               .deleteSecurityConfiguration({ Name: name })
@@ -210,7 +186,7 @@ export const SecurityConfigurationProvider = () =>
           }
           if (
             observed?.SecurityConfiguration === undefined ||
-            canonicalDocument(observed.SecurityConfiguration) !== canonicalDocument(desired)
+            stableJsonDocument(observed.SecurityConfiguration) !== stableJsonDocument(desired)
           ) {
             yield* emr
               .createSecurityConfiguration({

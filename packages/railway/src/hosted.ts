@@ -206,29 +206,14 @@ await Effect.runPromise(
 );
 `;
 
-/** Flatten a binding/env leaf into an env string. Unwraps Redacted. */
+/**
+ * A prop leaf as a string: a `Redacted` unwrapped, `undefined` for an empty
+ * string or a value that hasn't resolved yet (an `Output` during precreate).
+ */
 export const plainEnvValue = (value: unknown): string | undefined => {
   if (value === undefined || value === null) return undefined;
   if (Redacted.isRedacted(value)) return value.pipe(Redacted.value, plainEnvValue);
-  if (typeof value === "string") {
-    if (value.startsWith("{")) {
-      try {
-        const parsed: unknown = JSON.parse(value);
-        if (
-          typeof parsed === "object" &&
-          parsed !== null &&
-          (parsed as { _tag?: unknown })._tag === "Redacted" &&
-          typeof (parsed as { value?: unknown }).value === "string"
-        ) {
-          const inner = (parsed as { value: string }).value;
-          return inner.length > 0 ? inner : undefined;
-        }
-      } catch {
-        // plain string that happens to start with `{`
-      }
-    }
-    return value.length > 0 ? value : undefined;
-  }
+  if (typeof value === "string") return value.length > 0 ? value : undefined;
   if (typeof value === "number" || typeof value === "boolean") {
     return String(value);
   }

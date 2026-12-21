@@ -1,4 +1,4 @@
-import type * as preview from "@distilled.cloud/aws/unstable/sagemaker";
+import type * as sagemaker from "@distilled.cloud/aws/sagemaker";
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
 import type { ModelMonitorConfig } from "./ModelMonitorConfig.ts";
@@ -26,7 +26,10 @@ export interface GetModelMonitorConfig extends Binding.Service<
   <T extends ModelMonitorConfig>(
     monitor: T,
   ) => Effect.Effect<
-    () => Effect.Effect<preview.GetModelMonitorConfigResponse, preview.GetModelMonitorConfigError>
+    () => Effect.Effect<
+      sagemaker.GetModelMonitorConfigResponse,
+      sagemaker.GetModelMonitorConfigError
+    >
   >
 > {}
 export const GetModelMonitorConfig = Binding.Service<GetModelMonitorConfig>(

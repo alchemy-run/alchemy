@@ -3,6 +3,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -14,7 +15,6 @@ import {
   encodeOwnership,
   expandParent,
   fieldMask,
-  fingerprint,
   hasOwnershipMarker,
   lastSegment,
   locationParent,
@@ -314,7 +314,8 @@ export const SourceProvider = () =>
 
       const descriptionChanged = (current.description ?? "") !== description;
       const displayNameChanged = (current.displayName ?? "") !== displayName;
-      const priorityChanged = fingerprint(current.priority) !== fingerprint(news.priority);
+      const priorityChanged =
+        stablePrunedJson(current.priority) !== stablePrunedJson(news.priority);
       const mask = fieldMask([
         descriptionChanged && "description",
         displayNameChanged && "displayName",

@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DataplexNotResolved,
   collectPages,
-  fingerprint,
   hasAlchemyLabelMap,
   listAtLocation,
   normalizeLocation,
@@ -317,7 +317,8 @@ export const DataDomainProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const displayNameChanged = (current.displayName ?? "") !== news.displayName;
-      const contactsChanged = fingerprint(current.contacts) !== fingerprint(news.contacts);
+      const contactsChanged =
+        stablePrunedJson(current.contacts) !== stablePrunedJson(news.contacts);
 
       if (labelsChanged || descriptionChanged || displayNameChanged || contactsChanged) {
         const operation = yield* dataplex.patchProjectsLocationsDataDomains({

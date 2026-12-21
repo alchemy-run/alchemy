@@ -56,7 +56,7 @@ const HarnessLive = Layer.mergeAll(ClaudeCode.Harness(), ClaudeCode.CodingTools,
   Layer.provideMerge(
     Layer.mergeAll(
       // every Sandboxes Layer takes an AI.Workspaces; this one mounts session storage on Base
-      AIAWS.Sandboxes(Base).pipe(Layer.provide(AIAWS.AgentCoreWorkspaces())),
+      AIAWS.AgentCoreSandboxes(Base).pipe(Layer.provide(AIAWS.AgentCoreWorkspaces())),
       AIAWS.Model(Smart, { model: "us.anthropic.claude-sonnet-5-5" }),
     ),
   ),
@@ -202,9 +202,11 @@ export const SandboxLive = AIBoat.Sandboxes(
 ).pipe(Layer.provide(AI.EphemeralWorkspaces));
 ```
 
-E2B, Daytona, Modal, Archil and AWS (AgentCore Runtime sessions) have the same Layer under `@alchemy.run/ai/<Platform>`. On Cloudflare Containers it is `AICloudflare.Sandboxes(Base).pipe(Layer.provide(AI.EphemeralWorkspaces))`, given a `Cloudflare.Container` a Durable Object schedules, and it needs no key. Only tools that use `AI.Sandbox`, and the coding tools, need one.
+E2B, Daytona, Modal, Archil and AWS (AgentCore Runtime sessions) have the same Layer under `@alchemy.run/ai/<Platform>`. On Cloudflare Containers it is `AICloudflare.Sandboxes(Base).pipe(Layer.provide(AICloudflare.SnapshotWorkspaces()))`, given a `Cloudflare.Container` a Durable Object schedules, and it needs no key. Only tools that use `AI.Sandbox`, and the coding tools, need one.
 
-More: [Say where sandboxes run](https://alchemy.run/ai/sandboxes#say-where-sandboxes-run).
+To keep a sandbox's files past the sandbox, provide the platform's storage Layer instead of `AI.EphemeralWorkspaces`: `AIDaytona.VolumeWorkspaces(volume)`, `AIModal.VolumeWorkspaces(volume)`, `AIE2B.VolumeWorkspaces(volume)`.
+
+More: [Say where sandboxes run](https://alchemy.run/ai/sandboxes#say-where-sandboxes-run), [Choose where files live](https://alchemy.run/ai/workspaces#choose-where-files-live).
 
 ## Sessions survive eviction
 

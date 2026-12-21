@@ -1,5 +1,7 @@
 import * as control from "@distilled.cloud/aws/credentialbroker-control";
 import { diffTags } from "alchemy/Tags";
+import { revealDeep } from "alchemy/Util/Redaction";
+import { stableJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -38,24 +40,7 @@ export const isTransitional = (status: string): boolean =>
  * API never returns credential values, so they can't be compared with what
  * the cloud holds.
  */
-export const fingerprint = (value: unknown): string => JSON.stringify(canonical(value)) ?? "";
-
-// `JSON.stringify` calls a Redacted's `toJSON` ("<redacted>") before any
-// replacer sees it, so unwrap by walking the value instead.
-const canonical = (value: unknown): unknown => {
-  if (Redacted.isRedacted(value)) {
-    const plain = Redacted.value(value);
-    return canonical(plain);
-  }
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([, item]) => item !== undefined)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, item]) => [key, canonical(item)]),
-  );
-};
+export const fingerprint = (value: unknown): string => stableJson(revealDeep(value));
 
 /** The observed tags of a pool or provider, by ARN. A resource that is gone has none. */
 export const readCredentialBrokerTags = Effect.fn(function* (resourceArn: string) {

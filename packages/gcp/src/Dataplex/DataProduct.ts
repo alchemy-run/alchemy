@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   DataplexNotResolved,
   collectPages,
-  fingerprint,
   hasAlchemyLabelMap,
   listAtLocation,
   normalizeLocation,
@@ -321,12 +321,14 @@ export const DataProductProvider = () =>
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const displayNameChanged = (current.displayName ?? "") !== news.displayName;
       const ownersChanged =
-        fingerprint([...(current.ownerEmails ?? [])].sort()) !==
-        fingerprint([...(news.ownerEmails ?? [])].sort());
+        stablePrunedJson([...(current.ownerEmails ?? [])].sort()) !==
+        stablePrunedJson([...(news.ownerEmails ?? [])].sort());
       const iconChanged = (current.icon ?? "") !== (news.icon ?? "");
-      const groupsChanged = fingerprint(current.accessGroups) !== fingerprint(news.accessGroups);
+      const groupsChanged =
+        stablePrunedJson(current.accessGroups) !== stablePrunedJson(news.accessGroups);
       const approvalChanged =
-        fingerprint(current.accessApprovalConfig) !== fingerprint(news.accessApprovalConfig);
+        stablePrunedJson(current.accessApprovalConfig) !==
+        stablePrunedJson(news.accessApprovalConfig);
 
       if (
         labelsChanged ||

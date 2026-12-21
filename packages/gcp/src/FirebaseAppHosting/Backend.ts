@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -13,7 +14,6 @@ import type { Providers } from "../Providers.ts";
 import {
   defaultServiceAccount,
   fieldMask,
-  fingerprint,
   listAtLocation,
   listLabeledPages,
   MAX_BACKEND_ID_LENGTH,
@@ -431,14 +431,15 @@ export const BackendProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const mask = fieldMask([
         (upsert.length > 0 || removed.length > 0) && "labels",
-        fingerprint(stringMap(current.annotations)) !== fingerprint(desiredAnnotations) &&
+        stablePrunedJson(stringMap(current.annotations)) !== stablePrunedJson(desiredAnnotations) &&
           "annotations",
         !sameText(current.displayName, news.displayName) && "displayName",
         !sameText(current.serviceAccount, desiredServiceAccount) && "serviceAccount",
         !sameText(current.appId, news.appId) && "appId",
         !sameText(current.environment, news.environment) && "environment",
         !sameBool(current.requestLogsDisabled, desiredLogsDisabled) && "requestLogsDisabled",
-        fingerprint(toCodebase(current.codebase)) !== fingerprint(news.codebase) && "codebase",
+        stablePrunedJson(toCodebase(current.codebase)) !== stablePrunedJson(news.codebase) &&
+          "codebase",
       ]);
 
       if (mask.length > 0) {
