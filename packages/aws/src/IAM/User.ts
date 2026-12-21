@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import { parsePolicyDocument, stringifyPolicyDocument, toTagRecord } from "./common.ts";
-import type { PolicyDocument } from "./Policy.ts";
+import { policyDocumentsEqual, type PolicyDocument } from "./Policy.ts";
 
 export class UserConflict extends Data.TaggedError("UserConflict")<{
   readonly message: string;
@@ -203,7 +203,8 @@ export const UserProvider = () =>
         news: Record<string, PolicyDocument>;
       }) {
         for (const [policyName, document] of Object.entries(news)) {
-          if (JSON.stringify(olds[policyName] ?? null) !== JSON.stringify(document)) {
+          const observed = olds[policyName];
+          if (observed === undefined || !policyDocumentsEqual(observed, document)) {
             yield* iam.putUserPolicy({
               UserName: userName,
               PolicyName: policyName,

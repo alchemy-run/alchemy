@@ -50,6 +50,7 @@ export { findEphemeralPort, resolveViteDevPort } from "./DevPort.ts";
 export {
   NODE_BUNDLE_CONDITIONS,
   NODE_DEFAULT_PORT,
+  NODE_HEALTH_PATH,
   NODE_SERVE_ENTRY_FILE_NAME,
   makeNodeServeEntrySource,
   pinNodeServeModule,
@@ -81,3 +82,5 @@ export {
   resolveInstalledPackageVersion,
   resolveProjectPackageDirectory,
 } from "./Loader.ts";
+export { chainInputSourcemaps, finishSourcemapOptions } from "./Sourcemaps.ts";
+export type { ServerSourcemap } from "./Sourcemaps.ts";

@@ -209,7 +209,7 @@ export const makeReadSecretClient = Effect.gen(function* () {
           message: `Key Vault secret ${where.secretName} has no value`,
         });
       }
-      return Redacted.isRedacted(bundle.value) ? bundle.value : Redacted.make(bundle.value);
+      return bundle.value;
     }),
     versions: Effect.fn(`${address.tag}.versions`)(function* () {
       const where = yield* address.at;
@@ -224,13 +224,13 @@ export const makeWriteSecretClient = Effect.gen(function* () {
   const updateSecret = yield* AzureBindings.withCredentials(secrets.UpdateSecret);
   return (address: SecretAddress): WriteSecretClient => ({
     set: Effect.fn(`${address.tag}.set`)(function* (
-      value: string | Redacted.Redacted<string>,
+      value: Redacted.Redacted<string>,
       options?: SecretWriteOptions,
     ) {
       const where = yield* address.at;
       const bundle = yield* setSecret({
         ...where,
-        value: Redacted.isRedacted(value) ? Redacted.value(value) : value,
+        value,
         contentType: options?.contentType,
         tags: options?.tags,
         attributes: attributesOf(options),

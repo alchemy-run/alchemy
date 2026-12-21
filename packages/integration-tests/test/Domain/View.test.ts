@@ -79,14 +79,16 @@ const held = () => {
  * Drain the platform until `fiber` answers. One drain is not enough: on a
  * busy machine the command may not have committed when the first one runs.
  */
-const joinSettling = <A, E>(settle: Effect.Effect<void>, fiber: Fiber.Fiber<A, E>) =>
-  Effect.gen(function* () {
-    while (fiber.pollUnsafe() === undefined) {
-      yield* settle;
-      yield* Effect.sleep("5 millis");
-    }
-    return yield* Fiber.join(fiber);
-  });
+const joinSettling = Effect.fn(function* <A, E>(
+  settle: Effect.Effect<void>,
+  fiber: Fiber.Fiber<A, E>,
+) {
+  while (fiber.pollUnsafe() === undefined) {
+    yield* settle;
+    yield* Effect.sleep("5 millis");
+  }
+  return yield* Fiber.join(fiber);
+});
 
 /**
  * A command answers at the commit, before the view has it. With
@@ -94,68 +96,66 @@ const joinSettling = <A, E>(settle: Effect.Effect<void>, fiber: Fiber.Fiber<A, E
  * read by any client after the answer includes it. A client built with
  * `Domain.DefaultConsistency` set to `"strong"` waits on every command.
  */
-const answersOnceApplied = (
+const answersOnceApplied = Effect.fn(function* (
   settle: Effect.Effect<void>,
   another: typeof CounterApi.clientInProcess,
-) =>
-  Effect.gen(function* () {
-    const api = yield* CounterApi.Client;
-    const other = yield* another;
-    const strong = yield* another.pipe(Effect.provideService(Domain.DefaultConsistency, "strong"));
-    // The deploy is done: the view has its (empty) history.
-    yield* settle;
-    // Unless asked to wait, the command answers before the view has it.
-    const eventual = yield* api.Increment({ id: "c-1", by: 2 });
-    expect(eventual.version).toBe(1);
-    expect(yield* other.Totals.get("c-1")).toBeNull();
-    // A read can still wait for that write by its receipt.
-    const read = yield* other.Totals.get("c-1", { atLeast: eventual }).pipe(Effect.forkChild);
-    expect(yield* joinSettling(settle, read)).toEqual({ total: 2 });
-    const sent = yield* api
-      .Increment({ id: "c-1", by: 1 }, { consistency: "strong" })
-      .pipe(Effect.forkChild);
-    yield* Effect.sleep("100 millis");
-    // Nothing is delivered until the platform drains: the command is still waiting.
-    expect(sent.pollUnsafe()).toBeUndefined();
-    expect((yield* joinSettling(settle, sent)).version).toBe(2);
-    // Another client, with no receipt, reads it.
-    expect(yield* other.Totals.get("c-1")).toEqual({ total: 3 });
-    // A client that is strong by default waits with nothing passed.
-    const byDefault = yield* strong.Increment({ id: "c-1", by: 4 }).pipe(Effect.forkChild);
-    yield* Effect.sleep("100 millis");
-    expect(byDefault.pollUnsafe()).toBeUndefined();
-    expect((yield* joinSettling(settle, byDefault)).version).toBe(3);
-    expect(yield* other.Totals.get("c-1")).toEqual({ total: 7 });
-    // A call on it can still answer at the commit.
-    const fast = yield* strong.Increment({ id: "c-1", by: 8 }, { consistency: "eventual" });
-    expect(fast.version).toBe(4);
-    expect(yield* other.Totals.get("c-1")).toEqual({ total: 7 });
-  });
+) {
+  const api = yield* CounterApi.Client;
+  const other = yield* another;
+  const strong = yield* another.pipe(Effect.provideService(Domain.DefaultConsistency, "strong"));
+  // The deploy is done: the view has its (empty) history.
+  yield* settle;
+  // Unless asked to wait, the command answers before the view has it.
+  const eventual = yield* api.Increment({ id: "c-1", by: 2 });
+  expect(eventual.version).toBe(1);
+  expect(yield* other.Totals.get("c-1")).toBeNull();
+  // A read can still wait for that write by its receipt.
+  const read = yield* other.Totals.get("c-1", { atLeast: eventual }).pipe(Effect.forkChild);
+  expect(yield* joinSettling(settle, read)).toEqual({ total: 2 });
+  const sent = yield* api
+    .Increment({ id: "c-1", by: 1 }, { consistency: "strong" })
+    .pipe(Effect.forkChild);
+  yield* Effect.sleep("100 millis");
+  // Nothing is delivered until the platform drains: the command is still waiting.
+  expect(sent.pollUnsafe()).toBeUndefined();
+  expect((yield* joinSettling(settle, sent)).version).toBe(2);
+  // Another client, with no receipt, reads it.
+  expect(yield* other.Totals.get("c-1")).toEqual({ total: 3 });
+  // A client that is strong by default waits with nothing passed.
+  const byDefault = yield* strong.Increment({ id: "c-1", by: 4 }).pipe(Effect.forkChild);
+  yield* Effect.sleep("100 millis");
+  expect(byDefault.pollUnsafe()).toBeUndefined();
+  expect((yield* joinSettling(settle, byDefault)).version).toBe(3);
+  expect(yield* other.Totals.get("c-1")).toEqual({ total: 7 });
+  // A call on it can still answer at the commit.
+  const fast = yield* strong.Increment({ id: "c-1", by: 8 }, { consistency: "eventual" });
+  expect(fast.version).toBe(4);
+  expect(yield* other.Totals.get("c-1")).toEqual({ total: 7 });
+});
 
 /** A command, and each read that waits for it, on a view that never applies it. */
-const neverCaughtUp = (settle: Effect.Effect<void>) =>
-  Effect.gen(function* () {
-    const api = yield* CounterApi.Client;
-    // The deploy is done: the view has its (empty) history.
-    yield* settle;
-    // The command is committed, and says the view is behind.
-    const command = yield* Effect.flip(
-      api.Increment({ id: "c-3", by: 1 }, { commandId: "i-1", consistency: "strong" }),
-    );
-    // Sent again under its id, without waiting, it answers with its receipt.
-    const receipt = yield* api.Increment({ id: "c-3", by: 1 }, { commandId: "i-1" });
-    expect(receipt.version).toBe(1);
-    const atLeast = { stream: receipt.stream, version: receipt.version };
-    const reads = yield* Effect.all(
-      [
-        Effect.flip(api.Totals.snapshot("c-3", { atLeast })),
-        Effect.flip(api.Totals.get("c-3", { atLeast })),
-        Effect.flip(api.Totals.list("c-3", { atLeast })),
-      ],
-      { concurrency: "unbounded" },
-    );
-    return [command, ...reads];
-  });
+const neverCaughtUp = Effect.fn(function* (settle: Effect.Effect<void>) {
+  const api = yield* CounterApi.Client;
+  // The deploy is done: the view has its (empty) history.
+  yield* settle;
+  // The command is committed, and says the view is behind.
+  const command = yield* Effect.flip(
+    api.Increment({ id: "c-3", by: 1 }, { commandId: "i-1", consistency: "strong" }),
+  );
+  // Sent again under its id, without waiting, it answers with its receipt.
+  const receipt = yield* api.Increment({ id: "c-3", by: 1 }, { commandId: "i-1" });
+  expect(receipt.version).toBe(1);
+  const atLeast = { stream: receipt.stream, version: receipt.version };
+  const reads = yield* Effect.all(
+    [
+      Effect.flip(api.Totals.snapshot("c-3", { atLeast })),
+      Effect.flip(api.Totals.get("c-3", { atLeast })),
+      Effect.flip(api.Totals.list("c-3", { atLeast })),
+    ],
+    { concurrency: "unbounded" },
+  );
+  return [command, ...reads];
+});
 
 /**
  * A snapshot says the last fact it reflects: the source stream and seq of the

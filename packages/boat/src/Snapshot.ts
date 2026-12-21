@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { sha256Object } from "alchemy/Util/sha256";
+import { shellQuote } from "alchemy/Util/shell";
 import * as Effect from "effect/Effect";
 import { SnapshotSetupFailed } from "./Errors.ts";
 import { declarable } from "./internal/Declared.ts";
@@ -156,9 +157,6 @@ const toAttributes = (snapshot: boat.SavedSnapshot, setupHash: string): Snapshot
   setupHash,
 });
 
-/** POSIX single quotes: the value verbatim. */
-const quote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
-
 /**
  * Starts a setup sandbox (from `from`, with none of the account's secrets),
  * runs the commands, saves it as `name`, and always deletes the sandbox.
@@ -176,7 +174,7 @@ const takeSnapshot = Effect.fn(function* (id: string, name: string, props: Snaps
     ({ sandbox }) =>
       Effect.gen(function* () {
         const exports = Object.entries(props.env ?? {})
-          .map(([key, value]) => `export ${key}=${quote(value)}; `)
+          .map(([key, value]) => `export ${key}=${shellQuote(value)}; `)
           .join("");
         for (const command of props.run) {
           const result = yield* boat.executeSandboxCommand({

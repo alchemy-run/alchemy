@@ -1,6 +1,7 @@
-import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode";
+import type { CodemodeRunOptions, CodemodeSandboxBase } from "@earendil-works/pi-codemode";
 import { parse, type Program as SyntaxTree } from "acorn";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { messageOf } from "alchemy/Util/error";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -18,11 +19,6 @@ export class CodeModeError extends Data.TaggedError("CodeModeError")<{
   readonly message: string;
   readonly cause?: unknown;
 }> {}
-
-const messageOf = (cause: unknown): string =>
-  cause !== null && typeof cause === "object" && "message" in cause
-    ? String((cause as { message: unknown }).message)
-    : String(cause);
 
 const load = <A>(run: () => Promise<A>): Effect.Effect<A, CodeModeError> =>
   Effect.tryPromise({
@@ -130,6 +126,10 @@ export const isCodeMode = (u: unknown): u is CodeModeGroup =>
  * Provide how programs are written and where they run:
  * `AI.CodeModeAsync` or `AI.CodeModeEffect`, over an `AI.Eval`.
  *
+ * In an `AI.Process` prompt, a Domain command or view can appear directly
+ * in `AI.CodeMode(...)` or inside an `AI.ToolGroup` passed to it.
+ *
+ * ### Choosing which tools a program can call
  * **Example:** Files and shell as direct calls, your tools from programs
  * ```typescript
  * const harness = yield* Pi.Harness({
@@ -708,18 +708,43 @@ export const CodeModeEffect: Layer.Layer<CodeModeConvention, never, Eval> = Laye
  * Node or Bun (a Fly Machine, an ECS task, a container). The VM is
  * deterministic, so on Pi a program resumes after a restart.
  *
+ * ### Limiting execution time
+ * **Example:** Give each run at most one second
+ * ```typescript
+ * const CodeModeLive = AI.CodeModeAsync.pipe(
+ *   Layer.provide(AI.EvalQuickJS({ timeoutMs: 1000 })),
+ * );
+ * ```
+ *
  * @layer
  * @provides AI.Eval
  */
 export const EvalQuickJS = (
-  options: { readonly timeoutMs?: number; readonly memoryLimitBytes?: number } = {},
+  options: {
+    /**
+     * Maximum milliseconds per run, including each replay on Pi. A shorter
+     * Pi deadline still wins. Omit to leave Pi's deadline unchanged.
+     * @default 300000 for direct evaluation; no additional limit on Pi
+     */
+    readonly timeoutMs?: number;
+    /** Maximum QuickJS heap size in bytes. Omit for no explicit heap limit. */
+    readonly memoryLimitBytes?: number;
+  } = {},
 ): Layer.Layer<Eval> =>
   Layer.succeed(
     Eval,
     quickJSEvaluator(
       load(async () => {
         const { CodemodeSandbox } = await import("@earendil-works/pi-codemode");
-        return new CodemodeSandbox(options);
+        const cap = options.timeoutMs;
+        if (cap === undefined) return new CodemodeSandbox(options);
+        return new (class extends CodemodeSandbox {
+          override start(code: string, run: CodemodeRunOptions) {
+            const timeoutMs =
+              run.timeoutMs !== undefined && run.timeoutMs < cap ? run.timeoutMs : cap;
+            return super.start(code, { ...run, timeoutMs });
+          }
+        })(options);
       }),
     ),
   );

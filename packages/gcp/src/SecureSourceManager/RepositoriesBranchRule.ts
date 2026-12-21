@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
@@ -15,7 +16,6 @@ import {
   desiredAnnotations,
   expandName,
   fieldMask,
-  fingerprint,
   forEachRepository,
   hasAlchemyLabelMap,
   normalizeLocation,
@@ -48,7 +48,7 @@ export type RepositoriesBranchRuleProps = {
   repository: string;
   /**
    * Region used when `repository` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -445,8 +445,8 @@ export const RepositoriesBranchRuleProvider = () =>
           "requireCommentsResolved",
         (current.requireCodeOwnerApproval === true) !== (news.requireCodeOwnerApproval === true) &&
           "requireCodeOwnerApproval",
-        fingerprint(toChecks(current.requiredStatusChecks)) !== fingerprint(requiredStatusChecks) &&
-          "requiredStatusChecks",
+        stablePrunedJson(toChecks(current.requiredStatusChecks)) !==
+          stablePrunedJson(requiredStatusChecks) && "requiredStatusChecks",
       ]);
 
       if (mask.length > 0) {

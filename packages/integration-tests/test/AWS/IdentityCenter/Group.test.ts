@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -31,8 +32,8 @@ test.provider.skipIf(SKIP_IDENTITY_CENTER)(
       const group = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Group("ListGroup", {
-            displayName: "alchemy-list-test-group",
-            description: "Group used to verify list() enumeration",
+            displayName: Redacted.make("alchemy-list-test-group"),
+            description: Redacted.make("Group used to verify list() enumeration"),
           });
         }),
       );

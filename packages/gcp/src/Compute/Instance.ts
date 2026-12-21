@@ -52,8 +52,9 @@ export type InstanceProps = {
    */
   zone?: string;
   /**
-   * Machine type short name (`e2-micro`) or partial/full URL. Immutable —
-   * changing it replaces the instance.
+   * Machine type short name (`e2-micro`) or partial/full URL. Changing it
+   * stops a running instance, sets the new type and starts it again; a
+   * stopped instance stays stopped.
    * @default "e2-micro"
    */
   machineType?: string;
@@ -702,13 +703,8 @@ export const InstanceProvider = () =>
       if (previousName !== undefined && nextName !== undefined && previousName !== nextName) {
         return { action: "replace" as const, deleteFirst: true };
       }
-      const previousType = lastSegment(olds?.machineType ?? DEFAULT_MACHINE_TYPE);
-      const nextType = lastSegment(news.machineType ?? DEFAULT_MACHINE_TYPE);
-      if (olds !== undefined && previousType !== nextType) {
-        return { action: "replace" as const, deleteFirst: true };
-      }
       // setServiceAccount and updateShieldedInstanceConfig are only permitted
-      // on a TERMINATED VM, and we never stop a user's VM, so these replace.
+      // on a TERMINATED VM, so these replace rather than stop the VM.
       // When the previous props never declared them, diff against the
       // observed VM instead so spelling out what already runs is a no-op.
       // The observed account counts too: a VM whose account an update could
@@ -835,6 +831,25 @@ export const InstanceProvider = () =>
 
       if (current === undefined) {
         return yield* new InstanceNotResolved({ instanceName, zone });
+      }
+
+      // setMachineType needs a stopped VM: stop a running one, then restart it.
+      const desiredType = lastSegment(news.machineType ?? DEFAULT_MACHINE_TYPE);
+      if (lastSegment(current.machineType) !== desiredType) {
+        const target = { project: env.project, zone, instance: instanceName };
+        const apply = <E, R>(op: Effect.Effect<compute.Operation, E, R>) =>
+          applyZoneOp(env.project, zone, op);
+        const running =
+          (yield* waitUntilSettled(env.project, zone, instanceName)).status === "RUNNING";
+        if (running) yield* apply(compute.stopInstances(target));
+        yield* apply(
+          compute.setMachineTypeInstances({
+            ...target,
+            machineType: machineTypeUrl(zone, desiredType),
+          }),
+        );
+        if (running) yield* apply(compute.startInstances(target));
+        current = yield* waitUntilSettled(env.project, zone, instanceName);
       }
 
       const observedLabels = tagRecord(current.labels);

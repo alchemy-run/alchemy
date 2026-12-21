@@ -1,8 +1,11 @@
 import * as agentidentity from "@distilled.cloud/gcp/agentidentity_v1";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { tagRecord } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { ALCHEMY_LABEL_PREFIX, stripInternalLabels } from "../Labels.ts";
 
@@ -86,34 +89,12 @@ export const hasAlchemyLabelMap = (labels: Record<string, string | undefined> | 
 export const sameText = (left: string | undefined, right: string | undefined) =>
   (left ?? "") === (right ?? "");
 
-const canonical = (value: unknown): unknown => {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === "boolean" || typeof value === "number") return value;
-  if (typeof value === "string") {
-    return value.length === 0 ? undefined : value;
-  }
-  if (Array.isArray(value)) {
-    const items = value.map(canonical).filter((item) => item !== undefined);
-    return items.length === 0 ? undefined : items;
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .map(([key, item]) => [key, canonical(item)] as const)
-      .filter(([, item]) => item !== undefined)
-      .sort(([left], [right]) => left.localeCompare(right));
-    if (entries.length === 0) return undefined;
-    return Object.fromEntries(entries);
-  }
-  return undefined;
-};
-
-export const fingerprint = (value: unknown): string => JSON.stringify(canonical(value) ?? null);
-
 export const sameStringList = (
   left: readonly string[] | undefined,
   right: readonly string[] | undefined,
 ) =>
-  fingerprint([...(left ?? [])].slice().sort()) === fingerprint([...(right ?? [])].slice().sort());
+  stablePrunedJson([...(left ?? [])].slice().sort()) ===
+  stablePrunedJson([...(right ?? [])].slice().sort());
 
 export const fieldMask = (fields: Array<string | false | undefined>) =>
   fields.filter((field): field is string => typeof field === "string").join(",");
@@ -125,7 +106,7 @@ export const clipDescription = (description: string | undefined) => {
 
 export type ThreeLeggedOAuthParams = {
   clientId?: string;
-  clientSecret?: string;
+  clientSecret?: Redacted.Redacted<string>;
   authorizationUrl?: string;
   tokenUrl?: string;
   defaultContinueUri?: string;
@@ -134,12 +115,12 @@ export type ThreeLeggedOAuthParams = {
 
 export type TwoLeggedOAuthParams = {
   clientId?: string;
-  clientSecret?: string;
+  clientSecret?: Redacted.Redacted<string>;
   tokenUrl?: string;
 };
 
 export type ApiKeyParams = {
-  apiKey?: string;
+  apiKey?: Redacted.Redacted<string>;
 };
 
 export type AuthProviderTypeParams = {
@@ -191,13 +172,13 @@ export const hasSecretUpdate = (
 ) => {
   if (news === undefined || olds === undefined) return false;
   const apiKeyChanged =
-    news.apiKey?.apiKey !== undefined && news.apiKey.apiKey !== olds.apiKey?.apiKey;
+    news.apiKey?.apiKey !== undefined && !sameValue(news.apiKey.apiKey, olds.apiKey?.apiKey);
   const threeSecretChanged =
     news.threeLeggedOauth?.clientSecret !== undefined &&
-    news.threeLeggedOauth.clientSecret !== olds.threeLeggedOauth?.clientSecret;
+    !sameValue(news.threeLeggedOauth.clientSecret, olds.threeLeggedOauth?.clientSecret);
   const twoSecretChanged =
     news.twoLeggedOauth?.clientSecret !== undefined &&
-    news.twoLeggedOauth.clientSecret !== olds.twoLeggedOauth?.clientSecret;
+    !sameValue(news.twoLeggedOauth.clientSecret, olds.twoLeggedOauth?.clientSecret);
   return apiKeyChanged || threeSecretChanged || twoSecretChanged;
 };
 
@@ -240,9 +221,22 @@ export const typeParamsBody = (
 ): agentidentity.AuthProviderTypeParams | undefined => {
   if (params === undefined) return undefined;
   return {
-    threeLeggedOauth: params.threeLeggedOauth,
-    twoLeggedOauth: params.twoLeggedOauth,
-    apiKey: params.apiKey,
+    threeLeggedOauth:
+      params.threeLeggedOauth === undefined
+        ? undefined
+        : {
+            ...params.threeLeggedOauth,
+            clientSecret: params.threeLeggedOauth.clientSecret,
+          },
+    twoLeggedOauth:
+      params.twoLeggedOauth === undefined
+        ? undefined
+        : {
+            ...params.twoLeggedOauth,
+            clientSecret: params.twoLeggedOauth.clientSecret,
+          },
+    apiKey:
+      params.apiKey === undefined ? undefined : { ...params.apiKey, apiKey: params.apiKey.apiKey },
     geAuthProvider: params.geAuthProvider === undefined ? undefined : {},
   };
 };

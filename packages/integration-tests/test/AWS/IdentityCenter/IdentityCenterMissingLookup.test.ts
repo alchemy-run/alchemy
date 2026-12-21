@@ -1,6 +1,7 @@
 import * as AWS from "@alchemy.run/aws";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { missingName } from "../../lookup.ts";
 import { expectAllMissing } from "../lookup.ts";
 
@@ -20,7 +21,7 @@ test.provider.skipIf(!process.env.ALCHEMY_TEST_IDENTITY_CENTER)(
       yield* expectAllMissing(stack, {
         "missing-group": AWS.IdentityCenter.Group.lookup({
           identityStoreId: "d-0000000000",
-          displayName: name,
+          displayName: Redacted.make(name),
         }).identityStoreId,
         "missing-permission-set": AWS.IdentityCenter.PermissionSet.lookup({ name: name })
           .permissionSetArn,

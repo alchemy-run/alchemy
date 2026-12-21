@@ -6,8 +6,7 @@ import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 
 /**
- * Lift a name input (a literal, an Output, or a Config/Effect-valued
- * name) into an Output so it can feed plan-time derivations.
+ * Lift a name input (a literal, an Output, or a Config-valued name) into an Output so it can feed plan-time derivations.
  *
  * @internal
  */

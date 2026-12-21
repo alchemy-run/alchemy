@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -13,7 +14,6 @@ import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "..
 import type { Providers } from "../Providers.ts";
 import {
   fieldMask,
-  fingerprint,
   hasAlchemyLabelMap,
   locationParent,
   normalizeLocation,
@@ -43,7 +43,7 @@ export type SourceProps = {
   /**
    * Region (`us-central1`, …). Immutable — changing it replaces the
    * source. `US-CENTRAL1` is accepted and normalized to `us-central1`.
-   * @default the stack's GCP region (`GCP.Region`, profile region, `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, profile region, `us-central1`)
    */
   location?: string;
   /**
@@ -149,8 +149,8 @@ export interface SourceLookup {
  *   aws: {
  *     awsRegion: "us-east-1",
  *     accessKeyCreds: {
- *       accessKeyId: process.env.AWS_ACCESS_KEY_ID,
- *       secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+ *       accessKeyId: yield* Config.redacted("AWS_ACCESS_KEY_ID"),
+ *       secretAccessKey: yield* Config.redacted("AWS_SECRET_ACCESS_KEY"),
  *     },
  *   },
  *   labels: { env: "test" },
@@ -163,7 +163,7 @@ export interface SourceLookup {
  *   vmware: {
  *     vcenterIp: "10.0.0.4",
  *     username: "admin",
- *     password: process.env.VCENTER_PASSWORD,
+ *     password: yield* Config.redacted("VCENTER_PASSWORD"),
  *     thumbprint: process.env.VCENTER_THUMBPRINT,
  *   },
  * });
@@ -392,15 +392,17 @@ export const SourceProvider = () =>
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const awsChanged =
         news.aws !== undefined &&
-        (fingerprint(publicAws(current.aws)) !== fingerprint(publicAws(news.aws)) ||
+        (stablePrunedJson(publicAws(current.aws)) !== stablePrunedJson(publicAws(news.aws)) ||
           news.aws.accessKeyCreds?.secretAccessKey !== undefined);
       const azureChanged =
         news.azure !== undefined &&
-        (fingerprint(publicAzure(current.azure)) !== fingerprint(publicAzure(news.azure)) ||
+        (stablePrunedJson(publicAzure(current.azure)) !==
+          stablePrunedJson(publicAzure(news.azure)) ||
           news.azure.clientSecretCreds?.clientSecret !== undefined);
       const vmwareChanged =
         news.vmware !== undefined &&
-        (fingerprint(publicVmware(current.vmware)) !== fingerprint(publicVmware(news.vmware)) ||
+        (stablePrunedJson(publicVmware(current.vmware)) !==
+          stablePrunedJson(publicVmware(news.vmware)) ||
           news.vmware.password !== undefined);
       const mask = fieldMask([
         labelsChanged && "labels",

@@ -6,9 +6,9 @@ import { alchemyMetadataKeys as keys } from "./Metadata.ts";
 const ImageSet = Schema.Array(Schema.Struct({ name: Schema.String, image: Schema.String }));
 export type ContainerImagePin = { name: string; image: string };
 
-/** Blue/green needs immutable image references that survive a crash. */
+/** Blue/green needs immutable lowercase sha256 image references that survive a crash. */
 export const isImmutableImage = (image: string): boolean =>
-  /^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-fA-F0-9]{64}$/.test(image);
+  /^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]{64}$/.test(image);
 
 const canonical = (pins: readonly ContainerImagePin[]): ContainerImagePin[] =>
   [...pins].sort((a, b) => a.name.localeCompare(b.name));

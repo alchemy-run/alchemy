@@ -9,7 +9,7 @@ export const makeReadBucketClient = (
   get: client.get,
   head: client.head,
   list: client.list,
-  presignGet: (key, options) => client.presign(key, "GET", options),
+  presignGet: client.presignGet,
 });
 
 /**

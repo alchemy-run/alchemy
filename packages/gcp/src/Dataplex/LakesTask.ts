@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { stablePrunedJson } from "alchemy/Util/stable";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -15,7 +16,6 @@ import { waitForOperation } from "./operations.ts";
 import {
   DataplexNotResolved,
   expandParent,
-  fingerprint,
   hasAlchemyLabelMap,
   isPendingState,
   listChildResources,
@@ -122,7 +122,7 @@ export type LakesTaskProps = {
   lake: string;
   /**
    * Region used when `lake` is a bare id.
-   * @default the stack's GCP region (`GCP.Region`, else the profile region, else `us-central1`)
+   * @default the stack's GCP region (`GCP.region`, else the profile region, else `us-central1`)
    */
   location?: string;
   /**
@@ -482,10 +482,13 @@ export const LakesTaskProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
       const displayNameChanged = (current.displayName ?? "") !== (news.displayName ?? "");
-      const triggerChanged = fingerprint(current.triggerSpec) !== fingerprint(triggerSpec);
-      const executionChanged = fingerprint(current.executionSpec) !== fingerprint(executionSpec);
-      const sparkChanged = fingerprint(current.spark) !== fingerprint(news.spark);
-      const notebookChanged = fingerprint(current.notebook) !== fingerprint(news.notebook);
+      const triggerChanged =
+        stablePrunedJson(current.triggerSpec) !== stablePrunedJson(triggerSpec);
+      const executionChanged =
+        stablePrunedJson(current.executionSpec) !== stablePrunedJson(executionSpec);
+      const sparkChanged = stablePrunedJson(current.spark) !== stablePrunedJson(news.spark);
+      const notebookChanged =
+        stablePrunedJson(current.notebook) !== stablePrunedJson(news.notebook);
 
       if (
         labelsChanged ||
