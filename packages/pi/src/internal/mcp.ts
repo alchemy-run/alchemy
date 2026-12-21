@@ -1,4 +1,4 @@
-import type { JsonValue } from "@earendil-works/chord";
+import type { JsonValue } from "@earendil-works/chord/json";
 import type { JsonObject, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import { messageOf } from "alchemy/Util/error";
 import type { McpClient } from "effect/ai";
