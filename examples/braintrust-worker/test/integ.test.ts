@@ -33,6 +33,15 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 600_000 });
 
 type Triage = { queue: string; logId: string; recordId: string };
 
+/** The Worker's `{ error }` tag, when the body is its JSON error. */
+const errorTagOf = (body: string) => {
+  try {
+    return (JSON.parse(body) as { error?: string }).error;
+  } catch {
+    return undefined;
+  }
+};
+
 const triage = (url: string, question: unknown) =>
   HttpClient.execute(
     HttpClientRequest.post(`${url}/tickets`).pipe(HttpClientRequest.bodyJsonUnsafe({ question })),
@@ -69,17 +78,29 @@ test(
     const { url, projectId, datasetId } = yield* stack;
     yield* getWhenReady(url);
 
-    // The Worker's Braintrust token can take a few seconds to be accepted
-    // after a fresh deploy; until then the Worker answers 502.
+    // The Worker's Braintrust token and grants can take a few seconds to be
+    // accepted after a fresh deploy; until then the Worker answers 502 with
+    // one of these tags. Any other answer fails at once.
+    const propagating = new Set(["Unauthorized", "ResourceInaccessible"]);
     const answer = (question: string) =>
       triage(url, question).pipe(
         Effect.flatMap((response) =>
           response.status === 200
             ? (response.json as Effect.Effect<unknown>)
-            : Effect.flatMap(response.text, (body) => Effect.fail(`${response.status} ${body}`)),
+            : Effect.flatMap(response.text, (body) =>
+                Effect.fail({
+                  _tag: "Rejected" as const,
+                  propagating: response.status === 502 && propagating.has(errorTagOf(body) ?? ""),
+                  message: `${response.status} ${body}`,
+                }),
+              ),
         ),
         Effect.map((body) => body as Triage),
-        Effect.retry({ schedule: Schedule.spaced("6 seconds"), times: 10 }),
+        Effect.retry({
+          schedule: Schedule.spaced("6 seconds"),
+          times: 10,
+          while: (error) => error._tag === "Rejected" && error.propagating,
+        }),
       );
 
     const billing = yield* answer("I was charged twice on my last invoice");
