@@ -59,8 +59,8 @@ const triage = (url: string, question: unknown) =>
       Effect.map(response.text, (text) => ({ status: response.status, body: jsonOf(text) })),
     ),
     Effect.flatMap((answer) =>
-      answer.body === undefined ||
-      (answer.status === 502 && PROPAGATING.has(answer.body.error ?? ""))
+      (answer.status === 404 && answer.body === undefined) ||
+      (answer.status === 502 && PROPAGATING.has(answer.body?.error ?? ""))
         ? Effect.fail({ _tag: "NotYet" as const, answer })
         : Effect.succeed(answer),
     ),
