@@ -45,8 +45,8 @@ const accepts = (key: Redacted.Redacted<string>) =>
 const expectAccepted = (key: Redacted.Redacted<string>) =>
   eventually(accepts(key), (ok) => expect(ok).toBe(true));
 
-// The deployer's own token expires, and Braintrust refuses tokens that
-// outlive it, so every test token sets an expiry.
+// Every test token sets an expiry, so one a failed run leaves behind stops
+// working on its own.
 const program = (expiresInSeconds: number, accountName?: string) =>
   Effect.gen(function* () {
     const account = yield* Braintrust.ServiceAccount("Account", { name: accountName });
@@ -80,8 +80,9 @@ test.provider(
       const plan = yield* stack.plan(program(3600));
       expect(plan.resources.Token.action).toBe("noop");
 
-      // A redeploy keeps the key Braintrust returned once.
-      const redeployed = yield* stack.deploy(program(3600));
+      // A forced redeploy runs reconcile, which keeps the key Braintrust
+      // returned once instead of minting another.
+      const redeployed = yield* stack.deploy(program(3600), { force: true });
       expect(redeployed.serviceTokenId).toBe(token.serviceTokenId);
       expect(Redacted.value(redeployed.key) === Redacted.value(token.key)).toBe(true);
 
