@@ -18,18 +18,16 @@ const AI_SECRET_READ: Grant = { objectType: "ai_secret", permission: "read" };
  * same model. Braintrust ignores it on embeddings and completions (seen
  * 2026-12-19), which pick among the readable secrets by `model`.
  */
-export const makePinnedProxyBinding =
-  <Client>(
-    binding: string,
-    client: (auth: BraintrustAuth, endpointName: Effect.Effect<string>) => Client,
-  ) =>
-  (secret: AiSecret) =>
-    Effect.gen(function* () {
-      const endpointName = yield* (secret.name as Output.Output<string, never>).asEffect();
-      return yield* makeHttpBinding({
-        binding,
-        id: aiSecretId,
-        grants: [AI_SECRET_READ],
-        client: (auth) => client(auth, endpointName),
-      })(secret);
-    });
+export const makePinnedProxyBinding = <Client>(
+  binding: string,
+  client: (auth: BraintrustAuth, endpointName: Effect.Effect<string>) => Client,
+) =>
+  Effect.fn(function* (secret: AiSecret) {
+    const endpointName = yield* (secret.name as Output.Output<string, never>).asEffect();
+    return yield* makeHttpBinding({
+      binding,
+      id: aiSecretId,
+      grants: [AI_SECRET_READ],
+      client: (auth) => client(auth, endpointName),
+    })(secret);
+  });
