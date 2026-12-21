@@ -221,10 +221,6 @@ The runners' user needs `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the cluster
 
 Run as many runners as you need, all with the same settings. They join the cluster through the database, create the model's table (unless you migrate separately), and begin the backfill of any consumer you added, so a rollout is the whole deploy.
 
-:::caution
-Only models built from plain Domain definitions are tested on `Runner.launch`. A class that uses `Binding.Service`, `Cluster.Entity` or `Cluster.Workflow` expects Alchemy's deploy to have wired it, which a runner you launch yourself skips.
-:::
-
 Four things to get right:
 
 - **Shard groups.** Every runner takes the same `shardGroup`. A cluster that runs several groups gives every runner the same `availableShardGroups`, in the same order, because Effect Cluster numbers each shard's lock by its group's place in that list.
