@@ -416,22 +416,38 @@ export const ProjectProvider = () =>
             const projectId = project.id;
             const desired = news.projectGroupIds ?? [];
             const observed = yield* projectGroupIdsOf(projectId);
-            for (const groupId of desired.filter((g) => !observed.includes(g))) {
-              yield* session.note(`Adding project ${name} to project group ${groupId}...`);
-              yield* projectGroupsApi.updateProjectGroup({
-                project_group_id: groupId,
-                add_member_projects: [projectId],
-              });
-            }
-            for (const groupId of observed.filter((g) => !desired.includes(g))) {
-              yield* session.note(`Removing project ${name} from project group ${groupId}...`);
-              yield* projectGroupsApi
-                .updateProjectGroup({
+            yield* Effect.forEach(
+              desired.filter((g) => !observed.includes(g)),
+              Effect.fn(function* (groupId) {
+                yield* session.note(`Adding project ${name} to project group ${groupId}...`);
+                yield* projectGroupsApi.updateProjectGroup({
                   project_group_id: groupId,
-                  remove_member_projects: [projectId],
-                })
-                .pipe(Effect.catchTag("ResourceInaccessible", () => Effect.void));
-            }
+                  add_member_projects: [projectId],
+                });
+              }),
+              { concurrency: 4, discard: true },
+            );
+            yield* Effect.forEach(
+              observed.filter((g) => !desired.includes(g)),
+              Effect.fn(function* (groupId) {
+                yield* session.note(`Removing project ${name} from project group ${groupId}...`);
+                // A refused removal and a group that is gone answer alike, so
+                // only a fresh read tells them apart.
+                yield* projectGroupsApi
+                  .updateProjectGroup({
+                    project_group_id: groupId,
+                    remove_member_projects: [projectId],
+                  })
+                  .pipe(
+                    Effect.catchTag("ResourceInaccessible", (error) =>
+                      Effect.flatMap(projectGroupIdsOf(projectId), (current) =>
+                        current.includes(groupId) ? Effect.fail(error) : Effect.void,
+                      ),
+                    ),
+                  );
+              }),
+              { concurrency: 4, discard: true },
+            );
           }
 
           return toAttributes(project, {
