@@ -182,81 +182,70 @@ class Postgres extends Context.Service<
   );
 }
 
-/** The gateway of a runner that is running, in the scope of the test that started it. */
-class RunnerGateway extends Context.Service<RunnerGateway, { readonly url: string }>()(
-  "test/RunnerGateway",
-) {}
-
-/** Starts a runner hosting `hosted` on `databaseUrl` and waits until its gateway answers. */
-const runnerOn = (
+/** Starts a runner hosting `hosted` on `databaseUrl`, waits until its gateway answers, and returns the gateway's URL. */
+const startRunner = (
   hosted: Layer.Layer<never, never, any>,
   databaseUrl: string,
   launch: typeof Runner.launch = Runner.launch,
 ) =>
-  Layer.effect(
-    RunnerGateway,
-    Effect.gen(function* () {
-      const gatewayPort = yield* findAvailablePort();
-      const runnerPort = yield* findAvailablePort();
-      const running = yield* launch(hosted).pipe(
-        Effect.provide(
-          Runner.layerSettings({
-            databaseUrl: Redacted.make(databaseUrl),
-            gatewayToken: TOKEN,
-            gatewayPort,
-            port: runnerPort,
-            host: "127.0.0.1",
-            listenHost: "127.0.0.1",
-            shardGroup: "unmanaged",
-          }),
-        ),
-        Effect.forkScoped,
-      );
-      const url = `http://127.0.0.1:${gatewayPort}`;
-      const http = yield* HttpClient.HttpClient;
-      const healthy = http
-        .get(`${url}/health`)
-        .pipe(Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 60 }));
-      yield* Effect.raceFirst(healthy, Fiber.join(running));
-      return { url };
-    }),
-  );
-
-/**
- * A runtime of its own for each build, as every redeployed process has, so a later version of a
- * model can be built in this process after an earlier one.
- */
-const aRuntime = (name: string) =>
-  Layer.sync(RuntimeContext, () => createHostRuntimeContext("Test.Host")(name));
-
-/** `model` as a caller that is not a runner hosts it: no database, only the gateway's URL and token. */
-const throughGateway = (model: Layer.Layer<never, never, any>, name: string) =>
-  model.pipe(
-    Layer.provide(Cluster.layerClient(name)),
-    Layer.provide(aRuntime(`${name} client`)),
-    Layer.provide(
-      Layer.unwrap(
-        Effect.map(RunnerGateway, ({ url }) => Cluster.Gateway.layer({ url, token: TOKEN })),
+  Effect.gen(function* () {
+    const gatewayPort = yield* findAvailablePort();
+    const runnerPort = yield* findAvailablePort();
+    const running = yield* launch(hosted).pipe(
+      Effect.provide(
+        Runner.layerSettings({
+          databaseUrl: Redacted.make(databaseUrl),
+          gatewayToken: TOKEN,
+          gatewayPort,
+          port: runnerPort,
+          host: "127.0.0.1",
+          listenHost: "127.0.0.1",
+          shardGroup: "unmanaged",
+        }),
       ),
+      Effect.forkScoped,
+    );
+    const url = `http://127.0.0.1:${gatewayPort}`;
+    const http = yield* HttpClient.HttpClient;
+    const healthy = http
+      .get(`${url}/health`)
+      .pipe(Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 60 }));
+    yield* Effect.raceFirst(healthy, Fiber.join(running));
+    return url;
+  });
+
+/** `model` as a runner hosts it. */
+const asRunner = (model: Layer.Layer<never, never, any>) =>
+  model.pipe(
+    Layer.provide(Cluster.layerRunner("Counting")),
+    Layer.provide(
+      Layer.sync(RuntimeContext, () => createHostRuntimeContext("Test.Host")("Counting runner")),
     ),
   );
 
-/** A runner hosting `model` on `databaseUrl`, and `model` as a client that reaches it through its gateway. */
+/** `model` as a caller that is not a runner hosts it: no database, only the gateway's URL and token. */
+const throughGateway = (model: Layer.Layer<never, never, any>, gatewayUrl: string) =>
+  model.pipe(
+    Layer.provide(Cluster.layerClient("Counting")),
+    Layer.provide(
+      Layer.sync(RuntimeContext, () => createHostRuntimeContext("Test.Host")("Counting client")),
+    ),
+    Layer.provide(Cluster.Gateway.layer({ url: gatewayUrl, token: TOKEN })),
+  );
+
+/**
+ * A runner hosting `model` on `databaseUrl`, and `model` as a client that reaches it through its gateway.
+ * Runner and client each get a runtime of their own, as a redeployed process does, so a later
+ * version of the model can be built in this process after an earlier one.
+ */
 const deployed = (
   model: Layer.Layer<never, never, any>,
   databaseUrl: string,
   launch: typeof Runner.launch = Runner.launch,
 ) =>
-  throughGateway(model, "Counting").pipe(
-    Layer.provideMerge(
-      runnerOn(
-        model.pipe(
-          Layer.provide(Cluster.layerRunner("Counting")),
-          Layer.provide(aRuntime("Counting runner")),
-        ),
-        databaseUrl,
-        launch,
-      ),
+  Layer.unwrap(
+    Effect.map(startRunner(asRunner(model), databaseUrl, launch), (gatewayUrl) =>
+      throughGateway(model, gatewayUrl),
     ),
   );
 
@@ -324,9 +313,7 @@ describe("Effect Cluster runners deployed outside Alchemy", (it) => {
         const db = yield* Postgres.create;
         const withoutDdl = yield* db.createRoleWithoutDdl;
 
-        const exit = yield* Runner.launchWithoutMigrations(
-          V1.pipe(Layer.provide(Cluster.layerRunner("Counting"))),
-        ).pipe(
+        const exit = yield* Runner.launchWithoutMigrations(asRunner(V1)).pipe(
           Effect.provide(
             Runner.layerSettings({
               databaseUrl: Redacted.make(withoutDdl.url),
@@ -425,20 +412,18 @@ describe("Effect Cluster runners deployed outside Alchemy", (it) => {
       Effect.gen(function* () {
         const db = yield* Postgres.create;
 
-        yield* Effect.gen(function* () {
-          const { url } = yield* RunnerGateway;
-          const http = yield* HttpClient.HttpClient;
+        const url = yield* startRunner(asRunner(V1), db.url);
+        const http = yield* HttpClient.HttpClient;
 
-          const health = yield* http.get(`${url}/health`);
-          const noToken = yield* http.get(`${url}/rpc`);
-          const wrongToken = yield* http.get(`${url}/rpc`, {
-            headers: { authorization: "Bearer not-the-token" },
-          });
+        const health = yield* http.get(`${url}/health`);
+        const noToken = yield* http.get(`${url}/rpc`);
+        const wrongToken = yield* http.get(`${url}/rpc`, {
+          headers: { authorization: "Bearer not-the-token" },
+        });
 
-          expect(health.status).toBe(200);
-          expect(noToken.status).toBe(401);
-          expect(wrongToken.status).toBe(401);
-        }).pipe(Effect.provide(deployed(V1, db.url)));
+        expect(health.status).toBe(200);
+        expect(noToken.status).toBe(401);
+        expect(wrongToken.status).toBe(401);
       }),
     { timeout: 90_000, tags },
   );
