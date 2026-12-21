@@ -26,7 +26,11 @@ const Stack = Alchemy.Stack(
     });
     const sandbox = yield* Cloudflare.Worker("WorkspaceSandbox", {
       main: import.meta.resolve("@alchemy.run/nanocode/Cloudflare/WorkspaceSandbox"),
-      env: { FILES: files, RUNNER: runner, SHELL: JSON.stringify({ maxFileBytes: 4096 }) },
+      env: {
+        FILES: files,
+        RUNNER: runner,
+        SHELL: JSON.stringify({ maxFileBytes: 4096, pdf: true }),
+      },
     });
     const shell = yield* Cloudflare.Worker("WorkspaceShell", {
       main: pathe.resolve(import.meta.dirname, "fixtures/WorkspaceShell.ts"),
@@ -274,6 +278,28 @@ describe(
             args: ["/workspace/uploads/brief.txt"],
           }),
         ).toBe(null);
+      }),
+    );
+
+    test(
+      "paged Read passes only a scoped path and optional range to the runner",
+      Effect.gen(function* () {
+        const call = {
+          account: "acct",
+          object: "session",
+          scope: "child",
+          epoch: 1,
+          env: { secret },
+        };
+        const session = yield* op({ op: "prefix", account: "acct", scope: ["session", "child"] });
+        const path = "/workspace/uploads/plan.pdf";
+        const range = { first: 11, last: 12 };
+        const read = { op: "sandbox", method: "readPdf", call };
+        expect(yield* op({ ...read, args: [path] })).toEqual({ session, path });
+        expect(yield* op({ ...read, args: [path, range] })).toEqual({ session, path, range });
+        const { url } = yield* stack;
+        const outside = yield* post(url, { ...read, args: ["/workspace/../plan.pdf"] });
+        expect(outside.json.error).toContain("not inside /workspace");
       }),
     );
 

@@ -64,6 +64,8 @@ export interface R2Workspace extends Pick<Shell, "cwd" | "limits" | "maxFileByte
    * `RunnerResult`, both from `@alchemy.run/nanocode/Cloudflare/Workspace`.
    */
   runner: Worker;
+  /** Enable Claude's paged Read with a PythonCommand runner that includes poppler-utils. */
+  pdf?: boolean;
   /**
    * Let `curl` and the runner's commands reach the internet. The runner
    * receives this as `network` and must enforce it.
@@ -451,7 +453,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
           env: {
             FILES: r2.bucket,
             RUNNER: r2.runner,
-            SHELL: JSON.stringify({ ...shell, network: r2.network }),
+            SHELL: JSON.stringify({ ...shell, network: r2.network, pdf: r2.pdf }),
           },
         })
       : workspace

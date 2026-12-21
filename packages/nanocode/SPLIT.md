@@ -126,7 +126,12 @@ sandbox per invocation. Both environments have network access disabled by
 default. Set `network: true` in the workspace to enable it.
 
 Upload to `POST /sessions/{name}/files?name=plan.pdf` with a known length.
-Put the returned path in the prompt so Python can read a page in place.
+Put the returned path in the prompt. Python can read the original in place.
+For Claude, set `workspace.pdf: true` with a `PythonCommand` image containing
+`poppler-utils` and a Nanocode SDK supporting `WorkspaceHost.readPdf`.
+Claude's `Read` returns the first ten pages of long PDFs as images and
+accepts `pages` for later ranges. Short documents up to 3 MiB and ten
+pages stay native. Older SDKs ignore this setting.
 The R2 route accepts PDFs up to 20 MiB and other files up to 5 MiB. Inline
 attachment limits remain model-specific. Session deletion removes that
 prefix. Switching the backend does not migrate files from existing sessions.

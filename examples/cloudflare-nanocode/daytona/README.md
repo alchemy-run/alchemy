@@ -15,8 +15,7 @@ const agent = yield* Agent("Assistant", {
   token: yield* Config.Redacted("ASSISTANT_TOKEN"),
   provider: "claude",
   model: "claude-haiku-5-5",
-  workspace: { storage: "r2", bucket, runner, network: true },
-  instructions: "Use python3 with PyMuPDF and Pillow on files in /workspace. Inspect a small overview before rendering a detailed crop. Keep documents on disk.",
+  workspace: { storage: "r2", bucket, runner, pdf: true, network: true },
   deleteSessions: true,
 });
 ```
@@ -35,9 +34,17 @@ const turn = {
   provider: "claude",
   model: "claude-haiku-5-5",
   claude_orchestration: "direct",
-  prompt: `Inspect ${upload.path} with python3. Render the relevant page and check the title block.`,
+  prompt: `What does the title block on the first drawing of ${upload.path} say?`,
 };
 ```
+
+## Read a PDF
+
+With a Nanocode SDK that implements `WorkspaceHost.readPdf`, `pdf: true` lets Claude's existing `Read` tool use Poppler in the runner image. Older SDKs ignore this setting. Both `Read` and Python see the path returned by the upload.
+
+- With no page range, a PDF of at most 10 pages and 3 MiB stays a native document. Larger PDFs return up to ten labeled page images. When more pages remain, the result suggests the next range.
+- `Read({ file_path: upload.path, pages: "11-12" })` requests just those two pages. A range can include up to 20 pages. The runner limits each result to 3 MiB of JPEG data. If it exceeds that budget, the tool reports an error and the agent can choose a smaller range.
+- Page rendering runs without network access. The original stays in R2 for further reads or ordinary scripts.
 
 For Codex, use `codex_orchestration: "direct"` with your Codex model. Keep the usual turns and events transport. Read an artifact with `GET /sessions/{encodedSession}/files/workspace/report.html`. The client should apply its own policy before rendering generated HTML.
 

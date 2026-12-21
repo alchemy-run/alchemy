@@ -2,12 +2,12 @@ import { env, WorkerEntrypoint } from "cloudflare:workers";
 import type { Contracts } from "nanocode-ts";
 import type { Call, Service } from "nanocode-ts/cloudflare/sandbox";
 import interpreter from "nanocode-ts/interpreter.wasm";
-import { makeShell, workspacePrefix, type ShellOptions } from "./Workspace.ts";
+import { makeShell, workspaceKey, workspacePrefix, type ShellOptions } from "./Workspace.ts";
 
 type Bindings = { FILES: R2Bucket; RUNNER: Fetcher; SHELL: string };
 type Host = Required<Contracts.WorkspaceHost>;
 
-const settings: ShellOptions = JSON.parse((env as Bindings).SHELL);
+const settings: ShellOptions & { pdf?: boolean } = JSON.parse((env as Bindings).SHELL);
 const running = new Map<string, AbortController>();
 
 // A shell per call keeps nothing between calls but the bucket, like the runner's sandboxes.
@@ -45,6 +45,17 @@ export class SandboxRunner extends WorkerEntrypoint<Bindings> implements Service
   async invalidate() {}
   async read(call: Call, path: string) {
     return (await host(this.env, call)).read(path);
+  }
+  async readPdf(call: Call, path: string, range?: { first: number; last: number }) {
+    if (!settings.pdf) return null;
+    const session = await workspacePrefix(call.account, call.object, call.scope);
+    workspaceKey(session, path);
+    const response = await this.env.RUNNER.fetch("https://runner/pdf", {
+      method: "POST",
+      body: JSON.stringify({ session, path, range }),
+    });
+    if (!response.ok) throw new Error(path + ": " + (await response.text()));
+    return response.json<{ pageCount: number } & ({ document: string } | { images: string[] })>();
   }
   async readBytes(call: Call, path: string) {
     return (await host(this.env, call)).readBytes(path);

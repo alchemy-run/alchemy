@@ -10,7 +10,7 @@ import {
 import type { SandboxRunner } from "@alchemy.run/nanocode/Cloudflare/WorkspaceSandbox";
 import { DurableObject } from "cloudflare:workers";
 
-type Service = Pick<SandboxRunner, "run" | "read" | "write" | "remove">;
+type Service = Pick<SandboxRunner, "run" | "read" | "readPdf" | "write" | "remove">;
 type Call = Parameters<Service["run"]>[0];
 type Invocation = {
   [K in keyof Service]: {
@@ -45,6 +45,8 @@ function sandbox(service: Service, input: Invocation) {
       return service.run(input.call, ...input.args);
     case "read":
       return service.read(input.call, ...input.args);
+    case "readPdf":
+      return service.readPdf(input.call, ...input.args);
     case "write":
       return service.write(input.call, ...input.args);
     case "remove":

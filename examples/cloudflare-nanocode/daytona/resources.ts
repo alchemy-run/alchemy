@@ -9,7 +9,7 @@ export const resources = Effect.gen(function* () {
   const image = yield* Daytona.Image("Python", {
     dockerfile: Dockerfile.inline`
       FROM python:3.13-slim-bookworm
-      RUN apt-get update && apt-get install -y --no-install-recommends nodejs curl ca-certificates && rm -rf /var/lib/apt/lists/*
+      RUN apt-get update && apt-get install -y --no-install-recommends nodejs curl ca-certificates poppler-utils && rm -rf /var/lib/apt/lists/*
       RUN pip install --no-cache-dir PyMuPDF==1.26.5 Pillow==11.3.0
     `,
   });

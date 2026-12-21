@@ -8,6 +8,7 @@ import type { RunnerRequest, RunnerResult } from "@alchemy.run/nanocode/Cloudfla
  */
 export default {
   async fetch(request: Request, env: { FILES: R2Bucket }) {
+    if (new URL(request.url).pathname === "/pdf") return Response.json(await request.json());
     const call: RunnerRequest = await request.json();
     const [program, path = "", text] = call.args;
     const key = call.session + "/" + path;

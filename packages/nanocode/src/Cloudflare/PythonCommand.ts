@@ -5,11 +5,23 @@ import * as Response from "effect/http/HttpServerResponse";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import { PdfRange, poppler } from "../internal/poppler.ts";
+
+const Session = Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/));
+const pdf = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      session: Session,
+      path: Schema.String,
+      range: Schema.optional(PdfRange),
+    }),
+  ),
+);
 
 const command = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
-      session: Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/)),
+      session: Session,
       network: Schema.Boolean,
       args: Schema.Array(Schema.String),
       cwd: Schema.String,
@@ -21,7 +33,7 @@ const command = Schema.decodeUnknownOption(
 );
 
 type PythonSandbox<E> = SandboxExec<E> & {
-  readonly files: Pick<Files<E>, "write">;
+  readonly files: Pick<Files<E>, "write"> & Partial<Pick<Files<E>, "read">>;
 };
 
 /**
@@ -39,6 +51,12 @@ export const PythonCommand = <E, R, CommandError>(
 ) =>
   Effect.gen(function* () {
     const req = yield* HttpServerRequest;
+    if (req.url === "/pdf") {
+      const input = pdf(yield* req.text);
+      if (Option.isNone(input)) return Response.text("Invalid PDF request", { status: 400 });
+      const { session, path, range } = input.value;
+      return yield* poppler(yield* open(session, false), path, range);
+    }
     const input = command(yield* req.text);
     if (Option.isNone(input)) return Response.text("Invalid Python command", { status: 400 });
     const { session, args, cwd, stdin, env, timeoutMs } = input.value;
