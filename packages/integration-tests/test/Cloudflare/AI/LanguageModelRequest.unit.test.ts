@@ -18,12 +18,19 @@ interface WireBody {
   messages: Array<{ role: string; content: unknown }>;
   tools?: WireTool[];
   tool_choice?: string;
+  response_format?: { type: string; json_schema: unknown };
   stream?: boolean;
 }
 
 // Capture requests at the public adapter boundary, including the real Effect
 // prompt/tool preparation. A fresh response is required for every invocation.
-const capture = (onRequest?: (body: WireBody, index: number) => void) => {
+const capture = (
+  onRequest?: (body: WireBody, index: number) => void,
+  {
+    model = "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    response = { response: "ok" },
+  }: { readonly model?: string; readonly response?: unknown } = {},
+) => {
   const requests: WireBody[] = [];
   const ai = {
     run: async (_model: string, input: unknown) => {
@@ -32,19 +39,33 @@ const capture = (onRequest?: (body: WireBody, index: number) => void) => {
       onRequest?.(body, requests.length - 1);
       return body.stream
         ? new Response('data: {"response":"ok"}\n\ndata: [DONE]\n\n')
-        : Response.json({ response: "ok" });
+        : Response.json(response);
     },
   } as unknown as Ai;
   return {
     requests,
     layer: Layer.effect(
       LanguageModel.LanguageModel,
-      makeLanguageModel({
-        model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-        client: { raw: Effect.succeed(ai) },
-      }),
+      makeLanguageModel({ model, client: { raw: Effect.succeed(ai) } }),
     ).pipe(Layer.provide(RuntimeContext.phantom)),
   };
+};
+
+const Mood = Schema.Struct({
+  mood: Schema.Literals(["happy", "sad"]),
+  note: Schema.optional(Schema.String),
+});
+
+// What OpenAI-style structured output requires of `Mood`: every property
+// required, the optional one nullable, no additional properties.
+const MoodJsonSchema = {
+  type: "object",
+  properties: {
+    mood: { type: "string", enum: ["happy", "sad"] },
+    note: { anyOf: [{ type: "string" }, { type: "null" }] },
+  },
+  required: ["mood", "note"],
+  additionalProperties: false,
 };
 
 describe("Workers AI request preparation", () => {
@@ -166,6 +187,71 @@ describe("Workers AI request preparation", () => {
           }
         }
       }).pipe(Effect.provide(handlers), Effect.provide(layer));
+    },
+    { tags },
+  );
+
+  test.effect(
+    "generateObject sends OpenAI's json_schema wrapper by default",
+    () => {
+      // A model answering the sent schema returns `null` for the optional field.
+      const { requests, layer } = capture(undefined, {
+        model: "@cf/zai-org/glm-5.3",
+        response: {
+          choices: [{ message: { content: '{"mood":"sad","note":null}' }, finish_reason: "stop" }],
+        },
+      });
+      return Effect.gen(function* () {
+        const result = yield* LanguageModel.generateObject({
+          prompt: "How do you feel?",
+          schema: Mood,
+          objectName: "mood_report",
+        });
+        expect(result.value).toEqual({ mood: "sad" });
+        expect(requests[0]?.response_format).toEqual({
+          type: "json_schema",
+          json_schema: { name: "mood_report", schema: MoodJsonSchema, strict: true },
+        });
+      }).pipe(Effect.provide(layer));
+    },
+    { tags },
+  );
+
+  test.effect(
+    "generateObject sends the bare JSON Schema to JSON mode models",
+    () => {
+      const { requests, layer } = capture(undefined, {
+        response: { response: { mood: "happy", note: "sunny" } },
+      });
+      return Effect.gen(function* () {
+        const result = yield* LanguageModel.generateObject({ prompt: "hi", schema: Mood });
+        expect(result.value).toEqual({ mood: "happy", note: "sunny" });
+        yield* LanguageModel.generateText({ prompt: "hi" });
+        expect(requests.map((r) => r.response_format)).toEqual([
+          { type: "json_schema", json_schema: MoodJsonSchema },
+          undefined,
+        ]);
+      }).pipe(Effect.provide(layer));
+    },
+    { tags },
+  );
+
+  test.effect(
+    "generateObject fails with UnsupportedSchemaError before calling the model",
+    () => {
+      const { requests, layer } = capture();
+      return Effect.gen(function* () {
+        // OpenAI structured output needs an object root, not `anyOf`.
+        const error = yield* LanguageModel.generateObject({
+          prompt: "hi",
+          schema: Schema.Union([
+            Schema.Struct({ ok: Schema.String }),
+            Schema.Struct({ error: Schema.String }),
+          ]),
+        }).pipe(Effect.flip);
+        expect(error.reason._tag).toBe("UnsupportedSchemaError");
+        expect(requests).toHaveLength(0);
+      }).pipe(Effect.provide(layer));
     },
     { tags },
   );
