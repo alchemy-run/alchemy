@@ -4,39 +4,49 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as aclsApi from "@distilled.cloud/braintrust/acls";
+import * as experimentsApi from "@distilled.cloud/braintrust/experiments";
+import * as logsApi from "@distilled.cloud/braintrust/logs";
+import type { Plan } from "alchemy/Plan";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { eventually } from "../lookup.ts";
+import GrantsReadWrite from "./fixtures/grants-read-write.ts";
+import GrantsRead from "./fixtures/grants-read.ts";
+import { GrantsDataset, GrantsProject } from "./fixtures/grants.ts";
 import BraintrustWorker, { Dataset, Echo, Experiment, Secret } from "./fixtures/worker.ts";
 
 const testOptions = { providers: Layer.mergeAll(Braintrust.providers(), Cloudflare.providers()) };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
 const sharedStack = Core.scratchStack(testOptions, "BraintrustExternalHost", import.meta.url);
 
-type Body = { ok: boolean; result?: any; error?: string };
+type Body = { ok: boolean; result?: any; tag?: string; error?: string };
 
 let url: string;
 let datasetId: string;
 let experimentName: string;
 let ids: { project: string; experiment: string; secret: string; fn: string };
 
-// New ACLs and fresh writes take a while to show: retry until the route
-// answers `ok` with a result `until` accepts, then report the last answer so a
-// real failure shows Braintrust's error.
+// A new host token and its ACLs take a while to reach Braintrust, and fresh
+// writes a while to show: retry while the Worker isn't answering yet, while a
+// route fails with one of these tags, or while `until` rejects the result.
+// Any other failure is returned at once, so the test shows Braintrust's error.
+const PROPAGATING = new Set(["Unauthorized", "ResourceInaccessible"]);
+
 const call = (route: string, until: (result: any) => boolean = () => true) =>
   HttpClient.get(`${url}${route}`).pipe(
     Effect.flatMap((response) => response.json),
-    Effect.timeout("15 seconds"),
+    Effect.timeout("10 seconds"),
     Effect.map((body) => body as Body),
     Effect.flatMap((body) =>
-      body?.ok && until(body.result)
-        ? Effect.succeed(body)
-        : Effect.fail({ _tag: "NotYet" as const, body }),
+      (body.ok && !until(body.result)) || (!body.ok && body.tag && PROPAGATING.has(body.tag))
+        ? Effect.fail({ _tag: "NotYet" as const, body })
+        : Effect.succeed(body),
     ),
-    Effect.retry({ schedule: Schedule.spaced("6 seconds"), times: 10 }),
+    Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 10 }),
     Effect.catchTag("NotYet", ({ body }) => Effect.succeed(body)),
   );
 
@@ -67,16 +77,20 @@ const program = Effect.gen(function* () {
 });
 
 /** The service account the Worker's bindings created, from the stack's state. */
-const hostAccountId = sharedStack.plan(program).pipe(
-  Effect.map((plan) => {
-    const account = Object.values(plan.resources).find(
-      (node) => node.resource.Type === "Braintrust.ServiceAccount",
-    );
-    const id: unknown = account?.state?.attr?.serviceAccountId;
-    expect(id).toBeTypeOf("string");
-    return id as string;
-  }),
-);
+/** The service account the bindings created for the stack's one host. */
+const hostAccountOf = <E, R>(plan: Effect.Effect<Plan, E, R>) =>
+  plan.pipe(
+    Effect.map((plan) => {
+      const account = Object.values(plan.resources).find(
+        (node) => node.resource.Type === "Braintrust.ServiceAccount",
+      );
+      const id: unknown = account?.state?.attr?.serviceAccountId;
+      expect(id).toBeTypeOf("string");
+      return id as string;
+    }),
+  );
+
+const hostAccountId = hostAccountOf(sharedStack.plan(program));
 
 // Out-of-band calls resolve the same Braintrust credentials the deploy uses.
 const BraintrustHttp = Layer.mergeAll(
@@ -84,6 +98,32 @@ const BraintrustHttp = Layer.mergeAll(
   Braintrust.fromAuthProvider(),
   FetchHttpClient.layer,
 );
+
+// Feedback lands on the row it names: a score in its `scores`, a comment in
+// its `comments`. Read back out of band, once the write shows.
+const logRow = (id: string, check: (row: logsApi.ProjectLogsEvent | undefined) => void) =>
+  eventually(
+    logsApi.fetchProjectLogEvents({ project_id: ids.project, limit: 100 }).pipe(
+      Effect.map(({ events }) => events.find((event) => event.id === id)),
+      Effect.provide(BraintrustHttp),
+    ),
+    check,
+  );
+
+const experimentRow = (
+  id: string,
+  check: (row: experimentsApi.ExperimentEvent | undefined) => void,
+) =>
+  eventually(
+    experimentsApi.fetchExperimentEvents({ experiment_id: ids.experiment, limit: 100 }).pipe(
+      Effect.map(({ events }) => events.find((event) => event.id === id)),
+      Effect.provide(BraintrustHttp),
+    ),
+    check,
+  );
+
+const commentsOf = (row: { comments?: ReadonlyArray<unknown> | null } | undefined) =>
+  (row?.comments ?? []).map((entry) => (entry as { comment?: { text?: string } }).comment?.text);
 
 /** The account's direct permissions, as `<object type>:<id>:<permission>[:<restriction>]`. */
 const grantsOf = (serviceAccountId: string) =>
@@ -128,7 +168,7 @@ describe.sequential(
       { timeout: 600_000 },
     );
 
-    afterAll(sharedStack.destroy(), { timeout: 600_000 });
+    afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 600_000 });
 
     test(
       "ReadWriteProjectLogs fetches the project's logs",
@@ -206,7 +246,7 @@ describe.sequential(
         const body = yield* call("/logs/write");
         expectOk(body);
         expect(body.result.inserted.row_ids).toEqual(["worker-write-log"]);
-        expect(body.result.feedback.status).toBe("success");
+        yield* logRow("worker-write-log", (row) => expect(row?.scores).toEqual({ helpful: 1 }));
       }),
     );
 
@@ -216,7 +256,9 @@ describe.sequential(
         const body = yield* call("/experiment/write");
         expectOk(body);
         expect(body.result.inserted.row_ids).toEqual(["worker-result"]);
-        expect(body.result.feedback.status).toBe("success");
+        yield* experimentRow("worker-result", (row) =>
+          expect(commentsOf(row)).toContain("checked"),
+        );
       }),
     );
 
@@ -273,9 +315,8 @@ describe.sequential(
       "ProjectLogFeedback scores a logged event",
       Effect.gen(function* () {
         expectOk(yield* call("/InsertProjectLogs?id=worker-log-feedback"));
-        const body = yield* call("/ProjectLogFeedback?id=worker-log-feedback");
-        expectOk(body);
-        expect(body.result.status).toBe("success");
+        expectOk(yield* call("/ProjectLogFeedback?id=worker-log-feedback"));
+        yield* logRow("worker-log-feedback", (row) => expect(row?.scores).toEqual({ helpful: 1 }));
       }),
     );
 
@@ -303,9 +344,10 @@ describe.sequential(
       "ExperimentFeedback comments on a recorded result",
       Effect.gen(function* () {
         expectOk(yield* call("/InsertExperimentEvents?id=worker-feedback-result"));
-        const body = yield* call("/ExperimentFeedback?id=worker-feedback-result");
-        expectOk(body);
-        expect(body.result.status).toBe("success");
+        expectOk(yield* call("/ExperimentFeedback?id=worker-feedback-result"));
+        yield* experimentRow("worker-feedback-result", (row) =>
+          expect(commentsOf(row)).toContain("checked"),
+        );
       }),
     );
 
@@ -323,12 +365,12 @@ describe.sequential(
     test(
       "ReadWriteExperiment reads back what it records",
       Effect.gen(function* () {
-        const body = yield* call("/ReadWriteExperiment?id=worker-rw-result", (result) =>
-          hasEvent("worker-rw-result")(result.page),
-        );
+        const inserted = yield* call("/ReadWriteExperiment/insert?id=worker-rw-result");
+        expectOk(inserted);
+        expect(inserted.result.row_ids).toEqual(["worker-rw-result"]);
+        const body = yield* call("/ReadWriteExperiment", hasEvent("worker-rw-result"));
         expectOk(body);
-        expect(body.result.inserted.row_ids).toEqual(["worker-rw-result"]);
-        expect(hasEvent("worker-rw-result")(body.result.page)).toBe(true);
+        expect(hasEvent("worker-rw-result")(body.result)).toBe(true);
       }),
       { timeout: 120_000 },
     );
@@ -518,5 +560,48 @@ describe.sequential(
         { timeout: 120_000 },
       );
     }
+  },
+);
+
+test.provider(
+  "removing a binding revokes its grant and keeps the rest",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployWith = (worker: typeof GrantsReadWrite | typeof GrantsRead) =>
+        Effect.gen(function* () {
+          yield* worker;
+          const project = yield* GrantsProject;
+          const dataset = yield* GrantsDataset;
+          return { projectId: project.projectId, datasetId: dataset.datasetId };
+        });
+
+      const { projectId, datasetId } = yield* stack.deploy(deployWith(GrantsReadWrite));
+      const accountId = yield* hostAccountOf(stack.plan(deployWith(GrantsReadWrite)));
+      expect(yield* grantsOf(accountId)).toEqual(
+        [`dataset:${datasetId}:read`, `dataset:${datasetId}:update`].sort(),
+      );
+
+      const outside = yield* aclsApi
+        .createAcl({
+          object_type: "project",
+          object_id: projectId,
+          user_id: accountId,
+          permission: "delete",
+        })
+        .pipe(Effect.provide(BraintrustHttp));
+      yield* stack.deploy(deployWith(GrantsRead));
+      const after = yield* grantsOf(accountId);
+      yield* aclsApi.deleteAcl({ acl_id: outside.id }).pipe(Effect.provide(BraintrustHttp));
+      expect(after).toEqual([`dataset:${datasetId}:read`, `project:${projectId}:delete`].sort());
+
+      // Destroying the host revokes the grants it made.
+      yield* stack.destroy();
+      yield* eventually(grantsOf(accountId), (grants) => expect(grants).toEqual([]));
+    }),
+  {
+    tags: ["provider:braintrust", "provider:cloudflare", "provider:cloudflare:worker", "live"],
+    timeout: 600_000,
   },
 );
