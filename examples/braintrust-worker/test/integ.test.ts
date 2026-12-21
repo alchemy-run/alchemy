@@ -33,18 +33,39 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 600_000 });
 
 type Triage = { queue: string; logId: string; recordId: string };
 
-/** The Worker's `{ error }` tag, when the body is its JSON error. */
-const errorTagOf = (body: string) => {
+/** The body as JSON, or undefined when it isn't (Cloudflare's own pages). */
+const jsonOf = (body: string): { error?: string } | undefined => {
   try {
-    return (JSON.parse(body) as { error?: string }).error;
+    return JSON.parse(body) as { error?: string };
   } catch {
     return undefined;
   }
 };
 
+// After a deploy, Braintrust takes a few seconds to accept the Worker's new
+// token and grants; until then the Worker answers 502 with one of these tags.
+const PROPAGATING = new Set(["Unauthorized", "ResourceInaccessible"]);
+
+/**
+ * Posts a ticket and returns the Worker's own answer. Retries while a fresh
+ * workers.dev URL still answers Cloudflare's 404 page (not JSON), or while the
+ * Worker's grants propagate. Any other answer returns at once.
+ */
 const triage = (url: string, question: unknown) =>
   HttpClient.execute(
     HttpClientRequest.post(`${url}/tickets`).pipe(HttpClientRequest.bodyJsonUnsafe({ question })),
+  ).pipe(
+    Effect.flatMap((response) =>
+      Effect.map(response.text, (text) => ({ status: response.status, body: jsonOf(text) })),
+    ),
+    Effect.flatMap((answer) =>
+      answer.body === undefined ||
+      (answer.status === 502 && PROPAGATING.has(answer.body.error ?? ""))
+        ? Effect.fail({ _tag: "NotYet" as const, answer })
+        : Effect.succeed(answer),
+    ),
+    Effect.retry({ schedule: Schedule.spaced("6 seconds"), times: 10 }),
+    Effect.catchTag("NotYet", ({ answer }) => Effect.succeed(answer)),
   );
 
 /** Fetches until row `id` shows up: a write takes a few seconds to be readable. */
@@ -66,8 +87,8 @@ test(
   Effect.gen(function* () {
     const { url } = yield* stack;
     yield* getWhenReady(url);
-    const response = yield* triage(url, 42);
-    expect(response.status).toBe(400);
+    const answer = yield* triage(url, 42);
+    expect(answer).toEqual({ status: 400, body: { error: "question is required" } });
   }),
   { timeout: 120_000 },
 );
@@ -78,28 +99,11 @@ test(
     const { url, projectId, datasetId } = yield* stack;
     yield* getWhenReady(url);
 
-    // The Worker's Braintrust token and grants can take a few seconds to be
-    // accepted after a fresh deploy; until then the Worker answers 502 with
-    // one of these tags. Any other answer fails at once.
-    const propagating = new Set(["Unauthorized", "ResourceInaccessible"]);
     const answer = (question: string) =>
       triage(url, question).pipe(
-        Effect.flatMap((response) =>
-          response.status === 200
-            ? (response.json as Effect.Effect<unknown>)
-            : Effect.flatMap(response.text, (body) =>
-                Effect.fail({
-                  _tag: "Rejected" as const,
-                  propagating: response.status === 502 && propagating.has(errorTagOf(body) ?? ""),
-                  message: `${response.status} ${body}`,
-                }),
-              ),
-        ),
-        Effect.map((body) => body as Triage),
-        Effect.retry({
-          schedule: Schedule.spaced("6 seconds"),
-          times: 10,
-          while: (error) => error._tag === "Rejected" && error.propagating,
+        Effect.map((answer) => {
+          expect(answer.status).toBe(200);
+          return answer.body as Triage;
         }),
       );
 
