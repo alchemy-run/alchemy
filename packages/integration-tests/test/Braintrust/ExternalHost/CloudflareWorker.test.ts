@@ -470,7 +470,7 @@ describe.sequential(
     );
 
     test(
-      "a redeploy keeps the Worker's grants and revokes an ACL added elsewhere",
+      "a redeploy keeps the Worker's grants and an ACL added elsewhere",
       Effect.gen(function* () {
         const plan = yield* sharedStack.plan(program);
         expect(
@@ -481,19 +481,23 @@ describe.sequential(
             .map((node) => `${node.resource.FQN}: ${node.action}`),
         ).toEqual([]);
 
-        // Alchemy created the account, so an ACL no binding asks for is revoked.
+        // Alchemy revokes only the grants it made, so an ACL added outside it
+        // survives the redeploy.
         const accountId = yield* hostAccountId;
         const before = yield* grantsOf(accountId);
-        yield* aclsApi
+        const outside = yield* aclsApi
           .createAcl({
             object_type: "project",
             object_id: ids.project,
             user_id: accountId,
-            permission: "update",
+            // No binding grants delete, so this ACL is never one of Alchemy's.
+            permission: "delete",
           })
           .pipe(Effect.provide(BraintrustHttp));
         yield* sharedStack.deploy(program, { force: true });
-        expect(yield* grantsOf(accountId)).toEqual(before);
+        const after = yield* grantsOf(accountId);
+        yield* aclsApi.deleteAcl({ acl_id: outside.id }).pipe(Effect.provide(BraintrustHttp));
+        expect(after).toEqual([...before, `project:${ids.project}:delete`].sort());
       }),
       { timeout: 600_000 },
     );

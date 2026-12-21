@@ -6,9 +6,9 @@
  * `Braintrust.ServiceToken` for it, created at deploy in the host's
  * namespace. Each binding adds the permissions it needs, on the object it
  * binds, to the host's grants: one ACL per distinct grant once the bound
- * objects' ids are known. Alchemy creates the account, so a deploy revokes
- * any ACL on it that no binding asks for. Every binding on a host shares the
- * account and token.
+ * objects' ids are known. A deploy revokes only the ACLs a binding no longer
+ * asks for; one added outside Alchemy stays. Every binding on a host shares
+ * the account and token.
  * Destroying the host revokes the token and removes the account and its
  * grants. The deployer's credentials never reach a host.
  *
