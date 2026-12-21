@@ -3968,15 +3968,15 @@
     "Match": {
       "any": {
         "source": "cdc633a665a0850b",
-        "same": false
+        "same": "contract"
       },
       "bigint": {
         "source": "b8d8d09cf31db000",
-        "same": true
+        "same": "contract"
       },
       "boolean": {
         "source": "9c69ece4b188975a",
-        "same": true
+        "same": "contract"
       },
       "date": {
         "source": "5a90208d46ed0e5a",
@@ -3984,19 +3984,19 @@
       },
       "defined": {
         "source": "3d86a7d7463b494e",
-        "same": false
+        "same": "contract"
       },
       "discriminator": {
         "source": "bc26bf608d902d96",
-        "same": false
+        "same": "contract"
       },
       "discriminators": {
         "source": "406ef86abf359cf5",
-        "same": false
+        "same": "contract"
       },
       "discriminatorsExhaustive": {
         "source": "8293bec03585cd54",
-        "same": false
+        "same": "contract"
       },
       "discriminatorStartsWith": {
         "source": "c9563a3a5f2f4a9d",
@@ -4004,7 +4004,7 @@
       },
       "exhaustive": {
         "source": "014645b45f1488c5",
-        "same": false
+        "same": "contract"
       },
       "fn": {
         "source": "8bd319c8b09f1e23",
@@ -4020,7 +4020,7 @@
       },
       "is": {
         "source": "8e568cacc2154ac5",
-        "same": false
+        "same": "contract"
       },
       "literals": {
         "source": "055f8bdc0b75d2b2",
@@ -4032,27 +4032,27 @@
       },
       "nonEmptyString": {
         "source": "3dbc1bbff0b335d5",
-        "same": false
+        "same": "contract"
       },
       "not": {
         "source": "ac7534ef806dac99",
-        "same": false
+        "same": "contract"
       },
       "null": {
         "source": "58564068ef6527e4",
-        "same": true
+        "same": false
       },
       "number": {
         "source": "a883d8fd81f14512",
-        "same": true
+        "same": "contract"
       },
       "option": {
         "source": "e22d1235be806c97",
-        "same": false
+        "same": "contract"
       },
       "orElse": {
         "source": "10ed84dc1acecd82",
-        "same": false
+        "same": "contract"
       },
       "orElseAbsurd": {
         "source": "affce2b974fefaaa",
@@ -4064,11 +4064,11 @@
       },
       "result": {
         "source": "54d62bfd16d14bf8",
-        "same": false
+        "same": "contract"
       },
       "string": {
         "source": "0936894f4fa7ae80",
-        "same": true
+        "same": "contract"
       },
       "symbol": {
         "source": "49133c94cdb23072",
@@ -4076,15 +4076,15 @@
       },
       "tag": {
         "source": "0f76e5e5e7882822",
-        "same": false
+        "same": "contract"
       },
       "tags": {
         "source": "04af30933e977800",
-        "same": false
+        "same": "contract"
       },
       "tagsExhaustive": {
         "source": "d45b7132ae4a3db6",
-        "same": false
+        "same": "contract"
       },
       "tagStartsWith": {
         "source": "dedde3ab0176c54b",
@@ -4092,7 +4092,7 @@
       },
       "type": {
         "source": "8b2699e69e85a94b",
-        "same": false
+        "same": "contract"
       },
       "typeTags": {
         "source": "5e6d22afe4cb23a4",
@@ -4100,23 +4100,23 @@
       },
       "undefined": {
         "source": "a9af4fa175df50c7",
-        "same": true
+        "same": false
       },
       "value": {
         "source": "025706968ca99c2d",
-        "same": false
+        "same": "contract"
       },
       "valueTags": {
         "source": "bdf98068ad4f35c6",
-        "same": false
+        "same": "contract"
       },
       "when": {
         "source": "27a112d464a3e77c",
-        "same": false
+        "same": "contract"
       },
       "whenAnd": {
         "source": "e71724d9899c9520",
-        "same": false
+        "same": "contract"
       },
       "whenFilter": {
         "source": "192f63d04a709fbc",
@@ -4124,11 +4124,11 @@
       },
       "whenOr": {
         "source": "e7764af3100983f0",
-        "same": false
+        "same": "contract"
       },
       "withReturnType": {
         "source": "7ccb1870491aff57",
-        "same": false
+        "same": "contract"
       }
     },
     "Brand": {

@@ -98,6 +98,16 @@
     "TicketEndsOnce": "proved",
     "TicketAskedOfAStore": "checked (not-inductive): FinishTicket is not shown to keep it"
   },
+  "Cubby.Cubbies": {
+    "Cubby.NeverNegative": "proved",
+    "Cubby.AtMostFiveHundred": "broken",
+    "Cubby.SealedKeepsItsHold": "proved",
+    "models reached": 597
+  },
+  "Cubby.Grabby": {
+    "GrabbyCubby.NeverNegative": "broken",
+    "models reached": 12
+  },
   "Depot.Depots": {
     "ACrateIsLoaded": "reached",
     "AColdDepotOpens": "reached",
@@ -344,10 +354,10 @@
     "Page.NoPlaceIsBetweenTwo": "proved",
     "Page.AChainStopsAtNothing": "checked (not-followed): the proof is not followed through the rule: line 159, a value read by its place, `list[i]` is something only a search runs",
     "Page.AConditionalPicksOne": "proved",
-    "Page.AnObjectKeepsTheOrderItWasWrittenIn": "checked (not-followed): the proof is not followed through the rule: line 164, `Object.keys(…)` is something only a search runs",
+    "Page.AnObjectKeepsTheOrderItWasWrittenIn": "checked (not-followed): the proof is not followed through the rule: line 164, a text written with `${…}` is something only a search runs",
     "Page.AnObjectListsItsValuesInOrder": "checked (not-followed): the proof is not followed through the rule: line 165, `Object.values(…)` is something only a search runs",
     "Page.AnObjectListsItsEntriesInOrder": "checked (not-followed): the proof is not followed through the rule: line 167, `Object.entries(…)` is something only a search runs",
-    "Page.AnObjectHasAsManyKeysAsNames": "checked (not-followed): the proof is not followed through the rule: line 169, `Object.keys(…)` is something only a search runs",
+    "Page.AnObjectHasAsManyKeysAsNames": "proved",
     "Page.ALaterFieldWins": "proved",
     "Page.AnEarlierSpreadLoses": "proved",
     "Page.ASpreadKeepsTheRest": "proved",
@@ -367,7 +377,7 @@
     "Page.AListFlattensOneLevel": "proved",
     "Page.AListAddsUp": "proved",
     "Page.AListOfTextHoldsOne": "checked (not-followed): the proof is not followed through the rule: line 192, `.includes(…)` is something only a search runs",
-    "Page.TheMostOfAList": "checked (not-followed): the proof is not followed through the rule: line 193, `...list` is something only a search runs",
+    "Page.TheMostOfAList": "checked (not-followed): the proof is not followed through the rule: line 193, `Math.max(…)` is something only a search runs",
     "Page.AListTakenApart": "checked (not-followed): the proof is not followed through the rule: line 194, `firstOf(…)` is something only a search runs",
     "Page.AShortListTakenApart": "proved",
     "Page.ATextJoins": "checked (not-followed): the proof is not followed through the rule: line 198, `+` is something only a search runs",
@@ -382,7 +392,7 @@
     "Page.ALoopSkipsAtAContinue": "proved",
     "Page.ALoopCountsUp": "proved",
     "Page.ALoopRunsWhileItHolds": "proved",
-    "Page.AnArgumentLeftOutTakesWhatItIsGiven": "checked (not-followed): the proof is not followed through the rule: a function that takes `...rest` is something only a search runs",
+    "Page.AnArgumentLeftOutTakesWhatItIsGiven": "checked (not-followed): the proof is not followed through the rule: line 212, `given(…)` is something only a search runs",
     "Page.AnArgumentThatIsNotThereTakesItToo": "proved",
     "Page.TheRestOfTheArguments": "proved",
     "Page.AFunctionKeepsWhatItWasMadeWith": "proved",
@@ -421,7 +431,7 @@
     "not run": [".commandId of what a handler is given, which the engine does not give one"]
   },
   "Language.Folios": {
-    "Folio.HoldsOnlyWhatItsSchemaSays": "checked (not-followed): the proof is not followed through the rule: line 395, `Object.keys(…)` is something only a search runs",
+    "Folio.HoldsOnlyWhatItsSchemaSays": "checked (not-followed): the proof is not followed through the rule: line 395, a text written with `${…}` is something only a search runs",
     "models reached": 8
   },
   "LazyClub.LazyClub": {

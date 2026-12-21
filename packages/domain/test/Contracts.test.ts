@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "@effect/vitest";
 import * as EffectBigDecimal from "effect/BigDecimal";
 import * as EffectDateTime from "effect/DateTime";
+import * as EffectMatch from "effect/Match";
 import * as EffectNumber from "effect/Number";
 import * as EffectOption from "effect/Option";
 import * as EffectPredicate from "effect/Predicate";
@@ -309,9 +310,129 @@ it("each function of a contract gives what effect gives, on every value at an ed
   expect(wrong).toEqual([]);
 });
 
+/**
+ * A matcher is held to effect by what a whole pipeline of it makes: each written once, over
+ * the module it is given, and run on every input of a few kinds.
+ */
+const pipelines: ReadonlyArray<
+  // The two modules are called the same way: a matcher is typed by what it is given.
+  // oxlint-disable-next-line typescript/no-explicit-any
+  readonly [string, (M: any) => (input: unknown) => unknown]
+> = [
+  [
+    "value, tag, orElse",
+    (M) => (input) =>
+      M.value(input).pipe(
+        M.tag("A", (a: any) => ["a", a.n]),
+        M.tag("B", "C", () => "b or c"),
+        M.orElse((other: unknown) => ["else", other]),
+      ),
+  ],
+  [
+    "value, when a pattern, exhaustive",
+    (M) => (input) =>
+      M.value(input).pipe(
+        M.when({ _tag: "A", n: (n: unknown) => typeof n === "number" && n > 1 }, () => "big a"),
+        M.when({ _tag: "A" }, () => "a"),
+        M.when(M.any, () => "any"),
+        M.exhaustive,
+      ),
+  ],
+  [
+    "value, not, option",
+    (M) => (input) =>
+      M.value(input).pipe(
+        M.not({ _tag: "A" }, () => "not a"),
+        M.option,
+      ),
+  ],
+  [
+    "value, whenOr and whenAnd, result",
+    (M) => (input) =>
+      M.value(input).pipe(
+        M.whenOr({ _tag: "B" }, { _tag: "C" }, () => "b or c"),
+        M.whenAnd({ _tag: "A" }, { n: 2 }, () => "a two"),
+        M.result,
+      ),
+  ],
+  [
+    "type, tags exhaustive",
+    (M) => (input) =>
+      (M.type().pipe(M.tagsExhaustive({ A: () => "a", B: () => "b", C: () => "c" })) as any)(input),
+  ],
+  [
+    "type, tags, orElse",
+    (M) => (input) =>
+      (
+        M.type().pipe(
+          M.tags({ A: (a: any) => a.n }),
+          M.orElse(() => "none"),
+        ) as any
+      )(input),
+  ],
+  [
+    "type, a literal, a tuple, exhaustive",
+    (M) => (input) =>
+      (
+        M.type().pipe(
+          M.when(1, () => "one"),
+          M.when([1, 2], () => "pair"),
+          M.when(M.string, () => "text"),
+          M.orElse(() => "other"),
+        ) as any
+      )(input),
+  ],
+  [
+    "valueTags, both ways",
+    (M) => (input) => [
+      (M.valueTags as any)(input, { A: () => "a", B: () => "b", C: () => "c" }),
+      (M.valueTags as any)({ A: () => "a", B: () => "b", C: () => "c" })(input),
+    ],
+  ],
+];
+const matched = [
+  { _tag: "A", n: 1 },
+  { _tag: "A", n: 2 },
+  { _tag: "A" },
+  { _tag: "B" },
+  { _tag: "C", n: 2 },
+  { _tag: "D" },
+  { n: 2 },
+  1,
+  "a",
+  [1, 2],
+  [1, 2, 3],
+  null,
+  undefined,
+];
+
+it("each matcher pipeline of the contract makes what effect's does", async () => {
+  const ours = (await load("Match")) as unknown as typeof EffectMatch;
+  const wrong: Array<string> = [];
+  for (const [name, written] of pipelines) {
+    for (const input of matched) {
+      const a = ran(() => written(ours)(input));
+      const b = ran(() => written(EffectMatch)(input));
+      if (JSON.stringify(a) !== JSON.stringify(b))
+        wrong.push(
+          `${name} on ${JSON.stringify(input)}: ${JSON.stringify(a)}, effect ${JSON.stringify(b)}`,
+        );
+    }
+  }
+  expect(wrong).toEqual([]);
+});
+
 it("every contract is held to effect here", () => {
   // A contract no case above calls is not checked against effect: say so.
-  const held = new Set(["Option", "Number", "Result", "DateTime", "BigDecimal", "Predicate"]);
+  const held = new Set([
+    "Option",
+    "Number",
+    "Result",
+    "DateTime",
+    "BigDecimal",
+    "Predicate",
+    "Match",
+  ]);
   const written = fs
     .readdirSync(contracts)
     .filter((file) => file.endsWith(".ts"))

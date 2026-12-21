@@ -1044,6 +1044,20 @@ impl<'m> Run<'m> {
         })
     }
 
+    /// An argument of a call, and each item of a list spread into one: `f(a, ...rest)`.
+    fn argument(&mut self, arg: &Expr, scope: &Scope, values: &mut Vec<S>) -> P<()> {
+        let Expr::Spread(list) = arg else {
+            values.push(self.expr(arg, scope)?);
+            return Ok(());
+        };
+        match self.expr(list, scope)? {
+            S::Arr(items) => values.extend(items.iter().cloned()),
+            S::Val(Value::Arr(items)) => values.extend(items.iter().cloned().map(S::Val)),
+            _ => return Err(gave_up()),
+        }
+        Ok(())
+    }
+
     /// A `bigint` as a term, where it is one.
     fn bigint(&self, value: &S) -> Option<String> {
         match value {
@@ -1398,16 +1412,15 @@ impl<'m> Run<'m> {
         if self.depth >= DEPTH {
             return Err(gave_up());
         }
-        // The arguments past the ones named are run, not followed.
-        if function.rest.is_some() {
-            halt("a function that takes `...rest`".to_string());
-            return Err(gave_up());
-        }
         self.depth += 1;
         let mut scope = scope.clone();
         let mut args = args.into_iter();
         for pattern in &function.params {
             scope = self.bind(pattern, args.next().unwrap_or(S::Val(Value::Undef)), scope)?;
+        }
+        // The arguments past the ones named, as the list they are.
+        if let Some(rest) = &function.rest {
+            scope = self.bind(rest, S::Arr(Arc::new(args.collect())), scope)?;
         }
         // What a function gives its own names is its own: nothing of it is handed on to
         // whoever called it.
@@ -1798,9 +1811,43 @@ impl<'m> Run<'m> {
                             let body = S::Val(body.clone());
                             self.call(&body, all, line)
                         }
-                        // `typeof value`: the kind a value the solver knows a part of is.
-                        Lib::Native("typeof") => {
+                        // `Object.keys(object)`: the names of the fields of something made,
+                        // which are known even where what they hold is not.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Object"
+                                && self.program.names.text(*member) == "keys"
+                                && matches!(args.first(), Some(S::Obj(obj)) if obj.class.is_none()) =>
+                        {
+                            let Some(S::Obj(obj)) = args.first() else {
+                                return Err(gave_up());
+                            };
+                            // A field named by a whole number comes first in JavaScript, and an
+                            // option or a result holds its fields another way: neither is
+                            // followed here.
+                            let numbered = obj.fields.iter().any(|(key, _)| {
+                                let text = self.program.names.text(*key);
+                                !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+                            });
+                            let optional = matches!(
+                                obj.get(self.program.tag),
+                                Some(S::Val(Value::Str(tag))) if matches!(&**tag, "Some" | "None" | "Success" | "Failure")
+                            );
+                            if numbered || optional {
+                                return Err(gave_up());
+                            }
+                            Ok(S::Arr(Arc::new(
+                                obj.fields
+                                    .iter()
+                                    .map(|(key, _)| S::Val(Value::str(self.program.names.text(*key))))
+                                    .collect(),
+                            )))
+                        }
+                        // `typeof value`, and the kind the library asks of a value
+                        // (`Internal.kind`, which tells a list from an object): of a value the
+                        // solver knows a part of.
+                        Lib::Native(asked @ ("typeof" | "kind")) => {
                             let kind = match args.first() {
+                                Some(S::Arr(_) | S::List(_)) if *asked == "kind" => "array",
                                 Some(S::Obj(_) | S::Arr(_) | S::List(_) | S::Dec(..) | S::Effect(..)) => {
                                     "object"
                                 }
@@ -2874,7 +2921,7 @@ impl<'m> Run<'m> {
                     let object = self.expr(object, scope)?;
                     let mut values = Vec::with_capacity(args.len());
                     for arg in args {
-                        values.push(self.expr(arg, scope)?);
+                        self.argument(arg, scope, &mut values)?;
                     }
                     if let S::List(list) = &object {
                         return self.listed(&list.clone(), *name, values, *line);
@@ -2968,13 +3015,31 @@ impl<'m> Run<'m> {
                     if effect && self.program.names.text(*name) == "pipe" {
                         return Ok(S::Eff(Arc::new(SEff::Piped(object, values))));
                     }
+                    // Something made that has no `pipe` of its own, piped: each step is called
+                    // with what the one before gave, as the library's `pipe` does.
+                    let own = |run: &Self| match &object {
+                        S::Obj(obj) => obj.get(*name).is_some(),
+                        _ => run
+                            .member(&object, *name)
+                            .is_ok_and(|held| !matches!(held, S::Val(Value::Undef))),
+                    };
+                    if self.program.names.text(*name) == "pipe"
+                        && matches!(object, S::Obj(_) | S::Val(Value::Obj(_)))
+                        && !own(self)
+                    {
+                        let mut made = object;
+                        for step in values {
+                            made = self.call(&step, vec![made], *line)?;
+                        }
+                        return Ok(made);
+                    }
                     let callee = self.member(&object, *name)?;
                     return self.call(&callee, values, *line);
                 }
                 let callee = self.expr(callee, scope)?;
                 let mut values = Vec::with_capacity(args.len());
                 for arg in args {
-                    values.push(self.expr(arg, scope)?);
+                    self.argument(arg, scope, &mut values)?;
                 }
                 self.call(&callee, values, *line)
             }

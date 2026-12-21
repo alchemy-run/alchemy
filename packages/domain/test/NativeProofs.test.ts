@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import { Baskets, BasketsApi } from "./fixtures/Basket.model.ts";
 import { Jars, JarsApi, Safes, SafesApi } from "./fixtures/Cents.model.ts";
 import { Tallies, TalliesApi } from "./fixtures/Counted.model.ts";
+import { Cubbies, CubbiesApi, Grabby, GrabbyApi } from "./fixtures/Cubby.model.ts";
 import { Faces, FacesApi } from "./fixtures/Face.model.ts";
 import { Stalls, StallsApi } from "./fixtures/Stalls.model.ts";
 import { Meters, MetersApi, Tabs, TabsApi } from "./fixtures/Tab.model.ts";
@@ -387,6 +388,34 @@ it.effect(
         "Meter.InRange": "proved",
         "Meter.BelowTen": "broken",
       });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a rule written with effect/Match is proved through the matcher's contract",
+  () =>
+    Effect.gen(function* () {
+      const cubbies = yield* Native.check(Cubbies, {
+        source: fixture("Cubby.model.ts"),
+        apis: [CubbiesApi],
+        proofs: true,
+        limit: 20_000,
+      });
+      expect(cubbies.unread ?? []).toEqual([]);
+      expect(said(cubbies)).toEqual({
+        "Cubby.NeverNegative": "proved",
+        "Cubby.AtMostFiveHundred": "broken",
+        "Cubby.SealedKeepsItsHold": "proved",
+      });
+      // A grab never asks whether the cubby holds enough.
+      const grabby = yield* Native.check(Grabby, {
+        source: fixture("Cubby.model.ts"),
+        apis: [GrabbyApi],
+        proofs: true,
+        limit: 20_000,
+      });
+      expect(said(grabby)).toEqual({ "GrabbyCubby.NeverNegative": "broken" });
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
