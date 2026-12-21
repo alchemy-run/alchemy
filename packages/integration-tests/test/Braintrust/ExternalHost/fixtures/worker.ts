@@ -88,9 +88,19 @@ export default class BraintrustWorker extends Cloudflare.Worker<BraintrustWorker
     const auto = yield* Braintrust.ProxyAuto(secret);
     const proxy = yield* Braintrust.ProxyRequest(secret);
 
-    const respond = (effect: Effect.Effect<unknown, unknown, RuntimeContext>) =>
+    // A failure carries its tag, so the test retries only while new grants
+    // and tokens propagate and reports any other error at once.
+    const respond = <E extends { readonly _tag: string }>(
+      effect: Effect.Effect<unknown, E, RuntimeContext>,
+    ) =>
       effect.pipe(
         Effect.flatMap((result) => HttpServerResponse.json({ ok: true, result })),
+        Effect.catch((error) =>
+          HttpServerResponse.json(
+            { ok: false, tag: error._tag, error: String(error) },
+            { status: 500 },
+          ),
+        ),
         Effect.catchCause((cause) =>
           HttpServerResponse.json({ ok: false, error: Cause.pretty(cause) }, { status: 500 }),
         ),
@@ -104,6 +114,8 @@ export default class BraintrustWorker extends Cloudflare.Worker<BraintrustWorker
       call.pipe(
         Effect.flip,
         Effect.map((error) => ({ tag: error._tag })),
+        // A fake key can't succeed; if it does, the test sees this tag.
+        Effect.mapError(() => ({ _tag: "UnexpectedSuccess" as const })),
       );
 
     return {
@@ -211,13 +223,12 @@ export default class BraintrustWorker extends Cloudflare.Worker<BraintrustWorker
             return yield* respond(experimentFeedback({ feedback: [{ id, comment: "checked" }] }));
           case "/SummarizeExperiment":
             return yield* respond(summarizeExperiment({ summarize_scores: true }));
-          case "/ReadWriteExperiment":
+          case "/ReadWriteExperiment/insert":
             return yield* respond(
-              Effect.all({
-                inserted: readWriteExperiment.insert({ events: [{ id, input: "q", output: "a" }] }),
-                page: readWriteExperiment.fetch(),
-              }),
+              readWriteExperiment.insert({ events: [{ id, input: "q", output: "a" }] }),
             );
+          case "/ReadWriteExperiment":
+            return yield* respond(readWriteExperiment.fetch());
           case "/InsertDatasetEvents":
             return yield* respond(insertDataset({ events: [{ id, input: "q" }] }));
           case "/FetchDatasetEvents":
