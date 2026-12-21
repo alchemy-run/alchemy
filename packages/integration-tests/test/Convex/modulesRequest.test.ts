@@ -389,8 +389,9 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         expect(http.getRoutes().map(([path, method]) => [method, path])).toEqual([
           ["GET", "/app-version"],
           ["GET", "/health"],
+          ["POST", "/health"],
         ]);
-        expect(http.lookup("/health", "POST")).toBeNull();
+        expect(http.lookup("/health", "DELETE")).toBeNull();
         expect(http.lookup("/health", "HEAD")?.[1]).toBe("GET");
         expect(http.lookup("/missing", "GET")).toBeNull();
         const ok = HttpServerResponse.text("ok");
@@ -404,6 +405,9 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         expect(router.lookup("/items/1/comments", "GET")?.[2]).toBe("/items/*");
         expect(router.lookup("/items/latest", "GET")?.[2]).toBe("/items/latest");
         expect(router.lookup("/items/1", "POST")).toBeNull();
+        const optional = HttpRouter.route("GET", "/pages/:name?", ok);
+        expect(Convex.http([optional]).lookup("/pages", "GET")?.[2]).toBe("/pages");
+        expect(() => Convex.http([optional, optional])).toThrow("Duplicate HTTP action");
       }),
     local,
   );

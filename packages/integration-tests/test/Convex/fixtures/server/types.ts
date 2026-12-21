@@ -1,16 +1,36 @@
 // Compile-only checks for the registration boundary and typed clients.
 import * as Convex from "@alchemy.run/convex";
 import { type FunctionArgs } from "convex/server";
+import * as Effect from "effect/Effect";
+import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import ArchiveLive, { Archive, Copy, CopyLive } from "./archive.ts";
 import { Press, handlers } from "./Backend.ts";
 import { Diagnostics, HealthLive } from "./Diagnostics.ts";
-import { HttpOnly } from "./HttpOnly.ts";
+import { Health, HealthLive as StatusLive, HttpOnly } from "./HttpOnly.ts";
 import { Library as MixedLibrary } from "./Library.ts";
 import { Publish } from "./publish.ts";
 import { ReadLive } from "./read.ts";
 
 export const typeChecks = () => {
+  class Item extends Convex.HttpAction<Item>()({
+    method: "GET",
+    path: "/items/:id",
+    params: { id: Schema.String },
+    success: Schema.String,
+    error: Schema.String.pipe(HttpApiSchema.asText(), HttpApiSchema.status(404)),
+  }) {}
+  const ItemLive = Layer.succeed(Item, ({ params }) =>
+    params.id === "missing" ? Effect.fail("missing") : Effect.succeed(params.id.toUpperCase()),
+  );
+  const Items = Convex.Component("items", { functions: [], http: [Item, Health] });
+  // @ts-expect-error the component still needs Health
+  Items.make({ main: import.meta.url }, ItemLive);
+  const Root = Convex.Server("Root", { functions: [], http: [Health, Item] });
+  // @ts-expect-error the server needs both actions
+  Root.make({ main: import.meta.url }, StatusLive);
+  Items.make({ main: import.meta.url }, Layer.mergeAll(ItemLive, StatusLive));
   // @ts-expect-error the old standalone constructor is no longer exported
   Convex.Functions;
   const folder = Convex.Server.fromDirectory("Functions", { rootDir: "." });
@@ -27,8 +47,10 @@ export const typeChecks = () => {
   const invalid: FunctionArgs<typeof library.existing.greet> = { name: 123 };
   void invalid;
   const source = { main: import.meta.url };
-  // @ts-expect-error the info group is missing
-  HttpOnly.make(source, HealthLive);
+  // @ts-expect-error the other HTTP actions are missing
+  HttpOnly.make(source, StatusLive);
+  // @ts-expect-error Health returns a string
+  Layer.succeed(Health, () => Effect.succeed(42));
   // @ts-expect-error local components require both groups too
   Diagnostics.make(source, HealthLive);
   // @ts-expect-error a single handler cannot implement the whole server

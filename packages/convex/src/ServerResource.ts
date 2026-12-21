@@ -155,7 +155,7 @@ const fromDirectory = (id: string, props: DirectoryProps) => ({
 /**
  * Declare the server separately from the Layer that implements it. Export the
  * declaration by name and the registration Layer as the default export of main.
- * Merge function handlers, HttpApiBuilder.group Layers and local component implementations.
+ * Merge function handlers, HTTP action Layers and local component implementations.
  * For a single implementation pass its Layer directly. Use `Layer.empty`
  * for a server with no handlers or local components.
  *

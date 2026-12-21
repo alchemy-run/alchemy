@@ -55,6 +55,7 @@ export {
   identity,
 } from "./Function.ts";
 export { type HttpRoutes, type ServedHttp, http } from "./Http.ts";
+export * from "./HttpAction.ts";
 export * from "./Mutation.ts";
 export * from "./Query.ts";
 export {

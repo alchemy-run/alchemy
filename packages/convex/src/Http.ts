@@ -68,7 +68,7 @@ export type HttpSource =
     };
 
 /**
- * For typed routes, pass the HttpApi to Server or Component and the group Layers to make().
+ * For typed routes, list HttpAction declarations on Server or Component and pass their Layers to make().
  * Use this adapter for an existing router or a conventional project folder.
  * Literal paths register directly. Effect matches parameters within a Convex prefix.
  * In a conventional `convex/http.ts`, export
@@ -143,8 +143,12 @@ export function effectHttp(specs: readonly RouteSpec[], routes: RouteLayer): Con
     return match && match[0] === action ? [actionAt(path), match[1], match[2]] : match;
   };
   const prefixes = new Set<string>();
+  const declared = new Set<string>();
   for (const { method: verb, path } of specs) {
     for (const method of routable(verb)) {
+      const route = method + " " + path;
+      if (declared.has(route)) throw new Error(`Duplicate HTTP action: ${route}`);
+      declared.add(route);
       const dynamic = path.search(/[:*]/);
       if (dynamic === -1) {
         router.route({ path, method, handler: actionAt(path) });

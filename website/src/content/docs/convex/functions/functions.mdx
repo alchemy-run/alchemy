@@ -189,52 +189,49 @@ test("adds a message", async () => {
 
 ## HTTP routes and authentication
 
-Declare the HTTP API on the server or component. Each group in the API needs an implementation in `.make()`. Effect checks the endpoint names, parameters and results, and Alchemy builds the router using the same module URL as the functions.
+Declare an HTTP action on a server or component and supply its implementation in `.make()`. Effect decodes the request and encodes the response. For example, this action calls a query using the current request’s Convex context.
 
 ```typescript title="src/http.ts"
 import * as Convex from "@alchemy.run/convex/Server";
 import * as Effect from "effect/Effect";
-import * as HttpApi from "effect/http-api/HttpApi";
-import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
-import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { ListMessages } from "./messages.ts";
 
-const List = HttpApiEndpoint.get("list", "/channels/:channel/messages", {
+export class List extends Convex.HttpAction<List>()({
+  method: "GET",
+  path: "/channels/:channel/messages",
   params: { channel: Schema.String },
   success: Schema.Array(Schema.String),
-});
-const Channels = HttpApiGroup.make("channels").add(List);
-export const AppHttp = HttpApi.make("Messages").add(Channels);
+}) {}
 
-export const AppHttpLive = HttpApiBuilder.group(AppHttp, "channels", (handlers) =>
-  handlers.handle("list", ({ params }) =>
-    Convex.run(ListMessages, { channel: params.channel }).pipe(
-      Effect.map((messages) => messages.map((message) => message.body)),
-      Effect.orDie,
-    ),
+export const ListLive = Layer.succeed(List, ({ params }) =>
+  Convex.run(ListMessages, { channel: params.channel }).pipe(
+    Effect.map((messages) => messages.map((message) => message.body)),
+    Effect.orDie,
   ),
 );
 ```
 
-Add the API and its implementation to the backend.
+List the action under `http` and merge its Layer with the function handlers. TypeScript checks that each declaration has an implementation.
 
 ```typescript title="src/Backend.ts"
-import { AppHttp, AppHttpLive } from "./http.ts";
+import { List, ListLive } from "./http.ts";
 
 export const Backend = Convex.Server("Backend", {
   functions: [AddMessage, ListMessages],
   schema: [Messages],
-  http: AppHttp,
+  http: [List],
 });
 export default Backend.make(
   { main: import.meta.url },
-  Layer.mergeAll(AddMessageLive, ListMessagesLive, AppHttpLive),
+  Layer.mergeAll(AddMessageLive, ListMessagesLive, ListLive),
 );
 ```
 
-Convex registers literal paths directly. For `/channels/:channel/messages`, Convex registers `GET /channels/*` and Effect matches the rest of the path. The handler above calls a query using the current request’s Convex context. Use `functions: []` for a server that serves only HTTP. For a local component, the parent supplies the URL prefix with `.mount({ httpPrefix: "/shop" })`.
+The same path can have several methods. For a POST request, supply a `payload` schema and read `payload` in the handler. Responses use JSON by default. Use `Schema.String.pipe(HttpApiSchema.asText())` for plain text. To reuse an existing Effect `HttpApi`, pass it directly as `http` and supply its `HttpApiBuilder.group` Layers in `.make()`.
+
+Convex registers literal paths directly. For `/channels/:channel/messages`, Convex registers `GET /channels/*` and Effect matches the rest of the path. Use `functions: []` for a server that serves only HTTP. For a local component, the parent supplies the URL prefix with `.mount({ httpPrefix: "/shop" })`.
 
 For low-level Effect routes, use an array of `HttpRouter.route(method, path, handler)` values so Convex can discover the paths before the handlers run. Pass `Convex.http({ main: import.meta.url }, routes)` as the server's `http` value. In a conventional project folder, use `export default Convex.http(routes)` in `convex/http.ts`.
 

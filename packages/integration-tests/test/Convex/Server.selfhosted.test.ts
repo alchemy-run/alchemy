@@ -149,7 +149,7 @@ test.provider(
 );
 
 test.provider(
-  "an HTTP-only server registers all groups without a separate router module",
+  "an HTTP-only server registers individual HTTP actions without a separate router module",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -175,6 +175,12 @@ test.provider(
       yield* Effect.tryPromise(async () => {
         expect(await (await fetch(backend.siteUrl + "/health")).json()).toBe("ok");
         expect(await (await fetch(backend.siteUrl + "/app-version")).json()).toBe(1);
+        const response = await fetch(backend.siteUrl + "/health", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: "posted" }),
+        });
+        expect(await response.json()).toBe("posted");
         expect((await fetch(backend.siteUrl + "/missing")).status).toBe(404);
       });
       yield* stack.destroy();

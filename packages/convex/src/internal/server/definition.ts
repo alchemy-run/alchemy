@@ -1,6 +1,7 @@
 import type { ConfigError } from "effect/Config";
 import * as Context from "effect/Context";
 import type * as HttpApi from "effect/http-api/HttpApi";
+import type * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import type * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as Layer from "effect/Layer";
 import type { Component, MountProps } from "../../Component.ts";
@@ -20,9 +21,18 @@ export interface ServerFunctions<Fns extends readonly ServerFunction[]> {
   readonly functions: Fns;
 }
 
-export type ServerHttp = HttpApi.Constraint | ServedHttp;
-type HttpHandlers<H> =
-  H extends HttpApi.HttpApi<infer Id, infer Groups> ? HttpApiGroup.ToService<Id, Groups> : never;
+export type DeclaredHttpAction = Context.Key<Context.ServiceClass.Shape<string, unknown>, any> & {
+  readonly endpoint: HttpApiEndpoint.Constraint & {
+    readonly method: string;
+    readonly path: string;
+  };
+};
+export type ServerHttp = HttpApi.Constraint | ServedHttp | readonly DeclaredHttpAction[];
+type HttpHandlers<H> = H extends readonly DeclaredHttpAction[]
+  ? H[number]["Identifier"]
+  : H extends HttpApi.HttpApi<infer Id, infer Groups>
+    ? HttpApiGroup.ToService<Id, Groups>
+    : never;
 
 export interface DefinitionProps<
   Fns extends readonly ServerFunction[] = readonly ServerFunction[],
@@ -34,7 +44,7 @@ export interface DefinitionProps<
   readonly schema?: SchemaInput | undefined;
   /** Jobs can target only functions from this declaration. */
   readonly crons?: readonly CronJob<FunctionOf<Fns[number]>["path"]>[] | undefined;
-  /** Each HttpApi group needs a handler Layer in make(). */
+  /** Each HttpAction or HttpApi group needs a handler Layer in make(). */
   readonly http?: H | undefined;
   /** Mount a package or a local component whose registration the parent provides. */
   readonly components?: Children | undefined;

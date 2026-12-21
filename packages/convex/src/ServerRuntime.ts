@@ -2,9 +2,15 @@
 import * as Effect from "effect/Effect";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as Layer from "effect/Layer";
 import { effectHttp } from "./Http.ts";
-import type { Definition, Owner, ServerFunction } from "./internal/server/definition.ts";
+import type {
+  DeclaredHttpAction,
+  Definition,
+  Owner,
+  ServerFunction,
+} from "./internal/server/definition.ts";
 import { isServedFunction, provideRuntime, serve } from "./Serve.ts";
 
 const handlersOf = <R>(owner: Definition<R>, live: Layer.Layer<R>) =>
@@ -12,11 +18,34 @@ const handlersOf = <R>(owner: Definition<R>, live: Layer.Layer<R>) =>
     Effect.map(owner.registration, (entry) => entry.handlers).pipe(Effect.provide(live)),
   );
 
+// Keep Effect's codecs and request handling. The application supplies each
+// handler as a service, so the generated group is private to this owner.
+const actionRoutes = (actions: readonly DeclaredHttpAction[]) => {
+  const [first, ...rest] = actions;
+  if (!first) return Layer.empty;
+  const group = HttpApiGroup.make("actions").add(first.endpoint, ...rest.map((a) => a.endpoint));
+  const api = HttpApi.make("Convex").add(group);
+  const live = HttpApiBuilder.group(api, "actions", (handlers) =>
+    Effect.forEach(actions, (action) =>
+      Effect.map(action, (handler) => [action.endpoint.identifier, handler] as const),
+    ).pipe(Effect.map((entries) => handlers.handleAll(Object.fromEntries(entries)))),
+  );
+  return HttpApiBuilder.layer(api).pipe(Layer.provide(live));
+};
+
 /** The generated HTTP export runs in the default runtime, including for a mounted component. */
 export const serverHttp = <R>(owner: Definition<R>, live: Layer.Layer<R>) => {
-  if (!HttpApi.isHttpApi(owner.http)) throw new Error(`Missing HttpApi for "${owner.name}".`);
-  const groups = provideRuntime(handlersOf(owner, live)).pipe(Layer.orDie);
-  const routes = HttpApiBuilder.layer(owner.http).pipe(Layer.provide(groups));
+  const handlers = provideRuntime(handlersOf(owner, live)).pipe(Layer.orDie);
+  if (Array.isArray(owner.http)) {
+    const actions: readonly DeclaredHttpAction[] = owner.http;
+    return effectHttp(
+      actions.map((action) => action.endpoint),
+      actionRoutes(actions).pipe(Layer.provide(handlers)),
+    );
+  }
+  if (!HttpApi.isHttpApi(owner.http))
+    throw new Error(`Missing HTTP declaration for "${owner.name}".`);
+  const routes = HttpApiBuilder.layer(owner.http).pipe(Layer.provide(handlers));
   const endpoints = Object.values(owner.http.groups).flatMap((group) =>
     Object.values(group.endpoints),
   );
