@@ -281,6 +281,9 @@ export const EnvVarProvider = () =>
               ),
             );
         }),
+        // A variable carries nothing that says who made it, so `alchemy unsafe
+        // nuke` finds none.
+        list: () => Effect.succeed([]),
       };
     }),
   );
