@@ -20,7 +20,7 @@ export const secretKeyEnvWorker = (source: "direct" | "output" | "member") =>
           usages: ["sign"],
           keyBase64:
             source === "direct"
-              ? "AQID"
+              ? Redacted.make("AQID")
               : key.text.pipe(Output.map((s) => Base64.encode(Redacted.value(s)))),
         }),
         VERIFY: Cloudflare.Workers.SecretKey("JwkDescriptor", {
