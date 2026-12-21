@@ -95,7 +95,8 @@ Braintrust's **AI proxy** takes OpenAI's request format for any provider, picks 
 
 `ProxyChatCompletions` binds one AI secret: the host's own service token gets `read` on it. Each call names that secret, so the proxy uses its key even when the host is bound to another secret for the same provider. `ProxyAuto` and `ProxyRequest` do the same. `ProxyEmbeddings` and `ProxyCompletions` send the name too, but Braintrust ignores it there: the proxy picks among the secrets the host can read by `model`, so a host that uses them should bind one secret per provider.
 
-```typescript title="src/openai.ts"
+```typescript
+// src/openai.ts
 import * as Braintrust from "@alchemy.run/braintrust";
 import * as Config from "effect/Config";
 
@@ -108,7 +109,8 @@ export const OpenAI = Braintrust.AiSecret("OpenAI", {
 
 Pass the `Config` itself, without `yield*`. The deploy reads it when it stores the secret. A `Config` read with `yield*` inside the Worker's setup is bound into the Worker as a variable, which would hand it the key.
 
-```typescript title="src/api.ts"
+```typescript
+// src/api.ts
 import * as Braintrust from "@alchemy.run/braintrust";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
@@ -136,7 +138,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 ) {}
 ```
 
-`ProxyCompletions`, `ProxyEmbeddings` and `ProxyAuto` bind the same way, for completions, embeddings, and either one picked by model. `ProxyRequest` sends any other OpenAI API request, by its path. None of them stream yet: the SDK reads each response whole, because the proxy's streamed replies haven't been checked live.
+`ProxyCompletions`, `ProxyEmbeddings` and `ProxyAuto` bind the same way, for completions, embeddings, and either one picked by model. `ProxyRequest` sends any other OpenAI API request, by its path. The proxy bindings read each response whole; `stream: true` isn't supported.
 
 To run the prompt itself from your app, rather than a model, bind it with `InvokeFunction`. See [Functions and scorers](/braintrust/functions/functions#run-a-function-from-your-app).
 

@@ -80,7 +80,8 @@ To compare every run in the project with it, set `settings.baselineExperimentId`
 
 This Worker finds its data and task by name: the `tickets` dataset and the `summarize-ticket` prompt in the `support-bot` project. Declare all three with those fixed names, and yield `Evals` in your Stack:
 
-```typescript title="src/evals.ts"
+```typescript
+// src/evals.ts
 import * as Braintrust from "@alchemy.run/braintrust";
 import * as Effect from "effect/Effect";
 
@@ -106,7 +107,8 @@ export const Evals = Effect.gen(function* () {
 });
 ```
 
-```typescript title="src/api.ts"
+```typescript
+// src/api.ts
 import * as Braintrust from "@alchemy.run/braintrust";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";

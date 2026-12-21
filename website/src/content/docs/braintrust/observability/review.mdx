@@ -69,7 +69,8 @@ Scores and tags with a fixed `name` that already exist in the project are refuse
 
 `ProjectLogFeedback` lets a Worker add scores, a comment or tags to a row it logged earlier, by the row id the insert returned. The host gets its own service token with `update` on the project's logs only:
 
-```typescript title="src/feedback.ts"
+```typescript
+// src/feedback.ts
 import * as Braintrust from "@alchemy.run/braintrust";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";

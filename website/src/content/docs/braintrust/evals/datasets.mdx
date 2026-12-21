@@ -56,7 +56,8 @@ A snapshot can't move: a new `xactId` deletes the old snapshot and creates a new
 
 Declare the project and dataset where the Worker can import them:
 
-```typescript title="src/evals.ts"
+```typescript
+// src/evals.ts
 import * as Braintrust from "@alchemy.run/braintrust";
 import * as Effect from "effect/Effect";
 
@@ -70,7 +71,8 @@ export const Tickets = Effect.gen(function* () {
 
 Then add a record for each ticket a person marks as solved, with the answer they accepted as `expected`:
 
-```typescript title="src/api.ts"
+```typescript
+// src/api.ts
 import * as Braintrust from "@alchemy.run/braintrust";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
