@@ -15,7 +15,9 @@ import {
   validOperation,
 } from "../internal/sessionState.ts";
 import { childSequence } from "../internal/splitLog.ts";
+import { workspaceFiles } from "../internal/workspaceFiles.ts";
 import type { AgentSettings } from "./Agent.ts";
+import { deleteWorkspace, sessionWorkspacePrefix, workspacePrefix } from "./Workspace.ts";
 
 type Env = App.Env &
   BlobEnv &
@@ -34,6 +36,7 @@ type Env = App.Env &
     EGRESS?: App.PrivateBinding;
     TOOLS?: App.PrivateBinding;
     SANDBOX?: Service;
+    WORKSPACE?: R2Bucket;
   };
 const settings: AgentSettings = JSON.parse((env as Env).SETTINGS);
 const children = typeof settings.subagents === "object" ? settings.subagents : undefined;
@@ -217,6 +220,17 @@ export class SessionRunner extends WorkerEntrypoint<Env> {
     return (await this.#entry()).evict(...args);
   }
   async files(...args: Parameters<Entry["files"]>) {
+    if (this.env.WORKSPACE) {
+      const [call, request, rest] = args;
+      if (call.descriptor.read_only && request.method !== "GET")
+        return new Response(null, { status: 403 });
+      return workspaceFiles(
+        this.env.WORKSPACE,
+        await workspacePrefix(call.account, call.object, call.scope),
+        request,
+        rest,
+      );
+    }
     return (await this.#entry()).files(...args);
   }
   async readTurn(...args: Parameters<Entry["readTurn"]>) {
@@ -245,6 +259,22 @@ export default {
   async fetch(request: Request, bindings: Env, ctx: Parameters<Runner["fetch"]>[2]) {
     const runner = await runnerFor(bindings);
     const path = new URL(request.url).pathname;
+    const files = bindings.WORKSPACE && /^\/sessions\/([^/]+)\/files(\/.*)?$/.exec(path);
+    if (files && bindings.WORKSPACE) {
+      const principal = await authenticate(request, bindings);
+      if (!principal || (principal.read_only && request.method !== "GET"))
+        return new Response(null, { status: 401 });
+      let name: string;
+      try {
+        name = decodeURIComponent(files[1]!);
+      } catch {
+        return new Response(null, { status: 400 });
+      }
+      if (!name || name.includes("\0")) return new Response(null, { status: 400 });
+      if (!(await started(bindings, principal, name))) return new Response(null, { status: 412 });
+      const prefix = await sessionWorkspacePrefix(bindings.SESSIONS, principal.account, name);
+      return workspaceFiles(bindings.WORKSPACE, prefix, request, files[2] ?? "");
+    }
     const state =
       (request.method === "POST" || request.method === "GET") &&
       /^\/sessions\/[^/]+\/alchemy$/.test(path);
@@ -353,6 +383,17 @@ export default {
       }
     }
     const deleted = await runner.deleteSession(bindings, { account: principal.account, name });
+    if (deleted && bindings.WORKSPACE) {
+      try {
+        await deleteWorkspace(
+          bindings.WORKSPACE,
+          await sessionWorkspacePrefix(bindings.SESSIONS, principal.account, name),
+        );
+      } catch {
+        // Deleting the session again repeats both steps.
+        return new Response(null, { status: 503 });
+      }
+    }
     if (deleted && settings.process) {
       try {
         await sessionObject(bindings.SESSIONS, principal.account, name).alchemyResetDeleted();

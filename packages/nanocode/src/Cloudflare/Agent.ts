@@ -48,6 +48,30 @@ type Shell = Pick<
 >;
 type RunnerOptions = Runner.create.Options<App.Env>;
 
+/**
+ * A workspace kept in an R2 bucket, one prefix per session, instead of the
+ * session's SQLite. `python` and `python3` run in `runner`, which mounts the
+ * same prefix; every other command runs in WebAssembly. Only `/workspace`
+ * persists. Upload with the session file API or the helpers in
+ * `@alchemy.run/nanocode/Cloudflare/Workspace`. Pass paths in the prompt so
+ * Python can process files in place. Deleting a session removes its prefix.
+ */
+export interface R2Workspace extends Pick<Shell, "cwd" | "limits" | "maxFileBytes"> {
+  storage: "r2";
+  bucket: Bucket;
+  /**
+   * Private Worker whose `fetch` takes a `RunnerRequest` and answers with a
+   * `RunnerResult`, both from `@alchemy.run/nanocode/Cloudflare/Workspace`.
+   */
+  runner: Worker;
+  /**
+   * Let `curl` and the runner's commands reach the internet. The runner
+   * receives this as `network` and must enforce it.
+   * @default false
+   */
+  network?: boolean;
+}
+
 /** Settings the runner passes unchanged to the SDK's `Split.create`. */
 export interface AgentRuntime {
   /**
@@ -95,10 +119,15 @@ export type AgentProps = Selection &
     thinking?: Contracts.Thinking;
     instructions?: string;
     maxTokens?: number;
-    /** Provision a private shell and file workspace without network access. */
+    /**
+     * Provision a private shell and file workspace without network access, in
+     * the session's SQLite or, with `storage: "r2"`, in a bucket.
+     */
     workspace?:
       | boolean
+      | R2Workspace
       | (Shell & {
+          storage?: never;
           /** Content-addressed files stay in this bucket after a session is deleted. */
           bucket?: Bucket;
           /** Minimum size for storing a file in the bucket. */
@@ -246,8 +275,12 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
       return yield* Effect.die(
         new ConfigurationError({ message: "Choose either gateway or egress" }),
       );
-    const { bucket, externalThresholdBytes, python, ...shell } =
-      typeof workspace === "object" ? workspace : {};
+    const r2 = typeof workspace === "object" && workspace.storage === "r2" ? workspace : undefined;
+    const { bucket, externalThresholdBytes, python, ...sqlShell } =
+      typeof workspace === "object" && workspace.storage !== "r2" ? workspace : {};
+    const shell: Shell = r2
+      ? { cwd: r2.cwd, limits: r2.limits, maxFileBytes: r2.maxFileBytes }
+      : sqlShell;
     for (const [key, value] of Object.entries({
       autoCompactWindowTokens,
       maxFileBytes: shell.maxFileBytes,
@@ -410,21 +443,32 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
         ? { BLOB_THRESHOLD: String(externalThresholdBytes) }
         : {}),
     };
-    const sandbox = workspace
+    const sandbox = r2
       ? yield* Worker(id + "Sandbox", {
-          main: import.meta.resolve("@alchemy.run/nanocode/Cloudflare/AgentSandbox"),
+          main: import.meta.resolve("@alchemy.run/nanocode/Cloudflare/WorkspaceSandbox"),
           workersDev: false,
           compatibility: worker.compatibility,
           env: {
-            ...storage,
-            SHELL: JSON.stringify(shell),
-            ...(python ? { PYTHON: WorkerEntrypoint(python, "PythonRunner") } : {}),
-            SESSIONS: DurableObject("AgentSession", {
-              scriptName: (yield* Worker.ref(id + "Objects")).workerName,
-            }),
+            FILES: r2.bucket,
+            RUNNER: r2.runner,
+            SHELL: JSON.stringify({ ...shell, network: r2.network }),
           },
         })
-      : undefined;
+      : workspace
+        ? yield* Worker(id + "Sandbox", {
+            main: import.meta.resolve("@alchemy.run/nanocode/Cloudflare/AgentSandbox"),
+            workersDev: false,
+            compatibility: worker.compatibility,
+            env: {
+              ...storage,
+              SHELL: JSON.stringify(shell),
+              ...(python ? { PYTHON: WorkerEntrypoint(python, "PythonRunner") } : {}),
+              SESSIONS: DurableObject("AgentSession", {
+                scriptName: (yield* Worker.ref(id + "Objects")).workerName,
+              }),
+            },
+          })
+        : undefined;
     if (sandbox && tools && stateBinding) {
       yield* tools.worker.bind`${stateBinding}_SANDBOX`({
         bindings: [
@@ -453,6 +497,7 @@ export const Agent = <As = never>(id: string, props: AgentProps) => {
         ...(turnEvents ? { TURN_EVENTS: turnEvents } : {}),
         ...Object.fromEntries(servers.map(([, server], i) => ["MCP_" + i, server])),
         ...storage,
+        ...(r2 ? { WORKSPACE: r2.bucket } : {}),
         ...(workerLoader ? { LOADER: WorkerLoader() } : {}),
         SETTINGS: JSON.stringify(settings),
         ...inference,

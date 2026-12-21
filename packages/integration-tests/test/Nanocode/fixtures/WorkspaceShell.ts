@@ -7,8 +7,19 @@ import {
   workspacePrefix,
   type ShellOptions,
 } from "@alchemy.run/nanocode/Cloudflare/Workspace";
+import type { SandboxRunner } from "@alchemy.run/nanocode/Cloudflare/WorkspaceSandbox";
 import { DurableObject } from "cloudflare:workers";
-import type { Call, Service } from "nanocode-ts/cloudflare/sandbox";
+
+type Service = Pick<SandboxRunner, "run" | "read" | "write" | "remove">;
+type Call = Parameters<Service["run"]>[0];
+type Invocation = {
+  [K in keyof Service]: {
+    op: "sandbox";
+    method: K;
+    call: Call;
+    args: Parameters<Service[K]> extends [Call, ...infer A] ? A : never;
+  };
+}[keyof Service];
 
 type Env = {
   FILES: R2Bucket;
@@ -26,18 +37,18 @@ type Body =
   | { op: "keys"; prefix: string }
   | { op: "put"; key: string; text: string }
   | { op: "delete"; session: string }
-  | { op: "sandbox"; method: "run" | "read" | "write" | "remove"; call: Call; args: unknown[] };
+  | Invocation;
 
-function sandbox(service: Service, method: string, call: Call, args: any[]) {
-  switch (method) {
+function sandbox(service: Service, input: Invocation) {
+  switch (input.method) {
     case "run":
-      return service.run(call, args[0]);
+      return service.run(input.call, ...input.args);
     case "read":
-      return service.read(call, args[0]);
+      return service.read(input.call, ...input.args);
     case "write":
-      return service.write(call, args[0], args[1]);
+      return service.write(input.call, ...input.args);
     case "remove":
-      return service.remove(call, args[0]);
+      return service.remove(input.call, ...input.args);
   }
 }
 
@@ -78,9 +89,7 @@ export default {
           await deleteWorkspace(env.FILES, body.session);
           return Response.json(null);
         case "sandbox":
-          return Response.json(
-            (await sandbox(env.SANDBOX, body.method, body.call, body.args)) ?? null,
-          );
+          return Response.json((await sandbox(env.SANDBOX, body)) ?? null);
       }
     } catch (error) {
       return Response.json({ error: String(error) }, { status: 500 });
