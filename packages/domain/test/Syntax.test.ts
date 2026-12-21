@@ -244,11 +244,10 @@ it.effect(
     Effect.gen(function* () {
       expect(Quiver.definition.invariants?.NotSeven({ count: 7 })).toBe(false);
       const report = yield* Prove.report(Quiver, source("Quiver"));
-      const verdict = verdictsOf(report, "NotSeven").Nock;
-      expect(verdict).toMatchObject({ _tag: "Violated" });
-      if (verdict?._tag !== "Violated") return;
-      const { after } = verdict.counterexample as { readonly after: { readonly count: number } };
-      expect(after.count).toBe(7);
+      expect(verdictsOf(report, "NotSeven").Nock).toMatchObject({
+        _tag: "Violated",
+        counterexample: { after: { count: 7 } },
+      });
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );
