@@ -25,7 +25,6 @@ export const nodeSide = Convex.serve(
   ),
 );
 
-export const HttpInNodeFile = Convex.http(
-  { main: import.meta.url },
-  HttpRouter.add("GET", "/health", HttpServerResponse.text("ok")),
-);
+export const HttpInNodeFile = Convex.http({ main: import.meta.url }, [
+  HttpRouter.route("GET", "/health", HttpServerResponse.text("ok")),
+]);

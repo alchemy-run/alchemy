@@ -4,6 +4,7 @@ import {
   httpActionGeneric,
   httpRouter,
   ROUTABLE_HTTP_METHODS,
+  type RoutableMethod,
 } from "convex/server";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -21,12 +22,10 @@ import type { ServicesOf } from "./Function.ts";
 import { actionServices, deploymentVariables } from "./internal/runtime.ts";
 import type { Registration } from "./internal/server/definition.ts";
 
-/**
- * The routes of {@link http}: a Layer that adds routes to Effect's
- * `HttpRouter`, such as `HttpRouter.add("GET", "/health", ...)` or the Layer
- * of an `HttpApi`. Merge several with `Layer.mergeAll`.
- */
-export type HttpRoutes = Layer.Layer<
+/** Inspectable Effect routes. Convex reads these before it can run any Layer. */
+export type HttpRoutes = readonly HttpRouter.Route<unknown, ServicesOf<"action">>[];
+
+type RouteLayer = Layer.Layer<
   never,
   never,
   | HttpRouter.HttpRouter
@@ -71,13 +70,12 @@ export type HttpSource =
 /**
  * For typed routes, pass the HttpApi to Server or Component and the group Layers to make().
  * Use this adapter for an existing router or a conventional project folder.
- * Convex registers a catch-all for
- * each method. Effect matches the path and returns 404 for unknown routes.
+ * Literal paths register directly. Effect matches parameters within a Convex prefix.
  * In a conventional `convex/http.ts`, export
  * `http(routes)` as the default. For a direct push, name the source file.
  *
  * ```typescript
- * const routes = HttpRouter.add("GET", "/health", HttpServerResponse.text("ok"));
+ * const routes = [HttpRouter.route("GET", "/health", HttpServerResponse.text("ok"))];
  * export const appHttp = Convex.http({ main: import.meta.url }, routes);
  * ```
  *
@@ -102,6 +100,22 @@ export function http(
     throw new Error("Pass `Convex.http` routes, or `{ main }` and then routes or a Convex router.");
   }
   if ("isRouter" in routes) return Object.assign(routes, options);
+  const router = effectHttp(routes, HttpRouter.addAll(routes));
+  return options ? Object.assign(router, { main: options.main }) : router;
+}
+
+type RouteSpec = { readonly method: string; readonly path: string };
+
+function routable(method: string): readonly RoutableMethod[] {
+  if (method === "*") return ROUTABLE_HTTP_METHODS;
+  const supported = ROUTABLE_HTTP_METHODS.find((m) => m === method);
+  if (!supported)
+    throw new Error(`Convex cannot register HTTP method ${method}. HEAD is served by GET.`);
+  return [supported];
+}
+
+/** Register the static part of each route without constructing any handler Layers. @internal */
+export function effectHttp(specs: readonly RouteSpec[], routes: RouteLayer): ConvexHttpRouter {
   const app = routes.pipe(
     Layer.provideMerge(Layer.succeed(ConfigProvider.ConfigProvider, deploymentVariables)),
     Layer.provide(HttpServer.layerServices),
@@ -128,8 +142,28 @@ export function http(
     // A route that a library added to this router keeps its own handler.
     return match && match[0] === action ? [actionAt(path), match[1], match[2]] : match;
   };
-  for (const method of ROUTABLE_HTTP_METHODS) {
-    router.route({ pathPrefix: "/", method, handler: action });
+  const prefixes = new Set<string>();
+  for (const { method: verb, path } of specs) {
+    for (const method of routable(verb)) {
+      const dynamic = path.search(/[:*]/);
+      if (dynamic === -1) {
+        router.route({ path, method, handler: actionAt(path) });
+        continue;
+      }
+      // Convex only accepts slash-terminated prefixes. Several Effect routes
+      // can share one prefix, and lookup supplies the component-relative path.
+      const pathPrefix = path.slice(0, path.lastIndexOf("/", dynamic) + 1) || "/";
+      // A trailing optional segment also matches the path without its slash.
+      if (path.endsWith("?") && path.indexOf("/", dynamic) === -1 && pathPrefix !== "/") {
+        const base = pathPrefix.slice(0, -1);
+        router.route({ path: base, method, handler: actionAt(base) });
+      }
+      const key = method + " " + pathPrefix;
+      if (!prefixes.has(key)) {
+        prefixes.add(key);
+        router.route({ pathPrefix, method, handler: action });
+      }
+    }
   }
-  return options ? Object.assign(router, { main: options.main }) : router;
+  return router;
 }

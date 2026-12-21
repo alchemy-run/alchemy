@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as Layer from "effect/Layer";
-import { http } from "./Http.ts";
+import { effectHttp } from "./Http.ts";
 import type { Definition, Owner, ServerFunction } from "./internal/server/definition.ts";
 import { isServedFunction, provideRuntime, serve } from "./Serve.ts";
 
@@ -17,7 +17,10 @@ export const serverHttp = <R>(owner: Definition<R>, live: Layer.Layer<R>) => {
   if (!HttpApi.isHttpApi(owner.http)) throw new Error(`Missing HttpApi for "${owner.name}".`);
   const groups = provideRuntime(handlersOf(owner, live)).pipe(Layer.orDie);
   const routes = HttpApiBuilder.layer(owner.http).pipe(Layer.provide(groups));
-  return http(routes);
+  const endpoints = Object.values(owner.http.groups).flatMap((group) =>
+    Object.values(group.endpoints),
+  );
+  return effectHttp(endpoints, routes);
 };
 
 /**

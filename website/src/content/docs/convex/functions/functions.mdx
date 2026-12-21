@@ -234,9 +234,9 @@ export default Backend.make(
 );
 ```
 
-Convex registers a catch-all path for each method, so the dashboard shows `/*`. Effect matches each endpoint inside a Convex HTTP action. The handler above calls a query using the current request’s Convex context. Use `functions: []` for a server that serves only HTTP. For a local component, the parent supplies the URL prefix with `.mount({ httpPrefix: "/shop" })`.
+Convex registers literal paths directly. For `/channels/:channel/messages`, Convex registers `GET /channels/*` and Effect matches the rest of the path. The handler above calls a query using the current request’s Convex context. Use `functions: []` for a server that serves only HTTP. For a local component, the parent supplies the URL prefix with `.mount({ httpPrefix: "/shop" })`.
 
-For existing Effect routers, pass `Convex.http({ main: import.meta.url }, routes)` as the server's `http` value. In a conventional project folder, use `export default Convex.http(routes)` in `convex/http.ts`.
+For low-level Effect routes, use an array of `HttpRouter.route(method, path, handler)` values so Convex can discover the paths before the handlers run. Pass `Convex.http({ main: import.meta.url }, routes)` as the server's `http` value. In a conventional project folder, use `export default Convex.http(routes)` in `convex/http.ts`.
 
 `Convex.http` also takes a router made with Convex's own `httpRouter`. Use it for a library that adds routes to one:
 

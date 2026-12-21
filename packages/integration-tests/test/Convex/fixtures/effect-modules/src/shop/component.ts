@@ -48,8 +48,8 @@ const OrdersLive = Layer.mergeAll(
 export const order = Convex.serve(Order, here, OrdersLive);
 export const list = Convex.serve(ListOrders, here, OrdersLive);
 
-const Routes = Layer.mergeAll(
-  HttpRouter.add(
+const Routes = [
+  HttpRouter.route(
     "GET",
     "/orders",
     Effect.gen(function* () {
@@ -58,7 +58,7 @@ const Routes = Layer.mergeAll(
       return yield* HttpServerResponse.json({ motto, orders: yield* Convex.run(ListOrders, {}) });
     }),
   ),
-  HttpRouter.add(
+  HttpRouter.route(
     "POST",
     "/orders/:item",
     Effect.gen(function* () {
@@ -68,7 +68,7 @@ const Routes = Layer.mergeAll(
       return HttpServerResponse.text(`${item}, ${size}, ${yield* request.text}`);
     }),
   ),
-);
+];
 
 export const ShopHttp = Convex.http(here, Routes);
 

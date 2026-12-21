@@ -10,6 +10,7 @@ import {
   describeModules,
 } from "@alchemy.run/convex/internal/layers/modules";
 import { push as pushSource, ServerPush } from "@alchemy.run/convex/internal/serverPush";
+import { serverHttp } from "@alchemy.run/convex/ServerRuntime";
 import { expect, layer } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Output from "alchemy/Output";
@@ -20,6 +21,8 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
@@ -31,7 +34,7 @@ import { auditFunctions, Recent } from "./fixtures/effect-modules/src/audited.ts
 import { AppCrons } from "./fixtures/effect-modules/src/crons.ts";
 import { digest } from "./fixtures/effect-modules/src/digest.ts";
 import { Counter, hitFunctions, SecondCounter } from "./fixtures/effect-modules/src/hits.ts";
-import { AppHttp } from "./fixtures/effect-modules/src/http.ts";
+import { AppHttp, Routes } from "./fixtures/effect-modules/src/http.ts";
 import { whoami } from "./fixtures/effect-modules/src/identity.ts";
 import {
   BadName,
@@ -65,6 +68,7 @@ import { camelCase } from "./fixtures/effect-modules/src/names.ts";
 import { countMessages } from "./fixtures/effect-modules/src/stats.ts";
 import { HttpInNodeFile, nodeSide } from "./fixtures/effect-modules/src/variants/node-http.ts";
 import { twoDefault, twoNode } from "./fixtures/effect-modules/src/variants/two.ts";
+import HttpOnlyLive, { HttpOnly } from "./fixtures/server/HttpOnly.ts";
 
 const local = { tags: ["provider:convex", "local"], timeout: 120_000 };
 
@@ -181,7 +185,7 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
   pushSource("MissingHttpSource", {
     backend,
     // @ts-expect-error a folder export has no source file for a direct push
-    http: Convex.http(Layer.empty),
+    http: Convex.http(Routes),
   }),
   pushSource("HttpInFunctions", {
     backend,
@@ -378,21 +382,49 @@ const sourceOf = (request: PushRequest, path: string) =>
 
 layer(PlatformServices)("convex push request from served functions", (it) => {
   it.effect(
+    "Convex discovers only declared endpoints before the handler Layers are built",
+    () =>
+      Effect.sync(() => {
+        const http = serverHttp(HttpOnly, HttpOnlyLive);
+        expect(http.getRoutes().map(([path, method]) => [method, path])).toEqual([
+          ["GET", "/app-version"],
+          ["GET", "/health"],
+        ]);
+        expect(http.lookup("/health", "POST")).toBeNull();
+        expect(http.lookup("/health", "HEAD")?.[1]).toBe("GET");
+        expect(http.lookup("/missing", "GET")).toBeNull();
+        const ok = HttpServerResponse.text("ok");
+        const router = Convex.http([
+          HttpRouter.route("GET", "/items/:id", ok),
+          HttpRouter.route("GET", "/items/:id/comments", ok),
+          HttpRouter.route("GET", "/items/latest", ok),
+          HttpRouter.route("POST", "/items/latest", ok),
+        ]);
+        expect(router.getRoutes()).toHaveLength(3);
+        expect(router.lookup("/items/1/comments", "GET")?.[2]).toBe("/items/*");
+        expect(router.lookup("/items/latest", "GET")?.[2]).toBe("/items/latest");
+        expect(router.lookup("/items/1", "POST")).toBeNull();
+      }),
+    local,
+  );
+
+  it.effect(
     "a folder and a direct push both export a native Convex HTTP router",
     () =>
       Effect.sync(() => {
-        for (const router of [Convex.http(Layer.empty), AppHttp]) {
+        for (const router of [Convex.http(Routes), AppHttp]) {
           expect(router.lookup("/channels/general/messages", "GET")?.slice(1)).toEqual([
             "GET",
-            "/*",
+            "/channels/*",
           ]);
         }
         // A route that a library adds to the router of Effect routes keeps its own handler.
-        const router = Convex.http(Layer.empty);
+        const router = Convex.http(Routes);
         const callback = httpActionGeneric(async () => new Response("theirs"));
         router.route({ path: "/callback", method: "GET", handler: callback });
         expect(router.lookup("/callback", "GET")?.[0]).toBe(callback);
-        expect(router.lookup("/elsewhere", "GET")?.[0]).not.toBe(callback);
+        expect(router.lookup("/elsewhere", "GET")).toBeNull();
+        expect(router.lookup("/channels/general/messages", "DELETE")).toBeNull();
       }),
     local,
   );
@@ -466,7 +498,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
     "never substitutes a router from the same file for the selected router",
     () =>
       Effect.gen(function* () {
-        const http = Convex.http({ main: AppHttp.main }, Layer.empty);
+        const http = Convex.http({ main: AppHttp.main }, []);
         expect(yield* refusal(specOf({ http }))).toContain("must export the selected HTTP router");
       }),
     local,
