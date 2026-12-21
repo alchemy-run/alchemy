@@ -328,14 +328,16 @@ const projectGroupIdsOf = (projectId: string) =>
     ),
   );
 
-const observe = (project: projectsApi.Project, props: ProjectProps | undefined) =>
-  Effect.gen(function* () {
-    return toAttributes(project, {
-      settings: props?.settings !== undefined,
-      projectGroupIds:
-        props?.projectGroupIds !== undefined ? yield* projectGroupIdsOf(project.id) : undefined,
-    });
+const observe = Effect.fn(function* (
+  project: projectsApi.Project,
+  props: ProjectProps | undefined,
+) {
+  return toAttributes(project, {
+    settings: props?.settings !== undefined,
+    projectGroupIds:
+      props?.projectGroupIds !== undefined ? yield* projectGroupIdsOf(project.id) : undefined,
   });
+});
 
 const getById = (projectId: string) =>
   projectsApi.getProject({ project_id: projectId }).pipe(

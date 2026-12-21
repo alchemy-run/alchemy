@@ -341,13 +341,12 @@ const environmentsOf = (prompt: promptsApi.Prompt) =>
   );
 
 /** Environments are reported only when the props manage them, so drift ignores the rest. */
-const observe = (prompt: promptsApi.Prompt, props: PromptProps | undefined) =>
-  Effect.gen(function* () {
-    return toAttributes(
-      prompt,
-      props?.environments !== undefined ? yield* environmentsOf(prompt) : undefined,
-    );
-  });
+const observe = Effect.fn(function* (prompt: promptsApi.Prompt, props: PromptProps | undefined) {
+  return toAttributes(
+    prompt,
+    props?.environments !== undefined ? yield* environmentsOf(prompt) : undefined,
+  );
+});
 
 /**
  * The environments a previous deploy assigned that `environments` no longer

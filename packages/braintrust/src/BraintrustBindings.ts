@@ -158,21 +158,17 @@ export const bindBraintrust = Effect.fn("Braintrust.bind")(function* (
  * object `id(target)` names, and builds the client over the object's id.
  * Each `<Op>Http.ts` is a `Layer.succeed(Cap, makeHttpBinding({ … }))`.
  */
-export const makeHttpBinding =
-  <Target extends { readonly LogicalId: string }, Client>(options: {
-    /** The capability's id, e.g. `Braintrust.WriteDataset`. */
-    readonly binding: string;
-    /** The bound object's id, e.g. `experiment.experimentId`. */
-    readonly id: (target: Target) => Output.Output<string>;
-    readonly grants: ReadonlyArray<Grant>;
-    readonly client: (auth: BraintrustAuth, id: Effect.Effect<string>) => Client;
-  }) =>
-  (target: Target) =>
-    Effect.gen(function* () {
-      const objectId = options.id(target);
-      const auth = yield* bindBraintrust(options.binding, target, objectId, options.grants);
-      const id: Effect.Effect<string> = yield* (
-        objectId as Output.Output<string, never>
-      ).asEffect();
-      return options.client(auth, id);
-    });
+export const makeHttpBinding = <Target extends { readonly LogicalId: string }, Client>(options: {
+  /** The capability's id, e.g. `Braintrust.WriteDataset`. */
+  readonly binding: string;
+  /** The bound object's id, e.g. `experiment.experimentId`. */
+  readonly id: (target: Target) => Output.Output<string>;
+  readonly grants: ReadonlyArray<Grant>;
+  readonly client: (auth: BraintrustAuth, id: Effect.Effect<string>) => Client;
+}) =>
+  Effect.fn(function* (target: Target) {
+    const objectId = options.id(target);
+    const auth = yield* bindBraintrust(options.binding, target, objectId, options.grants);
+    const id: Effect.Effect<string> = yield* (objectId as Output.Output<string, never>).asEffect();
+    return options.client(auth, id);
+  });
