@@ -196,11 +196,11 @@ test.provider(
         (yield* projectGroupsApi.getProjectGroup({ project_group_id: groupId })).member_projects,
       ).toEqual([project.projectId]);
 
-      // Braintrust's owners group outlives the project group; the test made it.
-      const owners = yield* ownersGroupOf(groupId);
+      // Braintrust's owners group outlives the project group; this registers
+      // its cleanup.
+      yield* ownersGroupOf(groupId);
       yield* stack.destroy();
       yield* expectProjectGone(project.projectId);
-      yield* groupsApi.deleteGroup({ group_id: owners });
     }),
   { tags, timeout: 120_000 },
 );
@@ -239,6 +239,10 @@ test.provider(
       // POST returns the existing project of that name, so a leftover from
       // an interrupted run is reused rather than duplicated.
       const foreign = yield* projectsApi.createProject({ name });
+      // Made outside the stack, so the stack never deletes it if the test fails.
+      yield* Effect.addFinalizer(() =>
+        projectsApi.deleteProject({ project_id: foreign.id }).pipe(Effect.ignore),
+      );
 
       const app = (allow: boolean) =>
         Braintrust.Project("Foreign", { name, description: "adopted" }).pipe(adopt(allow));

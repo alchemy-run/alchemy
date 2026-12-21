@@ -126,6 +126,10 @@ test.provider(
       yield* stack.destroy();
       const name = testName("alchemy-test-bt-foreign-group");
       const foreign = yield* groupsApi.createGroup({ name });
+      // Made outside the stack, so the stack never deletes it if the test fails.
+      yield* Effect.addFinalizer(() =>
+        groupsApi.deleteGroup({ group_id: foreign.id }).pipe(Effect.ignore),
+      );
 
       const app = (allow: boolean) =>
         Braintrust.Group("Group", { name, description: "adopted" }).pipe(adopt(allow));

@@ -26,10 +26,9 @@ const expectProjectGroupGone = (projectGroupId: string, ownersGroupId: string) =
       Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (found) => !found, times: 10 }),
     );
     expect(exists).toBe(false);
-    // Alchemy leaves the owners group alone; the test made it, so it removes it.
+    // Alchemy leaves the owners group alone.
     const owners = yield* groupsApi.getGroup({ group_id: ownersGroupId });
     expect(owners.deleted_at ?? undefined).toBeUndefined();
-    yield* groupsApi.deleteGroup({ group_id: ownersGroupId });
   });
 
 const membersOf = (projectGroupId: string) =>
@@ -186,6 +185,10 @@ test.provider(
       yield* stack.destroy();
       const name = testName("alchemy-test-bt-foreign-pg");
       const foreign = yield* projectGroupsApi.createProjectGroup({ name });
+      // Made outside the stack, so the stack never deletes it if the test fails.
+      yield* Effect.addFinalizer(() =>
+        projectGroupsApi.deleteProjectGroup({ project_group_id: foreign.id }).pipe(Effect.ignore),
+      );
       const owners = yield* ownersGroupOf(foreign.id);
 
       const app = (allow: boolean) =>
