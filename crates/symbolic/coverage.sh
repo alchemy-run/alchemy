@@ -34,6 +34,8 @@ else
   REGIONS=74
 fi
 
+# Where it was started: a directory it is given is from there.
+started=$PWD
 crate=$(cd "$(dirname "$0")" && pwd)
 crates=$(dirname "$crate")
 root=$(dirname "$crates")
@@ -89,6 +91,10 @@ run() {
 
 report() {
   local dir=$1
+  case "$dir" in
+    /*) ;;
+    *) dir="$started/$dir" ;;
+  esac
   "$tools/llvm-profdata" merge -sparse "$dir"/*.profdata -o "$dir/all.profdata.merged"
   local report
   report=$("$tools/llvm-cov" report "$engine" -instr-profile="$dir/all.profdata.merged" \

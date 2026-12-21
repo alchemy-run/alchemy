@@ -34,8 +34,8 @@ concurrency:
 jobs:
   # symbolic's conformance, misuse and model tests, in four parts side by
   # side. Each part keeps its coverage; `prover-coverage` merges them and holds
-  # the gate of every function and branch. Part 1 also runs the Domain prover's
-  # own tests, which read aggregates and decisions on top of it.
+  # the gate of every function and branch. The Domain prover's own tests, and
+  # the bank example's, run in `engine-coverage-part`.
   prover:
     name: Part ${{ matrix.part }}/4
     runs-on: blacksmith-8vcpu-ubuntu-2404
@@ -68,35 +68,6 @@ jobs:
         env:
           MISUSE: "1"
           PROVER_PART: "1"
-
-      # The native engine the Domain tests start: `crates/rust-toolchain.toml` names the Rust it needs.
-      - name: Take the engine already built
-        if: matrix.part == 1
-        id: engine
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: crates/target/release/symbolic
-          key: prover-engine-${{ hashFiles('crates/Cargo.lock', 'crates/Cargo.toml', 'crates/rust-toolchain.toml', 'crates/symbolic/**') }}
-
-      - name: Build the native engine
-        if: matrix.part == 1 && steps.engine.outputs.cache-hit != 'true'
-        working-directory: crates
-        run: cargo build --release --locked
-
-      # The native engine's proofs ask a solver: without one it proves nothing.
-      - name: Install z3
-        if: matrix.part == 1
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends z3
-
-      - name: Run the Domain prover's tests
-        if: matrix.part == 1
-        working-directory: packages/domain
-        run: pnpm exec vitest run
-
-      - name: Run the bank example's domain tests
-        if: matrix.part == 1
-        working-directory: examples/cloudflare-domain/packages/domain
-        run: pnpm exec vitest run
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
