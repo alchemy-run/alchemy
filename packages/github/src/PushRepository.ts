@@ -1,19 +1,11 @@
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type { SandboxGrantable } from "alchemy/Sandbox";
+import type { GitRemote } from "alchemy/Util/GitRemote";
 import type * as Effect from "effect/Effect";
 import type { Repository } from "./Repository.ts";
 
-/** What `git` needs to reach a repository. */
-export interface GitRemote {
-  /** The remote's URL: `git clone <url>`, `git push <url> HEAD:main`. */
-  readonly url: string;
-  /**
-   * Environment for the `git` process. It carries the remote's credential as
-   * an `http.extraHeader`, so nothing is written to a config file or a URL.
-   */
-  readonly env: Readonly<Record<string, string>>;
-}
+export type { GitRemote };
 
 export interface PushRepositoryClient extends SandboxGrantable {
   /**

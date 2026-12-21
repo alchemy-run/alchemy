@@ -33,6 +33,7 @@ import * as Alerting from "./Alerting/index.ts";
 import * as ApiShield from "./ApiShield/index.ts";
 import * as ApiToken from "./ApiToken/index.ts";
 import * as Argo from "./Argo/index.ts";
+import * as Artifacts from "./Artifacts/index.ts";
 import { CloudflareAuth } from "./Auth/AuthProvider.ts";
 import * as Basin from "./Basin/index.ts";
 import * as BotManagement from "./BotManagement/index.ts";
@@ -181,6 +182,7 @@ export const providers = () =>
       ApiToken.UserApiToken,
       Argo.SmartRouting,
       Argo.TieredCaching,
+      Artifacts.Repository,
       Basin.Table,
       Bookmark.Bookmark,
       BotManagement.BotManagement,
@@ -440,6 +442,7 @@ export const providers = () =>
         ApiToken.UserApiTokenProvider(),
         Argo.SmartRoutingProvider(),
         Argo.TieredCachingProvider(),
+        Artifacts.RepositoryProvider(),
         Bookmark.BookmarkProvider(),
         BotManagement.BotManagementProvider(),
         Cache.OriginCloudRegionProvider(),
