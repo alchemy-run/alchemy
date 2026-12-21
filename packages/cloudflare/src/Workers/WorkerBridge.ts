@@ -5,6 +5,7 @@ import {
   type SharedBuildOptions,
   type WorkerBuild as SharedWorkerBuild,
 } from "alchemy/Workers/Worker";
+import type { BridgeObserver } from "alchemy/Workers/WorkerBridge";
 import {
   makeEntrypointBridge as makeWorkerdEntrypointBridge,
   makeWorkerBridge as makeWorkerdWorkerBridge,
@@ -22,6 +23,7 @@ import {
 import type { WorkerRuntimeContext } from "./WorkerRuntimeContext.ts";
 
 export { handleRpcExit } from "alchemy/Workers/Worker";
+export type { BridgeObserver, BridgePhase } from "alchemy/Workers/WorkerBridge";
 
 /**
  * The isolate-lifetime artifacts produced by a single layer build: the built
@@ -52,16 +54,20 @@ export const makeWorkerBridge = (
     stack,
     entrypoint,
     prewarm,
+    observe,
   }: {
     stack: { name: string; stage: string };
     entrypoint: any;
     prewarm?: boolean;
+    /** Observe build pins and cleanup synchronously, even after the response. */
+    observe?: BridgeObserver;
   },
 ) =>
   makeWorkerdWorkerBridge<WorkerRuntimeContext>(Base, {
     entrypoint,
     stack,
     prewarm,
+    observe,
     buildOptions,
     handlers: ExportedHandlerMethods,
     services: (ctx, env, built) =>
@@ -80,11 +86,20 @@ export const makeWorkerBridge = (
  */
 export const makeEntrypointBridge = (
   Base: typeof WorkerEntrypoint,
-  { stack, entrypoint }: { stack: { name: string; stage: string }; entrypoint: any },
+  {
+    stack,
+    entrypoint,
+    observe,
+  }: {
+    stack: { name: string; stage: string };
+    entrypoint: any;
+    observe?: BridgeObserver;
+  },
 ) =>
   makeWorkerdEntrypointBridge<WorkerRuntimeContext>(Base, {
     entrypoint,
     stack,
+    observe,
     buildOptions,
     services: (ctx, env, built) =>
       Layer.mergeAll(

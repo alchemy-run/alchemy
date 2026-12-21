@@ -66,7 +66,7 @@ export interface WorkerRuntimeContextLike extends BaseRuntimeContext {
  * kept alive until the build settles or concurrent cold-start requests
  * would hang.
  */
-export type Pin = (promise: Promise<unknown>) => unknown;
+export type Pin = (promise: Promise<unknown>, phase?: "initialize" | "export") => unknown;
 
 /** The engine-supplied half of a shared build. */
 export interface SharedBuildOptions {
@@ -178,7 +178,10 @@ export const getSharedBuild = (
       built = undefined;
       throw error;
     }));
-    pin(promise.catch(() => {}));
+    pin(
+      promise.catch(() => {}),
+      "initialize",
+    );
     return promise;
   };
   sharedBuilds.set(entrypoint, shared);
@@ -248,7 +251,10 @@ export const getWorkerExport = <Export = any, Runtime = WorkerRuntimeContextLike
         built = undefined;
         throw error;
       }));
-    pin(promise.catch(() => {}));
+    pin(
+      promise.catch(() => {}),
+      "export",
+    );
     return promise;
   };
 
