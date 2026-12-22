@@ -1,8 +1,8 @@
-import { isCodeMode, type CodeModeConvention, type CodeModeGroup } from "@alchemy.run/ai/CodeMode";
+import { isCodeMode, type CodeModeGroup } from "@alchemy.run/ai/CodeMode";
 import { Harness as Registry, HarnessError, type EngineSession } from "@alchemy.run/ai/Harness";
-import { isMcpServer, type AnyMcpServer, type McpServerClass } from "@alchemy.run/ai/McpServer";
+import { isMcpServer, type AnyMcpServer } from "@alchemy.run/ai/McpServer";
 import type { AnyModel } from "@alchemy.run/ai/Model";
-import { actingIn, guardTools, stateIn, storedAs } from "@alchemy.run/ai/Process";
+import { actingIn, guardTools, stateIn, storedAs, type Requires } from "@alchemy.run/ai/Process";
 import {
   threadStateStoreOf,
   type AnyThreadState,
@@ -14,15 +14,11 @@ import {
   isToolTag,
   type AnyTool,
   type AnyToolTag,
-  type InlineTool,
-  type ChecksOf,
-  type SandboxesFor,
-  type ToolClass,
   type ToolGroup,
-  type ToolTagClass,
 } from "@alchemy.run/ai/Tool";
 import * as RequestContext from "alchemy/RequestContext";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { arrayEquals } from "alchemy/Util/equal";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -56,26 +52,6 @@ function managed(session: EngineSession): session is ManagedSession {
 
 type Tool = AnyTool | AnyToolTag | ToolGroup | AnyMcpServer;
 export type Listed = Tool | CodeModeGroup<ReadonlyArray<Tool>>;
-type Requirements<T> =
-  T extends CodeModeGroup<infer Inner>
-    ? CodeModeConvention | Requirements<Inner[number]>
-    : T extends McpServerClass<infer Self, any>
-      ? Self
-      : T extends ToolGroup<infer Inner>
-        ? Requirements<Inner[number]>
-        : T extends ToolTagClass<infer Self, any>
-          ? Self
-          : T extends ToolClass<any, any, any, infer R>
-            ? R
-            : T extends InlineTool<any, infer Spec, infer Uses>
-              ? SandboxesFor<Uses> | ChecksOf<Spec>
-              : never;
-type ModelsOf<M extends ReadonlyArray<AnyModel>> = M[number] extends infer T
-  ? T extends Context.Key<infer I, any>
-    ? I
-    : never
-  : never;
-
 function signature(tool: unknown): string {
   if (isTool(tool)) return "tool:" + tool.toolName;
   if (isToolTag(tool)) return "tag:" + tool.toolName;
@@ -146,13 +122,13 @@ export const Harness = <
 }): Effect.Effect<
   Harness<M[number], T[number]>,
   never,
-  Registry | ModelsOf<M> | Requirements<T[number]>
+  Registry | Requires<M[number]> | Requires<T[number]>
 > =>
   Effect.gen(function* () {
     const registry = yield* Registry;
     if (registry.engine !== "nanocode")
       return yield* Effect.die(new Error("Provide Nanocode.HarnessLive"));
-    const context = yield* Effect.context<ModelsOf<M> | Requirements<T[number]>>();
+    const context = yield* Effect.context<Requires<M[number]> | Requires<T[number]>>();
     const tools: ReadonlyArray<Listed> = options.tools ?? [];
     const needsIdentity = new Set<string>();
     const byName = new Map<string, unknown>();
@@ -219,8 +195,7 @@ export const Harness = <
           (requested?.model && requested.model !== model) ||
           (requested?.instructions !== undefined &&
             requested.instructions !== selected.instructions) ||
-          (requested?.tools &&
-            JSON.stringify(requested.tools.map(signature)) !== JSON.stringify(selected.tools))
+          (requested?.tools && !arrayEquals(requested.tools.map(signature), selected.tools))
         )
           return yield* new HarnessError({
             message: "Nanocode session configuration changed. Choose a new session name.",
@@ -311,8 +286,8 @@ export const Harness = <
             Effect.flatMap(get, (s) => s.send(...message(text, opts))),
           steer: (...args: Parameters<EngineSession["steer"]>) =>
             Effect.flatMap(get, (s) => s.steer(...args)),
-          withdraw: (id: string) => Effect.flatMap(get, (s) => s.withdraw(id)),
-          interrupt: Effect.flatMap(get, (s) => s.interrupt),
+          withdraw: (id: string) => Effect.flatMap(existing, (s) => s?.withdraw(id) ?? Effect.void),
+          interrupt: Effect.flatMap(existing, (s) => s?.interrupt ?? Effect.void),
           state: (declared) =>
             stateIn(
               declared,
@@ -321,9 +296,12 @@ export const Harness = <
                 return threadStateStoreOf((yield* registry.open).values, id);
               }),
             ),
-          status: Effect.flatMap(get, (s) => s.state!),
+          status: Effect.flatMap(
+            existing,
+            (s) => s?.state ?? Effect.succeed({ status: "idle", queued: [] } as const),
+          ),
           history: (...args: Parameters<EngineSession["history"]>) =>
-            Effect.flatMap(get, (s) => s.history(...args)),
+            Effect.flatMap(existing, (s) => s?.history(...args) ?? Effect.succeed({ items: [] })),
           events: (...args: Parameters<EngineSession["events"]>) =>
             Stream.unwrap(Effect.map(get, (s) => s.events(...args))),
           delete: Effect.gen(function* () {

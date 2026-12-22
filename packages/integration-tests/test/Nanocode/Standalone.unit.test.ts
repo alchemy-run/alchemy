@@ -230,6 +230,10 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           const harness = yield* Harness({ models: [Canned] });
           const unopened = harness.session("issue");
           expect(yield* unopened.snapshot).toEqual({ snapshot: false });
+          expect(yield* unopened.status).toEqual({ status: "idle", queued: [] });
+          expect(yield* unopened.history()).toEqual({ items: [] });
+          yield* unopened.interrupt;
+          yield* unopened.withdraw("missing");
           for (const control of [
             Effect.asVoid(unopened.compact),
             Effect.asVoid(unopened.sideQuestion(" ")),
