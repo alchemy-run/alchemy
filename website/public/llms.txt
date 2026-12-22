@@ -80,7 +80,7 @@ Stages, credential profiles, auth providers, secrets and config, local developme
 - [Auth Providers](https://alchemy.run/environments/auth-providers) — An Auth Provider produces the credentials for a cloud's API calls — resolved lazily as Effects, so tokens and role sessions can refresh instead of pinning one static key.
 - [Custom Auth Provider](https://alchemy.run/environments/custom-auth-provider) — Add profile and CI credentials for a third-party API with a generated AuthProvider.
 - [Secrets & Config](https://alchemy.run/environments/secrets) — Use effect/Config to read env vars at Construction time and have Alchemy automatically bind them onto the deploy target.
-- [Secret providers](https://alchemy.run/environments/secret-providers) — Configure a stack with dotenv files, environment variables, Doppler, or Infisical.
+- [Secret providers](https://alchemy.run/environments/secret-providers) — Configure a stack with dotenv files, environment variables, AWS Secrets Manager, Doppler, or Infisical.
 - [Doppler](https://alchemy.run/environments/doppler) — Load a Doppler config into your Stack — log in with the browser on your machine, use a service token in CI.
 - [Infisical](https://alchemy.run/environments/infisical) — Load an Infisical environment into your Stack — a machine identity on your machine, the platform's own OIDC token in CI.
 - [1Password](https://alchemy.run/environments/1password) — Read 1Password Environments and op:// vault references into Effect Config using desktop authorization or a service account token.
@@ -479,7 +479,7 @@ Google Cloud as Stack resources — Cloud Run services and jobs, Firestore, Pub/
 
 - [BigQuery](https://alchemy.run/gcp/data/bigquery) — Create BigQuery datasets and tables, stream rows in, and run parameterized queries from Cloud Run with ReadTable and WriteTable bindings.
 - [Cloud SQL](https://alchemy.run/gcp/data/cloud-sql) — Run Postgres on Cloud SQL, connect Cloud Run to it over the Cloud SQL socket with GCP.SQL.Connect, and query it with Drizzle.
-- [Cloud Storage](https://alchemy.run/gcp/data/storage) — Create Cloud Storage buckets, read and write objects from Cloud Run with Read, Write, and ReadWrite bindings, and hand out signed download URLs.
+- [Cloud Storage](https://alchemy.run/gcp/data/storage) — Create Cloud Storage buckets, read and write objects from Cloud Run with Read, Write, and ReadWrite bindings, and hand out signed download and upload URLs.
 - [Firestore](https://alchemy.run/gcp/data/firestore) — Create a Firestore database and read and write documents from Cloud Run with typed Read, Write, and ReadWrite bindings.
 - [Memorystore](https://alchemy.run/gcp/data/memorystore) — Create a Memorystore for Redis instance and reach it from Cloud Run over Direct VPC egress with the ReadWriteRedis binding.
 
@@ -1070,7 +1070,7 @@ Work described as processes that run on any agent harness: prose that mentions t
 - [Boat](https://alchemy.run/ai/boat) — Run a harness's sandboxes on Boat with AIBoat.Sandboxes, each started from a Boat snapshot, found by a key label and stopped with its disk kept.
 - [E2B](https://alchemy.run/ai/e2b) — Run a harness's sandboxes on E2B with AIE2B.Sandboxes, each started from an E2B template, found by its key metadata and paused with its memory and files kept.
 - [Daytona](https://alchemy.run/ai/daytona) — Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, each started from a Daytona snapshot, named by its key and stopped with its disk kept. AIDaytona.VolumeWorkspaces keeps their files on a volume.
-- [Modal](https://alchemy.run/ai/modal) — Run a harness's sandboxes on Modal with AIModal.Sandboxes, each started from a Modal image and named by its key. Modal has no pause, so an idle sandbox ends; AIModal.VolumeWorkspaces keeps its files on a Volume.
+- [Modal](https://alchemy.run/ai/modal) — Run a harness's sandboxes on Modal with AIModal.Sandboxes, each started from a Modal image and named by its key. Modal has no pause, so an idle sandbox ends; AIModal.VolumeWorkspaces, SnapshotWorkspaces and BucketWorkspaces keep its files.
 - [Archil](https://alchemy.run/ai/archil) — Run a harness's sandboxes on Archil with AIArchil.Sandboxes, each started from an Archil image, named by its key and paused with its memory and files kept.
 - [Cloudflare Containers](https://alchemy.run/ai/cloudflare-containers) — Run a harness's sandboxes on Cloudflare Containers with AICloudflare.Sandboxes, each a container of its own Durable Object, and keep their files in a disk snapshot or in Durable Object storage.
 - [Sandbox gateways](https://alchemy.run/ai/sandbox-gateway) — A sandbox runs code you don't trust. A gateway runs the sandbox's bindings outside it, so the program calls GitHub, S3 or any other binding without holding a credential.
