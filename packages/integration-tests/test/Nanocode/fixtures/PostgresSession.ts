@@ -4,8 +4,8 @@ import { controls, open, Storage } from "@alchemy.run/nanocode/Runtime";
 import * as Effect from "effect/Effect";
 import model from "./ModelWorker.ts";
 
-const [id, phase] = process.argv.slice(2);
-if (!id || !phase) throw new Error("Missing session ID or test phase");
+const [id, phase, schema] = process.argv.slice(2);
+if (!id || !phase || !schema) throw new Error("Missing session ID, test phase or schema");
 
 await Effect.runPromise(
   Effect.gen(function* () {
@@ -72,5 +72,8 @@ await Effect.runPromise(
       assert.equal((yield* sessionControls.sideQuestion("What did you say?")).text, "split-ok");
       assert.deepEqual(yield* sessionControls.compact, { compacted: true });
     }
-  }).pipe(Effect.scoped, Effect.provide(PostgresStorage(process.env.NANOCODE_POSTGRES_URL!))),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(PostgresStorage(process.env.NANOCODE_POSTGRES_URL!, { schema })),
+  ),
 );

@@ -2,30 +2,49 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, test } from "@alchemy.run/test";
+import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import { SqlClient } from "effect/sql/SqlClient";
 
 const url = process.env.NANOCODE_POSTGRES_URL;
+
+/** A schema of the test's own, dropped when the test ends. The SDK creates it on first use. */
+const scratchSchema = Effect.gen(function* () {
+  const sql = yield* SqlClient;
+  return yield* Effect.acquireRelease(
+    Effect.sync(() => "test_" + crypto.randomUUID().replaceAll("-", "")),
+    (schema) => Effect.orDie(sql.unsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`)),
+  );
+});
+const database = Effect.provide(PgClient.layer({ url: Redacted.make(url ?? "") }));
 
 describe("Nanocode PostgreSQL", { tags: ["local", "provider:nanocode"] }, () => {
   test.effect.skipIf(!url)(
     "native PostgreSQL gates survive a Node restart and fence competing writers",
     () =>
-      Effect.promise(async () => {
+      Effect.gen(function* () {
+        const schema = yield* scratchSchema;
         const id = crypto.randomUUID();
         const script = fileURLToPath(new URL("./fixtures/PostgresSession.ts", import.meta.url));
         for (const phase of ["first", "second"])
-          await promisify(execFile)("node", [script, id, phase], { timeout: 10000 });
-      }),
+          yield* Effect.promise(() =>
+            promisify(execFile)("node", [script, id, phase, schema], { timeout: 10000 }),
+          );
+      }).pipe(Effect.scoped, database),
     { timeout: 25000 },
   );
 
   test.effect.skipIf(!url)(
     "PostgreSQL resumes a harness and rejects stale session deletion",
     () =>
-      Effect.promise(async () => {
+      Effect.gen(function* () {
+        const schema = yield* scratchSchema;
         const script = fileURLToPath(new URL("./fixtures/PostgresHarness.ts", import.meta.url));
-        await promisify(execFile)("node", [script], { timeout: 20000 });
-      }),
+        yield* Effect.promise(() =>
+          promisify(execFile)("node", [script, schema], { timeout: 20000 }),
+        );
+      }).pipe(Effect.scoped, database),
     { timeout: 25000 },
   );
 

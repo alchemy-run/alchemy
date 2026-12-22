@@ -16,7 +16,7 @@ import * as Stream from "effect/Stream";
 import model from "./ModelWorker.ts";
 
 const url = process.env.NANOCODE_POSTGRES_URL!;
-const schema = "test_" + crypto.randomUUID().replaceAll("-", "");
+const schema = process.argv[2]!;
 class Direct extends AI.Model<Direct>()("direct") {}
 const live = (storage: Layer.Layer<Storage, AI.HarnessError> = PostgresStorage(url, { schema })) =>
   Layer.mergeAll(

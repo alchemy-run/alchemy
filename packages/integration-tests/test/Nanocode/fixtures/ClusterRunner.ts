@@ -7,10 +7,10 @@ import { HarnessLive, nativeModel } from "@alchemy.run/nanocode";
 import { EntityStorage } from "@alchemy.run/nanocode/EffectCluster";
 import { NodeClusterHttp } from "@effect/platform-node";
 import * as PgClient from "@effect/sql-pg/PgClient";
-import { RuntimeConfigProviderLive } from "alchemy/Runtime";
-import { entrypointLayer, stackFromEnv } from "alchemy/Runtime/Bootstrap";
+import { entrypointLayer, stackConstant } from "alchemy/Runtime/Bootstrap";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { ClusterWorkflowEngine, RunnerAddress, ShardId, Sharding } from "effect/cluster";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -24,9 +24,7 @@ if (!key || !phase || !port) throw new Error("Missing session and phase");
 const interrupted = () => process.exit(1);
 process.once("disconnect", interrupted);
 Object.assign(globalThis, { __ALCHEMY_RUNTIME__: true });
-process.env.ALCHEMY_STACK_NAME = "NanocodeFailover";
-process.env.ALCHEMY_STAGE = "test";
-process.env.CLUSTER_DATABASE_URL = process.env.NANOCODE_POSTGRES_URL!;
+const databaseUrl = process.env.NANOCODE_POSTGRES_URL!;
 class Recorder extends AI.Process<Recorder>()("Recorder", {}) {}
 class Direct extends AI.Model<Direct>()("direct") {}
 const resumed = Promise.withResolvers<void>();
@@ -77,9 +75,7 @@ const cluster = NodeClusterHttp.layer({
     shardLockExpiration: "2 seconds",
     entityMessagePollInterval: "200 millis",
   },
-}).pipe(
-  Layer.provideMerge(PgClient.layer({ url: Redacted.make(process.env.CLUSTER_DATABASE_URL) })),
-);
+}).pipe(Layer.provideMerge(PgClient.layer({ url: Redacted.make(databaseUrl) })));
 
 await Effect.runPromise(
   Effect.scoped(
@@ -136,7 +132,13 @@ await Effect.runPromise(
         yield* recorder.delete(key);
       }).pipe(Effect.provide(ClusterWorkflowEngine.layer.pipe(Layer.provideMerge(cluster))));
     }),
-  ).pipe(Effect.provide([RuntimeContext.phantom, stackFromEnv, RuntimeConfigProviderLive])),
+  ).pipe(
+    Effect.provide([
+      RuntimeContext.phantom,
+      stackConstant("NanocodeFailover", "test"),
+      ConfigProvider.layer(ConfigProvider.fromUnknown({ CLUSTER_DATABASE_URL: databaseUrl })),
+    ]),
+  ),
 );
 
 process.off("disconnect", interrupted);
