@@ -32,7 +32,7 @@ export interface TigrisS3Scope {
   region: string;
 }
 
-export const tigrisS3Layer = (scope: {
+export const signedWith = (scope: {
   accessKeyId: Redacted.Redacted<string>;
   secretAccessKey: Redacted.Redacted<string>;
   endpoint: string;
@@ -70,7 +70,7 @@ const authorizeS3 = <A, E>(
 ): Effect.Effect<A, E, RuntimeContext> =>
   operation.pipe(
     Effect.provide(
-      tigrisS3Layer({
+      signedWith({
         accessKeyId: Redacted.make(scope.accessKeyId),
         secretAccessKey: Redacted.make(scope.secretAccessKey),
         endpoint: scope.endpoint,

@@ -16,7 +16,7 @@ import type * as HttpClient from "effect/http/HttpClient";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
-import { tigrisS3Layer } from "./BucketBinding.ts";
+import { signedWith } from "./BucketBinding.ts";
 import { resolveOrgSlug } from "./Environment.ts";
 import { TigrisCredentialsMissing } from "./Errors.ts";
 import * as AddOns from "./internal/AddOns.ts";
@@ -531,7 +531,7 @@ const withTigrisKeys = <A, E>(
 ) =>
   operation.pipe(
     Effect.provide(
-      tigrisS3Layer({
+      signedWith({
         accessKeyId: keys.accessKeyId,
         secretAccessKey: keys.secretAccessKey,
         endpoint: keys.endpoint,

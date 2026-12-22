@@ -14,7 +14,7 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Bucket } from "../Bucket.ts";
-import { tigrisS3Layer } from "../BucketBinding.ts";
+import { signedWith } from "../BucketBinding.ts";
 import { TigrisCredentialsMissing, TigrisObjectsNotDeleted } from "../Errors.ts";
 import type { Providers } from "../Providers.ts";
 
@@ -123,7 +123,7 @@ const withTigris = <A, E>(
 ) =>
   operation.pipe(
     Effect.provide(
-      tigrisS3Layer({
+      signedWith({
         accessKeyId: Redacted.make(scope.accessKeyId),
         secretAccessKey: Redacted.make(scope.secretAccessKey),
         endpoint: scope.endpoint,
