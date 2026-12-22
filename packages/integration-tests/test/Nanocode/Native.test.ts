@@ -3,9 +3,19 @@ import { HarnessLive, nativeModel } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
 import { describe, expect, test } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
+import {
+  anthropicModel,
+  azureModel,
+  azureRoute,
+  bedrockModel,
+  bedrockRoute,
+  direct,
+  geminiModel,
+  openaiModel,
+} from "./fixtures/LiveModels.ts";
 import { localArt } from "./fixtures/LocalArt.ts";
 import { artClient, Viewer, ViewerLive, Vision } from "./fixtures/Vision.ts";
 
@@ -15,8 +25,7 @@ class Agent extends (AI.Process<Agent>()("NativeLive", {
 })`Answer briefly.`) {}
 
 describe("Native providers", { tags: ["provider:nanocode", "live"] }, () => {
-  const key = process.env.OPENAI_API_KEY;
-  test.effect.skipIf(!key)(
+  test.effect.skipIf(!process.env.OPENAI_API_KEY)(
     "a native vision model identifies the color returned only in an MCP image",
     () => {
       const calls: string[] = [];
@@ -32,15 +41,20 @@ describe("Native providers", { tags: ["provider:nanocode", "live"] }, () => {
         Layer.provideMerge(
           Layer.mergeAll(
             SqliteStorage(":memory:"),
-            nativeModel(Vision, {
-              provider: "codex",
-              model: process.env.OPENAI_MODEL ?? "gpt-5.4-mini",
-              egress: { type: "direct", apiKey: Redacted.make(key!) },
-              code_mode: false,
-              codex_orchestration: "direct",
-              web_search: false,
-              subagents: false,
-            }),
+            Layer.unwrap(
+              Effect.map(
+                Config.all({ model: openaiModel, egress: direct("OPENAI_API_KEY") }),
+                (settings) =>
+                  nativeModel(Vision, {
+                    provider: "codex",
+                    ...settings,
+                    code_mode: false,
+                    codex_orchestration: "direct",
+                    web_search: false,
+                    subagents: false,
+                  }),
+              ),
+            ),
           ),
         ),
       );
@@ -56,60 +70,82 @@ describe("Native providers", { tags: ["provider:nanocode", "live"] }, () => {
     },
     { timeout: 60000 },
   );
-  for (const [provider, key, model, options, route] of [
-    [
-      "claude",
-      process.env.ANTHROPIC_API_KEY,
-      process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5",
-      { max_tokens: 256 },
-    ],
-    ["claude", process.env.OPENAI_API_KEY, process.env.OPENAI_MODEL ?? "gpt-5.4-mini"],
-    ["pi", process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5"],
-    ["codex", process.env.OPENAI_API_KEY, process.env.OPENAI_MODEL ?? "gpt-5.4-mini"],
-    [
-      "antigravity",
-      process.env.GEMINI_API_KEY,
-      process.env.GEMINI_MODEL ?? "gemini-3.1-flash-lite",
-    ],
-    [
-      "claude",
-      process.env.AWS_BEARER_TOKEN_BEDROCK,
-      process.env.BEDROCK_MODEL ?? "us.anthropic.claude-sonnet-5-5",
-      { max_tokens: 256 },
-      { type: "bedrock", region: process.env.BEDROCK_REGION ?? "us-east-1" },
-    ],
-    [
-      "codex",
-      process.env.AZURE_OPENAI_API_KEY,
-      process.env.AZURE_OPENAI_MODEL ?? "gpt-5.4-mini",
-      {},
-      {
-        type: "azure",
-        account: { customSubDomainName: process.env.AZURE_OPENAI_ACCOUNT },
-        deployment: { deploymentName: process.env.AZURE_OPENAI_DEPLOYMENT ?? "" },
-      },
-    ],
+  for (const { name, provider, gate, model, max_tokens, egress } of [
+    {
+      name: "claude on Anthropic",
+      provider: "claude",
+      gate: process.env.ANTHROPIC_API_KEY,
+      model: anthropicModel,
+      max_tokens: 256,
+      egress: direct("ANTHROPIC_API_KEY"),
+    },
+    {
+      name: "claude on OpenAI",
+      provider: "claude",
+      gate: process.env.OPENAI_API_KEY,
+      model: openaiModel,
+      egress: direct("OPENAI_API_KEY"),
+    },
+    {
+      name: "pi on Anthropic",
+      provider: "pi",
+      gate: process.env.ANTHROPIC_API_KEY,
+      model: anthropicModel,
+      egress: direct("ANTHROPIC_API_KEY"),
+    },
+    {
+      name: "codex on OpenAI",
+      provider: "codex",
+      gate: process.env.OPENAI_API_KEY,
+      model: openaiModel,
+      egress: direct("OPENAI_API_KEY"),
+    },
+    {
+      name: "antigravity on Google",
+      provider: "antigravity",
+      gate: process.env.GEMINI_API_KEY,
+      model: geminiModel,
+      egress: direct("GEMINI_API_KEY"),
+    },
+    {
+      name: "claude on Bedrock",
+      provider: "claude",
+      gate: process.env.AWS_BEARER_TOKEN_BEDROCK,
+      model: bedrockModel,
+      max_tokens: 256,
+      egress: bedrockRoute,
+    },
+    {
+      name: "codex on Azure",
+      provider: "codex",
+      gate: process.env.AZURE_OPENAI_API_KEY,
+      model: azureModel,
+      egress: azureRoute,
+    },
   ] as const) {
-    test.effect.skipIf(!key)(
-      `${provider} responds through AI.Process with ${model}${route ? " on " + route.type : ""}`,
+    test.effect.skipIf(!gate)(
+      `${name} responds through AI.Process`,
       () => {
         let status: number | undefined;
         let insufficientCredit = false;
-        const live = nativeModel(Direct, {
-          provider,
-          model,
-          ...options,
-          egress: { ...(route ?? { type: "direct" }), apiKey: Redacted.make(key!) },
-          fetch: async (request) => {
-            const response = await fetch(request);
-            status = response.status;
-            if (response.status === 400)
-              insufficientCredit = /credit balance|insufficient credit/i.test(
-                await response.clone().text(),
-              );
-            return response;
-          },
-        });
+        const live = Layer.unwrap(
+          Effect.map(Config.all({ model, egress }), (settings) =>
+            nativeModel(Direct, {
+              provider,
+              max_tokens,
+              ...settings,
+              fetch: async (request) => {
+                const response = await fetch(request);
+                status = response.status;
+                if (response.status === 400)
+                  insufficientCredit = /credit balance|insufficient credit/i.test(
+                    await response.clone().text(),
+                  );
+                return response;
+              },
+            }),
+          ),
+        );
         return Effect.gen(function* () {
           const response = yield* (yield* Agent).get("live").prompt("Say hello briefly.");
           expect(response.text.trim().length).toBeGreaterThan(0);

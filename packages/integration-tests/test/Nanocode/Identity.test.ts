@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import { azureModel, bedrockModel } from "./fixtures/LiveModels.ts";
 
 // A native model that reaches its cloud as whoever runs the test, with no
 // model key in the process.
@@ -48,10 +49,14 @@ describe("Native providers by identity", { tags: ["provider:nanocode", "live"] }
     "claude responds from Bedrock, signed as the caller's AWS identity",
     () =>
       greeted(
-        NanocodeAWS.bedrockModel(Direct, {
-          model: process.env.BEDROCK_MODEL ?? "us.anthropic.claude-sonnet-5-5",
-          max_tokens: 256,
-        }).pipe(
+        Layer.unwrap(
+          Effect.map(bedrockModel, (model) =>
+            NanocodeAWS.bedrockModel(Direct, {
+              model,
+              max_tokens: 256,
+            }),
+          ),
+        ).pipe(
           Layer.provide(
             Bedrock.AnthropicMessagesHttp.pipe(
               Layer.provide(
@@ -72,12 +77,16 @@ describe("Native providers by identity", { tags: ["provider:nanocode", "live"] }
     "codex responds from an Azure OpenAI deployment, with the caller's Entra ID token",
     () =>
       greeted(
-        NanocodeAzure.azureModel(Direct, {
-          provider: "codex",
-          model: process.env.AZURE_OPENAI_MODEL ?? "gpt-5.4-mini",
-          account: { accountId: "", customSubDomainName: subdomain },
-          deployment: { deploymentName: deployment! },
-        }).pipe(
+        Layer.unwrap(
+          Effect.map(azureModel, (model) =>
+            NanocodeAzure.azureModel(Direct, {
+              provider: "codex",
+              model,
+              account: { accountId: "", customSubDomainName: subdomain },
+              deployment: { deploymentName: deployment! },
+            }),
+          ),
+        ).pipe(
           Layer.provide(
             CognitiveServices.OpenAICreateResponseHttp.pipe(
               Layer.provide(

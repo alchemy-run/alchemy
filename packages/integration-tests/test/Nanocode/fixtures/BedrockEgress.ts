@@ -2,8 +2,7 @@ import * as AWS from "@alchemy.run/aws";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as NanocodeAWS from "@alchemy.run/nanocode/AWS";
 import * as Effect from "effect/Effect";
-
-export const model = process.env.BEDROCK_MODEL ?? "us.anthropic.claude-sonnet-5-5";
+import { bedrockModel } from "./LiveModels.ts";
 
 /**
  * The Agent's model egress: it holds no key, and signs each Messages request
@@ -12,5 +11,7 @@ export const model = process.env.BEDROCK_MODEL ?? "us.anthropic.claude-sonnet-5-
 export default class BedrockEgress extends Cloudflare.Worker<BedrockEgress>()(
   "BedrockEgress",
   { main: import.meta.url, workersDev: false, compatibility: { flags: ["nodejs_compat"] } },
-  NanocodeAWS.bedrockEgress(model).pipe(Effect.provide(AWS.Bedrock.AnthropicMessagesHttp)),
+  Effect.flatMap(Effect.orDie(bedrockModel), NanocodeAWS.bedrockEgress).pipe(
+    Effect.provide(AWS.Bedrock.AnthropicMessagesHttp),
+  ),
 ) {}

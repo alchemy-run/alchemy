@@ -9,7 +9,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import BedrockEgress, { model } from "./fixtures/BedrockEgress.ts";
+import BedrockEgress from "./fixtures/BedrockEgress.ts";
+import { bedrockModel } from "./fixtures/LiveModels.ts";
 
 // A deployed Agent whose runner holds no model key: its egress Worker reaches
 // Bedrock as an IAM role that trusts that Worker's Cloudflare OIDC tokens.
@@ -29,6 +30,7 @@ const stack = Alchemy.Stack(
   { providers, state: Cloudflare.state() },
   Effect.gen(function* () {
     const worker = yield* BedrockEgress;
+    const model = yield* bedrockModel;
     const { runner } = yield* Agent("Assistant", {
       token,
       provider: "claude",
@@ -54,6 +56,7 @@ test.skipIf(gated)(
   Effect.gen(function* () {
     const { url } = yield* deployed;
     const session = "federated";
+    const model = yield* bedrockModel;
     // A new role and its trust take a while to be assumable: each attempt is a new turn.
     const turn = Effect.fn(function* (attempt: number) {
       const request_id = "hello-" + attempt;
@@ -68,8 +71,11 @@ test.skipIf(gated)(
       return yield* Api.getTurn({ session, request_id }).pipe(
         Effect.repeat({
           while: ({ status }) => ["queued", "running", "waiting"].includes(status),
-          times: 20,
-          schedule: Schedule.spaced("1 second"),
+          times: 8,
+          schedule: Schedule.min([
+            Schedule.exponential("500 millis"),
+            Schedule.spaced("2 seconds"),
+          ]),
         }),
       );
     });
@@ -77,7 +83,7 @@ test.skipIf(gated)(
     const answered = yield* Effect.suspend(() => turn(attempt++)).pipe(
       Effect.repeat({
         until: ({ status }) => status === "completed",
-        times: 5,
+        times: 4,
         schedule: Schedule.spaced("5 seconds"),
       }),
       Effect.provide(Api.fromToken({ baseUrl: url, token })),
@@ -87,5 +93,5 @@ test.skipIf(gated)(
       ok: { message: expect.stringMatching(/hello/i) },
     });
   }),
-  { timeout: 240_000, tags },
+  { timeout: 120_000, tags },
 );
