@@ -2,7 +2,7 @@ import { Worker, type WorkerProps } from "@alchemy.run/cloudflare/Workers/Worker
 import * as Effect from "effect/Effect";
 
 /**
- * Deploy the SDK's private PDF converter for Effect models that cannot read
+ * Deploy Alchemy's private PDFium Worker for Effect models that cannot read
  * PDFs. Pass it to `AgentSessions` as `pdfPages`. A PDF an MCP tool returns
  * then reaches a model without `pdfs` as the text of each page and,
  * when the model takes `images`, a PNG of each page. Models with `pdfs` still

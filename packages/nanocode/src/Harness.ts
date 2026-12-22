@@ -528,8 +528,8 @@ function makeEngine(
         const acting = yield* storedAs(values, name);
         // They may be needed only since a deploy after the session was started.
         if (
-          (model.needsAs || options.identity?.required) &&
-          !identified(acting, options.identity?.keys)
+          (model.needsAs && !identified(acting)) ||
+          options.identified?.(acting, entry.model) === false
         )
           return yield* new AuthorizationError({
             message:

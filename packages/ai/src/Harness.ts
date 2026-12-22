@@ -1,3 +1,4 @@
+import type * as RequestContext from "alchemy/RequestContext";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import * as Context from "effect/Context";
@@ -68,10 +69,10 @@ export interface EngineSessionOptions {
    */
   readonly findModel?: (name: string) => AnyModel | undefined;
   /**
-   * The request context a session of this process acts as, by key, and whether
-   * its tools or models need it. A stored session can be older than either.
+   * Whether a session stored with the identity `as` has all of what its tools
+   * and the model of this name need now. It can be older than either.
    */
-  readonly identity?: { readonly keys: ReadonlyArray<string>; readonly required: boolean };
+  readonly identified?: (as: RequestContext.Json | undefined, model: string) => boolean;
 }
 
 /** One session, as a harness runs it. */

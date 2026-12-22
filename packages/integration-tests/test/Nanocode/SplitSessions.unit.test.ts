@@ -955,4 +955,16 @@ describe("AgentSessions", { tags: ["unit", "provider:nanocode"] }, () => {
       );
     },
   );
+
+  test.effect("an outdated session is not reported as one never started", () =>
+    Effect.gen(function* () {
+      const failure = (status: number, text: string) =>
+        Effect.gen(function* () {
+          return yield* Effect.flip((yield* Notes).get("old").history());
+        }).pipe(Effect.provide(client(async () => new Response(text, { status }))));
+      const outdated = yield* failure(409, "Delete it and start it again.");
+      expect(outdated).toMatchObject({ _tag: "HarnessError" });
+      expect(outdated.message).toContain("Delete it and start it again.");
+    }),
+  );
 });

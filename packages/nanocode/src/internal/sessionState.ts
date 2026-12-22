@@ -1,5 +1,6 @@
 import type { ThreadStateStore } from "@alchemy.run/ai/ThreadState";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import type { App } from "nanocode-ts/cloudflare";
 import type { AgentSession } from "../Cloudflare/SessionObjects.ts";
@@ -30,6 +31,19 @@ export const hasActor = (
   actor: Record<string, unknown> | undefined,
   keys: readonly string[],
 ): actor is Record<string, unknown> => !!actor && keys.every((key) => Object.hasOwn(actor, key));
+
+/** What a start finds: the session as this actor, as another, or older than what it must act as now. */
+export type Started = "Started" | "Other" | "Outdated";
+
+export const startedAs = (
+  current: Record<string, unknown>,
+  actor: Record<string, unknown>,
+): Started =>
+  !hasActor(current, Object.keys(actor))
+    ? "Outdated"
+    : sameValue(current, actor)
+      ? "Started"
+      : "Other";
 
 export function sessionObject(namespace: App.Env["SESSIONS"], account: string, name: string) {
   // Same object identity as App.sessionObject in nanocode-ts.

@@ -566,8 +566,8 @@ function renderProcess(prose: Definition, mention: (ref: unknown) => string) {
 }
 
 /**
- * The prose of a process declared by name mentions something its sessions
- * would have to be started as, which the declaration's `as` leaves out.
+ * A process's prose mentions something its sessions would have to be started
+ * as, which the declaration's `as` leaves out.
  */
 export interface NotDeclaredAs<Missing> {
   readonly "~error": "The prose mentions something behind middleware that provides a request context this process does not declare in `as`";
@@ -587,12 +587,20 @@ export type AnyProcess =
 export const isProcess = (u: unknown): u is AnyProcess =>
   (typeof u === "object" || typeof u === "function") && u !== null && ProcessTypeId in u;
 
-/** The prose of a process, written on its class. */
-export type Prose<Name extends string> = <const Refs extends ReadonlyArray<unknown>>(
-  strings: TemplateStringsArray,
+/** The prose of a process, written on its class. It may need no more than `as` declares. */
+export type Prose<Name extends string, As = never> = <const Refs extends ReadonlyArray<unknown>>(
+  strings: [Exclude<Acts<Refs[number]>, As>] extends [never]
+    ? TemplateStringsArray
+    : NotDeclaredAs<Exclude<Acts<Refs[number]>, As>>,
   ...refs: Refs
-) => InlineProcess<Name, Requires<Refs[number]> | Harness | DefaultModel, Acts<Refs[number]>> &
-  (new () => object);
+) => InlineProcess<Name, Requires<Refs[number]> | Harness | DefaultModel, As> & (new () => object);
+
+/** The request context the tags in `as` stand for. */
+type Declares<As> = [As] extends [never]
+  ? never
+  : As extends Context.Key<infer Id, any>
+    ? Id
+    : never;
 
 /**
  * The declaration forms of a process. Extended as it is, the declaration
@@ -615,18 +623,15 @@ export interface ProcessConstructor {
       readonly description?: Description;
       /**
        * What a session must be started as: the request context that the
-       * middleware of what its prose mentions provides. `toLayer` takes no
-       * prose that needs more. Prose on the class works this out from what
-       * it mentions.
+       * middleware of what its prose mentions provides. Prose that needs
+       * more is a type error. A middleware's types don't exist when the
+       * process runs, so this list is also what a stored session is checked
+       * against.
        */
       readonly as?: ReadonlyArray<As>;
     },
-  ) => ProcessTag<
-    Service,
-    Name,
-    [As] extends [never] ? never : As extends Context.Key<infer Id, any> ? Id : never
-  > &
-    ([Description] extends [string] ? Prose<Name> : unknown);
+  ) => ProcessTag<Service, Name, Declares<As>> &
+    ([Description] extends [string] ? Prose<Name, Declares<As>> : unknown);
 }
 
 /** A template's text with its shared indentation and outer blank lines removed. */
@@ -796,8 +801,11 @@ interface Child {
 interface Known {
   readonly services: Map<Definition, ProcessService<any>>;
   readonly models: Map<string, AnyModel>;
-  /** The models each process may be started on by the processes that mention it, by its name. */
-  readonly granted: Map<string, Set<AnyModel>>;
+  /**
+   * The models each process may be started on by the processes that mention it,
+   * by its name, each with what every process that grants it acts as.
+   */
+  readonly granted: Map<string, Map<AnyModel, ReadonlyArray<ReadonlyArray<string>>>>;
   /** The models whose rounds need to know who the session acts as. */
   readonly acting: Set<AnyModel>;
   readonly tools: Map<string, ReadonlyArray<AnyTool>>;
@@ -1071,8 +1079,9 @@ const prepare = (
     for (const model of models) state.models.set(model.modelName, model);
     // A process this one starts may run on any model this one mentions.
     for (const name of children.keys()) {
-      const granted = state.granted.get(name) ?? new Set();
-      for (const model of models) granted.add(model);
+      const granted = state.granted.get(name) ?? new Map();
+      for (const model of models)
+        granted.set(model, [...(granted.get(model) ?? []), definition.actorKeys]);
       state.granted.set(name, granted);
     }
     const followable = [...children.values()].filter((child) => child.definition !== undefined);
@@ -1285,7 +1294,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       );
 
     /** The models a session may be given: other processes of the harness may use more. */
-    const allowed = () => [...models, ...(state.granted.get(definition.name) ?? [])];
+    const allowed = () => [...models, ...(state.granted.get(definition.name)?.keys() ?? [])];
     const findModel = (name: string) => allowed().find((model) => model.modelName === name);
 
     const sessionOf = (key: string) =>
@@ -1295,7 +1304,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           tools: every,
           model: defaultModel,
           findModel,
-          identity: { keys: definition.actorKeys, required: needsIdentity },
+          identified: (as, model) => !unidentified(findModel(model), as),
         }),
       );
     yield* harness.add({
@@ -1326,10 +1335,16 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
             ),
       );
 
-    /** A model another process grants can need an identity that this process does not. */
-    const unidentified = (model: AnyModel | undefined, as: Stored | undefined) =>
-      (needsIdentity || (model !== undefined && state.acting.has(model))) &&
-      !identified(as, definition.actorKeys);
+    /**
+     * A model another process grants can need an identity that this process does
+     * not: a session on it acts as everything one of those processes does.
+     */
+    const unidentified = (model: AnyModel | undefined, as: Stored | undefined) => {
+      if (needsIdentity && !identified(as, definition.actorKeys)) return true;
+      if (model === undefined || models.includes(model) || !state.acting.has(model)) return false;
+      const grants = state.granted.get(definition.name)?.get(model) ?? [];
+      return !grants.some((keys) => identified(as, keys));
+    };
     const startedOn = (key: string, options: SendOptions | undefined) =>
       Effect.gen(function* () {
         yield* checkModel(options?.model);

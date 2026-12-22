@@ -840,6 +840,7 @@ const WhoAmILive = WhoAmI.make(
 
 class Concierge extends (AI.Process<Concierge>()("Concierge", {
   description: "Help one customer.",
+  as: [Customer],
 })`
   Find out who you work for with ${WhoAmI}.
 `) {}
@@ -925,7 +926,10 @@ describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"]
 
   it.effect("runs the middleware of a tool a program calls, in code mode", () =>
     Effect.suspend(() => {
-      class Scripter extends (AI.Process<Scripter>()("Scripter", { description: "Script." })`
+      class Scripter extends (AI.Process<Scripter>()("Scripter", {
+        description: "Script.",
+        as: [Customer],
+      })`
         Find out who you work for from a program, with ${AI.CodeMode(WhoAmI)}.
       `) {}
       const harness = recording();
@@ -954,7 +958,7 @@ describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"]
 
   it.effect("starts a process it mentions as whoever it acts as", () =>
     Effect.suspend(() => {
-      class Front extends (AI.Process<Front>()("Front", { description: "Greet." })`
+      class Front extends (AI.Process<Front>()("Front", { description: "Greet.", as: [Customer] })`
         Hand every customer to a ${Concierge}.
       `) {}
       const harness = recording();
@@ -989,7 +993,7 @@ describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"]
   it.effect("starts a process hosted in an instance of its own as whoever it acts as", () =>
     Effect.suspend(() => {
       class Clerk extends AI.Process<Clerk>()("Clerk", { as: [Customer] }) {}
-      class Lobby extends (AI.Process<Lobby>()("Lobby", { description: "Greet." })`
+      class Lobby extends (AI.Process<Lobby>()("Lobby", { description: "Greet.", as: [Customer] })`
         Hand every customer to a ${Clerk}.
       `) {}
       const front = recording();
@@ -1045,7 +1049,9 @@ describe("AI.Process: middleware on what it mentions", { tags: ["unit", "local"]
         return { customer: yield* Customer };
       }),
     );
-    // A process declared by name says what it acts as, and its prose may mention no more.
+    // A process says what it acts as, and its prose may mention no more.
+    // @ts-expect-error `WhoAmI` is behind `Session`, so `Guide` must declare `as: [Customer]`
+    AI.Process<object>()("Guide", { description: "Help." })`Find out who you work for: ${WhoAmI}.`;
     class Desk extends AI.Process<Desk>()("Desk", {}) {}
     // @ts-expect-error `WhoAmI` is behind `Session`, so `Desk` must declare `as: [Customer]`
     Desk.toLayer({ description: "Help." })`Find out who you work for with ${WhoAmI}.`;
@@ -1061,7 +1067,10 @@ class Meter extends RpcMiddleware.Service<Meter, { requires: Customer }>()("Test
 /** A model every round on which is counted against the customer. */
 class Metered extends AI.Model<Metered>()("metered", { middleware: [Session, Meter] }) {}
 
-class Teller extends (AI.Process<Teller>()("Teller", { description: "Talk to a customer." })`
+class Teller extends (AI.Process<Teller>()("Teller", {
+  description: "Talk to a customer.",
+  as: [Customer],
+})`
   Answer the customer on ${Metered}.
 `) {}
 
@@ -1151,7 +1160,10 @@ describe("AI.Model: middleware on every round", { tags: ["unit", "local"] }, () 
       class Page extends (AI.Process<Page>()("Page", { description: "Write a page." })`
         Write one page.
       `) {}
-      class Book extends (AI.Process<Book>()("Book", { description: "Edit a book." })`
+      class Book extends (AI.Process<Book>()("Book", {
+        description: "Edit a book.",
+        as: [Customer],
+      })`
         Start a ${Page} on ${Metered} for each page.
       `) {}
       const unmetered = Response.Usage.make({
@@ -1272,6 +1284,59 @@ describe("AI.MemorySessions: a model granted to a hosted process", { tags: ["uni
         expect(rounds).toEqual(["ada"]);
         expect((yield* leaf.get("two").prompt("More.", { model: Metered })).text).toBe("ok");
         expect(rounds).toEqual(["ada", "ada"]);
+      }).pipe(Effect.provide([Hosted, RuntimeContext.phantom]));
+    }),
+  );
+  it.effect("is refused to a session that acts as less than what grants it", () =>
+    Effect.gen(function* () {
+      let rounds = 0;
+      class Tenant extends Alchemy.RequestContext<Tenant>()("Test/Tenant", Schema.String) {}
+      class Leaf extends AI.Process<Leaf>()("Leaf", { as: [Trace] }) {}
+      class Page extends AI.Process<Page>()("Page", { as: [Customer] }) {}
+      class Binder extends AI.Process<Binder>()("Binder", { as: [Customer, Tenant, Trace] }) {}
+      const counted = Layer.effect(
+        LanguageModel.LanguageModel,
+        LanguageModel.make({
+          generateText: () => Effect.die("not used"),
+          streamText: () => {
+            rounds++;
+            return Stream.empty;
+          },
+        }),
+      );
+      const Hosted = AI.MemorySessions(
+        Layer.mergeAll(
+          Leaf.toLayer({ description: "Write a page." })`Write one page.`,
+          Page.toLayer({ description: "Write a page." })`Write one page.`,
+          Binder.toLayer({ description: "Bind a book." })`
+            Start a ${Leaf} or a ${Page} on ${Metered} for each page.
+          `,
+        ).pipe(
+          Layer.provide(
+            Layer.mergeAll(Pi.HarnessLive, AI.DefaultModel(Smart)).pipe(
+              Layer.provideMerge(
+                Layer.merge(
+                  Smart.layer(counted),
+                  Metered.layer(counted).pipe(
+                    Layer.provide(Layer.succeed(Meter, (effect) => effect)),
+                  ),
+                ),
+              ),
+              Layer.provide(Pi.MemoryStorage),
+            ),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const leaf = yield* Leaf;
+        yield* leaf.start("one", { as: Trace.context("t-1") });
+        const page = yield* Page;
+        yield* page.start("one", { as: Customer.context("ada") });
+        for (const session of [leaf.get("one"), page.get("one")])
+          expect(yield* Effect.flip(session.prompt("Write.", { model: Metered }))).toMatchObject({
+            _tag: "HarnessError",
+          });
+        expect(rounds).toBe(0);
       }).pipe(Effect.provide([Hosted, RuntimeContext.phantom]));
     }),
   );

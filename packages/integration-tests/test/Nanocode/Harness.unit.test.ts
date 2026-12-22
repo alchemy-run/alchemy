@@ -550,102 +550,115 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     { timeout: 20000 },
   );
-  test.effect(
-    "a session started before its tool needed an identity never runs that tool",
-    () =>
-      Effect.gen(function* () {
-        const path = yield* (yield* FileSystem.FileSystem).makeTempFileScoped();
-        class Tenant extends RequestContext<Tenant>()("Test/Tenant", Schema.String) {}
-        class Identity extends RpcMiddleware.Service<Identity, { provides: Owner | Tenant }>()(
-          "ToolId",
-        ) {}
-        const spec = {
-          description: "File the note.",
-          parameters: Schema.Struct({}),
-          success: Schema.String,
-        };
-        class Open extends AI.Tool<Open>()("file_note", spec) {}
-        class Guarded extends AI.Tool<Guarded>()("file_note", {
-          ...spec,
-          middleware: [Identity],
-        }) {}
-        class Before extends AI.Process<Before>()("Filer", { as: [Owner] }) {}
-        class After extends AI.Process<After>()("Filer", { as: [Owner, Tenant] }) {}
-        const entered = yield* Deferred.make<void>();
-        let rounds = 0;
-        let filed = 0;
-        const filing = Effect.sync(() => {
-          filed++;
-          return "filed";
-        });
-        const answering = (hold: Effect.Effect<void>) =>
-          Canned.layer(
-            Layer.effect(
-              LanguageModel.LanguageModel,
-              LanguageModel.make({
-                generateText: () => Effect.die("not used"),
-                streamText: () =>
-                  Stream.unwrap(
-                    Effect.sync(() => ++rounds).pipe(
-                      Effect.tap(hold),
-                      Effect.map((round) =>
-                        Stream.make<Array<Response.StreamPartEncoded>>(
-                          {
-                            type: "tool-call",
-                            id: "call-" + round,
-                            name: "file_note",
-                            params: {},
-                          },
-                          { type: "finish", reason: "tool-calls", usage },
+  for (const written of ["named", "inline"])
+    test.effect(
+      `a session started before its tool needed an identity never runs that tool, in a process written ${written}`,
+      () =>
+        Effect.gen(function* () {
+          const path = yield* (yield* FileSystem.FileSystem).makeTempFileScoped();
+          class Tenant extends RequestContext<Tenant>()("Test/Tenant", Schema.String) {}
+          class Identity extends RpcMiddleware.Service<Identity, { provides: Owner | Tenant }>()(
+            "ToolId",
+          ) {}
+          const spec = {
+            description: "File the note.",
+            parameters: Schema.Struct({}),
+            success: Schema.String,
+          };
+          class Open extends AI.Tool<Open>()("file_note", spec) {}
+          class Guarded extends AI.Tool<Guarded>()("file_note", {
+            ...spec,
+            middleware: [Identity],
+          }) {}
+          class Before extends AI.Process<Before>()("Filer", { as: [Owner] }) {}
+          class After extends AI.Process<After>()("Filer", { as: [Owner, Tenant] }) {}
+          // The same two, with their prose on the class.
+          class InlineBefore extends (AI.Process<InlineBefore>()("Filer", {
+            description: "Filer",
+            as: [Owner],
+          })`File notes with ${Open}.`) {}
+          class InlineAfter extends (AI.Process<InlineAfter>()("Filer", {
+            description: "Filer",
+            as: [Owner, Tenant],
+          })`File notes with ${Guarded}.`) {}
+          const entered = yield* Deferred.make<void>();
+          let rounds = 0;
+          let filed = 0;
+          const filing = Effect.sync(() => {
+            filed++;
+            return "filed";
+          });
+          const answering = (hold: Effect.Effect<void>) =>
+            Canned.layer(
+              Layer.effect(
+                LanguageModel.LanguageModel,
+                LanguageModel.make({
+                  generateText: () => Effect.die("not used"),
+                  streamText: () =>
+                    Stream.unwrap(
+                      Effect.sync(() => ++rounds).pipe(
+                        Effect.tap(hold),
+                        Effect.map((round) =>
+                          Stream.make<Array<Response.StreamPartEncoded>>(
+                            {
+                              type: "tool-call",
+                              id: "call-" + round,
+                              name: "file_note",
+                              params: {},
+                            },
+                            { type: "finish", reason: "tool-calls", usage },
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              }),
-            ),
-          );
-        const base = (hold: Effect.Effect<void>) =>
-          Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(
-            Layer.provideMerge(Layer.mergeAll(answering(hold), SqliteStorage(path))),
-          );
-        // "queued" stops while its turn waits for the model; the others only started.
-        yield* Effect.gen(function* () {
-          const filer = yield* Before;
-          yield* filer.start("partial", { as: Owner.context("ada") });
-          yield* filer.start("queued", { as: Owner.context("ada") });
-          yield* filer.get("queued").send("File it.", { requestId: "left" });
-          yield* filer.get("nobody").send("File it.", { requestId: "left" });
-          yield* Deferred.await(entered);
-        }).pipe(
-          Effect.provide(
-            Before.toLayer({ description: "Filer" })`File notes with ${Open}.`.pipe(
-              Layer.provideMerge(Open.make(() => filing)),
-              Layer.provideMerge(
-                base(Effect.andThen(Deferred.succeed(entered, undefined), Effect.never)),
+                }),
+              ),
+            );
+          // One harness takes one process of a name.
+          const declared = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
+            written === "inline" ? (Layer.empty as unknown as typeof layer) : layer;
+          const base = (hold: Effect.Effect<void>) =>
+            Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(
+              Layer.provideMerge(Layer.mergeAll(answering(hold), SqliteStorage(path))),
+            );
+          // "queued" stops while its turn waits for the model; the others only started.
+          yield* Effect.gen(function* () {
+            const filer = yield* written === "inline" ? InlineBefore : Before;
+            yield* filer.start("partial", { as: Owner.context("ada") });
+            yield* filer.start("queued", { as: Owner.context("ada") });
+            yield* filer.get("queued").send("File it.", { requestId: "left" });
+            yield* filer.get("nobody").send("File it.", { requestId: "left" });
+            yield* Deferred.await(entered);
+          }).pipe(
+            Effect.provide(
+              declared(Before.toLayer({ description: "Filer" })`File notes with ${Open}.`).pipe(
+                Layer.provideMerge(Open.make(() => filing)),
+                Layer.provideMerge(
+                  base(Effect.andThen(Deferred.succeed(entered, undefined), Effect.never)),
+                ),
               ),
             ),
-          ),
-        );
-        rounds = 0;
-        yield* Effect.gen(function* () {
-          const filer = yield* After;
-          for (const key of ["partial", "queued", "nobody"])
-            yield* Effect.flip(filer.get(key).prompt("Again."));
-          const refused = yield* Effect.flip(filer.get("partial").prompt("Again."));
-          expect(refused).toMatchObject({ _tag: "HarnessError" });
-          expect(refused.message).toContain("started without all of it");
-          expect({ rounds, filed }).toEqual({ rounds: 0, filed: 0 });
-        }).pipe(
-          Effect.provide(
-            After.toLayer({ description: "Filer" })`File notes with ${Guarded}.`.pipe(
-              Layer.provideMerge(Guarded.make(() => filing)),
-              Layer.provideMerge(base(Effect.void)),
+          );
+          rounds = 0;
+          yield* Effect.gen(function* () {
+            const filer = yield* written === "inline" ? InlineAfter : After;
+            for (const key of ["partial", "queued", "nobody"])
+              yield* Effect.flip(filer.get(key).prompt("Again."));
+            const refused = yield* Effect.flip(filer.get("partial").prompt("Again."));
+            expect(refused).toMatchObject({ _tag: "HarnessError" });
+            expect(refused.message).toContain("started without all of it");
+            expect({ rounds, filed }).toEqual({ rounds: 0, filed: 0 });
+          }).pipe(
+            Effect.provide(
+              declared(After.toLayer({ description: "Filer" })`File notes with ${Guarded}.`).pipe(
+                Layer.provideMerge(Guarded.make(() => filing)),
+                Layer.provideMerge(base(Effect.void)),
+              ),
             ),
-          ),
-        );
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
-    { timeout: 20000 },
-  );
+          );
+        }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      { timeout: 20000 },
+    );
   test.effect(
     "sessions survive a restart, deduplicate ids and delete independently",
     () =>

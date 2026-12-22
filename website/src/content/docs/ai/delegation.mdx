@@ -75,18 +75,20 @@ export const RefundLive = Refund.make(
 
 ```typescript title="src/Support.process.ts"
 import * as AI from "@alchemy.run/ai";
+import { Customer } from "./Customer.ts";
 import { Refund } from "./Refund.tool.ts";
 
 export class Support extends (AI.Process<Support>()("Support", {
   description: "Help one customer with their orders.",
+  as: [Customer],
 })`
   Help the customer. Refund an order with ${Refund} when it arrived broken.
 `) {}
 ```
 
-Because `Refund` sits behind `Session`, a session of `Support` must be started as a `Customer`. The same holds for a tool inside `AI.CodeMode(...)`, and for every process `Support` mentions: a process is started as everything the processes it mentions need, and a session it starts acts as whoever it does.
+`Refund` sits behind `Session`, so `as` says that a session of `Support` is started as a `Customer`. Leave it out and `Support` does not compile. The same holds for a tool inside `AI.CodeMode(...)`, and for every process `Support` mentions: a process is started as everything the processes it mentions need, and a session it starts acts as whoever it does.
 
-A process declared by name has its prose in a Layer, so the class says what its sessions act as:
+A process declared by name takes `as` on its class too, and its prose in a Layer:
 
 ```typescript title="src/Support.process.ts"
 import * as AI from "@alchemy.run/ai";
@@ -100,7 +102,7 @@ export const SupportLive = Support.toLayer({ description: "Help one customer wit
 `;
 ```
 
-Leave `as` out and `SupportLive` does not compile: its prose mentions `Refund`, which needs a `Customer`.
+A session started before you add to `as` is refused. Delete it and start it again.
 
 ## 5. Start a session as the user
 

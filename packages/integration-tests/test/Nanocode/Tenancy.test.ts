@@ -1,6 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Api } from "@alchemy.run/nanocode";
-import { expect } from "@alchemy.run/test";
+import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
@@ -9,12 +9,13 @@ import * as Schedule from "effect/Schedule";
 import { requestWorker } from "../Cloudflare/Utils/WorkerRequest.ts";
 import { api, nativeTurn, serving } from "./fixtures/serving.ts";
 import { token } from "./fixtures/Tenancy.ts";
+import TenancyNone from "./fixtures/TenancyNone.ts";
 import TenancyOne from "./fixtures/TenancyOne.ts";
 import TenancyTwo from "./fixtures/TenancyTwo.ts";
 
 const providers = Cloudflare.providers();
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers });
-const stack = (declared: typeof TenancyOne | typeof TenancyTwo) =>
+const stack = (declared: typeof TenancyNone | typeof TenancyOne | typeof TenancyTwo) =>
   Alchemy.Stack(
     "NanocodeTenancy",
     { providers, state: Cloudflare.state() },
@@ -32,71 +33,107 @@ const stack = (declared: typeof TenancyOne | typeof TenancyTwo) =>
     }),
   );
 const deployed = beforeAll(
-  Effect.andThen(destroy(stack(TenancyOne)), deploy(stack(TenancyOne))).pipe(
+  Effect.andThen(destroy(stack(TenancyNone)), deploy(stack(TenancyNone))).pipe(
     Effect.tap(({ url, start }) => serving(url, start)),
   ),
   { timeout: 180_000 },
 );
 afterAll(destroy(stack(TenancyTwo)));
 
-const path = "/sessions/" + encodeURIComponent("Tenancy/desk");
-const at = (base: string, suffix = "") => base.replace(/\/$/, "") + path + suffix;
+const at = (base: string, session: string, suffix = "") =>
+  base.replace(/\/$/, "") + "/sessions/" + encodeURIComponent(session) + suffix;
 const status = (request: HttpClientRequest.HttpClientRequest) =>
   requestWorker(HttpClientRequest.bearerToken(request, token)).pipe(
     Effect.map((response) => response.status),
   );
-const start = (base: string, actor: Record<string, string>) =>
+const start = (base: string, session: string, actor: Record<string, string>) =>
   status(
-    HttpClientRequest.post(at(base, "/alchemy")).pipe(
+    HttpClientRequest.post(at(base, session, "/alchemy")).pipe(
       HttpClientRequest.bodyJsonUnsafe({ actor, model: "claude-haiku-5-5" }),
     ),
   );
-const answer = (url: string) =>
-  nativeTurn(url, token, "Tenancy/desk", "claude-haiku-5-5").pipe(
+const answer = (url: string, session: string) =>
+  nativeTurn(url, token, session, "claude-haiku-5-5").pipe(
     Effect.map(({ ok }) => (ok as { message?: string } | undefined)?.message),
   );
+// The previous revision keeps answering until the next is on every edge host.
+const poll = { schedule: Schedule.spaced("2 seconds"), times: 10 };
+const settled = (expected: number) => ({ ...poll, until: (seen: number) => seen === expected });
 
-test(
-  "a session started before its process acts as more is refused until it is started again",
-  Effect.gen(function* () {
-    const first = yield* deployed;
-    const owner = { "Tenancy/Owner": "ada" };
-    const both = { ...owner, "Tenancy/Tenant": "acme" };
-    expect(yield* start(first.start, owner)).toBe(204);
-    expect(yield* answer(first.url)).toBe("one");
+/** `session` is from an older revision: refused everywhere, until it is deleted and started again. */
+const refusedUntilRestarted = Effect.fn(function* (
+  { url, start: starter }: { url: string; start: string },
+  session: string,
+  actor: Record<string, string>,
+  revision: string,
+) {
+  expect(
+    yield* status(HttpClientRequest.get(at(url, session, "/alchemy?exists=1"))).pipe(
+      Effect.repeat(settled(409)),
+    ),
+  ).toBe(409);
+  // A start doesn't hand its transcript to the new identity.
+  expect(yield* start(starter, session, actor).pipe(Effect.repeat(settled(409)))).toBe(409);
+  expect(
+    yield* Api.getTurn({ session, request_id: "one" }).pipe(
+      Effect.match({ onFailure: ({ _tag }) => _tag, onSuccess: (turn) => turn.status }),
+      Effect.repeat({ ...poll, until: (seen) => seen === "Unauthorized" }),
+      api(url, token),
+    ),
+  ).toBe("Unauthorized");
+  const again = Effect.gen(function* () {
+    expect(yield* status(HttpClientRequest.delete(at(url, session, "?reuse=1")))).toBeLessThan(300);
+    expect(yield* start(starter, session, actor).pipe(Effect.repeat(settled(204)))).toBe(204);
+    // The old revision may have taken this start, with only the identity it knew.
+    return yield* answer(url, session).pipe(
+      Effect.catchTag("Unauthorized", () => Effect.succeed(undefined)),
+    );
+  });
+  expect(
+    yield* again.pipe(
+      Effect.repeat({ ...poll, times: 3, until: (message) => message === revision }),
+    ),
+  ).toBe(revision);
+});
 
-    const second = yield* deploy(stack(TenancyTwo));
-    // The first revision keeps answering until the second is on every edge host.
-    const poll = { schedule: Schedule.spaced("2 seconds"), times: 10 };
-    const settled = (expected: number) => ({
-      ...poll,
-      until: (seen: number) => seen === expected,
-    });
-    expect(
-      yield* status(HttpClientRequest.get(at(second.url, "/alchemy?exists=1"))).pipe(
-        Effect.repeat(settled(412)),
-      ),
-    ).toBe(412);
-    // A start as someone else is refused, and changes nothing.
-    expect(yield* start(second.start, both).pipe(Effect.repeat(settled(403)))).toBe(403);
-    expect(
-      yield* Api.getTurn({ session: "Tenancy/desk", request_id: "one" }).pipe(
-        Effect.match({ onFailure: ({ _tag }) => _tag, onSuccess: (turn) => turn.status }),
-        Effect.repeat({ ...poll, until: (seen) => seen === "Unauthorized" }),
-        api(second.url, token),
-      ),
-    ).toBe("Unauthorized");
-    // Its name is not lost: it can be deleted and started as both.
-    const again = Effect.gen(function* () {
-      expect(yield* status(HttpClientRequest.delete(at(second.url, "?reuse=1")))).toBeLessThan(300);
-      expect(yield* start(second.start, both)).toBe(204);
-      return yield* answer(second.url);
-    });
-    expect(
-      yield* again.pipe(
-        Effect.repeat({ ...poll, times: 3, until: (message) => message === "two" }),
-      ),
-    ).toBe("two");
-  }),
-  { timeout: 120_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
-);
+const options = {
+  timeout: 120_000,
+  tags: ["provider:cloudflare", "provider:nanocode", "live"],
+} as const;
+const owner = { "Tenancy/Owner": "ada" };
+
+describe.sequential("A session older than what its process acts as", () => {
+  test(
+    "is refused when its process acted as nobody before",
+    Effect.gen(function* () {
+      const first = yield* deployed;
+      expect(yield* answer(first.url, "Tenancy/early")).toBe("one");
+      const second = yield* deploy(stack(TenancyOne));
+      // A session nobody ran is not outdated: it was never started.
+      expect(
+        yield* status(
+          HttpClientRequest.get(at(second.url, "Tenancy/new", "/alchemy?exists=1")),
+        ).pipe(Effect.repeat(settled(412))),
+      ).toBe(412);
+      yield* refusedUntilRestarted(second, "Tenancy/early", owner, "one");
+    }),
+    options,
+  );
+
+  test(
+    "is refused when its process now acts as more",
+    Effect.gen(function* () {
+      yield* deployed;
+      const first = yield* deploy(stack(TenancyOne));
+      expect(
+        yield* start(first.start, "Tenancy/desk", owner).pipe(Effect.repeat(settled(204))),
+      ).toBe(204);
+      expect(yield* start(first.start, "Tenancy/desk", { "Tenancy/Owner": "eve" })).toBe(403);
+      expect(yield* answer(first.url, "Tenancy/desk")).toBe("one");
+      const second = yield* deploy(stack(TenancyTwo));
+      const both = { ...owner, "Tenancy/Tenant": "acme" };
+      yield* refusedUntilRestarted(second, "Tenancy/desk", both, "two");
+    }),
+    options,
+  );
+});

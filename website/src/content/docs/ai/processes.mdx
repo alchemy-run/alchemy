@@ -238,9 +238,9 @@ export const TriageLive = Triage.toLayer({
 
 Code that yields `Triage` depends on the name alone: it never sees the prose, the tools or the models. `TriageLive` requires what its own prose mentions, and a second Layer with other words and other tools can replace it without touching that code.
 
-## Say what a named process acts as
+## Say what a process acts as
 
-A tool, command or model behind middleware that provides a request context needs a session [started as someone](/ai/delegation). Prose on the class works this out from its mentions. A process declared by name lists it, since its prose is in a Layer:
+A tool, command or model behind middleware that provides a request context needs a session [started as someone](/ai/delegation). The process lists that context in `as`:
 
 ```typescript title="src/Triage.process.ts"
 import * as AI from "@alchemy.run/ai";
@@ -249,7 +249,7 @@ import { Maintainer } from "./Maintainer.ts";
 export class Triage extends AI.Process<Triage>()("Triage", { as: [Maintainer] }) {}
 ```
 
-`start` then takes `as: Maintainer.context(...)`, and `toLayer` rejects prose that mentions something behind middleware providing anything else.
+`start` then takes `as: Maintainer.context(...)`, and prose that mentions something behind middleware providing anything else is a type error, on the class and in `toLayer`. A stored session is checked against the same list: one started before you added to it is refused until you delete it and start it again.
 
 The name is also what a [Domain model](/ai/domain)'s policies use. Prose that mentions such a model's commands and views writes each mention as a thunk, `${() => Board.LabelIssue}`, because the model's files import the name: see [Break the cycle with thunks](/ai/domain#break-the-cycle-with-thunks).
 

@@ -1,10 +1,9 @@
-import { sameValue } from "alchemy/Util/equal";
 import type { NativeDurableObjectState } from "alchemy/Workers/Workerd/DurableObjectState";
 import type { Contracts } from "nanocode-ts";
 import type { App } from "nanocode-ts/cloudflare";
 import * as Objects from "nanocode-ts/cloudflare/objects";
 import { active } from "../internal/authority.ts";
-import type { Operation, Result } from "../internal/sessionState.ts";
+import { startedAs, type Operation, type Result, type Started } from "../internal/sessionState.ts";
 import { index, type Append } from "../internal/splitIndex.ts";
 
 const { AgentSession: Base } = Objects.create<{
@@ -55,13 +54,18 @@ export class AgentSession extends Base {
     // Discard that instance only after deleteSession has evicted the runner.
     if (this.#workspaceLease().deleted) this.state.abort("Nanocode session deleted");
   }
-  async alchemyStart(actor: Record<string, unknown>, model: string) {
+  /**
+   * Start the session as `actor`, or say whether it already acts as them. One that
+   * ran before it had to act as someone is `Outdated`: its transcript is not theirs.
+   */
+  async alchemyStart(actor: Record<string, unknown>, model: string): Promise<Started> {
     return this.storage.transaction(async (tx) => {
       const current = await tx.get<string>("alchemy:actor");
-      if (current !== undefined) return sameValue(JSON.parse(current), actor);
+      if (current !== undefined) return startedAs(JSON.parse(current), actor);
+      if (await this.alchemyExists()) return "Outdated";
       await tx.put("alchemy:actor", JSON.stringify(actor));
       await tx.put("alchemy:model", model);
-      return true;
+      return "Started";
     });
   }
   // A tool call can outlive its session. It must not reach a session that reuses the key.

@@ -120,20 +120,28 @@ export class SessionStart extends WorkerEntrypoint<Env> {
     const ok = check
       ? sameValue(await stub.alchemyActor(), selected)
       : await stub.alchemyStart(selected, model);
-    return new Response(null, { status: ok ? 204 : 403 });
+    if (ok === "Outdated") return outdated();
+    return new Response(null, { status: ok === true || ok === "Started" ? 204 : 403 });
   }
 }
 
-async function started(bindings: Env, principal: App.Principal, name: string) {
-  if (!settings.process) return true;
-  if (!name.startsWith(settings.process.name + "/")) return false;
-  return (
-    !settings.process.actorKeys.length ||
-    hasActor(
-      await sessionObject(bindings.SESSIONS, principal.account, name).alchemyActor(),
-      settings.process.actorKeys,
-    )
+/** A session from before its process acted as all it does now. */
+const outdated = () =>
+  new Response(
+    "This session was started without all it acts as now. Delete it and start it again.",
+    {
+      status: 409,
+    },
   );
+
+/** Refuses a session its process can't use: one never started, or one that is outdated. */
+async function refuseUnstarted(bindings: Env, principal: App.Principal, name: string) {
+  if (!settings.process) return;
+  if (!name.startsWith(settings.process.name + "/")) return new Response(null, { status: 412 });
+  if (!settings.process.actorKeys.length) return;
+  const stub = sessionObject(bindings.SESSIONS, principal.account, name);
+  if (hasActor(await stub.alchemyActor(), settings.process.actorKeys)) return;
+  return (await stub.alchemyExists()) ? outdated() : new Response(null, { status: 412 });
 }
 
 type Runner = ReturnType<typeof Split.create<Env>>;
@@ -185,7 +193,7 @@ function createRunner({ instructions, tools, limits }: Catalog): Runner {
       if (
         principal &&
         settings.process &&
-        !(await started(bindings, principal, processSession(request) ?? ""))
+        (await refuseUnstarted(bindings, principal, processSession(request) ?? ""))
       )
         return null;
       if (principal && bindings.stream) bindings.stream.principal = principal;
@@ -340,9 +348,9 @@ export default {
       return new Response(null, { status: 400 });
     }
     if (!name || name.includes("\0")) return new Response(null, { status: 400 });
-    if (state && !(await started(bindings, principal, name)))
-      return new Response(null, { status: 412 });
     if (state) {
+      const refusal = await refuseUnstarted(bindings, principal, name);
+      if (refusal) return refusal;
       const url = new URL(request.url);
       const stub = sessionObject(bindings.SESSIONS, principal.account, name);
       if (readModel && url.searchParams.has("exists"))

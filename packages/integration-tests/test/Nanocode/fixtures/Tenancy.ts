@@ -14,7 +14,7 @@ export class Tenant extends RequestContext.make<Tenant>()("Tenancy/Tenant", Sche
 class Guard extends RpcMiddleware.Service<Guard>()("Tenancy/Guard") {}
 class Claude extends AI.Model<Claude>()("claude-haiku-5-5", { middleware: [Guard] }) {}
 
-/** One Agent whose two entry modules differ in what the process's sessions act as. */
+/** One Agent whose entry modules differ in what the process's sessions act as. */
 export const tenancy = <Service, As>(
   main: string,
   layer: Parameters<
