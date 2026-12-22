@@ -6,13 +6,47 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
+/**
+ * The token in use gave no workspace: Railway rejected it as an account or
+ * workspace token, it is a project token sent as one, or it lists no
+ * workspace. The message says which.
+ */
 export class RailwayWorkspaceNotFound extends Data.TaggedError("Railway.WorkspaceNotFound")<{
+  /** What was wrong with the token, and where an account or workspace token goes. */
   message: string;
 }> {}
 
 /**
- * Default Railway workspace for the current token
+ * The operation needs an account or workspace token, and the credentials
+ * hold a project token, which reaches one environment of one project.
+ */
+export class RailwayWorkspaceScopeRequired extends Data.TaggedError(
+  "Railway.WorkspaceScopeRequired",
+)<{
+  /** The project the token reaches, when Railway describes it, and how to switch tokens. */
+  message: string;
+}> {}
+
+/**
+ * Railway could not be asked for the token's workspace: a transport, gateway,
+ * rate-limit or configuration failure.
+ */
+export class RailwayWorkspaceLookupFailed extends Data.TaggedError(
+  "Railway.WorkspaceLookupFailed",
+)<{
+  /** The failure of the lookup. */
+  cause: { readonly _tag: string; readonly message: string };
+}> {
+  override get message(): string {
+    return `Railway could not look up the workspace for the token in use (${this.cause._tag}): ${this.cause.message}`;
+  }
+}
+
+/**
+ * Default Railway workspace for the current token: a workspace token's own, or
+ * an account token's default
  * (`me.workspace ?? me.workspaces[0]`). Not a resource — the Environment
  * *resource* is a project-scoped deploy environment.
  */
@@ -22,15 +56,17 @@ export type RailwayWorkspace = { readonly id: string; readonly name: string };
  * Fully-resolved Railway environment for a stack.
  *
  * `{ token, tokenKind, apiBaseUrl }` comes from distilled `Credentials`.
- * `workspaceId` is the current token's default workspace
- * (`me.workspace ?? me.workspaces[0]`), cached for the process. Resolve
- * it inside lifecycle operations with `RailwayEnvironment.current`.
+ * `workspaceId` is the token's default {@link RailwayWorkspace}, cached for the
+ * layer. A project token fails it with {@link RailwayWorkspaceScopeRequired}.
  */
 export type RailwayEnvironmentShape = Config & { readonly workspaceId: string };
 
 export class RailwayEnvironment extends Context.Service<
   RailwayEnvironment,
-  Effect.Effect<RailwayEnvironmentShape>
+  Effect.Effect<
+    RailwayEnvironmentShape,
+    RailwayWorkspaceScopeRequired | RailwayWorkspaceNotFound | RailwayWorkspaceLookupFailed
+  >
 >()("Railway::Environment") {
   static current = RailwayEnvironment.use((env) => env);
   readonly kind = "Environment" as const;
@@ -59,7 +95,43 @@ const tokenWorkspaces = Query.fn(() =>
   ),
 );
 
-export const resolveWorkspace = Effect.fn(function* () {
+/** The project and environment a project token reaches. */
+const projectTokenScope = Query.fn(() => {
+  const token = Railway.projectToken();
+  return {
+    projectName: token.project.name,
+    environmentName: token.environment.name,
+  };
+});
+
+const describeScope = (scope: { projectName: string; environmentName: string }) =>
+  `project "${scope.projectName}", environment "${scope.environmentName}"`;
+
+/** Ask once whether the value is a project token, only to say so in the error. */
+const rejectedAccountToken = (resolved: Config) =>
+  Effect.gen(function* () {
+    const scope = yield* projectTokenScope().pipe(
+      Effect.provideService(
+        Credentials,
+        Effect.succeed({ ...resolved, tokenKind: "project" as const }),
+      ),
+      Effect.option,
+    );
+    return yield* new RailwayWorkspaceNotFound({
+      message: Option.match(scope, {
+        onSome: (found) =>
+          `The account or workspace token in use is a project token (${describeScope(found)}). ` +
+          "Put project tokens in RAILWAY_TOKEN, and an account or workspace token in " +
+          "RAILWAY_API_TOKEN or your profile.",
+        onNone: () =>
+          "Railway rejected the account or workspace token in use (sent as Authorization: " +
+          "Bearer). Check that RAILWAY_API_TOKEN or your profile holds a current one. " +
+          "Project tokens go in RAILWAY_TOKEN.",
+      }),
+    });
+  });
+
+const fetchWorkspaceFromCurrentCredentials = Effect.fn(function* (resolved: Config) {
   const fromMe = yield* meWorkspaces().pipe(
     Effect.map((me) => (me.workspace.id !== null ? me.workspace : me.workspaces[0])),
     Effect.catchTag(["RailwayForbidden", "RailwayUnauthenticated"], () => Effect.undefined),
@@ -68,23 +140,56 @@ export const resolveWorkspace = Effect.fn(function* () {
     return { id: fromMe.id, name: fromMe.name ?? "" } satisfies RailwayWorkspace;
   }
 
-  const workspace = (yield* tokenWorkspaces())[0];
+  const workspace = (yield* tokenWorkspaces().pipe(
+    Effect.catchTag(["RailwayForbidden", "RailwayUnauthenticated"], () =>
+      rejectedAccountToken(resolved),
+    ),
+  ))[0];
   if (workspace === undefined || workspace.id.length === 0) {
     return yield* new RailwayWorkspaceNotFound({
       message:
-        "Railway current token did not include a workspace. Check RAILWAY_API_TOKEN is an account or workspace token.",
+        "Railway did not return a workspace for the token in use. Check that it is an account " +
+        "or workspace token.",
     });
   }
   return { id: workspace.id, name: workspace.name } satisfies RailwayWorkspace;
 });
 
-/**
- * Current token workspace id (`me.workspace ?? me.workspaces[0]`).
- */
+const resolveWorkspaceFor = Effect.fn(function* (resolved: Config) {
+  if (resolved.tokenKind === "project") {
+    // A token Railway rejects still needs a workspace token, so the lookup's failure
+    // must not replace this error.
+    const scope = yield* projectTokenScope().pipe(Effect.option);
+    const described = Option.match(scope, {
+      onNone: () => "",
+      onSome: (found) => ` (${describeScope(found)})`,
+    });
+    return yield* new RailwayWorkspaceScopeRequired({
+      message:
+        "This needs an account or workspace token, and the token in use is a project " +
+        `token${described}. RAILWAY_TOKEN takes precedence over your profile: unset it, ` +
+        "and set RAILWAY_API_TOKEN or use your profile.",
+    });
+  }
+  return yield* fetchWorkspaceFromCurrentCredentials(resolved);
+});
+
+export const resolveWorkspace = Effect.fn(function* () {
+  const credentials = yield* Credentials;
+  const resolved = yield* credentials;
+  return yield* resolveWorkspaceFor(resolved);
+});
+
+/** Current token's default workspace id. */
 export const resolveWorkspaceId = Effect.fn(function* () {
   const workspace = yield* resolveWorkspace();
   return workspace.id;
 });
+
+const isNotScopeError = <E extends { readonly _tag: string }>(
+  error: E,
+): error is Exclude<E, RailwayWorkspaceScopeRequired | RailwayWorkspaceNotFound> =>
+  error._tag !== "Railway.WorkspaceScopeRequired" && error._tag !== "Railway.WorkspaceNotFound";
 
 /**
  * Build a `RailwayEnvironment` layer from the distilled `Credentials`
@@ -101,7 +206,7 @@ export const fromCredentials = () =>
       const http = yield* HttpClient.HttpClient;
       return yield* creds.pipe(
         Effect.flatMap((resolved) =>
-          resolveWorkspaceId().pipe(
+          resolveWorkspaceFor(resolved).pipe(
             Effect.provide(
               Layer.mergeAll(
                 GraphQLLive,
@@ -109,10 +214,12 @@ export const fromCredentials = () =>
                 Layer.succeed(HttpClient.HttpClient, http),
               ),
             ),
-            Effect.map((workspaceId) => ({ ...resolved, workspaceId })),
+            Effect.map((workspace) => ({ ...resolved, workspaceId: workspace.id })),
           ),
         ),
-        Effect.orDie,
+        Effect.catchIf(isNotScopeError, (cause) =>
+          Effect.fail(new RailwayWorkspaceLookupFailed({ cause })),
+        ),
         Effect.cached,
       );
     }),
