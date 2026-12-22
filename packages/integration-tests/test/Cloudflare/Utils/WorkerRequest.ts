@@ -27,7 +27,7 @@ const isWorkerPlaceholder = (status: number, body: string) =>
 /** Retry only Cloudflare's pre-invocation placeholder, never application errors. */
 export const requestWorker = (
   request: HttpClientRequest.HttpClientRequest,
-  options: { retryDelay?: Duration.Input } = {},
+  options: { retryDelay?: Duration.Input; times?: number } = {},
 ) =>
   HttpClient.execute(request).pipe(
     Effect.flatMap((response) =>
@@ -44,7 +44,7 @@ export const requestWorker = (
     Effect.retry({
       while: (error) => error._tag === "WorkerNotPropagated",
       schedule: Schedule.spaced(options.retryDelay ?? "1 second"),
-      times: 8,
+      times: options.times ?? 8,
     }),
   );
 

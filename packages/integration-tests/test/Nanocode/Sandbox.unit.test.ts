@@ -11,6 +11,11 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Editor, EditorLive, model, scripted, Scripted, file } from "./fixtures/Editor.ts";
 
+const localSandboxes = (root: string) =>
+  AI.LocalSandboxes().pipe(
+    Layer.provide(Layer.merge(AI.DirectoryWorkspaces(root), BunServices.layer)),
+  );
+
 describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
   test.effect(
     "a cell tool shares thread state with its session until deletion",
@@ -126,7 +131,7 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
           RuntimeContext.phantom,
         ).pipe(
           Layer.provideMerge(
-            Layer.mergeAll(script, localSandboxes(root, fs, path), SqliteStorage(":memory:")),
+            Layer.mergeAll(script, localSandboxes(root), SqliteStorage(":memory:")),
           ),
         );
         const reply = yield* Effect.gen(function* () {
@@ -146,7 +151,7 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "nanocode-sandboxes-" });
-        const sandboxes = localSandboxes(root, fs, path);
+        const sandboxes = localSandboxes(root);
         const live = Layer.mergeAll(
           HarnessLive,
           CodingTools,
@@ -182,33 +187,3 @@ describe("Nanocode sandboxes", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 15000 },
   );
 });
-
-function localSandboxes(root: string, fs: FileSystem.FileSystem, path: Path.Path) {
-  return Layer.succeed(AI.Sandboxes, {
-    open: (key) =>
-      Effect.gen(function* () {
-        const cwd = path.join(root, key);
-        yield* fs.makeDirectory(cwd, { recursive: true });
-        return {
-          exec: (command) =>
-            Effect.sync(() => {
-              const child = Bun.spawnSync(
-                typeof command === "string" ? ["sh", "-c", command] : [...command],
-                {
-                  cwd,
-                  env: { HOME: cwd, PATH: process.env.PATH },
-                },
-              );
-              return {
-                exitCode: child.exitCode,
-                stdout: child.stdout.toString(),
-                stderr: child.stderr.toString(),
-              };
-            }),
-          start: () => Effect.die("Unexpected background command"),
-        } satisfies AI.SandboxHandle;
-      }),
-    suspend: () => Effect.void,
-    remove: (key) => fs.remove(path.join(root, key), { recursive: true, force: true }),
-  });
-}

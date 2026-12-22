@@ -1,27 +1,28 @@
-import { dirname } from "node:path";
 import * as Client from "@alchemy.run/nanocode/Client";
 import { expect, test } from "@alchemy.run/test";
+import * as BunServices from "@effect/platform-bun/BunServices";
 import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
 
-const sdk = (specifier: string) =>
-  import(
-    Bun.resolveSync(
-      specifier,
-      dirname(Bun.resolveSync("@alchemy.run/nanocode/Client", import.meta.dir)),
-    )
-  );
+const sdk = Effect.fn(function* (specifier: string) {
+  const path = yield* Path.Path;
+  return yield* Effect.promise(() => {
+    const own = Bun.resolveSync("@alchemy.run/nanocode/Client", import.meta.dir);
+    return import(Bun.resolveSync(specifier, path.dirname(own)));
+  });
+});
 
 test.live(
   "browser utilities are the bundled SDK's own objects",
   () =>
-    Effect.promise(async () => {
-      const client = await sdk("nanocode-ts/client");
-      const transport = await sdk("nanocode-ts/cloudflare/transport");
+    Effect.gen(function* () {
+      const client = yield* sdk("nanocode-ts/client");
+      const transport = yield* sdk("nanocode-ts/cloudflare/transport");
       for (const name of Object.keys(client).filter((name) => name !== "Plans"))
         expect(Client[name as keyof typeof Client]).toBe(client[name]);
       expect("Plans" in Client).toBe(false);
       expect(Client.ReconnectExhaustedError).toBe(transport.ReconnectExhaustedError);
-    }),
+    }).pipe(Effect.provide(BunServices.layer)),
   { timeout: 30_000, tags: ["unit", "provider:nanocode"] },
 );
 

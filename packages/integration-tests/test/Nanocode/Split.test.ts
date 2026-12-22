@@ -17,6 +17,7 @@ import declared from "./fixtures/Declared.ts";
 import { token as revisionToken } from "./fixtures/Revision.ts";
 import RevisionOne from "./fixtures/RevisionOne.ts";
 import RevisionTwo from "./fixtures/RevisionTwo.ts";
+import { serving } from "./fixtures/serving.ts";
 import SplitProcess, { token, assistant } from "./fixtures/SplitProcess.ts";
 
 const providers = Cloudflare.providers();
@@ -44,7 +45,12 @@ const stack = Alchemy.Stack(
     };
   }),
 );
-const deployed = beforeAll(Effect.andThen(destroy(stack), deploy(stack)), { timeout: 120_000 });
+const deployed = beforeAll(
+  Effect.andThen(destroy(stack), deploy(stack)).pipe(
+    Effect.tap((out) => serving(out.url, out.client, out.native)),
+  ),
+  { timeout: 180_000 },
+);
 afterAll(destroy(stack));
 
 const turn = (session: string) =>
@@ -319,6 +325,7 @@ test.provider(
           Effect.map(({ ok }) => (ok as { message?: string } | undefined)?.message),
         );
       const first = yield* scratch.deploy(program(RevisionOne));
+      yield* serving(first.url);
       expect(yield* answer(first.url, "first")).toBe("one");
       const second = yield* scratch.deploy(program(RevisionTwo));
       expect(second.version).not.toBe(first.version);

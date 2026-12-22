@@ -9,6 +9,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import Worker from "./fixtures/ProcessClient.ts";
 import Host from "./fixtures/ProcessHost.ts";
+import { serving } from "./fixtures/serving.ts";
 
 const providers = Cloudflare.providers();
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({ providers });
@@ -21,7 +22,10 @@ const stack = Alchemy.Stack(
     return { url: worker.url.as<string>() };
   }),
 );
-const deployed = beforeAll(Effect.andThen(destroy(stack), deploy(stack)), { timeout: 120_000 });
+const deployed = beforeAll(
+  Effect.andThen(destroy(stack), deploy(stack)).pipe(Effect.tap((out) => serving(out.url))),
+  { timeout: 180_000 },
+);
 afterAll(destroy(stack));
 test(
   "the public Worker addresses the same private session on each call",

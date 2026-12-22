@@ -17,6 +17,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { requestWorker, waitUntilStable } from "../Cloudflare/Utils/WorkerRequest.ts";
 import Tools from "./fixtures/AgentTools.ts";
+import { serving } from "./fixtures/serving.ts";
 
 const token = Redacted.make(crypto.randomUUID());
 
@@ -86,7 +87,12 @@ const stack = Alchemy.Stack(
     };
   }),
 );
-const deployed = beforeAll(Effect.andThen(destroy(stack), deploy(stack)), { timeout: 120_000 });
+const deployed = beforeAll(
+  Effect.andThen(destroy(stack), deploy(stack)).pipe(
+    Effect.tap((out) => serving(out.url, out.tuned, out.probe)),
+  ),
+  { timeout: 180_000 },
+);
 afterAll(destroy(stack));
 
 test(
