@@ -4,7 +4,6 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as s3 from "@distilled.cloud/s3";
 import { Credentials } from "@distilled.cloud/s3/Credentials";
 import { Endpoint } from "@distilled.cloud/s3/Endpoint";
-import type { RegionName } from "@distilled.cloud/s3/Region";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -64,7 +63,7 @@ test.provider(
             accessKeyId: bucket.accessKeyId!,
             secretAccessKey: bucket.secretAccessKey!,
             sessionToken: undefined,
-            region: (bucket.region ? Redacted.value(bucket.region) : "auto") as RegionName,
+            region: bucket.region ? Redacted.value(bucket.region) : "auto",
           }),
         ),
         Layer.succeed(Endpoint, Effect.succeed(Redacted.value(bucket.endpoint!))),
@@ -158,9 +157,7 @@ test.provider(
             accessKeyId: first.bucket.accessKeyId!,
             secretAccessKey: first.bucket.secretAccessKey!,
             sessionToken: undefined,
-            region: (first.bucket.region
-              ? Redacted.value(first.bucket.region)
-              : "auto") as RegionName,
+            region: first.bucket.region ? Redacted.value(first.bucket.region) : "auto",
           }),
         ),
         Layer.succeed(Endpoint, Effect.succeed(Redacted.value(first.bucket.endpoint!))),

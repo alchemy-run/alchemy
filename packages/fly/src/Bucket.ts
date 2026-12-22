@@ -1,8 +1,6 @@
 import * as machines from "@distilled.cloud/fly-io/machines";
 import * as S3 from "@distilled.cloud/s3";
-import { Credentials } from "@distilled.cloud/s3/Credentials";
-import { Endpoint } from "@distilled.cloud/s3/Endpoint";
-import type { RegionName } from "@distilled.cloud/s3/Region";
+import type { Credentials } from "@distilled.cloud/s3/Credentials";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
@@ -14,12 +12,11 @@ import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
-import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import { tigrisS3Layer } from "./BucketBinding.ts";
 import { resolveOrgSlug } from "./Environment.ts";
 import { TigrisCredentialsMissing } from "./Errors.ts";
 import * as AddOns from "./internal/AddOns.ts";
@@ -534,19 +531,12 @@ const withTigrisKeys = <A, E>(
 ) =>
   operation.pipe(
     Effect.provide(
-      Layer.mergeAll(
-        Layer.succeed(
-          Credentials,
-          Effect.succeed({
-            accessKeyId: keys.accessKeyId,
-            secretAccessKey: keys.secretAccessKey,
-            sessionToken: undefined,
-            region: "auto" as RegionName,
-          }),
-        ),
-        Layer.succeed(Endpoint, Effect.succeed(keys.endpoint)),
-        FetchHttpClient.layer,
-      ),
+      tigrisS3Layer({
+        accessKeyId: keys.accessKeyId,
+        secretAccessKey: keys.secretAccessKey,
+        endpoint: keys.endpoint,
+        region: "auto",
+      }),
     ),
   );
 

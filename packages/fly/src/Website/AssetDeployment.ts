@@ -1,8 +1,6 @@
 import { createHash } from "node:crypto";
 import * as s3 from "@distilled.cloud/s3";
-import { Credentials } from "@distilled.cloud/s3/Credentials";
-import { Endpoint } from "@distilled.cloud/s3/Endpoint";
-import type { RegionName } from "@distilled.cloud/s3/Region";
+import type { Credentials } from "@distilled.cloud/s3/Credentials";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -11,13 +9,12 @@ import { cacheControlOf, contentTypeOf } from "alchemy/Website/assets";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Bucket } from "../Bucket.ts";
+import { tigrisS3Layer } from "../BucketBinding.ts";
 import { TigrisCredentialsMissing, TigrisObjectsNotDeleted } from "../Errors.ts";
 import type { Providers } from "../Providers.ts";
 
@@ -101,7 +98,7 @@ const scopeOf = (bucket: Bucket) =>
     const accessKeyId = asPlain(bucket.accessKeyId);
     const secretAccessKey = asPlain(bucket.secretAccessKey);
     const endpoint = asPlain(bucket.endpoint);
-    const region = (asPlain(bucket.region) ?? "auto") as RegionName;
+    const region = asPlain(bucket.region) ?? "auto";
     if (
       bucketName === undefined ||
       accessKeyId === undefined ||
@@ -120,25 +117,18 @@ const withTigris = <A, E>(
     accessKeyId: string;
     secretAccessKey: string;
     endpoint: string;
-    region: RegionName;
+    region: string;
   },
   operation: Effect.Effect<A, E, Credentials | HttpClient.HttpClient>,
 ) =>
   operation.pipe(
     Effect.provide(
-      Layer.mergeAll(
-        Layer.succeed(
-          Credentials,
-          Effect.succeed({
-            accessKeyId: Redacted.make(scope.accessKeyId),
-            secretAccessKey: Redacted.make(scope.secretAccessKey),
-            sessionToken: undefined,
-            region: scope.region,
-          }),
-        ),
-        Layer.succeed(Endpoint, Effect.succeed(scope.endpoint)),
-        FetchHttpClient.layer,
-      ),
+      tigrisS3Layer({
+        accessKeyId: Redacted.make(scope.accessKeyId),
+        secretAccessKey: Redacted.make(scope.secretAccessKey),
+        endpoint: scope.endpoint,
+        region: scope.region,
+      }),
     ),
   );
 
@@ -168,7 +158,7 @@ const listObserved = (
     accessKeyId: string;
     secretAccessKey: string;
     endpoint: string;
-    region: RegionName;
+    region: string;
   },
   prefix: string,
 ) =>
@@ -199,7 +189,7 @@ const deleteKeys = (
     accessKeyId: string;
     secretAccessKey: string;
     endpoint: string;
-    region: RegionName;
+    region: string;
   },
   keys: string[],
 ) =>
