@@ -269,14 +269,26 @@ it.effect(
       const why = Object.fromEntries(
         report.rules.map((rule) => [rule.name, rule.unproved?.split("\n")]),
       );
-      // A rule of the model whose code a proof does not follow names the line and the code.
-      expect(why.SpendIsTheTotal).toEqual([
-        "the proof is not followed through Place: line 131, `.some(…)` is something only a search runs",
+      // A rule that joins two lists by id is proved of the one item under each id.
+      expect(why.SpendIsTheTotal).toBeUndefined();
+      // A rule of the model whose code a proof does not follow names the step, the line and
+      // the code: what a rewrite leaves of the rows a projection was given is not followed.
+      const journal = yield* Effect.promise(() => import("./fixtures/Journal.model.ts"));
+      const logged = yield* Native.check(journal.Journal, {
+        source: new URL("./fixtures/Journal.model.ts", import.meta.url),
+        apis: [journal.JournalApi],
+        proofs: true,
+        depth: 1,
+      });
+      expect(
+        logged.rules.find((rule) => rule.name === "EveryNoteIsLogged")?.unproved?.split("\n"),
+      ).toEqual([
+        "the proof is not followed through Redact: line 78, `.some(…)` is something only a search runs",
       ]);
       // One a step is not shown to keep names the command, and what it was sent.
       expect(why.NoOrderIsBig).toEqual([
         "Place is not shown to keep it",
-        `from a command with id = "", total = ${shop.BIG}`,
+        `from a state with total = 1, held = false, by a command with id = "!1!", total = ${shop.BIG}`,
         "the rules proved allow that state: it need not be one that is reached",
       ]);
 

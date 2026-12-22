@@ -11644,6 +11644,9 @@ importers:
       foldkit:
         specifier: 'catalog:'
         version: 0.170.0(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0)
+      oxc-parser:
+        specifier: 'catalog:'
+        version: 0.141.0
       typescript:
         specifier: 'catalog:'
         version: 7.1.0-beta
