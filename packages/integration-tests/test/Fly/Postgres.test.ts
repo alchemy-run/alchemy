@@ -537,9 +537,12 @@ describe.concurrent("Postgres", () => {
         const ping = yield* getJson("/ping").pipe(Effect.tapError(() => diagnose));
         expect(ping.ok).toEqual(true);
 
-        const [health, directHealth] = yield* Effect.all([getJson("/health"), getJson("/direct")], {
-          concurrency: 2,
-        }).pipe(Effect.tapError(() => diagnose));
+        const [health, directHealth, httpQuery, httpQueryDb] = yield* Effect.all(
+          [getJson("/health"), getJson("/direct"), getJson("/query"), getJson("/query?db=fly-db")],
+          {
+            concurrency: 4,
+          },
+        ).pipe(Effect.tapError(() => diagnose));
         for (const check of [health, directHealth]) {
           const executed = check.rows;
           const list = Array.isArray(executed)
@@ -552,6 +555,8 @@ describe.concurrent("Postgres", () => {
           const first = list[0] as { ok?: unknown } | undefined;
           expect(Number(first?.ok)).toEqual(1);
         }
+        expect(httpQuery.rows).toEqual([[1]]);
+        expect(httpQueryDb.rows).toEqual([["fly-db"]]);
 
         yield* stack.destroy();
 

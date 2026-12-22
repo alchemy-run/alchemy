@@ -33,7 +33,11 @@ import { ListSecretsHttp } from "./ListSecretsHttp.ts";
 import { Machine, MachineProvider } from "./Machine.ts";
 import { MountVolumeLive } from "./MountVolume.ts";
 import { Postgres, PostgresProvider } from "./Postgres.ts";
+import { PostgresDatabase, PostgresDatabaseProvider } from "./PostgresDatabase.ts";
+import { PostgresExtension, PostgresExtensionProvider } from "./PostgresExtension.ts";
+import { PostgresUser, PostgresUserProvider } from "./PostgresUser.ts";
 import { PutObjectHttp } from "./PutObjectHttp.ts";
+import { QueryPostgresHttp } from "./QueryPostgresHttp.ts";
 import { ReadRedisHttp } from "./ReadRedisHttp.ts";
 import { ReadWriteRedisHttp } from "./ReadWriteRedisHttp.ts";
 import { Redis, RedisProvider } from "./Redis.ts";
@@ -91,6 +95,9 @@ export const providers = () =>
       IpAssignment,
       Machine,
       Postgres,
+      PostgresDatabase,
+      PostgresExtension,
+      PostgresUser,
       Random,
       Redis,
       Secret,
@@ -110,6 +117,9 @@ export const providers = () =>
         IpAssignmentProvider(),
         MachineProvider(),
         PostgresProvider(),
+        PostgresDatabaseProvider(),
+        PostgresExtensionProvider(),
+        PostgresUserProvider(),
         RandomProvider(),
         RedisProvider(),
         SecretProvider(),
@@ -127,6 +137,7 @@ export const providers = () =>
       Layer.mergeAll(
         MountVolumeLive,
         ConnectPostgresHttp,
+        QueryPostgresHttp,
         PutObjectHttp,
         GetObjectHttp,
         DeleteObjectHttp,

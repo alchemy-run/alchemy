@@ -25,6 +25,12 @@ import * as Schedule from "effect/Schedule";
 import { getAppByName } from "./App.ts";
 import { resolveOrgSlug } from "./Environment.ts";
 import {
+  buildPostgresUri,
+  DEFAULT_POSTGRES_DATABASE,
+  getLiveCluster,
+  isLiveCluster,
+} from "./internal/PostgresSubresource.ts";
+import {
   createFlyResourceName,
   matchesAlchemyPhysicalName,
   sanitizeFlyAppName,
@@ -33,10 +39,10 @@ import { runImports, runPgMigrations } from "./PostgresMigrations.ts";
 import type { Providers } from "./Providers.ts";
 
 export { stripSslQueryParams } from "./PostgresMigrations.ts";
+export { DEFAULT_POSTGRES_DATABASE };
 
 export const DEFAULT_POSTGRES_PLAN = "basic";
 export const DEFAULT_POSTGRES_USER = "fly-user";
-export const DEFAULT_POSTGRES_DATABASE = "fly-db";
 export const DATABASE_URL_SECRET = "DATABASE_URL";
 export const DIRECT_DATABASE_URL_SECRET = "DIRECT_DATABASE_URL";
 
@@ -504,39 +510,6 @@ const redact = (uri: string | undefined): Redacted.Redacted<string> | undefined 
 const reseal = (
   uri: Redacted.Redacted<string> | undefined,
 ): Redacted.Redacted<string> | undefined => redact(uri === undefined ? undefined : reveal(uri));
-
-const isLiveCluster = <T extends { id?: string; status?: string }>(
-  cluster: T | undefined,
-): cluster is T =>
-  cluster !== undefined && (cluster.id ?? "").length > 0 && cluster.status !== "deleted";
-
-const buildPostgresUri = (
-  endpoint: machines.PostgresEndpoint | undefined,
-  credentials: machines.PostgresUserCredentials | undefined,
-  database: string = DEFAULT_POSTGRES_DATABASE,
-): string | undefined => {
-  const host = endpoint?.host;
-  const username = credentials?.username;
-  const password = reveal(credentials?.password);
-  if (
-    host === undefined ||
-    host.length === 0 ||
-    username === undefined ||
-    username.length === 0 ||
-    password === undefined ||
-    password.length === 0
-  ) {
-    return undefined;
-  }
-  const port = endpoint?.port ?? 5432;
-  return `postgresql://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${host}:${port}/${encodeURIComponent(database)}?sslmode=require`;
-};
-
-const getLiveCluster = (clusterId: string) =>
-  machines.getPostgres({ postgres_cluster_id: clusterId }).pipe(
-    Effect.map((res) => (isLiveCluster(res.data) ? res.data : undefined)),
-    Effect.catchTag("NotFound", () => Effect.undefined),
-  );
 
 const credentialsUri = (observation: PostgresClusterObservation | undefined): string | undefined =>
   buildPostgresUri(observation?.data.endpoints?.primary?.pooler, observation?.credentials);
