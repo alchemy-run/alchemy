@@ -186,3 +186,49 @@ describe("scanSqlScript alignment", () => {
     tags,
   );
 });
+
+describe("splitSqlScript, SurrealQL", () => {
+  const cases: ReadonlyArray<readonly [name: string, sql: string, statements: string[]]> = [
+    [
+      "blocks",
+      "FOR $i IN [1] { LET $a = {}; CREATE a; }; B",
+      ["FOR $i IN [1] { LET $a = {}; CREATE a; }", "B"],
+    ],
+    ["line comments", "A -- x; {\n; B // y; }\n; C # z; '\n", ["A", "B", "C"]],
+    ["block comments", "A /* ; { */ ; B", ["A", "B"]],
+    ["strings", `A 'it\\'s; {'; B "x;"; C`, ["A 'it\\'s; {'", 'B "x;"', "C"]],
+    ["identifiers", "A `x;`; B ⟨y;'⟩; C", ["A `x;`", "B ⟨y;'⟩", "C"]],
+    ["a doubled quote is two strings", "A ''; B", ["A ''", "B"]],
+    ["URLs in strings", "A 'https://x'; B", ["A 'https://x'", "B"]],
+    [
+      "regexes",
+      `A(x, /a";'{/); B = /\\/;/; RETURN /'/; C`,
+      [`A(x, /a";'{/)`, "B = /\\/;/", "RETURN /'/", "C"],
+    ],
+    [
+      "division",
+      "A = 8 / 2; B = $x / 2; C = (1) / 2 / 3; D",
+      ["A = 8 / 2", "B = $x / 2", "C = (1) / 2 / 3", "D"],
+    ],
+  ];
+  for (const [name, sql, statements] of cases) {
+    it.effect(
+      name,
+      () => Effect.sync(() => expect(splitSqlScript(sql, "surrealql")).toEqual(statements)),
+      tags,
+    );
+  }
+
+  it.effect(
+    "flags a block, quote or comment that never closes",
+    () =>
+      Effect.sync(() => {
+        const last = (sql: string) => scanSqlScript(sql, "surrealql").at(-1)?.unterminated;
+        expect(last("A { B; ")).toEqual("block");
+        expect(last("A ⟨b; ")).toEqual("quote");
+        expect(last("A; /* b")).toEqual("comment");
+        expect(last("A { B; }; C")).toBeUndefined();
+      }),
+    tags,
+  );
+});

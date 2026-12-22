@@ -18,6 +18,7 @@ import {
   type SqlExecutor,
 } from "./Format.ts";
 import { classifyTable, tableColumns } from "./Introspect.ts";
+import { surrealMigration } from "./SurrealMigration.ts";
 import { bookkeepingColumns, quoteIdentifier, scalarText, sqlLiteral } from "./Utils.ts";
 
 export const ALCHEMY_DEFAULT_TABLE = "__alchemy_migrations";
@@ -89,6 +90,15 @@ CREATE TABLE ${quoted} (
   name NVARCHAR(MAX),
   applied_at DATETIMEOFFSET DEFAULT SYSDATETIMEOFFSET()
 );`;
+    case "surrealql":
+      // The unique index is what makes two racing deploys apply a file once:
+      // the second history row fails, and its transaction with it.
+      return `DEFINE TABLE IF NOT EXISTS ${quoted} SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD IF NOT EXISTS hash ON ${quoted} TYPE string;
+DEFINE FIELD IF NOT EXISTS created_at ON ${quoted} TYPE int | null;
+DEFINE FIELD IF NOT EXISTS name ON ${quoted} TYPE string;
+DEFINE FIELD IF NOT EXISTS applied_at ON ${quoted} TYPE datetime;
+DEFINE INDEX IF NOT EXISTS name ON ${quoted} FIELDS name UNIQUE;`;
   }
 };
 
@@ -98,9 +108,11 @@ const insertSql = (
   record: Pick<MigrationRecord, "name" | "hash" | "createdAtMillis">,
 ): string => {
   const quoted = quoteIdentifier(table, dialect);
-  const applied = dialect === "sqlite" ? ", datetime('now')" : "";
+  // `OPTION IMPORT` in a SurrealQL migration turns field defaults off.
+  const applied =
+    dialect === "sqlite" ? ", datetime('now')" : dialect === "surrealql" ? ", time::now()" : "";
   const columns =
-    dialect === "sqlite"
+    applied !== ""
       ? bookkeepingColumns(dialect, "hash", "created_at", "name", "applied_at")
       : bookkeepingColumns(dialect, "hash", "created_at", "name");
   return `INSERT INTO ${quoted} (${columns}) VALUES (${sqlLiteral(record.hash, dialect)}, ${sqlLiteral(record.createdAtMillis ?? null, dialect)}, ${sqlLiteral(record.name, dialect)}${applied});`;
@@ -185,7 +197,12 @@ const ensureTable = (options: {
 }) =>
   Effect.gen(function* () {
     const { executor, table, records } = options;
-    const shape = classifyTable(yield* tableColumns(executor, table));
+    const found = classifyTable(yield* tableColumns(executor, table));
+    // The older shapes come from tools and releases that never ran on SurrealDB.
+    const shape =
+      executor.dialect === "surrealql" && found !== "absent" && found !== "drizzle-shaped"
+        ? "unknown"
+        : found;
     switch (shape) {
       case "absent": {
         // Greenfield for us — but possibly not for the database. Adopt any
@@ -426,6 +443,14 @@ export const applyAlchemyFormat = (options: {
           "than on a fresh database. Rename it to sort after the newest applied migration; " +
           "databases that already applied it keep it applied under the new name.",
       });
+    }
+    if (executor.dialect === "surrealql") {
+      // Every new file is checked before the first one runs.
+      const checked = yield* Effect.forEach(
+        records.filter((record) => !lookupApplied(applied, record.name)),
+        surrealMigration,
+      );
+      return yield* applyPending({ executor, table, records: checked, applied });
     }
     yield* applyPending({ executor, table, records, applied });
   });
