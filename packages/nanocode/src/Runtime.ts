@@ -1,5 +1,6 @@
 import { HarnessError } from "@alchemy.run/ai/Harness";
 import type { Callbacks } from "alchemy/Callback";
+import { messageOf } from "alchemy/Util/error";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
@@ -28,7 +29,7 @@ export const sqlHost = ({ sql }: Storage["Service"]) =>
 
 export const failure = (cause: unknown) =>
   new HarnessError({
-    message: cause instanceof Error ? cause.message : String(cause),
+    message: messageOf(cause),
     cause,
   });
 

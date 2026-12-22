@@ -99,7 +99,6 @@ export interface Harness<M, T> {
 }
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
-const registered = new WeakMap<Registry["Service"], Set<string>>();
 
 interface Selection {
   model: string;
@@ -144,11 +143,6 @@ export const Harness = <
     )
       return yield* Effect.die(new Error("Duplicate Nanocode model or tool"));
     const prefix = "nanocode:standalone/" + encodeURIComponent(options.name ?? "default") + "/";
-    const names = registered.get(registry) ?? new Set<string>();
-    if (names.has(prefix))
-      return yield* Effect.die(new Error("Give each Nanocode harness a distinct name"));
-    names.add(prefix);
-    registered.set(registry, names);
     const locks = new Map<string, { lock: Semaphore.Semaphore; users: number }>();
     const exclusive =
       (name: string) =>

@@ -6,6 +6,13 @@ function reply(body: string): { tool?: string; input?: object; text?: string } {
     if (answered) return { text: body.includes("109876463") ? "python-ok" : "python-failed" };
     return { tool: "Bash", input: { command: "python -c 'print(1234567 * 89)'" } };
   }
+  if (body.includes("check-file-")) {
+    if (answered) return { text: body.includes("left-behind") ? "found" : "missing" };
+    const command = body.includes("check-file-write")
+      ? "echo left-behind > /workspace/note.txt; cat /workspace/note.txt"
+      : "cat /workspace/note.txt";
+    return { tool: "Bash", input: { command } };
+  }
   if (body.includes("check-child-runner")) {
     if (answered) return { text: "spawned" };
     return {

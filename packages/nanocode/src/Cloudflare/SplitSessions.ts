@@ -284,10 +284,10 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             return yield* harnessError(new ModelUnavailable({ model }));
           return model;
         });
-      const select = (key: string, tag?: AnyModel) =>
+      const select = (key: string, tag?: AnyModel, starting = false) =>
         Effect.gen(function* () {
           const model = yield* validate(tag);
-          if (!options.models || (options.models.length === 1 && !direct))
+          if (!options.models || (options.models.length === 1 && !direct && !starting))
             return { model, bound: false };
           const chosen = yield* state(key, { op: "select", model });
           if (typeof chosen !== "object" || !options.models.includes(chosen.model))
@@ -381,11 +381,9 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
         });
 
       const settle = (session: string, request_id: string) =>
-        remote(Remote.getTurn({ session, request_id })).pipe(
+        Retry.retryTransient(remote(Remote.getTurn({ session, request_id }))).pipe(
           Effect.flatMap(decodeReport),
-          Effect.catchTag(["NotFound", "ServiceUnavailable"], () =>
-            Effect.succeed(pending(request_id)),
-          ),
+          Effect.catchTag("NotFound", () => Effect.succeed(pending(request_id))),
           Effect.mapError(remoteFailure),
           // The prompt deadline covers both submission and waiting for the persisted report.
           Effect.repeat({
@@ -413,7 +411,10 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
             Effect.map(Option.getOrElse(() => pending(body.request_id))),
           );
           // Cancellation can reach the turn endpoint before the response stream closes.
-          const backgroundPoll = Effect.delay(persisted, "5 seconds");
+          // A poll that fails says nothing of the turn: the stream still decides.
+          const backgroundPoll = Effect.delay(persisted, "5 seconds").pipe(
+            Effect.catch(() => Effect.never),
+          );
           const report = yield* Effect.raceFirst(streamed, backgroundPoll);
           if (
             unfinished.has(report.status) ||
@@ -675,7 +676,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
           given?: { model?: AnyModel; as?: Context.Context<never>; "~as"?: RequestContext.Json },
         ) =>
           Effect.gen(function* () {
-            if (!keys.length) return yield* Effect.asVoid(select(key, given?.model));
+            if (!keys.length) return yield* Effect.asVoid(select(key, given?.model, true));
             const model = yield* validate(given?.model);
             const context = given?.as;
             if (!given?.["~as"] && (!context || keys.some((k) => !context.mapUnsafe.has(k))))

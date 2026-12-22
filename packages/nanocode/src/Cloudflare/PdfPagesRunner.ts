@@ -1,6 +1,7 @@
 import { PDFiumLibrary } from "@hyzyla/pdfium";
 import module from "@hyzyla/pdfium/pdfium.wasm";
 import { bytesToBase64 } from "alchemy/Util/base64";
+import { messageOf } from "alchemy/Util/error";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
@@ -55,7 +56,7 @@ const png = (width: number, height: number, rgba: Uint8Array) =>
 
 const unreadable = (cause: unknown) =>
   new PdfConversionError({
-    message: "unreadable PDF: " + (cause instanceof Error ? cause.message : String(cause)),
+    message: "unreadable PDF: " + messageOf(cause),
   });
 
 const convert = (bytes: Uint8Array, images: boolean) =>

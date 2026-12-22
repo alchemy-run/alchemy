@@ -23,9 +23,24 @@ const { AgentSession: Base } = Objects.create<{
 type Published = (scope: string, events: Contracts.LoggedEvent[], bytes: number[]) => void;
 const publish = (Base.prototype as unknown as { published: Published }).published;
 
+type Begin = (request: unknown) => Promise<unknown>;
+const begin = (Base.prototype as unknown as { begin: Begin }).begin;
+
 export class AgentSession extends Base {
   published(...args: Parameters<Published>) {
     publish.call(this, ...args);
+  }
+
+  // The SDK counts leases from 1 and forgets the count when a session is deleted.
+  // Its sandbox caches files by object and lease, so a session that reuses the key
+  // could read the deleted one's. Counting from the clock never repeats a lease.
+  async begin(request: unknown) {
+    const { deleted, metadata } = this as unknown as {
+      deleted: boolean;
+      metadata: { insert(key: string, value: string): void };
+    };
+    if (!deleted) metadata.insert("runner_epoch", String(Date.now()));
+    return begin.call(this, request);
   }
 
   private readonly state: NativeDurableObjectState;
@@ -69,6 +84,14 @@ export class AgentSession extends Base {
   async alchemySessionId() {
     const session = this.#workspaceLease();
     return session.deleted ? undefined : session.describeRead({ scope: "owner" }).session_id;
+  }
+  /** Whether the session was started, or ran a turn a native client sent. */
+  async alchemyExists() {
+    if (this.#workspaceLease().deleted) return false;
+    return (
+      (await this.storage.get("alchemy:model")) !== undefined ||
+      (await this.alchemySessionId()) !== undefined
+    );
   }
   async alchemyWorkspace(sessionId: string) {
     // The pinned SDK owns the lease. Its sandbox checks this epoch on SQL writes.

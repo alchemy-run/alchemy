@@ -1,4 +1,5 @@
 import { HarnessError } from "@alchemy.run/ai/Harness";
+import { messageOf } from "alchemy/Util/error";
 import * as Data from "effect/Data";
 
 export class AuthorizationError extends Data.TaggedError("AuthorizationError")<{
@@ -26,7 +27,7 @@ export class StorageError extends Data.TaggedError("StorageError")<{
   readonly cause: unknown;
 }> {
   override get message() {
-    return this.cause instanceof Error ? this.cause.message : String(this.cause);
+    return messageOf(this.cause);
   }
 }
 export class RecoveryError extends Data.TaggedError("RecoveryError")<{

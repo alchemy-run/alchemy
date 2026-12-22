@@ -2,6 +2,7 @@ import * as Credentials from "@distilled.cloud/aws/Credentials";
 import * as Region from "@distilled.cloud/aws/Region";
 import * as SigV4 from "@distilled.cloud/aws/SigV4";
 import * as Binding from "alchemy/Binding";
+import { messageOf } from "alchemy/Util/error";
 import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -27,7 +28,7 @@ const failed =
   (cause: unknown): AnthropicMessagesError =>
     new AnthropicMessagesError({
       reason,
-      message: cause instanceof Error ? cause.message : String(cause),
+      message: messageOf(cause),
       cause,
     });
 

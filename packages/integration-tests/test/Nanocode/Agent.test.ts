@@ -384,6 +384,28 @@ const runTurn = Effect.fn(function* (session: string, prompt: string) {
 });
 
 test(
+  "a deleted session's files are gone for the next session on its key",
+  Effect.gen(function* () {
+    const { url } = yield* deployed;
+    yield* Effect.gen(function* () {
+      expect(yield* runTurn("files", "check-file-write")).toMatchObject({
+        ok: { message: "found" },
+      });
+      const removed = yield* requestWorker(
+        HttpClientRequest.delete(url + "/sessions/files?reuse=1").pipe(
+          HttpClientRequest.bearerToken(token),
+        ),
+      );
+      expect(removed.status).toBe(204);
+      expect(yield* runTurn("files", "check-file-read")).toMatchObject({
+        ok: { message: "missing" },
+      });
+    }).pipe(Effect.provide(Api.fromToken({ baseUrl: url, token })));
+  }),
+  { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
+test(
   "MCP tool discovery is reused within an account and repeated for another",
   Effect.gen(function* () {
     const { url, accountId, bucketName } = yield* deployed;

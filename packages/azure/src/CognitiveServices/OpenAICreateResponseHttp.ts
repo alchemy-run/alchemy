@@ -1,6 +1,7 @@
 import { Credentials } from "@distilled.cloud/azure";
 import * as Binding from "alchemy/Binding";
 import * as Output from "alchemy/Output";
+import { messageOf } from "alchemy/Util/error";
 import { reveal } from "alchemy/Util/Redaction";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -38,7 +39,7 @@ const failed =
   (cause: unknown): OpenAICreateResponseError =>
     new OpenAICreateResponseError({
       reason,
-      message: cause instanceof Error ? cause.message : String(cause),
+      message: messageOf(cause),
       cause,
     });
 

@@ -284,7 +284,7 @@ export default {
       const url = new URL(request.url);
       const stub = sessionObject(bindings.SESSIONS, principal.account, name);
       if (readModel && url.searchParams.has("exists"))
-        return Response.json({ exists: !!(await stub.alchemySessionId()) });
+        return Response.json({ exists: await stub.alchemyExists() });
       if (readModel && url.searchParams.has("history")) {
         const take = Number(url.searchParams.get("take") ?? 50);
         const after = url.searchParams.has("after")

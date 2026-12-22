@@ -489,6 +489,46 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       Effect.provide(TestClock.layer()),
     );
   });
+  test.effect("reading a turn waits as long as a busy runner asks, and then gives up", () => {
+    let reads = 0;
+    return Effect.gen(function* () {
+      const answer = yield* (yield* Notes)
+        .get("one")
+        .prompt("hi", { requestId: "s" })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("29 seconds");
+      expect(reads).toBe(1);
+      yield* TestClock.adjust("1 minute");
+      expect((yield* Fiber.join(answer))._tag).toBe("HarnessError");
+      expect(reads).toBeLessThanOrEqual(6);
+    }).pipe(
+      Effect.provide(
+        client(async (request) => {
+          if (request.method === "POST") return sse("");
+          reads++;
+          return new Response("busy", { status: 503, headers: { "retry-after": "30" } });
+        }),
+      ),
+      Effect.provide(TestClock.layer()),
+    );
+  });
+  test.effect("starting a session of a process with one model is recorded by the runner", () => {
+    const bodies: unknown[] = [];
+    return Effect.gen(function* () {
+      yield* (yield* Notes).start("one");
+      expect(bodies).toEqual([{ op: "select", model: "claude-haiku-5-5" }]);
+    }).pipe(
+      Effect.provide(
+        client(
+          async (request) => {
+            bodies.push(await request.json());
+            return Response.json({ result: { model: "claude-haiku-5-5", bound: false } });
+          },
+          ["claude-haiku-5-5"],
+        ),
+      ),
+    );
+  });
   test.effect("a steer sent again as a turn retries a busy runner and stops on a refusal", () => {
     const bodies: Array<{ steer?: boolean }> = [];
     let fallback: Response[] = [];

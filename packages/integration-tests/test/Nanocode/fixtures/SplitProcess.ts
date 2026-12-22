@@ -173,6 +173,14 @@ export default class SplitProcess extends Worker<SplitProcess>()(
           const reply = yield* revised.get("native").prompt("two", { requestId: "two" });
           return HttpServerResponse.text(reply.text);
         }
+        if (path === "/started") {
+          // What AI.Self's send tool asks before it sends to a session it was given.
+          const exists = revised["~exists"]!;
+          const key = crypto.randomUUID();
+          const before = yield* exists(key);
+          yield* revised.start(key);
+          return yield* HttpServerResponse.json({ before, after: yield* exists(key) });
+        }
         if (path === "/control") {
           const session = notes.get("control");
           const stream = yield* session.events().pipe(

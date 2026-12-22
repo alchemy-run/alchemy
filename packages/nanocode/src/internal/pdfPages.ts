@@ -1,4 +1,5 @@
 import { base64ToBytes } from "alchemy/Util/base64";
+import { messageOf } from "alchemy/Util/error";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -39,7 +40,7 @@ export const pdfPagesClient =
         });
       const failed = (cause: unknown) =>
         new PdfConversionError({
-          message: cause instanceof Error ? cause.message : String(cause),
+          message: messageOf(cause),
         });
       const response = yield* Effect.tryPromise({
         try: () =>

@@ -327,6 +327,16 @@ test(
   { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
 
+test(
+  "a session that was started exists before its first turn",
+  Effect.gen(function* () {
+    const { client } = yield* deployed;
+    const response = yield* requestWorker(HttpClientRequest.get(client + "/started"));
+    expect(yield* response.json).toEqual({ before: false, after: true });
+  }),
+  { timeout: 40000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
+);
+
 test.provider(
   "a deploy that only rewords a process reaches its warm runner",
   (scratch) =>
