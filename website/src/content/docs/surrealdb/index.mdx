@@ -1,0 +1,54 @@
+---
+title: SurrealDB
+description: Create SurrealDB Earth clusters, databases and users, and query them from your Workers.
+---
+
+import HubMap from "../../../components/HubMap.astro";
+
+SurrealDB is a database that stores documents, graphs and tables side by side, and queries them with one language, SurrealQL. SurrealDB Earth runs it for you: a serverless SurrealDB on Cloudflare's network that you reach over HTTPS or a WebSocket.
+
+**New to SurrealDB?** Start with [What is SurrealDB?](/surrealdb/what-is-surrealdb).
+
+## A quick example
+
+A cluster holds databases, and a user signs in to one of them:
+
+```typescript title="src/Db.ts"
+import * as Surrealdb from "@alchemy.run/surrealdb";
+import * as Effect from "effect/Effect";
+
+export const Cluster = Surrealdb.Cluster("Cluster");
+
+export const Notes = Effect.gen(function* () {
+  return yield* Surrealdb.Database("Notes", {
+    cluster: yield* Cluster,
+    namespace: "app",
+    migrations: "./migrations",
+  });
+});
+
+export const NotesUser = Effect.gen(function* () {
+  return yield* Surrealdb.User("NotesUser", {
+    database: yield* Notes,
+    roles: ["EDITOR"],
+  });
+});
+```
+
+Each deploy runs any new migrations:
+
+```sql
+-- migrations/0001_notes.surql
+DEFINE TABLE note SCHEMAFULL;
+DEFINE FIELD body ON note TYPE string;
+```
+
+## Where to start
+
+**Want to build?** [Setup](/surrealdb/setup) connects your SurrealDB account, and [Users & connections](/surrealdb/users) queries a database from a Worker.
+
+**Looking for something specific?** Every section of these docs is listed below, and every resource is in the generated [API reference](/providers).
+
+## The docs
+
+<HubMap />

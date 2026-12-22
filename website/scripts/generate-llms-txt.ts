@@ -712,6 +712,22 @@ const SECTIONS: Section[] = [
     },
   },
   {
+    heading: "SurrealDB",
+    intro:
+      "SurrealDB Earth as Stack resources: clusters, databases with SurrealQL migrations, users and their roles, and what a login or a personal access token can deploy.",
+    pages: {
+      slugs: [
+        "surrealdb/index",
+        "surrealdb/what-is-surrealdb",
+        "surrealdb/setup",
+        "surrealdb/credentials",
+        "surrealdb/clusters",
+        "surrealdb/databases",
+        "surrealdb/users",
+      ],
+    },
+  },
+  {
     heading: "E2B",
     intro:
       "E2B sandboxes for agents: what E2B is, team and API keys, network rules and egress secrets, templates, sandboxes from any Worker, warm snapshots and forks, programs baked into templates, volumes, and lifecycle events.",

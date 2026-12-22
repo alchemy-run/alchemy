@@ -1,0 +1,77 @@
+---
+title: What is SurrealDB?
+description: The concepts behind SurrealDB — organizations, Earth clusters, namespaces, databases, users, roles and SurrealQL — and how @alchemy.run/surrealdb models each of them.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+SurrealDB is a database server with several layers inside it. A cluster holds namespaces, a namespace holds databases, and a database holds the tables, the records and the users that may sign in.
+
+Take one small app: a Worker that keeps notes. Your organization has one cluster for the app's `prod` stage. The cluster holds a namespace, `app`, with the notes database in it, and the Worker signs in as a user of that database.
+
+<Tree
+  nodes={[
+    { id: "org", label: "acme", type: "organization", icon: "brand:surrealdb" },
+    { id: "cluster", label: "Cluster", type: "Earth cluster", parent: "org", icon: "server-cog" },
+    { id: "ns", label: "app", type: "namespace", parent: "cluster", dashed: true, icon: "folder" },
+    { id: "notes", label: "notes", type: "database", parent: "ns", tone: "accent", icon: "database", specs: [["NotesUser", "EDITOR"]] },
+    { id: "audit", label: "audit", type: "database", parent: "ns", icon: "database", specs: [["AuditReader", "VIEWER"]] },
+  ]}
+  caption="A user belongs to one database. NotesUser can't sign in to audit, even though both are in the same namespace."
+/>
+
+## Organizations
+
+An **organization** holds your clusters, your team and your bill. Alchemy deploys into the organization your profile names, or into your only one.
+
+See [Credentials & CI](/surrealdb/credentials).
+
+## Clusters
+
+A **cluster** is a running SurrealDB with a hostname of its own. On SurrealDB Earth it is serverless: SurrealDB adds compute when the load grows and stops it when nothing runs. Its region decides where the data stays.
+
+```typescript title="src/Db.ts"
+export const Cluster = Surrealdb.Cluster("Cluster", { region: "cloudflare-eu" });
+```
+
+A cluster has no root password. You reach it with your SurrealDB login, and your apps reach it as users.
+
+See [Clusters](/surrealdb/clusters).
+
+## Namespaces and databases
+
+A **namespace** groups databases. A **database** holds tables and records, and a query runs in one database.
+
+```typescript title="src/Db.ts"
+export const Notes = Effect.gen(function* () {
+  return yield* Surrealdb.Database("Notes", { cluster: yield* Cluster, namespace: "app" });
+});
+```
+
+See [Databases & migrations](/surrealdb/databases).
+
+## SurrealQL
+
+**SurrealQL** is SurrealDB's query language. It looks like SQL, and also defines tables, fields, indexes and permissions, which is what you put in migrations.
+
+```sql
+DEFINE TABLE note SCHEMAFULL;
+DEFINE FIELD body ON note TYPE string;
+CREATE note SET body = "hello";
+```
+
+## Users and roles
+
+A **user** signs in to one database with a name and a password. Its **role** decides what it may do: a `VIEWER` reads records, an `EDITOR` also writes them and changes tables, and an `OWNER` also manages users.
+
+See [Users & connections](/surrealdb/users).
+
+## How @alchemy.run/surrealdb models these concepts
+
+Your profile picks the organization. `Surrealdb.Cluster`, `Surrealdb.Database` and `Surrealdb.User` are resources in your Stack, and a namespace is a name you give a database. Migrations run on deploy.
+
+Next, connect your account in [Setup](/surrealdb/setup).
+
+## Out of scope
+
+Dedicated SurrealDB instances, record access (`DEFINE ACCESS`) and bindings that query a database for you are not covered yet. Billing, team members and Agent Memory are managed in SurrealDB's dashboard.
