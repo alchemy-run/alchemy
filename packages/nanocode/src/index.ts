@@ -2,7 +2,6 @@ export * as Api from "@distilled.cloud/nanocode";
 export { open, controls, Storage } from "./Runtime.ts";
 export {
   AgentRuntime,
-  Board,
   Bridge,
   Contracts,
   EventHub,

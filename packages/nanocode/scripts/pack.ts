@@ -15,7 +15,6 @@ if (!manifest.dependencies["nanocode-ts"].endsWith("/nanocode-ts-a4c8bfd.tgz"))
 
 const modules = new Set(["bash", "internal", "node", "cloudflare", "plans", "postgres", "client"]);
 const assets = [
-  "nanocode_board.wasm",
   "psh.wasm",
   "python.wasm",
   "python.data",
