@@ -6319,8 +6319,12 @@ const listDurableObjectNamespaces = (accountId: string, dispatchNamespace?: stri
     Effect.map((namespaces) =>
       Array.from(namespaces).flatMap((ns) =>
         // Only namespaces in the caller's context: an account-level script
-        // and a dispatch-namespace script may share a name.
-        ns.script && ns.class && (ns.dispatchNamespace ?? undefined) === dispatchNamespace
+        // and a dispatch-namespace script may share a name, and a Preview's
+        // namespaces name the parent Worker as their `script`.
+        !ns.preview &&
+        ns.script &&
+        ns.class &&
+        (ns.dispatchNamespace ?? undefined) === dispatchNamespace
           ? [
               {
                 id: ns.id,

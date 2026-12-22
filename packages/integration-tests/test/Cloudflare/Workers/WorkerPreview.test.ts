@@ -5,12 +5,14 @@ import { WorkerPreviewConfigError } from "@alchemy.run/cloudflare/Workers/Worker
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as containers from "@distilled.cloud/cloudflare/containers";
+import * as durableObjects from "@distilled.cloud/cloudflare/durable-objects";
 import * as observabilitySdk from "@distilled.cloud/cloudflare/observability";
 import * as workers from "@distilled.cloud/cloudflare/unstable/workers";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import * as path from "pathe";
 import { expectUrlContains } from "../Utils/Http.ts";
 
@@ -20,6 +22,33 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 
 const script = (marker: string) =>
   `export default { fetch() { return new Response("${marker}"); } };`;
+
+const durableObjectScript = (marker: string, classNames: readonly string[]) =>
+  [
+    `import { DurableObject } from "cloudflare:workers";`,
+    ...classNames.map((className) => `export class ${className} extends DurableObject {}`),
+    script(marker),
+  ].join("\n");
+
+const durableObjectEnv = (classNames: readonly string[]) =>
+  Object.fromEntries(
+    classNames.map((className) => [className, Cloudflare.DurableObject(className, { className })]),
+  );
+
+/** The Durable Object classes Cloudflare hosts for a Worker itself and for its Previews. */
+const hostedClasses = (accountId: string, scriptName: string) =>
+  durableObjects.listNamespaces.items({ accountId, perPage: 1000 }).pipe(
+    Stream.filter((ns) => ns.script === scriptName),
+    Stream.runCollect,
+    Effect.map((namespaces) => {
+      const classes = (inPreview: boolean) =>
+        Array.from(namespaces)
+          .filter((ns) => !!ns.preview === inPreview)
+          .map((ns) => ns.class)
+          .sort();
+      return { parent: classes(false), preview: classes(true) };
+    }),
+  );
 
 const loggingScript = `export default { fetch(request) { console.log("preview-log:" + new URL(request.url).searchParams.get("m")); return new Response("logged"); } };`;
 
@@ -334,6 +363,54 @@ describe.concurrent(
         }).pipe(logLevel),
       { timeout: 600_000 },
     );
+
+    // Each list is the parent's classes in one deploy. The Preview has both classes throughout.
+    for (const [name, parentClasses] of [
+      ["parent redeploys while its Preview has a class it never had", [["Shared"], ["Shared"]]],
+      [
+        "parent redeploys after removing a class its Preview still has",
+        [["Shared", "Extra"], ["Shared"], ["Shared"]],
+      ],
+    ] as const) {
+      test.provider(
+        name,
+        (stack) =>
+          Effect.gen(function* () {
+            yield* stack.destroy();
+
+            const { accountId } = yield* yield* CloudflareEnvironment;
+            const previewClasses = ["Shared", "Extra"];
+            for (const [index, classNames] of parentClasses.entries()) {
+              const marker = `class-parent-v${index + 1}`;
+              const { parent } = yield* stack.deploy(
+                Effect.gen(function* () {
+                  const parent = yield* Cloudflare.Worker("ClassParent", {
+                    script: durableObjectScript(marker, classNames),
+                    env: durableObjectEnv(classNames),
+                  });
+                  const preview = yield* Cloudflare.Worker("ClassPreview", {
+                    script: durableObjectScript("class-preview", previewClasses),
+                    env: durableObjectEnv(previewClasses),
+                    preview: { of: parent },
+                  });
+                  return { parent, preview };
+                }),
+              );
+
+              yield* expectUrlContains(parent.url!, marker, {
+                label: "the parent serves the code it just deployed",
+              });
+              expect(yield* hostedClasses(accountId, parent.workerName)).toEqual({
+                parent: [...classNames].sort(),
+                preview: [...previewClasses].sort(),
+              });
+            }
+
+            yield* stack.destroy();
+          }).pipe(logLevel),
+        { timeout: 240_000 },
+      );
+    }
 
     test.provider(
       "rejects preview combined with version.parent",
