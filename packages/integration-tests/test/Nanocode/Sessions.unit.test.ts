@@ -204,6 +204,45 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
     }).pipe(Effect.provide(ReadWriteSessionsBinding), Effect.provide(layer));
   });
 
+  test.effect("a read-only token may send every read, and nothing the runner calls a write", () => {
+    const runner = memoryRunner();
+    const { layer } = workerHost(runner);
+    return Effect.gen(function* () {
+      const sessions = yield* ReadSessions(runnerAt(), reader);
+      const session = "demo";
+      const child = { session, agent_id: 1 };
+      for (const [name, read] of Object.entries({
+        getSessionMetrics: sessions.getSessionMetrics({ session }),
+        getTurn: sessions.getTurn({ session, request_id: "first" }),
+        listEvents: sessions.listEvents({ session }),
+        listFiles: sessions.listFiles({ session, path: "workspace", list: "1" }),
+        getFile: sessions.getFile({ session, path: "workspace/a.txt" }),
+        listHands: sessions.listHands({ session }),
+        listSubagents: sessions.listSubagents({ session }),
+        getSubagent: sessions.getSubagent(child),
+        listSubagentEvents: sessions.listSubagentEvents(child),
+      })) {
+        const error = yield* Effect.flip(read).pipe(Effect.catch(() => Effect.succeed(undefined)));
+        expect(error?._tag, name).not.toBe("Unauthorized");
+      }
+      const writes = yield* ReadWriteSessions(runnerAt(), reader);
+      expect(yield* Effect.flip(writes.interruptSubagent(child))).toMatchObject({
+        _tag: "Unauthorized",
+      });
+    }).pipe(Effect.provide([ReadSessionsBinding, ReadWriteSessionsBinding]), Effect.provide(layer));
+  });
+
+  test.effect("a hand cannot attach over the public URL", () =>
+    Effect.gen(function* () {
+      const sessions = yield* ReadWriteSessions(runnerAt("https://runner.example"), owner);
+      const error = yield* Effect.flip(sessions.attachHand({ session: "demo", token: owner }));
+      expect(error.message).toContain("Hand.connect");
+    }).pipe(
+      Effect.provide(ReadWriteSessionsHttp),
+      Effect.provide(anyHost("https://runner.example")),
+    ),
+  );
+
   // The memory runner cannot answer 101 with a socket, so this stops at the upgrade request.
   test.effect("a hand attaches with the token createHandToken minted, not the bearer", () => {
     const runner = memoryRunner();

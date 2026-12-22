@@ -1,5 +1,5 @@
 import { Worker, WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/Worker";
-import type * as Remote from "@distilled.cloud/nanocode";
+import * as Remote from "@distilled.cloud/nanocode";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -35,7 +35,9 @@ export interface ReadWriteSessionsClient
    * Open a hand's WebSocket with the token `createHandToken` returned. The runner
    * authenticates the hand token, not this client's bearer. The result is the
    * runner's raw upgrade response: its `webSocket` is yours to accept and
-   * close. Over a service binding the upgrade reaches the runner unchanged.
+   * close. Only `ReadWriteSessionsBinding` can forward the upgrade. Over
+   * `ReadWriteSessionsHttp` it fails: connect the hand to the runner's public
+   * URL with the SDK's `Hand.connect` and the token instead.
    */
   readonly attachHand: (
     hand: AttachHand,
@@ -163,7 +165,16 @@ export const ReadWriteSessionsBinding = Layer.effect(
 export const ReadWriteSessionsHttp = Layer.succeed(
   ReadWriteSessions,
   Effect.fn(function* (runner: Worker, token: SessionsCredential) {
-    const { call, stream, attachHand } = yield* publicUrl(runner, token);
-    return { ...bind(operations, call, stream, reads), attachHand };
+    const { call, stream } = yield* publicUrl(runner, token);
+    return {
+      ...bind(operations, call, stream, reads),
+      attachHand: () =>
+        Effect.fail(
+          new Remote.ConfigError({
+            message:
+              "attachHand needs ReadWriteSessionsBinding. Connect the hand to the runner's public URL with Hand.connect and the token createHandToken returned.",
+          }),
+        ),
+    };
   }),
 );

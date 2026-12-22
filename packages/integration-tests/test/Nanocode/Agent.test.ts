@@ -132,13 +132,14 @@ test(
       url,
       session: "one/two",
       token: Redacted.value(token) + ".short",
+      reconnect: { attempts: 1, delayMs: 0 },
       onOpen: () => connected.resolve(),
       onFrame: (frame) => {
         if (frame.type === "event") revoked.resolve(false);
       },
       onClose: (event) => {
         connected.reject(new Error("Watcher closed " + event.code + " " + event.reason));
-        revoked.resolve(event.code === 1000);
+        revoked.resolve(event.code === 1008);
       },
     });
     yield* Effect.gen(function* () {
@@ -348,6 +349,14 @@ test(
         role: "worker",
       });
       expect((yield* Api.listSubagentEvents(child)).events.length).toBeGreaterThan(0);
+      yield* Effect.gen(function* () {
+        expect((yield* Api.getSubagent(child)).agent_id).toBe(child.agent_id);
+        expect((yield* Api.listSubagentEvents(child)).events.length).toBeGreaterThan(0);
+      }).pipe(
+        Effect.provide(
+          Api.fromToken({ baseUrl: url, token: Redacted.make(Redacted.value(token) + ".reader") }),
+        ),
+      );
     }).pipe(Effect.provide(Api.fromToken({ baseUrl: url, token })));
   }),
   { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },

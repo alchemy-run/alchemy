@@ -157,27 +157,31 @@ export const connect = <E>(
           Effect.map(services(token), (context) => Stream.provideContext(operation, context)),
         ),
       );
-    // The SDK leaves the hand's WebSocket upgrade out, and Effect's fetch client
-    // refuses upgrades: send it with the endpoint's own fetch.
-    const attachHand = ({ session, name, token }: AttachHand) =>
-      Effect.flatMap(endpoint.baseUrl, (baseUrl) => {
-        const path = [session, "hands", ...(name === undefined ? [] : [name])];
-        const request = HttpClientRequest.get(
-          new URL("/sessions/" + path.map(encodeURIComponent).join("/"), baseUrl),
-        ).pipe(
-          HttpClientRequest.setHeaders({ upgrade: "websocket", "nanocode-wire": "zstd-stream" }),
-          HttpClientRequest.bearerToken(Redacted.value(token)),
-        );
-        return Effect.tryPromise({
-          try: () => endpoint.fetch(request.url, { headers: request.headers }),
-          catch: (cause) =>
-            new HttpClientError.HttpClientError({
-              reason: new HttpClientError.TransportError({ request, cause }),
-            }),
-        });
-      });
-    return { call, stream, attachHand };
+    return { call, stream };
   });
+
+/**
+ * Forward a hand's WebSocket upgrade over a service binding. Distilled leaves
+ * the upgrade out, and Effect's fetch client refuses upgrades.
+ */
+const forwardHand =
+  (fetch: Endpoint["fetch"]) =>
+  ({ session, name, token }: AttachHand) => {
+    const path = [session, "hands", ...(name === undefined ? [] : [name])];
+    const request = HttpClientRequest.get(
+      "https://runner/sessions/" + path.map(encodeURIComponent).join("/"),
+    ).pipe(
+      HttpClientRequest.setHeaders({ upgrade: "websocket", "nanocode-wire": "zstd-stream" }),
+      HttpClientRequest.bearerToken(Redacted.value(token)),
+    );
+    return Effect.tryPromise({
+      try: () => fetch(request.url, { headers: request.headers }),
+      catch: (cause) =>
+        new HttpClientError.HttpClientError({
+          reason: new HttpClientError.TransportError({ request, cause }),
+        }),
+    });
+  };
 
 /** Bind every operation to `call`. Like the SDK's own client, resend only `reads` when the runner is busy. */
 export const bind = <Operations extends Record<string, Operation>, E>(
@@ -238,10 +242,12 @@ export const serviceBinding = Effect.fn(function* (
   runner: Worker,
   token: SessionsCredential,
 ) {
-  return yield* connect(
-    { baseUrl: Effect.succeed("https://runner"), fetch: bindingFetch(env, bindingName(runner)) },
+  const fetch = bindingFetch(env, bindingName(runner));
+  const client = yield* connect(
+    { baseUrl: Effect.succeed("https://runner"), fetch },
     yield* credentialOf(token),
   );
+  return { ...client, attachHand: forwardHand(fetch) };
 });
 
 /** Calls go to the runner's public URL, from a host on any platform. */

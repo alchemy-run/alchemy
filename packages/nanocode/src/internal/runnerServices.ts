@@ -43,7 +43,7 @@ export async function authenticate(request: Request, env: Services): Promise<App
     if (
       request.method !== "GET" ||
       request.headers.has("upgrade") ||
-      !/^\/sessions\/[^/]+\/(turns\/[^/]+|events|files(?:\/.*)?|metrics|subagents|alchemy|hands|blobs\/[^/]+)$/.test(
+      !/^\/sessions\/[^/]+\/(turns\/[^/]+|events|files(?:\/.*)?|metrics|subagents(?:\/\d+(?:\/events)?)?|alchemy|hands|blobs\/[^/]+)$/.test(
         path,
       )
     )

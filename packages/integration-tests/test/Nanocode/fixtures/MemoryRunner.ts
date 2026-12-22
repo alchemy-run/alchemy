@@ -1,7 +1,18 @@
+import { authenticate } from "../../../../nanocode/src/internal/runnerServices.ts";
+
+const authority = {
+  async fetch(request: Request) {
+    if (new URL(request.url).pathname === "/active") return new Response(null, { status: 204 });
+    const { token } = (await request.json()) as { token: string };
+    if (token !== "owner" && token !== "reader") return new Response(null, { status: 401 });
+    return Response.json({ account: "test", read_only: token === "reader" });
+  },
+};
+
 /**
  * The slice of a Nanocode runner's HTTP API the session bindings call, held
- * in memory. `owner` may do anything; `reader` may only send GETs, like a
- * read-only principal. Session `moved` answers every POST as a moved lease.
+ * in memory, behind the deployed runner's own authentication. `owner` may do
+ * anything; `reader` is a read-only principal. Session `moved` answers every POST as a moved lease.
  * Session `busy` answers its first request as an isolate at capacity, asking
  * for a retry after one second; session `overloaded` asks for a minute on
  * every request. A hand token minted for a session may only attach a hand,
@@ -23,7 +34,7 @@ export function memoryRunner() {
       attached.push({ path: url.pathname, headers: Object.fromEntries(request.headers) });
       return new Response("attached", { status: 200 });
     }
-    if (token !== "Bearer owner" && !(token === "Bearer reader" && request.method === "GET"))
+    if (!(await authenticate(request, { AUTH: authority })))
       return Response.json({ error: "unauthorized" }, { status: 401 });
     if (
       session === "overloaded" ||

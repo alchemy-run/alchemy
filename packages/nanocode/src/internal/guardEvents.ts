@@ -28,15 +28,18 @@ export function guardEvents(
   }
   const { 0: client, 1: server } = new WebSocketPair();
   let closed = false;
-  function close() {
+  function close(code: number, reason?: string) {
     if (closed) return;
     closed = true;
-    upstream?.close(1000);
-    server.close(1000);
+    upstream?.close(code, reason);
+    server.close(code, reason);
   }
   for (const socket of [upstream, server]) {
-    socket.addEventListener("close", close);
-    socket.addEventListener("error", close);
+    // 1005 and 1006 report a close without a code and cannot be sent.
+    socket.addEventListener("close", ({ code, reason }) =>
+      code === 1005 || code === 1006 ? close(1000) : close(code, reason),
+    );
+    socket.addEventListener("error", () => close(1011));
   }
   server.addEventListener("message", (event) => upstream.send(event.data));
   const pending: Array<string | ArrayBuffer> = [];
@@ -47,10 +50,11 @@ export function guardEvents(
     if (checking) return;
     checking = true;
     try {
-      if (!(await valid()) || closed) return close();
+      if (!(await valid())) return close(1008, "session access revoked");
+      if (closed) return;
       for (const data of pending) server.send(data);
     } catch {
-      close();
+      close(1011);
     } finally {
       pending.length = 0;
       checking = false;
