@@ -14,6 +14,7 @@ import { test, expect, describe } from "@alchemy.run/test";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { base64ToBytes } from "alchemy/Util/base64";
+import type { Response } from "effect/ai";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -23,7 +24,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { Notes, Canned, cannedLive } from "./fixtures/Notes.ts";
 import { report } from "./fixtures/Pdf.ts";
-import { Vision, vision, draw, pixel } from "./fixtures/Vision.ts";
+import { Vision, vision, draw, pixel, usage } from "./fixtures/Vision.ts";
 
 const layer = (path: string, wait: Effect.Effect<void> = Effect.void) =>
   Layer.mergeAll(HarnessLive, AI.DefaultModel(Canned), RuntimeContext.phantom).pipe(
@@ -249,6 +250,47 @@ describe("Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         }
       }).pipe(Effect.scoped, Effect.provide(SqliteStorage(":memory:"))),
     { timeout: 10000 },
+  );
+  test.effect(
+    "a stored session cannot keep a model its process no longer mentions",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* (yield* FileSystem.FileSystem).makeTempFileScoped();
+        class Desk extends AI.Process<Desk>()("Desk", {}) {}
+        class Studio extends AI.Process<Studio>()("Studio", {}) {}
+        let rounds = 0;
+        const counted = vision(() => {
+          rounds++;
+          return Stream.make<Array<Response.StreamPartEncoded>>(
+            { type: "text-start", id: "answer" },
+            { type: "text-delta", id: "answer", delta: "Drawn." },
+            { type: "text-end", id: "answer" },
+            { type: "finish", reason: "stop", usage },
+          );
+        });
+        const drawing = Desk.toLayer({ description: "Desk" })`Draw with ${Vision}.`;
+        const writing = Desk.toLayer({ description: "Desk" })`Take notes.`;
+        const studio = Studio.toLayer({ description: "Studio" })`Draw with ${Vision}.`;
+        const live = (desk: typeof drawing) =>
+          Layer.merge(desk, studio).pipe(
+            Layer.provideMerge(layer(path)),
+            Layer.provideMerge(counted),
+          );
+        yield* Effect.gen(function* () {
+          const session = (yield* Desk).get("one");
+          yield* session.prompt("Draw.", { requestId: "drawn", model: Vision });
+          expect(rounds).toBe(1);
+        }).pipe(Effect.provide(live(drawing)));
+        yield* Effect.gen(function* () {
+          const session = (yield* Desk).get("one");
+          const refused = yield* Effect.flip(session.prompt("Draw again."));
+          expect(refused.cause).toMatchObject({ _tag: "ModelUnavailable", model: "vision" });
+          expect(rounds).toBe(1);
+          yield* (yield* Studio).get("one").prompt("Draw.", { model: Vision });
+          expect(rounds).toBe(2);
+        }).pipe(Effect.provide(live(writing)));
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    { timeout: 20000 },
   );
   test.effect(
     "sessions survive a restart, deduplicate ids and delete independently",

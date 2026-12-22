@@ -1268,12 +1268,17 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       harness,
     );
 
+    /** The models a session may be given: other processes of the harness may use more. */
+    const allowed = () => [...models, ...(state.granted.get(definition.name) ?? [])];
+    const findModel = (name: string) => allowed().find((model) => model.modelName === name);
+
     const sessionOf = (key: string) =>
       Effect.map(Effect.tap(harness.open, naming), (engine) =>
         engine.session(`${definition.name}/${key}`, {
           instructions: instructionsOn(engine),
           tools: every,
           model: defaultModel,
+          findModel,
         }),
       );
     yield* harness.add({
@@ -1284,8 +1289,6 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       ...(grants.length === 0 ? {} : { sandbox: { sessions: `${definition.name}/`, grants } }),
     });
 
-    /** The models a session may be given: other processes of the harness may use more. */
-    const allowed = () => [...models, ...(state.granted.get(definition.name) ?? [])];
     const checkModel = (model: AnyModel | undefined) =>
       model === undefined || allowed().includes(model)
         ? Effect.void
@@ -1324,7 +1327,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
       "~definition": definition,
       "~state": storeOf,
       "~exists": (key: string) => Effect.flatMap(sessionOf(key), (session) => session.exists),
-      "~model": (name: string) => allowed().find((model) => model.modelName === name),
+      "~model": findModel,
       "~stored": (as: Context.Context<never>) =>
         encoders.length === 0
           ? Effect.succeed(undefined)

@@ -300,13 +300,22 @@ export const Harness = <
             Stream.unwrap(Effect.map(get, (s) => s.events(...args))),
           delete: Effect.gen(function* () {
             const engine = yield* registry.open;
-            if (defaults?.as && (yield* engine.values.get(configKey(name))))
-              yield* getUnlocked(name, defaults);
-            yield* engine.session(prefix + name, {
-              model: options.models[0],
-              tools: [],
-              instructions: "",
-            }).delete;
+            const stored = yield* engine.values.get(configKey(name));
+            // A session whose models or tools are gone can still be deleted, but not opened.
+            const unopened = Effect.sync(() =>
+              engine.session(prefix + name, {
+                model: options.models[0],
+                tools: [],
+                instructions: "",
+              }),
+            );
+            // The engine keeps this session if deleting fails, so it needs its stored tools.
+            const session = !stored
+              ? yield* unopened
+              : defaults?.as
+                ? yield* getUnlocked(name, defaults)
+                : yield* Effect.catch(getUnlocked(name), () => unopened);
+            yield* session.delete;
             yield* engine.values.delete("as:" + prefix + name);
             yield* engine.values.delete(configKey(name));
           }).pipe(exclusive(name)),

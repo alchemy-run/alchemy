@@ -103,6 +103,7 @@ function transport(session: Client | AgentRuntime.AgentRuntime): Subagents {
  * lock and access checks, and needs the session to be open or started. An
  * SDK client or an open runtime is controlled directly.
  *
+ * ### Controlling children
  * **Example:** Cap and message a child of a managed session
  * ```ts
  * const children = Nanocode.subagents(harness.session("review"))

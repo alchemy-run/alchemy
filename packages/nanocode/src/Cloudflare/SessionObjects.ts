@@ -64,7 +64,15 @@ export class AgentSession extends Base {
       return true;
     });
   }
-  async alchemyActor(): Promise<Record<string, unknown> | undefined> {
+  // A tool call can outlive its session. It must not reach a session that reuses the key.
+  #requireSession(sessionId: string | undefined) {
+    if (sessionId === undefined) return;
+    const session = this.#workspaceLease();
+    if (session.deleted || session.describeRead({ scope: "owner" }).session_id !== sessionId)
+      throw new Error("Nanocode session was deleted");
+  }
+  async alchemyActor(sessionId?: string): Promise<Record<string, unknown> | undefined> {
+    this.#requireSession(sessionId);
     const actor = await this.storage.get<string>("alchemy:actor");
     return actor === undefined ? undefined : JSON.parse(actor);
   }
@@ -113,7 +121,7 @@ export class AgentSession extends Base {
   async alchemyIndex(page?: Append) {
     return index(this.storage, page);
   }
-  async alchemyState(action: Operation): Promise<Result> {
+  async alchemyState(action: Operation, sessionId?: string): Promise<Result> {
     const key =
       action.op === "get" || action.op === "put" || action.op === "swap"
         ? "alchemy:state:" + action.name
@@ -125,6 +133,7 @@ export class AgentSession extends Base {
         ? this.#workspaceLease().describeRead({ scope: "owner" }).metadata.model
         : undefined;
     return this.storage.transaction(async (tx) => {
+      this.#requireSession(sessionId);
       const current = bound ?? (await tx.get<string>(key));
       switch (action.op) {
         case "model":

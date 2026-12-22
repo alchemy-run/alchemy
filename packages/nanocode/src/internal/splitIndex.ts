@@ -8,6 +8,9 @@ export interface Snapshot {
   entries: SessionEntry[];
   next?: number;
   completed?: string[];
+  /** The session's model, and the context window an Effect model declares. */
+  model?: string;
+  contextWindow?: number;
 }
 type Head = { generation: string; cursor: number };
 export interface Append {

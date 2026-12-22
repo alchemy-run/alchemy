@@ -349,13 +349,10 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
                 absent: true,
               };
             if (response.status !== 200) return yield* refused(response.status, response.text);
-            const { checkpoint, entries, next, completed } = response.json as Snapshot;
-            const model =
-              options.models.length > 1 ? yield* state(key, { op: "model" }) : undefined;
-            const size = contextWindow(
-              options.provider,
-              typeof model === "string" ? model : options.model,
-            );
+            const found = response.json as Snapshot;
+            const { checkpoint, entries, next, completed } = found;
+            const size =
+              found.contextWindow ?? contextWindow(options.provider, found.model ?? options.model);
             return { log: new SplitLog(size, checkpoint, new Set(completed)), entries, next };
           }
           const log = new SplitLog(contextWindow(options.provider, options.model));
@@ -650,7 +647,7 @@ export const SplitSessions = <Service, Name extends string, R, As = never>(
       });
 
       const service: ProcessService<As> = {
-        "~exists": declaration
+        "~exists": options.models
           ? (key) =>
               Effect.gen(function* () {
                 if (!keys.length) {

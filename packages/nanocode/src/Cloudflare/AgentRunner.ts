@@ -14,6 +14,7 @@ import {
   type SessionStart as StartRequest,
   validOperation,
 } from "../internal/sessionState.ts";
+import type { Snapshot } from "../internal/splitIndex.ts";
 import { childSequence } from "../internal/splitLog.ts";
 import type { AgentSettings } from "./Agent.ts";
 
@@ -194,20 +195,21 @@ function createRunner({ instructions, tools, limits }: Catalog): Runner {
 
 // Cache only a completed runner. Cloudflare promises tied to an in-flight
 // service binding request cannot be shared with another request.
-let cached: Runner | undefined;
+let cached: { runner: Runner; limits: Catalog["limits"] } | undefined;
+const load = (config: Catalog) => ({ runner: createRunner(config), limits: config.limits });
 async function runnerFor(bindings: Env) {
   if (cached) return cached;
-  if (!settings.process) return (cached = createRunner(settings));
+  if (!settings.process) return (cached = load(settings));
   const response = await bindings.TOOLS!.fetch(new Request("https://tools/declaration"));
   if (!response.ok) throw new Error("Cannot load Nanocode process declaration");
   const config: Catalog = await response.json();
-  return (cached ??= createRunner(config));
+  return (cached ??= load(config));
 }
 
 type Entry = InstanceType<Runner["SessionRunner"]>;
 export class SessionRunner extends WorkerEntrypoint<Env> {
   async #entry() {
-    const runner = await runnerFor(this.env);
+    const { runner } = await runnerFor(this.env);
     return new runner.SessionRunner(this.ctx, this.env);
   }
   async cancel(...args: Parameters<Entry["cancel"]>) {
@@ -246,7 +248,7 @@ export class SessionRunner extends WorkerEntrypoint<Env> {
 }
 export default {
   async fetch(request: Request, bindings: Env, ctx: Parameters<Runner["fetch"]>[2]) {
-    const runner = await runnerFor(bindings);
+    const { runner, limits } = await runnerFor(bindings);
     const path = new URL(request.url).pathname;
     const state =
       (request.method === "POST" || request.method === "GET") &&
@@ -325,7 +327,14 @@ export default {
             history: more ? undefined : { order, take: Math.min(take, 500), after },
             completed,
           });
-          if (result.snapshot) return Response.json(result.snapshot);
+          // Workers' RPC types drop a value that holds `unknown`, as a tool's input does.
+          const snapshot = result.snapshot as Snapshot | undefined;
+          if (snapshot) {
+            const chosen = await stub.alchemyState({ op: "model" });
+            snapshot.model = typeof chosen === "string" ? chosen : settings.models[0]!;
+            snapshot.contextWindow = limits?.[snapshot.model]?.contextWindow;
+            return Response.json(snapshot);
+          }
           if (result.head.cursor <= head.cursor) return new Response(null, { status: 502 });
           head = result.head;
         }

@@ -9,6 +9,7 @@ import * as Storage from "./Storage.ts";
  * Use the factory in `@alchemy.run/nanocode/Cloudflare/Storage` to select
  * a compact module for direct Claude or Codex sessions.
  *
+ * ### Storing sessions
  * **Example:** Use the full build with AI.Process
  * ```ts
  * import { DurableObjectStorage } from "@alchemy.run/nanocode/Cloudflare";

@@ -289,6 +289,7 @@ test(
       missing: 204,
       pending: 202,
       rejected: 500,
+      stale: 500,
     });
     expect((yield* requestWorker(remove)).status).toBe(401);
     for (const role of ["expired", "reader", "revoked"])

@@ -10,6 +10,7 @@ const load = () =>
 /**
  * Store sessions in a SQLite file owned by one Bun process.
  *
+ * ### Storing sessions
  * **Example:** Run in memory
  * ```ts
  * const Live = Nanocode.HarnessLive.pipe(Layer.provide(SqliteStorage(":memory:")))

@@ -226,7 +226,7 @@ export function makeToolService<R>(
       const actorFor = (authority: App.SessionAuthority) =>
         Effect.gen(function* () {
           if (!declaration) return;
-          const { account_id, session_name } = authority;
+          const { account_id, session_id, session_name } = authority;
           if (!session_name?.startsWith(declaration.name + "/"))
             return yield* Effect.die(
               new AuthorizationError({ message: "Missing Nanocode process", status: 403 }),
@@ -234,7 +234,7 @@ export function makeToolService<R>(
           if (!declaration.actorKeys.length) return;
           const namespace = env[declaration.binding] as App.Env["SESSIONS"];
           const actor = yield* Effect.promise(() =>
-            sessionObject(namespace, account_id, session_name).alchemyActor(),
+            sessionObject(namespace, account_id, session_name).alchemyActor(session_id),
           );
           if (!actor)
             return yield* Effect.die(
@@ -328,7 +328,10 @@ export function makeToolService<R>(
                   new ConfigurationError({ message: "Missing Nanocode session binding" }),
                 );
               return Effect.promise((): Promise<Result> =>
-                sessionObject(env[stateBinding], account_id, session_name).alchemyState(action),
+                sessionObject(env[stateBinding], account_id, session_name).alchemyState(
+                  action,
+                  session_id,
+                ),
               );
             }),
           );

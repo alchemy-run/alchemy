@@ -2,8 +2,10 @@ import * as AI from "@alchemy.run/ai";
 import {
   type Contracts,
   Harness,
+  type HarnessError,
   HarnessLive,
   nativeModel,
+  Storage,
   subagents,
 } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
@@ -157,10 +159,18 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
           return modelWorker.fetch(new Request("https://model", { method: "POST", body }));
         },
       });
-      const live = () =>
-        Layer.mergeAll(HarnessLive, RuntimeContext.phantom, model).pipe(
-          Layer.provide(SqliteStorage(path)),
-        );
+      const live = (storage: Layer.Layer<Storage, HarnessError>) =>
+        Layer.mergeAll(HarnessLive, RuntimeContext.phantom, model).pipe(Layer.provide(storage));
+      // Without a build, any attempt to open the session's runtime fails.
+      const closed = Layer.effect(
+        Storage,
+        Effect.map(Storage, (storage) => ({
+          ...storage,
+          module: () => {
+            throw new Error("The runtime was opened");
+          },
+        })),
+      );
       const open = Effect.map(Harness({ models: [Canned] }), (harness) => ({
         session: harness.session("retried"),
         failing: harness.session("failing"),
@@ -173,7 +183,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         for (const requestId of ["b", "c", "d", "e"]) yield* session.prompt("next", { requestId });
         yield* session.compact;
         yield* Effect.flip(failing.prompt("reject-turn", { requestId: "bad" }));
-      }).pipe(Effect.provide(live()));
+      }).pipe(Effect.provide(live(SqliteStorage(path))));
       yield* Effect.gen(function* () {
         const { session, failing } = yield* open;
         const before = calls;
@@ -187,7 +197,7 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
         expect(failed.message).toContain("Invalid input");
         expect(calls).toBe(before);
         expect(yield* session.history()).toEqual(history);
-      }).pipe(Effect.provide(live()));
+      }).pipe(Effect.provide(live(closed.pipe(Layer.provide(SqliteStorage(path))))));
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer));
   });
   test.effect("keeps its sessions apart from a process named like them", () => {
@@ -406,6 +416,50 @@ describe("Standalone Nanocode", { tags: ["unit", "provider:nanocode"] }, () => {
     { timeout: 30000 },
   );
 
+  test.effect("a session keeps its tools when deleting it after a restart fails", () =>
+    Effect.gen(function* () {
+      const path = yield* (yield* FileSystem.FileSystem).makeTempFileScoped();
+      const lookup = AI.Tool(
+        "lookup",
+        {
+          description: "Look up a record.",
+          parameters: Schema.Struct({ code: Schema.String }),
+          success: Schema.String,
+        },
+        ({ code }) => Effect.succeed("record-" + code),
+      );
+      let removable = false;
+      const sandboxes = Layer.succeed(AI.Sandboxes, {
+        open: () => Effect.die("No sandbox tools"),
+        suspend: () => Effect.void,
+        remove: () => (removable ? Effect.void : Effect.fail(new Error("sandbox unavailable"))),
+      });
+      const live = () =>
+        Layer.mergeAll(HarnessLive, RuntimeContext.phantom, scripted("seven", "lookup")).pipe(
+          Layer.provideMerge(Layer.merge(SqliteStorage(path), sandboxes)),
+        );
+      const session = Effect.map(Harness({ models: [Scripted], tools: [lookup] }), (harness) =>
+        harness.session("kept"),
+      );
+      yield* Effect.flatMap(session, (kept) => kept.open()).pipe(Effect.provide(live()));
+      yield* Effect.gen(function* () {
+        const kept = yield* session;
+        expect((yield* Effect.flip(kept.delete)).message).toContain("sandbox unavailable");
+        expect((yield* kept.prompt("Look it up.")).text).toContain("record-seven");
+        removable = true;
+        yield* kept.delete;
+        expect(yield* kept.exists).toBe(false);
+      }).pipe(Effect.provide(live()));
+      yield* Effect.flatMap(session, (kept) => kept.open()).pipe(Effect.provide(live()));
+      yield* Effect.gen(function* () {
+        // The configuration no longer lists the stored tool, so only deleting still works.
+        const kept = (yield* Harness({ models: [Scripted] })).session("kept");
+        expect((yield* Effect.flip(kept.open())).message).toContain("configuration changed");
+        yield* kept.delete;
+        yield* kept.open();
+      }).pipe(Effect.provide(live()));
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  );
   test.effect("deleting a sandbox blocks only another open of that session", () =>
     Effect.gen(function* () {
       const removing = yield* Deferred.make<void>();

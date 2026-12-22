@@ -4,14 +4,9 @@ import * as Effect from "effect/Effect";
 import type { Contracts } from "nanocode-ts";
 import type { Storage } from "../Runtime.ts";
 import { postgresStorage } from "./postgresGates.ts";
+import { compileWasm } from "./wasm.ts";
 
 let compiled: Promise<WebAssembly.Module> | undefined;
-async function loadModule() {
-  const { readFile } = await import("node:fs/promises");
-  return WebAssembly.compile(
-    await readFile(new URL(import.meta.resolve("nanocode-ts/nanocode_wasm.wasm"))),
-  );
-}
 
 export async function entityStorage(db: InstanceDatabase["Service"]): Promise<Storage["Service"]> {
   if (db.kind !== "postgres") throw new Error("The Node runner requires PostgreSQL");
@@ -54,6 +49,6 @@ export async function entityStorage(db: InstanceDatabase["Service"]): Promise<St
   };
   return {
     ...(await postgresStorage(host, entity)),
-    module: () => () => (compiled ??= loadModule()),
+    module: () => () => (compiled ??= compileWasm()),
   };
 }

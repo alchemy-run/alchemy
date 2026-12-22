@@ -61,6 +61,12 @@ export interface EngineSessionOptions {
   readonly tools: ReadonlyArray<unknown>;
   /** The model a new session starts on. */
   readonly model: AnyModel;
+  /**
+   * The model of this name when the session may still use it. A stored session
+   * can name a model its process no longer mentions. Left out, any model the
+   * harness has is allowed.
+   */
+  readonly findModel?: (name: string) => AnyModel | undefined;
 }
 
 /** One session, as a harness runs it. */

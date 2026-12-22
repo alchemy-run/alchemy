@@ -391,7 +391,9 @@ function makeEngine(
         return current;
       });
       const findModel = Effect.fnUntraced(function* (name: string) {
-        const model = models.find((m) => m.modelName === name);
+        const model = options.findModel
+          ? options.findModel(name)
+          : models.find((m) => m.modelName === name);
         if (!model)
           return yield* new ModelUnavailable({
             model: name,
@@ -935,11 +937,13 @@ function makeEngine(
                 model: sent.model.modelName,
                 detail: "Unregistered model " + sent.model.modelName,
               });
-            const session = yield* open(sent.model);
-            const { runtime, entry, inbox } = session;
-            const saved = yield* attempt(() => tables(entry.id).history.turn(id));
+            // A finished request needs no runtime, which would connect to MCP servers and a sandbox.
+            const stored = yield* identity;
+            const saved = stored && (yield* attempt(() => tables(stored.id).history.turn(id)));
             if (saved)
               return delivery === "prompt" ? reply(saved.outcome, saved.entries) : accepted;
+            const session = yield* open(sent.model);
+            const { runtime, entry, inbox } = session;
             const existing = yield* attempt(() => runtime.turn(name, id));
             if (existing?.last_seq != null) {
               if (entry.active === id && !driving)
@@ -1306,6 +1310,7 @@ function makeEngine(
  * Run AI.Process sessions on Nanocode. The process chooses
  * the model and tools. Each session has a separate SQLite GateLog.
  *
+ * ### Running a process on Nanocode
  * **Example:** Choose the harness for a process
  * ```ts
  * const Live = Nanocode.HarnessLive.pipe(Layer.provide(SqliteStorage("agents.db")))

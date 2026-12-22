@@ -353,3 +353,77 @@ test.effect(
   },
   { tags: ["unit", "provider:nanocode"] },
 );
+
+test.effect(
+  "a tool call from a deleted session cannot reach the state or the owner of the next one",
+  () => {
+    class Owner extends RequestContext.make<Owner>()("Late/Owner", Schema.String) {}
+    class Late extends AI.Process<Late>()("Late", { as: [Owner] }) {}
+    class Mark extends AI.ThreadState("mark", { schema: Schema.String, initial: "" }) {}
+    let current = "first";
+    const saved = new Map<string, unknown>();
+    const mark = AI.Tool(
+      "mark",
+      {
+        description: "Store a mark.",
+        parameters: Schema.Struct({ replaced: Schema.Boolean }),
+        success: Schema.String,
+      },
+      Effect.fn(function* ({ replaced }) {
+        // The session is deleted and its name used again while the tool runs.
+        if (replaced) current = "second";
+        yield* Mark.set("late");
+        return "stored";
+      }),
+    );
+    const live = vision(draw);
+    const agent = AgentSessions(
+      "LateAgent",
+      Late.toLayer({ description: "Late" })`Use ${mark}.`,
+      { main: import.meta.url, provider: "effect", model: Vision, token: Redacted.make("test") },
+      live,
+    );
+    const declaration = agent.declaration!;
+    const only = (id?: string) => {
+      if (id !== undefined && id !== current) throw new Error("Nanocode session was deleted");
+    };
+    const env = {
+      [declaration.binding]: {
+        getByName: () => ({
+          alchemyActor: async (id?: string) => {
+            only(id);
+            return { [Owner.key]: "ada" };
+          },
+          alchemyState: async (
+            action: { op: string; name: string; value?: string },
+            id?: string,
+          ) => {
+            only(id);
+            if (action.op === "get") return saved.get(action.name);
+            saved.set(action.name, action.value);
+            return true;
+          },
+        }),
+      },
+    };
+    return Effect.gen(function* () {
+      const service = yield* makeToolService([], { declaration }, live);
+      const invoke = (session_id: string, replaced: boolean) =>
+        toolRequest(service)("call", {
+          name: "mark",
+          input: { replaced },
+          context: { call_id: "call" },
+          stateBinding: declaration.binding,
+          authority: { account_id: "account", session_name: "Late/one", session_id },
+        });
+      const stored = yield* invoke("first", false);
+      expect(yield* Effect.promise(() => stored.json())).toBe("stored");
+      expect(saved.size).toBe(1);
+      saved.clear();
+      expect((yield* invoke("first", true)).status).toBe(500);
+      expect((yield* invoke("first", false)).status).toBe(500);
+      expect(saved.size).toBe(0);
+    }).pipe(Effect.provideService(WorkerEnvironment, env), Effect.provide(RuntimeContext.phantom));
+  },
+  { tags: ["unit", "provider:nanocode"] },
+);

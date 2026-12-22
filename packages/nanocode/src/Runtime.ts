@@ -38,6 +38,7 @@ export const failure = (cause: unknown) =>
  * Reuse the same scope and session_id to resume a stored session.
  * Supply model dispatch and authentication in options.dispatch.
  *
+ * ### Opening a session
  * **Example:** Read the first page without driving pending turns
  * ```ts
  * const runtime = yield* open(config, options, host)

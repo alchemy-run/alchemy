@@ -20,6 +20,7 @@ export const codex = async () => (await import("nanocode-ts/nanocode_wasm_codex.
  * Worker that imports it bundles only that module. Import from
  * `@alchemy.run/nanocode/Cloudflare` instead to default to the full build.
  *
+ * ### Choosing a smaller build
  * **Example:** Run only the Claude build
  * ```ts
  * import { DurableObjectStorage, claude } from "@alchemy.run/nanocode/Cloudflare/Storage";

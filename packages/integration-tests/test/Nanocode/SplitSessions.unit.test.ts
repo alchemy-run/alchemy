@@ -149,6 +149,46 @@ describe("Split runner protocol", { tags: ["unit", "provider:nanocode"] }, () =>
       ),
     );
   });
+  test.effect("an agent's client knows its sessions and their model's own context window", () => {
+    const queries: string[] = [];
+    let found: object = { model: "big", contextWindow: 32_000 };
+    return Effect.gen(function* () {
+      const notes = yield* Notes;
+      const exists = notes["~exists"]!;
+      expect(yield* exists("one")).toBe(true);
+      expect(yield* exists("two")).toBe(false);
+      const session = notes.get("one");
+      expect((yield* session.status).usage).toEqual({ used: 13, size: 32_000 });
+      found = { model: "claude-sonnet-4-6" };
+      expect((yield* session.status).usage).toEqual({ used: 13, size: 200_000 });
+      expect(queries.every((query) => query !== "")).toBe(true);
+    }).pipe(
+      Effect.provide(
+        client(
+          async (request) => {
+            const { pathname, search, searchParams } = new URL(request.url);
+            queries.push(search);
+            if (searchParams.has("exists"))
+              return Response.json({ exists: pathname.includes("one") });
+            return Response.json({
+              checkpoint: {
+                cursor: 190,
+                ordinal: 2,
+                live: { text: "", tools: [] },
+                outcome: { stopReason: "end_turn" },
+                used: 13,
+                steers: [],
+                pending: [],
+              },
+              entries: [],
+              ...found,
+            });
+          },
+          ["claude-haiku-5-5", "claude-sonnet-4-6"],
+        ),
+      ),
+    );
+  });
   test.live("resumes from the native cursor and publishes each transcript item once", () => {
     const cursors: string[] = [];
     return Effect.gen(function* () {
