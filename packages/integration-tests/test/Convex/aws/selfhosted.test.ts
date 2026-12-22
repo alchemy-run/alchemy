@@ -195,9 +195,18 @@ test(
       cpu: 2048,
       memory: 2048,
     });
+    // The default fits at every size.
+    for (const memory of [2048, 8192, 16384, 65536]) {
+      const size = await Effect.runPromise(
+        instanceBackendSize({ type: "any", vcpus: 2, memory }, {}),
+      );
+      expect(size.memory + 256).toBeLessThanOrEqual(memory * 0.9);
+    }
     for (const [instance, requested] of [
       [{ type: "t4g.micro", vcpus: 2, memory: 1024 }, {}],
       [medium, { memory: 4096 }],
+      // ECS registers 3835 MiB of a t4g.medium, and Caddy takes 256.
+      [medium, { memory: 3580 }],
       [medium, { cpu: 4096 }],
     ] as const) {
       const error = await instanceBackendSize(instance, requested).pipe(
@@ -215,8 +224,11 @@ test(
   "caddyfile sends each host to its port",
   () => {
     const config = caddyfile({ cloud: "cloud.example.com", site: "site.example.com" });
-    expect(config).toMatch(/^cloud\.example\.com \{\n\treverse_proxy backend:3210\n\}/m);
-    expect(config).toMatch(/^site\.example\.com \{\n\treverse_proxy backend:3211\n\}/m);
+    expect(config).toMatch(/^cloud\.example\.com \{\n\timport backend 3210\n\}/m);
+    expect(config).toMatch(/^site\.example\.com \{\n\timport backend 3211\n\}/m);
+    expect(config).not.toContain("email");
+    const hosts = { cloud: "cloud.example.com", site: "site.example.com" };
+    expect(caddyfile(hosts, "ops@example.com")).toMatch(/^\{\n\temail ops@example\.com\n/);
   },
   { tags: ["unit", "provider:convex", "local"] },
 );

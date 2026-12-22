@@ -683,6 +683,7 @@ const SECTIONS: Section[] = [
         "convex/functions/connect",
         "convex/observability/log-streams",
         "convex/self-hosted/backend",
+        "convex/self-hosted/ec2",
         "convex/self-hosted/platform",
         "convex/self-hosted/two-accounts",
       ],

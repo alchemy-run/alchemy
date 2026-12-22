@@ -200,6 +200,10 @@ export const assertComputeUnchanged = Effect.fn(function* (
   }
 });
 
+/** The backend's ports: the Convex API, and HTTP actions. */
+export const CLOUD_PORT = 3210;
+export const SITE_PORT = 3211;
+
 /** Memory in MiB set aside for Caddy beside the backend. */
 export const CADDY_MEMORY = 256;
 
@@ -212,43 +216,60 @@ export const instanceBackendSize = Effect.fn(function* (
   instance: { type: string; vcpus: number; memory: number },
   requested: Partial<BackendSize>,
 ) {
+  // ECS counts the memory Linux reports, which is up to a tenth less.
+  const usable = instance.memory - Math.max(256, Math.ceil(instance.memory / 10)) - CADDY_MEMORY;
   const available = {
     cpu: instance.vcpus * 1024,
-    memory: instance.memory - Math.max(1024, Math.ceil(instance.memory / 10)),
+    memory: Math.min(usable, instance.memory - 1024),
   };
   const size = {
     cpu: requested.cpu ?? available.cpu,
     memory: requested.memory ?? available.memory,
   };
-  // ECS would wait for room that never comes, so say so instead.
-  if (
-    size.memory < 512 ||
-    size.cpu > available.cpu ||
-    size.memory + CADDY_MEMORY >= instance.memory
-  ) {
+  if (available.memory < 512) {
     return yield* new InstanceTooSmall({
-      message: `${instance.type} has ${available.cpu} CPU units and ${instance.memory} MiB of memory, too little for a backend with cpu ${size.cpu} and memory ${size.memory} beside Caddy and the system. Use a larger instanceType, or lower cpu and memory.`,
+      message: `${instance.type} has ${instance.memory} MiB of memory, and a backend's instance needs at least 2048. Use a larger instanceType.`,
+    });
+  }
+  // ECS would wait for room that never comes, so say so instead.
+  if (size.memory < 512 || size.cpu > available.cpu || size.memory > usable) {
+    return yield* new InstanceTooSmall({
+      message: `A backend on ${instance.type} can have up to cpu ${available.cpu}, and memory from 512 to ${usable}, because Caddy and the system need the rest. This one asks for cpu ${size.cpu} and memory ${size.memory}. Change them, or use a larger instanceType.`,
     });
   }
   return size;
 });
 
+/** The instance, as its containers see it on Docker's default bridge. */
+const DOCKER_HOST = "172.17.0.1";
+
 /**
- * Caddy's config: TLS for both hosts, forwarded to the backend container beside
- * it. HTTP/3 is off because only TCP is open to the instance.
+ * Caddy's config: TLS for both hosts, forwarded to the backend's ports on the
+ * instance. HTTP/3 is off because only TCP is open to the instance. Caddy sets
+ * the X-Forwarded headers itself, but passes on the others that name a client or
+ * host, and the backend believes `Forwarded`.
+ *
+ * Caddy only turns to ZeroSSL, its second CA, when it has an email address.
  */
-export const caddyfile = (hosts: { cloud: string; site: string }) => `{
-	servers {
+export const caddyfile = (hosts: { cloud: string; site: string }, email?: string) => `{
+${email === undefined ? "" : `\temail ${email}\n`}	servers {
 		protocols h1 h2
 	}
 }
 
+(backend) {
+	reverse_proxy ${DOCKER_HOST}:{args[0]} {
+		header_up -Forwarded
+		header_up X-Real-IP {remote_host}
+	}
+}
+
 ${hosts.cloud} {
-	reverse_proxy backend:3210
+	import backend ${CLOUD_PORT}
 }
 
 ${hosts.site} {
-	reverse_proxy backend:3211
+	import backend ${SITE_PORT}
 }
 `;
 

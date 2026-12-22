@@ -47,6 +47,21 @@ const instance = yield* AWS.EC2.Instance("Box", {
 
 The instance's `instanceId`, `publicIpAddress` and `privateIpAddress` are on the result.
 
+## Keep one public address
+
+An instance gets a new public address each time it's stopped and started, or replaced. An **Elastic IP** is an address you keep. Associate one with the instance:
+
+```typescript title="alchemy.run.ts"
+const eip = yield* AWS.EC2.EIP("Address");
+
+yield* AWS.EC2.EIPAssociation("AddressAssociation", {
+  allocationId: eip.allocationId,
+  instanceId: instance.instanceId,
+});
+```
+
+Point DNS at `eip.publicIp`. When the instance is replaced, the address moves to the new one.
+
 ## Run your program on it
 
 Give an instance `main`, and it runs your Effect program as a service. The program serves `fetch` on `port`, and binds what it uses exactly as a Lambda Function or an ECS task does:

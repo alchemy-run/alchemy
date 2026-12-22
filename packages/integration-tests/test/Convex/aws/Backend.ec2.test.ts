@@ -56,8 +56,8 @@ const app = (
     return backend;
   });
 
-// One long test, because each deploy costs minutes. Let's Encrypt gives a host
-// five certificates a week, and Caddy turns to ZeroSSL after that.
+// One long test, because each deploy costs minutes. Each run takes two of the five
+// certificates Let's Encrypt gives a host in a week.
 test.provider.skipIf(skipSlow)(
   "sqlite backend end to end on one EC2 instance",
   (stack) =>
@@ -120,6 +120,13 @@ test.provider.skipIf(skipSlow)(
         .pipe(Effect.result);
       expect(Result.isFailure(moved)).toBe(true);
       if (Result.isFailure(moved)) expect(moved.failure._tag).toBe("ComputeChanged");
+      expect(yield* listMessages(redeployed.url)).toContain("written through Caddy");
+
+      // So does an instance type that doesn't exist: the instance isn't deleted first.
+      const unknown = yield* stack
+        .deploy(app(place, rootDir, "warn", { type: "ec2", instanceType: "t4g.bogus" }))
+        .pipe(Effect.result);
+      expect(Result.isFailure(unknown)).toBe(true);
       expect(yield* listMessages(redeployed.url)).toContain("written through Caddy");
 
       // ECS refuses a resized instance, so a new type gets a new one at the same

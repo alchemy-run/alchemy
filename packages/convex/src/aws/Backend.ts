@@ -15,6 +15,8 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
+  CLOUD_PORT,
+  SITE_PORT,
   assertNoReservedEnv,
   assertPinnedImage,
   assertStageHosts,
@@ -48,8 +50,6 @@ const CONTAINER = "backend";
 const RDS_CA_PATH = "/tmp/rds-ca.pem";
 /** The image has no RDS CA, and Convex verifies whatever a server offers. */
 const RDS_CA_URL = "https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem";
-const CLOUD_PORT = 3210;
-const SITE_PORT = 3211;
 
 export type BackendDb =
   | {
@@ -304,10 +304,10 @@ const hostsOn = (
  *
  * ### Running on one EC2 instance
  * `compute: { type: "ec2" }` runs the same backend on one public instance, which
- * costs about a third as much: there's no load balancer, no NAT gateway and no
- * Fargate task. The instance keeps a fixed address that both hosts point at.
- * Caddy runs beside the backend, and gets and renews its certificates from
- * Let's Encrypt. Only ports 80 and 443 are open.
+ * costs less: there's no load balancer, no NAT gateway and no Fargate task. The
+ * instance keeps a fixed address that both hosts point at. Caddy runs beside the
+ * backend, and gets and renews its certificates from Let's Encrypt. Only ports
+ * 80 and 443 are open.
  *
  * **Example:** Postgres, with the backend on EC2
  * ```typescript
@@ -322,9 +322,21 @@ const hostsOn = (
  * Both hosts need DNS that resolves publicly, and the first deploy waits until
  * they serve HTTPS. The machine is yours to keep up to date: it stays on the AMI
  * it started with until `compute.imageId` names another. That replaces the
- * instance, and so does a new `instanceType`: the backend is down for a few
- * minutes, and a SQLite one starts empty. To look around on the instance,
+ * instance, and so does a new `instanceType`: the backend is down for about 80
+ * seconds, and a SQLite one starts empty. To look around on the instance,
  * connect with Session Manager.
+ *
+ * **Example:** A second certificate authority
+ * ```typescript
+ * // Let's Encrypt gives a host five certificates a week, and each replaced
+ * // instance asks for new ones. With an email, Caddy falls back to ZeroSSL.
+ * const backend = yield* Convex.Backend("Backend", {
+ *   image,
+ *   domain,
+ *   db,
+ *   compute: { type: "ec2", email: "ops@example.com" },
+ * });
+ * ```
  *
  * ### Using another DNS host
  * **Example:** Records on Cloudflare

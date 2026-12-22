@@ -5,7 +5,7 @@ description: Run one self-hosted Convex backend on AWS, with its own network, bu
 
 import Tree from "../../../../components/diagrams/Tree.astro";
 
-`Convex.Backend` runs the open-source Convex backend as one Fargate task behind a load balancer, or on [one EC2 instance](#run-it-on-one-ec2-instance) for about a third of the price. Import it from `@alchemy.run/convex/aws`, whose `providers()` already include AWS.
+`Convex.Backend` runs the open-source Convex backend as one Fargate task behind a load balancer, or on [one EC2 instance](/convex/self-hosted/ec2), which costs less. Import it from `@alchemy.run/convex/aws`, whose `providers()` already include AWS.
 
 You need a Route 53 hosted zone for the domain in the same account. Deploying needs no Docker: Alchemy computes the admin key itself, and the task pulls the image from its registry.
 
@@ -102,38 +102,23 @@ There's always one task, because the backend holds an exclusive lease on its dat
 ```typescript
 yield* Convex.Backend("Backend", {
   image,
-  domain: { cloud: "cloud.example.com", site: "site.example.com" },
-  db: { engine: "postgres", instanceClass: "db.t4g.micro", storage: 20 },
+  domain,
+  db,
   compute: { type: "ec2", instanceType: "t4g.medium" },
 });
 ```
 
-The backend runs one task either way, so a load balancer has nothing to balance. With `compute: { type: "ec2" }` there's no load balancer, no NAT gateway and no Fargate task. The instance sits in a public subnet with a fixed address that both hosts point at, and only ports 80 and 443 are open. A created database stays in the private subnets.
+This drops the load balancer, the NAT gateway and the Fargate task, and runs the same backend on one public instance.
 
-| | Fargate | EC2 |
+| | Fargate, the default | EC2 |
 | --- | --- | --- |
-| TLS | ACM certificate on the load balancer | Caddy on the instance, with certificates from Let's Encrypt |
-| Default size | 1 vCPU, 2 GB | All of a `t4g.medium`: 2 vCPUs, 3 GB for the backend |
+| Runs all the time | Load balancer, NAT gateway, task | Instance |
+| TLS | ACM certificate on the load balancer | Caddy on the instance, with Let's Encrypt |
+| Default size | 1 vCPU, 2 GB | 2 vCPUs, about 3 GB for the backend |
 | SQLite data | Lost with each new task | Kept until the instance is replaced |
-| Machine updates | AWS | You |
+| System updates | AWS | You |
 
-Caddy gets a certificate for each host on the first deploy and renews it from then on. That needs DNS that resolves publicly, so the deploy waits until both hosts serve HTTPS, and says what to check when they don't.
-
-`cpu` and `memory` default to what the instance has to spare. It needs at least 2 GB of memory.
-
-## Update the EC2 instance
-
-Changing `instanceType` replaces the instance, and so does a new AMI. The instance stays on the AMI it started with. To update the system, name a newer [ECS-optimized Amazon Linux 2023 AMI](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-optimized_AMI.html):
-
-```typescript
-compute: { type: "ec2", imageId: "ami-0123456789abcdef0" }
-```
-
-A replacement deletes the instance and starts another at the same address, so the backend is down for a few minutes. Data in Postgres or MySQL is untouched. A SQLite backend starts empty.
-
-:::caution
-A backend can't move between Fargate and EC2: changing `compute.type` fails the plan. Deploy a second backend with its own hosts, copy the data with `convex export` and `convex import`, then destroy the first.
-:::
+Choose before you deploy, because a backend can't move from one to the other. See [One EC2 instance](/convex/self-hosted/ec2).
 
 ## Push functions
 

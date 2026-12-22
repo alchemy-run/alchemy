@@ -952,6 +952,7 @@ Convex projects, deployments, keys and functions as Stack resources, with bindin
 - [Connect](https://alchemy.run/convex/functions/connect) — Give a Worker or Lambda your deployment's URLs for the convex client.
 - [Log streams](https://alchemy.run/convex/observability/log-streams) — Send a Convex deployment's logs to a webhook or another service.
 - [Backend](https://alchemy.run/convex/self-hosted/backend) — Run one self-hosted Convex backend on AWS, with its own network, buckets and TLS.
+- [One EC2 instance](https://alchemy.run/convex/self-hosted/ec2) — Run a self-hosted Convex backend on one public EC2 instance, with no load balancer, NAT gateway or Fargate task.
 - [Platform](https://alchemy.run/convex/self-hosted/platform) — Share one network, load balancer, database server and buckets between stages.
 - [Two AWS accounts](https://alchemy.run/convex/self-hosted/two-accounts) — Keep production in its own account and give every other stage a preview in a shared development account.
 
@@ -1649,4 +1650,4 @@ Say what the words of a business mean: classes and properties defined over a Dom
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~371 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~372 KB) — only fetch it when you need to locate a specific resource's reference page.

@@ -74,7 +74,7 @@ export const PublicEndpointProvider = () =>
           Effect.mapError(
             (reason) =>
               new EndpointNotReachable({
-                message: `${url} isn't serving: ${reason}. Check that its host has an A record for ${news.publicIp} and no AAAA record, and look for certificate errors in the CloudWatch log group ${news.logGroupName}.`,
+                message: `${url} isn't serving: ${reason}. Check that its host has an A record for ${news.publicIp} and no AAAA record, and look for certificate errors in the CloudWatch log group ${news.logGroupName}. A 429 there is Let's Encrypt's weekly limit, and setting \`compute.email\` lets Caddy use ZeroSSL instead. If the instance or its address was changed outside Alchemy, run \`alchemy drift --repair\`.`,
               }),
           ),
         );

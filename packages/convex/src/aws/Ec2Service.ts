@@ -11,7 +11,13 @@ import * as Output from "alchemy/Output";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { type BackendSize, CADDY_MEMORY, caddyfile } from "../internal/selfhosted.ts";
+import {
+  type BackendSize,
+  CADDY_MEMORY,
+  caddyfile,
+  CLOUD_PORT,
+  SITE_PORT,
+} from "../internal/selfhosted.ts";
 import { InstanceSpec } from "./InstanceSpec.ts";
 import { PRIVATE_ADDRESS } from "./Platform.ts";
 import { PublicEndpoint } from "./PublicEndpoint.ts";
@@ -38,6 +44,12 @@ export interface Ec2Compute {
    * @default the one AWS recommends at the first deploy, kept from then on
    */
   imageId?: string;
+  /**
+   * A contact address for the certificates. With one, Caddy turns to ZeroSSL
+   * when Let's Encrypt refuses a certificate, such as after five for the same
+   * host in a week. Both CAs receive the address.
+   */
+  email?: string;
 }
 
 export interface Ec2ServiceProps {
@@ -77,6 +89,7 @@ export const Ec2Service = Effect.fn(function* (props: Ec2ServiceProps) {
   const spec = yield* InstanceSpec("InstanceSpec", {
     instanceType,
     imageId: props.compute.imageId,
+    subnetId: props.subnetId,
     ...props.size,
   });
 
@@ -91,11 +104,33 @@ export const Ec2Service = Effect.fn(function* (props: Ec2ServiceProps) {
         },
       ],
     },
-    managedPolicyArns: [
-      "arn:aws:iam::aws:policy/service-role/AmazonEC2ContainerServiceforEC2Role",
-      // Session Manager is the way in: there's no SSH key and no open port.
-      "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore",
-    ],
+    managedPolicyArns: ["arn:aws:iam::aws:policy/service-role/AmazonEC2ContainerServiceforEC2Role"],
+    // Session Manager is the way in: there's no SSH key and no open port. AWS's
+    // own policy for it can also read every SSM parameter, secrets included.
+    inlinePolicies: {
+      SessionManager: {
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Effect: "Allow",
+            Action: [
+              "ssm:UpdateInstanceInformation",
+              "ssmmessages:CreateControlChannel",
+              "ssmmessages:CreateDataChannel",
+              "ssmmessages:OpenControlChannel",
+              "ssmmessages:OpenDataChannel",
+              "ec2messages:AcknowledgeMessage",
+              "ec2messages:DeleteMessage",
+              "ec2messages:FailMessage",
+              "ec2messages:GetEndpoint",
+              "ec2messages:GetMessages",
+              "ec2messages:SendReply",
+            ],
+            Resource: ["*"],
+          },
+        ],
+      },
+    },
     tags,
   });
   const profile = yield* IAM.InstanceProfile("InstanceProfile", { roleName: role.roleName });
@@ -107,6 +142,8 @@ export const Ec2Service = Effect.fn(function* (props: Ec2ServiceProps) {
     subnetId: props.subnetId,
     securityGroupIds: [props.securityGroupId],
     instanceProfileName: profile.instanceProfileName,
+    // It holds the certificates' keys, and a SQLite backend's data.
+    rootVolumeEncrypted: true,
     // Its first address, until the Elastic IP takes over.
     associatePublicIpAddress: true,
     // A fixed address makes a replacement delete the old instance first, so two
@@ -184,8 +221,13 @@ echo "ECS_CLUSTER=${arn.split("/").at(-1)}" >> /etc/ecs/ecs.config
       name: "backend",
       ...props.container,
       memory: spec.memory,
-      // Only Caddy reaches the backend, over the link.
-      portMappings: [],
+      // For Caddy, over the host. The security group keeps them private. A
+      // Docker link would copy the backend's secrets into Caddy's environment.
+      portMappings: [CLOUD_PORT, SITE_PORT].map((port) => ({
+        containerPort: port,
+        hostPort: port,
+        protocol: "tcp" as const,
+      })),
       ...(props.onSqlite
         ? { mountPoints: [{ sourceVolume: "data", containerPath: "/convex/data" }] }
         : {}),
@@ -201,7 +243,6 @@ echo "ECS_CLUSTER=${arn.split("/").at(-1)}" >> /etc/ecs/ecs.config
         image: CADDY_IMAGE,
         essential: true,
         memory: CADDY_MEMORY,
-        links: ["backend"],
         portMappings: [
           { containerPort: 80, hostPort: 80, protocol: "tcp" },
           { containerPort: 443, hostPort: 443, protocol: "tcp" },
@@ -210,7 +251,7 @@ echo "ECS_CLUSTER=${arn.split("/").at(-1)}" >> /etc/ecs/ecs.config
         command: [
           'printf "%s" "$CADDYFILE" > /tmp/Caddyfile && exec caddy run --adapter caddyfile --config /tmp/Caddyfile',
         ],
-        environment: [{ name: "CADDYFILE", value: caddyfile(props.hosts) }],
+        environment: [{ name: "CADDYFILE", value: caddyfile(props.hosts, props.compute.email) }],
         mountPoints: [{ sourceVolume: "caddy", containerPath: "/data" }],
         logConfiguration: {
           logDriver: "awslogs",

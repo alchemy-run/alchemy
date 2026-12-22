@@ -1,0 +1,143 @@
+---
+title: One EC2 instance
+description: Run a self-hosted Convex backend on one public EC2 instance, with no load balancer, NAT gateway or Fargate task.
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+A self-hosted Convex backend is always one running process, so a load balancer in front of it has nothing to balance. With `compute: { type: "ec2" }`, `Convex.Backend` runs on one public EC2 instance instead, and there's no load balancer, NAT gateway or Fargate task to pay for.
+
+<Tree
+  nodes={[
+    { id: "zone", label: "example.com", type: "Route 53 zone", icon: "globe", specs: [["cloud", "client API"], ["site", "HTTP actions"]] },
+    { id: "vpc", label: "Network", type: "VPC", dashed: true, icon: "network", areas: ["instance", "db"], phoneAreas: ["instance", "db"] },
+    { id: "instance", label: "Instance", type: "EC2 · Elastic IP", parent: "vpc", icon: "cpu", areas: ["caddy", "backend"], phoneAreas: ["caddy", "backend"] },
+    { id: "caddy", label: "Caddy", type: "TLS · ports 80, 443", parent: "instance", icon: "lock" },
+    { id: "backend", label: "Backend", type: "Convex container", parent: "instance", tone: "accent", icon: "server" },
+    { id: "db", label: "Database", type: "RDS Postgres · private", parent: "vpc", icon: "brand:postgresql" },
+    { id: "buckets", label: "5 buckets", type: "S3 · files, modules, …", icon: "archive" },
+  ]}
+  areas={["zone vpc", "buckets vpc"]}
+  phoneAreas={["zone", "vpc", "buckets"]}
+  colGap={5}
+  links={[
+    { from: "zone", to: "instance", label: "points at" },
+    { from: "caddy", to: "backend", label: "forwards" },
+    { from: "backend", to: "db", label: "stores" },
+    { from: "backend", to: "buckets", label: "files" },
+  ]}
+  caption="Both hosts point at the instance's fixed address. Caddy ends TLS there and forwards to the backend beside it. Documents are in the database and files in S3, so neither is on the instance."
+/>
+
+## Deploy it
+
+```typescript title="alchemy.run.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Convex from "@alchemy.run/convex/aws";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "App",
+  { providers: Convex.providers(), state: AWS.state() },
+  Effect.gen(function* () {
+    const backend = yield* Convex.Backend("Backend", {
+      image: "ghcr.io/convex/convex-backend:latest@sha256:<digest>",
+      domain: { cloud: "cloud.example.com", site: "site.example.com" },
+      db: { engine: "postgres", instanceClass: "db.t4g.micro", storage: 20 },
+      compute: { type: "ec2", instanceType: "t4g.medium" },
+    });
+
+    yield* Convex.Functions("Functions", { backend, rootDir: "." });
+
+    return { url: backend.url, siteUrl: backend.siteUrl };
+  }),
+);
+```
+
+Everything but `compute` works the way it does on [Fargate](/convex/self-hosted/backend): the database, the hosts, the DNS adapter and `Convex.Functions`.
+
+The hosts have to resolve publicly. The deploy waits up to five minutes for both to answer over HTTPS. If they don't, it fails and names the address they should point at.
+
+## Let Caddy handle certificates
+
+[Caddy](https://caddyserver.com) gets a free certificate for each host on the first deploy, from [Let's Encrypt](https://letsencrypt.org), and renews it. There's nothing to set up.
+
+Certificates are on the instance's encrypted disk. They outlive a deploy and a reboot. A replaced instance asks for new ones, and so does a second backend, which has hosts of its own.
+
+Let's Encrypt gives the same host at most five certificates in seven days, and [50 a week](https://letsencrypt.org/docs/rate-limits/) to a whole domain such as `example.com`. Each backend uses two.
+
+## Add a second certificate authority
+
+```typescript
+compute: { type: "ec2", email: "ops@example.com" }
+```
+
+With an `email`, Caddy asks [ZeroSSL](https://zerossl.com) when Let's Encrypt refuses. Without one, a backend whose instance was replaced five times in a week can't serve HTTPS until the limit lifts, so set it in production. Both authorities receive the address. Adding it restarts the backend on the same instance.
+
+## Know what a change does
+
+The backend holds an exclusive lease on its database, so the old one always stops before the new one starts. How long that takes depends on what changed:
+
+| Change | What happens | Backend is down | SQLite data |
+| --- | --- | --- | --- |
+| `Convex.Functions` | Functions are pushed to the running backend | No | Kept |
+| `image`, `env`, `cpu`, `memory`, `email` | The backend restarts on the same instance | 5 to 15 seconds | Kept |
+| `instanceType`, `imageId` | The instance is deleted, then replaced at the same address | About 80 seconds | Lost |
+| `compute.type` | The plan fails | No | Kept |
+
+These times are from a `t4g.small`. A new container image takes longer, because the instance downloads it after the old backend stops.
+
+Connected Convex clients reconnect by themselves. Calls to HTTP actions fail while the backend is down. Data in Postgres or MySQL, and files in S3, survive all of these.
+
+:::caution
+To move a backend between Fargate and EC2, deploy a second one with its own hosts and copy the data with `convex export` and `convex import`. Then destroy the first.
+:::
+
+## Pick a size
+
+```typescript
+compute: { type: "ec2", instanceType: "t4g.medium" }
+```
+
+The backend gets every vCPU, and the memory left after the system and Caddy: about 3 GB on a `t4g.medium`, the default. The instance needs at least 2 GB, which a `t4g.small` has. Both Arm and x86 types work.
+
+The plan checks the size before it touches anything. An instance type your subnet's zone doesn't offer, an AMI for the wrong processor, or more `memory` than the instance has fails the plan, and the running backend stays up.
+
+## Update the instance
+
+AWS updates the machine under a Fargate task. An EC2 instance is yours to update. It stays on the image it started with until you name a newer [ECS-optimized Amazon Linux 2023 AMI](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-optimized_AMI.html):
+
+```sh
+aws ssm get-parameter --query Parameter.Value --output text \
+  --name /aws/service/ecs/optimized-ami/amazon-linux-2023/arm64/recommended/image_id
+```
+
+```typescript
+compute: { type: "ec2", imageId: "ami-0123456789abcdef0" }
+```
+
+This replaces the instance, so pick a quiet moment. For an x86 instance, leave `/arm64` out of the parameter's name.
+
+## Look inside
+
+The instance has no SSH key, and only ports 80 and 443 are open. Connect with [Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html), from the instance's **Connect** button in the EC2 console or from a terminal:
+
+```sh
+aws ssm start-session --target i-0123456789abcdef0
+```
+
+`sudo docker ps` lists the backend and Caddy. Their logs are in CloudWatch.
+
+## Repair a change made outside Alchemy
+
+A deploy compares your code with what Alchemy last deployed, so it doesn't notice an instance terminated in the console or an Elastic IP that was detached. [`alchemy drift`](/cli/drift) does, and `--repair` puts them back:
+
+<PackageManagers run="alchemy drift --repair" />
+
+## Run previews
+
+Each EC2 backend has its own instance, VPC and Elastic IP. AWS allows five VPCs and five Elastic IPs in a region until you ask for more, so this suits production and a few previews that stay up.
+
+For a backend per pull request, share a [Platform](/convex/self-hosted/platform). Its stages run on Fargate behind one load balancer, and one wildcard certificate covers them all. `compute: { type: "ec2" }` isn't available on a platform.
