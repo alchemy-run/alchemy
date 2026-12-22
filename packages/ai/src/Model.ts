@@ -26,6 +26,20 @@ export interface ModelOptions {
   readonly id?: string;
 }
 
+/** How hard a conversation asks its model to think. */
+export type ThinkingEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+/**
+ * How hard the conversation a model request runs for asks its model to
+ * think, or `undefined` when it does not say. A harness whose conversations
+ * have a thinking level (`Pi.Harness`) provides it around each request, and a
+ * model's `LanguageModel` Layer or its middleware maps it to the provider's
+ * own parameters. Levels a provider lacks are its Layer's to round.
+ */
+export const ThinkingLevel = Context.Reference<ThinkingEffort | undefined>("AI.ThinkingLevel", {
+  defaultValue: () => undefined,
+});
+
 /**
  * A model a harness can run conversations on, named once and backed by an
  * Effect AI `LanguageModel` Layer. Conversations store the name; which LLM

@@ -15,7 +15,7 @@ import {
   type AnyThreadState,
   type ThreadStateOf,
 } from "@alchemy.run/ai/ThreadState";
-import type { ToolSpec, ToolTagService } from "@alchemy.run/ai/Tool";
+import { ToolCall, type ToolSpec, type ToolTagService } from "@alchemy.run/ai/Tool";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import {
@@ -32,6 +32,7 @@ import {
   Harness as PiHarness,
   type Agent,
   type AgentChange,
+  type CompactionSettings,
   type ConversationId,
   type EntryId,
   type SubmissionId,
@@ -66,6 +67,7 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { CODEMODE_TOOL, makeExtension as makeCodeMode, type Programmed } from "./CodeMode.ts";
+import { type ConversationInfo, CurrentConversation } from "./CurrentConversation.ts";
 import { ConversationNotFound, NotOnHarness, PiError } from "./Errors.ts";
 import type { AnyExtension, ExtensionImpl, ExtensionRequirements } from "./Extension.ts";
 import { mcpExtensionName, mcpRegistrations, mcpToolName } from "./internal/mcp.ts";
@@ -177,7 +179,17 @@ export type Enabled = ToolRef | AnyMcpServer | CodeModeGroup<ReadonlyArray<AnyTo
 /** What a conversation runs with. Unset fields keep their current value; `null` restores the harness default. */
 export interface AgentOptions {
   readonly model?: AnyModel | null;
+  /**
+   * How hard to ask the model to think. The model's `LanguageModel` Layer
+   * reads it from `AI.ThinkingLevel`; one that does not ignores it.
+   */
   readonly thinkingLevel?: ModelThinkingLevel | null;
+  /**
+   * When Pi summarizes this conversation's older entries, and how much it
+   * keeps. A field left out is the harness's own (`settings.compaction`);
+   * a change replaces all of them.
+   */
+  readonly compaction?: CompactionSettings | null;
   /**
    * The tools the conversation may use: exactly these, or `add`/`remove`
    * relative to what it has now. An MCP server stands for all of its tools.
@@ -629,14 +641,43 @@ export const Harness = <
       const all = options.grants ?? [];
       if (all.length === 0) return undefined;
       // A conversation is its process's session, by name.
-      const harness = yield* Effect.promise(() => opened!);
-      const doc = yield* fromPi((context) => harness.snapshot(ConversationNames, context));
-      const name = Object.entries(doc?.names ?? {}).find(([, id]) => id === conversationId)?.[0];
+      const { name } = yield* identify(Number(conversationId) as ConversationId);
       return name === undefined ? undefined : yield* grantedEnv(grantsOf(all, name), undefined);
     });
     const captured = yield* Effect.context<never>();
 
     let opened: Promise<PiHarness> | undefined;
+
+    // What each conversation is, and which one Pi's own id for its model
+    // requests stands for. Neither changes while the conversation exists, so
+    // each is read once per instance.
+    const identified = new Map<ConversationId, ConversationInfo>();
+    const conversationsBySession = new Map<string, ConversationId>();
+    const identify = (id: ConversationId): Effect.Effect<ConversationInfo, PiError> =>
+      Effect.gen(function* () {
+        const known = identified.get(id);
+        if (known !== undefined) return known;
+        const harness = yield* Effect.promise(() => opened!);
+        const doc = yield* fromPi((context) => harness.snapshot(ConversationNames, context));
+        const name = Object.entries(doc?.names ?? {}).find(([, named]) => named === id)?.[0];
+        const info = { id, name };
+        identified.set(id, info);
+        return info;
+      });
+    /** The conversation a model request runs for: one of those with work now. */
+    const identifySession = (sessionId: string) =>
+      Effect.gen(function* () {
+        if (!conversationsBySession.has(sessionId)) {
+          const harness = yield* Effect.promise(() => opened!);
+          const { tasks } = yield* fromPi((context) => harness.inspect(context));
+          for (const id of new Set(tasks.map(({ record }) => record.conversationId))) {
+            const doc = yield* fromPi((context) => harness.snapshot(ProviderDoc, id, context));
+            if (doc !== undefined) conversationsBySession.set(doc.sessionId, id);
+          }
+        }
+        const id = conversationsBySession.get(sessionId);
+        return id === undefined ? undefined : yield* identify(id);
+      });
     let wake: Alchemy.Callback<{}> | undefined;
     // Waiters for Pi to report that nothing can run now (idle, or asleep
     // until `at`): an alarm works until then and re-arms for `at`.
@@ -680,30 +721,34 @@ export const Harness = <
           effect: Effect.Effect<A, E, RuntimeContext>,
           signal: AbortSignal | undefined,
         ) => Effect.runPromiseExitWith(base)(effect, signal ? { signal } : undefined);
+        /** Run something for one conversation. */
+        const within = <A, E, R>(effect: Effect.Effect<A, E, R>, conversationId: ConversationId) =>
+          Effect.flatMap(identify(conversationId), (info) =>
+            Effect.provideService(effect, CurrentConversation, info),
+          );
         const runTool: RunTool = (effect, services, signal) =>
           Effect.runPromiseExitWith(Context.merge(base, services) as Context.Context<any>)(
-            Effect.scoped(effect),
+            within(
+              Effect.scoped(effect),
+              Number(Context.get(services, ToolCall).conversationId) as ConversationId,
+            ),
             signal ? { signal } : undefined,
           ) as never;
 
-        // Pi names each conversation's model requests by a provider session
-        // id of its own; a round finds its session through it.
-        const conversationsBySession = new Map<string, string>();
-        const guardsRounds = models.some(({ model }) => model.middleware.length > 0);
         const roundOf =
           (service: ModelService): RoundModel =>
           (sessionId) =>
-          <A, E>(effect: Effect.Effect<A, E>) => {
-            const conversation =
-              sessionId === undefined ? undefined : conversationsBySession.get(sessionId);
-            const acting = options.acting;
-            return Effect.flatMap(
-              conversation === undefined || acting === undefined
-                ? Effect.succeed(undefined)
-                : Effect.orDie(acting(conversation)),
-              (as) => service.round(as)(effect),
-            );
-          };
+          <A, E>(effect: Effect.Effect<A, E>) =>
+            Effect.gen(function* () {
+              const info = sessionId === undefined ? undefined : yield* identifySession(sessionId);
+              const as =
+                info === undefined || options.acting === undefined
+                  ? undefined
+                  : yield* Effect.orDie(options.acting(String(info.id)));
+              return yield* service
+                .round(as)(effect)
+                .pipe(Effect.provideService(CurrentConversation, info));
+            });
 
         // Each model's Layer is built once per instance, with the instance's
         // runtime context. Its scope is never closed: workerd has no
@@ -724,7 +769,7 @@ export const Harness = <
                 Context.get(built, LanguageModel.LanguageModel),
                 runModel,
                 languageModel.options,
-                model.middleware.length > 0 ? roundOf(languageModel) : undefined,
+                roundOf(languageModel),
               ),
             );
           }
@@ -741,14 +786,14 @@ export const Harness = <
                 stateOf,
               );
         /** Run a section or a hook for one conversation: `AI.ThreadState` is that conversation's. */
-        const runHook = <A>(effect: Effect.Effect<A, never, any>, conversationId: unknown) =>
+        const runHook = <A>(effect: Effect.Effect<A, never, any>, conversationId: ConversationId) =>
           Effect.runPromiseWith(
             Context.add(
               base as Context.Context<any>,
               ThreadStateStore,
               stateOf(String(conversationId)),
             ),
-          )(effect);
+          )(within(effect, conversationId));
 
         const baseExtension: PiExtension = {
           name: BASE_EXTENSION,
@@ -756,22 +801,6 @@ export const Harness = <
             ...compile(entry),
             ...callersOf("tools", entry.tool.toolName),
           })),
-          // Before each request, note which conversation its provider session id is.
-          ...(guardsRounds
-            ? {
-                hooks: [
-                  hook(GenerationTask, {
-                    beforeRequest: async (_request, api, context) => {
-                      const doc = await api.snapshot(ProviderDoc, api.conversationId, context);
-                      if (doc !== undefined) {
-                        conversationsBySession.set(doc.sessionId, String(api.conversationId));
-                      }
-                      return undefined;
-                    },
-                  }),
-                ],
-              }
-            : {}),
         };
         const piExtensions: PiExtension[] = extensions.map(({ extension, impl, tools }) => {
           const sections: PromptSection[] = [
@@ -1185,6 +1214,7 @@ export const Harness = <
               }
             : {}),
           ...(agent.thinkingLevel !== undefined ? { thinkingLevel: agent.thinkingLevel } : {}),
+          ...(agent.compaction !== undefined ? { compaction: agent.compaction } : {}),
           ...(tools !== undefined ? { tools } : {}),
           ...(selected !== undefined ? { extensions: selected } : {}),
           ...(agent.instructions !== undefined ? { instructions: agent.instructions } : {}),
@@ -1425,6 +1455,9 @@ export const Harness = <
             }
             yield* fromPi(() => unload.call(harness));
             yield* storage.remove(id);
+            // The conversations its tasks owned went with it.
+            identified.clear();
+            conversationsBySession.clear();
             // The name goes last: until the records are gone, the name still finds them.
             yield* fromPi((context) =>
               harness.commit(async (tx) => {

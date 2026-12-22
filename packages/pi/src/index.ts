@@ -1,4 +1,5 @@
 export { Bash, CodingTools, Edit, Glob, Grep, Read, Write } from "./CodingTools.ts";
+export { CurrentConversation, type ConversationInfo } from "./CurrentConversation.ts";
 export { ConversationNotFound, NotOnHarness, PiError } from "./Errors.ts";
 export {
   Harness,
@@ -10,6 +11,7 @@ export {
   type Submission,
   type SubmissionDraft,
 } from "./Harness.ts";
+export { ModelRequest, type ModelRequestInfo } from "./ModelRequest.ts";
 export { HarnessLive } from "./Process.ts";
 export { LocalEnv } from "./Sandbox.ts";
 export {
@@ -24,6 +26,8 @@ export { MemoryStorage, SqliteFileStorage, Storage, type InstanceStorage } from 
 export type { AnyTool, ToolRef } from "./Tool.ts";
 export type {
   Agent,
+  CompactionSettings,
+  ConversationAbortResult,
   ConversationId,
   ConversationView,
   EntryId,

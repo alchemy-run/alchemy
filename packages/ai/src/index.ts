@@ -68,7 +68,15 @@ export {
 } from "./Process.ts";
 export { MemorySessions, ObjectSessions } from "./Host.ts";
 export { scripted, type Turn } from "./Scripted.ts";
-export { isModel, Model, type AnyModel, type ModelClass, type ModelOptions } from "./Model.ts";
+export {
+  isModel,
+  Model,
+  ThinkingLevel,
+  type AnyModel,
+  type ModelClass,
+  type ModelOptions,
+  type ThinkingEffort,
+} from "./Model.ts";
 export { LocalSandboxes } from "./LocalSandboxes.ts";
 export {
   DirectoryWorkspaces,
