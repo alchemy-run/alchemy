@@ -3,7 +3,7 @@ import {
   HarnessError,
   makeHarness,
   type Engine,
-  type EngineOptions,
+  type ResumableEngineOptions,
   type Reply,
   type HistoryOptions,
   type EngineSession,
@@ -242,7 +242,7 @@ async function denyCellFetch(): Promise<Response> {
 }
 
 function makeEngine(
-  { models, grants, resume: restore }: EngineOptions,
+  { models, grants, resume: restore }: ResumableEngineOptions,
   { recover, onMetric, pricing, telemetry, fetch = denyCellFetch }: HarnessOptions,
   pool: Pool,
 ) {
@@ -829,7 +829,7 @@ function makeEngine(
                   const id = next.report.request_id;
                   yield* attempt(() =>
                     runtime.finish(name, id, "failed", {
-                      error: { code: "model_rejected", message: String(rejected) },
+                      error: { code: "model_rejected", message: rejected.message },
                     }),
                   );
                   const failed = yield* attempt(() => runtime.turn(name, id));

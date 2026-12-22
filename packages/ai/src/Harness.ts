@@ -213,12 +213,16 @@ export class Harness extends Context.Service<
 
 /** What a harness opens with: everything its processes use. */
 export interface EngineOptions {
-  /** Resolve a stored session name against the processes registered on this instance. */
-  readonly resume: (name: string) => Effect.Effect<EngineSession, HarnessError, RuntimeContext>;
   readonly models: ReadonlyArray<AnyModel>;
   readonly tools: ReadonlyArray<unknown>;
   /** What each process's sessions give their sandbox. */
   readonly grants: ReadonlyArray<SessionGrants>;
+}
+
+/** What `makeHarness` opens an engine with. @internal */
+export interface ResumableEngineOptions extends EngineOptions {
+  /** Resolve a stored session name against the processes registered on this instance. */
+  readonly resume: (name: string) => Effect.Effect<EngineSession, HarnessError, RuntimeContext>;
 }
 
 const unique = <T>(items: ReadonlyArray<T>): ReadonlyArray<T> => [...new Set(items)];
@@ -233,7 +237,7 @@ const unique = <T>(items: ReadonlyArray<T>): ReadonlyArray<T> => [...new Set(ite
  */
 export const makeHarness = <R>(
   engine: string,
-  make: (options: EngineOptions) => Effect.Effect<Engine, never, unknown>,
+  make: (options: ResumableEngineOptions) => Effect.Effect<Engine, never, unknown>,
 ): Layer.Layer<Harness, never, R> =>
   Layer.effect(
     Harness,
