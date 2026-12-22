@@ -7,9 +7,11 @@ import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { railwayApi } from "./limit.ts";
-import { suitePartition } from "./suiteProject.ts";
+import { fileProject } from "./suiteProject.ts";
 
-const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
+const railwayProviders = Railway.providers();
+const { test } = Test.make({ limit: railwayApi, providers: railwayProviders });
+const { sharedPartition } = fileProject(railwayProviders, "RailwayTcpProxyProject");
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -69,13 +71,13 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const { project, environment } = yield* stack.deploy(suitePartition);
+      const { environment } = yield* sharedPartition;
 
-      const service = yield* createTargetService(project.projectId, environment.environmentId);
+      const service = yield* createTargetService(environment.projectId, environment.environmentId);
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project: site, environment } = yield* suitePartition;
+          const { project: site, environment } = yield* sharedPartition;
           const proxy = yield* Railway.TcpProxy("DbProxy", {
             service: { serviceId: service.id },
             environment,
@@ -104,7 +106,7 @@ test.provider(
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project: site, environment } = yield* suitePartition;
+          const { project: site, environment } = yield* sharedPartition;
           const proxy = yield* Railway.TcpProxy("DbProxy", {
             service: { serviceId: service.id },
             environment,
@@ -118,7 +120,7 @@ test.provider(
       expect(updated.proxy.domain).toEqual(created.proxy.domain);
       expect(updated.proxy.proxyPort).toEqual(created.proxy.proxyPort);
       expect(updated.proxy.applicationPort).toEqual(6379);
-      expect(updated.project.projectId).toEqual(project.projectId);
+      expect(updated.project.projectId).toEqual(environment.projectId);
 
       yield* stack.destroy();
 
@@ -147,13 +149,13 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const { project, environment } = yield* stack.deploy(suitePartition);
+      const { environment } = yield* sharedPartition;
 
-      const service = yield* createTargetService(project.projectId, environment.environmentId);
+      const service = yield* createTargetService(environment.projectId, environment.environmentId);
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project: site, environment } = yield* suitePartition;
+          const { project: site, environment } = yield* sharedPartition;
           const proxy = yield* Railway.TcpProxy("DbProxy", {
             postgres: { serviceId: service.id },
             environment,
@@ -165,7 +167,7 @@ test.provider(
 
       const replaced = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project: site, environment } = yield* suitePartition;
+          const { project: site, environment } = yield* sharedPartition;
           const proxy = yield* Railway.TcpProxy("DbProxy", {
             postgres: { serviceId: service.id },
             environment,

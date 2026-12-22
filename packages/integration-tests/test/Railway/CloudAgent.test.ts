@@ -9,9 +9,11 @@ import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { railwayApi } from "./limit.ts";
-import { suitePartition } from "./suiteProject.ts";
+import { filePartition } from "./suiteProject.ts";
 
-const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
+const railwayProviders = Railway.providers();
+const { test } = Test.make({ limit: railwayApi, providers: railwayProviders });
+const { sharedPartition } = filePartition(railwayProviders, "RailwayCloudAgentPartition");
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -63,7 +65,7 @@ test.provider(
 
       const projectOnly = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           return { project, environment };
         }),
       );
@@ -87,7 +89,7 @@ test.provider(
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const agent = yield* Railway.CloudAgent("Coder", { environment });
           return { project, environment, agent };
         }),

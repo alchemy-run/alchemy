@@ -10,9 +10,11 @@ import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { railwayApi } from "./limit.ts";
-import { suitePartition } from "./suiteProject.ts";
+import { filePartition } from "./suiteProject.ts";
 
-const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
+const railwayProviders = Railway.providers();
+const { test } = Test.make({ limit: railwayApi, providers: railwayProviders });
+const { sharedPartition } = filePartition(railwayProviders, "RailwayVariablePartition");
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -69,7 +71,7 @@ test.provider(
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const variable = yield* Railway.Variable("DbUrl", {
             project,
             environment,
@@ -109,7 +111,7 @@ test.provider(
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const variable = yield* Railway.Variable("DbUrl", {
             project,
             environment,

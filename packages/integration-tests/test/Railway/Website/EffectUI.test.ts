@@ -12,9 +12,12 @@ import {
   effectUIModes,
   verifyEffectUIRendering,
 } from "../../Website/EffectUI.ts";
-import { suitePartition } from "../suiteProject.ts";
+import { railwayApi } from "../limit.ts";
+import { fileProject } from "../suiteProject.ts";
 
-const { test } = Test.make({ providers: Railway.providers() });
+const railwayProviders = Railway.providers();
+const { test } = Test.make({ limit: railwayApi, providers: railwayProviders });
+const { sharedPartition } = fileProject(railwayProviders, "RailwayWebsiteEffectUIProject");
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -44,7 +47,7 @@ describe.sequential(
             const rootDir = yield* effectUIFixture(mode);
             const site = yield* stack.deploy(
               Effect.gen(function* () {
-                const { project, environment } = yield* suitePartition;
+                const { project, environment } = yield* sharedPartition;
                 return yield* Railway.Website.EffectUI("Web", {
                   rootDir,
                   memo: effectUIMemo,

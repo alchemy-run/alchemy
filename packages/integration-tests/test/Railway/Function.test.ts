@@ -13,10 +13,13 @@ import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { AsyncPing } from "./fixtures/async-ping-fn.ts";
 import Ping from "./fixtures/ping.ts";
+import { withSuitePartition } from "./fixtures/suite-env.ts";
 import { railwayApi } from "./limit.ts";
-import { suitePartition } from "./suiteProject.ts";
+import { filePartition } from "./suiteProject.ts";
 
-const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
+const railwayProviders = Railway.providers();
+const { test } = Test.make({ limit: railwayApi, providers: railwayProviders });
+const { sharedPartition } = filePartition(railwayProviders, "RailwayFunctionPartition");
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -83,7 +86,7 @@ test.provider(
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const ping = yield* Railway.Function("Ping", {
             project,
             environment,
@@ -196,7 +199,7 @@ test.provider(
         Effect.gen(function* () {
           const ping = yield* AsyncPing;
           return { ping };
-        }),
+        }).pipe(withSuitePartition(sharedPartition)),
       );
 
       expect(created.ping.serviceId).toEqual(expect.any(String));
@@ -258,7 +261,7 @@ test.provider.skip(
         Effect.gen(function* () {
           const ping = yield* Ping;
           return { ping };
-        }),
+        }).pipe(withSuitePartition(sharedPartition)),
       );
 
       expect(created.ping.serviceId).toEqual(expect.any(String));
@@ -323,7 +326,7 @@ test.provider(
       const region = "europe-west4-drams3a";
       const created = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const ping = yield* Railway.Function("FnRegion", {
             project,
             environment,
@@ -345,7 +348,7 @@ test.provider(
       const moved = "us-west2";
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const ping = yield* Railway.Function("FnRegion", {
             project,
             environment,
@@ -391,7 +394,7 @@ test.provider(
 
       const program = (ipv6Egress: boolean | undefined) =>
         Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
+          const { project, environment } = yield* sharedPartition;
           const ping = yield* Railway.Function("FnIpv6Egress", {
             project,
             environment,
@@ -452,7 +455,7 @@ test.provider(
       const deployReplicas = (props: { region?: string; replicas?: number; source?: string }) =>
         stack.deploy(
           Effect.gen(function* () {
-            const { project, environment } = yield* suitePartition;
+            const { project, environment } = yield* sharedPartition;
             const ping = yield* Railway.Function("FnReplicas", {
               project,
               environment,
