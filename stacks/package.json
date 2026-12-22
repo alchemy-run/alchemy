@@ -25,6 +25,7 @@
     "@alchemy.run/prisma": "workspace:*",
     "@alchemy.run/railway": "workspace:*",
     "@alchemy.run/stripe": "workspace:*",
+    "@alchemy.run/surrealdb": "workspace:*",
     "@alchemy.run/turso": "workspace:*",
     "@types/bun": "catalog:",
     "@types/node": "catalog:",

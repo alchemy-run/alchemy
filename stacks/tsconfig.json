@@ -25,6 +25,7 @@
     { "path": "../packages/stripe/tsconfig.json" },
     { "path": "../packages/polar/tsconfig.json" },
     { "path": "../packages/turso/tsconfig.json" },
+    { "path": "../packages/surrealdb/tsconfig.json" },
     { "path": "../packages/convex/tsconfig.json" },
     { "path": "../packages/daytona/tsconfig.json" },
     { "path": "../packages/archil/tsconfig.json" },

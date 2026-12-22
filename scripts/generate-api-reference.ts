@@ -109,6 +109,11 @@ const sourceRoots: SourceRoot[] = [
     sourceDisplayPrefix: "packages/turso/src",
   },
   {
+    srcRoot: "packages/surrealdb/src",
+    providerPrefix: "Surrealdb",
+    sourceDisplayPrefix: "packages/surrealdb/src",
+  },
+  {
     srcRoot: "packages/convex/src",
     providerPrefix: "Convex",
     sourceDisplayPrefix: "packages/convex/src",

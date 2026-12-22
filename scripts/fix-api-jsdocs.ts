@@ -26,6 +26,7 @@ const packages = [
   "1password",
   "proton-pass",
   "turso",
+  "surrealdb",
   "convex",
   "e2b",
   "daytona",

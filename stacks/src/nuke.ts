@@ -16,6 +16,7 @@ import * as Polar from "@alchemy.run/polar";
 import * as Prisma from "@alchemy.run/prisma";
 import * as Railway from "@alchemy.run/railway";
 import * as Stripe from "@alchemy.run/stripe";
+import * as Surrealdb from "@alchemy.run/surrealdb";
 import * as Turso from "@alchemy.run/turso";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
@@ -40,6 +41,7 @@ export default Alchemy.Stack(
       Stripe.providers(),
       Polar.providers(),
       Turso.providers(),
+      Surrealdb.providers(),
       E2B.providers(),
       Archil.providers(),
       Modal.providers(),

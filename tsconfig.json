@@ -27,6 +27,9 @@
       "path": "./submodules/distilled/packages/turso/tsconfig.json"
     },
     {
+      "path": "./submodules/distilled/packages/surrealdb-cloud/tsconfig.json"
+    },
+    {
       "path": "./submodules/distilled/packages/convex/tsconfig.json"
     },
     {
@@ -152,6 +155,9 @@
     },
     {
       "path": "./packages/turso/tsconfig.json"
+    },
+    {
+      "path": "./packages/surrealdb/tsconfig.json"
     },
     {
       "path": "./packages/convex/tsconfig.json"
@@ -474,6 +480,9 @@
     },
     {
       "path": "./examples/cloudflare-turso-drizzle/tsconfig.json"
+    },
+    {
+      "path": "./examples/cloudflare-surrealdb/tsconfig.json"
     },
     {
       "path": "./examples/cloudflare-workers-for-platforms/tsconfig.json"
