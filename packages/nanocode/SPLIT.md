@@ -404,28 +404,21 @@ An open socket keeps its calling Worker active.
 ## Connect a native client
 
 ```ts
-import { socket } from "@alchemy.run/nanocode/Client";
+import { create } from "@alchemy.run/nanocode/Client";
 
-const client = socket({
-  url, session: "Notebook/demo", token, after: savedNativeCursor,
-  reconnect: { attempts: 4, delayMs: 500 },
-  onOpen() {
-    client.turn({ request_id: "first", prompt: "Hello", provider: "claude", model: "claude-haiku-5-5" });
-  },
-  onFrame(frame) {
-    if (frame.type === "event") saveCursor(client.cursor());
-  },
+const client = create({
+  url,
+  headers: () => ({ authorization: `Bearer ${token}` }),
+  model: () => ({ provider: "claude", model: "claude-haiku-5-5" }),
+  session: { load: loadSession, save: saveSession },
 });
 ```
 
-Use a trusted client with a WebSocket-compatible bearer token. Reconnecting
-retains the native cursor and sends no commands automatically. Only a new
-persisted sequence resets the retry budget. A policy violation (1008) ends
-the connection immediately. Use
-`client.cancel(requestId)` to interrupt a turn and `client.close()` to
-disconnect. For SDK streaming, attachments, hands and subagent controls,
-import `create` from the same module. Supply `url`, `headers()`, `model()`
-and a session store with `load()` and `save()` for replay across restarts.
+`create` is the SDK's own transport. It streams turns, reconnects from the
+saved cursor and replays what it missed. It also handles attachments, hands and
+subagent controls. `load()` and `save()` keep the session and its cursor across
+restarts. Follow a session without sending turns with `Api.streamEvents`, after
+paging `Api.listEvents` to catch up.
 
 ## Split an Alchemy process across Workers
 

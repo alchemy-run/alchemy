@@ -1,7 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareApiLive } from "@alchemy.run/cloudflare/Providers";
 import { Api, Remote, Models, subagents } from "@alchemy.run/nanocode";
-import { create, socket, type SocketFrame } from "@alchemy.run/nanocode/Client";
+import { create, Relay } from "@alchemy.run/nanocode/Client";
 import { Agent, Python } from "@alchemy.run/nanocode/Cloudflare";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -128,46 +128,42 @@ test(
     );
     const connected = Promise.withResolvers<void>();
     const revoked = Promise.withResolvers<boolean>();
-    const watcher = socket({
-      url,
-      session: "one/two",
-      token: Redacted.value(token) + ".short",
-      reconnect: { attempts: 1, delayMs: 0 },
-      onOpen: () => connected.resolve(),
-      onFrame: (frame) => {
-        if (frame.type === "event") revoked.resolve(false);
-      },
-      onClose: (event) => {
-        connected.reject(new Error("Watcher closed " + event.code + " " + event.reason));
-        revoked.resolve(event.code === 1008);
-      },
-    });
+    const socket = (bearer: string) =>
+      new WebSocket(
+        Relay.socketUrl("sessions/one%2Ftwo/socket", { base: url }),
+        Remote.bearerProtocols(bearer),
+      );
+    const watcher = socket(Redacted.value(token) + ".short");
+    watcher.onopen = () => connected.resolve();
+    watcher.onmessage = ({ data }) => {
+      if (JSON.parse(data).type === "event") revoked.resolve(false);
+    };
+    watcher.onclose = ({ code, reason }) => {
+      connected.reject(new Error("Watcher closed " + code + " " + reason));
+      revoked.resolve(code === 1008);
+    };
     yield* Effect.gen(function* () {
       yield* Effect.tryPromise(() => connected.promise).pipe(Effect.timeout("12 seconds"));
       yield* Effect.sleep("3 seconds");
-      const reply = yield* Effect.callback<SocketFrame, Error>((resume) => {
-        const client = socket({
-          url,
-          session: "one/two",
-          token: Redacted.value(token),
-          onOpen: () =>
-            client.turn({
+      const reply = yield* Effect.callback<{ type: string }, Error>((resume) => {
+        const client = socket(Redacted.value(token));
+        client.onopen = () =>
+          client.send(
+            JSON.stringify({
+              type: "turn",
               request_id: "first",
               prompt: "check-private-tools",
               provider: "claude",
               model: "claude-haiku-5-5",
               claude_orchestration: "direct",
             }),
-          onFrame(frame) {
-            if (frame.type === "turn" || frame.type === "error") resume(Effect.succeed(frame));
-          },
-          onClose: (event) =>
-            resume(
-              Effect.fail(
-                new Error(`Agent socket closed before reply ${event.code} ${event.reason}`),
-              ),
-            ),
-        });
+          );
+        client.onmessage = ({ data }) => {
+          const frame = JSON.parse(data);
+          if (frame.type === "turn" || frame.type === "error") resume(Effect.succeed(frame));
+        };
+        client.onclose = ({ code, reason }) =>
+          resume(Effect.fail(new Error(`Agent socket closed before reply ${code} ${reason}`)));
         return Effect.sync(() => client.close());
       }).pipe(Effect.timeout("20 seconds"));
       expect(reply).toMatchObject({ type: "turn", status: 200 });

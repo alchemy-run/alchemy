@@ -101,7 +101,7 @@ Its `runtime` prop passes `hedge`, `isolateMemoryBudgetBytes`, `retainedTurns`
 and `cellYieldMs` to the SDK's `Split.create` unchanged. The runner keeps each
 MCP Worker's tool listing per account in its Durable Objects, so a server must
 list the same tools for every session of an account.
-Use `@alchemy.run/nanocode/Client` for the native SDK transport and WebSocket commands.
+Use `@alchemy.run/nanocode/Client` for the native SDK transport.
 It also re-exports the SDK's browser utilities unchanged: `Config` for chat state,
 `TabLeader` for tab coordination, `Capabilities` for browser hand tools, `Subagents`
 for the subagent tree, `Retry`, and the rendering helpers.
