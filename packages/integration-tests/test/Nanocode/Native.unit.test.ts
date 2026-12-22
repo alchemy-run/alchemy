@@ -448,6 +448,18 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
             },
           }),
         ).toThrow("Azure OpenAI requires a model on the Responses API");
+        expect(() =>
+          nativeModel(Direct, {
+            provider: "codex",
+            model: "gpt-6.1-sol",
+            egress: {
+              type: "azure",
+              account: { customSubDomainName: "acme-ai" },
+              deployment: { deploymentName: " " },
+              apiKey: Redacted.make("azure-key"),
+            },
+          }),
+        ).toThrow("Azure OpenAI requires a deployment name");
       }).pipe(
         Effect.provide(
           Layer.mergeAll(HarnessLive, AI.DefaultModel(Direct), RuntimeContext.phantom).pipe(

@@ -104,8 +104,11 @@ export function authorize(
   else headers.set("x-goog-api-key", key);
 }
 
+/** `model` may be a Bedrock model or inference profile, by ID or ARN: `us.anthropic.claude-…`. */
 const legacyClaude = (model: string) =>
-  /^(?:claude-)?(?:(?:haiku|sonnet|opus)-)?[34](?:[.-]|$)/i.test(model.trim().split("/").at(-1)!);
+  /^(?:(?:[a-z-]+\.)?anthropic\.)?(?:claude-)?(?:(?:haiku|sonnet|opus)-)?[34](?:[.-]|$)/i.test(
+    model.trim().split("/").at(-1)!,
+  );
 
 /** Older Claude models reject system messages in the conversation: fold them into `system`. */
 async function withoutConversationSystem(headers: Headers, body: BodyInit, model?: string) {
@@ -232,20 +235,20 @@ export const unsent = (failure: { readonly reason: string; readonly message: str
   );
 };
 
+/** An Azure OpenAI deployment on its account's own host. */
+export function azureBackend(subdomain: string | undefined, deployment: string | undefined) {
+  if (!deployment?.trim())
+    throw new ConfigurationError({ message: "Azure OpenAI requires a deployment name" });
+  return { type: "azure", host: azureHost(subdomain), deployment } satisfies Backend;
+}
+
 /** The backend a deployed Agent was declared with. A name it needs and lacks is an error, never a fallback. */
 export function declaredBackend(
   declared: { type: Backend["type"]; region?: string },
   bindings: { AZURE_OPENAI_SUBDOMAIN?: string; AZURE_OPENAI_DEPLOYMENT?: string },
 ): Backend {
-  if (declared.type === "azure") {
-    if (!bindings.AZURE_OPENAI_DEPLOYMENT?.trim())
-      throw new ConfigurationError({ message: "Azure OpenAI requires a deployment name" });
-    return {
-      type: "azure",
-      host: azureHost(bindings.AZURE_OPENAI_SUBDOMAIN),
-      deployment: bindings.AZURE_OPENAI_DEPLOYMENT,
-    };
-  }
+  if (declared.type === "azure")
+    return azureBackend(bindings.AZURE_OPENAI_SUBDOMAIN, bindings.AZURE_OPENAI_DEPLOYMENT);
   if (declared.type === "bedrock") {
     bedrockEndpoint(declared.region ?? "");
     return { type: "bedrock", region: declared.region! };

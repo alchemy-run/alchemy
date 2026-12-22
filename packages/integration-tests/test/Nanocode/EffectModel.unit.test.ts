@@ -6,7 +6,13 @@ import { makeToolService } from "@alchemy.run/nanocode/Cloudflare/ToolWorker";
 import { describe, expect, test } from "@alchemy.run/test";
 import * as RequestContext from "alchemy/RequestContext";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import { AiError, type LanguageModel, type Prompt, Tool } from "effect/ai";
+import {
+  AiError,
+  type LanguageModel,
+  type Prompt,
+  type Response as AiResponse,
+  Tool,
+} from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Request from "effect/http/HttpServerRequest";
 import * as Response from "effect/http/HttpServerResponse";
@@ -15,7 +21,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { report, reportBase64 } from "./fixtures/Pdf.ts";
-import { Vision, vision, draw } from "./fixtures/Vision.ts";
+import { Vision, vision, draw, usage } from "./fixtures/Vision.ts";
 
 class Owner extends RequestContext.make<Owner>()("Notes/Owner", Schema.String) {}
 class Notes extends AI.Process<Notes>()("Notes", { as: [Owner] }) {}
@@ -245,6 +251,37 @@ describe("Split model forwarding", { tags: ["unit", "provider:nanocode"] }, () =
         );
         expect(body).not.toContain("event: message_stop");
       }).pipe(Effect.provide([vision(() => Stream.fail(failure(reason))), RuntimeContext.phantom])),
+    );
+
+  for (const [reason, kind] of [
+    ["content-filter", "invalid_request_error"],
+    ["error", "api_error"],
+  ] as const)
+    test.effect(`an answer cut short by ${reason} fails the turn instead of ending it`, () =>
+      Effect.gen(function* () {
+        const { send, model } = yield* forwarding(Layer.succeed(Gpt, yield* Vision));
+        const response = yield* send(
+          "model",
+          JSON.stringify({ model, messages: [{ role: "user", content: "hello" }] }),
+        );
+        const body = yield* Effect.promise(() => response.text());
+        expect(body).toContain("Half an ans");
+        expect(body.split("\n\n").filter(Boolean).at(-1)).toContain(
+          `event: error\ndata: {"type":"error","error":{"type":"${kind}"`,
+        );
+        expect(body).not.toContain("event: message_stop");
+      }).pipe(
+        Effect.provide([
+          vision(() =>
+            Stream.make<Array<AiResponse.StreamPartEncoded>>(
+              { type: "text-start", id: "answer" },
+              { type: "text-delta", id: "answer", delta: "Half an ans" },
+              { type: "finish", reason, usage },
+            ),
+          ),
+          RuntimeContext.phantom,
+        ]),
+      ),
     );
 
   test.effect("offers Nanocode's tools to the model without strict schemas", () =>

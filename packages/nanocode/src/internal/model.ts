@@ -1,6 +1,7 @@
 import type { Stored } from "@alchemy.run/ai/Middleware";
 import type { ModelService } from "@alchemy.run/ai/Model";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { messageOf } from "alchemy/Util/error";
 import { AiError, LanguageModel, type Prompt, Tool, type Toolkit } from "effect/ai";
 import * as Cause from "effect/Cause";
 import { SecureRandom } from "effect/crypto";
@@ -159,7 +160,7 @@ const streamError = (error: unknown) => {
         : reason?.isRetryable
           ? "api_error"
           : "invalid_request_error",
-    message: error instanceof Error ? error.message : String(error),
+    message: messageOf(error),
   };
 };
 
@@ -296,6 +297,15 @@ const writeMessages = (
                 input_tokens = part.usage.inputTokens.total ?? 0;
                 output_tokens = part.usage.outputTokens.total ?? 0;
                 if (part.reason === "length") reason = "max_tokens";
+                // What was written before is not an answer.
+                if (part.reason === "content-filter")
+                  return yield* AiError.ContentPolicyError.make({
+                    description: "The model provider's content filter stopped the answer",
+                  });
+                if (part.reason === "error")
+                  return yield* AiError.InternalProviderError.make({
+                    description: "The model provider failed before the answer was complete",
+                  });
                 break;
               case "error":
                 return yield* Effect.fail(part.error);

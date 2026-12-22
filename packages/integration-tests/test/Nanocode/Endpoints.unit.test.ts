@@ -108,6 +108,32 @@ describe("a model request as its backend takes it", { tags: ["unit", "provider:n
           messages: [{ role: "user", content: "hi" }],
         });
       }
+      for (const [model, folded] of [
+        ["anthropic.claude-sonnet-4-20250514-v1:0", true],
+        ["us.anthropic.claude-sonnet-4-20250514-v1:0", true],
+        [
+          "arn:aws:bedrock:us-east-1:123456789012:inference-profile/eu.anthropic.claude-3-haiku-20240307-v1:0",
+          true,
+        ],
+        ["us.anthropic.claude-sonnet-5-5", false],
+      ] as const) {
+        const keyed = yield* Effect.promise(() =>
+          outbound(
+            "claude",
+            { type: "bedrock", region: "us-east-1" },
+            "key",
+            messages(model, beta),
+          ),
+        );
+        const signed = yield* Effect.promise(() =>
+          routed("claude", "bedrock", {
+            ...messages(model, beta),
+            url: new URL("https://api.anthropic.com/v1/messages"),
+          }),
+        );
+        for (const body of [keyed?.body, signed?.body])
+          expect((yield* json(body)).messages).toHaveLength(folded ? 1 : 2);
+      }
       const current = yield* Effect.promise(() =>
         outbound("claude", { type: "direct" }, "key", messages("claude-opus-5-5", beta)),
       );

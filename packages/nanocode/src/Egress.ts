@@ -2,7 +2,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import type { HttpClientResponse } from "effect/http/HttpClientResponse";
 import type * as Redacted from "effect/Redacted";
-import { azureHost, type Backend, type Operations } from "./internal/endpoints.ts";
+import { azureBackend, type Backend, type Operations } from "./internal/endpoints.ts";
 
 /**
  * Where a model's requests go, with an API key. The key of a route is read
@@ -94,11 +94,7 @@ export type KeyedEgress = Egress extends infer Route
 /** The backend an egress names. */
 export const backendOf = (egress: Egress): Backend =>
   egress.type === "azure"
-    ? {
-        type: "azure",
-        host: azureHost(egress.account.customSubDomainName),
-        deployment: egress.deployment.deploymentName,
-      }
+    ? azureBackend(egress.account.customSubDomainName, egress.deployment.deploymentName)
     : egress.type === "bedrock"
       ? { type: "bedrock", region: egress.region }
       : { type: "direct" };
