@@ -10,11 +10,11 @@ import { openDaemon } from "./internal/daemon.ts";
 import { StreamConnection } from "./internal/pienv.ts";
 
 /** pi-env, the daemon that serves Pi's file and shell operations inside the sandbox. */
-const PI_ENV_VERSION = "1.10.0";
+const PI_ENV_VERSION = "1.11.0";
 const PI_ENV = {
   tarball: `https://registry.npmjs.org/@earendil-works/pi-env/-/pi-env-${PI_ENV_VERSION}.tgz`,
   sha512:
-    "7c07273627d5edd47f825c6e92e99708eb452848ca1f6f93a17ebaa02670c19ca902e67d79e90b4c99f1c39c153a44cddf393cdecdaea912d2a152c9bcf579f7",
+    "b62d00dd3045d4886e6b2efa2f3d515eef6bd02c7f0fe857525337f55420ec9abf4d76e3428ee67ff3eb54872c2ada9318105c1a1320d08daadcbfab529a1f47",
   dir: `/tmp/alchemy-pi-env-${PI_ENV_VERSION}`,
 };
 const DAEMON = `${PI_ENV.dir}/pi-env`;

@@ -37,6 +37,7 @@ import {
   type SubmissionId,
   type ContextView,
   type Conversation as PiConversation,
+  type ConversationAbortResult,
   type ConversationView,
   type ConversationWindow,
   type EntryRecord,
@@ -253,10 +254,10 @@ export interface Conversation {
   readonly compact: (instructions?: string) => Effect.Effect<void, PiError, RuntimeContext>;
   /** Withdraw one queued submission of this conversation. Does nothing once it was placed. */
   readonly withdraw: (id: SubmissionId) => Effect.Effect<void, PiError, RuntimeContext>;
-  /** Stop: withdraw queued inputs, abort running work, wait until idle. */
+  /** Stop: withdraw queued inputs, abort running work, wait until idle. Gives back the inputs it withdrew. */
   readonly abort: (options?: {
     readonly background?: boolean;
-  }) => Effect.Effect<void, PiError, RuntimeContext>;
+  }) => Effect.Effect<ConversationAbortResult, PiError, RuntimeContext>;
   readonly waitForIdle: Effect.Effect<void, PiError, RuntimeContext>;
   /** A new conversation that sees this one's entries up to `entryId`. */
   readonly fork: (
@@ -326,11 +327,14 @@ export interface Harness {
     name: string,
     options: AgentOptions,
   ) => Effect.Effect<void, PiError | ConversationNotFound | NotOnHarness, RuntimeContext>;
-  /** Stop the named conversation: withdraw queued inputs, abort running work, wait until idle. */
+  /**
+   * Stop the named conversation: withdraw queued inputs, abort running work,
+   * wait until idle. Gives back the inputs it withdrew.
+   */
   readonly abort: (
     name: string,
     options?: { readonly background?: boolean },
-  ) => Effect.Effect<void, PiError | ConversationNotFound, RuntimeContext>;
+  ) => Effect.Effect<ConversationAbortResult, PiError | ConversationNotFound, RuntimeContext>;
   /**
    * Stop the named conversation's sandbox and keep its files, where its
    * platform can. Its next tool call resumes it.
