@@ -1,4 +1,5 @@
 import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type { HttpClientResponse } from "effect/http/HttpClientResponse";
@@ -95,7 +96,9 @@ export interface AnthropicMessages extends Binding.Service<
     model: string,
     ...additionalModels: string[]
   ) => Effect.Effect<
-    (request: AnthropicMessagesRequest) => Effect.Effect<HttpClientResponse, AnthropicMessagesError>
+    (
+      request: AnthropicMessagesRequest,
+    ) => Effect.Effect<HttpClientResponse, AnthropicMessagesError, RuntimeContext>
   >
 > {}
 export const AnthropicMessages = Binding.Service<AnthropicMessages>(

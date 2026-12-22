@@ -2,6 +2,7 @@ import * as Bedrock from "@alchemy.run/aws/Bedrock";
 import { describe, expect, test } from "@alchemy.run/test";
 import { fromNodeProviderChain } from "@distilled.cloud/aws/Credentials";
 import { Region } from "@distilled.cloud/aws/Region";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
@@ -40,6 +41,7 @@ describe("Bedrock.AnthropicMessages", { tags: ["live", "provider:aws:bedrock"] }
       }).pipe(
         Effect.provide(
           Bedrock.AnthropicMessagesHttp.pipe(
+            Layer.merge(RuntimeContext.phantom),
             Layer.provide(
               Layer.mergeAll(
                 fromNodeProviderChain(),

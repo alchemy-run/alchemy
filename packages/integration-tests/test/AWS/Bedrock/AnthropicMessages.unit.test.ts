@@ -2,6 +2,7 @@ import * as Bedrock from "@alchemy.run/aws/Bedrock";
 import { describe, expect, test } from "@alchemy.run/test";
 import { Credentials } from "@distilled.cloud/aws/Credentials";
 import { Region } from "@distilled.cloud/aws/Region";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import type { HttpClientRequest } from "effect/http/HttpClientRequest";
@@ -12,6 +13,7 @@ import * as Redacted from "effect/Redacted";
 /** The binding with a role's credentials and a Bedrock that answers `answer`. */
 const bound = (sent: HttpClientRequest[], answer: () => Response) =>
   Bedrock.AnthropicMessagesHttp.pipe(
+    Layer.merge(RuntimeContext.phantom),
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(
