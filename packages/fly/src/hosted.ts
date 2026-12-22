@@ -1,5 +1,5 @@
 import type { Docker } from "@alchemy.run/docker/Docker";
-import { Credentials } from "@distilled.cloud/fly-io";
+import { Credentials, type Config } from "@distilled.cloud/fly-io";
 import type { FlyMachineService } from "@distilled.cloud/fly-io/machines";
 import * as machines from "@distilled.cloud/fly-io/machines";
 import * as Bundle from "alchemy/Bundle/Bundle";
@@ -36,8 +36,13 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type * as rolldown from "rolldown";
+import { getAppByName } from "./App.ts";
 import { flyHostBundle, flyOidcToken } from "./internal/Oidc.ts";
-import { buildOnRemoteBuilder } from "./internal/RemoteBuilder.ts";
+import {
+  buildOnRemoteBuilder,
+  formatCodeImageTag,
+  remoteTagExists,
+} from "./internal/RemoteBuilder.ts";
 import { ACTION_ALL, attenuate } from "./Macaroon.ts";
 import type { BoundTarget, DiskSpec, ServiceBinding } from "./MountVolume.ts";
 import { rpcMethodsOf, serveFlyRpc } from "./rpc.ts";
@@ -306,14 +311,6 @@ export const defaultHttpServices = (
   },
 ];
 
-const sanitizeImageRepo = (id: string): string => {
-  const lowered = id
-    .toLowerCase()
-    .replace(/[^a-z0-9_.-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return lowered.length === 0 ? "service" : lowered;
-};
-
 const generateDockerfile = (
   props: HostedProgramProps,
   hasChunks: boolean,
@@ -361,6 +358,29 @@ const generateDockerfile = (
 
 const installManifest = (dependencies: Record<string, string>) =>
   `${JSON.stringify({ private: true, type: "module", dependencies }, null, 2)}\n`;
+
+const attenuateForApp = Effect.fn(function* (
+  apiKey: Redacted.Redacted<string>,
+  internalNumericId: number,
+) {
+  const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+  return yield* attenuate(apiKey, [
+    { type: "Apps", apps: new Map([[internalNumericId, ACTION_ALL]]) },
+    // A minute's grace for clock skew against Fly's verifier.
+    { type: "ValidityWindow", notBefore: now - 60, notAfter: now + 3600 },
+  ]);
+});
+
+const attenuateAccepted = Effect.fn(function* (
+  credentials: Config,
+  narrowed: Redacted.Redacted<string>,
+) {
+  return yield* machines.getCurrentToken({}).pipe(
+    Effect.provideService(Credentials, Effect.succeed({ ...credentials, apiKey: narrowed })),
+    Effect.as(true),
+    Effect.catchTag(["Unauthorized", "Forbidden"], () => Effect.succeed(false)),
+  );
+});
 
 export const createFlyHostedSupport = ({
   stackName,
@@ -494,28 +514,18 @@ export const createFlyHostedSupport = ({
    * narrowed, and Fly owns the token format, so when narrowing fails or Fly
    * rejects the result, it mints an App deploy token instead.
    */
-  const registryCredentials = Effect.fn(function* (appName: string) {
-    const app = yield* machines.getApp({ app_name: appName });
+  const registryCredentials = Effect.fn(function* (appName: string, internalNumericId?: number) {
+    const resolvedNumericId =
+      internalNumericId ?? (yield* getAppByName(appName))?.internal_numeric_id;
     const credentials = yield* yield* Credentials;
-    const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
-    const narrowed =
-      app.internal_numeric_id === undefined
-        ? Option.none<Redacted.Redacted<string>>()
-        : yield* attenuate(credentials.apiKey, [
-            { type: "Apps", apps: new Map([[app.internal_numeric_id, ACTION_ALL]]) },
-            // A minute's grace for clock skew against Fly's verifier.
-            { type: "ValidityWindow", notBefore: now - 60, notAfter: now + 3600 },
-          ]);
-    if (Option.isSome(narrowed)) {
-      const accepted = yield* machines.getCurrentToken({}).pipe(
-        Effect.provideService(
-          Credentials,
-          Effect.succeed({ ...credentials, apiKey: narrowed.value }),
-        ),
-        Effect.as(true),
-        Effect.catchTag("Unauthorized", () => Effect.succeed(false)),
-      );
-      if (accepted) return { server: FLY_REGISTRY, username: "x", password: narrowed.value };
+    if (resolvedNumericId !== undefined) {
+      const narrowed = yield* attenuateForApp(credentials.apiKey, resolvedNumericId);
+      if (Option.isSome(narrowed) && (yield* attenuateAccepted(credentials, narrowed.value))) {
+        return {
+          registry: { server: FLY_REGISTRY, username: "x", password: narrowed.value },
+          internalNumericId: resolvedNumericId,
+        };
+      }
     }
     const minted = yield* machines.createAppDeployToken({ app_name: appName });
     const token =
@@ -525,13 +535,33 @@ export const createFlyHostedSupport = ({
     if (token === undefined || Redacted.value(token).length === 0) {
       return yield* new DeployTokenMissing({ appName });
     }
-    return { server: FLY_REGISTRY, username: "x", password: token };
+    return {
+      registry: { server: FLY_REGISTRY, username: "x", password: token },
+      internalNumericId: resolvedNumericId,
+    };
+  });
+
+  const resolveImageTarget = Effect.fn(function* (
+    appName: string,
+    codeHash: string,
+    internalNumericId?: number,
+  ) {
+    const { registry, internalNumericId: resolvedNumericId } = yield* registryCredentials(
+      appName,
+      internalNumericId,
+    );
+    // Include the App's internal numeric ID in the tag so deleting and
+    // recreating an App with the same name never collides with an org Depot
+    // builder's name-keyed manifest push cache.
+    const tag = formatCodeImageTag(codeHash, resolvedNumericId);
+    return { registry, imageRef: `${registry.server}/${appName}:${tag}` };
   });
 
   /**
    * Bundle `main`, content-hash the image, build it when missing, and
-   * push to `registry.fly.io/{appName}:{logicalId}-{hash}`. When
-   * `previousHash` matches, skip build and push.
+   * push to `registry.fly.io/{appName}:code-{hash}-{internalNumericId}`
+   * (or `:code-{hash}` when `internalNumericId` is unavailable). When
+   * `previousHash` matches and `previousImage` is known, skip build and push.
    *
    * Fly's registry is app-scoped (`/v2/{app}/...`). A nested
    * `{app}/{image}` repository 404s on blob upload.
@@ -539,22 +569,20 @@ export const createFlyHostedSupport = ({
   const resolveImage = Effect.fn(function* (input: {
     id: string;
     appName: string;
+    internalNumericId?: number;
     props: HostedProgramProps;
     previousHash?: string;
+    previousImage?: string;
     session?: { note: (message: string) => Effect.Effect<void> };
   }) {
     const note = input.session?.note ?? ((_message: string) => Effect.void);
     yield* note(`Bundling ${input.id} program...`);
     const { bundled, dockerfile, codeHash, packageJson } = yield* computeCodeHash(input.props);
     yield* note(`Hashed ${input.id} (${codeHash})`);
-    const repo = sanitizeImageRepo(input.id);
-    const imageRef = `${FLY_REGISTRY}/${input.appName}:${repo}-${codeHash}`;
 
-    if (input.previousHash === codeHash) {
-      return { imageRef, codeHash };
+    if (input.previousHash === codeHash && input.previousImage !== undefined) {
+      return { imageRef: input.previousImage, codeHash };
     }
-
-    const registry = yield* registryCredentials(input.appName);
 
     const materialize = Effect.gen(function* () {
       const realMain = yield* resolveMainPath(input.props.main);
@@ -595,35 +623,14 @@ export const createFlyHostedSupport = ({
       return contextDir;
     });
 
-    if (input.props.build?.remote !== false) {
-      const contextDir = yield* materialize;
-      yield* note(`Building ${imageRef} on a Fly remote builder...`);
-      yield* buildOnRemoteBuilder({
-        docker,
-        appName: input.appName,
-        contextDir,
-        imageRef,
-        platform: MACHINE_PLATFORM,
-        registry,
-        note,
-      });
-      yield* note(`Pushed ${imageRef}`);
-      return { imageRef, codeHash };
-    }
-
-    if (!(yield* imageExists(imageRef))) {
-      const contextDir = yield* materialize;
-      yield* note(`Building container image ${imageRef}...`);
-      yield* docker.image.build({ context: contextDir, tag: imageRef, platform: MACHINE_PLATFORM });
-      yield* note(`Built ${imageRef}`);
-    }
-
-    yield* note(`Pushing ${imageRef}...`);
-    yield* docker.image
-      .push(imageRef, registry)
-      .pipe(Effect.retry({ times: 3, schedule: pushBackoff }));
-    yield* note(`Pushed ${imageRef}`);
-    return { imageRef, codeHash };
+    return yield* ensureImagePushed({
+      appName: input.appName,
+      codeHash,
+      internalNumericId: input.internalNumericId,
+      remote: input.props.build?.remote,
+      contextDir: materialize,
+      note,
+    });
   });
 
   const hash = Effect.fn(function* (props: HostedProgramProps) {
@@ -638,53 +645,79 @@ export const createFlyHostedSupport = ({
 
   /**
    * Build the image a `context` directory's `Dockerfile` describes, as it
-   * is, and push it to `registry.fly.io/{appName}:{logicalId}-{hash}`.
-   * When `previousHash` matches, skip build and push.
+   * is, and push it to `registry.fly.io/{appName}:code-{hash}-{internalNumericId}`
+   * (or `:code-{hash}` when `internalNumericId` is unavailable). When
+   * `previousHash` matches and `previousImage` is known, skip build and push.
    */
   const resolveContextImage = Effect.fn(function* (input: {
     id: string;
     appName: string;
+    internalNumericId?: number;
     context: string;
     remote: boolean | undefined;
     previousHash?: string;
+    previousImage?: string;
     session?: { note: (message: string) => Effect.Effect<void> };
   }) {
     const note = input.session?.note ?? ((_message: string) => Effect.void);
     const codeHash = yield* contextHash(input.context);
-    const imageRef = `${FLY_REGISTRY}/${input.appName}:${sanitizeImageRepo(input.id)}-${codeHash}`;
-    if (input.previousHash === codeHash) return { imageRef, codeHash };
+    if (input.previousHash === codeHash && input.previousImage !== undefined) {
+      return { imageRef: input.previousImage, codeHash };
+    }
 
-    const registry = yield* registryCredentials(input.appName);
+    return yield* ensureImagePushed({
+      appName: input.appName,
+      codeHash,
+      internalNumericId: input.internalNumericId,
+      remote: input.remote,
+      contextDir: Effect.succeed(input.context),
+      note,
+    });
+  });
 
+  const ensureImagePushed = Effect.fn(function* <E, R>(input: {
+    appName: string;
+    codeHash: string;
+    internalNumericId?: number;
+    remote: boolean | undefined;
+    contextDir: Effect.Effect<string, E, R>;
+    note: (message: string) => Effect.Effect<void>;
+  }) {
+    const { registry, imageRef } = yield* resolveImageTarget(
+      input.appName,
+      input.codeHash,
+      input.internalNumericId,
+    );
+    if (yield* remoteTagExists(imageRef, registry)) {
+      yield* input.note(`Reusing ${imageRef}`);
+      return { imageRef, codeHash: input.codeHash };
+    }
     if (input.remote !== false) {
-      yield* note(`Building ${imageRef} on a Fly remote builder...`);
+      const contextDir = yield* input.contextDir;
       yield* buildOnRemoteBuilder({
         docker,
         appName: input.appName,
-        contextDir: input.context,
+        contextDir,
         imageRef,
         platform: MACHINE_PLATFORM,
         registry,
-        note,
+        note: input.note,
       });
-      yield* note(`Pushed ${imageRef}`);
-      return { imageRef, codeHash };
+      yield* input.note(`Pushed ${imageRef}`);
+      return { imageRef, codeHash: input.codeHash };
     }
-
     if (!(yield* imageExists(imageRef))) {
-      yield* note(`Building container image ${imageRef}...`);
-      yield* docker.image.build({
-        context: input.context,
-        tag: imageRef,
-        platform: MACHINE_PLATFORM,
-      });
+      const contextDir = yield* input.contextDir;
+      yield* input.note(`Building container image ${imageRef}...`);
+      yield* docker.image.build({ context: contextDir, tag: imageRef, platform: MACHINE_PLATFORM });
+      yield* input.note(`Built ${imageRef}`);
     }
-    yield* note(`Pushing ${imageRef}...`);
+    yield* input.note(`Pushing ${imageRef}...`);
     yield* docker.image
       .push(imageRef, registry)
       .pipe(Effect.retry({ times: 3, schedule: pushBackoff }));
-    yield* note(`Pushed ${imageRef}`);
-    return { imageRef, codeHash };
+    yield* input.note(`Pushed ${imageRef}`);
+    return { imageRef, codeHash: input.codeHash };
   });
 
   return {
