@@ -292,19 +292,30 @@ export function store(sql: Contracts.SqlHost, entity = "") {
     }
     function inbox() {
       const execute = (statement: Contracts.Statement) => messages.execute("inbox", statement);
+      const entry = (request: string, text: string, model?: string, images?: string[]) =>
+        messages.insert(
+          "id,prompt,model,images",
+          " ON CONFLICT DO NOTHING",
+          request,
+          text,
+          model ?? null,
+          images ? JSON.stringify(images) : null,
+        );
       return {
+        /** Whether the host stores this entry in one statement. */
+        fits: (...args: Parameters<typeof entry>) => {
+          if (sql.value_limit === undefined) return true;
+          const encoder = new TextEncoder();
+          const [, ...values] = entry(...args);
+          const bytes = values.reduce<number>(
+            (total, value) =>
+              total + (typeof value === "string" ? encoder.encode(value).byteLength : 0),
+            0,
+          );
+          return bytes <= sql.value_limit;
+        },
         pending: async () => (await execute(messages.select("1", "", " LIMIT 1"))).length > 0,
-        add: (request: string, text: string, model?: string, images?: string[]) =>
-          execute(
-            messages.insert(
-              "id,prompt,model,images",
-              " ON CONFLICT DO NOTHING",
-              request,
-              text,
-              model ?? null,
-              images ? JSON.stringify(images) : null,
-            ),
-          ),
+        add: (...args: Parameters<typeof entry>) => execute(entry(...args)),
         clear: (request: string) => execute(messages.remove("id=?", request)),
         list: async () => {
           if (!postgres) {

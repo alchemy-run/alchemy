@@ -92,7 +92,7 @@ export class Progress {
     event: Contracts.LoggedEvent,
     published: boolean,
     live: SessionLive = { text: "", tools: [] },
-    timed?: (tool: LiveTool) => void,
+    timed?: (tool: LiveTool, durationMs?: number) => void,
   ): SessionLive | undefined {
     const agent = agentEvent(event);
     if (!agent || publishedProgress.includes(agent.type) !== published) return;
@@ -143,7 +143,12 @@ export class Progress {
           const { output, isError } = toolResult(agent.payload);
           next = { ...tool, status: isError ? "failed" : "completed", output: output.slice(-4096) };
         }
-        if (frame.type === "tool_start" || frame.type === "tool_end") timed?.(next);
+        if (frame.type === "tool_start") timed?.(next);
+        if (frame.type === "tool_end")
+          timed?.(
+            next,
+            typeof frame.duration_ns === "number" ? frame.duration_ns / 1e6 : undefined,
+          );
         const tools = previous
           ? live.tools.map((t) => (t === previous ? next : t))
           : [...live.tools, next];

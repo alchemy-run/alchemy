@@ -138,8 +138,6 @@ const attempt = <A>(call: () => PromiseLike<A>) => Effect.tryPromise({ try: call
 const refuse = (message: string) => Effect.fail(failure(new Error(message)));
 
 const images = /^image\/(png|jpeg|gif|webp)$/;
-// A SQLite-backed Durable Object row holds at most 8 MB, and the inbox row inlines base64.
-const inlineBytes = 5_000_000;
 type Workspace = Effect.Success<ReturnType<typeof toolset>>["workspace"];
 
 /**
@@ -171,7 +169,7 @@ const attach = Effect.fnUntraced(function* (
       return yield* unsupported("Unsupported attachment type " + mediaType);
     if (!(pdf ? model.options.pdfs : model.options.images))
       return yield* unsupported(`Model ${name} does not accept ${pdf ? "PDFs" : "images"}`);
-    if (!pdf || (antigravity && !workspace && data.byteLength <= inlineBytes)) {
+    if (!pdf || (antigravity && !workspace)) {
       inline.push("data:" + mediaType + ";base64," + bytesToBase64(data));
       continue;
     }
@@ -332,7 +330,7 @@ function makeEngine(
             event,
             stored,
             state.live,
-            timing && ((tool) => timing.tool(tool)),
+            timing && ((tool, durationMs) => timing.tool(tool, durationMs)),
           );
           if (next) live(next);
         }
@@ -961,6 +959,13 @@ function makeEngine(
                     yield* findModel(turnModel),
                     session.workspace,
                   );
+            if (images && !inbox.fits(id, prompt, sent.model?.modelName, images))
+              return yield* new UnsupportedAttachment({
+                mediaType: images[0]!.slice("data:".length, images[0]!.indexOf(";")),
+                model: turnModel,
+                detail:
+                  "This message's inline attachments are too large for the session's storage. Attach fewer or smaller files",
+              });
             if (alarm && !driving)
               yield* alarm.schedule(name, { every: "10 seconds", payload: name });
             if (!existing) {

@@ -12,6 +12,7 @@ import {
   type SessionMetric,
 } from "@alchemy.run/nanocode";
 import { SqliteStorage } from "@alchemy.run/nanocode/Bun";
+import { sqlHost, Storage } from "@alchemy.run/nanocode/Runtime";
 import { test, expect, describe } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { bytesToBase64 } from "alchemy/Util/base64";
@@ -314,6 +315,57 @@ describe("Native AI.Process", { tags: ["unit", "provider:nanocode"] }, () => {
       ),
     );
   });
+  test.effect(
+    "inline attachments past the storage limit are refused before they are queued",
+    () => {
+      let calls = 0;
+      const model = nativeModel(Direct, {
+        provider: "antigravity",
+        model: "gemini-3.1-flash-lite",
+        egress: { type: "direct", apiKey: Redacted.make("test-key") },
+        fetch: async () => {
+          calls++;
+          return stream(gemini);
+        },
+      });
+      // The limit `Sql.create` reports for a SQLite-backed Durable Object.
+      const limited = Layer.effect(
+        Storage,
+        Effect.map(Storage, (storage) => ({
+          ...storage,
+          sql: Effect.map(sqlHost(storage), (sql) => ({ ...sql, value_limit: 2_097_152 })),
+        })),
+      ).pipe(Layer.provide(SqliteStorage(":memory:")));
+      const pdf = (bytes: number) => ({
+        mediaType: "application/pdf",
+        data: new Uint8Array(bytes),
+      });
+      return Effect.gen(function* () {
+        const session = (yield* Harness({ models: [Direct] })).session("large");
+        for (const attachments of [
+          // Base64 takes this one past the limit, though its bytes are within it.
+          [pdf(1_600_000)],
+          [pdf(800_000), { mediaType: "image/png", data: new Uint8Array(800_000) }],
+        ]) {
+          const refused = yield* Effect.flip(session.prompt("Read it.", { attachments }));
+          expect(refused.cause).toMatchObject({
+            _tag: "UnsupportedAttachment",
+            mediaType: "application/pdf",
+          });
+        }
+        expect(calls).toBe(0);
+        expect((yield* session.status).queued).toEqual([]);
+        yield* session.prompt("Read it.", { attachments: [pdf(800_000)] });
+        expect(calls).toBe(1);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(HarnessLive, RuntimeContext.phantom).pipe(
+            Layer.provideMerge(Layer.mergeAll(model, limited)),
+          ),
+        ),
+      );
+    },
+  );
   test.effect("Bedrock uses the regional Messages endpoint and only its configured key", () => {
     const requests: Request[] = [];
     const model = "us.anthropic.claude-sonnet-5-5";

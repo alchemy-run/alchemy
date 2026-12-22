@@ -106,19 +106,20 @@ export function timings(emit: (event: Metric) => void) {
     text() {
       if (started !== undefined) firstTextMs ??= performance.now() - started;
     },
-    tool({ status, name, callId }: LiveTool) {
+    tool({ status, name, callId }: LiveTool, durationMs?: number) {
       if (status === "in_progress") {
         starts.set(callId, performance.now());
         return;
       }
       const start = starts.get(callId);
       starts.delete(callId);
-      if (start !== undefined)
+      const elapsed = durationMs ?? (start === undefined ? undefined : performance.now() - start);
+      if (elapsed !== undefined)
         emit({
           type: "tool",
           name,
           callId,
-          durationMs: performance.now() - start,
+          durationMs: elapsed,
           failed: status === "failed",
         });
     },
