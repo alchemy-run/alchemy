@@ -1,3 +1,6 @@
+import { sha256 } from "alchemy/Util/sha256";
+import * as Effect from "effect/Effect";
+
 interface Grant {
   account: string;
   digest: string;
@@ -17,10 +20,7 @@ export default {
       return new Response(null, { status: active ? 204 : 403 });
     }
     if (path !== "/authenticate" || !token) return new Response(null, { status: 401 });
-    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-    const digest = Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join(
-      "",
-    );
+    const digest = await Effect.runPromise(sha256(token));
     const tenant = tenants.find((t) => t.digest === digest);
     if (!tenant) return new Response(null, { status: 401 });
     return Response.json({ account: tenant.account, grant: digest });

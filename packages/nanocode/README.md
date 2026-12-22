@@ -60,8 +60,8 @@ Both `send` and `prompt` persist image inputs with the queued message. A PDF
 is written to the turn's own directory under `uploads/` in the session workspace and referenced in the prompt,
 except on Antigravity without a workspace, where it is sent inline. The SDK
 formats file references as prompt text. A reference does not upload data or
-grant file access. Of the native backends only Pi's read tool opens a PDF today;
-give the others a tool or shell command that can. The SDK returns `{ snapshot: true }` when it writes a checkpoint and
+grant file access. No native backend's read tool opens a PDF today;
+give the model a tool or shell command that can. The SDK returns `{ snapshot: true }` when it writes a checkpoint and
 `{ snapshot: false }` when no checkpoint is due. If it returns
 `{ busy: true }`, wait until the turn finishes before trying again.
 

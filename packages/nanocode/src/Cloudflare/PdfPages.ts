@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
  * **Example:** Workers AI vision model
  * ```typescript
  * import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
+ * import { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
  * import { AgentSessions, PdfPages } from "@alchemy.run/nanocode/Cloudflare";
  *
  * export default AgentSessions(
@@ -29,7 +30,8 @@ import * as Effect from "effect/Effect";
  *     provider: "effect",
  *     model: Scout,
  *     token,
- *     workspace: true,
+ *     // ReaderLive mentions the AI.McpServer whose tools return PDFs.
+ *     mcp: { reports: Worker.ref("Reports") },
  *     pdfPages: PdfPages("ReaderPdf"),
  *   },
  *   AICloudflare.Model(Scout, {
