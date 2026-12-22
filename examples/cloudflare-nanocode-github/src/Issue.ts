@@ -4,6 +4,7 @@ import * as GitHub from "@alchemy.run/github";
 import * as Nanocode from "@alchemy.run/nanocode";
 import * as NanocodeCloudflare from "@alchemy.run/nanocode/Cloudflare";
 import * as Alchemy from "alchemy";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Fast, FastLive } from "./models.ts";
@@ -17,6 +18,7 @@ const HarnessLive = Layer.mergeAll(
   Nanocode.CodingTools,
   Nanocode.HarnessLive.pipe(Layer.provide(NanocodeCloudflare.DurableObjectStorage())),
   GitHub.CreateIssueCommentHttp,
+  GitHub.ListIssueCommentsHttp,
   // The coding tools work in the issue's sandbox.
 ).pipe(Layer.provideMerge(Sandbox));
 
@@ -26,6 +28,14 @@ const instructions = [
   "Your answer is posted on the issue as a comment, so write it in Markdown and keep it short.",
 ].join("\n");
 
+interface Job {
+  issue: number;
+  text: string;
+  deliveryId: string;
+  /** When the job was stored. Its answer is no older. */
+  since: string;
+}
+
 /** One Durable Object per issue: Nanocode and its session, the sandbox its tools work in, and its answers. */
 export default class Issue extends Cloudflare.DurableObject<Issue>()(
   "Issue",
@@ -34,7 +44,9 @@ export default class Issue extends Cloudflare.DurableObject<Issue>()(
       models: [Fast],
       tools: [AI.CodingTools, SearchIssues],
     });
-    const createComment = yield* GitHub.CreateIssueComment(yield* Repo);
+    const repo = yield* Repo;
+    const createComment = yield* GitHub.CreateIssueComment(repo);
+    const listComments = yield* GitHub.ListIssueComments(repo);
 
     return Effect.gen(function* () {
       const session = harness.session("issue");
@@ -43,12 +55,29 @@ export default class Issue extends Cloudflare.DurableObject<Issue>()(
       // inside the webhook's request.
       const answer = yield* Alchemy.makeCallback(
         "answer",
-        Effect.fn(function* (job: { issue: number; text: string; deliveryId: string }) {
-          if (!(yield* session.exists)) yield* harness.session("issue", { instructions }).open();
-          const reply = yield* session.prompt(job.text, { requestId: job.deliveryId });
+        Effect.fn(function* (job: Job) {
+          // A failed turn stays failed under its ID, so say so instead of running the job again.
+          const text = yield* Effect.gen(function* () {
+            if (!(yield* session.exists)) yield* harness.session("issue", { instructions }).open();
+            return (yield* session.prompt(job.text, { requestId: job.deliveryId })).text;
+          }).pipe(
+            Effect.tapError(Effect.logError),
+            Effect.catchTag("HarnessError", () =>
+              Effect.succeed("I could not answer this. Comment again to have me retry."),
+            ),
+          );
+          // The alarm runs a job again if the object dies before it finishes, and
+          // the answer may be on the issue by then.
+          const delivery = `<!-- ${job.deliveryId} -->`;
+          const comments = yield* listComments({
+            issue_number: job.issue,
+            since: job.since,
+            per_page: 100,
+          });
+          if (comments.some((comment) => comment.body?.includes(delivery))) return;
           yield* createComment({
             issue_number: job.issue,
-            body: `${reply.text}\n\n${MARKER}`,
+            body: `${text}\n\n${MARKER}\n${delivery}`,
           });
         }, Effect.orDie),
       );
@@ -58,7 +87,7 @@ export default class Issue extends Cloudflare.DurableObject<Issue>()(
         ask: Effect.fn(function* (issue: number, text: string, deliveryId: string) {
           yield* answer.schedule(deliveryId, {
             after: 0,
-            payload: { issue, text, deliveryId },
+            payload: { issue, text, deliveryId, since: DateTime.formatIso(yield* DateTime.now) },
           });
         }),
         /** Names of the tools called on the latest page. */

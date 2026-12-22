@@ -112,6 +112,13 @@ describe("Bedrock.AnthropicMessages", { tags: ["unit", "provider:aws:bedrock"] }
           { Resource: [arn, `arn:aws:bedrock:us-west-2::foundation-model/${claude}`] },
         ],
       });
+      // Two of these read the same, so one's grant would replace the other's.
+      const looked = Output.fromEffect(Effect.succeed(arn));
+      expect(
+        String(yield* Effect.flip(Effect.sandbox(Bedrock.AnthropicMessages(looked)))),
+      ).toContain("Output.named");
+      yield* Bedrock.AnthropicMessages(Output.named(looked, "Team"));
+      expect(grants[2]!.label).toBe("Allow(Host, AWS.Bedrock.AnthropicMessages(Team))");
     }).pipe(
       Binding.withHost(host(grants)),
       Effect.provide(bound([], () => new Response("{}"))),

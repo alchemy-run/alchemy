@@ -1286,6 +1286,26 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
     });
   });
 
+  it("tells an Output whose text names nothing from one with an identity", () => {
+    const effect = Output.fromEffect(Effect.succeed({ arn: "a" }));
+    for (const anonymous of [
+      effect,
+      effect.arn,
+      effect.arn.pipe(Output.map((arn) => arn + "/x")),
+      Output.interpolate`${vpcOut.vpcId}/${effect.arn}`,
+    ])
+      expect(Output.isAnonymous(anonymous)).toBe(true);
+    for (const named of [
+      "a",
+      Output.literal("a"),
+      Output.named(effect.arn, "Arn"),
+      vpcOut.vpcId,
+      vpcOut.vpcId.pipe(Output.mapEffect((id) => Effect.succeed(id))),
+      LookupTarget.lookup({ name: "a" }).value,
+    ])
+      expect(Output.isAnonymous(named)).toBe(false);
+  });
+
   describe("a value that reads no resource of this stack", () => {
     it("finds nothing in plain data and class instances", () => {
       expect(

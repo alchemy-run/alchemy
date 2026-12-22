@@ -19,7 +19,7 @@ import * as HeldSandbox from "./fixtures/HeldSandbox.ts";
 import { token as revisionToken } from "./fixtures/Revision.ts";
 import RevisionOne from "./fixtures/RevisionOne.ts";
 import RevisionTwo from "./fixtures/RevisionTwo.ts";
-import { serving } from "./fixtures/serving.ts";
+import { deployedApi, serving } from "./fixtures/serving.ts";
 import SplitProcess, { token, assistant } from "./fixtures/SplitProcess.ts";
 
 const providers = Cloudflare.providers();
@@ -296,7 +296,7 @@ const nativeTurn = Effect.fn(function* (
   );
 });
 const api = (baseUrl: string, bearer: Redacted.Redacted<string>) =>
-  Effect.provide(Api.fromToken({ baseUrl, token: bearer }));
+  Effect.provide(deployedApi({ baseUrl, token: bearer }));
 
 test.provider(
   "a sandbox still being opened when its session is deleted is removed",

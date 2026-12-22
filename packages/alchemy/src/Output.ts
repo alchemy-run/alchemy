@@ -448,6 +448,15 @@ export class NamedExpr<A, Req = never> extends BaseExpr<A, Req> {
 export const named = <A, Req>(expr: Output<A, Req>, name: string): Output<A, Req> =>
   new NamedExpr(expr as Expr<A, Req>, name) as any;
 
+/**
+ * Whether an Output's text can't tell it from others: it is built on a
+ * {@link fromEffect}, whose text is the same for every effect. A binding that
+ * names itself after such an Output would overwrite another's grant, so it asks
+ * for a {@link named} one instead.
+ */
+export const isAnonymous = (output: unknown): boolean =>
+  isExpr(output) && output[inspect]().includes(`${VoidExpr[inspect]()}.mapEffect(`);
+
 export const all = <Outs extends (Output | Expr)[]>(...outs: Outs) =>
   new AllExpr(outs as any) as unknown as All<Outs>;
 

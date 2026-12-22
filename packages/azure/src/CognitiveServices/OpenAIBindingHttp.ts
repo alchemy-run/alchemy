@@ -88,15 +88,21 @@ export interface OpenAIGrantTarget {
  * What names the account in a binding's label: a declared one names itself,
  * and one this stack does not manage is told from others by its ARM ID.
  */
-const labelOf = (account: OpenAIGrantTarget) =>
-  "LogicalId" in account && typeof account.LogicalId === "string"
-    ? Effect.succeed(account)
-    : Effect.map(
-        // ARM IDs ignore case. One that is not known yet is named by its expression.
-        // oxlint-disable-next-line typescript/no-base-to-string -- an Output's `toString` is its expression
-        sha256(Output.asOutput(account.accountId).toString().toLowerCase()),
-        (hash) => `Account${hash.slice(0, 16)}`,
-      );
+const labelOf = Effect.fnUntraced(function* (account: OpenAIGrantTarget) {
+  if ("LogicalId" in account && typeof account.LogicalId === "string") return account;
+  const id = Output.asOutput(account.accountId);
+  if (Output.isAnonymous(id))
+    return yield* Effect.die(
+      new Error(
+        "Azure OpenAI: name an account ID from Output.fromEffect with Output.named, so its role can be told from others",
+      ),
+    );
+  // ARM IDs ignore case. One that is not known yet is named by its expression, which doesn't.
+  // oxlint-disable-next-line typescript/no-base-to-string -- an Output's `toString` is its expression
+  const text = id.toString();
+  const hash = yield* sha256(Output.isLiteralExpr(id) ? text.toLowerCase() : text);
+  return `Account${hash.slice(0, 16)}`;
+});
 
 /** Assign `grants` on the account to the host, creating the custom roles they name. */
 export const GrantOpenAIRoles = Effect.gen(function* () {

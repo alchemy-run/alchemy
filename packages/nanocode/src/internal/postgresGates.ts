@@ -188,6 +188,7 @@ async function postgresHarness(sql: Contracts.SqlHost, prefix: string) {
         "CREATE TABLE IF NOT EXISTS alchemy_nc_inbox (session TEXT NOT NULL, rowid BIGSERIAL, id TEXT NOT NULL, prompt TEXT, model TEXT, images TEXT, steer TEXT, PRIMARY KEY(session,id))",
       ],
       ["ALTER TABLE alchemy_nc_inbox ADD COLUMN IF NOT EXISTS images TEXT"],
+      ["ALTER TABLE alchemy_nc_inbox ADD COLUMN IF NOT EXISTS steer TEXT"],
       [
         "INSERT INTO alchemy_nc_owners VALUES ($1,$2) ON CONFLICT(entity) DO UPDATE SET owner=excluded.owner",
         prefix,

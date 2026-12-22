@@ -26,7 +26,7 @@ import { nativeModel, type NativeOptions } from "./Native.ts";
  */
 export const bedrock = (
   model: Input<string>,
-  ...additionalModels: string[]
+  ...additionalModels: Input<string>[]
 ): Effect.Effect<IdentityEgress, never, AnthropicMessages> =>
   Effect.map(AnthropicMessages(model, ...additionalModels), (messages) => ({
     type: "bedrock",

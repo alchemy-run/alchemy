@@ -43,12 +43,6 @@ export class AgentSession extends Base {
     return begin.call(this, request);
   }
 
-  // The SDK stores a listing of subagents only after a message to one, and never
-  // again. Without it, a read builds the listing from the session's log.
-  async subagentDirectory() {
-    return null;
-  }
-
   private readonly state: NativeDurableObjectState;
   private readonly storage: NativeDurableObjectState["storage"];
   constructor(...args: ConstructorParameters<typeof Base>) {

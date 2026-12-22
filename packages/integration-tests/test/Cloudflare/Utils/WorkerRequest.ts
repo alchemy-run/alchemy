@@ -19,6 +19,8 @@ const isWorkerPlaceholder = (status: number, body: string) =>
   (status === 404 &&
     body.includes("<title>Page not found</title>") &&
     body.includes("There is nothing here yet")) ||
+  // The same page for a client that accepts JSON.
+  (status === 404 && body.includes('"error_name":"workers_dev_script_not_found"')) ||
   (status === 500 &&
     body.includes("<title>Script not found |") &&
     body.includes(" | Cloudflare</title>") &&

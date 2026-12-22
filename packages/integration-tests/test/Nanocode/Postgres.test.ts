@@ -61,6 +61,11 @@ describe("Nanocode PostgreSQL", { tags: ["local", "provider:nanocode"] }, () => 
     () =>
       Effect.gen(function* () {
         const schema = yield* scratchSchema;
+        // An inbox made before steers were stored: opening a harness adds the column.
+        const sql = yield* SqlClient;
+        yield* sql.unsafe(
+          `CREATE TABLE "${schema}".alchemy_nc_inbox (session TEXT NOT NULL, rowid BIGSERIAL, id TEXT NOT NULL, prompt TEXT, model TEXT, images TEXT, PRIMARY KEY(session,id))`,
+        );
         yield* node("PostgresHarness.ts", [schema], "20 seconds");
       }).pipe(Effect.scoped, services),
     { timeout: 25000 },

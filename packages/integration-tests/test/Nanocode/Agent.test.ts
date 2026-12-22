@@ -17,7 +17,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { requestWorker, waitUntilStable } from "../Cloudflare/Utils/WorkerRequest.ts";
 import Tools from "./fixtures/AgentTools.ts";
-import { serving } from "./fixtures/serving.ts";
+import { deployedApi, serving } from "./fixtures/serving.ts";
 
 const token = Redacted.make(crypto.randomUUID());
 
@@ -216,7 +216,7 @@ test(
       expect(
         yield* Effect.promise(async () => (await transport.files!.read(file.path)).text()),
       ).toBe("shared attachment");
-    }).pipe(Effect.provide(Api.fromToken({ baseUrl: url, token })));
+    }).pipe(Effect.provide(deployedApi({ baseUrl: url, token })));
     expect(
       Array.isArray(
         yield* subagents(transport).agents.pipe(Effect.provide(RuntimeContext.phantom)),
@@ -236,7 +236,7 @@ test(
     const hand = yield* Effect.promise(() => transport.hand());
     expect(yield* attach(hand!)).toBe(Remote.handAccepted);
     const rotated = yield* Api.createHandToken({ session: "one/two" }).pipe(
-      Effect.provide(Api.fromToken({ baseUrl: url, token })),
+      Effect.provide(deployedApi({ baseUrl: url, token })),
     );
     expect(yield* attach(hand!)).toBe(1008);
     expect(yield* attach({ url: hand!.url, token: Redacted.value(rotated.token) })).toBe(
@@ -357,10 +357,10 @@ test(
         expect((yield* Api.listSubagentEvents(child)).events.length).toBeGreaterThan(0);
       }).pipe(
         Effect.provide(
-          Api.fromToken({ baseUrl: url, token: Redacted.make(Redacted.value(token) + ".reader") }),
+          deployedApi({ baseUrl: url, token: Redacted.make(Redacted.value(token) + ".reader") }),
         ),
       );
-    }).pipe(Effect.provide(Api.fromToken({ baseUrl: url, token })));
+    }).pipe(Effect.provide(deployedApi({ baseUrl: url, token })));
   }),
   { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
@@ -401,7 +401,7 @@ test(
       expect(yield* runTurn("files", "check-file-read")).toMatchObject({
         ok: { message: "missing" },
       });
-    }).pipe(Effect.provide(Api.fromToken({ baseUrl: url, token })));
+    }).pipe(Effect.provide(deployedApi({ baseUrl: url, token })));
   }),
   { timeout: 60000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
@@ -411,8 +411,7 @@ test(
   Effect.gen(function* () {
     const { url } = yield* deployed;
     // Another isolate than the one that deleted a session can still hold it, so ask many times.
-    const reuse = Effect.fn(function* (session: string) {
-      yield* runTurn(session, "check-file-write");
+    const emptied = Effect.fn(function* (session: string) {
       const removed = yield* requestWorker(
         HttpClientRequest.delete(`${url}/sessions/${session}?reuse=1`).pipe(
           HttpClientRequest.bearerToken(token),
@@ -424,18 +423,34 @@ test(
           HttpClientRequest.bearerToken(token),
         ),
       ).pipe(Effect.flatMap((response) => response.text));
-      const emptied = yield* Effect.replicateEffect(events, 6, { concurrency: 6 });
-      expect(emptied.filter((page) => page.includes("left-behind"))).toEqual([]);
+      const pages = yield* Effect.replicateEffect(events, 6, { concurrency: 6 });
+      expect(pages.filter((page) => page.includes("check-"))).toEqual([]);
+    });
+    const reuse = Effect.fn(function* (session: string) {
+      yield* runTurn(session, "check-file-write");
+      yield* emptied(session);
       yield* runTurn(session, "check-file-read");
       const turn = Api.getTurn({ session, request_id: session + "-turn" });
       const reports = yield* Effect.replicateEffect(turn, 6, { concurrency: 6 });
-      for (const report of reports) expect(report).toMatchObject({ ok: { message: "missing" } });
+      // An isolate that did not run the turn can still call it running.
+      const stale = reports.filter(
+        ({ ok }) => (ok as { message?: string } | null)?.message === "found",
+      );
+      expect(stale).toEqual([]);
+    });
+    // A question to a subagent opens its session too.
+    const ask = Effect.fn(function* (session: string) {
+      yield* runTurn(session, "check-child-runner");
+      const { agents } = yield* Api.listSubagents({ session });
+      const agent_id = agents[0].agent_id;
+      yield* Api.askSubagentSideQuestion({ session, agent_id, question: "Done?" });
+      yield* emptied(session);
     });
     yield* Effect.forEach(
       Array.from({ length: 24 }, (_, i) => `reused-${i}`),
-      reuse,
+      (session, i) => (i % 3 ? reuse(session) : ask(session)),
       { concurrency: 8, discard: true },
-    ).pipe(Effect.provide(Api.fromToken({ baseUrl: url, token })));
+    ).pipe(Effect.provide(deployedApi({ baseUrl: url, token })));
   }),
   { timeout: 120_000, tags: ["provider:cloudflare", "provider:nanocode", "live"] },
 );
@@ -450,7 +465,7 @@ test(
     const turnAs = (account: string, session: string) =>
       runTurn(session, "check-mcp-discovery").pipe(
         Effect.provide(
-          Api.fromToken({
+          deployedApi({
             baseUrl: url,
             token: Redacted.make(Redacted.value(token) + "." + account),
           }),
@@ -492,7 +507,7 @@ test(
       { timeout: "20 seconds" },
     );
     const result = yield* runTurn("budget", "check-budget").pipe(
-      Effect.provide(Api.fromToken({ baseUrl: tuned, token })),
+      Effect.provide(deployedApi({ baseUrl: tuned, token })),
       Effect.result,
     );
     // Admission needs more than one byte, so the SDK never opens a runtime for the turn.

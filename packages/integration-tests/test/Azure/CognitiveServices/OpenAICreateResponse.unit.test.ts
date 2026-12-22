@@ -2,6 +2,7 @@ import * as CognitiveServices from "@alchemy.run/azure/CognitiveServices";
 import { describe, expect, test } from "@alchemy.run/test";
 import { Credentials } from "@distilled.cloud/azure";
 import * as Binding from "alchemy/Binding";
+import * as Output from "alchemy/Output";
 import type { ResourceLike } from "alchemy/Resource";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
@@ -105,10 +106,25 @@ describe(
         yield* CognitiveServices.OpenAICreateResponse(shared("One"), chat);
         yield* CognitiveServices.OpenAICreateResponse(shared("Two"), chat);
         yield* CognitiveServices.OpenAICreateResponse(shared("one"), chat);
-        const scopes = Object.values(resources)
-          .filter(({ Type }) => Type === "Azure.Authorization.RoleAssignment")
-          .map(({ Props }) => Props.scope);
+        const assignments = () =>
+          Object.values(resources).filter(
+            ({ Type }) => Type === "Azure.Authorization.RoleAssignment",
+          );
+        const scopes = assignments().map(({ Props }) => Props.scope);
         expect(scopes).toEqual(["/accounts/One", "/accounts/Two"]);
+
+        const deferred = (name: string, id: string) => ({
+          ...account(name),
+          accountId: Output.named(Output.literal(id), name),
+        });
+        yield* CognitiveServices.OpenAICreateResponse(deferred("Profile", "/accounts/3"), chat);
+        yield* CognitiveServices.OpenAICreateResponse(deferred("profile", "/accounts/4"), chat);
+        expect(assignments()).toHaveLength(4);
+        const unnamed = CognitiveServices.OpenAICreateResponse(
+          { ...account("x"), accountId: Output.fromEffect(Effect.succeed("/accounts/5")) },
+          chat,
+        );
+        expect(String(yield* Effect.flip(Effect.sandbox(unnamed)))).toContain("Output.named");
       }).pipe(
         Effect.provideService(RuntimeContext, {
           Type: "Fly.Service",
