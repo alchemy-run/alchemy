@@ -12,9 +12,6 @@ const Base = Effect.gen(function* () {
   return yield* Modal.Image("ModalSnapshotBase", {
     app,
     image: "debian:bookworm-slim",
-    // Modal gives identical builds one image id, and destroying a stack
-    // deletes it: an image of its own keeps this suite apart from the others.
-    commands: ["RUN echo snapshot > /fixture.txt"],
   });
 });
 
