@@ -3225,6 +3225,9 @@ impl<'m> Run<'m> {
             Truth::Known(true) => return,
             // It is false here: proved only where nothing gets here.
             Truth::Known(false) => "false".to_string(),
+            // It is what this way through already takes to hold: a step that leaves alone what
+            // a rule reads leaves the rule saying what it said before.
+            Truth::Term(term) if self.path.contains(&term) && !term.contains(" :named h") => return,
             Truth::Term(term) => term,
         };
         let mut text = String::new();
@@ -10708,17 +10711,52 @@ fn keep(lines: &str) {
     }
 }
 
-/// Ask the solver each question: whether it said no, whether what it said is an answer and
-/// not that it gave up, and the rules nobody declared it named as what the no follows from,
-/// for each in order.
-fn asked(solver: &str, queries: &[&Query]) -> Option<Vec<(bool, bool, Vec<usize>)>> {
+/// What the solver said of one question: whether it said no, whether what it said is an
+/// answer and not that it gave up, and the rules nobody declared it named as what the no
+/// follows from.
+type Answer = (bool, bool, Vec<usize>);
+
+/// The fewest questions worth a solver of their own: starting one costs what it takes to
+/// answer about this many.
+const SHARE: usize = 24;
+
+/// Ask the solver each question, for each in order what it said.
+///
+/// No question rests on another, so they are shared out among as many solvers as there are
+/// processors, each given every so many: ones beside each other are often as hard.
+fn asked(solver: &str, queries: &[&Query]) -> Option<Vec<Answer>> {
+    // Which assertions a no follows from is asked only where some are said by name: of all
+    // the questions or of none, however they are shared out.
+    let named = queries.iter().any(|query| query.text.contains(" :named h"));
+    let processors = std::thread::available_parallelism().map_or(1, usize::from);
+    let shares = queries.len().div_ceil(SHARE).clamp(1, processors);
+    if shares == 1 {
+        return asked_of_one(solver, queries, named);
+    }
+    let said: Vec<Option<Vec<Answer>>> = std::thread::scope(|scope| {
+        let running: Vec<_> = (0..shares)
+            .map(|share| {
+                let mine: Vec<&Query> = queries.iter().skip(share).step_by(shares).copied().collect();
+                scope.spawn(move || asked_of_one(solver, &mine, named))
+            })
+            .collect();
+        running.into_iter().map(|one| one.join().ok().flatten()).collect()
+    });
+    let mut said = said
+        .into_iter()
+        .map(|one| one.map(Vec::into_iter))
+        .collect::<Option<Vec<_>>>()?;
+    (0..queries.len()).map(|at| said[at % shares].next()).collect()
+}
+
+/// Ask one solver each question, in order.
+fn asked_of_one(solver: &str, queries: &[&Query], named: bool) -> Option<Vec<Answer>> {
     if queries.is_empty() {
         return Some(Vec::new());
     }
     let names = |query: &Query| query.text.contains(" :named h");
     let mut script = String::from("(set-option :timeout 5000)\n");
-    // Which assertions a no follows from is asked only where some are said by name.
-    if queries.iter().any(|query| names(query)) {
+    if named {
         script.push_str("(set-option :produce-unsat-cores true)\n");
         // The fewest it can do with: a rule it could have done without is not one a proof
         // leans on, and each one named is a proof had again to find out.
