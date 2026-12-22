@@ -66,7 +66,7 @@ export const AnthropicMessagesHttp = Layer.effect(
         if (models.some(Output.isAnonymous))
           return yield* Effect.die(
             new Error(
-              "AWS.Bedrock.AnthropicMessages: name a model from Output.fromEffect with Output.named, so its grant can be told from others",
+              "AWS.Bedrock.AnthropicMessages: name a computed model with Output.named, so its grant can be told from others",
             ),
           );
         const labels = [...new Set(models.map((id) => id.toString()))].sort();

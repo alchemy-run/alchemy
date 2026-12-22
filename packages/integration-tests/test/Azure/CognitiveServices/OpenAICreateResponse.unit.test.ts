@@ -120,11 +120,17 @@ describe(
         yield* CognitiveServices.OpenAICreateResponse(deferred("Profile", "/accounts/3"), chat);
         yield* CognitiveServices.OpenAICreateResponse(deferred("profile", "/accounts/4"), chat);
         expect(assignments()).toHaveLength(4);
-        const unnamed = CognitiveServices.OpenAICreateResponse(
-          { ...account("x"), accountId: Output.fromEffect(Effect.succeed("/accounts/5")) },
-          chat,
-        );
-        expect(String(yield* Effect.flip(Effect.sandbox(unnamed)))).toContain("Output.named");
+        // Two calls give one text: what the function captured is not in it.
+        const under = (name: string) =>
+          Output.map(Output.named(Output.literal("/accounts/"), "Base"), (base) => base + name);
+        for (const accountId of [Output.fromEffect(Effect.succeed("/accounts/5")), under("6")]) {
+          const unnamed = CognitiveServices.OpenAICreateResponse(
+            { ...account("x"), accountId },
+            chat,
+          );
+          expect(String(yield* Effect.flip(Effect.sandbox(unnamed)))).toContain("Output.named");
+        }
+        expect(assignments()).toHaveLength(4);
       }).pipe(
         Effect.provideService(RuntimeContext, {
           Type: "Fly.Service",
@@ -136,6 +142,40 @@ describe(
         Binding.withHost({ Type: "Fly.Service", LogicalId: "Host", FQN: "Host" } as ResourceLike),
         Effect.provide(bound([], [], () => new Response("{}"))),
         Effect.provideService(Stack, stack as never),
+      );
+    });
+
+    test.effect("two deployments on one host keep their own names", () => {
+      const sent: HttpClientRequest[] = [];
+      const env: Record<string, Output.Output<unknown>> = {};
+      const computed = (name: string) => Output.fromEffect(Effect.succeed(name));
+      return Effect.gen(function* () {
+        const unnamed = CognitiveServices.OpenAICreateResponse(account("acme"), {
+          deploymentName: computed("chat"),
+        });
+        expect(String(yield* Effect.flip(Effect.sandbox(unnamed)))).toContain("Output.named");
+        const respond = (name: string) =>
+          CognitiveServices.OpenAICreateResponse(account("acme"), {
+            deploymentName: Output.named(computed(name), name),
+          });
+        const chat = yield* respond("chat");
+        const mini = yield* respond("mini");
+        yield* chat({ body: "{}" });
+        yield* mini({ body: "{}" });
+        expect(sent.map(json)).toEqual([{ model: "chat" }, { model: "mini" }]);
+      }).pipe(
+        Effect.provide(bound(sent, [], () => new Response("{}"))),
+        Effect.provideService(RuntimeContext, {
+          Type: "Fly.Service",
+          id: "Host",
+          env,
+          get: <T>(key: string) => Effect.orDie(Output.evaluate(env[key]!, {})) as Effect.Effect<T>,
+          set: (key, output) =>
+            Effect.sync(() => {
+              env[key] = output;
+              return key;
+            }),
+        }),
       );
     });
 

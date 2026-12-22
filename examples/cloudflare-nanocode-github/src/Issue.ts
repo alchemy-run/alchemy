@@ -4,7 +4,6 @@ import * as GitHub from "@alchemy.run/github";
 import * as Nanocode from "@alchemy.run/nanocode";
 import * as NanocodeCloudflare from "@alchemy.run/nanocode/Cloudflare";
 import * as Alchemy from "alchemy";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Fast, FastLive } from "./models.ts";
@@ -32,8 +31,6 @@ interface Job {
   issue: number;
   text: string;
   deliveryId: string;
-  /** When the job was stored. Its answer is no older. */
-  since: string;
 }
 
 /** One Durable Object per issue: Nanocode and its session, the sandbox its tools work in, and its answers. */
@@ -69,12 +66,11 @@ export default class Issue extends Cloudflare.DurableObject<Issue>()(
           // The alarm runs a job again if the object dies before it finishes, and
           // the answer may be on the issue by then.
           const delivery = `<!-- ${job.deliveryId} -->`;
-          const comments = yield* listComments({
-            issue_number: job.issue,
-            since: job.since,
-            per_page: 100,
-          });
-          if (comments.some((comment) => comment.body?.includes(delivery))) return;
+          for (let page = 1; ; page++) {
+            const comments = yield* listComments({ issue_number: job.issue, per_page: 100, page });
+            if (comments.some((comment) => comment.body?.includes(delivery))) return;
+            if (comments.length < 100) break;
+          }
           yield* createComment({
             issue_number: job.issue,
             body: `${text}\n\n${MARKER}\n${delivery}`,
@@ -87,7 +83,7 @@ export default class Issue extends Cloudflare.DurableObject<Issue>()(
         ask: Effect.fn(function* (issue: number, text: string, deliveryId: string) {
           yield* answer.schedule(deliveryId, {
             after: 0,
-            payload: { issue, text, deliveryId, since: DateTime.formatIso(yield* DateTime.now) },
+            payload: { issue, text, deliveryId },
           });
         }),
         /** Names of the tools called on the latest page. */

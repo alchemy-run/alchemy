@@ -35,6 +35,12 @@ const configured = <A>(value: A): Effect.Effect<A, Config.ConfigError> =>
 const named = <A>(given: A) => Effect.flatMap(configured(given), accessor);
 const accessor = <A>(value: A): Effect.Effect<Effect.Effect<A>> => {
   if (!Output.isOutput(value)) return Effect.succeed(Effect.succeed(value));
+  if (Output.isAnonymousBinding(value))
+    return Effect.die(
+      new Error(
+        "Azure OpenAI: name a computed subdomain or deployment with Output.named, so the host can tell it from others",
+      ),
+    );
   // Bound onto the host at deploy and read from its environment at runtime.
   // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- `isOutput` narrows to an Output of any requirements; the host's RuntimeContext satisfies them
   return value.asEffect() as Effect.Effect<Effect.Effect<A>>;

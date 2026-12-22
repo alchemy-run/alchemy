@@ -449,13 +449,26 @@ export const named = <A, Req>(expr: Output<A, Req>, name: string): Output<A, Req
   new NamedExpr(expr as Expr<A, Req>, name) as any;
 
 /**
- * Whether an Output's text can't tell it from others: it is built on a
- * {@link fromEffect}, whose text is the same for every effect. A binding that
- * names itself after such an Output would overwrite another's grant, so it asks
- * for a {@link named} one instead.
+ * Whether an Output's text can't tell it from others. The text of a mapped
+ * Output has its function's source but not what the function captured, that of a
+ * {@link fromEffect} is the same for every effect, and a `Redacted` or an object
+ * hides its value. A binding that names itself after such an Output would
+ * overwrite another's grant, so it asks for a {@link named} one instead.
  */
 export const isAnonymous = (output: unknown): boolean =>
-  isExpr(output) && output[inspect]().includes(`${VoidExpr[inspect]()}.mapEffect(`);
+  isExpr(output) && /\.(?:map|mapEffect|flatMap)\(|<redacted|\[object /.test(output[inspect]());
+
+/**
+ * Whether two different Outputs like this one could share an environment
+ * variable when a host binds them (`yield* output`). Unlike {@link isAnonymous},
+ * a {@link map} is fine: the host binds what it maps, and maps it when it is read.
+ */
+export const isAnonymousBinding = (output: unknown): boolean => {
+  const expr = isExpr(output) ? ((output as any)[ExprSymbol] ?? output) : undefined;
+  if (isApplyExpr(expr)) return isAnonymousBinding(expr.expr);
+  if (isAllExpr(expr)) return expr.outs.some(isAnonymousBinding);
+  return isAnonymous(output);
+};
 
 export const all = <Outs extends (Output | Expr)[]>(...outs: Outs) =>
   new AllExpr(outs as any) as unknown as All<Outs>;

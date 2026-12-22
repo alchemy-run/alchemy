@@ -1293,17 +1293,30 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       effect.arn,
       effect.arn.pipe(Output.map((arn) => arn + "/x")),
       Output.interpolate`${vpcOut.vpcId}/${effect.arn}`,
-    ])
+      vpcOut.vpcId.pipe(Output.mapEffect((id) => Effect.succeed(id))),
+      Output.literal(Redacted.make("secret")),
+      Output.literal(Redacted.make("secret", { label: "key" })),
+    ]) {
       expect(Output.isAnonymous(anonymous)).toBe(true);
+      expect(Output.isAnonymousBinding(anonymous)).toBe(true);
+    }
+    // The text has the function's source, not `name`. A host binds the ID itself.
+    const under = (name: string) => vpcOut.vpcId.pipe(Output.map((id) => id + name));
+    expect(under("a").toString()).toBe(under("b").toString());
+    expect(Output.isAnonymous(under("a"))).toBe(true);
+    expect(Output.isAnonymousBinding(under("a"))).toBe(false);
+    expect(Output.isAnonymousBinding(Output.all(vpcOut.vpcId, under("a")))).toBe(false);
     for (const named of [
       "a",
       Output.literal("a"),
       Output.named(effect.arn, "Arn"),
       vpcOut.vpcId,
-      vpcOut.vpcId.pipe(Output.mapEffect((id) => Effect.succeed(id))),
+      Output.interpolate`${vpcOut.vpcId}/a`,
       LookupTarget.lookup({ name: "a" }).value,
-    ])
+    ]) {
       expect(Output.isAnonymous(named)).toBe(false);
+      expect(Output.isAnonymousBinding(named)).toBe(false);
+    }
   });
 
   describe("a value that reads no resource of this stack", () => {

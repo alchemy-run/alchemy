@@ -2,7 +2,6 @@ import type { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
 import * as Remote from "@distilled.cloud/nanocode";
 import * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { sanitizeKey } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -13,7 +12,9 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 import type { App } from "nanocode-ts/cloudflare";
+import { ConfigurationError } from "../ConfigurationError.ts";
 import type { AuthorizationError } from "../Errors.ts";
+import { bindingKey } from "./bindingKey.ts";
 import { retryStart, retryTransient } from "./retry.ts";
 
 /** The runner's read-only principals may only send these: GETs that open no socket. */
@@ -195,15 +196,23 @@ export type SessionsCredential =
 const credentialOf = (
   token: SessionsCredential,
 ): Effect.Effect<Effect.Effect<Redacted.Redacted<string>, AuthorizationError, RuntimeContext>> => {
-  if (Output.isOutput(token))
+  if (Output.isOutput(token)) {
+    if (Output.isAnonymousBinding(token))
+      return Effect.die(
+        new ConfigurationError({
+          message:
+            "Name a computed Nanocode token with Output.named, so the host can tell it from others",
+        }),
+      );
     return (token as unknown as Output.Output<Redacted.Redacted<string>, never>).asEffect();
+  }
   if ("credential" in token) return Effect.succeed(token.credential);
   const literal = Effect.succeed(token);
   return Effect.succeed(literal);
 };
 
 /** The service binding a host Worker uses to reach this runner. */
-export const bindingName = (runner: Worker) => sanitizeKey("Nanocode" + runner.LogicalId);
+export const bindingName = (runner: Worker) => "Nanocode" + bindingKey(runner.LogicalId);
 
 /** Register the runner as a service binding of the host Worker. */
 export const bindRunner = (host: Worker, runner: Worker) =>

@@ -34,7 +34,7 @@ describe("SplitSessions", { tags: ["unit", "provider:nanocode"] }, () => {
     const worker = Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host);
     return Effect.gen(function* () {
       expect(bound).toMatchObject({
-        bindings: [{ type: "service", name: "team_notes_v1NanocodeRunner" }],
+        bindings: [{ type: "service", name: "team_2d_notes_2e_v1NanocodeRunner" }],
       });
       yield* (yield* Notes).get("first").send("hello");
       expect(path).toBe("/sessions/team-notes.v1%2Ffirst/turns");
@@ -48,7 +48,7 @@ describe("SplitSessions", { tags: ["unit", "provider:nanocode"] }, () => {
         }),
       ),
       Effect.provideService(WorkerEnvironment, {
-        team_notes_v1NanocodeRunner: {
+        team_2d_notes_2e_v1NanocodeRunner: {
           async fetch(request: Request) {
             expect(request.headers.get("authorization")).toBe("Bearer bound-token");
             path = new URL(request.url).pathname;
@@ -106,7 +106,7 @@ function client(fetch: (request: Request) => Promise<Response>, models?: readonl
     Layer.provideMerge(
       Layer.mergeAll(
         Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host),
-        Layer.succeed(WorkerEnvironment, { team_notes_v1NanocodeRunner: { fetch } }),
+        Layer.succeed(WorkerEnvironment, { team_2d_notes_2e_v1NanocodeRunner: { fetch } }),
         RuntimeContext.phantom,
       ),
     ),

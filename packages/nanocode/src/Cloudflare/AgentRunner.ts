@@ -136,8 +136,9 @@ type Runner = ReturnType<typeof Split.create<Env>>;
 interface Catalog extends Pick<AgentSettings, "instructions" | "tools"> {
   limits?: Record<string, { maxTokens: number; contextWindow: number }>;
 }
-// The id of the session last opened here, by account and name.
+// The id of the session last opened here, by account and name, oldest first.
 const opened = new Map<string, string>();
+const maxOpened = 1000;
 const openedKey = (account: string, name: string) => account + "\0" + name;
 
 /**
@@ -151,8 +152,25 @@ async function dropDeleted(runner: Runner, bindings: Env, account: string, name:
   if (id === undefined) return;
   if ((await sessionObject(bindings.SESSIONS, account, name).alchemySessionId()) === id) return;
   if (opened.get(key) !== id) return;
-  opened.delete(key);
+  await forget(runner, account, name);
+}
+
+/** Stop tracking a session, and drop it if it is held. */
+async function forget(runner: Runner, account: string, name: string) {
+  opened.delete(openedKey(account, name));
   await runner.evictSession({ account, name });
+}
+
+async function track(runner: Runner, account: string, name: string, id: string) {
+  const key = openedKey(account, name);
+  opened.delete(key);
+  opened.set(key, id);
+  // The SDK holds a few sessions, so the oldest entry's is normally gone already.
+  if (opened.size > maxOpened) {
+    const [oldest] = opened.keys();
+    const [oldAccount, oldName] = oldest!.split("\0") as [string, string];
+    await forget(runner, oldAccount, oldName);
+  }
 }
 
 function createRunner({ instructions, tools, limits }: Catalog): Runner {
@@ -205,9 +223,10 @@ function createRunner({ instructions, tools, limits }: Catalog): Runner {
         }
       : undefined,
     // Called for each session the runner opens, before it holds it.
-    limits({ authority, provider, model }) {
+    async limits({ authority, provider, model }) {
       const { account_id, session_name, session_id } = authority;
-      if (session_name !== undefined) opened.set(openedKey(account_id, session_name), session_id);
+      if (settings.deleteSessions && session_name !== undefined)
+        await track(runner, account_id, session_name, session_id);
       if (provider !== settings.provider || !model || !settings.models.includes(model))
         throw new Error("Model unavailable on this runner");
       return {

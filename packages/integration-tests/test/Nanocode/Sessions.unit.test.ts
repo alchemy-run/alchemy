@@ -34,9 +34,9 @@ const turn = (prompt: string) => ({
   provider: "claude",
   model: "claude-haiku-5-5",
 });
-const runnerAt = (url?: string) =>
+const runnerAt = (url?: string, id = "Assistant") =>
   ({
-    LogicalId: "Assistant",
+    LogicalId: id,
     workerName: Output.literal("assistant-runner"),
     url: Output.literal(url),
   }) as unknown as Worker;
@@ -86,6 +86,66 @@ describe("Nanocode session bindings", { tags: ["unit", "provider:nanocode"] }, (
         "GET /sessions/demo/events",
       ]);
     }).pipe(Effect.provide(ReadWriteSessionsBinding), Effect.provide(layer));
+  });
+
+  test.effect("two clients on one host keep their own runner and token", () => {
+    const sent: string[] = [];
+    const runner = (name: string) => ({
+      fetch: async (request: Request) => {
+        sent.push(name + " " + request.headers.get("authorization"));
+        return Response.json({ request_id: "first", status: "completed" });
+      },
+    });
+    const bound: { bindings: { name: string }[] }[] = [];
+    const host = {
+      bind: () => (binding: (typeof bound)[number]) => Effect.sync(() => bound.push(binding)),
+    };
+    const env: Record<string, Output.Output<unknown>> = {};
+    const token = (value: string) => Output.literal(Redacted.make(value));
+    const read = { session: "demo", request_id: "first" };
+    return Effect.gen(function* () {
+      // Both render as `<redacted>`, so the second would replace the first.
+      const unnamed = ReadSessions(runnerAt(undefined, "team-a"), token("a"));
+      expect(String(yield* Effect.flip(Effect.sandbox(unnamed)))).toContain("Output.named");
+      expect(env).toEqual({});
+
+      const a = yield* ReadSessions(
+        runnerAt(undefined, "team-a"),
+        Output.named(token("a"), "TokenA"),
+      );
+      const b = yield* ReadSessions(
+        runnerAt(undefined, "team_a"),
+        Output.named(token("b"), "TokenB"),
+      );
+      expect(new Set(bound.flatMap(({ bindings }) => bindings.map(({ name }) => name))).size).toBe(
+        2,
+      );
+      yield* a.getTurn(read);
+      yield* b.getTurn(read);
+      expect(sent).toEqual(["a Bearer a", "b Bearer b"]);
+    }).pipe(
+      Effect.provide(ReadSessionsBinding),
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(Context.Service<Worker, typeof host>(Worker.Self.key), host),
+          Layer.succeed(WorkerEnvironment, {
+            Nanocodeteam_2d_a: runner("a"),
+            Nanocodeteam_5f_a: runner("b"),
+          }),
+        ),
+      ),
+      Effect.provideService(RuntimeContext, {
+        Type: "Test.Host",
+        id: "host",
+        env,
+        get: <T>(key: string) => Effect.orDie(Output.evaluate(env[key]!, {})) as Effect.Effect<T>,
+        set: (key, output) =>
+          Effect.sync(() => {
+            env[key] = output;
+            return key;
+          }),
+      }),
+    );
   });
 
   test.effect("runner failures arrive as Distilled's typed errors", () => {

@@ -94,7 +94,7 @@ const labelOf = Effect.fnUntraced(function* (account: OpenAIGrantTarget) {
   if (Output.isAnonymous(id))
     return yield* Effect.die(
       new Error(
-        "Azure OpenAI: name an account ID from Output.fromEffect with Output.named, so its role can be told from others",
+        "Azure OpenAI: name a computed account ID with Output.named, so its role can be told from others",
       ),
     );
   // ARM IDs ignore case. One that is not known yet is named by its expression, which doesn't.
