@@ -202,6 +202,18 @@ describe("Azure OpenAI bindings on an Azure Function", { tags: ["provider:azure"
     );
   });
 
+  describe("CognitiveServices.OpenAICreateResponse", () => {
+    test(
+      "streams a response from the bound deployment as the Function's identity",
+      Effect.gen(function* () {
+        const body = yield* call("/response");
+        expectOk(body);
+        expect(body.result).toEqual({ completed: true });
+      }),
+      { timeout: 420_000 },
+    );
+  });
+
   describe("CognitiveServices.OpenAICreateEmbedding", () => {
     test(
       "embeds two inputs with the embeddings deployment",
@@ -627,6 +639,7 @@ describe("Azure OpenAI bindings on an Azure Function", { tags: ["provider:azure"
             "deployments/chat/completions/action",
             "deployments/completions/action",
             "deployments/embeddings/action",
+            "responses/write",
             "deployments/audio/action",
             "images/generations/action",
             "models/read",
